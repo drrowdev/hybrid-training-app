@@ -50,7 +50,8 @@ export function assembleCoachContext(input: CoachContextInput, memory: MemoryLed
   const since = addDaysISO(today, -RECENT_DAYS);
   const recent = input.sessions.filter((entry) => entry.completed && entry.date > since && entry.date <= today);
   const unlinked = recent.filter((entry) => !input.sessionsWithLoggedWork.has(entry.id)).length;
-  const possiblyTruncated = input.loggedRows >= input.rowCap;
+  // An export made before it was paged stopped at exactly the cap; a longer history is complete.
+  const possiblyTruncated = input.loggedRows === input.rowCap;
 
   const limitations: Fact<{ active: number }> = input.limitations.read === "error"
     ? { status: "missing", why: "read_failed" }
