@@ -37,16 +37,17 @@ that is close to expiring.
 the existing ones, writes with the service role. Each run:
 
 1. Requests a token, then lists activities since the last sync minus a three-day
-   overlap (the last 90 days on the first run) and fetches the splits of the
-   newest 40 of them.
-2. Requests daily sleep, HRV and stress for the last 14 days, or the last 27 days
-   on the first run, in windows of at most 28 days. After a gap it reaches back
-   to three days before the last day it stored, up to 90 days.
+   overlap (the last 90 days on the first run) and fetches the detail of the
+   newest 40 of them, which carries the splits and the watch's own effort rating.
+2. Requests daily sleep, HRV, stress and the V2 daily summary (the only source of
+   resting heart rate) for the last 14 days, or the last 27 days on the first
+   run, in windows of at most 28 days. After a gap it reaches back to three days
+   before the last day it stored, up to 90 days.
 3. Upserts by Garmin's own identifiers, so a repeat changes nothing.
 4. Records a status code, never content. A rejected key, rate limiting or an
    outage ends the run with that status and keeps the previous checkpoint; a
-   refusal of one request (splits, or one health source) is skipped and named in
-   the response.
+   refusal of one request (an activity's detail, or one health source) is skipped
+   and named in the response.
 
 The cron runs once a day at 05:30 UTC, which any Vercel plan allows. The response
 carries counts, the skipped parts and the days left on the key.
@@ -66,9 +67,12 @@ sport-specific numbers (sets and reps for strength, pool length and SWOLF for
 swims, power and running dynamics for runs); sleep carries no resting heart rate,
 only the average during sleep; the first version stored an account identifier
 from the sleep response, so the key filter and the sleep list were added and the
-rows were pulled again. The sync response names any part Garmin refused or
-returned empty with its HTTP status, such as `laps:404`, and each run writes one
-content-free log line with the same counts.
+rows were pulled again. The Personal API has no splits endpoint: an activity's
+splits come back in its detail as `splitSummaries`, and resting heart rate is in
+the V2 daily summary (`heartRate.restingValue`), so the sync reads those. The
+sync response names any part Garmin refused or returned empty with its HTTP
+status, such as `laps:404`, and each run writes one content-free log line with
+the same counts.
 
 ## Schema
 

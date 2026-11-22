@@ -78,12 +78,13 @@ describe("Garmin summary for the coach", () => {
         sleep: { sleepTimeSeconds: 7 * 3600 + (index < 7 ? 1800 : 0), avgHeartRate: 52 },
         hrv: { lastNightAvg: index < 7 ? 70 : 50, status: "BALANCED" },
         stress: { values_overallStressLevel: 30 },
+        daily: { heartRate_restingValue: 48 },
       } };
     });
     const { health } = garminSummaryFromExport(exportOf({ garmin_daily_health: days }))!;
     expect(health!.days).toHaveLength(14);
-    expect(health!.days.at(-1)).toEqual({ date: "2026-11-21", sleepHours: 7.5, sleepBpm: 52, restingBpm: null, hrvMs: 70, hrvStatus: "BALANCED", stress: 30 });
-    expect(health!.avg7).toEqual({ sleepHours: 7.5, sleepBpm: 52, restingBpm: null, hrvMs: 70, stress: 30 });
+    expect(health!.days.at(-1)).toEqual({ date: "2026-11-21", sleepHours: 7.5, sleepBpm: 52, restingBpm: 48, hrvMs: 70, hrvStatus: "BALANCED", stress: 30 });
+    expect(health!.avg7).toEqual({ sleepHours: 7.5, sleepBpm: 52, restingBpm: 48, hrvMs: 70, stress: 30 });
     expect(health!.avg28.hrvMs).toBeCloseTo((70 * 7 + 50 * 21) / 28, 1);
   });
 

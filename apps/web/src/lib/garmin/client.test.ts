@@ -139,21 +139,25 @@ describe("Garmin client", () => {
     expect(await createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).activities(range)).toHaveLength(1000);
   });
 
-  it("requests laps, sleep and stress from their endpoints", async () => {
+  it("requests an activity's detail, sleep, stress and the V2 daily summary from their endpoints", async () => {
     const { impl, seen } = fakeGarmin({
       [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400))],
-      "/activity-service/activity/42/splits": [json({ lapDTOs: [] })],
+      "/activity-service/activity/42": [json({ splitSummaries: [] })],
       "/sleep-service/sleep/dailySleepSummariesByDate": [json([])],
       "/usersummary-service/stats/stress/daily/2026-11-01/2026-11-21": [json([])],
+      "/usersummary-service/v2/dailysummaries": [json({ data: [] })],
     });
     const client = createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW });
-    await client.activityLaps(42);
+    await client.activityDetail(42);
     await client.sleep(range);
     await client.stress(range);
+    await client.daily(range);
     expect(seen.map((call) => call.url.pathname)).toEqual([
-      TOKEN_PATH, "/activity-service/activity/42/splits", "/sleep-service/sleep/dailySleepSummariesByDate",
-      "/usersummary-service/stats/stress/daily/2026-11-01/2026-11-21",
+      TOKEN_PATH, "/activity-service/activity/42", "/sleep-service/sleep/dailySleepSummariesByDate",
+      "/usersummary-service/stats/stress/daily/2026-11-01/2026-11-21", "/usersummary-service/v2/dailysummaries",
     ]);
+    expect(seen.at(-1)!.url.searchParams.get("startDate")).toBe("2026-11-01");
+    expect(seen.at(-1)!.url.searchParams.get("endDate")).toBe("2026-11-21");
   });
 
   it("refuses a plain-http base URL and a missing key", () => {

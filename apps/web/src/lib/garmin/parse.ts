@@ -19,7 +19,7 @@ export interface ActivityRow {
   summary: Summary;
 }
 
-export type DailyKind = "sleep" | "hrv" | "stress";
+export type DailyKind = "sleep" | "hrv" | "stress" | "daily";
 export interface DailyEntry { day: string; values: Summary }
 export interface DailyRow { day: string; summary: Summary }
 
@@ -42,10 +42,19 @@ export const SLEEP_KEYS: ReadonlySet<string> = new Set([
   "averageRespirationValue", "lowestRespirationValue", "highestRespirationValue", "breathingDisruptionSeverity",
   "sleepScoreFeedback", "sleepScoreInsight",
 ]);
+/** The figures kept from the V2 daily summary, which Garmin is the only source of resting heart rate in. */
+export const DAILY_SUMMARY_KEYS: ReadonlySet<string> = new Set([
+  "heartRate_restingValue", "heartRate_minValue", "heartRate_maxValue", "respiration_avgValue",
+]);
+/** The extra figures kept from an activity's detail: the watch's own effort and feel ratings and a few others. */
+export const DETAIL_KEYS: ReadonlySet<string> = new Set([
+  "directWorkoutRpe", "directWorkoutFeel", "perceivedWorkoutEffort", "minHR", "trainingEffect", "recoveryHeartRate",
+  "beginPotentialStamina", "endPotentialStamina", "minAvailableStamina",
+]);
 const LAP_KEYS = [
-  "lapIndex", "duration", "movingDuration", "distance", "averageSpeed", "averageHR", "maxHR",
-  "elevationGain", "elevationLoss", "averagePower", "averageRunCadence", "averageBikeCadence",
-  "totalNumberOfStrokes", "averageSWOLF", "intensityType",
+  "lapIndex", "duration", "movingDuration", "elapsedDuration", "distance", "averageSpeed", "averageHR", "maxHR", "minHR",
+  "elevationGain", "elevationLoss", "averagePower", "averageRunCadence", "averageBikeCadence", "averageSwimCadence",
+  "calories", "totalNumberOfStrokes", "averageSWOLF", "intensityType",
 ] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -122,12 +131,16 @@ export function parseActivity(raw: unknown): ActivityRow | null {
   };
 }
 
-/** Lap or split detail for one activity; empty when Garmin sent none. */
-export function parseLaps(raw: unknown): Summary[] {
-  const laps = isRecord(raw) ? raw.lapDTOs ?? raw.laps : raw;
-  if (!Array.isArray(laps)) return [];
-  const out: Summary[] = [];
-  for (const lap of laps.slice(0, MAX_LAPS)) {
+export interface ActivityDetail { laps: Summary[]; extra: Summary }
+
+/**
+ * What an activity's detail adds to its list entry: the splits Garmin returns as `splitSummaries`
+ * (or `lapDTOs`), and a short list of figures from its `summaryDTO`. Empty when Garmin sent neither.
+ */
+export function parseActivityDetail(raw: unknown): ActivityDetail {
+  const source = isRecord(raw) ? raw.splitSummaries ?? raw.lapDTOs ?? raw.laps : raw;
+  const laps: Summary[] = [];
+  for (const lap of Array.isArray(source) ? source.slice(0, MAX_LAPS) : []) {
     if (!isRecord(lap)) continue;
     const picked: Summary = {};
     for (const key of LAP_KEYS) {
@@ -135,15 +148,15 @@ export function parseLaps(raw: unknown): Summary[] {
       if (typeof value === "number" && Number.isFinite(value)) picked[key] = round(value, 2);
       else if (key === "intensityType" && typeof value === "string" && STATUS_WORD.test(value)) picked[key] = value;
     }
-    if (Object.keys(picked).length > 0) out.push(picked);
+    if (Object.keys(picked).length > 0) laps.push(picked);
   }
-  return out;
+  const extra = isRecord(raw) ? summarise(raw.summaryDTO, { maxKeys: DETAIL_KEYS.size, allow: DETAIL_KEYS }) : {};
+  return { laps, extra };
 }
 
-/** Adds laps to a summary only while the whole stays within the table's size bound. */
-export function withLaps(row: ActivityRow, laps: Summary[]): ActivityRow {
-  if (laps.length === 0) return row;
-  const summary = { ...row.summary, laps };
+/** Adds the detail to a summary only while the whole stays within the table's size bound. */
+export function withDetail(row: ActivityRow, detail: ActivityDetail): ActivityRow {
+  const summary: Summary = { ...row.summary, ...detail.extra, ...(detail.laps.length > 0 ? { laps: detail.laps } : {}) };
   return size(summary) <= ACTIVITY_SUMMARY_BYTES ? { ...row, summary } : row;
 }
 

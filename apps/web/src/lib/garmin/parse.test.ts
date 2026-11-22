@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  ACTIVITY_SUMMARY_BYTES, DAILY_SUMMARY_BYTES, mergeDaily, parseActivity, parseDailyEntries, parseLaps, SLEEP_KEYS, withLaps,
+  ACTIVITY_SUMMARY_BYTES, DAILY_SUMMARY_BYTES, DAILY_SUMMARY_KEYS, mergeDaily, parseActivity, parseActivityDetail, parseDailyEntries,
+  SLEEP_KEYS, withDetail,
 } from "./parse";
 
 const run = {
@@ -73,30 +74,45 @@ describe("parseActivity", () => {
   });
 });
 
-describe("laps", () => {
-  const laps = { lapDTOs: [
-    { lapIndex: 1, duration: 300.123, distance: 1000, averageHR: 150, intensityType: "ACTIVE", startLatitude: 1, wktPolygon: "x" },
-    { lapIndex: 2, duration: 60, distance: 0, intensityType: "REST", note: "n" },
-    "junk",
-    {},
-  ] };
+describe("activity detail", () => {
+  const detail = {
+    activityName: "Morning run with Anna", locationName: "Djurgården",
+    summaryDTO: { directWorkoutRpe: 70, directWorkoutFeel: 50, minHR: 98, startLatitude: 59.3, userProfilePK: 5, aerobicTrainingEffectMessage: "IMPROVING_TEMPO", unknownMetric: 9 },
+    splitSummaries: [
+      { startLatitude: 59.3, distance: 1000.4, duration: 300.123, averageHR: 150, minHR: 140, calories: 60, intensityType: "ACTIVE", wktPolygon: "x" },
+      { duration: 60, distance: 0, intensityType: "REST", note: "n" },
+      "junk",
+      {},
+    ],
+  };
 
-  it("keeps a fixed set of numeric lap fields", () => {
-    expect(parseLaps(laps)).toEqual([
-      { lapIndex: 1, duration: 300.12, distance: 1000, averageHR: 150, intensityType: "ACTIVE" },
-      { lapIndex: 2, duration: 60, distance: 0, intensityType: "REST" },
-    ]);
-    expect(parseLaps(null)).toEqual([]);
-    expect(parseLaps({ lapDTOs: "x" })).toEqual([]);
+  it("keeps the splits' numeric fields and a short list of figures from the summary", () => {
+    expect(parseActivityDetail(detail)).toEqual({
+      laps: [
+        { duration: 300.12, distance: 1000.4, averageHR: 150, minHR: 140, calories: 60, intensityType: "ACTIVE" },
+        { duration: 60, distance: 0, intensityType: "REST" },
+      ],
+      extra: { directWorkoutRpe: 70, directWorkoutFeel: 50, minHR: 98 },
+    });
+    expect(JSON.stringify(parseActivityDetail(detail))).not.toMatch(/Anna|Djurg|59\.3|Polygon/);
   });
 
-  it("adds laps only while the summary stays inside the table's bound", () => {
+  it("reads laps from the older field names and returns nothing for a response without any", () => {
+    expect(parseActivityDetail({ lapDTOs: [{ duration: 60 }] }).laps).toEqual([{ duration: 60 }]);
+    expect(parseActivityDetail({ laps: [{ duration: 30 }] }).laps).toEqual([{ duration: 30 }]);
+    expect(parseActivityDetail(null)).toEqual({ laps: [], extra: {} });
+    expect(parseActivityDetail({ splitSummaries: "x" })).toEqual({ laps: [], extra: {} });
+  });
+
+  it("adds the detail only while the summary stays inside the table's bound", () => {
     const row = parseActivity(run)!;
-    expect(withLaps(row, parseLaps(laps)).summary.laps).toHaveLength(2);
+    const added = withDetail(row, parseActivityDetail(detail));
+    expect(added.summary.laps).toHaveLength(2);
+    expect(added.summary.directWorkoutRpe).toBe(70);
     const huge = Array.from({ length: 200 }, () => ({ lapIndex: 1, duration: 1.5 }));
     const crowded = { ...row, summary: { ...row.summary, filler: "x".repeat(ACTIVITY_SUMMARY_BYTES) } };
-    expect(withLaps(crowded as typeof row, huge as never)).toBe(crowded);
-    expect(withLaps(row, [])).toBe(row);
+    expect(withDetail(crowded as typeof row, { laps: huge as never, extra: {} })).toBe(crowded);
+    expect(withDetail(row, { laps: [], extra: {} }).summary).toEqual(row.summary);
   });
 });
 
@@ -128,6 +144,14 @@ describe("daily health", () => {
     const [entry] = parseDailyEntries(sleep, SLEEP_KEYS);
     expect(entry!.values).toEqual({ sleepTimeSeconds: 27000, deepSleepSeconds: 5400, avgHeartRate: 52.4, sleepScoreFeedback: "POSITIVE_LONGER" });
     expect(JSON.stringify(parseDailyEntries({ x: [{ calendarDate: "2026-11-20", userId: 5, sleepAlignment: { userId: 9, status: "OK" } }] }))).not.toMatch(/userId|9\b/);
+  });
+
+  it("reads resting heart rate out of the V2 daily summary and keeps no account fields from it", () => {
+    const v2 = { data: [{ calendarDate: "2026-11-20", userProfilePk: 9, uuid: "abc", heartRate: { minValue: 44, maxValue: 171, restingValue: 47, alertCount: 0 },
+      stress: { avgLevel: 31 }, respiration: { avgValue: 14.2, maxValue: 20 }, movement: { steps: { value: 9000 } } }] };
+    expect(parseDailyEntries(v2, DAILY_SUMMARY_KEYS)).toEqual([{ day: "2026-11-20", values: {
+      heartRate_minValue: 44, heartRate_maxValue: 171, heartRate_restingValue: 47, respiration_avgValue: 14.2,
+    } }]);
   });
 
   it("skips entries without a calendar day or any numbers", () => {

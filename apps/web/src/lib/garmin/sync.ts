@@ -5,7 +5,7 @@
  */
 import { GarminError, type GarminClient } from "./client";
 import {
-  mergeDaily, parseActivity, parseDailyEntries, parseLaps, SLEEP_KEYS, withLaps,
+  DAILY_SUMMARY_KEYS, mergeDaily, parseActivity, parseActivityDetail, parseDailyEntries, SLEEP_KEYS, withDetail,
   type ActivityRow, type DailyKind, type DailyRow, type DailyEntry,
 } from "./parse";
 
@@ -77,10 +77,10 @@ export async function runGarminSync(input: { client: GarminClient; store: Garmin
     for (const [index, row] of listed.entries()) {
       if (index >= LAPS_PER_RUN) { rows.push(row); continue; }
       try {
-        const laps = parseLaps(await client.activityLaps(row.garminActivityId));
-        if (laps.length === 0) skip("laps:empty");
+        const detail = parseActivityDetail(await client.activityDetail(row.garminActivityId));
+        if (detail.laps.length === 0) skip("laps:empty");
         else result.lapsFetched++;
-        rows.push(withLaps(row, laps));
+        rows.push(withDetail(row, detail));
       } catch (error) {
         if (!(error instanceof GarminError) || error.kind !== "endpoint") throw error;
         skip(refused("laps", error));
@@ -96,11 +96,12 @@ export async function runGarminSync(input: { client: GarminClient; store: Garmin
         Math.min(dayMs(state.lastHealthDay) - ACTIVITY_OVERLAP_DAYS * DAY_MS, now.getTime() - HEALTH_DAYS * DAY_MS),
       ))
       : ymd(now.getTime() - FIRST_HEALTH_DAYS * DAY_MS);
-    const entries: Record<DailyKind, DailyEntry[]> = { sleep: [], hrv: [], stress: [] };
+    const entries: Record<DailyKind, DailyEntry[]> = { sleep: [], hrv: [], stress: [], daily: [] };
+    const allowed: Partial<Record<DailyKind, ReadonlySet<string>>> = { sleep: SLEEP_KEYS, daily: DAILY_SUMMARY_KEYS };
     for (const window of dateWindows(healthFrom, today, HEALTH_WINDOW_DAYS)) {
-      for (const kind of ["sleep", "hrv", "stress"] as const) {
+      for (const kind of ["sleep", "hrv", "stress", "daily"] as const) {
         try {
-          entries[kind].push(...parseDailyEntries(await client[kind](window), kind === "sleep" ? SLEEP_KEYS : undefined));
+          entries[kind].push(...parseDailyEntries(await client[kind](window), allowed[kind]));
         } catch (error) {
           if (!(error instanceof GarminError) || error.kind !== "endpoint") throw error;
           skip(refused(kind, error));
