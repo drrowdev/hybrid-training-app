@@ -49,6 +49,25 @@ const FORMAT_VERSION = 2;
 
 const MOVEMENT_JOIN = "*, movement:movements(slug, display_name)";
 
+// PostgREST returns at most 1000 rows per request and does not say so, so every
+// list is read page by page until a short page comes back.
+const PAGE_SIZE = 1000;
+
+type PageResult = PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>;
+
+async function readAllPages(
+  page: (from: number, to: number) => PageResult,
+): Promise<{ data: unknown[] | null; error: { message: string } | null }> {
+  const rows: unknown[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const result = await page(from, from + PAGE_SIZE - 1);
+    if (result.error) return { data: null, error: result.error };
+    const batch = result.data ?? [];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
 function exportProfile(
   row: Record<string, unknown> | null,
 ): Record<string, unknown> | null {
@@ -93,6 +112,13 @@ export async function GET() {
   catch {
     return NextResponse.json({ error: "Swimming history could not be exported. Try again." }, { status: 503 });
   }
+  const all = (table: string, columns: string, order: string[], ownRows = false) =>
+    readAllPages((from, to) => {
+      let query = supabase.from(table).select(columns);
+      if (ownRows) query = query.eq("user_id", user.id);
+      for (const column of order) query = query.order(column, { ascending: true });
+      return query.range(from, to);
+    });
   const [
     profile,
     trainingMaxes,
@@ -126,44 +152,44 @@ export async function GET() {
     swimRehabBindings,
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
-    supabase.from("training_maxes").select(MOVEMENT_JOIN).order("created_at", { ascending: true }),
-    supabase.from("tm_history").select(MOVEMENT_JOIN).order("changed_at", { ascending: true }),
-    supabase.from("training_blocks").select("*").order("created_at", { ascending: true }),
-    supabase.from("planned_sessions").select("*").order("created_at", { ascending: true }),
-    supabase.from("sessions").select("*").order("performed_at", { ascending: true }),
-    supabase.from("session_movements").select(MOVEMENT_JOIN).order("added_at", { ascending: true }),
-    supabase.from("set_logs").select(MOVEMENT_JOIN).order("created_at", { ascending: true }),
-    supabase.from("cardio_logs").select(MOVEMENT_JOIN).order("created_at", { ascending: true }),
-    supabase.from("wellness").select("*").order("date", { ascending: true }),
-    supabase.from("limitations").select("*").order("started_at", { ascending: true }),
-    supabase.from("limitation_events").select("*").order("occurred_at", { ascending: true }),
-    supabase.from("priority_events").select("*").order("created_at", { ascending: true }),
-    supabase.from("bw_progress").select("*"),
-    supabase.from("bw_progression_events").select("*").order("occurred_at", { ascending: true }),
-    supabase.from("prescription_modifications").select("*"),
-    supabase.from("engine_override_events").select("*").order("occurred_at", { ascending: true }),
-    supabase.from("region_state").select("*"),
-    supabase.from("movements").select("*").eq("user_id", user.id),
+    all("training_maxes", MOVEMENT_JOIN, ["created_at", "id"]),
+    all("tm_history", MOVEMENT_JOIN, ["changed_at", "id"]),
+    all("training_blocks", "*", ["created_at", "id"]),
+    all("planned_sessions", "*", ["created_at", "id"]),
+    all("sessions", "*", ["performed_at", "id"]),
+    all("session_movements", MOVEMENT_JOIN, ["added_at", "session_id", "movement_id"]),
+    all("set_logs", MOVEMENT_JOIN, ["created_at", "id"]),
+    all("cardio_logs", MOVEMENT_JOIN, ["created_at", "id"]),
+    all("wellness", "*", ["date", "id"]),
+    all("limitations", "*", ["started_at", "id"]),
+    all("limitation_events", "*", ["occurred_at", "id"]),
+    all("priority_events", "*", ["created_at", "id"]),
+    all("bw_progress", "*", ["user_id", "family"]),
+    all("bw_progression_events", "*", ["occurred_at", "id"]),
+    all("prescription_modifications", "*", ["id"]),
+    all("engine_override_events", "*", ["occurred_at", "id"]),
+    all("region_state", "*", ["user_id", "region"]),
+    all("movements", "*", ["id"], true),
     swimmingAvailable
-      ? supabase.from("swim_plans").select("*").eq("user_id", user.id).order("created_at", { ascending: true })
+      ? all("swim_plans", "*", ["created_at", "id"], true)
       : Promise.resolve({ data: [], error: null }),
     swimmingAvailable
-      ? supabase.from("swim_workouts").select("*").eq("user_id", user.id).order("created_at", { ascending: true })
+      ? all("swim_workouts", "*", ["created_at", "id"], true)
       : Promise.resolve({ data: [], error: null }),
     swimImportsAvailable
-      ? supabase.from("swim_connections").select(connectionColumns).eq("user_id", user.id).order("created_at", { ascending: true })
+      ? all("swim_connections", connectionColumns, ["created_at", "id"], true)
       : Promise.resolve({ data: [], error: null }),
     swimImportsAvailable
-      ? supabase.from("swim_imports").select(importColumns).eq("user_id", user.id).order("received_at", { ascending: true })
+      ? all("swim_imports", importColumns, ["received_at", "id"], true)
       : Promise.resolve({ data: [], error: null }),
-    supabase.from("program_instances").select("*").eq("user_id", user.id).order("created_at", { ascending: true }),
-    supabase.from("program_recommendations").select("*").eq("user_id", user.id).order("created_at", { ascending: true }),
-    supabase.from("training_seasons").select("*").eq("user_id", user.id).order("created_at", { ascending: true }),
-    supabase.from("season_blocks").select("*").eq("user_id", user.id).order("created_at", { ascending: true }),
-    supabase.from("rehab_protocols").select("*").eq("user_id", user.id).order("created_at", { ascending: true }),
-    supabase.from("program_rehab_bindings").select("*").eq("user_id", user.id),
+    all("program_instances", "*", ["created_at", "id"], true),
+    all("program_recommendations", "*", ["created_at", "id"], true),
+    all("training_seasons", "*", ["created_at", "id"], true),
+    all("season_blocks", "*", ["created_at", "id"], true),
+    all("rehab_protocols", "*", ["created_at", "id"], true),
+    all("program_rehab_bindings", "*", ["program_instance_id", "local_protocol_id"], true),
     programsAvailable
-      ? supabase.from("swim_plan_rehab_bindings").select("*").eq("user_id", user.id)
+      ? all("swim_plan_rehab_bindings", "*", ["plan_id", "local_protocol_id"], true)
       : Promise.resolve({ data: [], error: null }),
   ]);
 

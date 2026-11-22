@@ -6179,3 +6179,8 @@ Migration 0169 adds `retarget_completed_movement()`: in one transaction it moves
 
 Migration 0170 adds 115 shared movements and their how-to text after an audit of the 336-movement library: push-up and press variations, pull-up, pulldown and row variations, arm and rear-delt work, leg and hip variations, thrusters, kettlebell work, Olympic lifts, carries, core and neck work, and extra cardio modalities. Rows are inserted with `ON CONFLICT DO NOTHING`. The existing push-up becomes a `press` so it swaps with its variations. The rollback refuses with SQLSTATE 55000 while any added movement is referenced. Cardio additions use the existing `metadata.modality` vocabulary only where the planner may substitute them; their slugs sort after the current candidates of the same kind, so existing prescriptions do not change. Clap push-up is excluded from the plyometric durability-floor roles. No planner golden snapshot changed; only the equipment-tag snapshot gained the new tags.
 
+
+## [2026-11-22] decision | Data export reads every row
+
+`GET /api/me/export` read each table with a single request, so the database's 1000-row response limit silently truncated any section larger than that (sets, sessions, session movements and cardio logs first). Each section is now read page by page, ordered by its existing sort column and then its primary key, until a short page returns. The export format and its sections are unchanged. The route test emulates the 1000-row limit and fails on the single-request version.
+
