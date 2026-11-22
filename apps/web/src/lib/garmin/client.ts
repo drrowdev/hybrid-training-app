@@ -27,7 +27,8 @@ const MESSAGES: Record<GarminErrorKind, string> = {
 };
 
 export class GarminError extends Error {
-  constructor(readonly kind: GarminErrorKind) {
+  /** `status` is Garmin's HTTP status for a refused request; it carries no content. */
+  constructor(readonly kind: GarminErrorKind, readonly status?: number) {
     super(MESSAGES[kind]);
     this.name = "GarminError";
   }
@@ -93,11 +94,11 @@ export function createGarminClient(options: GarminClientOptions): GarminClient {
   }
 
   function refuse(status: number, auth: boolean): never {
-    if (status === 401 || (auth && (status === 400 || status === 403))) throw new GarminError("key_rejected");
-    if (status === 429) throw new GarminError("rate_limited");
-    if (status >= 500) throw new GarminError("unavailable");
-    if (!auth && (status === 400 || status === 403 || status === 404)) throw new GarminError("endpoint");
-    throw new GarminError("error");
+    if (status === 401 || (auth && (status === 400 || status === 403))) throw new GarminError("key_rejected", status);
+    if (status === 429) throw new GarminError("rate_limited", status);
+    if (status >= 500) throw new GarminError("unavailable", status);
+    if (!auth && (status === 400 || status === 403 || status === 404)) throw new GarminError("endpoint", status);
+    throw new GarminError("error", status);
   }
 
   async function token(): Promise<string> {

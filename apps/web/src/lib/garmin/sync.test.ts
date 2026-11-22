@@ -105,14 +105,20 @@ describe("Garmin sync run", () => {
     expect(store.activities.get(100 + LAPS_PER_RUN + 2)!.summary).not.toHaveProperty("laps");
   });
 
-  it("carries on when Garmin refuses laps or one health source, and says so", async () => {
-    const refuse = () => { throw new GarminError("endpoint"); };
-    const { client } = fakeClient({ activityLaps: async () => refuse(), hrv: async () => refuse() });
+  it("carries on when Garmin refuses laps or one health source, and says so with the status it sent", async () => {
+    const refuse = (status?: number) => () => { throw new GarminError("endpoint", status); };
+    const { client } = fakeClient({ activityLaps: async () => refuse(404)(), hrv: async () => refuse()() });
     const store = memoryStore();
     const result = await runGarminSync({ client, store: store.api, now: NOW });
-    expect(result).toMatchObject({ status: "ok", activities: 2, lapsFetched: 0, skipped: ["laps", "hrv"] });
+    expect(result).toMatchObject({ status: "ok", activities: 2, lapsFetched: 0, skipped: ["laps:404", "hrv"] });
     expect(store.activities.get(1)!.summary).not.toHaveProperty("laps");
     expect(store.days.get("2026-11-20")!.summary).toEqual({ sleep: { sleepTimeSeconds: 27000 } });
+  });
+
+  it("names laps Garmin answered without any, instead of counting them as fetched", async () => {
+    const { client } = fakeClient({ activityLaps: async () => ({ lapDTOs: [] }) });
+    const result = await runGarminSync({ client, store: memoryStore().api, now: NOW });
+    expect(result).toMatchObject({ lapsFetched: 0, skipped: ["laps:empty"] });
   });
 
   it.each<[GarminErrorKind, GarminSyncStatus]>([

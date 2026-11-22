@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  ACTIVITY_SUMMARY_BYTES, DAILY_SUMMARY_BYTES, mergeDaily, parseActivity, parseDailyEntries, parseLaps, withLaps,
+  ACTIVITY_SUMMARY_BYTES, DAILY_SUMMARY_BYTES, mergeDaily, parseActivity, parseDailyEntries, parseLaps, SLEEP_KEYS, withLaps,
 } from "./parse";
 
 const run = {
@@ -40,11 +40,16 @@ describe("parseActivity", () => {
     expect(JSON.stringify(row)).not.toMatch(/Anna|Djurg|felt heavy/);
   });
 
-  it("keeps only numbers and booleans from an activity", () => {
-    const { summary } = parseActivity({ ...run, manufacturer: "GARMIN", hasSplits: true, steps: "12" })!;
-    expect(summary).toMatchObject({ hasSplits: true });
-    expect(summary).not.toHaveProperty("manufacturer");
-    expect(summary).not.toHaveProperty("steps");
+  it("keeps only numbers from an activity: no flags, text or identifiers", () => {
+    const { summary } = parseActivity({
+      ...run, manufacturer: "GARMIN", hasImages: false, isFavorite: true, pr: false, steps: "12",
+      sportTypeId: 1, parentPK: 7, userProfileId: 5, totalReps: 120, totalSets: 12,
+    })!;
+    expect(summary).toMatchObject({ totalReps: 120, totalSets: 12, averageHR: 148 });
+    for (const key of ["manufacturer", "hasImages", "isFavorite", "pr", "steps", "sportTypeId", "parentPK", "userProfileId"]) {
+      expect(summary, key).not.toHaveProperty(key);
+    }
+    expect(Object.values(summary).every((value) => typeof value === "number")).toBe(true);
   });
 
   it("refuses an activity it cannot place or identify", () => {
@@ -113,6 +118,16 @@ describe("daily health", () => {
   it("keeps status words short and upper-case and drops other text", () => {
     const [entry] = parseDailyEntries([{ calendarDate: "2026-11-20", status: "LOW", feedback: "Slept badly after the party", mood: "tired" }]);
     expect(entry!.values).toEqual({ status: "LOW" });
+  });
+
+  it("keeps only the sleep figures the coach reads, so Garmin's account and advice fields never reach the table", () => {
+    const sleep = { dailySleepSummaries: [{ dailySleepDTO: {
+      calendarDate: "2026-11-20", sleepTimeSeconds: 27000, deepSleepSeconds: 5400, avgHeartRate: 52.4, sleepScoreFeedback: "POSITIVE_LONGER",
+      sleepVersion: 2, sleepAlignment_userId: 99, nextSleepNeed_actual: 480, sleepNeed_baseline: 480, retro: false,
+    } }] };
+    const [entry] = parseDailyEntries(sleep, SLEEP_KEYS);
+    expect(entry!.values).toEqual({ sleepTimeSeconds: 27000, deepSleepSeconds: 5400, avgHeartRate: 52.4, sleepScoreFeedback: "POSITIVE_LONGER" });
+    expect(JSON.stringify(parseDailyEntries({ x: [{ calendarDate: "2026-11-20", userId: 5, sleepAlignment: { userId: 9, status: "OK" } }] }))).not.toMatch(/userId|9\b/);
   });
 
   it("skips entries without a calendar day or any numbers", () => {

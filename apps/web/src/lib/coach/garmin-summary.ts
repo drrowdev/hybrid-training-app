@@ -35,8 +35,11 @@ export type GarminActivityView = {
   heart: { avgBpm: number | null; maxBpm: number | null; aerobicEffect: number | null; anaerobicEffect: number | null } | null;
 };
 export type GarminWeek = { weekStart: string; sessions: number; minutes: Record<GarminModality, number> };
-export type GarminDay = { date: string; sleepHours: number | null; restingBpm: number | null; hrvMs: number | null; hrvStatus: string | null; stress: number | null };
-export type GarminDayAverages = { sleepHours: number | null; restingBpm: number | null; hrvMs: number | null; stress: number | null };
+export type GarminDay = {
+  date: string; sleepHours: number | null; sleepBpm: number | null; restingBpm: number | null;
+  hrvMs: number | null; hrvStatus: string | null; stress: number | null;
+};
+export type GarminDayAverages = { sleepHours: number | null; sleepBpm: number | null; restingBpm: number | null; hrvMs: number | null; stress: number | null };
 export type GarminHealth = { days: GarminDay[]; avg7: GarminDayAverages; avg28: GarminDayAverages };
 
 export type GarminSummary = {
@@ -98,7 +101,7 @@ function averages(days: GarminDay[]): GarminDayAverages {
     const values = days.map(pick).filter((value): value is number => value !== null);
     return values.length === 0 ? null : round(values.reduce((sum, value) => sum + value, 0) / values.length);
   };
-  return { sleepHours: mean((day) => day.sleepHours), restingBpm: mean((day) => day.restingBpm), hrvMs: mean((day) => day.hrvMs), stress: mean((day) => day.stress) };
+  return { sleepHours: mean((day) => day.sleepHours), sleepBpm: mean((day) => day.sleepBpm), restingBpm: mean((day) => day.restingBpm), hrvMs: mean((day) => day.hrvMs), stress: mean((day) => day.stress) };
 }
 
 function dayOf(row: Row): GarminDay | null {
@@ -113,6 +116,7 @@ function dayOf(row: Row): GarminDay | null {
   return {
     date,
     sleepHours: seconds === null ? null : round(seconds / 3600),
+    sleepBpm: num(sleep, "avgHeartRate"),
     restingBpm: first(num(sleep, "restingHeartRate"), num(hrv, "restingHeartRate")),
     hrvMs: first(num(hrv, "lastNightAvg"), num(sleep, "avgOvernightHrv")),
     hrvStatus: status,

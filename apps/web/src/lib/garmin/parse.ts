@@ -1,13 +1,13 @@
 /**
  * Garmin response → stored rows (ADR 0090). Pure.
  *
- * Garmin's field names are read tolerantly: a row is kept when it carries the few fields the app
- * filters on, and the rest of what Garmin sent is kept only as numbers, booleans and short
- * upper-case status words. Names, notes, places, device and account identifiers and tracks are never
- * kept, whatever the response contains.
+ * A row is kept when it carries the few fields the app filters on, and the rest of what Garmin sent
+ * is kept only as numbers and short upper-case status words; flags, names, notes, places, device and
+ * account identifiers and tracks are never kept, whatever the response contains. Sleep is further
+ * limited to the figures the coach reads, because Garmin's sleep response carries account fields.
  */
 
-export type SummaryValue = number | boolean | string;
+export type SummaryValue = number | string;
 export interface Summary { [key: string]: SummaryValue | Summary | Summary[] }
 
 export interface ActivityRow {
@@ -31,8 +31,17 @@ const MAX_LAPS = 120;
 
 const KEY = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
 const STATUS_WORD = /^[A-Z][A-Z0-9_]{0,31}$/;
-const WITHHELD = /(name|note|description|comment|latitude|longitude|location|owner|userprofile|device|uuid|polyline|url|email|timezone|timestamp)/i;
+const WITHHELD = /(name|note|description|comment|latitude|longitude|location|owner|user|device|uuid|polyline|url|email|timezone|timestamp)/i;
+/** Keys that end in an identifier suffix, such as `sportTypeId` or `parentPK`. */
+const ID_SUFFIX = /(Id|ID|Pk|PK)$/;
 const IDENTIFIERS = new Set(["activityId", "id"]);
+/** The sleep figures kept; everything else Garmin sends in its sleep response is dropped. */
+export const SLEEP_KEYS: ReadonlySet<string> = new Set([
+  "sleepTimeSeconds", "deepSleepSeconds", "lightSleepSeconds", "remSleepSeconds", "awakeSleepSeconds", "napTimeSeconds",
+  "awakeCount", "avgHeartRate", "restingHeartRate", "avgSleepStress", "averageSpO2Value", "lowestSpO2Value",
+  "averageRespirationValue", "lowestRespirationValue", "highestRespirationValue", "breathingDisruptionSeverity",
+  "sleepScoreFeedback", "sleepScoreInsight",
+]);
 const LAP_KEYS = [
   "lapIndex", "duration", "movingDuration", "distance", "averageSpeed", "averageHR", "maxHR",
   "elevationGain", "elevationLoss", "averagePower", "averageRunCadence", "averageBikeCadence",
@@ -44,16 +53,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const round = (value: number, places = 4) => Math.round(value * 10 ** places) / 10 ** places;
 const size = (value: unknown) => JSON.stringify(value).length;
 
-interface SummariseOptions { statusWords?: boolean; nested?: boolean; maxKeys: number }
+interface SummariseOptions { statusWords?: boolean; nested?: boolean; maxKeys: number; allow?: ReadonlySet<string> }
 
 function summarise(raw: unknown, options: SummariseOptions): Summary {
   const out: Summary = {};
   if (!isRecord(raw)) return out;
   let count = 0;
   const take = (key: string, value: unknown) => {
-    if (count >= options.maxKeys || !KEY.test(key) || WITHHELD.test(key) || IDENTIFIERS.has(key)) return;
+    if (count >= options.maxKeys || !KEY.test(key) || WITHHELD.test(key) || ID_SUFFIX.test(key) || IDENTIFIERS.has(key)) return;
+    if (options.allow && !options.allow.has(key)) return;
     if (typeof value === "number" && Number.isFinite(value)) out[key] = round(value);
-    else if (typeof value === "boolean") out[key] = value;
     else if (options.statusWords && typeof value === "string" && STATUS_WORD.test(value)) out[key] = value;
     else return;
     count++;
@@ -147,9 +156,9 @@ function entriesOf(body: unknown): Record<string, unknown>[] {
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** One value set per calendar day from a sleep, HRV or stress response. */
-export function parseDailyEntries(body: unknown): DailyEntry[] {
-  const options = { statusWords: true, nested: true, maxKeys: DAILY_KEYS };
+/** One value set per calendar day from a sleep, HRV or stress response; `allow` limits which fields are kept. */
+export function parseDailyEntries(body: unknown, allow?: ReadonlySet<string>): DailyEntry[] {
+  const options = { statusWords: true, nested: true, maxKeys: DAILY_KEYS, allow };
   const out: DailyEntry[] = [];
   for (const entry of entriesOf(body)) {
     const inner = isRecord(entry.dailySleepDTO) ? entry.dailySleepDTO : entry;

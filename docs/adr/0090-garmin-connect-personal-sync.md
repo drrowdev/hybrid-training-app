@@ -53,12 +53,22 @@ carries counts, the skipped parts and the days left on the key.
 
 **Stored, and not stored.** Summaries only: sport, time, duration, distance, heart
 rate, lap splits and recovery numbers. No GPS tracks, no FIT files, no names or
-notes. Garmin's response field names are not confirmed in advance, so the parsers
-are tolerant: a row needs an activity id and a start time, and everything else is
-kept only as a number, a boolean or a short upper-case status word, with names,
-notes, places, device and account identifiers dropped by key whatever Garmin
-sends. Laps keep a fixed set of numeric fields. The owner's first live pull shows
-which fields Garmin sent, and the parsers are adjusted from that.
+notes. A row needs an activity id and a start time, and everything else is kept
+only as a number or a short upper-case status word. Flags, names, notes, places,
+and device and account identifiers are dropped by key whatever Garmin sends,
+including any key that names a user or ends in an identifier suffix. Sleep is
+limited to a fixed list of figures, because Garmin's sleep response carries
+account and advice fields. Laps keep a fixed set of numeric fields.
+
+The owner's first live pull (76 activities, 28 days) showed what Garmin sends:
+activity summaries carry heart rate, training effect, heart-rate zones and
+sport-specific numbers (sets and reps for strength, pool length and SWOLF for
+swims, power and running dynamics for runs); sleep carries no resting heart rate,
+only the average during sleep; the first version stored an account identifier
+from the sleep response, so the key filter and the sleep list were added and the
+rows were pulled again. The sync response names any part Garmin refused or
+returned empty with its HTTP status, such as `laps:404`, and each run writes one
+content-free log line with the same counts.
 
 ## Schema
 
