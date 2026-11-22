@@ -23,6 +23,21 @@ The three research files. Never edited; new sources appended here when ingested.
 
 The maintained-by-AI layer. These pages are rewritten as new sources arrive; they cite raw sources via the index. The eventual home is `docs/knowledge/` in the repo.
 
+- [ADR 0088: Coach memory and proposal storage](../adr/0088-coach-memory-and-proposals.md)
+  records the append-only coach memory ledger with one author per kind, the
+  digest-bound proposal table, RLS, the data export and the refusing down-migration.
+  Additive migration 0171 is unapplied; no coach or model reads or writes it yet.
+- [ADR 0089: Coach model access and health-data policy](../adr/0089-coach-model-access-and-health-data.md)
+  records what a model provider may receive, split into a training tier and a
+  consent-gated health tier, the Azure EU deployments of GPT-6.2 Astra for plans
+  and Sol for routine work, and the evaluation behind that choice. Proposed.
+- [ADR 0090: Garmin Connect personal sync for the coach](../adr/0090-garmin-connect-personal-sync.md)
+  records a read-only pull of the owner's Garmin activities and daily health into
+  three RLS-protected tables, with the key kept in a server variable and a separate
+  consent before any of it reaches a model. Accepted. Migration 0172, the sync, the
+  export sections and the coach summary are built and tested offline; the migration
+  is unapplied and no live pull has run.
+
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,
   program-owned load settings, shared all-type rehab attachments and unused-down

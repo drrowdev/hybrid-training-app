@@ -21,6 +21,7 @@ import { syntheticCourse } from "./course-fixtures";
 import { previewPrivateSwimCourse, importPrivateSwimCourse, previewPrivateSwimEdit, savePrivateSwimEdit } from "../course-actions";
 import * as courseCapability from "../course-capability";
 import { planPrivateSwimCourse } from "../course-planning";
+import { proposePoolMove } from "@/lib/coach/prototype";
 
 const mock = vi.hoisted(() => ({
   user: { id: "00000000-0000-4000-8000-000000000001" } as { id: string } | null,
@@ -474,6 +475,55 @@ describe("ADR0079 server actions", () => {
     if (change === "limitation") vi.mocked(assertSwimSafety).mockRejectedValueOnce(new Error("Review an active limitation."));
     expect(await applySwimDateEdit(result.preview!)).toHaveProperty("error");
     expect(storage.updateSwimPlan).not.toHaveBeenCalled();
+  });
+  it("reviews a coach-proposed swim move again after a hybrid calendar edit, then replays the approved save", async () => {
+    const { plan, workouts } = swimFixture();
+    const workout = workouts[2]!;
+    const today = "2026-09-12";
+    vi.setSystemTime(new Date(`${today}T12:00:00Z`));
+    const blackout = { weekday: 0, from: "2026-09-14", through: "2026-09-27" };
+    const candidate = {
+      id: workout.id, date: workout.scheduled_date, status: "scheduled",
+      planId: plan.id, planRevision: plan.revision, workoutRevision: workout.revision,
+      range: { min: "2026-09-14", max: "2026-09-20" },
+    } as const;
+    const propose = (entries: TrainingCommitment[]) => {
+      const move = proposePoolMove(today, blackout, [candidate], entries);
+      if (!move) throw new Error("Expected an available date");
+      return move;
+    };
+    const first = (await previewSwimDateEdit(propose([]))).preview!;
+    expect(first).toMatchObject({ previousDate: "2026-09-14", date: "2026-09-15" });
+    expect(storage.updateSwimPlan).not.toHaveBeenCalled();
+
+    const entries: TrainingCommitment[] = [{
+      id: "hybrid", source: "primary", programId: "fixture-hybrid",
+      date: first.date, title: "Hybrid workout", state: "scheduled",
+    }];
+    vi.mocked(loadTrainingSchedule).mockResolvedValue({ revision: "b".repeat(32), entries });
+    expect(await applySwimDateEdit(first)).toMatchObject({ errorCode: "validation" });
+    expect(storage.updateSwimPlan).not.toHaveBeenCalled();
+
+    const fresh = (await previewSwimDateEdit(propose(entries))).preview!;
+    expect(fresh).toMatchObject({ date: "2026-09-16", warnings: [] });
+    const view = mockSavedPlan();
+    expect(await applySwimDateEdit(fresh)).toEqual({ ok: true, view });
+    const update = vi.mocked(storage.updateSwimPlan).mock.calls[0]![1];
+    expect(update.workouts).toEqual([{
+      id: workout.id, expected_revision: workout.revision, scheduled_date: fresh.date,
+      slot: workout.slot, definition: workout.definition,
+    }]);
+    expect(update.state.decisions.at(-1)).toMatchObject({
+      id: fresh.id, reason: fresh.reason, inputSnapshot: { previousDate: first.previousDate },
+    });
+
+    vi.mocked(scheduleReplay).mockResolvedValueOnce({ applied: true });
+    vi.spyOn(queries, "loadSwimHubView").mockResolvedValueOnce(view);
+    expect(await applySwimDateEdit(fresh)).toEqual({ ok: true, view });
+    expect(vi.mocked(scheduleReplay).mock.calls.at(-1)?.slice(1)).toEqual([
+      update.scheduleReview?.requestId, "swim-update", fresh,
+    ]);
+    expect(storage.updateSwimPlan).toHaveBeenCalledTimes(1);
   });
   it("DC-K4/DC-SW5 previews an explicit week before any results, then saves only that reviewed week", async () => {
     const { plan, workouts } = swimFixture();

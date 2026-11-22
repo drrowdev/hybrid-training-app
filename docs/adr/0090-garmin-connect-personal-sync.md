@@ -1,0 +1,137 @@
+# ADR 0090: Garmin Connect personal sync for the coach
+
+Date: 2026-11-22
+Status: Accepted by the owner on 2026-11-22. Migration 0172, the sync client, the
+cron route, the export sections, the coach summary and the `garmin-ai` consent are
+built and tested offline. The migration is unapplied and no live pull has run.
+
+## Why
+
+The app holds only part of what the athlete has done. Runs, swims, HYROX
+sessions and daily recovery are recorded by the watch, and the head coach needs
+them to plan and to adapt. Garmin re-opened its Connect Developer Program in
+October 2026 with a free Personal tier that gives an individual instant access
+to their own activities (JSON and FIT) and health data (JSON), by pull only.
+
+## Decision
+
+Read-only. The server pulls the owner's activity summaries and daily health from
+the Garmin Connect Personal API into the database, and the coach reads from
+there. Nothing is written back to the watch; pushing workouts stays with ADR 0079.
+
+**Scope is one athlete.** Garmin states the Personal API is for an individual's
+own data and not for commercial applications serving several users. The key
+therefore belongs to the owner. Before anyone else connects, the integration
+moves to a Developer Program tier with per-user OAuth and token storage, which is
+a new ADR.
+
+**Credentials stay out of the database.** The Personal API key is a server
+environment variable (`GARMIN_PERSONAL_API_KEY`) and `GARMIN_PERSONAL_USER_ID`
+names the one account it serves. Each sync run exchanges the key for a bearer
+token at the token endpoint; tokens last 24 hours, have no refresh and are never
+stored. The key is shown once by Garmin and expires after 30 days, 90 days, 180
+days or a year, so `GARMIN_PERSONAL_KEY_EXPIRES_ON` lets the sync report a key
+that is close to expiring.
+
+**Sync.** A cron route, `/api/cron/garmin-sync`, authorised by `CRON_SECRET` like
+the existing ones, writes with the service role. Each run:
+
+1. Requests a token, then lists activities since the last sync minus a three-day
+   overlap (the last 90 days on the first run) and fetches the splits of the
+   newest 40 of them.
+2. Requests daily sleep, HRV and stress for the last 14 days, or the last 27 days
+   on the first run, in windows of at most 28 days. After a gap it reaches back
+   to three days before the last day it stored, up to 90 days.
+3. Upserts by Garmin's own identifiers, so a repeat changes nothing.
+4. Records a status code, never content. A rejected key, rate limiting or an
+   outage ends the run with that status and keeps the previous checkpoint; a
+   refusal of one request (splits, or one health source) is skipped and named in
+   the response.
+
+The cron runs once a day at 05:30 UTC, which any Vercel plan allows. The response
+carries counts, the skipped parts and the days left on the key.
+
+**Stored, and not stored.** Summaries only: sport, time, duration, distance, heart
+rate, lap splits and recovery numbers. No GPS tracks, no FIT files, no names or
+notes. Garmin's response field names are not confirmed in advance, so the parsers
+are tolerant: a row needs an activity id and a start time, and everything else is
+kept only as a number, a boolean or a short upper-case status word, with names,
+notes, places, device and account identifiers dropped by key whatever Garmin
+sends. Laps keep a fixed set of numeric fields. The owner's first live pull shows
+which fields Garmin sent, and the parsers are adjusted from that.
+
+## Schema
+
+All three tables have `user_id uuid not null references auth.users on delete
+cascade`. Following plan section 6.8, a top-level column exists only where the
+application filters or orders by it; everything else sits in `summary`.
+
+| Table | Columns | Why they are columns |
+|---|---|---|
+| `garmin_activities` | `id uuid pk`, `user_id`, `garmin_activity_id bigint`, `started_at timestamptz`, `sport text`, `duration_s integer`, `distance_m real`, `summary jsonb` (at most 64 KB), `fetched_at timestamptz`; unique `(user_id, garmin_activity_id)` | Windowing by date, filtering by sport, load totals. |
+| `garmin_daily_health` | `user_id`, `day date`, `summary jsonb` (sleep, resting heart rate, overnight HRV, stress), `fetched_at`; primary key `(user_id, day)` | Daily lookups. |
+| `garmin_sync_state` | `user_id pk`, `last_activity_at timestamptz`, `last_health_day date`, `last_run_at timestamptz`, `last_status text` | Where the next run resumes and what the last one did. |
+
+Removal: each column is dropped with its table, and the tables go with the
+account. All are observable from outside the engine through the coach summary and
+the data export.
+
+**Row-level security.** Every table enables RLS with `user_id = auth.uid()`.
+`authenticated` receives SELECT and DELETE only, so the athlete can read and erase
+their rows; INSERT and UPDATE are granted to no role but the service role, which
+the cron uses. A two-user test proves one athlete cannot read, change or insert
+another's rows.
+
+## Relation to existing data
+
+No merge with `sessions` or `cardio_logs` in version one. The coach reads Garmin
+rows directly. When an in-app session starts within 30 minutes of a Garmin
+activity they count as one session: the coach summary marks the Garmin activity
+`inApp`, keeps the app's log as the record of sets, and leaves it out of the
+watch-only weekly load, so nothing is counted twice. Strava is not involved; its
+imported rows are excluded from the coach because its API policy bars feeding
+them to an AI, and a Garmin activity is therefore never matched against one.
+
+## What the coach receives
+
+A `garmin` field of the model payload holds the last four weeks of activities
+(sport, duration, distance, pace, laps and whether the app also logged it) and
+twelve weeks of watch-only minutes by modality. Heart-rate and training-effect
+figures per activity, and daily sleep, resting heart rate, HRV and stress with
+seven- and twenty-eight-day averages, are health information and need health
+consent as well. HYROX laps become station and run splits when the activity
+records them. Both tables are in the data export, its format document and its test.
+
+## Garmin's terms
+
+Garmin's developer agreement allows processing by AI systems when the privacy
+policy carries an AI transparency statement and the user gives explicit
+consent, withdrawable at any time, before processing starts. So any Garmin-derived
+data reaches the model only under a separate Garmin consent kept in the same
+ledger as health consent, under its own topic, and the manifest of every call
+records whether Garmin data was sent or held back. Disconnecting means deleting the key and erasing
+the Garmin rows if the athlete asks. Garmin attribution follows its brand
+guidelines wherever Garmin-derived data is shown. The repository has no privacy
+policy yet, and one is required before anyone but the owner uses the coach. The
+Personal tier's own terms are read when the key is created, since this design
+rests on the template agreement.
+
+## Build order
+
+1. Migration 0172 with RLS, the rollback and `rls.mjs` cases for the two-user
+   test. Done; checked on a real Postgres engine with an `auth.uid()` shim.
+2. Token and paging client, tested against a fake Garmin server, including key
+   expiry, a 401 mid-run and range limits. Done.
+3. The cron route, idempotent and content-free in its logs and errors. Done.
+4. Export section, format document and test. Done.
+5. Coach summary from the export, the Garmin consent and the duplicate rule.
+   Done; `coach:plan --garmin` previews what would be sent.
+6. A live pull by the owner, reported as counts only. Waiting on the key.
+
+## Consequences
+
+- The owner creates the key on Garmin Connect and sets three variables; nothing
+  else touches Garmin credentials.
+- The key expires and needs renewing at least once a year.
+- Outbound calls stay governed by the manifest and daily cap of ADR 0089.
+- Moving to more than one athlete needs a new ADR.

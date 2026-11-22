@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+import { assembleCoachContext } from "./context";
+import { prepareModelPayload, type ModelInput } from "./outbound";
+import {
+  askCoach, CoachProviderError, memoryLedger, type AzureConfig, type CoachCall, type ProviderErrorCode, type Send, type SendResponse,
+} from "./provider";
+
+const context = assembleCoachContext({
+  today: "2026-11-22",
+  profile: { trainingDaysPerWeek: 5, allowsTwoADays: true },
+  limitations: { read: "ok", active: 1 },
+  goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
+  programs: [{ endsOn: "2027-01-10" }],
+  upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000,
+  swim: { plans: 1 }, readiness: { latestDate: "2026-11-21" },
+});
+const input: ModelInput = {
+  today: "2026-11-22", context, memory: [], limitations: [{ label: "deep squat", patterns: ["squat"] }],
+  identity: ["Sam Example"],
+};
+
+const config: AzureConfig = {
+  baseUrl: "https://coach.openai.azure.com/openai/v1", deployment: "gpt-6-2-astra", apiKey: "secret-key-123",
+  price: { inputPerMTok: 2.4, outputPerMTok: 12 }, dailyCapUsd: 1, maxOutputTokens: 4000, timeoutMs: 5000,
+  reasoningEffort: "xhigh",
+};
+
+const ok = (text = '{"ok":true}', usage = { input_tokens: 2000, output_tokens: 500 }): SendResponse => ({
+  status: 200, headers: { "x-request-id": "req-1" },
+  text: JSON.stringify({ status: "completed", output: [{ content: [{ type: "output_text", text }] }], usage }),
+});
+const status = (code: number, headers: Record<string, string> = {}, body: unknown = {}): SendResponse =>
+  ({ status: code, headers, text: JSON.stringify(body) });
+
+type Seen = { url: string; headers: Record<string, string>; body: Record<string, unknown>; timeoutMs: number };
+function fakeSend(...responses: (SendResponse | Error)[]) {
+  const seen: Seen[] = [];
+  const queue = [...responses];
+  const send: Send = async (request) => {
+    seen.push({ url: request.url, headers: request.headers, body: JSON.parse(request.body) as Record<string, unknown>, timeoutMs: request.timeoutMs });
+    const next = queue.shift() ?? ok();
+    if (next instanceof Error) throw next;
+    return next;
+  };
+  return { send, seen };
+}
+
+const callWith = (overrides: Partial<CoachCall> = {}): CoachCall =>
+  ({ system: "You are the coach.", task: "Review the week.", prepared: prepareModelPayload(input, { granted: true }), day: "2026-11-22", ...overrides });
+const failure = async (promise: Promise<unknown>): Promise<CoachProviderError> => {
+  try { await promise; } catch (error) { if (error instanceof CoachProviderError) return error; throw error; }
+  throw new Error("expected a provider error");
+};
+const code = async (promise: Promise<unknown>): Promise<ProviderErrorCode> => (await failure(promise)).code;
+const noSleep = async () => {};
+
+describe("coach provider", () => {
+  it("sends the prepared body with nothing stored and the configured effort, and reports usage and cost", async () => {
+    const { send, seen } = fakeSend(ok());
+    const call = callWith();
+    const result = await askCoach(config, call, { send, ledger: memoryLedger() });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.url).toBe("https://coach.openai.azure.com/openai/v1/responses");
+    expect(seen[0]!.headers["api-key"]).toBe("secret-key-123");
+    expect(seen[0]!.timeoutMs).toBe(5000);
+    expect(seen[0]!.body).toMatchObject({
+      model: "gpt-6-2-astra", store: false, max_output_tokens: 4000, instructions: "You are the coach.", reasoning: { effort: "xhigh" },
+    });
+    expect(seen[0]!.body["input"]).toContain(call.prepared.body);
+    expect(result.text).toBe('{"ok":true}');
+    expect(result.requestId).toBe("req-1");
+    expect(result.costUsd).toBeCloseTo((2000 * 2.4 + 500 * 12) / 1_000_000, 10);
+    expect(result.manifest.sha256).toBe(call.prepared.manifest.sha256);
+  });
+
+  it("leaves reasoning out of the request when no effort is configured", async () => {
+    const { send, seen } = fakeSend(ok());
+    const plain: AzureConfig = { ...config };
+    delete plain.reasoningEffort;
+    await askCoach(plain, callWith(), { send, ledger: memoryLedger() });
+    expect(seen[0]!.body).not.toHaveProperty("reasoning");
+  });
+
+  it("DC-K4 refuses a payload that was not built by the outbound policy or was edited afterwards", async () => {
+    const { send, seen } = fakeSend();
+    const built = prepareModelPayload(input, { granted: false });
+    const forged = { ...built };
+    expect(await code(askCoach(config, callWith({ prepared: forged }), { send, ledger: memoryLedger() }))).toBe("not_prepared");
+    const edited = prepareModelPayload(input, { granted: false });
+    edited.body = edited.body.replace("2026-11-22", "2026-11-23 sam@example.com");
+    expect(await code(askCoach(config, callWith({ prepared: edited }), { send, ledger: memoryLedger() }))).toBe("payload_changed");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("refuses an endpoint that is not https", async () => {
+    const { send, seen } = fakeSend();
+    const insecure = { ...config, baseUrl: "http://coach.openai.azure.com/openai/v1" };
+    expect(await code(askCoach(insecure, callWith(), { send, ledger: memoryLedger() }))).toBe("insecure_endpoint");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("scrubs contact details and the athlete's names from the typed question", async () => {
+    const { send, seen } = fakeSend(ok());
+    await askCoach(config, callWith({ task: "Sam Example here, mail sam@example.com or +358 40 123 4567: can I swim Friday?", identity: ["Sam Example"] }), { send, ledger: memoryLedger() });
+    expect(String(seen[0]!.body["input"])).not.toMatch(/Sam Example|sam@example|358/);
+    expect(String(seen[0]!.body["input"])).toContain("can I swim Friday?");
+  });
+
+  it("stops before calling when the day's cap would be passed, and counts what each call cost", async () => {
+    const { send, seen } = fakeSend(ok(), ok());
+    const ledger = memoryLedger();
+    const tight = { ...config, dailyCapUsd: 0.055 };
+    await askCoach(tight, callWith(), { send, ledger });
+    expect(await ledger.spentUsd("2026-11-22")).toBeCloseTo((2000 * 2.4 + 500 * 12) / 1_000_000, 10);
+    expect(await code(askCoach(tight, callWith(), { send, ledger }))).toBe("over_budget");
+    expect(seen).toHaveLength(1);
+    await askCoach(tight, callWith({ day: "2026-11-23" }), { send, ledger });
+    expect(seen).toHaveLength(2);
+  });
+
+  it("retries a rate limit and a server error but not a client error", async () => {
+    const waits: number[] = [];
+    const sleep = async (millis: number) => { waits.push(millis); };
+    const { send, seen } = fakeSend(status(429, { "retry-after": "2" }), status(503), ok());
+    const result = await askCoach(config, callWith(), { send, sleep, ledger: memoryLedger() });
+    expect(result.text).toBe('{"ok":true}');
+    expect(seen).toHaveLength(3);
+    expect(waits).toEqual([2000, 1000]);
+
+    const bad = fakeSend(status(400, {}, { error: { code: "content_filter" } }), ok());
+    const error = await failure(askCoach(config, callWith(), { send: bad.send, sleep: noSleep, ledger: memoryLedger() }));
+    expect([error.code, error.status, error.message]).toEqual(["http", 400, "The model returned HTTP 400 (content_filter)."]);
+    expect(bad.seen).toHaveLength(1);
+  });
+
+  it("gives up after the retries and reports a timeout, without echoing the key or the context", async () => {
+    const down = fakeSend(status(500), status(500), status(500));
+    const error = await failure(askCoach(config, callWith(), { send: down.send, sleep: noSleep, ledger: memoryLedger() }));
+    expect(error.status).toBe(500);
+    const slow = fakeSend(new DOMException("slow", "TimeoutError"));
+    const late = await failure(askCoach(config, callWith(), { send: slow.send, sleep: noSleep, ledger: memoryLedger() }));
+    expect(late.code).toBe("timeout");
+    for (const message of [error.message, late.message]) expect(message).not.toMatch(/secret-key|squat|2026-11-22/);
+  });
+
+  it("treats an empty or cut-off reply as a failure but still counts its cost", async () => {
+    const ledger = memoryLedger();
+    const cut: SendResponse = {
+      status: 200, headers: {},
+      text: JSON.stringify({ status: "incomplete", output: [{ content: [{ type: "output_text", text: "{" }] }], usage: { input_tokens: 100, output_tokens: 4000 } }),
+    };
+    expect(await code(askCoach(config, callWith(), { send: fakeSend(cut).send, ledger }))).toBe("bad_response");
+    expect(await ledger.spentUsd("2026-11-22")).toBeGreaterThan(0.04);
+  });
+});

@@ -83,6 +83,11 @@ covered table is dropped or an excluded (secret/derived) table leaks in.
   "engine_override_events": [],
   "region_state": [],
   "custom_movements": [],
+  "coach_memory": [],
+  "coach_proposals": [],
+  "garmin_activities": [],
+  "garmin_daily_health": [],
+  "garmin_sync_state": [],
 
   "excluded": {
     "secrets": ["swim_connections.token_hash"],
@@ -99,6 +104,12 @@ covered table is dropped or an excluded (secret/derived) table leaks in.
 Every array is **RLS-scoped**: the route uses the user-scoped Supabase client,
 so each query returns only the requesting user's own rows — never another
 user's, never the global catalog.
+
+Every array is complete. Tables that grow over time (sessions, set and cardio
+logs, planned sessions, program instances, swim workouts and imports, events)
+are read in pages of 1,000 with a total order, so a long history is not cut at
+the server's row cap. If any page cannot be read the route returns `503`
+instead of a partial file.
 
 | Section                      | Source table                 | What it is                                                                 |
 | ---------------------------- | ---------------------------- | -------------------------------------------------------------------------- |
@@ -134,6 +145,11 @@ user's, never the global catalog.
 | `engine_override_events`     | `engine_override_events`     | Logged overrides of engine decisions.                                     |
 | `region_state`               | `region_state`               | Per-body-region load/recovery state.                                      |
 | `custom_movements`           | `movements` (user-owned)     | The user's own custom movements (`user_id = <you>`). The global catalog is excluded. |
+| `coach_memory`               | `coach_memory`               | The coach's append-only memory: what you said or chose, what the app recorded and what the coach proposed (ADR 0088). |
+| `coach_proposals`            | `coach_proposals`            | Each coach proposal with its digest, basis, items and decision (ADR 0088). |
+| `garmin_activities`          | `garmin_activities`          | Activity summaries pulled from Garmin Connect: sport, start, duration, distance and numeric detail (ADR 0090). |
+| `garmin_daily_health`        | `garmin_daily_health`        | Daily sleep, heart-rate variability and stress numbers from Garmin Connect (ADR 0090). |
+| `garmin_sync_state`          | `garmin_sync_state`          | Where the last Garmin pull stopped and its status (ADR 0090). |
 
 ### Independent programs and shared rehab (ADR 0087)
 

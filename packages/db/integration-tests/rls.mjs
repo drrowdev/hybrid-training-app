@@ -286,19 +286,245 @@ await test("B cannot insert region_state as A", async () => {
   assert.notEqual(error, null, "RLS should have blocked");
 });
 
+console.log("\ncoach_memory + coach_proposals (ADR 0088)");
+
+const memoryRow = (userId, overrides = {}) => ({
+  user_id: userId, kind: "statement", source: "athlete", topic: "pool-availability",
+  valid_from: "2026-11-23", valid_until: "2026-12-06", data: { weekday: 2 }, ...overrides,
+});
+const digestOf = (n) => n.toString(16).padStart(64, "0");
+
+let memoryId = null;
+await test("A can record their own statement", async () => {
+  const { data, error } = await clientA2.from("coach_memory").insert(memoryRow(userA2.id)).select("id").single();
+  assert.equal(error, null, `insert failed: ${error?.message}`);
+  memoryId = data.id;
+});
+
+await test("A cannot record a statement as B (WITH CHECK blocks)", async () => {
+  const { error } = await clientA2.from("coach_memory").insert(memoryRow(userB.id));
+  assert.notEqual(error, null, "RLS should have blocked");
+});
+
+await test("B sees none of A's memory", async () => {
+  const { data } = await clientB.from("coach_memory").select("id").eq("user_id", userA2.id);
+  assert.deepEqual(data ?? [], []);
+});
+
+await test("memory is append-only: A cannot edit their own entry", async () => {
+  const { error } = await clientA2.from("coach_memory").update({ data: { weekday: 3 } }).eq("id", memoryId);
+  assert.notEqual(error, null, "an authenticated edit should be refused");
+  const { data } = await clientA2.from("coach_memory").select("data").eq("id", memoryId).single();
+  assert.deepEqual(data.data, { weekday: 2 });
+});
+
+await test("memory is append-only even for the service role", async () => {
+  const { error } = await admin.from("coach_memory").update({ data: { weekday: 4 } }).eq("id", memoryId);
+  assert.notEqual(error, null, "the guard should refuse every role");
+  assert.equal(error.code, "55000");
+});
+
+await test("B cannot erase A's memory", async () => {
+  const { data } = await clientB.from("coach_memory").delete().eq("id", memoryId).select("id");
+  assert.deepEqual(data ?? [], []);
+  const { data: still } = await clientA2.from("coach_memory").select("id").eq("id", memoryId);
+  assert.equal(still.length, 1);
+});
+
+await test("a coach inference cannot be stored as a statement or a decision", async () => {
+  for (const kind of ["statement", "decision"]) {
+    const { error } = await clientA2.from("coach_memory").insert(memoryRow(userA2.id, { kind, source: "coach" }));
+    assert.notEqual(error, null, `${kind} by the coach should be refused`);
+  }
+  const { error } = await clientA2.from("coach_memory").insert(memoryRow(userA2.id, { kind: "proposal", source: "athlete" }));
+  assert.notEqual(error, null, "an athlete proposal should be refused");
+});
+
+await test("only the athlete can write under the authority topic", async () => {
+  const { error } = await clientA2.from("coach_memory").insert(
+    memoryRow(userA2.id, { kind: "proposal", source: "coach", topic: "authority" }));
+  assert.notEqual(error, null, "a coach entry under authority should be refused");
+  const { error: ok } = await clientA2.from("coach_memory").insert(
+    memoryRow(userA2.id, { topic: "authority", valid_from: null, valid_until: null, standing: true, data: { auto: [] } }));
+  assert.equal(ok, null, `the athlete's grant failed: ${ok?.message}`);
+});
+
+await test("a standing entry cannot expire and a window cannot end before it starts", async () => {
+  const standing = await clientA2.from("coach_memory").insert(memoryRow(userA2.id, { standing: true }));
+  assert.notEqual(standing.error, null, "standing with an end date should be refused");
+  const inverted = await clientA2.from("coach_memory").insert(
+    memoryRow(userA2.id, { valid_from: "2026-12-06", valid_until: "2026-11-23" }));
+  assert.notEqual(inverted.error, null, "an inverted window should be refused");
+});
+
+let correctionId = null;
+await test("a correction on the same topic is accepted", async () => {
+  const { data, error } = await clientA2.from("coach_memory")
+    .insert(memoryRow(userA2.id, { supersedes: memoryId, data: { weekday: 0 } })).select("id").single();
+  assert.equal(error, null, `correction failed: ${error?.message}`);
+  correctionId = data.id;
+});
+
+await test("a correction cannot cross topics or users", async () => {
+  const otherTopic = await clientA2.from("coach_memory").insert(
+    memoryRow(userA2.id, { topic: "something-else", supersedes: memoryId }));
+  assert.notEqual(otherTopic.error, null, "a cross-topic correction should be refused");
+  const otherUser = await clientB.from("coach_memory").insert(memoryRow(userB.id, { supersedes: memoryId }));
+  assert.notEqual(otherUser.error, null, "B correcting A's entry should be refused");
+});
+
+await test("erasing the original keeps the correction and clears its pointer", async () => {
+  const { error } = await clientA2.from("coach_memory").delete().eq("id", memoryId);
+  assert.equal(error, null, `erasure failed: ${error?.message}`);
+  const { data } = await clientA2.from("coach_memory").select("id, supersedes").eq("id", correctionId).single();
+  assert.equal(data.supersedes, null);
+});
+
+let proposalId = null;
+const proposalRow = (userId, n, overrides = {}) => ({
+  user_id: userId, digest: digestOf(n), basis: "r1", items: [{ id: "a", verdict: "ask" }], ...overrides,
+});
+await test("A can record a pending proposal, once per digest", async () => {
+  const { data, error } = await clientA2.from("coach_proposals").insert(proposalRow(userA2.id, 1)).select("id, status").single();
+  assert.equal(error, null, `insert failed: ${error?.message}`);
+  assert.equal(data.status, "pending");
+  proposalId = data.id;
+  const again = await clientA2.from("coach_proposals").insert(proposalRow(userA2.id, 1));
+  assert.notEqual(again.error, null, "a duplicate digest should be refused");
+});
+
+await test("B cannot see, decide or record proposals as A", async () => {
+  const { data } = await clientB.from("coach_proposals").select("id").eq("user_id", userA2.id);
+  assert.deepEqual(data ?? [], []);
+  const { data: touched } = await clientB.from("coach_proposals")
+    .update({ status: "approved", decided_at: new Date().toISOString() }).eq("id", proposalId).select("id");
+  assert.deepEqual(touched ?? [], []);
+  const { error } = await clientB.from("coach_proposals").insert(proposalRow(userA2.id, 2));
+  assert.notEqual(error, null, "RLS should have blocked");
+});
+
+await test("a proposal's content cannot change while pending", async () => {
+  const { error } = await clientA2.from("coach_proposals")
+    .update({ items: [{ id: "a", verdict: "auto" }] }).eq("id", proposalId);
+  assert.notEqual(error, null, "editing items should be refused");
+});
+
+await test("a proposal is decided once and is then final", async () => {
+  const { error } = await clientA2.from("coach_proposals")
+    .update({ status: "approved", decided_at: new Date().toISOString() }).eq("id", proposalId);
+  assert.equal(error, null, `approval failed: ${error?.message}`);
+  const again = await clientA2.from("coach_proposals").update({ status: "rejected", decided_at: new Date().toISOString() }).eq("id", proposalId);
+  assert.notEqual(again.error, null, "a decided proposal should not change");
+  const reopen = await clientA2.from("coach_proposals").update({ status: "pending", decided_at: null }).eq("id", proposalId);
+  assert.notEqual(reopen.error, null, "a decided proposal should not reopen");
+});
+
+await test("a decision needs a time and a pending proposal has none", async () => {
+  const noTime = await clientA2.from("coach_proposals").insert(proposalRow(userA2.id, 3, { status: "approved" }));
+  assert.notEqual(noTime.error, null, "approved without decided_at should be refused");
+  const early = await clientA2.from("coach_proposals").insert(
+    proposalRow(userA2.id, 4, { decided_at: new Date().toISOString() }));
+  assert.notEqual(early.error, null, "pending with decided_at should be refused");
+  const badDigest = await clientA2.from("coach_proposals").insert(proposalRow(userA2.id, 5, { digest: "not-a-digest" }));
+  assert.notEqual(badDigest.error, null, "a malformed digest should be refused");
+});
+
+console.log("\ngarmin_activities + garmin_daily_health + garmin_sync_state (ADR 0090)");
+
+const garminActivity = (userId, garminId, overrides = {}) => ({
+  user_id: userId, garmin_activity_id: garminId, started_at: "2026-11-20T06:30:00Z", sport: "running",
+  duration_s: 3000, distance_m: 10000, summary: { averageHR: 148 }, ...overrides,
+});
+const GARMIN_TABLES = ["garmin_activities", "garmin_daily_health", "garmin_sync_state"];
+const garminSeed = {
+  garmin_activities: (userId) => garminActivity(userId, 9001),
+  garmin_daily_health: (userId) => ({ user_id: userId, day: "2026-11-20", summary: { restingHR: 48 } }),
+  garmin_sync_state: (userId) => ({ user_id: userId, last_status: "ok" }),
+};
+
+await test("the service role writes Garmin rows, and a repeated pull updates rather than adds", async () => {
+  for (const table of GARMIN_TABLES) {
+    const { error } = await admin.from(table).upsert(garminSeed[table](userA2.id));
+    assert.equal(error, null, `${table} upsert failed: ${error?.message}`);
+  }
+  const again = await admin.from("garmin_activities")
+    .upsert(garminActivity(userA2.id, 9001, { duration_s: 3100 }), { onConflict: "user_id,garmin_activity_id" });
+  assert.equal(again.error, null, `repeat upsert failed: ${again.error?.message}`);
+  const { data } = await admin.from("garmin_activities").select("duration_s").eq("user_id", userA2.id);
+  assert.deepEqual(data, [{ duration_s: 3100 }]);
+});
+
+await test("A reads their own Garmin rows and B sees none of them", async () => {
+  for (const table of GARMIN_TABLES) {
+    const mine = await clientA2.from(table).select("user_id").eq("user_id", userA2.id);
+    assert.equal((mine.data ?? []).length, 1, `A cannot read ${table}`);
+    const theirs = await clientB.from(table).select("user_id").eq("user_id", userA2.id);
+    assert.deepEqual(theirs.data ?? [], [], `B saw A's ${table}`);
+  }
+});
+
+await test("no signed-in user can plant or change Garmin rows, their own included", async () => {
+  for (const table of GARMIN_TABLES) {
+    const own = await clientA2.from(table).insert(garminSeed[table](userA2.id));
+    assert.notEqual(own.error, null, `A inserted into ${table}`);
+    const foreign = await clientB.from(table).insert(garminSeed[table](userA2.id));
+    assert.notEqual(foreign.error, null, `B inserted into ${table} as A`);
+  }
+  const edit = await clientA2.from("garmin_activities").update({ duration_s: 1 }).eq("user_id", userA2.id);
+  assert.notEqual(edit.error, null, "an update should be refused");
+  const { data } = await admin.from("garmin_activities").select("duration_s").eq("user_id", userA2.id);
+  assert.deepEqual(data, [{ duration_s: 3100 }]);
+});
+
+await test("anon reads no Garmin rows", async () => {
+  const anon = createClient(url, anonKey);
+  for (const table of GARMIN_TABLES) {
+    const { data, error } = await anon.from(table).select("user_id");
+    assert.ok(error !== null || (data ?? []).length === 0, `anon read ${table}`);
+  }
+});
+
+await test("B cannot erase A's Garmin rows, and A can erase their own", async () => {
+  for (const table of GARMIN_TABLES) {
+    const { data: foreign } = await clientB.from(table).delete().eq("user_id", userA2.id).select("user_id");
+    assert.deepEqual(foreign ?? [], [], `B erased A's ${table}`);
+  }
+  await admin.from("garmin_activities").upsert(garminActivity(userA2.id, 9002));
+  const { data: gone, error } = await clientA2.from("garmin_activities").delete().eq("garmin_activity_id", 9002).select("garmin_activity_id");
+  assert.equal(error, null, `erasure failed: ${error?.message}`);
+  assert.equal((gone ?? []).length, 1);
+});
+
+await test("the database refuses malformed Garmin rows", async () => {
+  const cases = [
+    admin.from("garmin_activities").insert(garminActivity(userA2.id, 9003, { duration_s: -1 })),
+    admin.from("garmin_activities").insert(garminActivity(userA2.id, 9004, { sport: "" })),
+    admin.from("garmin_activities").insert(garminActivity(userA2.id, 9005, { summary: [1] })),
+    admin.from("garmin_activities").insert(garminActivity(userA2.id, 9006, { summary: { blob: "x".repeat(70000) } })),
+    admin.from("garmin_daily_health").insert({ user_id: userA2.id, day: "2026-11-19", summary: { blob: "x".repeat(20000) } }),
+    admin.from("garmin_sync_state").update({ last_status: "whatever" }).eq("user_id", userA2.id),
+  ];
+  for (const [index, pending] of cases.entries()) {
+    const { error } = await pending;
+    assert.notEqual(error, null, `malformed case ${index} was accepted`);
+  }
+});
+
 console.log("\nfull-cascade verification (delete userA2 → everything goes)");
 
-await test("deleting userA2 cascades through sessions / sets / cardio / wellness / region_state", async () => {
+await test("deleting userA2 cascades through sessions / sets / cardio / wellness / region_state / coach tables", async () => {
   const { error } = await admin.auth.admin.deleteUser(userA2.id);
   assert.equal(error, null);
 
   // Use the admin client because RLS is now meaningless (user gone).
   const tables = [
     "sessions", "set_logs", "cardio_logs", "wellness", "region_state", "limitations",
+    "coach_memory", "coach_proposals", "garmin_activities", "garmin_daily_health", "garmin_sync_state",
   ];
   for (const t of tables) {
     const col = t === "set_logs" || t === "cardio_logs" ? "session_id" : "user_id";
-    let q = admin.from(t).select("id, " + col);
+    const keyless = t === "garmin_daily_health" || t === "garmin_sync_state";
+    let q = admin.from(t).select(keyless ? col : "id, " + col);
     if (col === "user_id") q = q.eq("user_id", userA2.id);
     else q = q.eq("session_id", sessionAId);
     const { data } = await q;

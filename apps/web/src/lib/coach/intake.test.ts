@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { assembleCoachContext } from "./context";
+import { intakeToLedger } from "./intake";
+import { prepareModelPayload } from "./outbound";
+
+// A fictional intake in the same shape the real one has.
+const intake = {
+  limitations: [
+    {
+      area: "left knee (patellar tendinopathy)", finding: "SECRET-FINDING on imaging in May", management: "SECRET-MANAGEMENT",
+      status: "ongoing; cleared for full workouts", provenance: "reported", aggravators: ["deep squats"], tolerated: ["cycling"],
+      mustKeep: "physio-prescribed step-downs", clinicianNote: "SECRET-CLINICIAN-REMARK",
+    },
+    { area: "right shoulder", status: "unknown", provenance: "inferred", aggravators: ["SECRET-INFERRED"] },
+  ],
+  goals: {
+    main: "prepare for HYROX", alsoWants: ["keep an aerobic base"], provenance: "reported",
+    events: [{ name: "HYROX Open", date: "2027-05-08", target: "under 1:20", provenance: "reported" }, { name: "Guess", date: "2027-06-01", provenance: "inferred" }],
+    constraints: [{ text: "keep both runs", provenance: "reported" }, { text: "SECRET-SUGGESTION", provenance: "suggested" }],
+    priorityRanking: { order: ["SECRET-RANKING"], provenance: "suggested" },
+  },
+  afterCurrentBlock: { direction: "SECRET-SUGGESTED-DIRECTION", provenance: "suggested" },
+  swimming: {
+    pool: { value: "25 m", provenance: "inferred" }, minutesPerSwim: { value: "40 to 60", provenance: "reported" },
+    timedTest: { provenance: "unknown" }, notes: ["working on turns"],
+  },
+  sameDayTraining: { swimWithHybridWorkout: "allowed", athleteStatement: "fine with two-a-days", provenance: "reported", preference: "SECRET-PREFERENCE" },
+};
+
+const context = assembleCoachContext({
+  today: "2026-11-22", profile: { trainingDaysPerWeek: 5, allowsTwoADays: true }, limitations: { read: "ok", active: 0 },
+  goals: { priorityEvents: 0, seasons: 0, unstructuredNotes: false }, programs: [], upcoming: [], sessions: [],
+  sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 }, readiness: { latestDate: null },
+});
+
+describe("intake to memory", () => {
+  it("records only what the athlete reported, as the athlete's own standing statements", () => {
+    const ledger = intakeToLedger(intake, "2026-11-22");
+    expect(ledger.every((entry) => entry.kind === "statement" && entry.source === "athlete" && entry.standing === true)).toBe(true);
+    expect(ledger.map((entry) => entry.topic)).toEqual(["limitation", "goal", "race", "preference", "swim", "schedule"]);
+    expect(JSON.stringify(ledger)).not.toMatch(/SECRET/);
+  });
+
+  it("keeps the functional facts about a limitation and the body region without its diagnosis label", () => {
+    const limitation = intakeToLedger(intake, "2026-11-22").find((entry) => entry.topic === "limitation");
+    expect(limitation?.data).toEqual({
+      area: "left knee", status: "ongoing; cleared for full workouts", aggravators: ["deep squats"], tolerated: ["cycling"],
+      mustKeep: "physio-prescribed step-downs",
+    });
+  });
+
+  it("DC-K4 keeps the findings out of the request even when the athlete has consented to health data", () => {
+    const { body } = prepareModelPayload({ today: "2026-11-22", context, memory: intakeToLedger(intake, "2026-11-22"), limitations: [] }, { granted: true });
+    expect(body).not.toMatch(/SECRET|tendinopathy|imaging/);
+    expect(body).toContain("deep squats");
+    const withheld = prepareModelPayload({ today: "2026-11-22", context, memory: intakeToLedger(intake, "2026-11-22"), limitations: [] }, { granted: false });
+    expect(withheld.body).not.toMatch(/deep squats|left knee/);
+    expect(withheld.body).toContain("HYROX Open");
+  });
+});
