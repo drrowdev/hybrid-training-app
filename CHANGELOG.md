@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+### Data export
+- The data export is no longer cut off at 1000 rows per section. Sets, sessions, cardio logs and every other section now include all of your rows.
 ### Movement library
 - 115 movements added: push-up variations (incline, decline, neutral-grip, deficit, deficit neutral-grip, diamond, archer, hand-release, weighted, ring, pike, handstand, clap, scapular and plus), machine, cable, neutral-grip and floor presses, pin, Spoto and board presses, wide-grip, ring and assisted pull-ups, extra pulldowns and rows, arm and rear-delt variations, single-leg press, reverse hack squat, trap bar RDL, hip thrust and calf variations, thrusters, kettlebell, Turkish get-up, Olympic lifts, sandbag and front-rack carries, core and neck work, and assault bike, hike, trail run, treadmill VO2, sweet-spot bike, ski erg intervals, battle ropes and burpees. Each has how-to text. Push-up is now filed as a press so its variations appear when swapping.
 ### Finished workouts

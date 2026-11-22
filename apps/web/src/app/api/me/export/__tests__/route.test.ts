@@ -55,6 +55,13 @@ function makeBuilder(table: string) {
             ? { message: "read unavailable" }
             : null,
         };
+  let window: [number, number] | null = null;
+  // Emulates PostgREST: a request returns at most 1000 rows, with or without a range.
+  const windowed = () => {
+    if (!Array.isArray(result.data)) return result;
+    const [from, to] = window ?? [0, 999];
+    return { ...result, data: result.data.slice(from, Math.min(to, from + 999) + 1) };
+  };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const builder: any = {
     select(columns: string) {
@@ -68,13 +75,13 @@ function makeBuilder(table: string) {
     order() {
       return builder;
     },
-    range() { return builder; },
+    range(from: number, to: number) { window = [from, to]; return builder; },
     maybeSingle() {
       return Promise.resolve(result);
     },
     // Thenable so `await supabase.from(t).select(...).order(...)` resolves.
     then(onFulfilled: (v: { data: unknown; error: { message: string } | null }) => unknown) {
-      return Promise.resolve(result).then(onFulfilled);
+      return Promise.resolve(windowed()).then(onFulfilled);
     },
   };
   return builder;
@@ -248,6 +255,16 @@ const FORBIDDEN_TABLES = [
 ];
 
 describe("GET /api/me/export", () => {
+  it("exports every row of a table that holds more than one page", async () => {
+    programRows = {
+      set_logs: Array.from({ length: 2500 }, (_, index) => ({ id: `set-${index}` })),
+      sessions: Array.from({ length: 1000 }, (_, index) => ({ id: `session-${index}` })),
+    };
+    const body = await (await GET()).json();
+    expect(body.set_logs).toHaveLength(2500);
+    expect(new Set(body.set_logs.map((row: { id: string }) => row.id)).size).toBe(2500);
+    expect(body.sessions).toHaveLength(1000);
+  });
   it("DC-R5/R6 retains each program, issued rehab and removed-attachment receipts without native swimming fabrication", async () => {
     programRows = {
       program_instances: [{ id: "strength", block_id: "block-strength", instance: { trainingMaxes: { squat: 90 } }, deleted_at: "2026-09-21" },
