@@ -75,15 +75,15 @@ describe("Garmin summary for the coach", () => {
     const days = Array.from({ length: 30 }, (_, index) => {
       const day = new Date(Date.parse("2026-11-21T00:00:00Z") - index * 86_400_000).toISOString().slice(0, 10);
       return { day, summary: {
-        sleep: { sleepTimeSeconds: 7 * 3600 + (index < 7 ? 1800 : 0), restingHeartRate: 48 },
+        sleep: { sleepTimeSeconds: 7 * 3600 + (index < 7 ? 1800 : 0), avgHeartRate: 52 },
         hrv: { lastNightAvg: index < 7 ? 70 : 50, status: "BALANCED" },
         stress: { values_overallStressLevel: 30 },
       } };
     });
     const { health } = garminSummaryFromExport(exportOf({ garmin_daily_health: days }))!;
     expect(health!.days).toHaveLength(14);
-    expect(health!.days.at(-1)).toEqual({ date: "2026-11-21", sleepHours: 7.5, restingBpm: 48, hrvMs: 70, hrvStatus: "BALANCED", stress: 30 });
-    expect(health!.avg7).toEqual({ sleepHours: 7.5, restingBpm: 48, hrvMs: 70, stress: 30 });
+    expect(health!.days.at(-1)).toEqual({ date: "2026-11-21", sleepHours: 7.5, sleepBpm: 52, restingBpm: null, hrvMs: 70, hrvStatus: "BALANCED", stress: 30 });
+    expect(health!.avg7).toEqual({ sleepHours: 7.5, sleepBpm: 52, restingBpm: null, hrvMs: 70, stress: 30 });
     expect(health!.avg28.hrvMs).toBeCloseTo((70 * 7 + 50 * 21) / 28, 1);
   });
 
@@ -94,10 +94,10 @@ describe("Garmin summary for the coach", () => {
     }))!;
     expect(summary.activities).toEqual([{ date: "2026-11-20", modality: "other", minutes: 30, km: null, paceSecPerKm: null, swimPaceSecPer100m: null, laps: [], inApp: false, heart: null }]);
     expect(summary.health!.days).toEqual([
-      { date: "2026-11-19", sleepHours: null, restingBpm: null, hrvMs: null, hrvStatus: null, stress: null },
-      { date: "2026-11-20", sleepHours: null, restingBpm: null, hrvMs: null, hrvStatus: null, stress: null },
+      { date: "2026-11-19", sleepHours: null, sleepBpm: null, restingBpm: null, hrvMs: null, hrvStatus: null, stress: null },
+      { date: "2026-11-20", sleepHours: null, sleepBpm: null, restingBpm: null, hrvMs: null, hrvStatus: null, stress: null },
     ]);
-    expect(summary.health!.avg7).toEqual({ sleepHours: null, restingBpm: null, hrvMs: null, stress: null });
+    expect(summary.health!.avg7).toEqual({ sleepHours: null, sleepBpm: null, restingBpm: null, hrvMs: null, stress: null });
   });
 
   it.each([

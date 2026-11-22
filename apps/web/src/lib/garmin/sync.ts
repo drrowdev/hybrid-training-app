@@ -5,7 +5,7 @@
  */
 import { GarminError, type GarminClient } from "./client";
 import {
-  mergeDaily, parseActivity, parseDailyEntries, parseLaps, withLaps,
+  mergeDaily, parseActivity, parseDailyEntries, parseLaps, SLEEP_KEYS, withLaps,
   type ActivityRow, type DailyKind, type DailyRow, type DailyEntry,
 } from "./parse";
 
@@ -28,7 +28,7 @@ export interface GarminSyncResult {
   activities: number;
   healthDays: number;
   lapsFetched: number;
-  /** Parts Garmin refused, by name: `laps`, `sleep`, `hrv` or `stress`. */
+  /** Parts Garmin refused or returned empty, named with its HTTP status: `laps:404`, `hrv:403`, `laps:empty`. */
   skipped: string[];
 }
 
@@ -43,6 +43,8 @@ export const LAPS_PER_RUN = 40;
 const DAY_MS = 86_400_000;
 const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const dayMs = (day: string) => Date.parse(`${day}T00:00:00Z`);
+/** Names a refused part with Garmin's HTTP status, for example `laps:404`. */
+const refused = (part: string, error: GarminError) => (error.status === undefined ? part : `${part}:${error.status}`);
 
 /** Back-to-back windows of at most `windowDays` days covering `from` to `to`, both inclusive. */
 export function dateWindows(from: string, to: string, windowDays: number): Array<{ startDate: string; endDate: string }> {
@@ -75,11 +77,13 @@ export async function runGarminSync(input: { client: GarminClient; store: Garmin
     for (const [index, row] of listed.entries()) {
       if (index >= LAPS_PER_RUN) { rows.push(row); continue; }
       try {
-        rows.push(withLaps(row, parseLaps(await client.activityLaps(row.garminActivityId))));
-        result.lapsFetched++;
+        const laps = parseLaps(await client.activityLaps(row.garminActivityId));
+        if (laps.length === 0) skip("laps:empty");
+        else result.lapsFetched++;
+        rows.push(withLaps(row, laps));
       } catch (error) {
         if (!(error instanceof GarminError) || error.kind !== "endpoint") throw error;
-        skip("laps");
+        skip(refused("laps", error));
         rows.push(row);
       }
     }
@@ -96,10 +100,10 @@ export async function runGarminSync(input: { client: GarminClient; store: Garmin
     for (const window of dateWindows(healthFrom, today, HEALTH_WINDOW_DAYS)) {
       for (const kind of ["sleep", "hrv", "stress"] as const) {
         try {
-          entries[kind].push(...parseDailyEntries(await client[kind](window)));
+          entries[kind].push(...parseDailyEntries(await client[kind](window), kind === "sleep" ? SLEEP_KEYS : undefined));
         } catch (error) {
           if (!(error instanceof GarminError) || error.kind !== "endpoint") throw error;
-          skip(kind);
+          skip(refused(kind, error));
         }
       }
     }

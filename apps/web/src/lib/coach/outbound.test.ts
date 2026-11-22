@@ -102,8 +102,8 @@ describe("coach outbound policy", () => {
       }],
       weeks: [{ weekStart: "2026-11-16", sessions: 1, minutes: { run: 50, bike: 0, swim: 0, row: 0, strength: 0, walk: 0, hyrox: 0, other: 0 } }],
       health: {
-        days: [{ date: "2026-11-20", sleepHours: 7.2, restingBpm: 47, hrvMs: 62, hrvStatus: "BALANCED", stress: 28 }],
-        avg7: { sleepHours: 7.1, restingBpm: 47, hrvMs: 60, stress: 30 }, avg28: { sleepHours: 7, restingBpm: 48, hrvMs: 58, stress: 31 },
+        days: [{ date: "2026-11-20", sleepHours: 7.2, sleepBpm: 52, restingBpm: 47, hrvMs: 62, hrvStatus: "BALANCED", stress: 28 }],
+        avg7: { sleepHours: 7.1, sleepBpm: 52, restingBpm: 47, hrvMs: 60, stress: 30 }, avg28: { sleepHours: 7, sleepBpm: 53, restingBpm: 48, hrvMs: 58, stress: 31 },
       },
     };
     const input: ModelInput = { ...base, garmin };

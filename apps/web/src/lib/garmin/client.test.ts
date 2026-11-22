@@ -98,6 +98,7 @@ describe("Garmin client", () => {
       });
       const error = await failure(createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).hrv(range));
       expect(error.kind).toBe(kind);
+      expect(error.status).toBe(status);
       expect(error.message).not.toContain("secret");
     });
 

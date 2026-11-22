@@ -39,6 +39,10 @@ export async function GET(req: Request): Promise<Response> {
     store: garminStore(createAdmin(), config.userId),
     now,
   });
+  console.info(JSON.stringify({
+    event: "garmin_sync", status: result.status, activities: result.activities, healthDays: result.healthDays,
+    lapsFetched: result.lapsFetched, skipped: result.skipped,
+  }));
   return NextResponse.json({
     ok: result.status === "ok",
     status: result.status,
