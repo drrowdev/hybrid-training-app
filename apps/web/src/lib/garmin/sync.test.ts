@@ -32,10 +32,11 @@ function fakeClient(overrides: Partial<GarminClient> = {}) {
   const calls = { activities: [] as Array<{ startDate: string; endDate: string }>, laps: [] as number[], sleep: [] as Array<{ startDate: string; endDate: string }> };
   const client: GarminClient = {
     activities: async (range) => { calls.activities.push(range); return [activity(1, "2026-11-20T06:30:00Z"), activity(2, "2026-11-19T06:30:00Z")]; },
-    activityLaps: async (id) => { calls.laps.push(id); return { lapDTOs: [{ lapIndex: 1, duration: 600 }] }; },
+    activityDetail: async (id) => { calls.laps.push(id); return { splitSummaries: [{ lapIndex: 1, duration: 600 }], summaryDTO: { directWorkoutRpe: 70 } }; },
     sleep: async (range) => { calls.sleep.push(range); return [{ calendarDate: "2026-11-20", sleepTimeSeconds: 27000 }]; },
     hrv: async () => ({ hrvSummaries: [{ calendarDate: "2026-11-20", lastNightAvg: 58 }] }),
     stress: async () => [{ calendarDate: "2026-11-19", values: { overallStressLevel: 30 } }],
+    daily: async () => ({ data: [{ calendarDate: "2026-11-20", heartRate: { restingValue: 47 } }] }),
     ...overrides,
   };
   return { client, calls };
@@ -63,9 +64,10 @@ describe("Garmin sync run", () => {
     expect(calls.activities).toEqual([{ startDate: "2026-08-23", endDate: "2026-11-21" }]);
     expect(calls.sleep).toEqual([{ startDate: "2026-10-25", endDate: "2026-11-21" }]);
     expect(store.activities.get(1)!.summary.laps).toEqual([{ lapIndex: 1, duration: 600 }]);
+    expect(store.activities.get(1)!.summary.directWorkoutRpe).toBe(70);
     expect([...store.days.values()]).toEqual([
       { day: "2026-11-19", summary: { stress: { values_overallStressLevel: 30 } } },
-      { day: "2026-11-20", summary: { sleep: { sleepTimeSeconds: 27000 }, hrv: { lastNightAvg: 58 } } },
+      { day: "2026-11-20", summary: { sleep: { sleepTimeSeconds: 27000 }, hrv: { lastNightAvg: 58 }, daily: { heartRate_restingValue: 47 } } },
     ]);
     expect(store.state).toEqual({ lastActivityAt: "2026-11-20T06:30:00.000Z", lastHealthDay: "2026-11-20" });
     expect(store.runs).toEqual([{ lastRunAt: NOW.toISOString(), lastStatus: "ok" }]);
@@ -107,16 +109,16 @@ describe("Garmin sync run", () => {
 
   it("carries on when Garmin refuses laps or one health source, and says so with the status it sent", async () => {
     const refuse = (status?: number) => () => { throw new GarminError("endpoint", status); };
-    const { client } = fakeClient({ activityLaps: async () => refuse(404)(), hrv: async () => refuse()() });
+    const { client } = fakeClient({ activityDetail: async () => refuse(404)(), hrv: async () => refuse()() });
     const store = memoryStore();
     const result = await runGarminSync({ client, store: store.api, now: NOW });
     expect(result).toMatchObject({ status: "ok", activities: 2, lapsFetched: 0, skipped: ["laps:404", "hrv"] });
     expect(store.activities.get(1)!.summary).not.toHaveProperty("laps");
-    expect(store.days.get("2026-11-20")!.summary).toEqual({ sleep: { sleepTimeSeconds: 27000 } });
+    expect(store.days.get("2026-11-20")!.summary).toEqual({ sleep: { sleepTimeSeconds: 27000 }, daily: { heartRate_restingValue: 47 } });
   });
 
   it("names laps Garmin answered without any, instead of counting them as fetched", async () => {
-    const { client } = fakeClient({ activityLaps: async () => ({ lapDTOs: [] }) });
+    const { client } = fakeClient({ activityDetail: async () => ({ splitSummaries: [] }) });
     const result = await runGarminSync({ client, store: memoryStore().api, now: NOW });
     expect(result).toMatchObject({ lapsFetched: 0, skipped: ["laps:empty"] });
   });

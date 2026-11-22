@@ -111,13 +111,14 @@ function dayOf(row: Row): GarminDay | null {
   const sleep = isRow(summary["sleep"]) ? summary["sleep"] : undefined;
   const hrv = isRow(summary["hrv"]) ? summary["hrv"] : undefined;
   const stress = isRow(summary["stress"]) ? summary["stress"] : undefined;
+  const daily = isRow(summary["daily"]) ? summary["daily"] : undefined;
   const seconds = num(sleep, "sleepTimeSeconds");
   const status = hrv && typeof hrv["status"] === "string" ? (hrv["status"] as string) : null;
   return {
     date,
     sleepHours: seconds === null ? null : round(seconds / 3600),
     sleepBpm: num(sleep, "avgHeartRate"),
-    restingBpm: first(num(sleep, "restingHeartRate"), num(hrv, "restingHeartRate")),
+    restingBpm: first(num(daily, "heartRate_restingValue"), num(sleep, "restingHeartRate"), num(hrv, "restingHeartRate")),
     hrvMs: first(num(hrv, "lastNightAvg"), num(sleep, "avgOvernightHrv")),
     hrvStatus: status,
     stress: first(num(stress, "values_overallStressLevel"), num(stress, "overallStressLevel"), num(stress, "avgStressLevel")),
