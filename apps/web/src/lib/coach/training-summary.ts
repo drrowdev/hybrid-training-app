@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { twoADaysSetting } from "./export-input";
 
 const rows = z.array(z.record(z.string(), z.unknown()));
 type Row = Record<string, unknown>;
@@ -207,7 +208,7 @@ export function trainingSummaryFromExport(raw: Record<string, unknown>): Trainin
     asOf: context.asOf,
     schedule: {
       daysPerWeek: num(profile, "training_days_per_week"),
-      twoADays: typeof profile["allows_two_a_days"] === "boolean" ? (profile["allows_two_a_days"] as boolean) : null,
+      twoADays: twoADaysSetting(raw),
       morningWindow: clockWindow(profile["am_window_start"], profile["am_window_end"]),
       eveningWindow: clockWindow(profile["pm_window_start"], profile["pm_window_end"]),
     },

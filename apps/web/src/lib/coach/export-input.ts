@@ -12,6 +12,18 @@ const day = (value: string) => value.slice(0, 10);
 export const EXPORT_ROW_CAP = 1000;
 
 /**
+ * The two-a-days setting in force: the choice made on the active programs, falling back to the
+ * profile's older setting, which has no screen of its own any more. Null when neither is recorded.
+ */
+export function twoADaysSetting(raw: Record<string, unknown>): boolean | null {
+  const blocks = rows.parse(raw["training_blocks"] ?? []).filter((block) => block.status === "active" && block.deleted_at == null);
+  const chosen = blocks.map((block) => block.allows_two_a_days).filter((value): value is boolean => typeof value === "boolean");
+  if (chosen.length > 0) return chosen.some(Boolean);
+  const profile = z.record(z.string(), z.unknown()).parse(raw["profile"] ?? {});
+  return typeof profile.allows_two_a_days === "boolean" ? profile.allows_two_a_days : null;
+}
+
+/**
  * Turns a parsed personal export into the coach's context input. Pure: it reads only what the
  * export holds and never invents a missing section as empty-and-fine. With `garmin`, the athlete's
  * Garmin days count towards how recent their readiness data is.
@@ -52,7 +64,7 @@ export function contextInputFromExport(raw: Record<string, unknown>, options: { 
     today,
     profile: {
       trainingDaysPerWeek: typeof profile.training_days_per_week === "number" ? profile.training_days_per_week : null,
-      allowsTwoADays: typeof profile.allows_two_a_days === "boolean" ? profile.allows_two_a_days : null,
+      allowsTwoADays: twoADaysSetting(raw),
     },
     limitations: { read: "ok", active: table("limitations").filter((row) => row.resolved_at == null).length },
     goals: {

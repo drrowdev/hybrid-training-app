@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { addDaysToYmd, mondayOfYmd } from "../src/lib/dates";
-import { contextInputFromExport } from "../src/lib/coach/export-input";
+import { contextInputFromExport, twoADaysSetting } from "../src/lib/coach/export-input";
 import { baselineWeekMinutes, fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
 import { auditPlan, summariseFindings, type AuditFacts, type AuditTerm, type Finding } from "../src/lib/coach/plan-audit";
 import { parsePlan } from "../src/lib/coach/plan-eval";
@@ -42,14 +42,13 @@ function main(): void {
   const events = ((intake["goals"] as Row)["events"] as { name: string; date: string }[]).map((event) => ({ name: event.name, date: event.date }));
   const aggravators = ((intake["limitations"] as Row[]).flatMap((limitation) => (limitation["aggravators"] as string[] | undefined) ?? []));
   const triggerList = (triggers["triggers"] as { label: string; patterns?: string[]; slugs?: string[] }[] | undefined) ?? [];
-  const profile = (raw["profile"] ?? {}) as Row;
 
   const facts: AuditFacts = {
     planStart: addDaysToYmd(mondayOfYmd(input.today), 7),
     races: events.sort((a, b) => a.date.localeCompare(b.date)),
     baselineWeekMinutes: baselineWeekMinutes(load, input.today),
     maxTrainingDays: input.profile.trainingDaysPerWeek ?? 6,
-    maxSessionsPerDay: profile["allows_two_a_days"] === true || ((intake["sameDayTraining"] as Row | undefined)?.["allowsTwoADays"] === true) ? 2 : 1,
+    maxSessionsPerDay: twoADaysSetting(raw) === true || ((intake["sameDayTraining"] as Row | undefined)?.["allowsTwoADays"] === true) ? 2 : 1,
     minRunsPerWeek: 2,
     minSwimsPerWeek: 2,
     restricted: [
