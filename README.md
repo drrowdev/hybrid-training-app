@@ -43,6 +43,69 @@ pnpm dev          # runs apps/web on http://localhost:3000
 
 You'll need a `.env.local` in `apps/web/` (and one in `packages/db/` for migrations) — see `apps/web/.env.example`.
 
+### Offline coach prototype
+
+Use `pnpm --filter @hta/web coach:prototype roadmap 2026-11-23 2026-12-20 2027-04-16`
+for consecutive HYROX blocks, one per race date, with a recovery week between
+them and swims placed in the days the program leaves free. The start must be a
+Monday.
+Run `pnpm --filter @hta/web coach:prototype pool-closed wed 2026-11-23 2026-12-06`,
+then `review` and `approve <id>` with the same command prefix to preview and
+move one swim. `status` shows the remembered availability, what the coach may do
+without asking, and the decision history across runs. `grant-swim-moves 1 2` lets
+the coach move a swim by up to one day within its week, twice a week, without
+asking; `revoke-grants` returns to asking about everything. Every move goes
+through the same proposal pipeline, and an approval is bound to the exact
+proposal, so changing the calendar, the pool availability or the grant makes it
+stale. The command works without app credentials, a model provider, or a
+database; it changes only the local fixture in `apps/web/.cache/coach-prototype`.
+It does not add a coach to the deployed app.
+
+`pnpm --filter @hta/web coach:context <export.json>` reads a personal export on
+your machine and prints, per area, whether the coach would treat it as known,
+unverified or missing, plus the questions that would block a safe prescription.
+It prints counts and statuses only.
+
+`pnpm --filter @hta/web coach:limits <export.json> muscle [triggers.json]` replays
+the app's limitation response on the final planned week and shows the proposal
+the coach would make from it: which changes it would ask about, which are blocked,
+and what would be automatic under a given grant. The optional triggers file holds
+reported triggers and movements that must stay; keep it outside the repository.
+
+`pnpm --filter @hta/web coach:eval --provider anthropic --model <id> --runs 3`
+runs built-in synthetic scenarios against one model and scores each reply with
+the app's trigger rules. Use `--provider openai-responses --base-url <endpoint>`
+for Azure or OpenAI. Keys come from `ANTHROPIC_API_KEY` or `COACH_EVAL_API_KEY`;
+no account data is read or sent, and replies are saved under `.cache/`.
+`coach:eval-files emit <dir> <model>...` writes the same prompts as files, and
+`coach:eval-files score <dir>` grades replies saved as
+`<dir>/replies/<model>/<scenario>.json`, for models reached through another tool.
+
+`pnpm --filter @hta/web coach:plan-eval emit <dir> <model>...` writes the
+long-horizon planning test: a fictional athlete with an office job, benchmarks,
+two races and a weekly calendar with holiday and travel weeks, asked for a
+phased plan to the main race and then for a revision after an illness. Models
+save plans as `<dir>/plans/<model>/{A1,A2,B1}.json`; `run` fetches them from an
+Azure or OpenAI Responses endpoint (`COACH_EVAL_API_KEY`, `--base-url`,
+`--deployment`, optional `--effort` and `--label`); `check` applies the
+calendar, load and taper rules, `judge-emit` builds blinded packets for a judge
+panel, and `judge-score` unblinds their scores.
+
+`pnpm --filter @hta/web coach:smoke` calls the plan and routine models once each
+through the coach adapter with a synthetic request. `coach:plan <export.json>
+<intake.json> <triggers.json> [--consent] [--garmin]` builds what the coach would
+send for a real athlete and writes it under `.cache/coach-run` for review; it sends
+nothing unless `--send` is added. `--consent` shares health information and
+`--garmin` shares data from the Garmin account. Both read `COACH_AZURE_BASE_URL` and
+`COACH_AZURE_API_KEY`, and optionally `COACH_PLAN_DEPLOYMENT` and
+`COACH_PLAN_EFFORT` (default `gpt-6-2-astra` at `xhigh`),
+`COACH_ROUTINE_DEPLOYMENT` and `COACH_ROUTINE_EFFORT` (default `gpt-6-2-sol` at
+`high`), and `COACH_DAILY_CAP_USD` (default 5).
+
+The Garmin sync (`/api/cron/garmin-sync`, daily) reads `GARMIN_PERSONAL_API_KEY`,
+`GARMIN_PERSONAL_USER_ID` (the account the key belongs to) and optionally
+`GARMIN_PERSONAL_KEY_EXPIRES_ON` (`YYYY-MM-DD`), alongside `CRON_SECRET`.
+
 ### Required environment variables
 
 - `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` — Supabase project credentials.

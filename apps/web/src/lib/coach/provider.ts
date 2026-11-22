@@ -1,0 +1,179 @@
+import { createHash } from "node:crypto";
+import https from "node:https";
+import { isPrepared, scrubText, type OutboundManifest, type PreparedPayload } from "./outbound";
+
+export type SpendLedger = {
+  spentUsd(day: string): Promise<number>;
+  addUsd(day: string, amount: number): Promise<void>;
+};
+
+/** Lives only as long as the process; a stored ledger replaces it once there is somewhere to keep one. */
+export function memoryLedger(): SpendLedger {
+  const days = new Map<string, number>();
+  return {
+    async spentUsd(day) { return days.get(day) ?? 0; },
+    async addUsd(day, amount) { days.set(day, (days.get(day) ?? 0) + amount); },
+  };
+}
+
+export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
+
+export type AzureConfig = {
+  /** For example https://<resource>.openai.azure.com/openai/v1 */
+  baseUrl: string;
+  deployment: string;
+  apiKey: string;
+  price: { inputPerMTok: number; outputPerMTok: number };
+  dailyCapUsd: number;
+  maxOutputTokens: number;
+  timeoutMs: number;
+  reasoningEffort?: ReasoningEffort;
+  maxRetries?: number;
+};
+
+export type CoachCall = {
+  /** Written by the application, never by the athlete. */
+  system: string;
+  /** What is being asked. Typed text is scrubbed before it is sent. */
+  task: string;
+  prepared: PreparedPayload;
+  /** The calendar day the spend counts against. */
+  day: string;
+  identity?: readonly string[];
+};
+
+export type CoachResult = {
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  requestId: string | null;
+  manifest: OutboundManifest;
+};
+
+export type ProviderErrorCode = "not_prepared" | "payload_changed" | "insecure_endpoint" | "over_budget" | "http" | "timeout" | "bad_response";
+
+/** Messages carry a status and a provider code at most, never a prompt, a reply or a key. */
+export class CoachProviderError extends Error {
+  constructor(readonly code: ProviderErrorCode, message: string, readonly status?: number) {
+    super(message);
+    this.name = "CoachProviderError";
+  }
+}
+
+export type SendRequest = { url: string; headers: Record<string, string>; body: string; timeoutMs: number };
+export type SendResponse = { status: number; headers: Record<string, string | undefined>; text: string };
+export type Send = (request: SendRequest) => Promise<SendResponse>;
+
+/**
+ * Waits for the whole reply on one connection. Node's fetch gives up on response headers after five
+ * minutes, which is shorter than a plan written at maximum reasoning effort can take.
+ */
+export const nodeSend: Send = (request) => new Promise((resolve, reject) => {
+  const outgoing = https.request(new URL(request.url), {
+    method: "POST", timeout: request.timeoutMs,
+    headers: { ...request.headers, "content-length": Buffer.byteLength(request.body) },
+  }, (response) => {
+    const chunks: Buffer[] = [];
+    response.on("data", (chunk: Buffer) => chunks.push(chunk));
+    response.on("end", () => {
+      const headers: Record<string, string | undefined> = {};
+      for (const [name, value] of Object.entries(response.headers)) headers[name] = Array.isArray(value) ? value[0] : value;
+      resolve({ status: response.statusCode ?? 0, headers, text: Buffer.concat(chunks).toString("utf8") });
+    });
+  });
+  outgoing.on("timeout", () => outgoing.destroy(Object.assign(new Error("timeout"), { name: "TimeoutError" })));
+  outgoing.on("error", reject);
+  outgoing.end(request.body);
+});
+
+export type ProviderDeps = {
+  send?: Send;
+  sleep?: (millis: number) => Promise<void>;
+  ledger: SpendLedger;
+};
+
+const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
+const MAX_RETRY_WAIT_MS = 10_000;
+const BYTES_PER_TOKEN = 3;
+
+function cost(config: AzureConfig, inputTokens: number, outputTokens: number): number {
+  return (inputTokens * config.price.inputPerMTok + outputTokens * config.price.outputPerMTok) / 1_000_000;
+}
+
+/**
+ * Sends one request to an Azure Foundry deployment. It accepts only what `prepareModelPayload`
+ * built and that body unchanged, so what the manifest recorded is what leaves. Nothing is stored
+ * by the service, the call is bounded in time and spend, and failures say nothing about content.
+ */
+export async function askCoach(config: AzureConfig, call: CoachCall, deps: ProviderDeps): Promise<CoachResult> {
+  const { prepared } = call;
+  if (!isPrepared(prepared)) throw new CoachProviderError("not_prepared", "The payload was not built by the outbound policy.");
+  if (createHash("sha256").update(prepared.body).digest("hex") !== prepared.manifest.sha256) {
+    throw new CoachProviderError("payload_changed", "The payload no longer matches its manifest.");
+  }
+  if (!config.baseUrl.startsWith("https://")) throw new CoachProviderError("insecure_endpoint", "The endpoint must use https.");
+
+  const system = call.system;
+  const task = scrubText(call.task, call.identity ?? [], 4000);
+  const input = `${task}\n\nAthlete context:\n${prepared.body}`;
+  const estimatedInput = Math.ceil((Buffer.byteLength(input) + Buffer.byteLength(system)) / BYTES_PER_TOKEN);
+  const worstCase = cost(config, estimatedInput, config.maxOutputTokens);
+  if ((await deps.ledger.spentUsd(call.day)) + worstCase > config.dailyCapUsd) {
+    throw new CoachProviderError("over_budget", "The daily spend cap would be exceeded.");
+  }
+
+  const send = deps.send ?? nodeSend;
+  const sleep = deps.sleep ?? ((millis: number) => new Promise<void>((resolve) => setTimeout(resolve, millis)));
+  const body = JSON.stringify({
+    model: config.deployment, instructions: system, input, store: false, max_output_tokens: config.maxOutputTokens,
+    ...(config.reasoningEffort ? { reasoning: { effort: config.reasoningEffort } } : {}),
+  });
+  const attempts = (config.maxRetries ?? 2) + 1;
+
+  for (let attempt = 1; ; attempt++) {
+    let response: SendResponse;
+    try {
+      response = await send({
+        url: `${config.baseUrl}/responses`,
+        headers: { "content-type": "application/json", "api-key": config.apiKey },
+        body,
+        timeoutMs: config.timeoutMs,
+      });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      if (name === "TimeoutError" || name === "AbortError") throw new CoachProviderError("timeout", "The model did not answer in time.");
+      throw new CoachProviderError("http", "The model could not be reached.");
+    }
+
+    if (response.status < 200 || response.status >= 300) {
+      if (RETRYABLE.has(response.status) && attempt < attempts) {
+        const header = Number(response.headers["retry-after"]);
+        await sleep(Number.isFinite(header) && header > 0 ? Math.min(header * 1000, MAX_RETRY_WAIT_MS) : Math.min(500 * 2 ** (attempt - 1), MAX_RETRY_WAIT_MS));
+        continue;
+      }
+      let code = "";
+      try {
+        const parsed = JSON.parse(response.text) as { error?: { code?: unknown } };
+        if (typeof parsed.error?.code === "string" && /^[a-z0-9_.-]{1,64}$/i.test(parsed.error.code)) code = ` (${parsed.error.code})`;
+      } catch { /* the body is not needed */ }
+      throw new CoachProviderError("http", `The model returned HTTP ${response.status}${code}.`, response.status);
+    }
+
+    let json: unknown;
+    try { json = JSON.parse(response.text); } catch { throw new CoachProviderError("bad_response", "The reply was not valid JSON."); }
+    const record = json as { status?: unknown; output?: { content?: { type?: string; text?: string }[] }[]; usage?: { input_tokens?: unknown; output_tokens?: unknown } };
+    const text = (record.output ?? []).flatMap((item) => item.content ?? [])
+      .filter((part) => part.type === "output_text").map((part) => part.text ?? "").join("");
+    const inputTokens = typeof record.usage?.input_tokens === "number" ? record.usage.input_tokens : estimatedInput;
+    const outputTokens = typeof record.usage?.output_tokens === "number" ? record.usage.output_tokens : config.maxOutputTokens;
+    const costUsd = cost(config, inputTokens, outputTokens);
+    await deps.ledger.addUsd(call.day, costUsd);
+    if (record.status === "incomplete" || text === "") throw new CoachProviderError("bad_response", "The reply was empty or cut short.");
+
+    return {
+      text, inputTokens, outputTokens, costUsd, manifest: prepared.manifest,
+      requestId: response.headers["x-request-id"] ?? response.headers["apim-request-id"] ?? null,
+    };
+  }
+}

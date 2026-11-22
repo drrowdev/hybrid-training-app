@@ -150,6 +150,11 @@ export async function GET() {
     rehabProtocols,
     programRehabBindings,
     swimRehabBindings,
+    coachMemory,
+    coachProposals,
+    garminActivities,
+    garminDailyHealth,
+    garminSyncState,
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
     all("training_maxes", MOVEMENT_JOIN, ["created_at", "id"]),
@@ -191,10 +196,16 @@ export async function GET() {
     programsAvailable
       ? all("swim_plan_rehab_bindings", "*", ["plan_id", "local_protocol_id"], true)
       : Promise.resolve({ data: [], error: null }),
+    all("coach_memory", "*", ["recorded_at", "id"], true),
+    all("coach_proposals", "*", ["created_at", "id"], true),
+    all("garmin_activities", "*", ["started_at", "id"], true),
+    all("garmin_daily_health", "*", ["day"], true),
+    all("garmin_sync_state", "*", ["user_id"], true),
   ]);
 
   if ([trainingBlocks, plannedSessions, programInstances, programRecommendations, trainingSeasons,
-    seasonBlocks, rehabProtocols, programRehabBindings, swimRehabBindings, engineOverrideEvents, sessions, setLogs]
+    seasonBlocks, rehabProtocols, programRehabBindings, swimRehabBindings, engineOverrideEvents, sessions, setLogs,
+    coachMemory, coachProposals, garminActivities, garminDailyHealth, garminSyncState]
     .some((result) => result.error)) {
     return NextResponse.json({ error: "Program history could not be exported. Try again." }, { status: 503 });
   }
@@ -259,6 +270,11 @@ export async function GET() {
     engine_override_events: engineOverrideEvents.data ?? [],
     region_state: regionState.data ?? [],
     custom_movements: customMovements.data ?? [],
+    coach_memory: coachMemory.data ?? [],
+    coach_proposals: coachProposals.data ?? [],
+    garmin_activities: garminActivities.data ?? [],
+    garmin_daily_health: garminDailyHealth.data ?? [],
+    garmin_sync_state: garminSyncState.data ?? [],
     excluded: {
       secrets: ["swim_connections.token_hash"],
       derived: [

@@ -1,0 +1,175 @@
+/**
+ * Garmin response → stored rows (ADR 0090). Pure.
+ *
+ * Garmin's field names are read tolerantly: a row is kept when it carries the few fields the app
+ * filters on, and the rest of what Garmin sent is kept only as numbers, booleans and short
+ * upper-case status words. Names, notes, places, device and account identifiers and tracks are never
+ * kept, whatever the response contains.
+ */
+
+export type SummaryValue = number | boolean | string;
+export interface Summary { [key: string]: SummaryValue | Summary | Summary[] }
+
+export interface ActivityRow {
+  garminActivityId: number;
+  startedAt: string;
+  sport: string;
+  durationS: number | null;
+  distanceM: number | null;
+  summary: Summary;
+}
+
+export type DailyKind = "sleep" | "hrv" | "stress";
+export interface DailyEntry { day: string; values: Summary }
+export interface DailyRow { day: string; summary: Summary }
+
+export const ACTIVITY_SUMMARY_BYTES = 60_000;
+export const DAILY_SUMMARY_BYTES = 15_000;
+const ACTIVITY_KEYS = 160;
+const DAILY_KEYS = 80;
+const MAX_LAPS = 120;
+
+const KEY = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
+const STATUS_WORD = /^[A-Z][A-Z0-9_]{0,31}$/;
+const WITHHELD = /(name|note|description|comment|latitude|longitude|location|owner|userprofile|device|uuid|polyline|url|email|timezone|timestamp)/i;
+const IDENTIFIERS = new Set(["activityId", "id"]);
+const LAP_KEYS = [
+  "lapIndex", "duration", "movingDuration", "distance", "averageSpeed", "averageHR", "maxHR",
+  "elevationGain", "elevationLoss", "averagePower", "averageRunCadence", "averageBikeCadence",
+  "totalNumberOfStrokes", "averageSWOLF", "intensityType",
+] as const;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const round = (value: number, places = 4) => Math.round(value * 10 ** places) / 10 ** places;
+const size = (value: unknown) => JSON.stringify(value).length;
+
+interface SummariseOptions { statusWords?: boolean; nested?: boolean; maxKeys: number }
+
+function summarise(raw: unknown, options: SummariseOptions): Summary {
+  const out: Summary = {};
+  if (!isRecord(raw)) return out;
+  let count = 0;
+  const take = (key: string, value: unknown) => {
+    if (count >= options.maxKeys || !KEY.test(key) || WITHHELD.test(key) || IDENTIFIERS.has(key)) return;
+    if (typeof value === "number" && Number.isFinite(value)) out[key] = round(value);
+    else if (typeof value === "boolean") out[key] = value;
+    else if (options.statusWords && typeof value === "string" && STATUS_WORD.test(value)) out[key] = value;
+    else return;
+    count++;
+  };
+  for (const [key, value] of Object.entries(raw)) {
+    if (options.nested && isRecord(value)) {
+      if (WITHHELD.test(key)) continue;
+      for (const [inner, innerValue] of Object.entries(value)) take(`${key}_${inner}`, innerValue);
+    } else take(key, value);
+  }
+  return out;
+}
+
+const nonNegative = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+
+function parseStart(raw: Record<string, unknown>): string | null {
+  const gmt = raw.startTimeGMT;
+  if (typeof gmt === "string") {
+    const text = gmt.trim().replace(" ", "T");
+    const parsed = Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(text) ? text : `${text}Z`);
+    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  }
+  const begin = raw.beginTimestamp;
+  if (typeof begin === "number" && Number.isFinite(begin) && begin > 0) return new Date(begin).toISOString();
+  return null;
+}
+
+function parseSport(raw: Record<string, unknown>): string {
+  const type = raw.activityType ?? raw.activityTypeDTO;
+  const key = isRecord(type) ? type.typeKey : type;
+  const clean = typeof key === "string" ? key.toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 64) : "";
+  return clean || "unknown";
+}
+
+export function parseActivity(raw: unknown): ActivityRow | null {
+  if (!isRecord(raw)) return null;
+  const id = typeof raw.activityId === "string" && /^\d+$/.test(raw.activityId) ? Number(raw.activityId) : raw.activityId;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return null;
+  const startedAt = parseStart(raw);
+  if (!startedAt) return null;
+  const duration = nonNegative(raw.duration);
+  const distance = nonNegative(raw.distance);
+  const options = { maxKeys: ACTIVITY_KEYS };
+  const summary = summarise(raw, options);
+  for (const [key, value] of Object.entries(summarise(raw.summaryDTO, options))) {
+    if (Object.keys(summary).length >= ACTIVITY_KEYS) break;
+    if (!(key in summary)) summary[key] = value;
+  }
+  return {
+    garminActivityId: id,
+    startedAt,
+    sport: parseSport(raw),
+    durationS: duration === null ? null : Math.round(duration),
+    distanceM: distance === null ? null : round(distance, 1),
+    summary,
+  };
+}
+
+/** Lap or split detail for one activity; empty when Garmin sent none. */
+export function parseLaps(raw: unknown): Summary[] {
+  const laps = isRecord(raw) ? raw.lapDTOs ?? raw.laps : raw;
+  if (!Array.isArray(laps)) return [];
+  const out: Summary[] = [];
+  for (const lap of laps.slice(0, MAX_LAPS)) {
+    if (!isRecord(lap)) continue;
+    const picked: Summary = {};
+    for (const key of LAP_KEYS) {
+      const value = lap[key];
+      if (typeof value === "number" && Number.isFinite(value)) picked[key] = round(value, 2);
+      else if (key === "intensityType" && typeof value === "string" && STATUS_WORD.test(value)) picked[key] = value;
+    }
+    if (Object.keys(picked).length > 0) out.push(picked);
+  }
+  return out;
+}
+
+/** Adds laps to a summary only while the whole stays within the table's size bound. */
+export function withLaps(row: ActivityRow, laps: Summary[]): ActivityRow {
+  if (laps.length === 0) return row;
+  const summary = { ...row.summary, laps };
+  return size(summary) <= ACTIVITY_SUMMARY_BYTES ? { ...row, summary } : row;
+}
+
+function entriesOf(body: unknown): Record<string, unknown>[] {
+  const list = Array.isArray(body)
+    ? body
+    : isRecord(body) ? Object.values(body).find((value) => Array.isArray(value) && value.some(isRecord)) : undefined;
+  return Array.isArray(list) ? list.filter(isRecord) : [];
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** One value set per calendar day from a sleep, HRV or stress response. */
+export function parseDailyEntries(body: unknown): DailyEntry[] {
+  const options = { statusWords: true, nested: true, maxKeys: DAILY_KEYS };
+  const out: DailyEntry[] = [];
+  for (const entry of entriesOf(body)) {
+    const inner = isRecord(entry.dailySleepDTO) ? entry.dailySleepDTO : entry;
+    const day = [inner.calendarDate, entry.calendarDate].find((value) => typeof value === "string" && DAY.test(value));
+    if (typeof day !== "string") continue;
+    const outer = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "dailySleepDTO"));
+    const values = { ...summarise(outer, options), ...(inner === entry ? {} : summarise(inner, options)) };
+    if (Object.keys(values).length > 0) out.push({ day, values });
+  }
+  return out;
+}
+
+/** Joins the per-source entries into one summary per day, leaving out a source that would overflow it. */
+export function mergeDaily(parts: ReadonlyArray<{ kind: DailyKind; entries: DailyEntry[] }>): DailyRow[] {
+  const days = new Map<string, Summary>();
+  for (const { kind, entries } of parts) {
+    for (const { day, values } of entries) {
+      const next = { ...days.get(day), [kind]: values };
+      if (size(next) <= DAILY_SUMMARY_BYTES) days.set(day, next);
+    }
+  }
+  return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, summary]) => ({ day, summary }));
+}
