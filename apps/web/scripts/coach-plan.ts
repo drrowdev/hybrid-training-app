@@ -33,11 +33,11 @@ async function main(): Promise<void> {
   const intake = readJson(intakePath!);
   const triggers = (readJson(triggersPath!)["triggers"] ?? []) as Trigger[];
   const profile = (raw["profile"] ?? {}) as Row;
-  const input = contextInputFromExport(raw);
+  const garmin = flags.has("--garmin");
+  const input = contextInputFromExport(raw, { garmin });
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const consent = flags.has("--consent");
-  const garmin = flags.has("--garmin");
 
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: triggers,

@@ -40,13 +40,25 @@ describe("context input from an export", () => {
     expect(assembleCoachContext(resolvedOnly).limitations.status).toBe("unverified");
   });
 
-  it("treats a completed session with no logged rows as unverified history, and a full row cap as possible truncation", () => {
+  it("treats a completed session with no logged rows as unverified history, and an export that stopped at the row cap as possibly truncated", () => {
     const unlinked = contextInputFromExport(exportFixture({ set_logs: [] }));
     expect(assembleCoachContext(unlinked).history.status).toBe("unverified");
     const capped = contextInputFromExport(exportFixture({
       set_logs: Array.from({ length: 1000 }, () => ({ session_id: "s1" })),
     }));
     expect(assembleCoachContext(capped).history).toMatchObject({ status: "unverified", why: "row_cap_reached" });
+    const paged = contextInputFromExport(exportFixture({
+      set_logs: Array.from({ length: 1219 }, () => ({ session_id: "s1" })),
+    }));
+    expect(assembleCoachContext(paged).history.status).toBe("known");
+  });
+
+  it("counts Garmin days towards readiness only when the athlete shares Garmin data", () => {
+    const stale = { wellness: [{ date: "2026-06-25" }], garmin_daily_health: [{ day: "2026-11-20" }, { day: "2026-11-22" }, { day: "2026-11-10" }] };
+    expect(assembleCoachContext(contextInputFromExport(exportFixture(stale))).readiness).toMatchObject({ status: "unverified", why: "stale" });
+    const shared = assembleCoachContext(contextInputFromExport(exportFixture(stale), { garmin: true })).readiness;
+    expect(shared).toEqual({ status: "known", value: { daysSinceLatest: 1 } });
+    expect(contextInputFromExport(exportFixture({ wellness: [] }), { garmin: true }).readiness.latestDate).toBeNull();
   });
 
   it("rejects an export without a timestamp instead of guessing a date", () => {

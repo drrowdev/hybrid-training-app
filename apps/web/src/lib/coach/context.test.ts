@@ -74,6 +74,7 @@ describe("coach context", () => {
     expect(unlinked.history).toMatchObject({ status: "unverified", value: { completedWithoutLoggedWork: 1 } });
     const capped = assembleCoachContext(input({ loggedRows: 1000 }));
     expect(capped.history.status).toBe("unverified");
+    expect(assembleCoachContext(input({ loggedRows: 1219 })).history.status).toBe("known");
     expect(assembleCoachContext(input({
       sessions: [{ id: "old", date: "2026-09-01", completed: true }], sessionsWithLoggedWork: new Set(),
     })).history.status).toBe("known");
