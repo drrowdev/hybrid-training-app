@@ -63,9 +63,22 @@ describe("plan audit", () => {
       expect(failures(short)).toContain("plan_end");
     });
 
-    it("fails a race phase that is not lighter than the one before, and warns when recovery after a race stays heavy", () => {
+    it("fails a race phase that is not lighter than the build before it, and warns when a taper is shallow or recovery after a race stays heavy", () => {
       const noTaper = plan(); noTaper.phases[2]!.weeklyHours = 4.5;
       expect(failures(noTaper)).toContain("no_taper");
+      const shallow = plan(); shallow.phases[2]!.weeklyHours = 4.1; shallow.detailedWeeks.pop();
+      expect(codes(shallow)).toContain("warn:shallow_taper");
+      const deep = plan(); deep.phases[2]!.weeklyHours = 3; deep.detailedWeeks.pop();
+      expect(codes(deep)).not.toContain("warn:shallow_taper");
+      const split = plan();
+      split.phases = [
+        { name: "Base", startDate: "2026-11-23", endDate: "2026-12-06", emphasis: ["a"], weeklyHours: 4, rationale: "r" },
+        { name: "Build", startDate: "2026-12-07", endDate: "2026-12-14", emphasis: ["a"], weeklyHours: 6, rationale: "r" },
+        { name: "Taper", startDate: "2026-12-15", endDate: "2026-12-20", emphasis: ["a"], weeklyHours: 4, rationale: "r" },
+        { name: "Race week", startDate: "2026-12-21", endDate: "2026-12-26", emphasis: ["a"], weeklyHours: 4.2, rationale: "r" },
+      ];
+      expect(failures(split)).not.toContain("no_taper");
+      expect(codes(split)).not.toContain("warn:shallow_taper");
       const twoRaces = plan();
       twoRaces.phases = [
         { name: "Base", startDate: "2026-11-23", endDate: "2026-12-06", emphasis: ["a"], weeklyHours: 4, rationale: "r" },
@@ -126,6 +139,9 @@ describe("plan audit", () => {
       const doubled = plan(); put(doubled, 0, "Mon", lift(), swim(20));
       expect(failures(doubled)).toContain("too_many_sessions");
       expect(failures(doubled, facts({ maxSessionsPerDay: 2 }))).not.toContain("too_many_sessions");
+      expect(codes(doubled, facts({ maxSessionsPerDay: 2 }))).not.toContain("warn:heavy_double");
+      const heavy = plan(); put(heavy, 0, "Mon", lift(), ["run", 30, "moderate", "Steady run"]);
+      expect(codes(heavy, facts({ maxSessionsPerDay: 2 }))).toContain("warn:heavy_double");
     });
 
     it("fails hard sessions on consecutive days, including from Sunday into the next Monday", () => {

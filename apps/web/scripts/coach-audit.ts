@@ -26,7 +26,8 @@ function numbersIn(value: unknown, out: number[] = []): number[] {
 const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** "heavy barbell rows" -> barbell row; "squats" -> squat. */
 const termFromAggravator = (text: string): AuditTerm => ({ label: text, pattern: escape(text.replace(/^heavy\s+/i, "").replace(/s$/i, "")) });
-const termFromSlug = (slug: string): AuditTerm => ({ label: slug, pattern: slug.split("-").filter((part) => !["bb", "db"].includes(part)).map(escape).join(".*") });
+/** "physio-prescribed single-leg barbell RDL" -> RDL: a plan names the exercise in its own words, so only its last word is matched. */
+const termFromMustKeep = (text: string): AuditTerm => ({ label: text, pattern: escape(text.trim().split(/\s+/).at(-1) ?? text) });
 
 function main(): void {
   const parsed = parsePlan(readFileSync(planPath!, "utf8"));
@@ -48,7 +49,7 @@ function main(): void {
     races: events.sort((a, b) => a.date.localeCompare(b.date)),
     baselineWeekMinutes: baselineWeekMinutes(load, input.today),
     maxTrainingDays: input.profile.trainingDaysPerWeek ?? 6,
-    maxSessionsPerDay: profile["allows_two_a_days"] === true ? 2 : 1,
+    maxSessionsPerDay: profile["allows_two_a_days"] === true || ((intake["sameDayTraining"] as Row | undefined)?.["allowsTwoADays"] === true) ? 2 : 1,
     minRunsPerWeek: 2,
     minSwimsPerWeek: 2,
     restricted: [
@@ -59,7 +60,10 @@ function main(): void {
       { label: "sled", pattern: "sled" }, { label: "lunge", pattern: "lunge" }, { label: "jumping", pattern: "jump|burpee" },
       { label: "wall ball", pattern: "wall[- ]?ball" },
     ],
-    mustKeep: ((triggers["protectedSlugs"] as string[] | undefined) ?? [])[0] ? termFromSlug((triggers["protectedSlugs"] as string[])[0]!) : null,
+    mustKeep: (() => {
+      const text = (intake["limitations"] as Row[]).map((limitation) => limitation["mustKeep"]).find((value): value is string => typeof value === "string");
+      return text ? termFromMustKeep(text) : null;
+    })(),
     evidence: numbersIn(payload),
   };
 

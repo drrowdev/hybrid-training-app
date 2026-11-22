@@ -35,12 +35,15 @@ const PEAK_LOW = 0.8;
 const PEAK_HIGH = 1.3;
 const HOURS_TOLERANCE = 0.25;
 const RACE_WEEK_WARN = 0.8;
+/** A taper phase, race day included, should sit clearly below the build before it. */
+const TAPER_MAX_SHARE = 0.8;
 const MAX_SESSION_MINUTES = 120;
 const MIN_SESSION_MINUTES = 10;
 const NEGATION = /\b(no|not|never|avoid|without|omit|skip|don't|do not|hold|held)\b[^.;:]{0,30}$/i;
 
 const weekdayOf = (date: string): Day => DAYS[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7]!;
 const sessionsOf = (week: PlanWeek): PlanSession[] => DAYS.flatMap((day) => week.days[day] ?? []);
+const weeksOf = (plan: CoachPlan): PlanWeek[] => plan.detailedWeeks;
 const minutesOf = (week: PlanWeek) => sessionsOf(week).reduce((sum, session) => sum + session.minutes, 0);
 const raceOf = (week: PlanWeek, races: AuditFacts["races"]) =>
   races.find((race) => race.date >= week.weekStart && race.date <= addDaysISO(week.weekStart, 6));
@@ -63,8 +66,15 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     const index = phases.findIndex((phase) => phase.startDate <= race.date && race.date <= phase.endDate);
     if (index < 0) return add("fail", "race_outside_phases", `${race.name} on ${race.date} falls in no phase.`);
     const phase = phases[index]!;
+    let referenceIndex = index - 1;
+    while (referenceIndex >= 0 && /taper|race week/i.test(phases[referenceIndex]!.name)) referenceIndex--;
+    const reference = phases[referenceIndex];
+    if (reference && phase.weeklyHours >= reference.weeklyHours) {
+      add("fail", "no_taper", `The phase holding ${race.name} (${phase.weeklyHours} h) is not lighter than the build before it (${reference.name}, ${reference.weeklyHours} h).`);
+    } else if (reference && phase.weeklyHours > reference.weeklyHours * TAPER_MAX_SHARE && !weeksOf(plan).some((week) => raceOf(week, [race]))) {
+      add("warn", "shallow_taper", `The phase holding ${race.name} is ${(phase.weeklyHours / reference.weeklyHours * 100).toFixed(0)}% of the build before it (${phase.weeklyHours} h against ${reference.weeklyHours} h), race day included.`);
+    }
     const previous = phases[index - 1];
-    if (previous && phase.weeklyHours >= previous.weeklyHours) add("fail", "no_taper", `The phase holding ${race.name} (${phase.weeklyHours} h) is not lighter than the one before (${previous.weeklyHours} h).`);
     const after = phases[index + 1];
     if (raceIndex < facts.races.length - 1 && after && previous && after.weeklyHours > previous.weeklyHours * 0.75) {
       add("warn", "shallow_recovery", `After ${race.name} the next phase is ${after.weeklyHours} h against ${previous.weeklyHours} h before it.`);
@@ -136,6 +146,7 @@ function micro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     for (const day of DAYS) {
       const sessions = week.days[day] ?? [];
       if (sessions.length > facts.maxSessionsPerDay) add("fail", "too_many_sessions", `${week.weekStart} ${day} has ${sessions.length} sessions, the limit is ${facts.maxSessionsPerDay}.`);
+      if (sessions.filter((session) => session.intensity !== "easy").length > 1) add("warn", "heavy_double", `${week.weekStart} ${day} pairs two sessions that are not easy.`);
       for (const session of sessions) {
         const isRace = raced?.date === addDaysISO(week.weekStart, DAYS.indexOf(day));
         if (!isRace && session.minutes > MAX_SESSION_MINUTES) add("warn", "long_session", `${week.weekStart} ${day}: ${session.minutes} min.`);

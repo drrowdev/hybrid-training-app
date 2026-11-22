@@ -24,7 +24,7 @@ const intake = {
     pool: { value: "25 m", provenance: "inferred" }, minutesPerSwim: { value: "40 to 60", provenance: "reported" },
     timedTest: { provenance: "unknown" }, notes: ["working on turns"],
   },
-  sameDayTraining: { swimWithHybridWorkout: "allowed", athleteStatement: "fine with two-a-days", provenance: "reported", preference: "SECRET-PREFERENCE" },
+  sameDayTraining: { swimWithHybridWorkout: "allowed", allowsTwoADays: true, athleteStatement: "fine with two-a-days", provenance: "reported", preference: "SECRET-PREFERENCE" },
 };
 
 const context = assembleCoachContext({
@@ -47,6 +47,11 @@ describe("intake to memory", () => {
       area: "left knee", status: "ongoing; cleared for full workouts", aggravators: ["deep squats"], tolerated: ["cycling"],
       mustKeep: "physio-prescribed step-downs",
     });
+  });
+
+  it("keeps the athlete's statement that two sessions in a day are allowed as a structured fact, and not the assistant's preference", () => {
+    const schedule = intakeToLedger(intake, "2026-11-22").find((entry) => entry.topic === "schedule");
+    expect(schedule?.data).toEqual({ swimWithHybridWorkout: "allowed", allowsTwoADays: true, athleteStatement: "fine with two-a-days" });
   });
 
   it("DC-K4 keeps the findings out of the request even when the athlete has consented to health data", () => {

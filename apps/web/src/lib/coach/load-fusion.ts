@@ -1,5 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { garminModality, SAME_SESSION_MINUTES, type GarminModality } from "./garmin-summary";
+import { garminModality, type GarminModality, SAME_SESSION_MINUTES } from "./garmin-modality";
 import { sessionsInCoachSummary } from "./training-summary";
 
 type Row = Record<string, unknown>;
@@ -56,5 +56,6 @@ export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12): LoadW
 export function baselineWeekMinutes(load: readonly LoadWeek[], asOf: string, count = 3): number | null {
   const complete = load.filter((week) => addDaysToYmd(week.weekStart, 6) <= asOf);
   const recent = complete.slice(-count);
-  return recent.length < count ? null : Math.round(recent.reduce((sum, week) => sum + week.minutes, 0) / recent.length);
+  if (recent.length < count || recent.every((week) => week.sessions === 0)) return null;
+  return Math.round(recent.reduce((sum, week) => sum + week.minutes, 0) / count);
 }

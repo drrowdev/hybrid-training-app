@@ -1,5 +1,9 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { GARMIN_MODALITIES, garminModality, SAME_SESSION_MINUTES, type GarminModality } from "./garmin-modality";
+import { baselineWeekMinutes, fusedWeeklyLoad } from "./load-fusion";
 import { sessionsInCoachSummary } from "./training-summary";
+
+export { garminModality, SAME_SESSION_MINUTES, type GarminModality };
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -12,13 +16,8 @@ const round = (value: number, places = 1) => Math.round(value * 10 ** places) / 
 export const GARMIN_SUMMARY_WEEKS = 12;
 export const ACTIVITY_DAYS = 28;
 export const HEALTH_DAYS = 14;
-/** An in-app session this close to a Garmin activity's start is the same session. */
-export const SAME_SESSION_MINUTES = 30;
 const MAX_ACTIVITIES = 50;
 const MAX_LAPS = 40;
-
-export type GarminModality = "run" | "bike" | "swim" | "row" | "strength" | "walk" | "hyrox" | "other";
-const MODALITIES: readonly GarminModality[] = ["run", "bike", "swim", "row", "strength", "walk", "hyrox", "other"];
 
 /** Numbers about what the watch recorded. No names, places or tracks ever enter it. */
 export type GarminActivityView = {
@@ -46,25 +45,15 @@ export type GarminSummary = {
   asOf: string;
   /** Newest first, the last four weeks. */
   activities: GarminActivityView[];
-  /** Watch sessions the app has no log of, by week. */
+  /** Total training by week, the app and the watch together, a session in both counted once. Use it for load. */
   weeks: GarminWeek[];
+  /** Mean minutes a week over the last three complete weeks of `weeks`; null without that much history. */
+  baselineWeeklyMinutes: number | null;
   /** Sleep, resting heart rate, HRV and stress; sent only with health consent. */
   health: GarminHealth | null;
 };
 
-export function garminModality(sport: string): GarminModality {
-  const key = sport.toLowerCase();
-  if (key.includes("hyrox")) return "hyrox";
-  if (key.includes("swim")) return "swim";
-  if (key.includes("run") || key.includes("trail")) return "run";
-  if (key.includes("cycl") || key.includes("bik") || key.includes("ride")) return "bike";
-  if (key.includes("row")) return "row";
-  if (key.includes("strength") || key.includes("weight")) return "strength";
-  if (key.includes("walk") || key.includes("hik")) return "walk";
-  return "other";
-}
-
-const emptyMinutes = (): Record<GarminModality, number> => Object.fromEntries(MODALITIES.map((key) => [key, 0])) as Record<GarminModality, number>;
+const emptyMinutes = (): Record<GarminModality, number> => Object.fromEntries(GARMIN_MODALITIES.map((key) => [key, 0])) as Record<GarminModality, number>;
 
 function lapsOf(summary: Row): GarminActivityView["laps"] {
   return rowsOf(summary["laps"]).slice(0, MAX_LAPS).flatMap((lap) => {
@@ -127,8 +116,9 @@ function dayOf(row: Row): GarminDay | null {
 
 /**
  * Pure: reads the Garmin sections of a personal export. Watch activities that start within
- * {@link SAME_SESSION_MINUTES} of a session the coach summary counts are that session, so load is never
- * counted twice. Returns null when the export holds no Garmin data.
+ * {@link SAME_SESSION_MINUTES} of a session the coach summary counts are that session. The weekly load
+ * is the app and the watch together, so nothing is counted twice and the coach has one series to read.
+ * Returns null when the export holds no Garmin data.
  */
 export function garminSummaryFromExport(raw: Record<string, unknown>): GarminSummary | null {
   const activities = rowsOf(raw["garmin_activities"]);
@@ -146,30 +136,24 @@ export function garminSummaryFromExport(raw: Record<string, unknown>): GarminSum
   };
 
   const from = mondayOfYmd(addDaysToYmd(asOf, -(GARMIN_SUMMARY_WEEKS - 1) * 7));
-  const weeks = new Map<string, GarminWeek>();
-  for (let index = 0; index < GARMIN_SUMMARY_WEEKS; index++) {
-    weeks.set(addDaysToYmd(from, index * 7), { weekStart: addDaysToYmd(from, index * 7), sessions: 0, minutes: emptyMinutes() });
-  }
   const recentFrom = addDaysToYmd(asOf, -ACTIVITY_DAYS);
   const recent: GarminActivityView[] = [];
   for (const row of activities) {
     const entry = view(row, matched(row));
     if (!entry || entry.date > asOf || entry.date < from) continue;
-    if (!entry.inApp) {
-      const week = weeks.get(mondayOfYmd(entry.date));
-      if (week) { week.sessions++; week.minutes[entry.modality] += entry.minutes; }
-    }
     if (entry.date > recentFrom) recent.push(entry);
   }
   recent.sort((a, b) => b.date.localeCompare(a.date)).splice(MAX_ACTIVITIES);
 
+  const load = fusedWeeklyLoad(raw, GARMIN_SUMMARY_WEEKS);
   const days = dailyRows.map(dayOf).filter((day): day is GarminDay => day !== null && day.date <= asOf)
     .sort((a, b) => a.date.localeCompare(b.date));
   const within = (count: number) => days.filter((day) => day.date > addDaysToYmd(asOf, -count));
   return {
     asOf,
     activities: recent,
-    weeks: [...weeks.values()],
+    weeks: load.map((week) => ({ weekStart: week.weekStart, sessions: week.sessions, minutes: { ...emptyMinutes(), ...Object.fromEntries(Object.entries(week.byModality).map(([key, value]) => [key, Math.round(value as number)])) } })),
+    baselineWeeklyMinutes: baselineWeekMinutes(load, asOf),
     health: days.length === 0 ? null : { days: within(HEALTH_DAYS), avg7: averages(within(7)), avg28: averages(within(28)) },
   };
 }
