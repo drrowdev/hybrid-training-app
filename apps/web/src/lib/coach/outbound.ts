@@ -40,6 +40,8 @@ export type ModelInput = {
   identity?: readonly string[];
   /** The app's movements the coach may prescribe from, as `catalogLines` writes them. Reference data, nothing about the athlete. */
   catalog?: readonly string[];
+  /** The plan the coach wrote earlier, for it to review. Its own words, kept whole and scrubbed. */
+  currentPlan?: unknown;
 };
 
 export type HealthConsent = { granted: boolean };
@@ -55,6 +57,7 @@ export type ModelPayload = {
   biometrics: BiometricSummary | null;
   garmin: GarminSummary | null;
   catalog?: string[];
+  currentPlan?: unknown;
 };
 
 /** What was sent, without the content itself. */
@@ -99,6 +102,27 @@ function clean(value: unknown, identity: readonly string[], depth = 0): unknown 
   for (const [key, entry] of Object.entries(value).slice(0, MAX_ITEMS)) {
     const cleaned = clean(entry, identity, depth + 1);
     if (cleaned !== undefined) entries.push([scrub(key, identity), cleaned]);
+  }
+  return Object.fromEntries(entries);
+}
+
+/**
+ * A plan the coach wrote is nested deeper than typed text ever is, so it gets its own limits: every
+ * string is scrubbed, but sessions, parts and stations are kept whole.
+ */
+const PLAN_DEPTH = 12;
+const PLAN_ITEMS = 200;
+const PLAN_TEXT = 1000;
+function sharePlan(value: unknown, identity: readonly string[], depth = 0): unknown {
+  if (typeof value === "string") return scrub(value, identity, PLAN_TEXT);
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "boolean" || value === null) return value;
+  if (depth >= PLAN_DEPTH || typeof value !== "object") return undefined;
+  if (Array.isArray(value)) return value.slice(0, PLAN_ITEMS).map((entry) => sharePlan(entry, identity, depth + 1)).filter((entry) => entry !== undefined);
+  const entries: [string, unknown][] = [];
+  for (const [key, entry] of Object.entries(value).slice(0, PLAN_ITEMS)) {
+    const shared = sharePlan(entry, identity, depth + 1);
+    if (shared !== undefined) entries.push([scrub(key, identity), shared]);
   }
   return Object.fromEntries(entries);
 }
@@ -181,6 +205,7 @@ export function prepareModelPayload(input: ModelInput, consent: OutboundConsent)
     biometrics: consent.granted && input.biometrics ? clean(input.biometrics, identity) as BiometricSummary : null,
     garmin: garminShared ? shareGarmin(input.garmin!, consent, identity) : null,
     ...(input.catalog ? { catalog: [...input.catalog] } : {}),
+    ...(input.currentPlan !== undefined ? { currentPlan: sharePlan(input.currentPlan, identity) } : {}),
   };
   const body = JSON.stringify(payload);
 

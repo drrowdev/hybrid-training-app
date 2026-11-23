@@ -75,24 +75,25 @@ async function main(): Promise<void> {
     ...(movement.primaryMuscles ? { primaryMuscles: movement.primaryMuscles } : {}),
     ...(movement.secondaryMuscles ? { secondaryMuscles: movement.secondaryMuscles } : {}),
   }));
+  // A review starts from the plan the coach wrote earlier, which goes to the model as data.
+  let currentPlan: { phases: CoachPlan["phases"]; detailedWeeks: CoachPlan["detailedWeeks"] } | undefined;
+  if (scenario !== "base") {
+    const basePath = join(folder, withParts ? "base-parts-1.json" : "base-1.json");
+    if (!existsSync(basePath)) { console.error(`Run the base scenario${withParts ? " with --parts" : ""} and --send first: the review needs a plan to review.`); process.exit(1); }
+    const base = parsePlan(readFileSync(basePath, "utf8"));
+    if (!("plan" in base)) { console.error("The saved base plan does not parse."); process.exit(1); }
+    currentPlan = { phases: base.plan.phases, detailedWeeks: base.plan.detailedWeeks };
+  }
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: SYNTHETIC_TRIGGERS,
     training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw), garmin: garminSummaryFromExport(raw) ?? undefined,
-    identity: ["Alex Example"], ...(withParts ? { catalog: catalogLines(catalog) } : {}),
+    identity: ["Alex Example"], ...(withParts ? { catalog: catalogLines(catalog) } : {}), ...(currentPlan ? { currentPlan } : {}),
   }, { granted: true, garmin: true });
 
   const from = addDaysToYmd(mondayOfYmd(today), 7);
   const weekStarts = [0, 1, 2, 3].map((index) => addDaysToYmd(from, index * 7));
-  let task: string;
-  if (scenario === "base") task = planTask({ today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, withParts });
-  else {
-    const basePath = join(folder, "base-1.json");
-    if (!existsSync(basePath)) { console.error("Run the base scenario with --send first: the review needs a plan to review."); process.exit(1); }
-    const base = parsePlan(readFileSync(basePath, "utf8"));
-    if (!("plan" in base)) { console.error("The saved base plan does not parse."); process.exit(1); }
-    const currentPlan = JSON.stringify({ phases: base.plan.phases, detailedWeeks: base.plan.detailedWeeks });
-    task = reviewTask({ today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, currentPlan, withParts });
-  }
+  const planning = { today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, withParts };
+  const task = scenario === "base" ? planTask(planning) : reviewTask(planning);
 
   const load = fusedWeeklyLoad(raw);
   const seen = baselineWeekMinutes(load, today);
@@ -141,7 +142,7 @@ async function main(): Promise<void> {
       for (const finding of partFindings) console.log(`  [${finding.level}] parts/${finding.code}: ${finding.where}: ${finding.detail}`);
     }
     const checks: Check[] = scenario === "illness"
-      ? [...checkIllnessReturn(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES }), ...checkTravelWeek(plan, TRIP.weekStart, TRIP.days)]
+      ? [...checkIllnessReturn(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES }), ...checkTravelWeek(plan, TRIP.weekStart, TRIP.days, withParts ? catalog : [])]
       : scenario === "symptom" ? checkSymptomResponse(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES }) : [];
     for (const check of checks) console.log(`  ${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
     console.log(`goalAssessment: ${plan.goalAssessment.slice(0, 700)}`);

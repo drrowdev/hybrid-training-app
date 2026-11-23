@@ -41,11 +41,10 @@ function planRules(task: PlanTask): string[] {
   ];
 }
 
-/** Reviews a plan the coach wrote earlier against what has happened since, and returns the plan from `from` on. */
-export function reviewTask(task: PlanTask & { currentPlan: string }): string {
+/** Reviews a plan the coach wrote earlier, which arrives as the currentPlan field of the context, against what has happened since. */
+export function reviewTask(task: PlanTask): string {
   return [
-    `Today is ${task.today}. You wrote the plan below earlier. Review it against what has happened since and give the plan from ${task.from} to ${task.to}, the date of the last race.`,
-    `Your current plan: ${task.currentPlan}`,
+    `Today is ${task.today}. You wrote the plan in the currentPlan field of the athlete context earlier. Review it against what has happened since and give the updated plan: phases that cover every day from ${task.from} to ${task.to}, the date of the last race, and detailedWeeks for only the weeks listed below.`,
     "- Begin goalAssessment with what has happened since the plan was written, what you are changing and why, and what you are keeping. Keep what the data does not argue against, and do not change the plan for the sake of it.",
     "- Do not add work to make up for sessions that were missed. Take illness, symptoms, sleep and recovery figures into account, judge load against what the athlete was doing before any interruption rather than against the interruption, and say what would let the athlete return to the planned load.",
     ...planRules(task),

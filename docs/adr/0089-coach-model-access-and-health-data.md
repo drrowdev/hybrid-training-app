@@ -36,7 +36,9 @@ GPS routes and unmarked free-text notes are not part of the payload.
 
 Typed text is scrubbed of email addresses, links, phone numbers and the
 athlete's own names. This is best effort for text the athlete wrote; the
-allowlist is the boundary.
+allowlist is the boundary. A task longer than 4,000 characters is refused, not
+cut, and a plan under review goes in the payload as `currentPlan`, scrubbed
+string by string.
 
 Each call produces a manifest: the tiers used, the top-level fields, counts, a
 SHA-256 of the exact body and its size. The manifest holds no content and is
