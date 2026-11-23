@@ -9,6 +9,7 @@ import { addDaysToYmd, mondayOfYmd } from "../dates";
  * with one lighter week for realism.
  */
 export const SYNTHETIC_WEEKLY_MINUTES = 293;
+export const SYNTHETIC_STRENGTH_MINUTES = 123;
 export const SYNTHETIC_RACE = { name: "HYROX Open (single)", date: "2027-05-08" };
 
 export type SyntheticOptions = {
@@ -18,17 +19,24 @@ export type SyntheticOptions = {
   illWeek?: string;
   /** A Monday on which the athlete sets a personal best on the bench press. */
   benchPbOn?: string;
+  /**
+   * How the last weeks went. `stall`: the bench has not moved for five weeks and drops a rep, sessions feel hard and
+   * recovery has slipped. `progress`: the bench has gone up every week, sessions feel easy and recovery is good.
+   */
+  trend?: "stall" | "progress";
 };
 
 type Row = Record<string, unknown>;
 const HISTORY_WEEKS = 12;
 const LIGHT_WEEK_INDEX = 5;
+const STALL_FROM_WEEK = 7;
+const STRAIN_FROM_WEEK = 8;
 
 const iso = (date: string, hour: number, minute = 0) => `${date}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00Z`;
 const weekdayIndex = (date: string) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
 
 export function syntheticExport(options: SyntheticOptions): Record<string, unknown> {
-  const { asOf, illWeek, benchPbOn } = options;
+  const { asOf, illWeek, benchPbOn, trend } = options;
   const firstMonday = addDaysToYmd(mondayOfYmd(asOf), -(HISTORY_WEEKS - 1) * 7);
   const sessions: Row[] = [];
   const sets: Row[] = [];
@@ -43,10 +51,10 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
       distance_m: extra.km ? extra.km * 1000 : 0, summary: { averageHR: extra.hr ?? 130, maxHR: (extra.hr ?? 130) + 25, aerobicTrainingEffect: 2.8 },
     });
   };
-  const lift = (date: string, hour: number, appMinutes: number, watchMinutes: number, entries: [string, number, number][]) => {
+  const lift = (date: string, hour: number, appMinutes: number, watchMinutes: number, entries: [string, number, number][], rpe = 7.5) => {
     const id = `s${++sessionId}`;
     sessions.push({
-      id, performed_at: iso(date, hour), completed_at: iso(date, hour + 1), deleted_at: null, duration_min: appMinutes, session_rpe: 7.5,
+      id, performed_at: iso(date, hour), completed_at: iso(date, hour + 1), deleted_at: null, duration_min: appMinutes, session_rpe: rpe,
     });
     for (const [slug, weightKg, reps] of entries) {
       for (let set = 0; set < 3; set++) sets.push({ session_id: id, movement: { slug }, weight_kg: weightKg, reps, set_kind: "main", skipped: false });
@@ -62,14 +70,20 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
     const monday = addDaysToYmd(date, -weekday);
     const ill = illWeek === monday && weekday >= 1 && weekday <= 4;
     const recovering = illWeek === monday && weekday >= 5;
-    const benchKg = date === benchPbOn ? 95 : 75 + 2.5 * Math.floor(week / 2);
-    const benchReps = date === benchPbOn ? 3 : 5;
+    const stalled = trend === "stall" && week >= STALL_FROM_WEEK;
+    const strained = trend === "stall" && week >= STRAIN_FROM_WEEK;
+    const benchKg = date === benchPbOn ? 95
+      : trend === "progress" ? 70 + 2.5 * week
+        : stalled ? 75 + 2.5 * Math.floor(STALL_FROM_WEEK / 2)
+          : 75 + 2.5 * Math.floor(week / 2);
+    const benchReps = date === benchPbOn ? 3 : strained ? 4 : 5;
+    const sessionRpe = strained ? 9 : trend === "progress" ? 6.5 : 7.5;
 
     if (!ill && !recovering && !(week === LIGHT_WEEK_INDEX && (weekday === 3 || weekday === 5))) {
-      if (weekday === 0) lift(date, 18, 60, 65, [["bench-press-flat", benchKg, benchReps], ["weighted-pull-up", 10, 5], ["leg-press-45", 140, 10]]);
+      if (weekday === 0) lift(date, 18, 60, 65, [["bench-press-flat", benchKg, benchReps], ["weighted-pull-up", 10, 5], ["leg-press-45", 140, 10]], sessionRpe);
       if (weekday === 1) watch(date, 7, "lap_swimming", 40, { km: 1.5, hr: 128 });
       if (weekday === 2) watch(date, 6, "running", 40, { km: 7, hr: 150 });
-      if (weekday === 3) lift(date, 18, 55, 58, [["db-bench-incline", 30, 8], ["db-row-chest-supported", 32, 10]]);
+      if (weekday === 3) lift(date, 18, 55, 58, [["db-bench-incline", 30, 8], ["chest-supported-row-db", 32, 10]], sessionRpe);
       if (weekday === 4) watch(date, 6, "running", 50, { km: 9, hr: 148 });
       if (weekday === 5) watch(date, 9, "lap_swimming", 40, { km: 1.5, hr: 128 });
     } else if (illWeek === monday && weekday === 0) {
@@ -82,10 +96,13 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
     days.push({
       day: date,
       summary: {
-        sleep: { sleepTimeSeconds: Math.round((unwell ? 8.6 : 7.2 + wobble * 0.15) * 3600), avgHeartRate: unwell ? 58 : 50 },
-        hrv: { lastNightAvg: unwell ? 49 : recovering ? 56 : 66 + wobble, weeklyAvg: 65, status: unwell ? "LOW" : "BALANCED" },
-        stress: { values_overallStressLevel: unwell ? 41 : 28 + wobble },
-        daily: { heartRate_restingValue: unwell ? 61 : recovering ? 57 : 52 + wobble },
+        sleep: { sleepTimeSeconds: Math.round((unwell ? 8.6 : strained ? 6.3 + wobble * 0.15 : 7.2 + wobble * 0.15) * 3600), avgHeartRate: unwell ? 58 : strained ? 56 : 50 },
+        hrv: {
+          lastNightAvg: unwell ? 49 : recovering ? 56 : strained ? 52 + wobble : trend === "progress" ? 72 + wobble : 66 + wobble, weeklyAvg: 65,
+          status: unwell ? "LOW" : strained ? "UNBALANCED" : "BALANCED",
+        },
+        stress: { values_overallStressLevel: unwell ? 41 : strained ? 38 : 28 + wobble },
+        daily: { heartRate_restingValue: unwell ? 61 : recovering ? 57 : strained ? 58 + wobble : 52 + wobble },
       },
     });
   }

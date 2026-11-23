@@ -19,6 +19,7 @@
     "coach:smoke": "tsx scripts/coach-smoke.ts",
     "coach:plan": "tsx scripts/coach-plan.ts",
     "coach:audit": "tsx scripts/coach-audit.ts",
+    "coach:quality": "tsx scripts/coach-quality.ts",
     "coach:adapt": "tsx scripts/coach-adapt.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",

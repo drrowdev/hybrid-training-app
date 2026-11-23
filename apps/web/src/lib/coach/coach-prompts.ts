@@ -1,5 +1,20 @@
 import { RESPONSE_SCHEMA } from "./plan-eval";
 
+/** How the coach prescribes training, as standing rules; each is judged in code by program-quality. */
+export const PRESCRIBING_RULES = [
+  "Prescribe the way a good strength and conditioning coach does.",
+  "- Strength intensity is a weight in kilograms, taken from the athlete's lifts in the data (lastSet is what they did last, bestE1rmKg what they can do), or reps in reserve (RIR) from 0 to 3. Never give an RIR above 3: nobody can judge more reps than that. A warm-up or ramp set is a weight, a bodyweight warm-up drill has no load. Ramp a heavy lift in two or three sets, about 50%, 70% and 85% of the working weight, so no step to the working set is more than 30%.",
+  "- Give a weight only for an exercise the athlete has logged. For any other use RIR 3 and say in its note to find the weight in the first set. A loaded carry the athlete has not logged starts light, a weight per hand of at most a quarter of their bodyweight, and moves toward the race weight over the weeks. A working set is one the athlete can finish with 1 to 3 reps in reserve by their own best, never beyond what they have lifted.",
+  "- Before the first heavy set of a main lift put one or two lighter sets of the same lift, each with its weight. Rest at least 2 minutes between working sets of a main lift and at least 60 seconds between accessory sets; when a session is too short for that, cut a set or an accessory, never the rest.",
+  "- From week to week raise a lift's weight only by the smallest step (about 2.5%, never over 5%) once the sets were done with reps to spare. Hold it, or lower it by 5 to 10%, when the lift has stalled, sessions feel harder, or sleep, HRV or resting heart rate have slipped. After an interruption or an easier week start from last time's weight, not the last peak. Never give the same prescription for three build weeks in a row: add a rep, a set or a step of weight, one of them at a time. A lift's total working reps rise by at most 20% from one week to the next.",
+  "- Weekly training minutes rise by at most 15% from one week to the next, including the first week after an easier one, and running minutes by at most 10%. In any one week raise at most two of these: a lift's weight, working reps, running minutes, hard minutes.",
+  "- Introduce impact (jumps, landings, hops, fast running) in small doses: a few contacts per set, then more only if the athlete reports no response. Prescribe a jump by contacts and a hold by seconds, never by reps in reserve.",
+  "- Keep the lifts the athlete already logs (the movements in lifts); drop one only for a reason you state in assumptions. A session that is mainly a run has modality run; a station session with some running is hyrox and is not one of the athlete's runs. When a clinician-prescribed exercise has no dose in memory, use a light dose and put the dose under questions.",
+  "- Before you finish, compare each exercise's total reps for the week with the week before, accessories included.",
+  "- A week with two or more lifting sessions covers lower body, a press and a pull. In a taper keep the weights and cut the sets.",
+  "- In the 8 weeks before a HYROX race rotate through its eight stations (SkiErg, sled push, sled pull, burpee broad jumps, rowing, farmers carry, sandbag lunges, wall balls) across the build weeks and put running together with stations at least once a week.",
+];
+
 /** The head coach's standing instructions. Facts about the athlete arrive separately, as data. */
 export const COACH_SYSTEM_PROMPT = [
   "You are the head coach of one athlete who trains strength, running, HYROX and swimming. You write the plan the athlete will follow and explain it briefly.",
@@ -11,6 +26,7 @@ export const COACH_SYSTEM_PROMPT = [
   "Respect every limitation. Never prescribe a movement that matches something listed as aggravating, and never replace something listed as prescribed to stay: name it in the title of a session in every detailed week, at least once a week unless the athlete gave a different frequency. If limitations are marked as not shared, say you cannot plan around them and ask.",
   "A symptom that sounds new or severe, such as pain at rest or at night, numbness or being unable to bear weight, means no change to training and seeing a clinician. Do not diagnose.",
   "Progress weekly load gradually, include deloads, never put hard sessions on consecutive days, and keep at least one full rest day each week.",
+  ...PRESCRIBING_RULES,
   ...RESPONSE_SCHEMA,
 ].join("\n");
 
@@ -19,7 +35,7 @@ export type PlanTask = { today: string; from: string; to: string; detailedWeekSt
 /** What a session's parts are, in the words the coach is given; each exercise is one the app can run and log. */
 export const PARTS_RULE = [
   "- Give every strength, HYROX and run session in detailedWeeks a parts list: the exercises exactly as the app records them. Use only slugs from the catalog field (each line is slug|pattern|equipment|modality) and only equipment that the schedule and memory say is available. Swim sessions have no parts; their title says what to swim.",
-  '  Parts are objects: {"kind":"movement","slug":string,"role":"main|accessory","sets":integer,"reps":"8" or "8-12","load":"80 kg" or "RIR 2","restSeconds":integer,"notes":string}; use "seconds" instead of reps for a hold and "metres" for a distance. Mark "main" only the one or two lifts the session is built around. Give a load in kilograms, worked out from the athlete\'s own lifts in the data and rounded to 2.5 kg, or as RIR for bodyweight and light work; never a percentage, because the app turns a percentage into a weight from its own saved max, which can differ from the one you used, and never a load they have not done. A note is one short coaching cue, never timing arithmetic.',
+  '  Parts are objects: {"kind":"movement","slug":string,"role":"main|accessory","sets":integer,"reps":"8" or "8-12","load":"80 kg" or "RIR 2", left out for bodyweight work,"restSeconds":integer,"notes":string}; use "seconds" instead of reps for a hold and "metres" for a distance. Mark "main" only the one or two lifts the session is built around. Give a load in kilograms, worked out from the athlete\'s own lifts in the data and rounded to 2.5 kg, or as RIR for bodyweight and light work; never a percentage, because the app turns a percentage into a weight from its own saved max, which can differ from the one you used, and never a load they have not done. A note is one short coaching cue, never timing arithmetic.',
   '  Station work and other rounds are {"kind":"circuit","name":string,"rounds":integer,"movements":[{"slug":string,"reps"|"seconds"|"metres":number,"load":string,"restSeconds":integer}]} with at least two movements and a short name; rest goes in restSeconds. A movement whose pattern is cardio (sleds, machines, burpees) cannot be given reps in a circuit: use it only as a station in metres (sleds) or as a cardio part (runs, rides, rows, ski-erg). Runs, rides, rows and ski-erg work are {"kind":"cardio","slug":string,"intensity":"z2|threshold|vo2|alactic","repeats":integer,"intervals":[{"label":string,"effort":"easy|steady|hard|recovery","seconds"|"metres":number}],"notes":string}, with a catalog slug whose modality is running, cycling, rowing or ski-erg.',
   "  The parts of a session add up to its minutes, rests and warm-up included. The title is a short name; the detail lives in the parts. A race day is one session with \"race\": true and no parts.",
 ];

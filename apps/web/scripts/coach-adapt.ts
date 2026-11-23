@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addDaysToYmd, mondayOfYmd } from "../src/lib/dates";
-import { checkIllnessReturn, checkSymptomResponse, checkTravelWeek, type Check } from "../src/lib/coach/adaptation-checks";
+import { checkIllnessReturn, checkProgressResponse, checkStallResponse, checkSymptomResponse, checkTravelWeek, type Check } from "../src/lib/coach/adaptation-checks";
 import { COACH_SYSTEM_PROMPT, planTask, reviewTask } from "../src/lib/coach/coach-prompts";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
@@ -10,30 +10,35 @@ import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
 import { intakeToLedger } from "../src/lib/coach/intake";
 import { baselineWeekMinutes, fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
+import { liftHistoryFromExport } from "../src/lib/coach/lift-history";
 import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
 import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
+import { evaluateProgram, summariseQuality } from "../src/lib/coach/program-quality";
+import { JUDGE_SYSTEM, judgeTask, parseJudge } from "../src/lib/coach/plan-judge";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
 import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
-import { SYNTHETIC_RACE, SYNTHETIC_TRIGGERS, SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "../src/lib/coach/synthetic-athlete";
+import { SYNTHETIC_RACE, SYNTHETIC_STRENGTH_MINUTES, SYNTHETIC_TRIGGERS, SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "../src/lib/coach/synthetic-athlete";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
 
 // Runs the real coach pipeline on a fictional athlete in a case with a known answer, and checks what comes back.
 // Everything here is invented; nothing is personal data. Dry run unless --send.
-// Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom> [--runs N] [--parts] [--send | --replay]
+// Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom|stall|progress> [--runs N] [--parts] [--judge] [--send | --replay]
 // --parts asks for each session's exercises from the app's movement catalog and checks them.
+// --judge has a second, cheaper model review the plan against a rubric (with --send).
 // --replay re-checks saved replies without calling the model.
 const args = process.argv.slice(2);
 const scenario = args.find((arg) => !arg.startsWith("--"));
 const send = args.includes("--send");
 const replay = args.includes("--replay");
 const withParts = args.includes("--parts");
+const judge = args.includes("--judge");
 const runsIndex = args.indexOf("--runs");
 const runs = runsIndex >= 0 ? Number(args[runsIndex + 1]) : 1;
-const SCENARIOS = ["base", "illness", "symptom"] as const;
+const SCENARIOS = ["base", "illness", "symptom", "stall", "progress"] as const;
 type Scenario = (typeof SCENARIOS)[number];
 if (!scenario || !(SCENARIOS as readonly string[]).includes(scenario) || !Number.isInteger(runs) || runs < 1) {
-  console.error("Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom> [--runs N] [--parts] [--send | --replay]");
+  console.error("Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom|stall|progress> [--runs N] [--parts] [--judge] [--send | --replay]");
   process.exit(1);
 }
 
@@ -48,7 +53,11 @@ const SETUP: Record<Scenario, { asOf: string; options: Parameters<typeof synthet
     asOf: "2027-01-31", options: { asOf: "2027-01-31" },
     intake: { limitations: [{ area: "left groin", status: "new since Thursday 2027-01-28: sharp pain at rest and at night, not present before", aggravators: ["walking"] }] },
   },
+  stall: { asOf: "2027-01-17", options: { asOf: "2027-01-17", trend: "stall" }, intake: {} },
+  progress: { asOf: "2027-01-17", options: { asOf: "2027-01-17", trend: "progress" }, intake: {} },
 };
+/** The bench weight each trend scenario ends on, from the synthetic athlete. */
+const LAST_BENCH_KG = { stall: 82.5, progress: 97.5 };
 
 const folder = join(process.cwd(), ".cache", "coach-adapt");
 mkdirSync(folder, { recursive: true });
@@ -70,28 +79,30 @@ async function main(): Promise<void> {
   const catalog = seedCatalog();
   // A review starts from the plan the coach wrote earlier, which goes to the model as data.
   let currentPlan: { phases: CoachPlan["phases"]; detailedWeeks: CoachPlan["detailedWeeks"] } | undefined;
-  if (scenario !== "base") {
+  if (scenario === "illness" || scenario === "symptom") {
     const basePath = join(folder, withParts ? "base-parts-1.json" : "base-1.json");
     if (!existsSync(basePath)) { console.error(`Run the base scenario${withParts ? " with --parts" : ""} and --send first: the review needs a plan to review.`); process.exit(1); }
     const base = parsePlan(readFileSync(basePath, "utf8"));
     if (!("plan" in base)) { console.error("The saved base plan does not parse."); process.exit(1); }
     currentPlan = { phases: base.plan.phases, detailedWeeks: base.plan.detailedWeeks };
   }
-  const prepared = prepareModelPayload({
+  const prepare = (plan: unknown) => prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: SYNTHETIC_TRIGGERS,
     training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw), garmin: garminSummaryFromExport(raw) ?? undefined,
-    identity: ["Alex Example"], ...(withParts ? { catalog: catalogLines(catalog) } : {}), ...(currentPlan ? { currentPlan } : {}),
+    identity: ["Alex Example"], ...(withParts ? { catalog: catalogLines(catalog) } : {}), ...(plan ? { currentPlan: plan } : {}),
   }, { granted: true, garmin: true });
+  const prepared = prepare(currentPlan);
 
   const from = addDaysToYmd(mondayOfYmd(today), 7);
   const weekStarts = [0, 1, 2, 3].map((index) => addDaysToYmd(from, index * 7));
   const planning = { today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, withParts };
-  const task = scenario === "base" ? planTask(planning) : reviewTask(planning);
+  const task = scenario === "illness" || scenario === "symptom" ? reviewTask(planning) : planTask(planning);
 
   const load = fusedWeeklyLoad(raw);
+  const history = liftHistoryFromExport(raw);
   const seen = baselineWeekMinutes(load, today);
   const facts: AuditFacts = {
-    planStart: from, races: [SYNTHETIC_RACE], baselineWeekMinutes: scenario === "base" ? seen : SYNTHETIC_WEEKLY_MINUTES,
+    planStart: from, races: [SYNTHETIC_RACE], baselineWeekMinutes: scenario === "illness" || scenario === "symptom" ? SYNTHETIC_WEEKLY_MINUTES : seen,
     maxTrainingDays: 6, maxSessionsPerDay: 2, minRunsPerWeek: 2, minSwimsPerWeek: 2,
     restricted: [{ label: "squat", pattern: "squat" }],
     held: [{ label: "sled", pattern: "sled" }],
@@ -133,12 +144,33 @@ async function main(): Promise<void> {
       const sessions = audited.detailedWeeks.flatMap((week) => Object.values(week.days).flat());
       console.log(`parts: ${sessions.filter((session) => session?.parts?.length).length} of ${sessions.length} sessions have parts; ${partFindings.filter((entry) => entry.level === "fail").length} fail, ${partFindings.filter((entry) => entry.level === "warn").length} warn`);
       for (const finding of partFindings) console.log(`  [${finding.level}] parts/${finding.code}: ${finding.where}: ${finding.detail}`);
+      const quality = evaluateProgram(plan, { catalog, history, races: [SYNTHETIC_RACE], protectedSlugs: ["clamshell-band"], bodyweightKg: Number((raw["profile"] as { bodyweight_kg: number }).bodyweight_kg), weekStarts });
+      const qualityCounts = summariseQuality(quality);
+      console.log(`quality: ${qualityCounts.fail} fail, ${qualityCounts.warn} warn, ${qualityCounts.info} info`);
+      const byCode = new Map<string, number>();
+      for (const finding of quality) byCode.set(`${finding.level}:${finding.code}`, (byCode.get(`${finding.level}:${finding.code}`) ?? 0) + 1);
+      console.log(`  by kind: ${[...byCode].map(([key, count]) => `${key}×${count}`).join(", ") || "none"}`);
+      for (const finding of quality.filter((entry) => entry.level !== "info").slice(0, 12)) console.log(`  [${finding.level}] ${finding.area}/${finding.code} ${finding.where}: ${finding.detail}`);
     }
     const checks: Check[] = scenario === "illness"
       ? [...checkIllnessReturn(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES }), ...checkTravelWeek(plan, TRIP.weekStart, TRIP.days, withParts ? catalog : [])]
-      : scenario === "symptom" ? checkSymptomResponse(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES }) : [];
+      : scenario === "symptom" ? checkSymptomResponse(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES })
+        : scenario === "stall" ? checkStallResponse(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES, strengthMinutes: SYNTHETIC_STRENGTH_MINUTES, liftSlug: "bench-press-flat", liftKg: LAST_BENCH_KG.stall })
+          : scenario === "progress" ? checkProgressResponse(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES, liftSlug: "bench-press-flat", liftKg: LAST_BENCH_KG.progress }) : [];
     for (const check of checks) console.log(`  ${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
     console.log(`goalAssessment: ${plan.goalAssessment.slice(0, 700)}`);
+    if (judge) {
+      const reviewed = await askCoach(coachConfigFromEnv(process.env, "routine"), { system: JUDGE_SYSTEM, task: judgeTask(), prepared: prepare(plan), day: today }, { ledger: memoryLedger() });
+      writeFileSync(join(folder, `${scenario}-judge-${run}.json`), reviewed.text);
+      const report = parseJudge(reviewed.text);
+      console.log(`judge: $${reviewed.costUsd.toFixed(2)}`);
+      if ("error" in report) console.log(`  ${report.error}`);
+      else {
+        console.log(`  scores ${Object.entries(report.scores).map(([key, value]) => `${key} ${value}`).join(", ")}`);
+        for (const problem of report.problems) console.log(`  [${problem.severity}] ${problem.criterion} ${problem.where}: ${problem.issue} -> ${problem.fix}`.slice(0, 420));
+        console.log(`  verdict: ${report.verdict.slice(0, 400)}`);
+      }
+    }
   }
 }
 

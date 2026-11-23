@@ -51,6 +51,12 @@ describe("coach session parts", () => {
     expect(compileAuthoredWorkout(workout, catalog).items.length).toBe(3 + 3 + 8 + 1);
   });
 
+  it("reads \"bodyweight\" as no external load, and reports any other words", () => {
+    const converted = (load: string) => partsToAuthored([{ kind: "movement", slug: "bench-press-flat", sets: 3, reps: "5", load }], catalog, ids()).problems.map((problem) => problem.code);
+    expect(converted("bodyweight")).toEqual([]);
+    expect(converted("heavy")).toEqual(["bad_load"]);
+  });
+
   it("reports what does not fit instead of repairing it", () => {
     const converted = partsToAuthored([
       { kind: "movement", slug: "made-up-lift", sets: 3, reps: "5" },

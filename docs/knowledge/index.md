@@ -38,6 +38,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
   export sections and the coach summary are built and tested offline; the migration
   is unapplied and no live pull has run.
 - [ADR 0091: Coach-owned program](../adr/0091-coach-owned-program.md)
+- [ADR 0092: Judging a coach plan as a program](../adr/0092-judging-a-coach-plan-as-a-program.md)
   records that an approved coach plan becomes its own hybrid-kind program with one
   workout per coach session, instead of a builder template, and that a plan with a
   session the app cannot build is not applied. No migration; reachable only at

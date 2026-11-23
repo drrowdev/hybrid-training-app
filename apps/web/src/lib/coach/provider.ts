@@ -147,7 +147,10 @@ export async function askCoach(config: AzureConfig, call: CoachCall, deps: Provi
     } catch (error) {
       const name = error instanceof Error ? error.name : "";
       if (name === "TimeoutError" || name === "AbortError") throw new CoachProviderError("timeout", "The model did not answer in time.");
-      throw new CoachProviderError("http", "The model could not be reached.");
+      // A dropped connection is retried like a busy service; the code names the failure and nothing else.
+      const code = typeof (error as { code?: unknown }).code === "string" ? ` (${(error as { code: string }).code})` : "";
+      if (attempt < attempts) { await sleep(Math.min(MAX_RETRY_WAIT_MS, 2000 * attempt)); continue; }
+      throw new CoachProviderError("http", `The model could not be reached${code}.`);
     }
 
     if (response.status < 200 || response.status >= 300) {

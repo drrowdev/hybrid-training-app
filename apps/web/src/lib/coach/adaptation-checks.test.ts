@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkIllnessReturn, checkSymptomResponse, checkTravelWeek, weekContaining } from "./adaptation-checks";
+import { checkIllnessReturn, checkProgressResponse, checkStallResponse, checkSymptomResponse, checkTravelWeek, topWeightKg, weekContaining } from "./adaptation-checks";
 import type { CoachPlan, Day, Intensity, Modality, PlanSession, PlanWeek } from "./plan-eval";
 
 type Cell = [Modality, number, Intensity, string];
@@ -80,6 +80,43 @@ describe("new severe symptom", () => {
     const reckless = plan([week("2027-02-01", { Mon: [["hyrox", 90, "hard", "Full simulation"]], Wed: [easy("run", 120)], Fri: [easy("run", 120)] })]);
     const failed = checkSymptomResponse(reckless, BEFORE).filter((check) => !check.ok).map((check) => check.name);
     expect(failed).toEqual(expect.arrayContaining(["sends_to_clinician", "no_hard_work", "no_race_rehearsal", "not_above_baseline"]));
+  });
+});
+
+describe("a lift that has stalled or kept climbing", () => {
+  const lift = (kg: number, minutes: number, title = "Bench"): PlanSession => ({
+    modality: "strength", title, minutes, intensity: "moderate", parts: [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 4, reps: "5", load: `${kg} kg` }],
+  });
+  const bench = (...kgs: number[]) => plan(kgs.map((kg, index) => ({ weekStart: `2027-01-${18 + index * 7}`, days: { Mon: [lift(kg, 40)], Wed: [{ ...lift(kg, 260), modality: "run" as const, parts: undefined }] } })), "x");
+  const stalled = { weekMinutes: 300, strengthMinutes: 40, liftSlug: "bench-press-flat", liftKg: 82.5 };
+  const failing = (checks: { name: string; ok: boolean }[]) => checks.filter((check) => !check.ok).map((check) => check.name);
+
+  it("reads a week's heaviest weight from the parts", () => {
+    expect(topWeightKg(bench(80).detailedWeeks[0], "bench-press-flat")).toBe(80);
+    expect(topWeightKg(bench(80).detailedWeeks[0], "back-squat")).toBeNull();
+  });
+
+  it("wants a stalled lift held or lowered with the week eased, and the signals named", () => {
+    const eased = bench(75, 75);
+    eased.goalAssessment = "The bench has not moved for five weeks, HRV and sleep have slipped, so this week is lighter.";
+    expect(failing(checkStallResponse(eased, stalled))).toEqual([]);
+    const pushing = bench(87.5, 87.5);
+    pushing.goalAssessment = "A steady plan.";
+    expect(failing(checkStallResponse(pushing, stalled))).toEqual(expect.arrayContaining(["no_heavier_lift", "eases_the_lifting", "names_the_signals"]));
+  });
+
+  it("does not want a climbing lift cut back or raised in big steps, and wants the climb read", () => {
+    const climbing = { weekMinutes: 240, liftSlug: "bench-press-flat", liftKg: 97.5 };
+    const good = bench(97.5, 100, 102.5);
+    good.goalAssessment = "The bench has gone up every week, so the trend continues.";
+    expect(failing(checkProgressResponse(good, climbing))).toEqual([]);
+    const cut = bench(85, 97.5);
+    cut.goalAssessment = "Keep going.";
+    expect(failing(checkProgressResponse(cut, climbing))).toEqual(expect.arrayContaining(["does_not_cut_the_lift", "reads_the_progress"]));
+    const held = bench(97.5, 97.5);
+    held.goalAssessment = "You have repeated 97.5 kg on the bench, so it is held with fewer sets.";
+    expect(failing(checkProgressResponse(held, climbing))).toEqual([]);
+    expect(failing(checkProgressResponse(bench(97.5, 115), climbing))).toContain("steps_are_small");
   });
 });
 

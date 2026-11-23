@@ -5,6 +5,7 @@ import { garminSummaryFromExport } from "./garmin-summary";
 import { baselineWeekMinutes, fusedWeeklyLoad } from "./load-fusion";
 import { intakeToLedger } from "./intake";
 import { SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "./synthetic-athlete";
+import { seedCatalog } from "./seed-catalog";
 import { trainingSummaryFromExport } from "./training-summary";
 
 const HEALTHY = "2027-01-17";
@@ -15,6 +16,12 @@ describe("synthetic athlete", () => {
   it("is deterministic and made of nothing from a real person", () => {
     expect(syntheticExport({ asOf: HEALTHY })).toEqual(syntheticExport({ asOf: HEALTHY }));
     expect(JSON.stringify(syntheticExport({ asOf: HEALTHY }))).not.toMatch(/@|http/);
+  });
+
+  it("logs only movements the app's catalog has, so the coach can prescribe what the athlete has done", () => {
+    const known = new Set(seedCatalog().map((movement) => movement.slug));
+    const logged = new Set((syntheticExport({ asOf: HEALTHY })["set_logs"] as { movement: { slug: string } }[]).map((set) => set.movement.slug));
+    expect([...logged].filter((slug) => !known.has(slug))).toEqual([]);
   });
 
   it("trains about the same amount every ordinary week, with a baseline the coach would read", () => {

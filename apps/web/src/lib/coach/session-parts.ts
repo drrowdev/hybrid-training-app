@@ -76,7 +76,8 @@ export function partsToAuthored(
     const entry = bySlug.get(part.slug);
     if (!entry) { problems.push({ code: "unknown_slug", detail: part.slug }); return null; }
     let load: AuthoredMovement["load"] = null;
-    try { load = part.load ? parseAuthoredLoad(part.load) : null; }
+    // "Bodyweight" says there is no external load, which is what no load means; any other words are the model's to fix.
+    try { load = part.load && !/^(bodyweight|body weight|bw|none)$/i.test(part.load.trim()) ? parseAuthoredLoad(part.load) : null; }
     catch { problems.push({ code: "bad_load", detail: `${part.slug}: ${part.load}` }); }
     let sets: string = String(circuit ? 1 : part.sets ?? "");
     try { authoredRange(sets, SETS_MAX); } catch { problems.push({ code: "bad_sets", detail: `${part.slug}: ${String(part.sets)}` }); sets = "1"; }

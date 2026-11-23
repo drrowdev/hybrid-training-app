@@ -11,13 +11,15 @@ const round = (value: number, places = 1) => Math.round(value * 10 ** places) / 
 
 export const SUMMARY_WEEKS = 12;
 const RECENT_DAYS = 28;
-const MAX_LIFTS = 10;
+const MAX_LIFTS = 30;
 const LONG_RUN_KM = 3;
 
 export type Modality = "strength" | "run" | "bike" | "row" | "other";
 export type WeekLoad = { weekStart: string; sessions: number; minutes: Record<Modality, number>; avgSessionRpe: number | null };
 export type LiftTrend = {
   movement: string; sets: number; bestSet: { weightKg: number; reps: number }; bestE1rmKg: number;
+  /** The heaviest working set of the most recent session that had one, and how many sets that session did at that weight. */
+  lastSet: { weightKg: number; reps: number; on: string; sets: number };
   /** Change in best estimated max over the last four weeks against the weeks before them. */
   trendPct: number | null; trainingMaxKg: number | null;
 };
@@ -132,7 +134,7 @@ function lifts(context: Context): LiftTrend[] {
     if (typeof slug === "string" && kg !== null) maxes.set(slug, kg);
   }
   const recentFrom = addDaysToYmd(context.asOf, -RECENT_DAYS);
-  const bySlug = new Map<string, { weightKg: number; reps: number; e1rm: number; recent: boolean }[]>();
+  const bySlug = new Map<string, { weightKg: number; reps: number; e1rm: number; recent: boolean; date: string }[]>();
   for (const set of context.sets) {
     const slug = (set["movement"] as Row | null)?.["slug"];
     const weightKg = num(set, "weight_kg");
@@ -140,15 +142,18 @@ function lifts(context: Context): LiftTrend[] {
     if (typeof slug !== "string" || weightKg === null || reps === null || weightKg <= 0 || reps < 1 || reps > 12) continue;
     if (set["set_kind"] === "warmup" || set["skipped"] === true) continue;
     const list = bySlug.get(slug) ?? [];
-    list.push({ weightKg, reps, e1rm: weightKg * (1 + reps / 30), recent: set.date > recentFrom });
+    list.push({ weightKg, reps, e1rm: weightKg * (1 + reps / 30), recent: set.date > recentFrom, date: set.date });
     bySlug.set(slug, list);
   }
   return [...bySlug].sort((a, b) => b[1].length - a[1].length).slice(0, MAX_LIFTS).map(([movement, list]) => {
     const best = list.reduce((top, entry) => (entry.e1rm > top.e1rm ? entry : top));
+    const lastDate = list.reduce((latest, entry) => (entry.date > latest ? entry.date : latest), "");
+    const last = list.filter((entry) => entry.date === lastDate).reduce((top, entry) => (entry.weightKg > top.weightKg ? entry : top));
     const recent = Math.max(0, ...list.filter((entry) => entry.recent).map((entry) => entry.e1rm));
     const prior = Math.max(0, ...list.filter((entry) => !entry.recent).map((entry) => entry.e1rm));
     return {
       movement, sets: list.length, bestSet: { weightKg: best.weightKg, reps: best.reps }, bestE1rmKg: round(best.e1rm),
+      lastSet: { weightKg: last.weightKg, reps: last.reps, on: last.date, sets: list.filter((entry) => entry.date === lastDate && entry.weightKg === last.weightKg).length },
       trendPct: recent > 0 && prior > 0 ? round(((recent - prior) / prior) * 100) : null,
       trainingMaxKg: maxes.get(movement) ?? null,
     };

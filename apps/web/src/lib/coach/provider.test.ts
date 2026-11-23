@@ -149,6 +149,16 @@ describe("coach provider", () => {
     for (const message of [error.message, late.message]) expect(message).not.toMatch(/secret-key|squat|2026-11-22/);
   });
 
+  it("retries a dropped connection and names its code, never the content", async () => {
+    const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+    const recovered = fakeSend(reset, ok());
+    expect((await askCoach(config, callWith(), { send: recovered.send, sleep: noSleep, ledger: memoryLedger() })).text).toBe('{"ok":true}');
+    expect(recovered.seen).toHaveLength(2);
+    const gone = fakeSend(reset, reset, reset);
+    const error = await failure(askCoach(config, callWith(), { send: gone.send, sleep: noSleep, ledger: memoryLedger() }));
+    expect([error.code, error.message]).toEqual(["http", "The model could not be reached (ECONNRESET)."]);
+  });
+
   it("treats an empty or cut-off reply as a failure but still counts its cost", async () => {
     const ledger = memoryLedger();
     const cut: SendResponse = {
