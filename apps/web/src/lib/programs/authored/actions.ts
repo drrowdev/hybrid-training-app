@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
-  authoredMovementIds, authoredRehabProtocolIds, authoredProgramDates, compileAuthoredWorkout, trainingScheduleAdvice,
+  authoredCardioModality, authoredMovementIds, authoredRehabProtocolIds, authoredProgramDates, compileAuthoredWorkout, trainingScheduleAdvice,
   canChangeAuthoredStartDate, reconcileAuthoredStartDate,
   type AuthoredCatalogMovement, type AuthoredPrescriptionItem, type AuthoredProgramDefinition, type TrainingCommitment,
 } from "@hta/domain";
@@ -12,7 +12,7 @@ import { createClient, getAuthUser } from "@/lib/supabase/server";
 import { todayYmd, daysBetweenYmd, mondayOfYmd, addDaysToYmd } from "@/lib/dates";
 import { assertCatalogMovementAllowed, deriveLimitationsContext } from "@/lib/planner/limitations-context";
 import { toCatalogMovement, CATALOG_SELECT, type DbMovement } from "@/lib/planner/picker-catalog";
-import { classifySessionModality, effectiveStressLoad, type ClassifierMovement } from "@/lib/planner/session-modality";
+import { workoutClassification } from "@/lib/programs/classification";
 import { prescriptionCarriesUserState } from "@/lib/sessions/prescription-mutations";
 import { planForwardOnlyRewrite } from "@/lib/platform/forward-rewrite";
 import { commitTrainingSchedule, loadTrainingSchedule, scheduleInputHash, scheduleReviewSchema, type ScheduleReview } from "@/lib/schedule/storage";
@@ -45,25 +45,7 @@ export interface AuthoredPreview {
   preserved: number;
 }
 
-function modality(value: unknown): string | null {
-  if (value === "running" || value === "run") return "run";
-  if (value === "cycling" || value === "bike") return "bike";
-  if (value === "rowing" || value === "row") return "row";
-  if (value === "ski_erg" || value === "skiing" || value === "ski") return "ski";
-  return null;
-}
-
-function workoutClassification(prescription: Prescription) {
-  const movements: ClassifierMovement[] = prescription.items.map((item) => item.kind.startsWith("cardio_")
-    ? { kind: "conditioning", cardioBlock: { mode: item.kind === "cardio_z2" ? "z2" : "hiit", durationMinutes: item.durationMin ?? 0 }, estimatedHardSets: 0 }
-    : { kind: item.kind === "main" ? "main" : "accessory", bucket: item.kind === "main" ? "main" : "accessory", estimatedHardSets: 1 });
-  const sessionModality = classifySessionModality({ movements });
-  return {
-    role: prescription.items.every((item) => item.kind.startsWith("cardio_")) ? "cardio" : "strength",
-    session_modality: sessionModality,
-    effective_stress_load: effectiveStressLoad({ modality: sessionModality, hardSets: movements.reduce((sum, movement) => sum + movement.estimatedHardSets, 0) }),
-  };
-}
+const modality = authoredCardioModality;
 
 async function prepare(raw: AuthoredSaveInput) {
   const input = authoredSaveSchema.parse(raw);

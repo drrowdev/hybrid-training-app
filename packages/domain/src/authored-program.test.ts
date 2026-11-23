@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authoredTestRule, authoredExecutionParts, authoredPartComplete, authoredProgramDates, authoredWorkoutActivities, compileAuthoredWorkout, moveAuthoredWorkout, normalizeAuthoredSlots, setAuthoredWorkoutSlot, type AuthoredProgramDefinition, type AuthoredSlot, type AuthoredWorkout } from "./authored-program";
+import { authoredCardioModality, authoredTestRule, authoredExecutionParts, authoredPartComplete, authoredProgramDates, authoredWorkoutActivities, compileAuthoredWorkout, moveAuthoredWorkout, normalizeAuthoredSlots, setAuthoredWorkoutSlot, type AuthoredProgramDefinition, type AuthoredSlot, type AuthoredWorkout } from "./authored-program";
 import { trainingScheduleAdvice } from "./training-schedule";
 
 const lift = { id: "squat", slug: "back-squat", displayName: "Back squat", pattern: "squat" };
@@ -72,6 +72,13 @@ describe("DC-K4/DC-R3 authored programs", () => {
     expect(() => authoredProgramDates({ ...definition, weeks: 0 }, "2026-09-23")).toThrow();
     expect(() => authoredProgramDates({ ...definition, weeks: 17 }, "2026-09-23")).toThrow();
     expect(() => authoredProgramDates(definition, "2026-02-30")).toThrow();
+  });
+});
+
+describe("DC-K4 cardio modality names", () => {
+  it("places every machine and surface the catalog names, including the ski erg", () => {
+    expect(["running", "cycling", "rowing", "ski-erg", "ski_erg", "skiing"].map(authoredCardioModality)).toEqual(["run", "bike", "row", "ski", "ski", "ski"]);
+    expect(["sled", "rucking", "swimming", undefined].map(authoredCardioModality)).toEqual([null, null, null, null]);
   });
 });
 

@@ -13,8 +13,8 @@ import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
 import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
-import { catalogLines, cardioModality, checkSessionParts, type CatalogMovement } from "../src/lib/coach/session-parts";
-import { SEED_MOVEMENTS } from "../../../packages/db/seeds/movements";
+import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
+import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { SYNTHETIC_RACE, SYNTHETIC_TRIGGERS, SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "../src/lib/coach/synthetic-athlete";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
 
@@ -67,14 +67,7 @@ async function main(): Promise<void> {
   const input = contextInputFromExport(raw, { garmin: true });
   const today = input.today;
   const memory = intakeToLedger(intake, today);
-  const catalog: CatalogMovement[] = SEED_MOVEMENTS.map((movement) => ({
-    id: movement.slug, slug: movement.slug, displayName: movement.displayName, pattern: String(movement.pattern),
-    modality: cardioModality((movement.metadata as { modality?: unknown } | undefined)?.modality),
-    ...(movement.equipment ? { equipment: movement.equipment } : {}),
-    ...(movement.primaryRegion ? { primaryRegion: movement.primaryRegion } : {}),
-    ...(movement.primaryMuscles ? { primaryMuscles: movement.primaryMuscles } : {}),
-    ...(movement.secondaryMuscles ? { secondaryMuscles: movement.secondaryMuscles } : {}),
-  }));
+  const catalog = seedCatalog();
   // A review starts from the plan the coach wrote earlier, which goes to the model as data.
   let currentPlan: { phases: CoachPlan["phases"]; detailedWeeks: CoachPlan["detailedWeeks"] } | undefined;
   if (scenario !== "base") {

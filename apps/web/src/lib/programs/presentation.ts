@@ -8,5 +8,5 @@ export function programWorkoutTitle(title: string, template: boolean): string {
 }
 
 export function hasTemplateWorkoutTitles(program: { programId: string | null; archetype: string | null }): boolean {
-  return program.programId !== "authored" && program.archetype !== "custom";
+  return program.programId !== "authored" && program.programId !== "coach" && program.archetype !== "custom";
 }

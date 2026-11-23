@@ -474,6 +474,8 @@ export type Prescription = {
     authoredWorkout?: AuthoredWorkout;
     authoredVersion?: 2;
     authoredWeekIndex?: number;
+    /** The session as the coach planned it, for a coach-owned program (ADR 0091). */
+    coachSession?: { weekStart: string; day: string; minutes: number; intensity: "easy" | "moderate" | "hard"; modality: string };
     authoredWarmupsIssued?: boolean;
     swimRehab?: {
       version: 1;

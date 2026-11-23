@@ -13,6 +13,9 @@ export function isBlockProgramKind(value: unknown): value is BlockProgramKind {
   return value === "strength" || value === "running" || value === "hybrid";
 }
 
+/** The program id of a program the coach wrote and owns: one workout per session, no builder template. */
+export const COACH_PROGRAM_ID = "coach";
+
 export interface ActiveBlockIdentity {
   id: string;
   programKind: BlockProgramKind | null;
