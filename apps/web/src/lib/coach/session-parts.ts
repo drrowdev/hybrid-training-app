@@ -190,6 +190,9 @@ export function checkSessionParts(plan: CoachPlan, catalog: readonly CatalogMove
         if (session.modality === "swim") add("warn", "swim_has_parts", "Swims are planned in the swimming module.");
         const converted = partsToAuthored(read.parts, catalog, newId);
         for (const problem of converted.problems) add("fail", problem.code, problem.detail);
+        for (const entry of read.parts.flatMap((part) => part.kind === "movement" ? [part] : part.kind === "circuit" ? part.movements : [])) {
+          if (entry.load?.includes("%")) add("fail", "percent_load", `${entry.slug}: ${entry.load}. Give the load in kilograms.`);
+        }
         for (const slug of slugsOf(read.parts)) {
           const entry = bySlug.get(slug);
           if (!entry) continue;

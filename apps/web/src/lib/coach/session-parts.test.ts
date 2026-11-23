@@ -67,6 +67,12 @@ describe("coach session parts", () => {
     expect(codes(planOf(session("strength", 50, strength)))).not.toContain("fail:limitation");
   });
 
+  it("fails a percentage load, since the app would turn it into a weight from its own saved max", () => {
+    const percent: CoachPart[] = [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "75%" }];
+    expect(codes(planOf(session("strength", 20, percent)))).toContain("fail:percent_load");
+    expect(codes(planOf(session("strength", 50, strength)))).not.toContain("fail:percent_load");
+  });
+
   it("warns about a strength or run session with no parts, and about parts that do not fit the minutes", () => {
     expect(codes(planOf(session("strength", 60), session("swim", 40)))).toEqual(["warn:parts_missing"]);
     expect(codes(planOf(session("strength", 60, strength)))).toContain("warn:length_mismatch");

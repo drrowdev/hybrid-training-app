@@ -45,6 +45,7 @@ const review = { revision, requestId: id(90), acceptOverlap: false };
 let snapshot: ScheduleSnapshot;
 let active: object[];
 let limitations: object[];
+let maxes: object[];
 let requests: { endpoint: string; method: string; body: Record<string, unknown> | null; query: URLSearchParams }[];
 let replay: object | null;
 const commits = () => requests.filter((request) => request.endpoint === "independent_program_schedule_commit");
@@ -54,7 +55,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2027-01-17T12:00:00Z"));
   snapshot = { revision, entries: [] };
-  active = []; limitations = []; requests = []; replay = null;
+  active = []; limitations = []; requests = []; replay = null; maxes = [{ movement_id: id(10), one_rm_kg: 100 }];
   mock.revalidate.mockReset();
   mock.client.mockResolvedValue(createClient("https://synthetic.invalid", "test-key", {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -71,7 +72,8 @@ beforeEach(() => {
         return Response.json(movements.filter((row) => wanted.includes(row.slug)));
       }
       if (endpoint === "limitations") return Response.json(limitations);
-      if (endpoint === "profiles") return Response.json({ timezone: "UTC" });
+      if (endpoint === "profiles") return Response.json({ timezone: "UTC", bodyweight_kg: 80 });
+      if (endpoint === "training_maxes") return Response.json(maxes);
       if (endpoint === "training_blocks") return Response.json(active);
       if (endpoint === "engine_override_events") return Response.json(replay);
       throw new Error(`Unexpected synthetic request: ${endpoint}`);
@@ -90,6 +92,21 @@ describe("applying a coach plan", () => {
     ]);
     expect(result.preview.skipped.map((entry) => entry.reason)).toEqual(["swim", "swim"]);
     expect(requests.every((request) => request.method === "GET" || ["independent_programs_ready", "training_schedule_snapshot"].includes(request.endpoint))).toBe(true);
+  });
+
+  it("shows each workout's exercises with sets, reps, weight and rest, and names an exercise it has no 1RM for", async () => {
+    const result = await previewCoachPlan(plan);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.preview.dates[0]!.lines.map((line) => [line.name, line.detail])).toEqual([
+      ["Bench Press", "3 × 5 · 75 kg · 75% · rest 3:00"],
+      ["Leg Press", "3 × 8–10 · RIR 2 · rest 1:30"],
+    ]);
+    expect(result.preview.needsMax).toEqual([]);
+    maxes = [];
+    const without = await previewCoachPlan(plan);
+    if (!without.ok) throw new Error(without.error);
+    expect(without.preview.dates[0]!.lines[0]).toMatchObject({ detail: "3 × 5 · 75% · no saved 1RM · rest 3:00", needsMax: true });
+    expect(without.preview.needsMax).toEqual(["Bench Press"]);
   });
 
   it("reports a plan the app cannot build, and a movement the athlete's limitations block", async () => {
