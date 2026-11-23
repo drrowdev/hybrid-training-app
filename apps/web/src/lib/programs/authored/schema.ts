@@ -16,7 +16,7 @@ export const authoredMovementSchema = z.object({
   notes: z.string().trim().max(500),
 }).strict();
 const authoredWorkoutV1Schema = z.object({
-  id, name: z.string().trim().min(1).max(100), weekday: z.number().int().min(0).max(6),
+  id, name: z.string().trim().min(1).max(100), weekday: z.number().int().min(0).max(6), slot: z.enum(["am", "pm"]).optional(),
   parts: z.array(z.discriminatedUnion("kind", [
     z.object({ id, kind: z.literal("rehab"), protocolId: id }).strict(),
     z.object({ id, kind: z.literal("movement"), movement: authoredMovementSchema }).strict(),
@@ -93,7 +93,7 @@ const authoredProgramV1Schema = z.object({
   version: z.literal(1), activity: z.enum(["strength", "running", "hybrid"]),
   name: z.string().trim().min(1).max(100),
   weeks: z.number().int().min(1).max(16),
-  workouts: z.array(authoredWorkoutV1Schema).min(1).max(7),
+  workouts: z.array(authoredWorkoutV1Schema).min(1).max(14),
 }).strict();
 const authoredProgramV2Schema = authoredProgramV1Schema.extend({
   version: z.literal(2),
@@ -103,18 +103,19 @@ const authoredProgramV2Schema = authoredProgramV1Schema.extend({
     after: z.enum(["updateFromLoggedSet", "fixedIncrease", "keep"]).optional(),
     stepKg: z.number().positive().max(50).optional(),
   }).strict()).min(1).max(16),
-  workouts: z.array(authoredWorkoutV2Schema).min(1).max(7),
+  workouts: z.array(authoredWorkoutV2Schema).min(1).max(14),
 }).strict();
 export const authoredProgramSchema = z.union([authoredProgramV1Schema, authoredProgramV2Schema]).superRefine((definition, ctx) => {
   const ids: string[] = [];
-  const days = new Set<number>();
+  const days = new Map<number, (string | undefined)[]>();
   for (const workout of definition.workouts) {
     const itemCount = workout.parts.reduce((sum, part) => sum + (part.kind === "movement" ? authoredRange(part.movement.sets, 20).max
       : part.kind === "circuit" ? part.movements.length * part.rounds : 1), 0);
     if (itemCount > 500) ctx.addIssue({ code: "custom", message: "Keep each workout to 500 sets and cardio parts or fewer." });
     ids.push(workout.id);
-    if (days.has(workout.weekday)) ctx.addIssue({ code: "custom", message: "Choose a different day for each workout." });
-    days.add(workout.weekday);
+    const slots = days.get(workout.weekday) ?? [];
+    if (slots.length === 2) ctx.addIssue({ code: "custom", message: "A day can have two workouts at most." });
+    days.set(workout.weekday, [...slots, workout.slot]);
     for (const part of workout.parts) {
       ids.push(part.id);
       if (part.kind === "rehab") continue;
@@ -166,6 +167,11 @@ export const authoredProgramSchema = z.union([authoredProgramV1Schema, authoredP
     }
   }
   if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", message: "Workout and part identities must be unique." });
+  for (const slots of days.values()) {
+    if (slots.length === 2 && (!slots[0] || !slots[1] || slots[0] === slots[1])) {
+      ctx.addIssue({ code: "custom", message: "Set one workout to AM and the other to PM." });
+    }
+  }
 }).transform((definition: AuthoredProgramDefinition) => upgradeAuthoredProgram(definition));
 
 export const authoredSaveSchema = z.object({

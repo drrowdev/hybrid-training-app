@@ -54,6 +54,40 @@ describe("DC-R5 focused authored program contracts", () => {
   });
 });
 
+describe("DC-K4 two workouts on one weekday", () => {
+  const evening = (slot?: "am" | "pm") => ({
+    id: id(30), name: "Evening", weekday: 0, parts: [{ id: id(31), kind: "rehab" as const, protocolId: id(9) }], ...(slot ? { slot } : {}),
+  });
+  const pair = (first: { slot?: "am" | "pm" }, second: { slot?: "am" | "pm" }): AuthoredProgramDefinition => {
+    const base = definition("hybrid", [rehab]);
+    return { ...base, workouts: [{ ...base.workouts[0]!, ...first }, evening(second.slot)] };
+  };
+  const message = (input: AuthoredProgramDefinition) => {
+    const result = authoredProgramSchema.safeParse(input);
+    return result.success ? null : result.error.issues[0]?.message;
+  };
+
+  it("accepts an AM and a PM workout on one day, in either order", () => {
+    expect(authoredProgramSchema.parse(pair({ slot: "am" }, { slot: "pm" })).workouts.map((workout) => workout.slot)).toEqual(["am", "pm"]);
+    expect(message(pair({ slot: "pm" }, { slot: "am" }))).toBeNull();
+  });
+  it("asks for one AM and one PM when the two workouts do not have them", () => {
+    for (const [first, second] of [[{}, {}], [{ slot: "am" }, {}], [{ slot: "pm" }, { slot: "pm" }]] as const) {
+      expect(message(pair(first, second))).toBe("Set one workout to AM and the other to PM.");
+    }
+  });
+  it("allows two workouts a day at most, up to fourteen in a week", () => {
+    const base = definition("hybrid", [rehab]);
+    const third = { ...evening("am"), id: id(40), parts: [{ id: id(41), kind: "rehab" as const, protocolId: id(9) }] };
+    expect(message({ ...pair({ slot: "am" }, { slot: "pm" }), workouts: [...pair({ slot: "am" }, { slot: "pm" }).workouts, third] })).toBe("A day can have two workouts at most.");
+    const week = Array.from({ length: 14 }, (_, index) => ({
+      id: id(100 + index), name: `Workout ${index}`, weekday: Math.floor(index / 2), slot: index % 2 === 0 ? "am" as const : "pm" as const,
+      parts: [{ id: id(200 + index), kind: "rehab" as const, protocolId: id(9) }],
+    }));
+    expect(message({ ...base, workouts: week })).toBeNull();
+  });
+});
+
 describe("DC-K4 linked exercises", () => {
   it("accepts linkNext on movement parts and leaves old definitions unchanged", () => {
     const v2 = authoredProgramSchema.parse(definition("strength", [movement, { ...movement, id: id(20), movement: { ...movement.movement, id: id(21) } }]));

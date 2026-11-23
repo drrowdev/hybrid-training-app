@@ -189,6 +189,23 @@ describe("DC-R5/DC-K4 authored start-date save boundary", () => {
     const args = writes()[0]!.body!.p_args as { p_block_metadata: { authored_start_date_change: { updates: object[] } } };
     for (const update of args.p_block_metadata.authored_start_date_change.updates) expect(update).not.toHaveProperty("prescription");
   });
+  it("saves two workouts on one weekday as AM and PM rows and records the program as two-a-day", async () => {
+    const monday = definition.workouts[0]!;
+    const evening = { id: id(8), kind: "movement" as const, movement: {
+      id: id(9), movementId, role: "main" as const, sets: 3, dose: { kind: "reps" as const, reps: 5 }, restSeconds: 90, notes: "",
+    } };
+    const pair: AuthoredProgramDefinitionV2 = { ...definition, workouts: [
+      { ...monday, slot: "am" }, { ...monday, id: id(7), name: "Evening", slot: "pm", parts: [evening] },
+    ] };
+    const request = { ...input(startedOn), definition: pair };
+    const preview = await previewAuthoredProgram(request);
+    if (!preview.ok) throw new Error("Expected preview");
+    expect(preview.preview.dates).toMatchObject([{ date: "2026-10-12", title: "Monday" }, { date: "2026-10-12", title: "Evening" }]);
+    expect(await saveAuthoredProgram(request, preview.preview.id, review)).toEqual({ ok: true, blockId });
+    const args = writes()[0]!.body!.p_args as { p_insertions: { week_index: number; slot: string; title: string }[]; p_block_metadata: object };
+    expect(args.p_insertions.map((row) => [row.week_index, row.slot, row.title])).toEqual([[1, "am", "Monday"], [1, "pm", "Evening"]]);
+    expect(args.p_block_metadata).toMatchObject({ days_per_week: 1, day_index_overrides: { days: [0], twoADay: true } });
+  });
   it("surfaces the transactional concurrent-start rejection without a separate date write or success", async () => {
     const preview = await previewAuthoredProgram(input());
     if (!preview.ok) throw new Error("Expected preview");

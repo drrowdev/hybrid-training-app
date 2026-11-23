@@ -71,6 +71,15 @@ describe("context input from an export", () => {
     expect(contextInputFromExport(exportFixture({ training_blocks: [block(true)] })).profile.allowsTwoADays).toBe(true);
   });
 
+  it("reads a program-builder program as two-a-days only when it holds a day with two sessions", () => {
+    const authored = { id: "b", status: "active", deleted_at: null, program_id: "authored", started_on: "2026-10-19", weeks: 6, allows_two_a_days: false };
+    const session = (slot: string, day = 0) => ({ block_id: "b", week_index: 0, day_index: day, slot });
+    const single = [session("single"), session("single", 2)];
+    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [authored], planned_sessions: single }))).toBe(true);
+    expect(twoADaysSetting(exportFixture({ profile: {}, training_blocks: [authored], planned_sessions: single }))).toBeNull();
+    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: false }, training_blocks: [authored], planned_sessions: [session("am"), session("pm")] }))).toBe(true);
+  });
+
   it("rejects an export without a timestamp instead of guessing a date", () => {
     expect(() => contextInputFromExport({ ...exportFixture(), exported_at: undefined })).toThrow();
   });

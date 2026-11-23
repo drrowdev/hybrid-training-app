@@ -80,6 +80,19 @@ describe("DC-R5/DC-K4 saved authored start dates", () => {
     before[0] = { ...before[0]!, date: "2027-10-11" };
     expect(() => reconcileAuthoredStartDate(args)).toThrow();
   });
+  it("keeps both workouts of a two-a-day pair, and inserts a new pair without a false collision", () => {
+    const paired: AuthoredProgramDefinition = { ...definition, workouts: [
+      { id: "am", name: "Morning", weekday: 0, slot: "am", parts: [] }, { id: "pm", name: "Evening", weekday: 0, slot: "pm", parts: [] },
+    ] };
+    const before = authoredProgramDates(paired, "2026-10-05").map((row, index) => ({
+      id: `row-${index}`, programRef: row.ref, date: row.date, slot: row.slot, preserveContent: false, preserveDate: false,
+    }));
+    const proposed = authoredProgramDates(paired, "2026-10-12");
+    const moved = reconcileAuthoredStartDate({ startedOn: "2026-10-12", existing: before, proposed });
+    expect(moved.retained).toHaveLength(before.length);
+    expect(moved.deleteIndices).toEqual([]);
+    expect(reconcileAuthoredStartDate({ startedOn: "2026-10-12", existing: [], proposed }).insertIndices).toHaveLength(proposed.length);
+  });
   it("refuses ambiguous identities and invalid dates", () => {
     const before = existing("2026-10-05");
     const proposed = authoredProgramDates(definition, "2026-10-12");
