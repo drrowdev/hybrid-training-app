@@ -19,9 +19,10 @@ import type { Trigger } from "../src/lib/coach/triggers";
 // Default is a dry run: nothing leaves the machine. Local files stay under .cache/coach-run.
 // --consent shares health information; --garmin shares data from the athlete's Garmin account.
 // --parts asks for each session's exercises from the app's movement catalog, so the plan can be applied.
+// --today=YYYY-MM-DD plans as of that date instead of the day of the export.
 const args = process.argv.slice(2);
 const files = args.filter((arg) => !arg.startsWith("--"));
-const flags = new Set(args.filter((arg) => arg.startsWith("--")));
+const flags = new Set(args.filter((arg) => arg.startsWith("--") && !arg.includes("=")));
 const [exportPath, intakePath, triggersPath] = files;
 if (!exportPath || !intakePath || !triggersPath) {
   console.error("Usage: pnpm --filter @hta/web coach:plan <export.json> <intake.json> <triggers.json> [--consent] [--garmin] [--parts] [--send]");
@@ -37,7 +38,9 @@ async function main(): Promise<void> {
   const triggers = (readJson(triggersPath!)["triggers"] ?? []) as Trigger[];
   const profile = (raw["profile"] ?? {}) as Row;
   const garmin = flags.has("--garmin");
-  const input = contextInputFromExport(raw, { garmin });
+  const todayFlag = args.find((arg) => arg.startsWith("--today="))?.slice("--today=".length);
+  if (todayFlag !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(todayFlag)) throw new Error("--today takes a date, such as --today=2026-11-23.");
+  const input = { ...contextInputFromExport(raw, { garmin }), ...(todayFlag ? { today: todayFlag } : {}) };
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const consent = flags.has("--consent");

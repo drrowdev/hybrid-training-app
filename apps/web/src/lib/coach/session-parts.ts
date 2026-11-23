@@ -1,5 +1,5 @@
 import {
-  authoredCardioModality, authoredRange, parseAuthoredLoad,
+  authoredCardioModality, authoredRange, compileAuthoredWorkout, parseAuthoredLoad,
   type AuthoredCatalogMovement, type AuthoredInterval, type AuthoredMovement, type AuthoredWorkoutPart,
 } from "@hta/domain";
 import { restSecondsForKind } from "../sessions/rest";
@@ -184,12 +184,16 @@ export function checkSessionParts(plan: CoachPlan, catalog: readonly CatalogMove
         const read = readParts(session.parts);
         for (const problem of read.problems) add("fail", problem.code, problem.detail);
         if (read.parts.length === 0) {
-          if (LOAD_BEARING.has(session.modality) && read.problems.length === 0) add("warn", "parts_missing", session.title.slice(0, 80));
+          if (LOAD_BEARING.has(session.modality) && read.problems.length === 0 && !session.race) add("warn", "parts_missing", session.title.slice(0, 80));
           return;
         }
         if (session.modality === "swim") add("warn", "swim_has_parts", "Swims are planned in the swimming module.");
         const converted = partsToAuthored(read.parts, catalog, newId);
         for (const problem of converted.problems) add("fail", problem.code, problem.detail);
+        if (converted.problems.length === 0 && converted.parts.length > 0) {
+          try { compileAuthoredWorkout({ id: where, name: session.title, weekday: 0, parts: converted.parts }, catalog); }
+          catch (error) { add("fail", "cannot_compile", error instanceof Error ? error.message : "The session could not be built."); }
+        }
         for (const entry of read.parts.flatMap((part) => part.kind === "movement" ? [part] : part.kind === "circuit" ? part.movements : [])) {
           if (entry.load?.includes("%")) add("fail", "percent_load", `${entry.slug}: ${entry.load}. Give the load in kilograms.`);
         }

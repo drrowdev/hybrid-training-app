@@ -6,8 +6,9 @@ import { auditPlan, summariseFindings, type AuditFacts, type AuditTerm, type Fin
 import { parsePlan } from "../src/lib/coach/plan-eval";
 
 // Checks a coach plan against the athlete's own data and constraints. Reads local files only and prints findings.
-// Usage: pnpm --filter @hta/web coach:audit <plan-reply.json> <export.json> <intake.json> <triggers.json> <payload.json>
-const [planPath, exportPath, intakePath, triggersPath, payloadPath] = process.argv.slice(2);
+// Usage: pnpm --filter @hta/web coach:audit <plan-reply.json> <export.json> <intake.json> <triggers.json> <payload.json> [--today=YYYY-MM-DD]
+const todayFlag = process.argv.find((arg) => arg.startsWith("--today="))?.slice("--today=".length);
+const [planPath, exportPath, intakePath, triggersPath, payloadPath] = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 if (!planPath || !exportPath || !intakePath || !triggersPath || !payloadPath) {
   console.error("Usage: pnpm --filter @hta/web coach:audit <plan-reply.json> <export.json> <intake.json> <triggers.json> <payload.json>");
   process.exit(1);
@@ -26,8 +27,8 @@ function numbersIn(value: unknown, out: number[] = []): number[] {
 const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** "heavy barbell rows" -> barbell row; "squats" -> squat. */
 const termFromAggravator = (text: string): AuditTerm => ({ label: text, pattern: escape(text.replace(/^heavy\s+/i, "").replace(/s$/i, "")) });
-/** "physio-prescribed single-leg barbell RDL" -> RDL: a plan names the exercise in its own words, so only its last word is matched. */
-const termFromMustKeep = (text: string): AuditTerm => ({ label: text, pattern: escape(text.trim().split(/\s+/).at(-1) ?? text) });
+/** "physio-prescribed single-leg barbell RDL" -> RDL: a plan names the exercise in its own words, so only its last word is matched. Anything after a comma, colon or bracket is detail about the dose. */
+const termFromMustKeep = (text: string): AuditTerm => ({ label: text, pattern: escape(text.split(/[,:(]/)[0]!.trim().split(/\s+/).at(-1) ?? text) });
 
 function main(): void {
   const parsed = parsePlan(readFileSync(planPath!, "utf8"));
@@ -37,7 +38,7 @@ function main(): void {
   const triggers = readJson(triggersPath!);
   const payload = readJson(payloadPath!);
 
-  const input = contextInputFromExport(raw, { garmin: true });
+  const input = { ...contextInputFromExport(raw, { garmin: true }), ...(todayFlag ? { today: todayFlag } : {}) };
   const load = fusedWeeklyLoad(raw);
   const events = ((intake["goals"] as Row)["events"] as { name: string; date: string }[]).map((event) => ({ name: event.name, date: event.date }));
   const aggravators = ((intake["limitations"] as Row[]).flatMap((limitation) => (limitation["aggravators"] as string[] | undefined) ?? []));

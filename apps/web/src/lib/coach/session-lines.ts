@@ -57,6 +57,9 @@ function strengthLine(item: PrescriptionItem, sets: number, group: string | unde
   };
 }
 
+/** A circuit with a sled or other cardio station is stored as one single-round circuit per round: "<part id>:<round>:<station>". */
+const PER_ROUND = /^(.*):(\d+):\d+$/;
+
 /**
  * A saved session as a list of lines the athlete can read before agreeing to follow it. Sets that the
  * app stores one by one are counted back into "4 × 5", a circuit is shown once with its rounds, and a
@@ -64,18 +67,28 @@ function strengthLine(item: PrescriptionItem, sets: number, group: string | unde
  */
 export function sessionLines(prescription: Prescription, loads: SessionLoads): SessionLine[] {
   const sets = new Map<string, number>();
-  for (const item of prescription.items) if (!item.circuit && !item.kind.startsWith("cardio_")) sets.set(partId(item), (sets.get(partId(item)) ?? 0) + 1);
+  const rounds = new Map<string, number>();
+  for (const item of prescription.items) {
+    const split = item.circuit ? PER_ROUND.exec(partId(item)) : null;
+    if (split) rounds.set(split[1]!, Math.max(rounds.get(split[1]!) ?? 0, Number(split[2]) + 1));
+    else if (!item.circuit && !item.kind.startsWith("cardio_")) sets.set(partId(item), (sets.get(partId(item)) ?? 0) + 1);
+  }
 
   const lines: SessionLine[] = [];
   const counted = new Set<string>();
   for (const item of prescription.items) {
-    if (item.kind.startsWith("cardio_")) { lines.push(cardioLine(item)); continue; }
-    if (item.circuit) {
-      if ((item.circuit.round ?? 0) > 0) continue;
-      const { name, rounds } = item.circuit;
-      lines.push(strengthLine(item, 1, `${name} · ${rounds} ${rounds === 1 ? "round" : "rounds"}`, loads));
+    const circuit = item.circuit;
+    const split = circuit ? PER_ROUND.exec(partId(item)) : null;
+    if (split ? Number(split[2]) > 0 : circuit && (circuit.round ?? 0) > 0) continue;
+    const count = split ? rounds.get(split[1]!) ?? 1 : circuit?.rounds ?? 1;
+    const group = circuit ? `${circuit.name} · ${count} ${count === 1 ? "round" : "rounds"}` : undefined;
+    if (item.kind.startsWith("cardio_")) {
+      lines.push(group && item.distanceM
+        ? { name: item.movementName ?? item.movementSlug ?? "Cardio", detail: `${span(item.distanceM)} m`, group }
+        : cardioLine(item));
       continue;
     }
+    if (group) { lines.push(strengthLine(item, 1, group, loads)); continue; }
     const id = partId(item);
     if (counted.has(id)) continue;
     counted.add(id);

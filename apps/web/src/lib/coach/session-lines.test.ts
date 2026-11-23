@@ -9,6 +9,7 @@ const parts: CoachPart[] = [
   { kind: "movement", slug: "bench-press-flat", role: "main", sets: 4, reps: "5", load: "70%", restSeconds: 150, notes: "Smooth bar speed." },
   { kind: "movement", slug: "pull-up-overhand", sets: 3, reps: "6-8", load: "RIR 2" },
   { kind: "circuit", name: "Carry", rounds: 3, movements: [{ slug: "farmer-carry-db", metres: 30, load: "24 kg", restSeconds: 60 }, { slug: "plank", seconds: 30 }] },
+  { kind: "circuit", name: "Sled", rounds: 2, movements: [{ slug: "sled-push-heavy", metres: 12 }, { slug: "farmer-carry-db", metres: 20, load: "RIR 4" }] },
   { kind: "cardio", slug: "run-tempo", intensity: "threshold", repeats: 3, intervals: [{ label: "Tempo", effort: "steady", seconds: 240 }, { label: "Jog", effort: "recovery", seconds: 120 }] },
 ];
 const session: PlanSession = { modality: "hyrox", title: "Mixed", minutes: 60, intensity: "moderate", parts };
@@ -26,6 +27,8 @@ describe("a coach session read back as lines", () => {
       ["Pull-Up (overhand)", "3 × 6–8 · RIR 2 · rest 1:30", undefined],
       ["Farmer Carry (DB)", "30 m · 24 kg · rest 1:00", "Carry · 3 rounds"],
       ["Plank", "30 s · rest 1:30", "Carry · 3 rounds"],
+      ["Sled Push", "12 m", "Sled · 2 rounds"],
+      ["Farmer Carry (DB)", "20 m · RIR 4 · rest 1:30", "Sled · 2 rounds"],
       ["Tempo Run", "3 rounds: Tempo 4 min steady · Jog 2 min recovery", undefined],
     ]);
     expect(lines[0]!.note).toBe("Smooth bar speed.");

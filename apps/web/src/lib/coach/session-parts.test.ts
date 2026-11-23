@@ -12,6 +12,8 @@ const catalog: CatalogMovement[] = [
   { id: uuid(4), slug: "run-easy-z2", displayName: "Easy run", pattern: "cardio", modality: "run", equipment: "shoes" },
   { id: uuid(5), slug: "sled-drag-light", displayName: "Sled drag", pattern: "cardio", equipment: "sled" },
   { id: uuid(6), slug: "farmer-carry-db", displayName: "Farmer carry", pattern: "carry", equipment: "dumbbells" },
+  { id: uuid(7), slug: "burpee", displayName: "Burpee", pattern: "cardio", equipment: "bodyweight" },
+  { id: uuid(8), slug: "broad-jump", displayName: "Broad jump", pattern: "plyometric", equipment: "bodyweight" },
 ];
 const triggers = [{ label: "deep squats", patterns: ["squat"], except: ["leg-press-45"] }];
 const ids = () => { let n = 100; return () => uuid(++n); };
@@ -71,6 +73,12 @@ describe("coach session parts", () => {
     const percent: CoachPart[] = [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "75%" }];
     expect(codes(planOf(session("strength", 20, percent)))).toContain("fail:percent_load");
     expect(codes(planOf(session("strength", 50, strength)))).not.toContain("fail:percent_load");
+  });
+
+  it("fails a session the builder's compiler refuses, such as a burpee given reps", () => {
+    const burpees: CoachPart[] = [{ kind: "circuit", name: "Floor", rounds: 2, movements: [{ slug: "burpee", reps: 4 }, { slug: "broad-jump", reps: 3 }] }];
+    expect(codes(planOf(session("hyrox", 5, burpees)))).toContain("fail:cannot_compile");
+    expect(codes(planOf(session("strength", 50, strength)))).not.toContain("fail:cannot_compile");
   });
 
   it("warns about a strength or run session with no parts, and about parts that do not fit the minutes", () => {

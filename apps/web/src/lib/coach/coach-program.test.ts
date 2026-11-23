@@ -57,6 +57,14 @@ describe("coach-owned program from a plan", () => {
     expect(program.rows[0]!.date).toBe("2027-01-20");
   });
 
+  it("leaves a race out of the program without calling it a session it cannot build", () => {
+    const race = planOf({ weekStart: "2027-01-18", days: { Mon: [session("strength", "Full body", lift)], Sun: [{ ...session("hyrox", "The race", undefined, 100), race: true }] } });
+    const program = planToProgram(race, { today: "2027-01-17", catalog });
+    expect(program.issues).toEqual([]);
+    expect(program.skipped).toEqual([{ date: "2027-01-24", title: "The race", reason: "race" }]);
+    expect(program.rows).toHaveLength(1);
+  });
+
   it("does not apply a plan with a session it cannot build, and says which", () => {
     const bad = planOf({
       weekStart: "2027-01-18", days: {
