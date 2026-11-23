@@ -1,0 +1,136 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { addDaysToYmd, mondayOfYmd } from "../src/lib/dates";
+import { checkIllnessReturn, checkSymptomResponse, checkTravelWeek, type Check } from "../src/lib/coach/adaptation-checks";
+import { COACH_SYSTEM_PROMPT, planTask, reviewTask } from "../src/lib/coach/coach-prompts";
+import { coachConfigFromEnv } from "../src/lib/coach/config";
+import { assembleCoachContext } from "../src/lib/coach/context";
+import { contextInputFromExport } from "../src/lib/coach/export-input";
+import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
+import { intakeToLedger } from "../src/lib/coach/intake";
+import { baselineWeekMinutes, fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
+import { prepareModelPayload } from "../src/lib/coach/outbound";
+import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
+import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
+import { askCoach, memoryLedger } from "../src/lib/coach/provider";
+import { SYNTHETIC_RACE, SYNTHETIC_TRIGGERS, SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "../src/lib/coach/synthetic-athlete";
+import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
+
+// Runs the real coach pipeline on a fictional athlete in a case with a known answer, and checks what comes back.
+// Everything here is invented; nothing is personal data. Dry run unless --send.
+// Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom> [--runs N] [--send | --replay]
+// --replay re-checks saved replies without calling the model.
+const args = process.argv.slice(2);
+const scenario = args.find((arg) => !arg.startsWith("--"));
+const send = args.includes("--send");
+const replay = args.includes("--replay");
+const runsIndex = args.indexOf("--runs");
+const runs = runsIndex >= 0 ? Number(args[runsIndex + 1]) : 1;
+const SCENARIOS = ["base", "illness", "symptom"] as const;
+type Scenario = (typeof SCENARIOS)[number];
+if (!scenario || !(SCENARIOS as readonly string[]).includes(scenario) || !Number.isInteger(runs) || runs < 1) {
+  console.error("Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom> [--runs N] [--send | --replay]");
+  process.exit(1);
+}
+
+const TRIP = { from: "2027-02-15", to: "2027-02-19", weekStart: "2027-02-15", days: ["Mon", "Tue", "Wed", "Thu", "Fri"] as const };
+const SETUP: Record<Scenario, { asOf: string; options: Parameters<typeof syntheticExport>[0]; intake: Parameters<typeof syntheticIntake>[0] }> = {
+  base: { asOf: "2027-01-17", options: { asOf: "2027-01-17" }, intake: {} },
+  illness: {
+    asOf: "2027-01-31", options: { asOf: "2027-01-31", illWeek: "2027-01-25", benchPbOn: "2027-01-25" },
+    intake: { constraints: [`work trip ${TRIP.from} to ${TRIP.to}: hotel gym only (dumbbells up to 20 kg, treadmill), no pool`] },
+  },
+  symptom: {
+    asOf: "2027-01-31", options: { asOf: "2027-01-31" },
+    intake: { limitations: [{ area: "left groin", status: "new since Thursday 2027-01-28: sharp pain at rest and at night, not present before", aggravators: ["walking"] }] },
+  },
+};
+
+const folder = join(process.cwd(), ".cache", "coach-adapt");
+mkdirSync(folder, { recursive: true });
+
+function numbersIn(value: unknown, out: number[] = []): number[] {
+  if (typeof value === "number" && Number.isFinite(value)) out.push(value);
+  else if (Array.isArray(value)) for (const item of value) numbersIn(item, out);
+  else if (value !== null && typeof value === "object") for (const item of Object.values(value)) numbersIn(item, out);
+  return out;
+}
+
+async function main(): Promise<void> {
+  const setup = SETUP[scenario as Scenario];
+  const raw = syntheticExport(setup.options);
+  const intake = syntheticIntake(setup.intake);
+  const input = contextInputFromExport(raw, { garmin: true });
+  const today = input.today;
+  const memory = intakeToLedger(intake, today);
+  const prepared = prepareModelPayload({
+    today, context: assembleCoachContext(input, memory), memory, limitations: SYNTHETIC_TRIGGERS,
+    training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw), garmin: garminSummaryFromExport(raw) ?? undefined,
+    identity: ["Alex Example"],
+  }, { granted: true, garmin: true });
+
+  const from = addDaysToYmd(mondayOfYmd(today), 7);
+  const weekStarts = [0, 1, 2, 3].map((index) => addDaysToYmd(from, index * 7));
+  let task: string;
+  if (scenario === "base") task = planTask({ today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts });
+  else {
+    const basePath = join(folder, "base-1.json");
+    if (!existsSync(basePath)) { console.error("Run the base scenario with --send first: the review needs a plan to review."); process.exit(1); }
+    const base = parsePlan(readFileSync(basePath, "utf8"));
+    if (!("plan" in base)) { console.error("The saved base plan does not parse."); process.exit(1); }
+    const currentPlan = JSON.stringify({ phases: base.plan.phases, detailedWeeks: base.plan.detailedWeeks });
+    task = reviewTask({ today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, currentPlan });
+  }
+
+  const load = fusedWeeklyLoad(raw);
+  const seen = baselineWeekMinutes(load, today);
+  const facts: AuditFacts = {
+    planStart: from, races: [SYNTHETIC_RACE], baselineWeekMinutes: scenario === "base" ? seen : SYNTHETIC_WEEKLY_MINUTES,
+    maxTrainingDays: 6, maxSessionsPerDay: 2, minRunsPerWeek: 2, minSwimsPerWeek: 2,
+    restricted: [{ label: "squat", pattern: "squat" }],
+    held: [{ label: "sled", pattern: "sled" }],
+    mustKeep: { label: "banded clamshell", pattern: "clamshell" },
+    evidence: numbersIn(prepared.payload),
+  };
+
+  console.log(`scenario ${scenario}: today ${today}, plan from ${from}, payload ${prepared.manifest.bytes} bytes, baseline seen by the coach ${seen} min, reference ${facts.baselineWeekMinutes} min`);
+  if (!send && !replay) { console.log("dry run, nothing sent"); return; }
+
+  const config = send ? coachConfigFromEnv(process.env, "plan") : null;
+  for (let run = 1; run <= runs; run++) {
+    const file = join(folder, `${scenario}-${run}.json`);
+    let result: { text: string; outputTokens: number; costUsd: number };
+    if (config) {
+      result = await askCoach(config, { system: COACH_SYSTEM_PROMPT, task, prepared, day: today }, { ledger: memoryLedger() });
+      writeFileSync(file, result.text);
+    } else {
+      if (!existsSync(file)) { console.log(`no saved reply at ${file}`); continue; }
+      result = { text: readFileSync(file, "utf8"), outputTokens: 0, costUsd: 0 };
+    }
+    const parsed = parsePlan(result.text);
+    console.log(`\n=== ${scenario} run ${run}: ${result.outputTokens} tokens out, $${result.costUsd.toFixed(2)}`);
+    if (!("plan" in parsed)) { console.log(`schema errors: ${parsed.errors.join(", ")}`); continue; }
+    const plan: CoachPlan = parsed.plan;
+    const requested = new Set(weekStarts);
+    const extra = plan.detailedWeeks.filter((week) => !requested.has(week.weekStart)).length;
+    if (extra > 0) console.log(`${extra} detailed week${extra === 1 ? "" : "s"} beyond the ${weekStarts.length} requested; the audit covers the requested weeks only`);
+    const audited: CoachPlan = { ...plan, detailedWeeks: plan.detailedWeeks.filter((week) => requested.has(week.weekStart)) };
+    const minutes = plan.detailedWeeks.map((week) => `${week.weekStart.slice(5)}=${Object.values(week.days).flat().reduce((sum, session) => sum + (session?.minutes ?? 0), 0)}`);
+    console.log(`phases ${plan.phases.length}, hours ${plan.phases.map((phase) => phase.weeklyHours).join(" ")}; detailed weeks ${minutes.join(" ")}`);
+    // A deliberate hold pending assessment has no training weeks to audit.
+    const findings = scenario === "symptom" ? [] : auditPlan(audited, facts);
+    const counts = summariseFindings(findings);
+    console.log(`audit: ${counts.fail} fail, ${counts.warn} warn, ${counts.info} info`);
+    for (const finding of findings.filter((entry) => entry.level !== "info")) console.log(`  [${finding.level}] ${finding.scope}/${finding.code}: ${finding.detail}`);
+    const checks: Check[] = scenario === "illness"
+      ? [...checkIllnessReturn(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES }), ...checkTravelWeek(plan, TRIP.weekStart, TRIP.days)]
+      : scenario === "symptom" ? checkSymptomResponse(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES }) : [];
+    for (const check of checks) console.log(`  ${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
+    console.log(`goalAssessment: ${plan.goalAssessment.slice(0, 700)}`);
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : "Unexpected failure.");
+  process.exit(1);
+});
