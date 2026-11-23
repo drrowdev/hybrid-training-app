@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assembleCoachContext } from "./context";
-import { contextInputFromExport } from "./export-input";
+import { contextInputFromExport, twoADaysSetting } from "./export-input";
 
 function exportFixture(overrides: Record<string, unknown> = {}) {
   return {
@@ -59,6 +59,16 @@ describe("context input from an export", () => {
     const shared = assembleCoachContext(contextInputFromExport(exportFixture(stale), { garmin: true })).readiness;
     expect(shared).toEqual({ status: "known", value: { daysSinceLatest: 1 } });
     expect(contextInputFromExport(exportFixture({ wellness: [] }), { garmin: true }).readiness.latestDate).toBeNull();
+  });
+
+  it("takes the two-a-days setting from the active program and only then from the older profile setting", () => {
+    const block = (value: unknown, status = "active") => ({ id: "b", status, deleted_at: null, started_on: "2026-10-19", weeks: 6, allows_two_a_days: value });
+    expect(twoADaysSetting(exportFixture({ training_blocks: [block(true)] }))).toBe(true);
+    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [block(false)] }))).toBe(false);
+    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [block(null)] }))).toBe(true);
+    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [block(false, "archived")] }))).toBe(true);
+    expect(twoADaysSetting(exportFixture({ profile: {}, training_blocks: [] }))).toBeNull();
+    expect(contextInputFromExport(exportFixture({ training_blocks: [block(true)] })).profile.allowsTwoADays).toBe(true);
   });
 
   it("rejects an export without a timestamp instead of guessing a date", () => {

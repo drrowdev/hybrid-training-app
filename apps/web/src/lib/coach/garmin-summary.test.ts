@@ -33,7 +33,7 @@ describe("Garmin summary for the coach", () => {
     expect(summary.activities[1]).toMatchObject({ modality: "swim", minutes: 40, km: 1.5, paceSecPerKm: null, swimPaceSecPer100m: 160, heart: null });
   });
 
-  it("counts a watch activity and an in-app session within 30 minutes as one, and the rest as watch-only", () => {
+  it("counts a watch activity and the in-app session it matches once, in one weekly load", () => {
     const summary = garminSummaryFromExport(exportOf({
       sessions: [session("s1", "2026-11-20T06:50:00Z"), session("s2", "2026-11-18T06:00:00Z")],
       garmin_activities: [
@@ -47,8 +47,21 @@ describe("Garmin summary for the coach", () => {
     expect(summary.activities.map((item) => item.inApp)).toEqual([true, false, true, false]);
     expect(Object.keys(byDate)).toEqual(["2026-11-20-true", "2026-11-19-false", "2026-11-18-true", "2026-11-18-false"]);
     const week = summary.weeks.find((entry) => entry.weekStart === "2026-11-16")!;
-    expect(week).toMatchObject({ sessions: 2 });
-    expect(week.minutes.run).toBe(100);
+    expect(week).toMatchObject({ sessions: 4 });
+    expect(week.minutes.run).toBe(200);
+  });
+
+  it("reports one weekly load with the watch's duration for a matched session, and a baseline from the last complete weeks", () => {
+    const watch = (startedAt: string, minutes: number) => activity(Math.round(Date.parse(startedAt) / 1000), startedAt, { sport: "strength_training", duration_s: minutes * 60 });
+    const summary = garminSummaryFromExport(exportOf({
+      sessions: [session("s1", "2026-11-18T18:27:00Z", { duration_min: 40 })],
+      set_logs: [{ session_id: "s1" }],
+      garmin_activities: [watch("2026-10-28T18:00:00Z", 300), watch("2026-11-04T18:00:00Z", 360), watch("2026-11-11T18:00:00Z", 420), watch("2026-11-18T18:32:00Z", 67)],
+    }))!;
+    expect(summary.weeks.find((entry) => entry.weekStart === "2026-11-16")).toMatchObject({ sessions: 1, minutes: { strength: 67 } });
+    // The export is dated Saturday 21 Nov, so the week of 16 Nov is not complete and stays out of the baseline.
+    expect(summary.baselineWeeklyMinutes).toBe(Math.round((300 + 360 + 420) / 3));
+    expect(garminSummaryFromExport(exportOf({ garmin_activities: [activity(1, "2026-11-20T06:30:00Z")] }))!.baselineWeeklyMinutes).toBeNull();
   });
 
   it("matches against sessions the coach counts only, so a legacy Strava session does not absorb a watch activity", () => {

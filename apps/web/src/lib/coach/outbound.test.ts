@@ -101,6 +101,7 @@ describe("coach outbound policy", () => {
         heart: { avgBpm: 148, maxBpm: 171, aerobicEffect: 3.2, anaerobicEffect: 0.4 },
       }],
       weeks: [{ weekStart: "2026-11-16", sessions: 1, minutes: { run: 50, bike: 0, swim: 0, row: 0, strength: 0, walk: 0, hyrox: 0, other: 0 } }],
+      baselineWeeklyMinutes: 300,
       health: {
         days: [{ date: "2026-11-20", sleepHours: 7.2, sleepBpm: 52, restingBpm: 47, hrvMs: 62, hrvStatus: "BALANCED", stress: 28 }],
         avg7: { sleepHours: 7.1, sleepBpm: 52, restingBpm: 47, hrvMs: 60, stress: 30 }, avg28: { sleepHours: 7, sleepBpm: 53, restingBpm: 48, hrvMs: 58, stress: 31 },

@@ -35,6 +35,6 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   add("swim", swim);
 
   const same = (intake["sameDayTraining"] ?? {}) as Row;
-  if (reported(same)) add("schedule", pick(same, ["swimWithHybridWorkout", "athleteStatement"]));
+  if (reported(same)) add("schedule", pick(same, ["swimWithHybridWorkout", "allowsTwoADays", "athleteStatement"]));
   return ledger;
 }
