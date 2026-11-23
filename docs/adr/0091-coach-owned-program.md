@@ -2,8 +2,9 @@
 
 Date: 2026-11-23
 Status: Chosen by the owner on 2026-11-23. The conversion, the preview and apply
-actions and the consumers it touches are built and tested offline; nothing calls
-them from a screen yet, and no plan has been applied to a hosted database.
+actions, the consumers it touches and a review screen at `/app/coach/apply` are
+built and tested offline; the screen takes a plan pasted as JSON and is not linked
+from the navigation, and no plan has been applied to a hosted database.
 
 ## Why
 
@@ -53,5 +54,5 @@ workout does not fail for lack of an engine.
 ## Not decided here
 
 Where the plan comes from inside the app (a screen that asks the coach, and how a
-call that takes minutes is run), how the athlete edits a single coach workout, and
-how swims from a plan reach the swimming module.
+call that takes minutes is run; until then the plan is pasted), how the athlete
+edits a single coach workout, and how swims from a plan reach the swimming module.

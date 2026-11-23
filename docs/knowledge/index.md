@@ -40,8 +40,8 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0091: Coach-owned program](../adr/0091-coach-owned-program.md)
   records that an approved coach plan becomes its own hybrid-kind program with one
   workout per coach session, instead of a builder template, and that a plan with a
-  session the app cannot build is not applied. No migration; not yet reachable from
-  a screen.
+  session the app cannot build is not applied. No migration; reachable only at
+  `/app/coach/apply`, which takes a pasted plan.
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,
