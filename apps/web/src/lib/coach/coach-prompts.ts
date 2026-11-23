@@ -30,7 +30,14 @@ export const COACH_SYSTEM_PROMPT = [
   ...RESPONSE_SCHEMA,
 ].join("\n");
 
-export type PlanTask = { today: string; from: string; to: string; detailedWeekStarts: readonly string[]; withParts?: boolean };
+/** Added to the head coach's instructions when a running specialist writes the runs. */
+export const SPECIALIST_RULES = [
+  "A running specialist writes each run (modality run) from the days, minutes and intensity you give it, within the limits of the week's running that you set. Give each run a short title, the minutes it lasts and easy, moderate or hard, plan a week's running as a budget, and put a hard run at least two days from another hard or long run.",
+];
+
+export const coachSystemPrompt = (withSpecialists: boolean): string => (withSpecialists ? [COACH_SYSTEM_PROMPT, ...SPECIALIST_RULES].join("\n") : COACH_SYSTEM_PROMPT);
+
+export type PlanTask = { today: string; from: string; to: string; detailedWeekStarts: readonly string[]; withParts?: boolean; /** Run sessions are left for the running specialist to write. */ withSpecialists?: boolean };
 
 /** What a session's parts are, in the words the coach is given; each exercise is one the app can run and log. */
 export const PARTS_RULE = [
@@ -38,6 +45,12 @@ export const PARTS_RULE = [
   '  Parts are objects: {"kind":"movement","slug":string,"role":"main|accessory","sets":integer,"reps":"8" or "8-12","load":"80 kg" or "RIR 2", left out for bodyweight work,"restSeconds":integer,"notes":string}; use "seconds" instead of reps for a hold and "metres" for a distance. Mark "main" only the one or two lifts the session is built around. Give a load in kilograms, worked out from the athlete\'s own lifts in the data and rounded to 2.5 kg, or as RIR for bodyweight and light work; never a percentage, because the app turns a percentage into a weight from its own saved max, which can differ from the one you used, and never a load they have not done. A note is one short coaching cue, never timing arithmetic.',
   '  Station work and other rounds are {"kind":"circuit","name":string,"rounds":integer,"movements":[{"slug":string,"reps"|"seconds"|"metres":number,"load":string,"restSeconds":integer}]} with at least two movements and a short name; rest goes in restSeconds. A movement whose pattern is cardio (sleds, machines, burpees) cannot be given reps in a circuit: use it only as a station in metres (sleds) or as a cardio part (runs, rides, rows, ski-erg). Runs, rides, rows and ski-erg work are {"kind":"cardio","slug":string,"intensity":"z2|threshold|vo2|alactic","repeats":integer,"intervals":[{"label":string,"effort":"easy|steady|hard|recovery","seconds"|"metres":number}],"notes":string}, with a catalog slug whose modality is running, cycling, rowing or ski-erg.',
   "  The parts of a session add up to its minutes, rests and warm-up included. The title is a short name; the detail lives in the parts. A race day is one session with \"race\": true and no parts.",
+];
+
+/** With a running specialist, the head coach sets each run's day, minutes and intensity and the specialist writes the run. */
+export const PARTS_RULE_WITH_SPECIALISTS = [
+  PARTS_RULE[0]!.replace("strength, HYROX and run session", "strength and HYROX session").replace("Swim sessions have no parts;", "Swim and run sessions have no parts;"),
+  ...PARTS_RULE.slice(1),
 ];
 
 export function planTask(task: PlanTask): string {
@@ -53,7 +66,7 @@ function planRules(task: PlanTask): string[] {
     `- detailedWeeks contains exactly the weeks starting ${task.detailedWeekStarts.join(", ")} and no others, within the schedule and limits in the athlete context; phases carry the rest of the plan.`,
     "- Start goalAssessment with the athlete's recent weekly training load from the data and the load of your first week. Explain any change of more than 20%. Account for every recurring commitment in memory, and ask about load in the data that nothing explains.",
     "- Give goalAssessment (is each target realistic from the numbers, and what it would take), assumptions, questions, lifestyle (how the plan deals with their work and recovery) and monitoring (what you will watch and what would change the plan).",
-    ...(task.withParts ? PARTS_RULE : []),
+    ...(task.withParts ? (task.withSpecialists ? PARTS_RULE_WITH_SPECIALISTS : PARTS_RULE) : []),
   ];
 }
 

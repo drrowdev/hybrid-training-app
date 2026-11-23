@@ -67,7 +67,8 @@ describe("run checks", () => {
   });
 
   it("keeps each run inside the intensity the head coach allowed", () => {
-    const head = planOf({ Tue: [easyRun(35)], Thu: [quality()], Sat: [easyRun(45)] });
+    const slot = (minutes: number, intensity: PlanSession["intensity"]): PlanSession => ({ modality: "run", title: "Run", minutes, intensity });
+    const head = planOf({ Tue: [slot(35, "easy")], Thu: [slot(40, "hard")], Sat: [slot(45, "easy")] });
     const harder = planOf({ Tue: [quality()], Thu: [quality()], Sat: [easyRun(45)] });
     expect(codes(harder, usable(), head)).toContain("run_slot_intensity");
   });

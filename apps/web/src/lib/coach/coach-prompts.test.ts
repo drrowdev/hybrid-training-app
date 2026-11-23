@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PARTS_RULE, planTask, reviewTask } from "./coach-prompts";
+import { PARTS_RULE, PARTS_RULE_WITH_SPECIALISTS, coachSystemPrompt, planTask, reviewTask } from "./coach-prompts";
 import { MAX_TASK_CHARS } from "./provider";
 
 const task = { today: "2027-01-17", from: "2027-01-18", to: "2027-05-08", detailedWeekStarts: ["2027-01-18", "2027-01-25"] };
@@ -12,9 +12,19 @@ describe("coach task prompts", () => {
     expect(reviewTask(task)).not.toContain(PARTS_RULE[0]);
   });
 
+  it("leaves run sessions to the running specialist only when asked, in plans and reviews", () => {
+    const text = planTask({ ...task, withParts: true, withSpecialists: true });
+    expect(text).toContain(PARTS_RULE_WITH_SPECIALISTS[0]);
+    expect(text).toContain("Swim and run sessions have no parts");
+    expect(reviewTask({ ...task, withParts: true, withSpecialists: true })).toContain(PARTS_RULE_WITH_SPECIALISTS[0]);
+    expect(coachSystemPrompt(true)).toContain("running specialist writes each run");
+    expect(coachSystemPrompt(false)).not.toContain("running specialist");
+    expect(planTask({ ...task, withParts: true })).not.toContain("running specialist");
+  });
+
   it("keeps every task short enough for the provider to send whole, so no instruction is cut off", () => {
     const weeks = Array.from({ length: 12 }, (_, index) => `2027-01-${String(index + 4).padStart(2, "0")}`);
-    for (const text of [planTask({ ...task, detailedWeekStarts: weeks, withParts: true }), reviewTask({ ...task, detailedWeekStarts: weeks, withParts: true })]) {
+    for (const text of [planTask({ ...task, detailedWeekStarts: weeks, withParts: true }), reviewTask({ ...task, detailedWeekStarts: weeks, withParts: true }), planTask({ ...task, detailedWeekStarts: weeks, withParts: true, withSpecialists: true }), reviewTask({ ...task, detailedWeekStarts: weeks, withParts: true, withSpecialists: true })]) {
       expect(text.length).toBeLessThan(MAX_TASK_CHARS);
     }
   });
