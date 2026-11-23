@@ -298,16 +298,23 @@ function checkInterference(week: PlanWeek, nextWeek: PlanWeek | undefined, conte
   });
 }
 
+/** Words in a movement's name that say little about which movement it is. */
+const GENERIC_WORDS = new Set(["press", "squat", "row", "curl", "raise", "standing", "seated", "single", "barbell", "dumbbell", "supported", "reverse", "flat", "weighted"]);
+
 /** A lift the athlete has been logging does not vanish from the plan without a reason the plan gives. */
-function checkContinuity(weeks: readonly PlanWeek[], context: QualityContext, out: QualityFinding[]): void {
+function checkContinuity(plan: CoachPlan, weeks: readonly PlanWeek[], context: QualityContext, out: QualityFinding[]): void {
   const first = weeks[0]?.weekStart;
   if (!first) return;
   const since = new Date(new Date(`${first}T00:00:00Z`).getTime() - CONTINUITY_DAYS * 86_400_000).toISOString().slice(0, 10);
   const planned = new Set(weeks.flatMap((week) => sessionsOf(week).flatMap((entry) => movementsOf(entry.session).map((movement) => movement.slug))));
+  const reasoning = [plan.goalAssessment, ...plan.assumptions, ...plan.questions, ...plan.lifestyle, ...plan.monitoring].join("\n").toLowerCase();
   for (const lift of context.history.values()) {
-    if (lift.sets >= CONTINUITY_SETS && lift.lastOn >= since && !planned.has(lift.slug) && !isSystemLoadMovementSlug(lift.slug)) {
-      out.push({ level: "warn", area: "structure", code: "logged_lift_dropped", where: "plan", detail: `${lift.slug} is a lift the athlete logs (${lift.sets} sets, last on ${lift.lastOn}) and no detailed week has it.` });
-    }
+    if (lift.sets < CONTINUITY_SETS || lift.lastOn < since || planned.has(lift.slug) || isSystemLoadMovementSlug(lift.slug)) continue;
+    const named = lift.slug.split("-").filter((word) => word.length >= 4 && !GENERIC_WORDS.has(word)).some((word) => reasoning.includes(word));
+    out.push({
+      level: named ? "info" : "warn", area: "structure", code: named ? "logged_lift_left_out" : "logged_lift_dropped", where: "plan",
+      detail: `${lift.slug} is a lift the athlete logs (${lift.sets} sets, last on ${lift.lastOn}) and no detailed week has it${named ? "; the plan says why" : ""}.`,
+    });
   }
 }
 
@@ -327,7 +334,7 @@ export function evaluateProgram(plan: CoachPlan, context: QualityContext): Quali
   });
   checkProgression(weeks, recovery, context, out);
   checkSpecificity(weeks, recovery, context, out);
-  checkContinuity(weeks, context, out);
+  checkContinuity(plan, weeks, context, out);
   return out;
 }
 

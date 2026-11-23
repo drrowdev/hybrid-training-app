@@ -81,6 +81,8 @@ describe("program quality", () => {
     const bare = planOf({ weekStart: "2027-01-11", sessions: [strength([{ kind: "movement", slug: "leg-press-45", role: "main", sets: 3, reps: "8", load: "RIR 3" }])] });
     const found = evaluateProgram(bare, { catalog, history: new Map([["db-bench-incline", { slug: "db-bench-incline", sets: 12, bestE1rmKg: 40, lastWeightKg: 30, lastReps: 8, lastOn: "2027-01-05" }]]), races: [] });
     expect(found.map((finding) => finding.code)).toContain("logged_lift_dropped");
+    const said = { ...bare, assumptions: ["The incline dumbbell work rotates out for the race block."] };
+    expect(evaluateProgram(said, { catalog, history: new Map([["db-bench-incline", { slug: "db-bench-incline", sets: 12, bestE1rmKg: 40, lastWeightKg: 30, lastReps: 8, lastOn: "2027-01-05" }]]), races: [] }).map((finding) => finding.code)).toEqual(expect.arrayContaining(["logged_lift_left_out"]));
     const kept = planOf({ weekStart: "2027-01-11", sessions: [strength([{ kind: "movement", slug: "db-bench-incline", role: "main", sets: 3, reps: "8", load: "RIR 3" }])] });
     expect(evaluateProgram(kept, { catalog, history: new Map([["db-bench-incline", { slug: "db-bench-incline", sets: 12, bestE1rmKg: 40, lastWeightKg: 30, lastReps: 8, lastOn: "2027-01-05" }]]), races: [] }).map((finding) => finding.code)).not.toContain("logged_lift_dropped");
   });
