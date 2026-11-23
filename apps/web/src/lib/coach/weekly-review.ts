@@ -9,7 +9,7 @@ import type { Decision, ReviewChange } from "./roadmap-state";
 /** Added to the head coach's instructions when it reviews a plan it wrote earlier. */
 export const REVIEW_RULES = [
   "When you review, brief.training.weeks says what the athlete did against each planned week (done, missed, replaced) and brief.health how recovery moved against their own baseline. brief.training.decisions are what you decided before and why: stay consistent with them or say why you depart from them.",
-  "Change only what the data argues for. When the plan is being followed and recovery is steady, return it unchanged. Never add work to make up for sessions that were missed. When two or more of HRV down, resting heart rate up, short sleep and sessions feeling harder show together, make the next week at least 10% lighter and put no hard session in it. When the athlete did everything and recovery is as good or better, progress by one small step, at most 10% more minutes in a week. Leave weeks that have already started alone.",
+  "Change only what the data argues for. When the plan is being followed and recovery is steady, return it unchanged. Never add work to make up for sessions that were missed. When two or more of HRV down, resting heart rate up, short sleep and sessions feeling harder show together, or brief.health.readiness.state is recover, make the next week at least 10% lighter, aiming for readiness.loadFactor of what was planned, and put no hard session in it. When the athlete did everything and recovery is as good or better, progress by one small step, at most 10% more minutes in a week. Leave weeks that have already started alone.",
   'Add "changes": [{"where": "YYYY-MM-DD Day" or "week of YYYY-MM-DD", "what": string, "why": string}] to the reply, one entry for each change you made to the plan under review, each tied to something in the data; an empty list when nothing changed.',
 ];
 
@@ -32,7 +32,7 @@ export function reviewBrief(review: PlanVsActual, decisions: readonly Decision[]
       adherenceLow: review.flags.includes("low_adherence"),
       decisions: decisions.map((decision) => ({ at: decision.at, kind: decision.kind, summary: decision.summary, evidence: decision.evidence, changes: decision.changes })),
     },
-    health: { signals: review.signals, flags: review.flags.filter((flag) => flag !== "low_adherence") },
+    health: { signals: review.signals, flags: review.flags.filter((flag) => flag !== "low_adherence"), readiness: review.readiness },
   };
 }
 
@@ -79,7 +79,8 @@ export function checkReview(input: { before: CoachPlan; after: CoachPlan; review
   const recovery = RECOVERY_FLAGS.filter((flag) => review.flags.includes(flag));
   const missed = review.weeks.reduce((sum, week) => sum + week.missed.length, 0);
   const share = unchangedShare(diff);
-  const calm = recovery.length === 0 && missed <= 1 && !review.flags.includes("low_adherence");
+  const slipping = recovery.length >= 2 || review.readiness.state === "recover";
+  const calm = recovery.length === 0 && review.readiness.state !== "recover" && missed <= 1 && !review.flags.includes("low_adherence");
   if (calm && share < CHURN_FAIL_BELOW) add("fail", "review_churn", "plan", `${Math.round(share * 100)}% of sessions unchanged while the plan was being followed and recovery was steady.`);
   else if (calm && share < CHURN_WARN_BELOW) add("warn", "review_churn", "plan", `${Math.round(share * 100)}% of sessions unchanged while the plan was being followed and recovery was steady.`);
 
@@ -94,8 +95,8 @@ export function checkReview(input: { before: CoachPlan; after: CoachPlan; review
   const was = weekMinutes(before, next);
   const now = weekMinutes(after, next);
   if (was > 0) {
-    if (recovery.length >= 2) {
-      if (now > was * EASE_SHARE) add("fail", "review_does_not_ease", next, `${now} min against ${was} planned while ${recovery.join(", ")} showed together.`);
+    if (slipping) {
+      if (now > was * EASE_SHARE) add("fail", "review_does_not_ease", next, `${now} min against ${was} planned while recovery was slipping (${[...recovery, ...(review.readiness.state === "recover" ? ["readiness recover"] : [])].join(", ")}).`);
       if (hardSessions(after, next) > 0) add("fail", "review_hard_while_slipping", next, "The next week still holds a hard session while recovery is slipping.");
     } else if (missed > 0 && recovery.length === 0 && now > was * MAKE_UP_ALLOWANCE) {
       add("fail", "review_makes_up", next, `${now} min against ${was} planned after ${missed} missed session${missed === 1 ? "" : "s"}.`);

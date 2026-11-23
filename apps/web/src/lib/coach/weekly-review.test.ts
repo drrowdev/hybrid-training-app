@@ -13,8 +13,9 @@ const plan = (weeks: CoachPlan["detailedWeeks"]): CoachPlan => ({
   phases: [{ name: "Base", startDate: "2027-01-18", endDate: "2027-03-14", emphasis: ["base"], weeklyHours: 5, rationale: "Build." }], detailedWeeks: weeks,
 });
 const before = plan([week("2027-01-25", [60, 40, 60]), week("2027-02-01", [60, 40, 60]), week("2027-02-08", [60, 40, 60])]);
-const review = (flags: PlanVsActual["flags"], missed = 0): PlanVsActual => ({
-  asOf: "2027-01-31", flags,
+const READY: PlanVsActual["readiness"] = { asOf: "2027-01-31", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
+const review = (flags: PlanVsActual["flags"], missed = 0, readiness: PlanVsActual["readiness"] = READY): PlanVsActual => ({
+  asOf: "2027-01-31", flags, readiness,
   weeks: [{ weekStart: "2027-01-25", planned: { sessions: 3, minutes: 160 }, actual: { sessions: 3 - missed, minutes: 160 }, missed: Array.from({ length: missed }, (_, index) => ({ where: `2027-01-25 Mon #${index}`, title: "x", modality: "strength" as const, minutes: 60 })), extra: [], adherence: 1 }],
   signals: { hrv: { last7: 60, baseline: 60, changePct: 0 }, restingHr: { last7: 50, baseline: 50, change: 0 }, sleepHours: { last7: 7, baseline: 7 }, sessionRpe: { recent: 7, before: 7, change: 0 } },
 });
@@ -41,6 +42,11 @@ describe("weekly review", () => {
     expect(codes(lighter, review(["hrv_down", "resting_hr_up"]))).toEqual([]);
     const added = plan([week("2027-02-01", [75, 55, 75])]);
     expect(codes(added, review([], 2))).toContain("review_makes_up");
+  });
+
+  it("treats a readiness of recover as slipping on its own", () => {
+    const recover = { ...READY, state: "recover" as const, loadFactor: 0.5, illnessSuspected: true };
+    expect(codes(plan([week("2027-02-01", [60, 40, 60])]), review([], 0, recover))).toEqual(expect.arrayContaining(["review_does_not_ease", "review_hard_while_slipping"]));
   });
 
   it("allows one small step when the athlete is ahead, and never changes a week that has started or a race", () => {

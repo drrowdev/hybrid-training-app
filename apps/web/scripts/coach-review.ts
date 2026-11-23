@@ -90,7 +90,7 @@ async function main(): Promise<void> {
 
   const missedCount = review.weeks.reduce((sum, week) => sum + week.missed.length, 0);
   console.log(`case ${scenario}: today ${today}, review weeks ${weekStarts.join(" ")}, payload ${prepared.manifest.bytes} bytes`);
-  console.log(`  what happened: flags [${review.flags.join(", ")}], missed ${missedCount}, adherence ${review.weeks.map((week) => week.adherence).join("/")}, hrv ${review.signals.hrv.changePct}%, resting hr ${review.signals.restingHr.change}, rpe ${review.signals.sessionRpe.change}`);
+  console.log(`  what happened: readiness ${review.readiness.state} (load ${review.readiness.loadFactor}), flags [${review.flags.join(", ")}], missed ${missedCount}, adherence ${review.weeks.map((week) => week.adherence).join("/")}, hrv ${review.signals.hrv.changePct}%, resting hr ${review.signals.restingHr.change}, rpe ${review.signals.sessionRpe.change}`);
   if (!send && !replay) { console.log("dry run, nothing sent"); return; }
 
   const folder = join(root, ".cache", "coach-review");

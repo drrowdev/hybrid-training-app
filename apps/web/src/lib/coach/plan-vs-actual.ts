@@ -1,6 +1,7 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import type { GarminModality } from "./garmin-modality";
 import type { GarminSummary } from "./garmin-summary";
+import { readinessFromGarmin, type Readiness } from "./readiness";
 import { DAYS, type CoachPlan, type Modality, type PlanSession } from "./plan-eval";
 import type { TrainingSummary } from "./training-summary";
 
@@ -38,7 +39,7 @@ export type Signals = {
 
 export type ReviewFlag = "hrv_down" | "resting_hr_up" | "sleep_short" | "rpe_up" | "low_adherence" | "ahead_of_plan";
 
-export type PlanVsActual = { asOf: string; weeks: WeekReview[]; signals: Signals; flags: ReviewFlag[] };
+export type PlanVsActual = { asOf: string; weeks: WeekReview[]; signals: Signals; flags: ReviewFlag[]; readiness: Readiness };
 
 const round = (value: number, places = 1) => Math.round(value * 10 ** places) / 10 ** places;
 const mean = (values: number[]) => (values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length);
@@ -116,5 +117,5 @@ export function planVsActual(plan: Pick<CoachPlan, "detailedWeeks">, garmin: Gar
   if ((overall !== null && overall < LOW_ADHERENCE) || (lowestWeek !== undefined && lowestWeek < LOW_ADHERENCE)) flags.push("low_adherence");
   const recovering = !flags.some((flag) => flag === "hrv_down" || flag === "resting_hr_up" || flag === "sleep_short" || flag === "rpe_up");
   if (overall !== null && overall >= AHEAD_ADHERENCE && recovering && signals.hrv.changePct !== null && signals.hrv.changePct >= AHEAD_HRV_PCT && signals.sessionRpe.change !== null && signals.sessionRpe.change <= AHEAD_RPE) flags.push("ahead_of_plan");
-  return { asOf, weeks, signals, flags };
+  return { asOf, weeks, signals, flags, readiness: readinessFromGarmin(garmin, asOf) };
 }
