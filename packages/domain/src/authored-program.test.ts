@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authoredTestRule, authoredExecutionParts, authoredPartComplete, authoredProgramDates, authoredWorkoutActivities, compileAuthoredWorkout, type AuthoredProgramDefinition, type AuthoredWorkout } from "./authored-program";
+import { authoredTestRule, authoredExecutionParts, authoredPartComplete, authoredProgramDates, authoredWorkoutActivities, compileAuthoredWorkout, moveAuthoredWorkout, normalizeAuthoredSlots, setAuthoredWorkoutSlot, type AuthoredProgramDefinition, type AuthoredSlot, type AuthoredWorkout } from "./authored-program";
 import { trainingScheduleAdvice } from "./training-schedule";
 
 const lift = { id: "squat", slug: "back-squat", displayName: "Back squat", pattern: "squat" };
@@ -72,6 +72,29 @@ describe("DC-K4/DC-R3 authored programs", () => {
     expect(() => authoredProgramDates({ ...definition, weeks: 0 }, "2026-09-23")).toThrow();
     expect(() => authoredProgramDates({ ...definition, weeks: 17 }, "2026-09-23")).toThrow();
     expect(() => authoredProgramDates(definition, "2026-02-30")).toThrow();
+  });
+});
+
+describe("DC-K4 two workouts on one weekday", () => {
+  const w = (id: string, weekday: number, slot?: AuthoredSlot): AuthoredWorkout => ({ id, name: id, weekday, parts: [], ...(slot ? { slot } : {}) });
+  const slots = (list: AuthoredWorkout[]) => list.map((entry) => `${entry.id}:${entry.slot ?? "-"}`);
+
+  it("gives a pair one AM and one PM, keeps a chosen slot and clears the slot of a lone workout", () => {
+    expect(slots(normalizeAuthoredSlots([w("a", 0), w("b", 0), w("c", 2, "pm")]))).toEqual(["a:am", "b:pm", "c:-"]);
+    expect(slots(normalizeAuthoredSlots([w("a", 0), w("b", 0, "am")]))).toEqual(["a:pm", "b:am"]);
+    expect(slots(normalizeAuthoredSlots([w("a", 0, "pm"), w("b", 0, "pm")]))).toEqual(["a:pm", "b:am"]);
+  });
+  it("swaps the partner when a slot is chosen and puts a moved workout second on an occupied weekday", () => {
+    expect(slots(setAuthoredWorkoutSlot([w("a", 0, "am"), w("b", 0, "pm")], "b", "am"))).toEqual(["a:pm", "b:am"]);
+    expect(slots(moveAuthoredWorkout([w("a", 0), w("b", 2)], "b", 0))).toEqual(["a:am", "b:pm"]);
+    expect(slots(moveAuthoredWorkout([w("a", 0, "am"), w("b", 0, "pm"), w("c", 2)], "a", 2))).toEqual(["a:pm", "b:-", "c:am"]);
+    expect(slots(moveAuthoredWorkout([w("a", 0, "am"), w("b", 0, "pm"), w("c", 2)], "c", 0))).toEqual(["a:am", "b:pm", "c:-"]);
+  });
+  it("dates a pair on the same day, AM first, and a lone workout as single", () => {
+    const definition: AuthoredProgramDefinition = { version: 1, activity: "hybrid", name: "Week", weeks: 1, workouts: [w("pm", 0, "pm"), w("am", 0, "am"), w("solo", 3)] };
+    expect(authoredProgramDates(definition, "2026-09-21").map(({ workout, date, slot, dayIndex }) => [workout.id, date, slot, dayIndex])).toEqual([
+      ["am", "2026-09-21", "am", 0], ["pm", "2026-09-21", "pm", 0], ["solo", "2026-09-24", "single", 3],
+    ]);
   });
 });
 

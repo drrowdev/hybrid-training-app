@@ -129,13 +129,13 @@ async function prepare(raw: AuthoredSaveInput) {
   }
   if ((!input.editBlockId || startDateChanged) && input.startedOn < today) throw new Error("Choose today or a future start date.");
   const dated = authoredProgramDates(input.definition, input.startedOn);
-  const rows = dated.map(({ date, workout, weekIndex, dayIndex, ref, authoredWeekIndex }) => {
+  const rows = dated.map(({ date, workout, weekIndex, dayIndex, slot, ref, authoredWeekIndex }) => {
     const compiled = compileAuthoredWorkout(workout, catalog, compileRehab, input.definition.weeks[authoredWeekIndex], authoredWeekIndex);
     const prescription: Prescription = { ...compiled, meta: { ...compiled.meta, authoredVersion: 2, authoredWeekIndex }, programRef: ref };
     if (prescription.items.length > 500) throw new Error("Keep each workout to 500 sets and cardio parts or fewer.");
     return {
       date, workoutId: workout.id, ref,
-      week_index: weekIndex, day_index: dayIndex, slot: "single" as const,
+      week_index: weekIndex, day_index: dayIndex, slot,
       title: workout.name, prescription, ...workoutClassification(prescription),
     };
   });
@@ -159,7 +159,7 @@ async function prepare(raw: AuthoredSaveInput) {
     const originalWorkout = original.workouts.find((entry) => entry.id === input.workoutId);
     const selected = existing.find((row) => row.id === input.plannedSessionId);
     const unchanged = (definition: AuthoredProgramDefinition) => ({ ...definition, workouts: definition.workouts.filter((entry) => entry.id !== input.workoutId) });
-    if (!workout || !originalWorkout || !selected || workout.weekday !== originalWorkout.weekday ||
+    if (!workout || !originalWorkout || !selected || workout.weekday !== originalWorkout.weekday || workout.slot !== originalWorkout.slot ||
         JSON.stringify(unchanged(input.definition)) !== JSON.stringify(unchanged(original)) ||
         !selected.prescription.programRef?.startsWith(`authored:${workout.id}:`)) {
       throw new Error("Only the selected workout can be changed here. Edit the program to change its week.");
@@ -203,7 +203,7 @@ async function prepare(raw: AuthoredSaveInput) {
     });
     const reconciliation = reconcileAuthoredStartDate({
       startedOn: input.startedOn, proposed: rows.map((row) => ({
-        ref: row.ref, date: row.date, weekIndex: row.week_index, dayIndex: row.day_index,
+        ref: row.ref, date: row.date, weekIndex: row.week_index, dayIndex: row.day_index, slot: row.slot,
       })), existing: preserved,
     });
     const dateUpdates = reconciliation.retained.map(({ existingIndex, proposedIndex, weekIndex, dayIndex }) => {
@@ -314,10 +314,12 @@ export async function saveAuthoredProgram(
       return { ok: true, blockId: input.editBlockId! };
     }
     if (!rewrite) throw new Error("Could not prepare the program changes.");
+    const trainingDays = [...new Set(input.definition.workouts.map((workout) => workout.weekday))].sort();
+    const twoADay = rows.some((row) => row.slot !== "single");
     const metadata = {
       weeks: input.editBlockId ? rewrite.newWeeks : weeks,
-      days_per_week: input.definition.workouts.length,
-      day_index_overrides: { days: input.definition.workouts.map((workout) => workout.weekday).sort(), twoADay: false },
+      days_per_week: trainingDays.length,
+      day_index_overrides: { days: trainingDays, twoADay },
       cardio_source: "internal", notes: input.definition.name,
       ...(startDateChange ? { started_on: input.startedOn, authored_start_date_change: startDateChange } : {}),
     };
@@ -338,7 +340,7 @@ export async function saveAuthoredProgram(
       p_block_metadata: metadata, p_tm_percents: [], p_program_instance: instance,
     } : {
       p_block: { ...metadata, program_kind: input.definition.activity, program_id: "authored", program_family: input.definition.activity, started_on: input.startedOn,
-        allows_two_a_days: false, accessory_volume: "medium" },
+        allows_two_a_days: twoADay, accessory_volume: "medium" },
       p_planned_sessions: persistedRows, p_tm_percents: [], p_program_instance: instance,
     };
     const result = await commitTrainingSchedule(client, operation, { ...args,

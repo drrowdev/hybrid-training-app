@@ -72,11 +72,61 @@ export type AuthoredWorkoutPart =
       effort?: string;
     };
 
+export type AuthoredSlot = "am" | "pm";
+
 export interface AuthoredWorkout {
   id: string;
   name: string;
   weekday: number;
+  /** Time of day, set only when the weekday holds two workouts. */
+  slot?: AuthoredSlot;
   parts: AuthoredWorkoutPart[];
+}
+
+const oppositeSlot = (slot: AuthoredSlot): AuthoredSlot => (slot === "am" ? "pm" : "am");
+
+/**
+ * A weekday with two workouts gives them one AM and one PM; a weekday with one has no slot.
+ * Slots already chosen are kept, and the first workout is AM when neither has chosen.
+ */
+export function normalizeAuthoredSlots(workouts: readonly AuthoredWorkout[]): AuthoredWorkout[] {
+  const byDay = new Map<number, AuthoredWorkout[]>();
+  for (const workout of workouts) byDay.set(workout.weekday, [...(byDay.get(workout.weekday) ?? []), workout]);
+  const slots = new Map<string, AuthoredSlot | undefined>();
+  for (const day of byDay.values()) {
+    if (day.length !== 2) {
+      for (const workout of day) slots.set(workout.id, day.length === 1 ? undefined : workout.slot);
+      continue;
+    }
+    const [first, second] = day as [AuthoredWorkout, AuthoredWorkout];
+    const firstSlot = first.slot ?? (second.slot ? oppositeSlot(second.slot) : "am");
+    slots.set(first.id, firstSlot);
+    slots.set(second.id, second.slot && second.slot !== firstSlot ? second.slot : oppositeSlot(firstSlot));
+  }
+  return workouts.map((workout) => {
+    const { slot: _slot, ...rest } = workout;
+    const slot = slots.get(workout.id);
+    return slot ? { ...rest, slot } : rest;
+  });
+}
+
+/** Gives a workout its time of day, and the other workout on that weekday the opposite one. */
+export function setAuthoredWorkoutSlot(workouts: readonly AuthoredWorkout[], id: string, slot: AuthoredSlot): AuthoredWorkout[] {
+  const target = workouts.find((workout) => workout.id === id);
+  if (!target) return [...workouts];
+  return normalizeAuthoredSlots(workouts.map((workout) => workout.id === id ? { ...workout, slot }
+    : workout.weekday === target.weekday ? { ...workout, slot: oppositeSlot(slot) } : workout));
+}
+
+/** Moves a workout to another weekday. Onto a weekday that already has a workout it becomes the PM one; a full weekday refuses it. */
+export function moveAuthoredWorkout(workouts: readonly AuthoredWorkout[], id: string, weekday: number): AuthoredWorkout[] {
+  if (workouts.filter((workout) => workout.id !== id && workout.weekday === weekday).length > 1) return [...workouts];
+  const occupied = workouts.some((workout) => workout.id !== id && workout.weekday === weekday);
+  return normalizeAuthoredSlots(workouts.map((workout) => {
+    if (workout.id !== id) return workout;
+    const { slot: _slot, ...rest } = workout;
+    return { ...rest, weekday, ...(occupied ? { slot: "pm" as const } : {}) };
+  }));
 }
 
 export interface AuthoredProgramDefinitionV1 {
@@ -456,13 +506,15 @@ export function authoredProgramDates(definition: AuthoredProgramDefinition, star
     throw new Error("Choose a valid start date.");
   }
   const startWeekday = (start.getUTCDay() + 6) % 7;
+  const slotOrder = (workout: AuthoredWorkout) => (workout.slot === "pm" ? 1 : 0);
   return Array.from({ length: weeks }, (_, week) =>
-    [...definition.workouts].sort((a, b) => a.weekday - b.weekday).map((workout) => {
+    normalizeAuthoredSlots(definition.workouts).sort((a, b) => a.weekday - b.weekday || slotOrder(a) - slotOrder(b)).map((workout) => {
       const offset = (workout.weekday - startWeekday + 7) % 7 + week * 7;
       const date = new Date(start.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
       return {
         date, workout, ref: `authored:${workout.id}:${week}`, authoredWeekIndex: week,
         weekIndex: Math.floor((startWeekday + offset) / 7), dayIndex: workout.weekday,
+        slot: workout.slot ?? "single" as "single" | AuthoredSlot,
       };
     }),
   ).flat().sort((a, b) => a.date.localeCompare(b.date));
@@ -477,7 +529,7 @@ export function canChangeAuthoredStartDate(args: {
 /** Reconcile an unused program by authored identity, not its previous calendar week. */
 export function reconcileAuthoredStartDate(args: {
   startedOn: string;
-  proposed: readonly { ref: string; date: string; weekIndex: number; dayIndex: number }[];
+  proposed: readonly { ref: string; date: string; weekIndex: number; dayIndex: number; slot?: string }[];
   existing: readonly {
     id: string; programRef?: string; date: string; slot: string;
     preserveContent: boolean; preserveDate: boolean;
@@ -529,7 +581,7 @@ export function reconcileAuthoredStartDate(args: {
   });
   args.proposed.forEach((row, index) => {
     if (matched.has(index)) return;
-    occupy(row.date, "single");
+    occupy(row.date, row.slot ?? "single");
     insertIndices.push(index);
   });
   return { retained, deleteIndices, insertIndices, weeks };

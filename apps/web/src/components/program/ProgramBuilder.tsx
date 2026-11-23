@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import {
   authoredLinkGroups, authoredLoadDisplay, authoredWorkoutActivity, canLinkAuthoredPart, copyAuthoredProgramContent, defaultLinkName, moveAuthoredPart, removeAuthoredPart, setAuthoredPartLinked, effectiveAuthoredMovement, formatAuthoredInterval, formatAuthoredLoad,
-  parseAuthoredLoad, upgradeAuthoredProgram,
+  normalizeAuthoredSlots, moveAuthoredWorkout, parseAuthoredLoad, setAuthoredWorkoutSlot, upgradeAuthoredProgram,
   type AuthoredCatalogMovement, type AuthoredMovement, type AuthoredMovementOverride, type AuthoredProgramDefinition,
-  type AuthoredProgramDefinitionV2, type AuthoredWeek, type AuthoredWorkout, type AuthoredWorkoutPart,
+  type AuthoredProgramDefinitionV2, type AuthoredSlot, type AuthoredWeek, type AuthoredWorkout, type AuthoredWorkoutPart,
   type ProgramActivity, type TrainingCommitment,
 } from "@hta/domain";
 import { previewAuthoredProgram, saveAuthoredProgram, reloadAuthoredProgram, loadAuthoredProgramToCopy, type AuthoredPreview } from "@/lib/programs/authored/actions";
@@ -17,6 +17,7 @@ import { formatProgramDate } from "@/lib/programs/presentation";
 import styles from "./ProgramBuilder.module.css";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const bySlot = (a: AuthoredWorkout, b: AuthoredWorkout) => Number(a.slot === "pm") - Number(b.slot === "pm");
 const newId = () => crypto.randomUUID();
 const newWeek = (): AuthoredWeek => ({ type: "Build", sets: "3", reps: "5", pct: 75 });
 const newMovement = (role: AuthoredMovement["role"] = "accessory"): AuthoredMovement => ({
@@ -238,7 +239,7 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
   const [editWeek, setEditWeek] = useState(false);
   const [openDay, setOpenDay] = useState<number | null>(initial?.workouts.find((workout) => workout.id === workoutId)?.weekday ?? 0);
   const [openPart, setOpenPart] = useState<string | null>(null);
-  const [menu, setMenu] = useState<"add" | "copy" | null>(null);
+  const [menu, setMenu] = useState<string | null>(null);
   const [copySourceId, setCopySourceId] = useState("");
   const [startedOn, setStartedOn] = useState(initialStartDate ?? today);
   const [savedStartDate, setSavedStartDate] = useState(initialStartDate);
@@ -265,8 +266,13 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
     const { after: _after, stepKg: _stepKg, ...rest } = entry;
     return { ...rest, type, fewer: type === "Deload", ...(type === "Test" ? { after: "updateFromLoggedSet" as const } : {}) };
   }) });
-  const setWorkout = (workout: AuthoredWorkout) => update({ ...definition, workouts: definition.workouts.some((entry) => entry.id === workout.id)
-    ? definition.workouts.map((entry) => entry.id === workout.id ? workout : entry) : [...definition.workouts, workout] });
+  const setWorkout = (workout: AuthoredWorkout) => update({ ...definition, workouts: normalizeAuthoredSlots(definition.workouts.some((entry) => entry.id === workout.id)
+    ? definition.workouts.map((entry) => entry.id === workout.id ? workout : entry) : [...definition.workouts, workout]) });
+  const removeWorkout = (workout: AuthoredWorkout) => update({ ...definition, workouts: normalizeAuthoredSlots(definition.workouts.filter((entry) => entry.id !== workout.id)) });
+  const setSlot = (workout: AuthoredWorkout, slot: AuthoredSlot) => update({ ...definition, workouts: setAuthoredWorkoutSlot(definition.workouts, workout.id, slot) });
+  const moveWorkout = (workout: AuthoredWorkout, weekday: number) => {
+    update({ ...definition, workouts: moveAuthoredWorkout(definition.workouts, workout.id, weekday) }); setOpenDay(weekday);
+  };
   const save = (checked: AuthoredPreview, id: string, replace = false) => {
     if (checked.replaces && !replace) { setConfirmReplacement(true); return; }
     startTransition(async () => {
@@ -294,8 +300,8 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
       } catch { setError("Couldn't review your program. Your changes are still here."); }
     });
   };
-  const addPart = (weekday: number, kind: AuthoredWorkoutPart["kind"]) => {
-    const workout = definition.workouts.find((entry) => entry.weekday === weekday) ?? { id: newId(), weekday, name: `${DAYS[weekday]} workout`, parts: [] };
+  const addPart = (existing: AuthoredWorkout | undefined, weekday: number, kind: AuthoredWorkoutPart["kind"], slot?: AuthoredSlot) => {
+    const workout = existing ?? { id: newId(), weekday, name: `${DAYS[weekday]} workout${slot ? " 2" : ""}`, ...(slot ? { slot } : {}), parts: [] };
     const part: AuthoredWorkoutPart = kind === "movement" ? { id: newId(), kind, movement: newMovement() }
       : kind === "rehab" ? { id: newId(), kind, protocolId: "" }
         : kind === "circuit" ? { id: newId(), kind, name: "Station circuit", rounds: 3, weeks: definition.weeks.map(() => ({ rounds: 3 })), movements: [newMovement(), newMovement()] }
@@ -303,11 +309,17 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
             intervals: [{ id: newId(), label: "Run", effort: "easy", target: { kind: "time", seconds: 2400 } }] };
     setWorkout({ ...workout, parts: [...workout.parts, part] }); setOpenPart(part.id); setMenu(null);
   };
-  const copyTo = (workout: AuthoredWorkout, weekday: number) => {
-    const existing = definition.workouts.find((entry) => entry.weekday === weekday);
-    if (existing?.parts.length && !window.confirm(`Replace ${DAYS[weekday]} exercises?`)) return;
-    const copy = structuredClone(workout);
-    copy.id = existing?.id ?? newId(); copy.weekday = weekday;
+  const copyTargets = (weekday: number) => DAYS.flatMap((name, index) => {
+    if (index === weekday) return [];
+    const there = definition.workouts.filter((entry) => entry.weekday === index).sort(bySlot);
+    return there.length < 2 ? [{ label: name, weekday: index, replaceId: there[0]?.id }]
+      : there.map((entry) => ({ label: `${name} ${entry.slot?.toUpperCase()}`, weekday: index, replaceId: entry.id }));
+  });
+  const copyTo = (workout: AuthoredWorkout, target: { label: string; weekday: number; replaceId: string | undefined }) => {
+    const existing = definition.workouts.find((entry) => entry.id === target.replaceId);
+    if (existing?.parts.length && !window.confirm(`Replace ${target.label} exercises?`)) return;
+    const { slot: _slot, ...base } = structuredClone(workout);
+    const copy: AuthoredWorkout = { ...base, id: existing?.id ?? newId(), weekday: target.weekday, ...(existing?.slot ? { slot: existing.slot } : {}) };
     copy.parts = copy.parts.map((part) => part.kind === "movement" ? { ...part, id: newId(), movement: { ...part.movement, id: newId() } }
       : part.kind === "rehab" ? { ...part, id: newId() }
         : part.kind === "circuit" ? { ...part, id: newId(), movements: part.movements.map((entry) => ({ ...entry, id: newId() })) }
@@ -434,22 +446,31 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
     </section> : !workoutId && <button type="button" className={styles.inlineLink} onClick={() => setEditWeek(true)}>Edit week {weekIndex + 1}</button>}
     <h2 className={styles.builderHeading}>Days · Week {weekIndex + 1}</h2>
     <div className={styles.builderDays}>{DAYS.map((day, weekday) => {
-      const workout = definition.workouts.find((entry) => entry.weekday === weekday);
+      const dayWorkouts = definition.workouts.filter((entry) => entry.weekday === weekday).sort(bySlot);
+      const shown = workoutId ? dayWorkouts.filter((entry) => entry.id === workoutId) : dayWorkouts;
+      const paired = dayWorkouts.length > 1;
       const open = openDay === weekday;
-      if (workoutId && workout?.id !== workoutId) return null;
+      if (workoutId && shown.length === 0) return null;
+      const exerciseCount = shown.reduce((sum, entry) => sum + entry.parts.length, 0);
       return <section key={day} className={styles.builderDay} aria-label={day}>
         <button type="button" className={styles.dayToggle} aria-expanded={open} onClick={() => { setOpenDay(open ? null : weekday); setOpenPart(null); setMenu(null); }}>
-          <span>{day.slice(0, 3)}</span><strong>{workout && <span className={styles.activityDot} data-kind={authoredWorkoutActivity(workout, catalog)} aria-hidden="true" />}{workout?.name ?? "Rest"}</strong>
-          {workout && <small>{workout.parts.length} {workout.parts.length === 1 ? "exercise" : "exercises"}</small>}
+          <span>{day.slice(0, 3)}</span><strong>{shown.length === 0 ? "Rest" : shown.map((entry) => <span key={entry.id} className={styles.dayWorkout}>
+            {paired && <em className={styles.slotTag}>{entry.slot?.toUpperCase()}</em>}
+            <span className={styles.activityDot} data-kind={authoredWorkoutActivity(entry, catalog)} aria-hidden="true" />{entry.name}</span>)}</strong>
+          {shown.length > 0 && <small>{exerciseCount} {exerciseCount === 1 ? "exercise" : "exercises"}</small>}
         </button>
         {open && <div className={styles.dayBody}>
+          {(shown.length > 0 ? shown : [undefined]).map((workout) => <div key={workout?.id ?? "rest"} className={paired ? styles.pairedWorkout : undefined}
+            role={paired ? "group" : undefined} aria-label={paired && workout ? `${workout.slot?.toUpperCase()} workout` : undefined}>
+          {paired && workout && <p className={styles.slotLabel}><em className={styles.slotTag}>{workout.slot?.toUpperCase()}</em>{workout.name}</p>}
           {workout && <details className={styles.builderDetails}><summary>Edit day</summary><div className={styles.inlineFields}>
             <Field label="Workout name"><input className={styles.input} value={workout.name} maxLength={100} onChange={(event) => setWorkout({ ...workout, name: event.target.value })} /></Field>
-            {!workoutId && <Field label="Day"><select className={styles.select} aria-label="Day" value={workout.weekday} onChange={(event) => {
-              const weekday = Number(event.target.value); setWorkout({ ...workout, weekday }); setOpenDay(weekday);
-            }}>{DAYS.map((name, index) => <option key={name} value={index}
-              disabled={index !== workout.weekday && definition.workouts.some((entry) => entry.weekday === index)}>{name}</option>)}</select></Field>}
-            {!workoutId && <button type="button" className={styles.button} onClick={() => update({ ...definition, workouts: definition.workouts.filter((entry) => entry.id !== workout.id) })}>Rest</button>}
+            {!workoutId && <Field label="Day"><select className={styles.select} aria-label="Day" value={workout.weekday} onChange={(event) => moveWorkout(workout, Number(event.target.value))}>
+              {DAYS.map((name, index) => <option key={name} value={index}
+              disabled={index !== workout.weekday && definition.workouts.filter((entry) => entry.weekday === index).length > 1}>{name}</option>)}</select></Field>}
+            {!workoutId && paired && <Field label="Time"><select className={styles.select} aria-label="Time" value={workout.slot ?? "am"}
+              onChange={(event) => setSlot(workout, event.target.value as AuthoredSlot)}><option value="am">AM</option><option value="pm">PM</option></select></Field>}
+            {!workoutId && <button type="button" className={styles.button} onClick={() => removeWorkout(workout)}>{paired ? "Remove" : "Rest"}</button>}
           </div></details>}
           {workout && authoredLinkGroups(workout.parts).map((group) => {
             const first = workout.parts.indexOf(group[0]!);
@@ -495,18 +516,25 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
             </div>, linkToggle(first + group.length - 1, false)];
           })}
           <div className={styles.dayTools}>
-            <button type="button" className={styles.button} aria-expanded={menu === "add"} onClick={() => setMenu(menu === "add" ? null : "add")}>Add exercise</button>
-            {workout && !workoutId && <button type="button" className={styles.inlineLink} aria-expanded={menu === "copy"} onClick={() => setMenu(menu === "copy" ? null : "copy")}>Copy to…</button>}
+            <button type="button" className={styles.button} aria-expanded={menu === `add:${workout?.id ?? "rest"}`}
+              onClick={() => setMenu(menu === `add:${workout?.id ?? "rest"}` ? null : `add:${workout?.id ?? "rest"}`)}>Add exercise</button>
+            {workout && !workoutId && <button type="button" className={styles.inlineLink} aria-expanded={menu === `copy:${workout.id}`} onClick={() => setMenu(menu === `copy:${workout.id}` ? null : `copy:${workout.id}`)}>Copy to…</button>}
+            {workout && !workoutId && !paired && <button type="button" className={styles.inlineLink} aria-expanded={menu === `second:${weekday}`}
+              onClick={() => setMenu(menu === `second:${weekday}` ? null : `second:${weekday}`)}>Add second workout</button>}
           </div>
-          {menu === "add" && <div className={styles.builderMenu} aria-label="Add exercise">
-            {definition.activity !== "running" && <><button type="button" onClick={() => addPart(weekday, "movement")}>Exercise</button>
-              <button type="button" onClick={() => addPart(weekday, "circuit")}>Circuit</button></>}
-            {definition.activity !== "strength" && <button type="button" onClick={() => addPart(weekday, "cardio")}>Cardio</button>}
-            <button type="button" disabled={!rehabProtocols.length} onClick={() => addPart(weekday, "rehab")}>Rehab</button>
+          {[
+            { key: `add:${workout?.id ?? "rest"}`, label: "Add exercise", target: workout, slot: undefined },
+            ...(workout && !paired ? [{ key: `second:${weekday}`, label: "Add second workout", target: undefined, slot: "pm" as const }] : []),
+          ].filter((entry) => menu === entry.key).map((entry) => <div className={styles.builderMenu} aria-label={entry.label} key={entry.key}>
+            {definition.activity !== "running" && <><button type="button" onClick={() => addPart(entry.target, weekday, "movement", entry.slot)}>Exercise</button>
+              <button type="button" onClick={() => addPart(entry.target, weekday, "circuit", entry.slot)}>Circuit</button></>}
+            {definition.activity !== "strength" && <button type="button" onClick={() => addPart(entry.target, weekday, "cardio", entry.slot)}>Cardio</button>}
+            <button type="button" disabled={!rehabProtocols.length} onClick={() => addPart(entry.target, weekday, "rehab", entry.slot)}>Rehab</button>
             {!rehabProtocols.length && <Link className={styles.inlineLink} href="/app/settings/rehab-protocols" target="_blank">Create a rehab protocol</Link>}
-          </div>}
-          {menu === "copy" && workout && <div className={styles.builderMenu} aria-label="Copy to another day">{DAYS.map((target, index) => index === weekday ? null
-            : <button type="button" key={target} onClick={() => copyTo(workout, index)}>{target}</button>)}</div>}
+          </div>)}
+          {menu === `copy:${workout?.id}` && workout && <div className={styles.builderMenu} aria-label="Copy to another day">{copyTargets(weekday).map((target) =>
+            <button type="button" key={`${target.weekday}:${target.replaceId ?? ""}`} onClick={() => copyTo(workout, target)}>{target.label}</button>)}</div>}
+          </div>)}
         </div>}
       </section>;
     })}</div>
