@@ -117,6 +117,20 @@ describe("plan audit", () => {
       expect(codes(plan()).some((code) => code.includes("week_ramp"))).toBe(false);
     });
 
+    it("does not read a rebuild after a light week, or a small rise on a small base, as a jump", () => {
+      const deload = plan();
+      deload.detailedWeeks[1] = week("2026-11-30", { Mon: [lift("Bench", 30)], Wed: [run(25)], Fri: [run(30)], Sat: [swim(30)] });
+      deload.detailedWeeks[2] = week("2026-12-07", { Mon: [lift()], Tue: [swim()], Wed: [run()], Thu: [lift()], Fri: [run(40)], Sat: [swim()] });
+      expect(codes(deload)).not.toContain("fail:week_ramp");
+      expect(codes(deload).some((code) => code.endsWith(":week_ramp"))).toBe(false);
+      const small = plan();
+      small.detailedWeeks[0] = week("2026-11-23", { Mon: [run(20)], Wed: [run(20)], Fri: [run(20)] });
+      small.detailedWeeks[1] = week("2026-11-30", { Mon: [run(25)], Wed: [run(25)], Fri: [run(25)] });
+      small.detailedWeeks[2] = week("2026-12-07", { Mon: [run(28)], Wed: [run(28)], Fri: [run(28)] });
+      small.detailedWeeks[3] = week("2026-12-14", { Mon: [run(30)], Wed: [run(30)], Fri: [run(30)] });
+      expect(codes(small).some((code) => code.endsWith(":week_ramp"))).toBe(false);
+    });
+
     it("keeps the weekly runs the athlete asked for and fails a week that is out of line with its phase", () => {
       const fewRuns = plan(); fewRuns.detailedWeeks[1] = week("2026-11-30", { Mon: [lift()], Tue: [swim()], Wed: [run()], Thu: [lift()], Fri: [swim()], Sat: [swim()] });
       expect(failures(fewRuns)).toContain("runs_below_minimum");
@@ -142,6 +156,12 @@ describe("plan audit", () => {
       expect(codes(doubled, facts({ maxSessionsPerDay: 2 }))).not.toContain("warn:heavy_double");
       const heavy = plan(); put(heavy, 0, "Mon", lift(), ["run", 30, "moderate", "Steady run"]);
       expect(codes(heavy, facts({ maxSessionsPerDay: 2 }))).toContain("warn:heavy_double");
+      const brick = plan(); put(brick, 0, "Mon", ["run", 35, "moderate", "Run"], ["hyrox", 15, "moderate", "Row before the run"]);
+      expect(codes(brick, facts({ maxSessionsPerDay: 2 }))).not.toContain("warn:heavy_double");
+      const addOn = plan(); put(addOn, 0, "Mon", lift(), ["hyrox", 5, "easy", "Ski erg touch"]);
+      expect(codes(addOn, facts({ maxSessionsPerDay: 2 }))).not.toContain("warn:tiny_session");
+      const tiny = plan(); put(tiny, 0, "Mon", ["hyrox", 5, "easy", "Ski erg touch"]);
+      expect(codes(tiny)).toContain("warn:tiny_session");
     });
 
     it("fails hard sessions on consecutive days, including from Sunday into the next Monday", () => {

@@ -29,6 +29,9 @@ export type AuditFacts = {
 
 const RAMP_WARN = 1.15;
 const RAMP_FAIL = 1.25;
+const RAMP_FLOOR_MINUTES = 30;
+/** A session this long or longer counts towards a heavy double; shorter ones are add-ons to a session. */
+const DOUBLE_MIN_MINUTES = 30;
 const BASELINE_LOW = 0.7;
 const BASELINE_HIGH = 1.15;
 const PEAK_LOW = 0.8;
@@ -84,8 +87,10 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
   phases.forEach((phase, index) => {
     const previous = phases[index - 1];
     if (!previous || isRecoveryPhase(previous) || facts.races.some((race) => previous.startDate <= race.date && race.date <= previous.endDate)) return;
-    const ratio = phase.weeklyHours / previous.weeklyHours;
-    if (ratio > RAMP_WARN) add(ratio > RAMP_FAIL ? "fail" : "warn", "phase_ramp", `${phase.name} is ${(ratio * 100 - 100).toFixed(0)}% above ${previous.name}.`);
+    // Against the higher of the last two phases, so a rebuild after a light phase is not read as a jump.
+    const reference = Math.max(previous.weeklyHours, phases[index - 2]?.weeklyHours ?? 0);
+    const ratio = phase.weeklyHours / reference;
+    if (ratio > RAMP_WARN) add(ratio > RAMP_FAIL ? "fail" : "warn", "phase_ramp", `${phase.name} is ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two phases before it.`);
   });
 
   if (facts.baselineWeekMinutes !== null) {
@@ -109,8 +114,10 @@ function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     const minutes = minutesOf(week);
     const previous = weeks[index - 1];
     if (previous && !raceOf(previous, facts.races) && !raceOf(week, facts.races)) {
-      const ratio = minutes / minutesOf(previous);
-      if (ratio > RAMP_WARN) add(ratio > RAMP_FAIL ? "fail" : "warn", "week_ramp", `Week ${week.weekStart} is ${minutes} min, ${(ratio * 100 - 100).toFixed(0)}% above the week before.`);
+      // Against the higher of the last two weeks, and only for a rise of more than half an hour, so a rebuild after a light week or a small base is not read as a jump.
+      const reference = Math.max(minutesOf(previous), weeks[index - 2] ? minutesOf(weeks[index - 2]!) : 0);
+      const ratio = minutes / reference;
+      if (ratio > RAMP_WARN && minutes - reference > RAMP_FLOOR_MINUTES) add(ratio > RAMP_FAIL ? "fail" : "warn", "week_ramp", `Week ${week.weekStart} is ${minutes} min, ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two weeks before.`);
     }
     const phase = phases.find((entry) => entry.startDate <= week.weekStart && week.weekStart <= entry.endDate);
     if (phase) {
@@ -145,12 +152,13 @@ function micro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     if (trainingDays.length === 7) add("fail", "no_rest_day", `Week ${week.weekStart} has no rest day.`);
     for (const day of DAYS) {
       const sessions = week.days[day] ?? [];
+      const dayMinutes = sessions.reduce((sum, session) => sum + session.minutes, 0);
+      if (sessions.length > 0 && dayMinutes < MIN_SESSION_MINUTES) add("warn", "tiny_session", `${week.weekStart} ${day}: ${dayMinutes} min in total.`);
       if (sessions.length > facts.maxSessionsPerDay) add("fail", "too_many_sessions", `${week.weekStart} ${day} has ${sessions.length} sessions, the limit is ${facts.maxSessionsPerDay}.`);
-      if (sessions.filter((session) => session.intensity !== "easy").length > 1) add("warn", "heavy_double", `${week.weekStart} ${day} pairs two sessions that are not easy.`);
+      if (sessions.filter((session) => session.intensity !== "easy" && session.minutes >= DOUBLE_MIN_MINUTES).length > 1) add("warn", "heavy_double", `${week.weekStart} ${day} pairs two sessions that are not easy.`);
       for (const session of sessions) {
         const isRace = raced?.date === addDaysISO(week.weekStart, DAYS.indexOf(day));
         if (!isRace && session.minutes > MAX_SESSION_MINUTES) add("warn", "long_session", `${week.weekStart} ${day}: ${session.minutes} min.`);
-        if (session.minutes < MIN_SESSION_MINUTES) add("warn", "tiny_session", `${week.weekStart} ${day}: ${session.minutes} min.`);
         for (const term of facts.restricted) {
           const match = new RegExp(term.pattern, "i").exec(session.title);
           if (match && !NEGATION.test(session.title.slice(0, match.index))) add("fail", "restricted_movement", `${week.weekStart} ${day} mentions ${term.label}: "${match[0]}".`);

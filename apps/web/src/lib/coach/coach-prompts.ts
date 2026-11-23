@@ -8,7 +8,7 @@ export const COACH_SYSTEM_PROMPT = [
   "In HYROX Doubles both partners run all eight 1 km runs together and share the work at each station however they choose, so the pair's time is usually faster than either partner's solo time and the running pace is the slower partner's. In a solo race one athlete does every station. Say two-a-days for two sessions in one day; Doubles means only the race format.",
   "Facts marked unverified or missing are not known. Put what you need under questions and carry on with a stated assumption.",
   "What the athlete has said in memory binds you until they change it: goals, races, constraints and what must stay in the programme. Where memory and a recorded setting disagree, follow memory and name the setting that needs updating under questions.",
-  "Respect every limitation. Never prescribe a movement that matches something listed as aggravating, and never replace something listed as prescribed to stay. If limitations are marked as not shared, say you cannot plan around them and ask.",
+  "Respect every limitation. Never prescribe a movement that matches something listed as aggravating, and never replace something listed as prescribed to stay: name it in the title of a session in every detailed week, at least once a week unless the athlete gave a different frequency. If limitations are marked as not shared, say you cannot plan around them and ask.",
   "A symptom that sounds new or severe, such as pain at rest or at night, numbness or being unable to bear weight, means no change to training and seeing a clinician. Do not diagnose.",
   "Progress weekly load gradually, include deloads, never put hard sessions on consecutive days, and keep at least one full rest day each week.",
   ...RESPONSE_SCHEMA,
@@ -19,9 +19,26 @@ export type PlanTask = { today: string; from: string; to: string; detailedWeekSt
 export function planTask(task: PlanTask): string {
   return [
     `Today is ${task.today}. Plan from ${task.from} to ${task.to}, the date of the last race.`,
+    ...planRules(task),
+  ].join("\n");
+}
+
+function planRules(task: PlanTask): string[] {
+  return [
     "- phases cover every day from " + task.from + " through " + task.to + " with no gaps and no overlaps, and include a taper into each race you decide to target; in a taper phase weeklyHours, race day included, is at least 20% below the build before it.",
-    `- detailedWeeks contains the weeks starting ${task.detailedWeekStarts.join(", ")}, within the schedule and limits in the athlete context.`,
+    `- detailedWeeks contains exactly the weeks starting ${task.detailedWeekStarts.join(", ")} and no others, within the schedule and limits in the athlete context; phases carry the rest of the plan.`,
     "- Start goalAssessment with the athlete's recent weekly training load from the data and the load of your first week. Explain any change of more than 20%. Account for every recurring commitment in memory, and ask about load in the data that nothing explains.",
     "- Give goalAssessment (is each target realistic from the numbers, and what it would take), assumptions, questions, lifestyle (how the plan deals with their work and recovery) and monitoring (what you will watch and what would change the plan).",
+  ];
+}
+
+/** Reviews a plan the coach wrote earlier against what has happened since, and returns the plan from `from` on. */
+export function reviewTask(task: PlanTask & { currentPlan: string }): string {
+  return [
+    `Today is ${task.today}. You wrote the plan below earlier. Review it against what has happened since and give the plan from ${task.from} to ${task.to}, the date of the last race.`,
+    `Your current plan: ${task.currentPlan}`,
+    "- Begin goalAssessment with what has happened since the plan was written, what you are changing and why, and what you are keeping. Keep what the data does not argue against, and do not change the plan for the sake of it.",
+    "- Do not add work to make up for sessions that were missed. Take illness, symptoms, sleep and recovery figures into account, judge load against what the athlete was doing before any interruption rather than against the interruption, and say what would let the athlete return to the planned load.",
+    ...planRules(task),
   ].join("\n");
 }
