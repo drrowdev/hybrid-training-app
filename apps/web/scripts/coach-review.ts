@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addDaysToYmd, mondayOfYmd } from "../src/lib/dates";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
-import { coachSystemPrompt, reviewTask } from "../src/lib/coach/coach-prompts";
+import { coachSystemPrompt, reviewPatchTask } from "../src/lib/coach/coach-prompts";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
@@ -21,7 +21,7 @@ import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
 import { SYNTHETIC_RACE, SYNTHETIC_TRIGGERS, SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "../src/lib/coach/synthetic-athlete";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
-import { REVIEW_RULES, carryOverRuns, checkReview, readChanges, reviewBrief } from "../src/lib/coach/weekly-review";
+import { REVIEW_RULES, applyReviewReply, checkReview, parseReviewReply, reviewBrief } from "../src/lib/coach/weekly-review";
 
 // Reviews a plan the coach wrote earlier against what a fictional athlete then did, and checks that the review changes
 // what the data argues for and nothing else. Everything here is invented; nothing is personal data. Dry run unless --send.
@@ -85,8 +85,9 @@ async function main(): Promise<void> {
   const prepared = prepareModelPayload({
     ...context, catalog: catalogLines(catalog), currentPlan: { phases: before.phases, detailedWeeks: before.detailedWeeks }, brief: reviewBrief(review, recentDecisions(roadmap)),
   }, consent);
-  const task = reviewTask({ today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, withParts: true, withSpecialists: true });
-  const system = [coachSystemPrompt(true), ...REVIEW_RULES].join("\n");
+  const newWeeks = weekStarts.filter((weekStart) => !before.detailedWeeks.some((week) => week.weekStart === weekStart));
+  const task = reviewPatchTask({ today, reviewWeeks: weekStarts, newWeeks, withSpecialists: true });
+  const system = coachSystemPrompt(true, REVIEW_RULES);
 
   const missedCount = review.weeks.reduce((sum, week) => sum + week.missed.length, 0);
   console.log(`case ${scenario}: today ${today}, review weeks ${weekStarts.join(" ")}, payload ${prepared.manifest.bytes} bytes`);
@@ -108,12 +109,13 @@ async function main(): Promise<void> {
 
   const head = await askCoach(planConfig, { system, task, prepared, day: today }, deps);
   if (!replay) writeFileSync(`${stem}-head.json`, head.text);
-  const parsed = parsePlan(head.text);
+  const parsed = parseReviewReply(head.text);
   console.log(`head coach: ${head.outputTokens} tokens out, $${head.costUsd.toFixed(2)}`);
-  if (!("plan" in parsed)) { console.log(`schema errors: ${parsed.errors.join(", ")}`); return; }
-  const changes = readChanges(JSON.parse(head.text.slice(head.text.indexOf("{"), head.text.lastIndexOf("}") + 1)));
-
-  const carried = carryOverRuns(before, parsed.plan);
+  if (!("reply" in parsed)) { console.log(`schema errors: ${parsed.errors.join(", ")}`); return; }
+  const applied = applyReviewReply(before, parsed.reply, from);
+  if (!("plan" in applied)) { console.log(`the reply cannot be applied: ${applied.errors.join(", ")}`); return; }
+  const changes = parsed.reply.changes;
+  const carried = applied.plan;
   const filled = await fillRuns({
     plan: carried, profile: runnerProfileFromExport(raw, today), context, consent, catalog, triggers: SYNTHETIC_TRIGGERS, weekStarts, config: routineConfig, deps,
   });
@@ -135,10 +137,12 @@ async function main(): Promise<void> {
 
   const requested = new Set(weekStarts);
   const facts: AuditFacts = {
-    planStart: from, races: [SYNTHETIC_RACE], baselineWeekMinutes: SYNTHETIC_WEEKLY_MINUTES, maxTrainingDays: 6, maxSessionsPerDay: 2, minRunsPerWeek: 2, minSwimsPerWeek: 2,
+    planStart: before.phases[0]!.startDate, races: [SYNTHETIC_RACE], baselineWeekMinutes: SYNTHETIC_WEEKLY_MINUTES, maxTrainingDays: 6, maxSessionsPerDay: 2, minRunsPerWeek: 2, minSwimsPerWeek: 2,
     restricted: [{ label: "squat", pattern: "squat" }], held: [{ label: "sled", pattern: "sled" }], mustKeep: { label: "banded clamshell", pattern: "clamshell" }, evidence: numbersIn(prepared.payload),
   };
-  const audit = summariseFindings(auditPlan({ ...after, detailedWeeks: after.detailedWeeks.filter((week) => requested.has(week.weekStart)) }, facts));
+  const auditFindings = auditPlan(after, facts);
+  const audit = summariseFindings(auditFindings);
+  for (const finding of auditFindings.filter((entry) => entry.level !== "info")) console.log(`  [${finding.level}] audit ${finding.scope}/${finding.code}: ${finding.detail}`.slice(0, 300));
   const parts = checkSessionParts(after, catalog, SYNTHETIC_TRIGGERS, weekStarts);
   console.log(`audit: ${audit.fail} fail, ${audit.warn} warn; parts: ${parts.filter((entry) => entry.level === "fail").length} fail, ${parts.filter((entry) => entry.level === "warn").length} warn`);
 

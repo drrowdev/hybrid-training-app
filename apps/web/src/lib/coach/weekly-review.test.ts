@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { CoachPlan, PlanSession } from "./plan-eval";
 import type { PlanVsActual } from "./plan-vs-actual";
 import { recentDecisions, recordReview, startRoadmap } from "./roadmap-state";
-import { carryOverRuns, checkReview, readChanges, reviewBrief } from "./weekly-review";
+import { applyReviewReply, checkReview, parseReviewReply, readChanges, reviewBrief } from "./weekly-review";
+import { diffPlans } from "./plan-diff";
 
 const s = (modality: PlanSession["modality"], minutes: number, intensity: PlanSession["intensity"] = "moderate", race = false): PlanSession => ({ modality, title: `${modality} ${minutes}`, minutes, intensity, ...(race ? { race } : {}) });
 const week = (weekStart: string, minutes: number[]): CoachPlan["detailedWeeks"][number] => ({
@@ -44,6 +45,12 @@ describe("weekly review", () => {
     expect(codes(added, review([], 2))).toContain("review_makes_up");
   });
 
+  it("does not cut a week by more than 20% when recovery is steady, even after missed sessions", () => {
+    const halved = plan([week("2027-02-01", [30, 20, 30])]);
+    expect(codes(halved, review([], 3))).toContain("review_overcut");
+    expect(codes(plan([week("2027-02-01", [55, 35, 55])]), review([], 3))).not.toContain("review_overcut");
+  });
+
   it("treats a readiness of recover as slipping on its own", () => {
     const recover = { ...READY, state: "recover" as const, loadFactor: 0.5, illnessSuspected: true };
     expect(codes(plan([week("2027-02-01", [60, 40, 60])]), review([], 0, recover))).toEqual(expect.arrayContaining(["review_does_not_ease", "review_hard_while_slipping"]));
@@ -83,13 +90,56 @@ describe("roadmap", () => {
   });
 });
 
-describe("carrying runs over a review", () => {
-  const parts = [{ kind: "cardio" as const, slug: "run-easy-z2", intensity: "z2" as const, intervals: [{ label: "Easy", effort: "easy" as const, seconds: 2400 }] }];
-  const withParts: CoachPlan = plan([{ weekStart: "2027-02-01", days: { Wed: [{ ...s("run", 40, "easy"), title: "Written run", parts }], Sat: [{ ...s("run", 60, "easy"), title: "Long written", parts }] } }]);
-  it("keeps a run that is unchanged in length and intensity, and leaves a changed one for the specialist", () => {
-    const reviewed = plan([{ weekStart: "2027-02-01", days: { Wed: [s("run", 40, "easy")], Sat: [s("run", 45, "easy")] } }]);
-    const carried = carryOverRuns(withParts, reviewed).detailedWeeks[0]!.days;
-    expect(carried.Wed![0]).toMatchObject({ title: "Written run", parts });
-    expect(carried.Sat![0]!.parts).toBeUndefined();
+describe("a review that answers with changes", () => {
+  const reviewed = plan([week("2027-01-25", [60, 40, 60]), week("2027-02-01", [60, 40, 60])]);
+  const reply = (extra: Record<string, unknown> = {}) => parseReviewReply(JSON.stringify({
+    goalAssessment: "Everything was done; nothing changes.", assumptions: [], questions: [], lifestyle: [], monitoring: [], sessions: [], newWeeks: [], changes: [], ...extra,
+  }));
+  const applied = (extra: Record<string, unknown> = {}) => {
+    const parsed = reply(extra);
+    if (!("reply" in parsed)) throw new Error(parsed.errors.join());
+    return applyReviewReply(reviewed, parsed.reply, "2027-02-01");
+  };
+
+  it("leaves every session exactly as it was when the reply names none, and takes the new text", () => {
+    const result = applied();
+    if (!("plan" in result)) throw new Error(result.errors.join());
+    expect(diffPlans(reviewed, result.plan)).toMatchObject({ sessions: [], phases: [], unchangedSessions: 6 });
+    expect(result.plan.goalAssessment).toBe("Everything was done; nothing changes.");
+  });
+
+  it("replaces, adds and removes the sessions it names and appends the weeks it writes in full", () => {
+    const result = applied({
+      sessions: [
+        { weekStart: "2027-02-01", day: "Wed", index: 0, action: "replace", session: { modality: "run", title: "Easy", minutes: 30, intensity: "easy" } },
+        { weekStart: "2027-02-01", day: "Sat", index: 0, action: "remove" },
+        { weekStart: "2027-02-01", day: "Sun", index: 0, action: "add", session: { modality: "swim", title: "Swim", minutes: 30, intensity: "easy" } },
+      ],
+      newWeeks: [{ weekStart: "2027-02-08", days: { Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" }] } }],
+    });
+    if (!("plan" in result)) throw new Error(result.errors.join());
+    const diff = diffPlans(reviewed, result.plan);
+    expect(diff.sessions.map((entry) => `${entry.kind} ${entry.where}`)).toEqual(["changed 2027-02-01 Wed #0", "removed 2027-02-01 Sat #0", "added 2027-02-01 Sun #0"]);
+    expect(diff.weeksAdded).toEqual(["2027-02-08"]);
+    expect(diff.unchangedSessions).toBe(4);
+  });
+
+  it("refuses a change to a week that has started, to a session that is not there, and a week it already holds", () => {
+    const bad = applied({
+      sessions: [
+        { weekStart: "2027-01-25", day: "Mon", index: 0, action: "remove" },
+        { weekStart: "2027-02-01", day: "Fri", index: 0, action: "replace", session: { modality: "run", title: "x", minutes: 30, intensity: "easy" } },
+        { weekStart: "2027-03-01", day: "Mon", index: 0, action: "remove" },
+      ],
+      newWeeks: [{ weekStart: "2027-02-01", days: {} }],
+    });
+    expect("errors" in bad && bad.errors).toEqual(expect.arrayContaining([expect.stringContaining("past_week"), expect.stringContaining("no_session"), expect.stringContaining("unknown_week"), expect.stringContaining("week_exists")]));
+  });
+
+  it("rejects a session that is not a session, and a reply that is not a review", () => {
+    const result = applied({ sessions: [{ weekStart: "2027-02-01", day: "Wed", index: 0, action: "replace", session: { modality: "run", title: "x", minutes: -5, intensity: "easy" } }] });
+    expect("errors" in result && result.errors).toContain("schema:detailedWeeks");
+    expect(parseReviewReply("not json")).toEqual({ errors: ["review:no_json"] });
+    expect(reply({ sessions: [{ weekStart: "2027-02-01", day: "Someday", index: 0, action: "remove" }] })).toEqual({ errors: ["review:sessions"] });
   });
 });

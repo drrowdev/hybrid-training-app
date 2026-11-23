@@ -1,18 +1,90 @@
 import { addDaysToYmd } from "../dates";
-import { DAYS } from "./plan-eval";
+import { DAYS, parsePlan, type Day, type PlanPhase, type PlanWeek } from "./plan-eval";
 import type { SpecialistBrief } from "./outbound";
 import { diffPlans, unchangedShare } from "./plan-diff";
 import type { CoachPlan, PlanSession } from "./plan-eval";
 import type { PlanVsActual } from "./plan-vs-actual";
 import type { Decision, ReviewChange } from "./roadmap-state";
 
-/** Added to the head coach's instructions when it reviews a plan it wrote earlier. */
+/** What the head coach is told when it reviews a plan it wrote earlier. A review answers with changes, never with the whole plan. */
 export const REVIEW_RULES = [
   "When you review, brief.training.weeks says what the athlete did against each planned week (done, missed, replaced) and brief.health how recovery moved against their own baseline. brief.training.decisions are what you decided before and why: stay consistent with them or say why you depart from them.",
-  "Change only what the data argues for. When the plan is being followed and recovery is steady, return it unchanged. Never add work to make up for sessions that were missed. When two or more of HRV down, resting heart rate up, short sleep and sessions feeling harder show together, or brief.health.readiness.state is recover, make the next week at least 10% lighter, aiming for readiness.loadFactor of what was planned, and put no hard session in it. When the athlete did everything and recovery is as good or better, progress by one small step, at most 10% more minutes in a week. Leave weeks that have already started alone.",
-  'Add "changes": [{"where": "YYYY-MM-DD Day" or "week of YYYY-MM-DD", "what": string, "why": string}] to the reply, one entry for each change you made to the plan under review, each tied to something in the data; an empty list when nothing changed.',
+  "Change only what the data argues for. When the plan is being followed and recovery is steady, change nothing: an empty sessions list is a good answer. Never add work to make up for sessions that were missed. When sessions were missed and recovery is steady, take the plan up where it was: the next week as planned, at most 15% lighter when more than half of last week was missed, and ask why in questions; do not rebuild from a lower dose than the athlete's fitness needs. When two or more of HRV down, resting heart rate up, short sleep and sessions feeling harder show together, or brief.health.readiness.state is recover, make the next week at least 10% lighter, aiming for readiness.loadFactor of what was planned, and put no hard session in it. When the athlete did everything and recovery is as good or better, progress by one small step, at most 10% more minutes in a week. Weeks that have already started are not touched.",
+  'Reply with one JSON object only, no prose around it: {"goalAssessment": string, "assumptions": string[], "questions": string[], "lifestyle": string[], "monitoring": string[], "sessions": [{"weekStart": "YYYY-MM-DD", "day": "Mon", "index": 0, "action": "replace" or "add" or "remove", "session": {"modality": "strength|run|hyrox|swim|mobility", "title": string, "minutes": integer, "intensity": "easy|moderate|hard", "parts": [...]}}], "newWeeks": [{"weekStart": "YYYY-MM-DD", "days": {"Mon": [session], ...}}], "phases": [the whole list, only when you change a phase], "changes": [{"where": "YYYY-MM-DD Day" or "week of YYYY-MM-DD", "what": string, "why": string}]}.',
+  `index is the session's place among that day's sessions in currentPlan, counting from 0. A session in "sessions" is the whole session as it should now be; leave out "session" for remove. Give each change one entry in "changes", tied to something in the data. Leave out "phases" when no phase changes, and "newWeeks" when there is none to write.`,
 ];
 
+export type ReviewPatch = { weekStart: string; day: Day; index: number; action: "replace" | "add" | "remove"; session?: PlanSession };
+export type ReviewReply = {
+  goalAssessment: string; assumptions: string[]; questions: string[]; lifestyle: string[]; monitoring: string[];
+  sessions: ReviewPatch[]; newWeeks: PlanWeek[]; phases?: PlanPhase[]; changes: ReviewChange[];
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
+
+/** Reads a review's reply; anything that does not fit is reported, never repaired. */
+export function parseReviewReply(text: string): { reply: ReviewReply } | { errors: string[] } {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return { errors: ["review:no_json"] };
+  let raw: unknown;
+  try { raw = JSON.parse(text.slice(start, end + 1)); } catch { return { errors: ["review:invalid_json"] }; }
+  if (!isRecord(raw)) return { errors: ["review:not_object"] };
+  const errors: string[] = [];
+  if (typeof raw["goalAssessment"] !== "string" || raw["goalAssessment"].trim() === "") errors.push("review:goalAssessment");
+  for (const key of ["assumptions", "questions", "lifestyle", "monitoring"] as const) if (!isStrings(raw[key])) errors.push(`review:${key}`);
+  const sessions = raw["sessions"] ?? [];
+  if (!Array.isArray(sessions) || !sessions.every((entry) => isRecord(entry) && typeof entry["weekStart"] === "string" && (DAYS as readonly string[]).includes(entry["day"] as string)
+    && Number.isInteger(entry["index"]) && ["replace", "add", "remove"].includes(entry["action"] as string) && (entry["action"] === "remove" || isRecord(entry["session"])))) errors.push("review:sessions");
+  const newWeeks = raw["newWeeks"] ?? [];
+  if (!Array.isArray(newWeeks) || !newWeeks.every((week) => isRecord(week) && typeof week["weekStart"] === "string" && isRecord(week["days"]))) errors.push("review:newWeeks");
+  if (raw["phases"] !== undefined && !Array.isArray(raw["phases"])) errors.push("review:phases");
+  if (errors.length > 0) return { errors };
+  return {
+    reply: {
+      goalAssessment: raw["goalAssessment"] as string, assumptions: raw["assumptions"] as string[], questions: raw["questions"] as string[],
+      lifestyle: raw["lifestyle"] as string[], monitoring: raw["monitoring"] as string[], sessions: sessions as ReviewPatch[], newWeeks: newWeeks as PlanWeek[],
+      ...(raw["phases"] !== undefined ? { phases: raw["phases"] as PlanPhase[] } : {}), changes: readChanges(raw),
+    },
+  };
+}
+
+/**
+ * Applies a review's changes to the plan it reviewed. Everything the review does not name stays exactly as it was,
+ * so a review cannot churn a plan; a change to a week that has started, or to a session that is not there, is an error.
+ */
+export function applyReviewReply(before: CoachPlan, reply: ReviewReply, firstWeek: string): { plan: CoachPlan } | { errors: string[] } {
+  const errors: string[] = [];
+  const weeks = new Map<string, PlanWeek>(before.detailedWeeks.map((week) => [week.weekStart, { weekStart: week.weekStart, days: Object.fromEntries(Object.entries(week.days).map(([day, sessions]) => [day, [...(sessions ?? [])]])) }]));
+  const removals: ReviewPatch[] = [];
+  for (const patch of reply.sessions) {
+    const where = `${patch.weekStart} ${patch.day} #${patch.index}`;
+    const week = weeks.get(patch.weekStart);
+    if (!week) { errors.push(`review:unknown_week ${where}`); continue; }
+    if (patch.weekStart < firstWeek) { errors.push(`review:past_week ${where}`); continue; }
+    const list = (week.days[patch.day] ??= []);
+    if (patch.action === "add") list.push(patch.session!);
+    else if (!list[patch.index]) errors.push(`review:no_session ${where}`);
+    else if (patch.action === "replace") list[patch.index] = patch.session!;
+    else removals.push(patch);
+  }
+  for (const patch of [...removals].sort((a, b) => b.index - a.index)) weeks.get(patch.weekStart)!.days[patch.day]!.splice(patch.index, 1);
+  for (const week of reply.newWeeks) {
+    if (weeks.has(week.weekStart)) errors.push(`review:week_exists ${week.weekStart}`);
+    else weeks.set(week.weekStart, week);
+  }
+  const detailedWeeks = [...weeks.values()].sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((week) => ({
+    ...week, days: Object.fromEntries(Object.entries(week.days).filter(([, sessions]) => (sessions ?? []).length > 0)),
+  }));
+  const plan: CoachPlan = {
+    ...before, goalAssessment: reply.goalAssessment, assumptions: reply.assumptions, questions: reply.questions, lifestyle: reply.lifestyle, monitoring: reply.monitoring,
+    phases: reply.phases ?? before.phases, detailedWeeks,
+  };
+  const shape = parsePlan(JSON.stringify(plan));
+  if ("errors" in shape) errors.push(...shape.errors);
+  return errors.length > 0 ? { errors } : { plan };
+}
 export function readChanges(raw: unknown): ReviewChange[] {
   const list = typeof raw === "object" && raw !== null ? (raw as { changes?: unknown }).changes : undefined;
   if (!Array.isArray(list)) return [];
@@ -44,6 +116,7 @@ const MAKE_UP_ALLOWANCE = 1.05;
 const STEP_UP_ALLOWANCE = 1.1;
 const CHURN_FAIL_BELOW = 0.7;
 const CHURN_WARN_BELOW = 0.85;
+const OVERCUT_BELOW = 0.8;
 
 const minutesOf = (sessions: Iterable<PlanSession | undefined>) => [...sessions].reduce((sum, session) => sum + (session?.minutes ?? 0), 0);
 const weekMinutes = (plan: CoachPlan, weekStart: string) => minutesOf(Object.values(plan.detailedWeeks.find((week) => week.weekStart === weekStart)?.days ?? {}).flat());
@@ -101,32 +174,8 @@ export function checkReview(input: { before: CoachPlan; after: CoachPlan; review
     } else if (missed > 0 && recovery.length === 0 && now > was * MAKE_UP_ALLOWANCE) {
       add("fail", "review_makes_up", next, `${now} min against ${was} planned after ${missed} missed session${missed === 1 ? "" : "s"}.`);
     }
+    if (!slipping && recovery.length === 0 && now < was * OVERCUT_BELOW) add("fail", "review_overcut", next, `${now} min against ${was} planned with recovery steady: more than 20% lighter.`);
     if (review.flags.includes("ahead_of_plan") && now > was * STEP_UP_ALLOWANCE) add("fail", "review_step_too_big", next, `${now} min against ${was} planned: more than one small step.`);
   }
   return findings;
-}
-
-/**
- * A review writes runs without parts, as every plan does. A run that is the same length and intensity as the one in
- * the same place in the plan under review keeps that run's title and parts, so a run nothing argued against is
- * not rewritten, and only the runs that changed go back to the running specialist.
- */
-export function carryOverRuns(before: CoachPlan, after: CoachPlan): CoachPlan {
-  const earlier = new Map(before.detailedWeeks.map((week) => [week.weekStart, week]));
-  return {
-    ...after,
-    detailedWeeks: after.detailedWeeks.map((week) => ({
-      ...week,
-      days: Object.fromEntries(DAYS.flatMap((day) => {
-        const sessions = week.days[day];
-        if (!sessions) return [];
-        return [[day, sessions.map((session, index) => {
-          const was = earlier.get(week.weekStart)?.days[day]?.[index];
-          const kept = session.modality === "run" && !session.race && !(session.parts?.length) && was?.modality === "run" && (was.parts?.length ?? 0) > 0
-            && was.minutes === session.minutes && was.intensity === session.intensity;
-          return kept ? { ...session, title: was.title, parts: was.parts } : session;
-        })]];
-      })),
-    })),
-  };
 }

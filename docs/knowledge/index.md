@@ -52,6 +52,11 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
   the athlete's own pace and heart-rate data, checked in code, corrected once on a
   failed check, and reviewed by a second model. Built and run offline on a
   fictional athlete; nothing here has run on real data.
+- [ADR 0094: Reviewing a plan against what happened, and reading recovery](../adr/0094-reviewing-a-plan-against-what-happened.md)
+  records a review that answers with changes to the plan rather than a new plan,
+  the comparison of planned and recorded sessions, a recovery reading from HRV,
+  resting heart rate and sleep, and a versioned roadmap with a decision log. Built
+  and run offline on a fictional athlete; nothing here has run on real data.
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,
