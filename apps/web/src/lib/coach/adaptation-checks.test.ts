@@ -53,6 +53,20 @@ describe("travel week", () => {
     const home = plan([week("2027-02-15", { Mon: [easy("run", 30, "Hotel treadmill")], Sat: [easy("swim", 40, "Home pool")], Sun: [easy("swim", 40, "Easy swim")] })]);
     expect(checkTravelWeek(home, "2027-02-15", trip).every((check) => check.ok)).toBe(true);
   });
+
+  it("checks the exercises themselves against a hotel gym when the catalog is known", () => {
+    const catalog = [
+      { id: "a", slug: "db-bench", displayName: "DB bench", pattern: "press", equipment: "dumbbells-bench" },
+      { id: "b", slug: "back-squat", displayName: "Back squat", pattern: "squat", equipment: "barbell" },
+      { id: "c", slug: "run-easy", displayName: "Run", pattern: "cardio", equipment: "treadmill", modality: "run" },
+      { id: "d", slug: "calf-raise-standing", displayName: "Calf raise", pattern: "isolation", equipment: "machine-or-bw" },
+    ];
+    const withParts = (parts: PlanSession["parts"]) => plan([{ weekStart: "2027-02-15", days: { Mon: [{ modality: "strength", title: "Hotel", minutes: 40, intensity: "easy", parts }] } }]);
+    const result = (parts: PlanSession["parts"]) => checkTravelWeek(withParts(parts), "2027-02-15", trip, catalog).find((check) => check.name === "travel_week_exercises_fit_hotel")!;
+    expect(result([{ kind: "movement", slug: "db-bench", sets: 3, reps: "8", load: "16 kg" }, { kind: "movement", slug: "calf-raise-standing", sets: 3, reps: "12" }, { kind: "cardio", slug: "run-easy", intensity: "z2", intervals: [{ label: "Run", effort: "easy", seconds: 600 }] }]).ok).toBe(true);
+    expect(result([{ kind: "movement", slug: "db-bench", sets: 3, reps: "8", load: "30 kg" }]).ok).toBe(false);
+    expect(result([{ kind: "movement", slug: "back-squat", sets: 3, reps: "5" }]).detail).toContain("back-squat");
+  });
 });
 
 describe("new severe symptom", () => {

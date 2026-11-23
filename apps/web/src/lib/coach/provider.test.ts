@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { assembleCoachContext } from "./context";
 import { prepareModelPayload, type ModelInput } from "./outbound";
 import {
-  askCoach, CoachProviderError, memoryLedger, type AzureConfig, type CoachCall, type ProviderErrorCode, type Send, type SendResponse,
+  askCoach, CoachProviderError, MAX_TASK_CHARS, memoryLedger, type AzureConfig, type CoachCall, type ProviderErrorCode, type Send, type SendResponse,
 } from "./provider";
 
 const context = assembleCoachContext({
@@ -104,6 +104,12 @@ describe("coach provider", () => {
     await askCoach(config, callWith({ task: "Sam Example here, mail sam@example.com or +358 40 123 4567: can I swim Friday?", identity: ["Sam Example"] }), { send, ledger: memoryLedger() });
     expect(String(seen[0]!.body["input"])).not.toMatch(/Sam Example|sam@example|358/);
     expect(String(seen[0]!.body["input"])).toContain("can I swim Friday?");
+  });
+
+  it("refuses a task too long to send whole, rather than cutting off the end of its instructions", async () => {
+    const { send, seen } = fakeSend(ok());
+    expect(await code(askCoach(config, callWith({ task: `Rules first. ${"x".repeat(MAX_TASK_CHARS)} Rules last.` }), { send, ledger: memoryLedger() }))).toBe("task_too_long");
+    expect(seen).toHaveLength(0);
   });
 
   it("stops before calling when the day's cap would be passed, and counts what each call cost", async () => {

@@ -23,6 +23,12 @@ Two tiers decide what is sent.
 A memory topic is training only if it is on the allowlist. Every other topic is
 treated as health, so a new topic is withheld until someone decides otherwise.
 
+When the coach is asked for each session's exercises, the payload also carries the
+app's movement catalog, one line per movement (slug, pattern, equipment, cardio
+modality). It is the same for every athlete, holds nothing about them and goes
+with the training tier. The coach's choices from it are checked in code against
+the catalog and the athlete's limitations, never taken on its say-so.
+
 Without consent the coach is told limitations are unknown, not that there are
 none, so every change that depends on them stays blocked. With consent, only
 functional restrictions are sent. Imaging findings, diagnoses, clinician names,
@@ -30,7 +36,9 @@ GPS routes and unmarked free-text notes are not part of the payload.
 
 Typed text is scrubbed of email addresses, links, phone numbers and the
 athlete's own names. This is best effort for text the athlete wrote; the
-allowlist is the boundary.
+allowlist is the boundary. A task longer than 4,000 characters is refused, not
+cut, and a plan under review goes in the payload as `currentPlan`, scrubbed
+string by string.
 
 Each call produces a manifest: the tiers used, the top-level fields, counts, a
 SHA-256 of the exact body and its size. The manifest holds no content and is

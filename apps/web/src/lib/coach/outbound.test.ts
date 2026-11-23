@@ -92,6 +92,23 @@ describe("coach outbound policy", () => {
     expect(manifest.fields).toEqual(["today", "context", "memory", "limitations", "training", "biometrics", "garmin"]);
   });
 
+  it("carries the plan under review in full, scrubbed, and only when there is one", () => {
+    const plan = { phases: [{ name: "Build for sam@example.com" }], detailedWeeks: [{ weekStart: "2027-01-18", days: { Mon: [{ title: "Lift", parts: [{ kind: "circuit", movements: [{ slug: "farmer-carry-db", metres: 30 }] }] }] } }] };
+    const { payload } = prepareModelPayload({ ...base, currentPlan: plan }, { granted: false });
+    const shared = payload.currentPlan as typeof plan;
+    expect(shared.detailedWeeks[0]!.days.Mon[0]!.parts[0]!.movements[0]!.slug).toBe("farmer-carry-db");
+    expect(JSON.stringify(shared)).not.toContain("sam@example.com");
+    expect(prepareModelPayload(base, { granted: false }).payload).not.toHaveProperty("currentPlan");
+  });
+
+  it("carries the movement catalog only when the task needs it, as reference data without consent", () => {
+    const lines = ["run-easy-z2|cardio|shoes|run", "leg-press-45|squat|machine-leg-press|"];
+    const withCatalog = prepareModelPayload({ ...base, catalog: lines }, { granted: false });
+    expect(withCatalog.payload.catalog).toEqual(lines);
+    expect(withCatalog.manifest.fields.at(-1)).toBe("catalog");
+    expect(prepareModelPayload(base, { granted: false }).payload).not.toHaveProperty("catalog");
+  });
+
   describe("Garmin data (ADR 0090)", () => {
     const garmin: GarminSummary = {
       asOf: "2026-11-21",

@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { PARTS_RULE, planTask, reviewTask } from "./coach-prompts";
+import { MAX_TASK_CHARS } from "./provider";
+
+const task = { today: "2027-01-17", from: "2027-01-18", to: "2027-05-08", detailedWeekStarts: ["2027-01-18", "2027-01-25"] };
+
+describe("coach task prompts", () => {
+  it("asks for each session's exercises only when the task says so, in plans and reviews alike", () => {
+    expect(planTask(task)).not.toContain(PARTS_RULE[0]);
+    expect(planTask({ ...task, withParts: true })).toContain(PARTS_RULE[0]);
+    expect(reviewTask({ ...task, withParts: true })).toContain(PARTS_RULE[0]);
+    expect(reviewTask(task)).not.toContain(PARTS_RULE[0]);
+  });
+
+  it("keeps every task short enough for the provider to send whole, so no instruction is cut off", () => {
+    const weeks = Array.from({ length: 12 }, (_, index) => `2027-01-${String(index + 4).padStart(2, "0")}`);
+    for (const text of [planTask({ ...task, detailedWeekStarts: weeks, withParts: true }), reviewTask({ ...task, detailedWeekStarts: weeks, withParts: true })]) {
+      expect(text.length).toBeLessThan(MAX_TASK_CHARS);
+    }
+  });
+});

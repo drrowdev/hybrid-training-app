@@ -51,7 +51,10 @@ export type CoachResult = {
   manifest: OutboundManifest;
 };
 
-export type ProviderErrorCode = "not_prepared" | "payload_changed" | "insecure_endpoint" | "over_budget" | "http" | "timeout" | "bad_response";
+export type ProviderErrorCode = "not_prepared" | "payload_changed" | "insecure_endpoint" | "over_budget" | "task_too_long" | "http" | "timeout" | "bad_response";
+
+/** The longest task the provider sends. Longer material belongs in the payload, as data. */
+export const MAX_TASK_CHARS = 4000;
 
 /** Messages carry a status and a provider code at most, never a prompt, a reply or a key. */
 export class CoachProviderError extends Error {
@@ -115,7 +118,8 @@ export async function askCoach(config: AzureConfig, call: CoachCall, deps: Provi
   if (!config.baseUrl.startsWith("https://")) throw new CoachProviderError("insecure_endpoint", "The endpoint must use https.");
 
   const system = call.system;
-  const task = scrubText(call.task, call.identity ?? [], 4000);
+  if (call.task.length > MAX_TASK_CHARS) throw new CoachProviderError("task_too_long", "The task is longer than the provider sends; put long material in the payload.");
+  const task = scrubText(call.task, call.identity ?? [], MAX_TASK_CHARS);
   const input = `${task}\n\nAthlete context:\n${prepared.body}`;
   const estimatedInput = Math.ceil((Buffer.byteLength(input) + Buffer.byteLength(system)) / BYTES_PER_TOKEN);
   const worstCase = cost(config, estimatedInput, config.maxOutputTokens);
