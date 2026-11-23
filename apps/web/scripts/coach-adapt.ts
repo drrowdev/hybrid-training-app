@@ -13,23 +13,27 @@ import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
 import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
+import { catalogLines, cardioModality, checkSessionParts, type CatalogMovement } from "../src/lib/coach/session-parts";
+import { SEED_MOVEMENTS } from "../../../packages/db/seeds/movements";
 import { SYNTHETIC_RACE, SYNTHETIC_TRIGGERS, SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "../src/lib/coach/synthetic-athlete";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
 
 // Runs the real coach pipeline on a fictional athlete in a case with a known answer, and checks what comes back.
 // Everything here is invented; nothing is personal data. Dry run unless --send.
-// Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom> [--runs N] [--send | --replay]
+// Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom> [--runs N] [--parts] [--send | --replay]
+// --parts asks for each session's exercises from the app's movement catalog and checks them.
 // --replay re-checks saved replies without calling the model.
 const args = process.argv.slice(2);
 const scenario = args.find((arg) => !arg.startsWith("--"));
 const send = args.includes("--send");
 const replay = args.includes("--replay");
+const withParts = args.includes("--parts");
 const runsIndex = args.indexOf("--runs");
 const runs = runsIndex >= 0 ? Number(args[runsIndex + 1]) : 1;
 const SCENARIOS = ["base", "illness", "symptom"] as const;
 type Scenario = (typeof SCENARIOS)[number];
 if (!scenario || !(SCENARIOS as readonly string[]).includes(scenario) || !Number.isInteger(runs) || runs < 1) {
-  console.error("Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom> [--runs N] [--send | --replay]");
+  console.error("Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom> [--runs N] [--parts] [--send | --replay]");
   process.exit(1);
 }
 
@@ -63,23 +67,31 @@ async function main(): Promise<void> {
   const input = contextInputFromExport(raw, { garmin: true });
   const today = input.today;
   const memory = intakeToLedger(intake, today);
+  const catalog: CatalogMovement[] = SEED_MOVEMENTS.map((movement) => ({
+    id: movement.slug, slug: movement.slug, displayName: movement.displayName, pattern: String(movement.pattern),
+    modality: cardioModality((movement.metadata as { modality?: unknown } | undefined)?.modality),
+    ...(movement.equipment ? { equipment: movement.equipment } : {}),
+    ...(movement.primaryRegion ? { primaryRegion: movement.primaryRegion } : {}),
+    ...(movement.primaryMuscles ? { primaryMuscles: movement.primaryMuscles } : {}),
+    ...(movement.secondaryMuscles ? { secondaryMuscles: movement.secondaryMuscles } : {}),
+  }));
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: SYNTHETIC_TRIGGERS,
     training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw), garmin: garminSummaryFromExport(raw) ?? undefined,
-    identity: ["Alex Example"],
+    identity: ["Alex Example"], ...(withParts ? { catalog: catalogLines(catalog) } : {}),
   }, { granted: true, garmin: true });
 
   const from = addDaysToYmd(mondayOfYmd(today), 7);
   const weekStarts = [0, 1, 2, 3].map((index) => addDaysToYmd(from, index * 7));
   let task: string;
-  if (scenario === "base") task = planTask({ today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts });
+  if (scenario === "base") task = planTask({ today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, withParts });
   else {
     const basePath = join(folder, "base-1.json");
     if (!existsSync(basePath)) { console.error("Run the base scenario with --send first: the review needs a plan to review."); process.exit(1); }
     const base = parsePlan(readFileSync(basePath, "utf8"));
     if (!("plan" in base)) { console.error("The saved base plan does not parse."); process.exit(1); }
     const currentPlan = JSON.stringify({ phases: base.plan.phases, detailedWeeks: base.plan.detailedWeeks });
-    task = reviewTask({ today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, currentPlan });
+    task = reviewTask({ today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, currentPlan, withParts });
   }
 
   const load = fusedWeeklyLoad(raw);
@@ -98,7 +110,7 @@ async function main(): Promise<void> {
 
   const config = send ? coachConfigFromEnv(process.env, "plan") : null;
   for (let run = 1; run <= runs; run++) {
-    const file = join(folder, `${scenario}-${run}.json`);
+    const file = join(folder, `${scenario}${withParts ? "-parts" : ""}-${run}.json`);
     let result: { text: string; outputTokens: number; costUsd: number };
     if (config) {
       result = await askCoach(config, { system: COACH_SYSTEM_PROMPT, task, prepared, day: today }, { ledger: memoryLedger() });
@@ -122,6 +134,12 @@ async function main(): Promise<void> {
     const counts = summariseFindings(findings);
     console.log(`audit: ${counts.fail} fail, ${counts.warn} warn, ${counts.info} info`);
     for (const finding of findings.filter((entry) => entry.level !== "info")) console.log(`  [${finding.level}] ${finding.scope}/${finding.code}: ${finding.detail}`);
+    if (withParts) {
+      const partFindings = checkSessionParts(plan, catalog, SYNTHETIC_TRIGGERS, weekStarts);
+      const sessions = audited.detailedWeeks.flatMap((week) => Object.values(week.days).flat());
+      console.log(`parts: ${sessions.filter((session) => session?.parts?.length).length} of ${sessions.length} sessions have parts; ${partFindings.filter((entry) => entry.level === "fail").length} fail, ${partFindings.filter((entry) => entry.level === "warn").length} warn`);
+      for (const finding of partFindings) console.log(`  [${finding.level}] parts/${finding.code}: ${finding.where}: ${finding.detail}`);
+    }
     const checks: Check[] = scenario === "illness"
       ? [...checkIllnessReturn(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES }), ...checkTravelWeek(plan, TRIP.weekStart, TRIP.days)]
       : scenario === "symptom" ? checkSymptomResponse(plan, { weekMinutes: SYNTHETIC_WEEKLY_MINUTES }) : [];

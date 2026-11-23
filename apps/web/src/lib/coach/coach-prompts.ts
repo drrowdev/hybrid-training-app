@@ -14,7 +14,15 @@ export const COACH_SYSTEM_PROMPT = [
   ...RESPONSE_SCHEMA,
 ].join("\n");
 
-export type PlanTask = { today: string; from: string; to: string; detailedWeekStarts: readonly string[] };
+export type PlanTask = { today: string; from: string; to: string; detailedWeekStarts: readonly string[]; withParts?: boolean };
+
+/** What a session's parts are, in the words the coach is given; each exercise is one the app can run and log. */
+export const PARTS_RULE = [
+  "- Give every strength, HYROX and run session in detailedWeeks a parts list: the exercises exactly as the app records them. Use only slugs from the catalog field (each line is slug|pattern|equipment|modality) and only equipment that the schedule and memory say is available. Swim sessions have no parts; their title says what to swim.",
+  '  Parts are objects: {"kind":"movement","slug":string,"role":"main|accessory","sets":integer,"reps":"8" or "8-12","load":"75%" or "80 kg" or "RIR 2","restSeconds":integer,"notes":string}; use "seconds" instead of reps for a hold and "metres" for a distance. Mark "main" only the one or two lifts the session is built around. A percentage is of the athlete\'s 1RM; use kilograms or a percentage from their lifts in the data, never a load they have not done.',
+  '  Station work and other rounds are {"kind":"circuit","name":string,"rounds":integer,"movements":[{"slug":string,"reps"|"seconds"|"metres":number,"load":string,"restSeconds":integer}]} with at least two movements and a short name; rest goes in restSeconds. Runs, rides, rows and ski-erg work are {"kind":"cardio","slug":string,"intensity":"z2|threshold|vo2|alactic","repeats":integer,"intervals":[{"label":string,"effort":"easy|steady|hard|recovery","seconds"|"metres":number}],"notes":string}, with a catalog slug whose modality is running, cycling, rowing or ski-erg.',
+  "  The parts of a session add up to its minutes, rests and warm-up included. The title is a short name; the detail lives in the parts.",
+];
 
 export function planTask(task: PlanTask): string {
   return [
@@ -29,6 +37,7 @@ function planRules(task: PlanTask): string[] {
     `- detailedWeeks contains exactly the weeks starting ${task.detailedWeekStarts.join(", ")} and no others, within the schedule and limits in the athlete context; phases carry the rest of the plan.`,
     "- Start goalAssessment with the athlete's recent weekly training load from the data and the load of your first week. Explain any change of more than 20%. Account for every recurring commitment in memory, and ask about load in the data that nothing explains.",
     "- Give goalAssessment (is each target realistic from the numbers, and what it would take), assumptions, questions, lifestyle (how the plan deals with their work and recovery) and monitoring (what you will watch and what would change the plan).",
+    ...(task.withParts ? PARTS_RULE : []),
   ];
 }
 

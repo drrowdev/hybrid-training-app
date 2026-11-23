@@ -92,6 +92,14 @@ describe("coach outbound policy", () => {
     expect(manifest.fields).toEqual(["today", "context", "memory", "limitations", "training", "biometrics", "garmin"]);
   });
 
+  it("carries the movement catalog only when the task needs it, as reference data without consent", () => {
+    const lines = ["run-easy-z2|cardio|shoes|run", "leg-press-45|squat|machine-leg-press|"];
+    const withCatalog = prepareModelPayload({ ...base, catalog: lines }, { granted: false });
+    expect(withCatalog.payload.catalog).toEqual(lines);
+    expect(withCatalog.manifest.fields.at(-1)).toBe("catalog");
+    expect(prepareModelPayload(base, { granted: false }).payload).not.toHaveProperty("catalog");
+  });
+
   describe("Garmin data (ADR 0090)", () => {
     const garmin: GarminSummary = {
       asOf: "2026-11-21",

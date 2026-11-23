@@ -38,6 +38,8 @@ export type ModelInput = {
   garmin?: GarminSummary;
   /** Names and addresses that must not leave, such as the display name and email. */
   identity?: readonly string[];
+  /** The app's movements the coach may prescribe from, as `catalogLines` writes them. Reference data, nothing about the athlete. */
+  catalog?: readonly string[];
 };
 
 export type HealthConsent = { granted: boolean };
@@ -52,6 +54,7 @@ export type ModelPayload = {
   training: TrainingSummary | null;
   biometrics: BiometricSummary | null;
   garmin: GarminSummary | null;
+  catalog?: string[];
 };
 
 /** What was sent, without the content itself. */
@@ -177,6 +180,7 @@ export function prepareModelPayload(input: ModelInput, consent: OutboundConsent)
     training: input.training ? clean(input.training, identity) as TrainingSummary : null,
     biometrics: consent.granted && input.biometrics ? clean(input.biometrics, identity) as BiometricSummary : null,
     garmin: garminShared ? shareGarmin(input.garmin!, consent, identity) : null,
+    ...(input.catalog ? { catalog: [...input.catalog] } : {}),
   };
   const body = JSON.stringify(payload);
 

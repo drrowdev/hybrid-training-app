@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { compileAuthoredWorkout, type AuthoredProgramDefinition } from "@hta/domain";
+import { authoredProgramSchema } from "../programs/authored/schema";
+import type { CoachPlan, PlanSession } from "./plan-eval";
+import { catalogLines, checkSessionParts, estimateMinutes, partsToAuthored, readParts, type CatalogMovement, type CoachPart } from "./session-parts";
+
+const uuid = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const catalog: CatalogMovement[] = [
+  { id: uuid(1), slug: "bench-press-flat", displayName: "Bench", pattern: "press", equipment: "barbell-bench", primaryMuscles: ["chest"] },
+  { id: uuid(2), slug: "back-squat-high-bar", displayName: "Back squat", pattern: "squat", equipment: "barbell" },
+  { id: uuid(3), slug: "leg-press-45", displayName: "Leg press", pattern: "squat", equipment: "machine-leg-press" },
+  { id: uuid(4), slug: "run-easy-z2", displayName: "Easy run", pattern: "cardio", modality: "run", equipment: "shoes" },
+  { id: uuid(5), slug: "sled-drag-light", displayName: "Sled drag", pattern: "cardio", equipment: "sled" },
+  { id: uuid(6), slug: "farmer-carry-db", displayName: "Farmer carry", pattern: "carry", equipment: "dumbbells" },
+];
+const triggers = [{ label: "deep squats", patterns: ["squat"], except: ["leg-press-45"] }];
+const ids = () => { let n = 100; return () => uuid(++n); };
+
+const strength: CoachPart[] = [
+  { kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "80 kg", restSeconds: 150 },
+  { kind: "movement", slug: "leg-press-45", sets: 3, reps: "8-10", load: "RIR 2" },
+];
+const session = (modality: PlanSession["modality"], minutes: number, parts?: CoachPart[]): PlanSession =>
+  ({ modality, title: "Session", minutes, intensity: "moderate", ...(parts ? { parts } : {}) });
+const planOf = (...sessions: PlanSession[]): CoachPlan => ({
+  goalAssessment: "x", assumptions: [], questions: [], lifestyle: [], monitoring: [], phases: [],
+  detailedWeeks: [{ weekStart: "2027-01-18", days: { Mon: sessions } }],
+});
+const codes = (plan: CoachPlan) => checkSessionParts(plan, catalog, triggers).map((finding) => `${finding.level}:${finding.code}`);
+
+describe("coach session parts", () => {
+  it("lists the catalog as one compact line per movement, with nothing about the athlete", () => {
+    expect(catalogLines(catalog)[3]).toBe("run-easy-z2|cardio|shoes|run");
+  });
+
+  it("converts strength, circuit and cardio parts into a workout that the builder's own schema and compiler accept", () => {
+    const next = ids();
+    const converted = partsToAuthored([
+      ...strength,
+      { kind: "circuit", name: "Carry", rounds: 4, movements: [{ slug: "sled-drag-light", metres: 10 }, { slug: "farmer-carry-db", metres: 30, load: "24 kg" }] },
+      { kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Run", effort: "easy", seconds: 1800 }] },
+    ], catalog, next);
+    expect(converted.problems).toEqual([]);
+    const workout = { id: next(), name: "Monday", weekday: 0, parts: converted.parts };
+    const definition: AuthoredProgramDefinition = {
+      version: 2, activity: "hybrid", name: "Coach week", weeks: [{ type: "Build", sets: "3", reps: "5", pct: 75 }], workouts: [workout],
+    };
+    expect(authoredProgramSchema.safeParse(definition).success).toBe(true);
+    expect(compileAuthoredWorkout(workout, catalog).items.length).toBe(3 + 3 + 8 + 1);
+  });
+
+  it("reports what does not fit instead of repairing it", () => {
+    const converted = partsToAuthored([
+      { kind: "movement", slug: "made-up-lift", sets: 3, reps: "5" },
+      { kind: "movement", slug: "bench-press-flat", sets: "lots", reps: "5", load: "heavy" },
+      { kind: "cardio", slug: "sled-drag-light", intensity: "z2", intervals: [{ label: "Drag", effort: "easy", seconds: 300 }] },
+      { kind: "circuit", name: "One", rounds: 3, movements: [{ slug: "farmer-carry-db", metres: 30 }] },
+    ], catalog, ids());
+    expect(converted.problems.map((problem) => problem.code)).toEqual(["unknown_slug", "bad_load", "bad_sets", "not_cardio_machine", "short_circuit"]);
+    expect(readParts("nope").problems[0]?.code).toBe("parts_shape");
+    expect(readParts([{ kind: "mystery" }]).problems[0]?.code).toBe("part_kind");
+  });
+
+  it("fails a movement that matches a limitation and accepts the variant the limitation vouches for", () => {
+    const bad = planOf(session("strength", 60, [{ kind: "movement", slug: "back-squat-high-bar", sets: 3, reps: "5" }, ...strength]));
+    expect(codes(bad)).toContain("fail:limitation");
+    expect(codes(planOf(session("strength", 50, strength)))).not.toContain("fail:limitation");
+  });
+
+  it("warns about a strength or run session with no parts, and about parts that do not fit the minutes", () => {
+    expect(codes(planOf(session("strength", 60), session("swim", 40)))).toEqual(["warn:parts_missing"]);
+    expect(codes(planOf(session("strength", 60, strength)))).toContain("warn:length_mismatch");
+    expect(estimateMinutes(strength, catalog)).toBeGreaterThan(10);
+  });
+});

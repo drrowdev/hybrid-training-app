@@ -23,6 +23,12 @@ Two tiers decide what is sent.
 A memory topic is training only if it is on the allowlist. Every other topic is
 treated as health, so a new topic is withheld until someone decides otherwise.
 
+When the coach is asked for each session's exercises, the payload also carries the
+app's movement catalog, one line per movement (slug, pattern, equipment, cardio
+modality). It is the same for every athlete, holds nothing about them and goes
+with the training tier. The coach's choices from it are checked in code against
+the catalog and the athlete's limitations, never taken on its say-so.
+
 Without consent the coach is told limitations are unknown, not that there are
 none, so every change that depends on them stays blocked. With consent, only
 functional restrictions are sent. Imaging findings, diagnoses, clinician names,
