@@ -21,6 +21,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LoggedSession, LoggedSet, ProgramRecommendation } from "@hta/program-core";
 import type { Prescription } from "@hta/db";
+import { COACH_PROGRAM_ID } from "@hta/domain";
 import { getNativeProgramEngine, getProgramEngine } from "./registry";
 import { buildPlatformContext } from "./context";
 import { engineKeyForSlug } from "./movement-keys";
@@ -69,7 +70,7 @@ async function applyProgressionAttempt(args: ProgressionArgs): Promise<"stale" |
   if (!pi) return;
 
   const engine = getProgramEngine(pi.program_id as string);
-  if (!engine && pi.program_id !== "authored" && !getNativeProgramEngine(pi.program_id)) {
+  if (!engine && pi.program_id !== "authored" && pi.program_id !== COACH_PROGRAM_ID && !getNativeProgramEngine(pi.program_id)) {
     if ((await loadBlockProgramKinds(supabase, userId, [blockId])).get(blockId) == null) return;
     throw new Error("This program's progression is unavailable.");
   }

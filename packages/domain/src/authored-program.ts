@@ -191,6 +191,15 @@ export interface AuthoredPrescriptionItem {
   };
 }
 
+/** The cardio kinds the builder can place, from the way the movement catalog names a machine or surface. */
+export function authoredCardioModality(value: unknown): "run" | "bike" | "row" | "ski" | null {
+  if (value === "running" || value === "run") return "run";
+  if (value === "cycling" || value === "bike") return "bike";
+  if (value === "rowing" || value === "row") return "row";
+  if (value === "ski-erg" || value === "ski_erg" || value === "skiing" || value === "ski") return "ski";
+  return null;
+}
+
 export function authoredRange(value: string | number, max = 500): { min: number; max: number } {
   const match = /^(\d+(?:\.\d+)?)(?:\s*[-–]\s*(\d+(?:\.\d+)?))?(?:\s*\/\s*(?:side|leg))?$/.exec(String(value).trim());
   if (!match) throw new Error("Enter a number or range, such as 6–10.");

@@ -37,6 +37,11 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
   consent before any of it reaches a model. Accepted. Migration 0172, the sync, the
   export sections and the coach summary are built and tested offline; the migration
   is unapplied and no live pull has run.
+- [ADR 0091: Coach-owned program](../adr/0091-coach-owned-program.md)
+  records that an approved coach plan becomes its own hybrid-kind program with one
+  workout per coach session, instead of a builder template, and that a plan with a
+  session the app cannot build is not applied. No migration; reachable only at
+  `/app/coach/apply`, which takes a pasted plan.
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,

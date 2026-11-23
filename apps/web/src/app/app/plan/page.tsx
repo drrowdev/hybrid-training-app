@@ -242,7 +242,7 @@ export default async function PlanPage({
       : sp?.view === "month"
         ? "month"
         : "timeline";
-  const programFamilyName =
+  const programFamilyName = block.programId === "coach" ? "Coach" :
     selectablePrograms().find((program) => program.id === block.programId)
       ?.name ?? "SxC";
   const customized = programInstance?.customization_version != null;

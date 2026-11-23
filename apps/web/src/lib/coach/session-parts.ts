@@ -1,5 +1,5 @@
 import {
-  authoredRange, parseAuthoredLoad,
+  authoredCardioModality, authoredRange, parseAuthoredLoad,
   type AuthoredCatalogMovement, type AuthoredInterval, type AuthoredMovement, type AuthoredWorkoutPart,
 } from "@hta/domain";
 import { restSecondsForKind } from "../sessions/rest";
@@ -33,13 +33,7 @@ export function catalogLines(catalog: readonly CatalogMovement[]): string[] {
 }
 
 /** Matches the way the app names a cardio machine or surface, so a part can be placed in the builder. */
-export function cardioModality(value: unknown): "run" | "bike" | "row" | "ski" | null {
-  if (value === "running" || value === "run") return "run";
-  if (value === "cycling" || value === "bike") return "bike";
-  if (value === "rowing" || value === "row") return "row";
-  if (value === "ski-erg" || value === "ski_erg" || value === "skiing" || value === "ski") return "ski";
-  return null;
-}
+export const cardioModality = authoredCardioModality;
 
 export type PartProblem = { code: string; detail: string };
 
