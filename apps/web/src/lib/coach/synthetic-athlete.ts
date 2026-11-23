@@ -24,6 +24,10 @@ export type SyntheticOptions = {
    * recovery has slipped. `progress`: the bench has gone up every week, sessions feel easy and recovery is good.
    */
   trend?: "stall" | "progress";
+  /** A Saturday on which the athlete runs a hard 6 km with kilometre laps, so the watch holds evidence of harder running. */
+  hardRunOn?: string;
+  /** The first day with no running at all: the athlete stops, for example after an injury or a trip. */
+  noRunsFrom?: string;
 };
 
 type Row = Record<string, unknown>;
@@ -36,7 +40,7 @@ const iso = (date: string, hour: number, minute = 0) => `${date}T${String(hour).
 const weekdayIndex = (date: string) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
 
 export function syntheticExport(options: SyntheticOptions): Record<string, unknown> {
-  const { asOf, illWeek, benchPbOn, trend } = options;
+  const { asOf, illWeek, benchPbOn, trend, hardRunOn, noRunsFrom } = options;
   const firstMonday = addDaysToYmd(mondayOfYmd(asOf), -(HISTORY_WEEKS - 1) * 7);
   const sessions: Row[] = [];
   const sets: Row[] = [];
@@ -45,10 +49,10 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
   let activityId = 9000;
   let sessionId = 0;
 
-  const watch = (date: string, hour: number, sport: string, minutes: number, extra: { km?: number; hr?: number } = {}) => {
+  const watch = (date: string, hour: number, sport: string, minutes: number, extra: { km?: number; hr?: number; maxHr?: number; laps?: { duration: number; distance: number }[] } = {}) => {
     activities.push({
       garmin_activity_id: ++activityId, started_at: iso(date, hour, 2), sport, duration_s: minutes * 60,
-      distance_m: extra.km ? extra.km * 1000 : 0, summary: { averageHR: extra.hr ?? 130, maxHR: (extra.hr ?? 130) + 25, aerobicTrainingEffect: 2.8 },
+      distance_m: extra.km ? extra.km * 1000 : 0, summary: { averageHR: extra.hr ?? 130, maxHR: extra.maxHr ?? (extra.hr ?? 130) + 25, aerobicTrainingEffect: 2.8, ...(extra.laps ? { laps: extra.laps } : {}) },
     });
   };
   const lift = (date: string, hour: number, appMinutes: number, watchMinutes: number, entries: [string, number, number][], rpe = 7.5) => {
@@ -82,14 +86,18 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
     if (!ill && !recovering && !(week === LIGHT_WEEK_INDEX && (weekday === 3 || weekday === 5))) {
       if (weekday === 0) lift(date, 18, 60, 65, [["bench-press-flat", benchKg, benchReps], ["weighted-pull-up", 10, 5], ["leg-press-45", 140, 10]], sessionRpe);
       if (weekday === 1) watch(date, 7, "lap_swimming", 40, { km: 1.5, hr: 128 });
-      if (weekday === 2) watch(date, 6, "running", 40, { km: 7, hr: 150 });
+      const running = !(noRunsFrom && date >= noRunsFrom);
+      if (weekday === 2 && running) watch(date, 6, "running", 40, { km: 7, hr: 135 });
       if (weekday === 3) lift(date, 18, 55, 58, [["db-bench-incline", 30, 8], ["chest-supported-row-db", 32, 10]], sessionRpe);
-      if (weekday === 4) watch(date, 6, "running", 50, { km: 9, hr: 148 });
+      if (weekday === 4 && running) watch(date, 6, "running", 50, { km: 9, hr: 133 });
       if (weekday === 5) watch(date, 9, "lap_swimming", 40, { km: 1.5, hr: 128 });
     } else if (illWeek === monday && weekday === 0) {
       lift(date, 18, 60, 65, [["bench-press-flat", benchKg, benchReps], ["weighted-pull-up", 10, 5], ["leg-press-45", 140, 10]]);
     }
     if (recovering && weekday === 5) watch(date, 11, "walking", 30, { km: 2.5, hr: 95 });
+    if (date === hardRunOn) {
+      watch(date, 6, "running", 30, { km: 6, hr: 162, maxHr: 178, laps: [{ duration: 295, distance: 1000 }, { duration: 290, distance: 1000 }, { duration: 288, distance: 1000 }, { duration: 300, distance: 1000 }] });
+    }
 
     const unwell = ill || (recovering && weekday === 5);
     const wobble = (offset % 3) - 1;

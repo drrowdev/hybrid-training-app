@@ -15,7 +15,7 @@ const TIERS: Record<CoachTier, {
   },
   routine: {
     prefix: "COACH_ROUTINE", deployment: "gpt-6-2-sol", effort: "high",
-    price: { inputPerMTok: 2.4, outputPerMTok: 12 }, timeoutMs: 300_000, maxOutputTokens: 16_000,
+    price: { inputPerMTok: 2.4, outputPerMTok: 12 }, timeoutMs: 300_000, maxOutputTokens: 32_000,
   },
 };
 

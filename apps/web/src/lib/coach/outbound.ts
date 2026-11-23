@@ -42,7 +42,12 @@ export type ModelInput = {
   catalog?: readonly string[];
   /** The plan the coach wrote earlier, for it to review. Its own words, kept whole and scrubbed. */
   currentPlan?: unknown;
+  /** What a specialist is asked to work from, computed by the application. Each tier goes only with the consent it needs. */
+  brief?: SpecialistBrief;
 };
+
+/** A specialist's working data in tiers: training numbers always, watch data with Garmin consent, heart figures with Garmin and health consent. */
+export type SpecialistBrief = { kind: string; training?: unknown; garmin?: unknown; health?: unknown };
 
 export type HealthConsent = { granted: boolean };
 /** Garmin-derived data has its own consent, on top of health consent for the figures that are health information. */
@@ -58,6 +63,7 @@ export type ModelPayload = {
   garmin: GarminSummary | null;
   catalog?: string[];
   currentPlan?: unknown;
+  brief?: SpecialistBrief;
 };
 
 /** What was sent, without the content itself. */
@@ -129,6 +135,14 @@ function sharePlan(value: unknown, identity: readonly string[], depth = 0): unkn
 
 function strings(values: readonly string[] | undefined, identity: readonly string[]): string[] | undefined {
   return values?.slice(0, MAX_ITEMS).map((entry) => scrub(entry, identity));
+}
+
+function shareBrief(brief: SpecialistBrief, consent: OutboundConsent, identity: readonly string[]): SpecialistBrief {
+  const shared: SpecialistBrief = { kind: scrub(brief.kind, identity) };
+  if (brief.training !== undefined) shared.training = sharePlan(brief.training, identity);
+  if (brief.garmin !== undefined && consent.garmin === true) shared.garmin = sharePlan(brief.garmin, identity);
+  if (brief.health !== undefined && consent.garmin === true && consent.granted) shared.health = sharePlan(brief.health, identity);
+  return shared;
 }
 
 function shareLimitation(trigger: Trigger, identity: readonly string[]): Trigger {
@@ -206,6 +220,7 @@ export function prepareModelPayload(input: ModelInput, consent: OutboundConsent)
     garmin: garminShared ? shareGarmin(input.garmin!, consent, identity) : null,
     ...(input.catalog ? { catalog: [...input.catalog] } : {}),
     ...(input.currentPlan !== undefined ? { currentPlan: sharePlan(input.currentPlan, identity) } : {}),
+    ...(input.brief ? { brief: shareBrief(input.brief, consent, identity) } : {}),
   };
   const body = JSON.stringify(payload);
 

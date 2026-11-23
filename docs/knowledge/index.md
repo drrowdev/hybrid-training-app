@@ -38,11 +38,20 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
   export sections and the coach summary are built and tested offline; the migration
   is unapplied and no live pull has run.
 - [ADR 0091: Coach-owned program](../adr/0091-coach-owned-program.md)
-- [ADR 0092: Judging a coach plan as a program](../adr/0092-judging-a-coach-plan-as-a-program.md)
   records that an approved coach plan becomes its own hybrid-kind program with one
   workout per coach session, instead of a builder template, and that a plan with a
   session the app cannot build is not applied. No migration; reachable only at
   `/app/coach/apply`, which takes a pasted plan.
+- [ADR 0092: Judging a coach plan as a program](../adr/0092-judging-a-coach-plan-as-a-program.md)
+  records how a plan's exercises are judged in code against the athlete's own
+  logged sets, on a fictional athlete with a known answer, with a second model as
+  reviewer. Built and run offline; it does not show a plan is physiologically right.
+- [ADR 0093: A head coach with specialists, and the running specialist](../adr/0093-head-coach-and-specialists.md)
+  records the split between a head coach that sets the week and specialists that
+  write each discipline, and the running specialist built first: runs written from
+  the athlete's own pace and heart-rate data, checked in code, corrected once on a
+  failed check, and reviewed by a second model. Built and run offline on a
+  fictional athlete; nothing here has run on real data.
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,

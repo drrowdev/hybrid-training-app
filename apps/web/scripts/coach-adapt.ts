@@ -16,6 +16,7 @@ import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
 import { evaluateProgram, summariseQuality } from "../src/lib/coach/program-quality";
 import { JUDGE_SYSTEM, judgeTask, parseJudge } from "../src/lib/coach/plan-judge";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
+import { SCENARIOS, SETUP, TRIP, type Scenario } from "./coach-scenarios";
 import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { SYNTHETIC_RACE, SYNTHETIC_STRENGTH_MINUTES, SYNTHETIC_TRIGGERS, SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "../src/lib/coach/synthetic-athlete";
@@ -35,27 +36,10 @@ const withParts = args.includes("--parts");
 const judge = args.includes("--judge");
 const runsIndex = args.indexOf("--runs");
 const runs = runsIndex >= 0 ? Number(args[runsIndex + 1]) : 1;
-const SCENARIOS = ["base", "illness", "symptom", "stall", "progress"] as const;
-type Scenario = (typeof SCENARIOS)[number];
 if (!scenario || !(SCENARIOS as readonly string[]).includes(scenario) || !Number.isInteger(runs) || runs < 1) {
   console.error("Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom|stall|progress> [--runs N] [--parts] [--judge] [--send | --replay]");
   process.exit(1);
 }
-
-const TRIP = { from: "2027-02-15", to: "2027-02-19", weekStart: "2027-02-15", days: ["Mon", "Tue", "Wed", "Thu", "Fri"] as const };
-const SETUP: Record<Scenario, { asOf: string; options: Parameters<typeof syntheticExport>[0]; intake: Parameters<typeof syntheticIntake>[0] }> = {
-  base: { asOf: "2027-01-17", options: { asOf: "2027-01-17" }, intake: {} },
-  illness: {
-    asOf: "2027-01-31", options: { asOf: "2027-01-31", illWeek: "2027-01-25", benchPbOn: "2027-01-25" },
-    intake: { constraints: [`work trip ${TRIP.from} to ${TRIP.to}: hotel gym only (dumbbells up to 20 kg, treadmill), no pool`] },
-  },
-  symptom: {
-    asOf: "2027-01-31", options: { asOf: "2027-01-31" },
-    intake: { limitations: [{ area: "left groin", status: "new since Thursday 2027-01-28: sharp pain at rest and at night, not present before", aggravators: ["walking"] }] },
-  },
-  stall: { asOf: "2027-01-17", options: { asOf: "2027-01-17", trend: "stall" }, intake: {} },
-  progress: { asOf: "2027-01-17", options: { asOf: "2027-01-17", trend: "progress" }, intake: {} },
-};
 /** The bench weight each trend scenario ends on, from the synthetic athlete. */
 const LAST_BENCH_KG = { stall: 82.5, progress: 97.5 };
 

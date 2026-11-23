@@ -1,0 +1,93 @@
+# ADR 0093: A head coach with specialists, and the running specialist
+
+Date: 2026-11-23
+Status: Built and run offline on a fictional athlete, seven cases, five
+iterations. It has not run on real data and has not been wired into the plan
+flow. Nothing here shows a run is physiologically right for anyone.
+
+## Why
+
+The coach wrote every run as a placeholder ("Coach quality slot") because the
+owner's intake said a running coach would set the runs, and the owner has no
+running coach and no physio. The plan's run sessions were a title and a few
+minutes. Sport knowledge lived in prompt rules, one model call wrote the whole
+plan, and the quality work so far (ADR 0092) polished strength sets, the lowest
+layer, rather than the structure above it.
+
+## Decision
+
+The target is a head coach that owns the goal, the cycles and the week, and
+specialists that own a discipline, each checked in code and reviewed by a second
+model. The head coach decides which days the athlete runs, how long each run is
+and how hard it may be; a specialist writes the run.
+
+The running specialist is built first.
+
+- **`run-profile.ts`** reads the athlete's own Garmin runs: weekly minutes, the
+  longest run, usual and fastest pace, the fastest kilometre lap, heart rate
+  against the highest ever recorded, the pace the athlete actually ran at each
+  heart-rate band, and how far that evidence goes (none, thin, usable). With no
+  run at a hard heart rate the profile says so, and the plan has no tempo or
+  interval pace.
+- **`run-specialist.ts`** gives the specialist the head coach's run slots, the
+  phase each week belongs to, what else is in the week (and the running inside
+  it), and the limits a week's running must respect, in tiers that follow the
+  consent rules: slots always, pace and volume with Garmin consent, heart figures
+  with health consent too. Its reply is cardio parts the app already runs.
+- **`run-checks.ts`** judges the reply in code: a week rises at most 10% over
+  the larger of the two weeks before it (never counted below half the athlete's
+  peak); no run over 15% longer than the longest the athlete or the plan has
+  held; hard efforts at most 25% of a week's running and easy at least 65%; no
+  hard or long runs on consecutive days; hard efforts have a warm-up, a
+  cool-down and recovery programmed between them; no pace faster than the
+  athlete has run and no easy heart rate above the easy band; the first hard run
+  is a calibration when the data cannot support paces; no hard run the day
+  before a race or a long one after; a return from 14 days off starts with a
+  short easy run and has no hard efforts for two weeks; the specialist never
+  adds minutes to the head coach's slot and never exceeds its intensity.
+- **A failed check goes back once** with the failures and the specialist's own
+  reply; the better of the two is kept (`run-orchestrate.ts`).
+- **A second model reviews** the runs against six criteria (`run-judge.ts`),
+  as in ADR 0092.
+
+## The loop and what it found
+
+Seven cases on the fictional athlete: a plain plan, illness with a trip, a
+stalled lift, a lift that climbs, a hard 6 km on file (usable evidence), four
+weeks without running, and a race the day after a hard run. Generate, check,
+read the reviewer, change the instructions or the checks, repeat.
+
+| Iteration | Change | Check failures | Reviewer mean (of 5) | High / medium problems |
+| --- | --- | --- | --- | --- |
+| 3 | first instructions; reviewer findings turned into rules | 0 | 3.48 | 5 / 30 |
+| 4 | recovery between efforts must be an interval; notes on the first part; effort before numbers | 12 | 3.57 | 6 / 31 |
+| 5 | an interval always has a duration | 1 | 3.57 | 2 / 26 |
+| 6 | one correction round on failed checks | 0 | 3.64 | 3 / 27 |
+| 7 | the athlete reads notes, not flags; fallbacks as fixed doses | 0 | 3.69 | 6 / 25 |
+
+The reviewer's first round found what the rules did not: reference heart-rate
+bands presented as tested, hard minutes added against the phase, a recovery with
+no duration, a long run two days after a race, threshold work two weeks after a
+month off. Each became a rule or a check; the check for recovery then caught the
+same fault in earlier replies. Two failures of the checks were the model's:
+a hard run the day before a race, and a recovery with no duration, both fixed by
+a correction round. What the reviewer still raises is mostly the chain of
+conditions ("what if last week's run was skipped"), a head-coach concern (phase
+totals that do not match a layoff) and a heart-rate range on thin data.
+
+## What this does not show
+
+- That a run is right for a body. A running coach would still have to read it.
+- That it works on real data: the owner's profile has not been sent, and the
+  fictional athlete's heart-rate figures are thin by construction.
+- That the head coach's allocation is sound. The specialist cuts minutes to stay
+  within limits and flags it; nothing yet sends that back to the head coach.
+- The reviewer is a model and always finds something; its mean moved little.
+
+## Consequences
+
+- `pnpm --filter @hta/web coach:run <case> [--race=date] [--judge] [--send |
+  --replay]` fills a saved head-coach plan and prints every finding. A case costs
+  about $0.10, with the review $0.20.
+- A new specialist (readiness, swimming, strength) follows the same shape:
+  data profile, brief, instructions, checks, one correction round, reviewer.

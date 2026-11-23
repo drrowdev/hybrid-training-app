@@ -101,6 +101,16 @@ describe("coach outbound policy", () => {
     expect(prepareModelPayload(base, { granted: false }).payload).not.toHaveProperty("currentPlan");
   });
 
+  it("sends each tier of a specialist brief only with the consent it needs, and scrubs its text", () => {
+    const brief = { kind: "run", training: { note: "mail sam@example.com" }, garmin: { weeklyMinutes: 60 }, health: { maxBpm: 189 } };
+    const shared = (consent: Parameters<typeof prepareModelPayload>[1]) => prepareModelPayload({ ...base, brief }, consent).payload.brief;
+    expect(shared({ granted: false })).toEqual({ kind: "run", training: { note: "mail [removed]" } });
+    expect(shared({ granted: true })).toEqual({ kind: "run", training: { note: "mail [removed]" } });
+    expect(shared({ granted: false, garmin: true })).toEqual({ kind: "run", training: { note: "mail [removed]" }, garmin: { weeklyMinutes: 60 } });
+    expect(shared({ granted: true, garmin: true })).toMatchObject({ garmin: { weeklyMinutes: 60 }, health: { maxBpm: 189 } });
+    expect(prepareModelPayload(base, { granted: true, garmin: true }).payload).not.toHaveProperty("brief");
+  });
+
   it("carries the movement catalog only when the task needs it, as reference data without consent", () => {
     const lines = ["run-easy-z2|cardio|shoes|run", "leg-press-45|squat|machine-leg-press|"];
     const withCatalog = prepareModelPayload({ ...base, catalog: lines }, { granted: false });
