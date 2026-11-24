@@ -159,8 +159,8 @@ const zero = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, m
 const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum + minutes[key], 0);
 const round5 = (value: number) => Math.round(value / 5) * 5;
 const scaled = (minutes: ModalityMinutes, share: number): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(minutes[key] * share)])) as ModalityMinutes;
-const weeksBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / (7 * 86_400_000));
-const mondayOf = (date: string) => addDaysISO(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
+export const weeksBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / (7 * 86_400_000));
+export const mondayOf = (date: string) => addDaysISO(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
 
 /**
  * The athlete's typical week: the median of the weekly totals over the recent weeks, so one illness week or one big week does not set
@@ -213,7 +213,7 @@ function withCommitments(baseline: ModalityMinutes & { total: number }, committe
  * `prior` is the weeks before it, oldest first, the athlete's own first. `step` is the two weeks a step is taken from, the last two of `prior`
  * unless the week climbs back from an easier one.
  */
-function heldToRamp(week: ModalityMinutes, prior: readonly ModalityMinutes[], step: readonly ModalityMinutes[] = prior.slice(-2)): ModalityMinutes {
+export function heldToRamp(week: ModalityMinutes, prior: readonly ModalityMinutes[], step: readonly ModalityMinutes[] = prior.slice(-2)): ModalityMinutes {
   const out = { ...week };
   for (const key of MODALITIES) {
     const reference = Math.max(...step.map((entry) => entry[key]), 0);

@@ -450,6 +450,52 @@ A class that is cancelled, a pool that is closed, a trip: the athlete says the d
   and the audit fails a week over what they said by more than a tenth (and at least half an hour,
   which is as far as the skeleton itself can pass a small cap) and warns above it. An assumed time
   is not held against the plan.
+## The accepted roadmap, a thin slice (2026-11-24)
+
+The owner approved the direction the second-model review recommended: the coach proposes what each
+stretch of the plan is for and where the athlete's typical week should be at its end, and code
+works the weeks out, so that there is one version of the plan. This slice builds the mechanism
+with hand-written candidates, before any model is paid to write one.
+
+- **A candidate** (`roadmap-candidate.ts`) is a list of phases from the start to the last event:
+  a role (build, deload, taper, recovery, return), dates, an objective in the coach's words, the
+  typical week by modality at the phase end, an optional long ride, and where its numbers come
+  from (stated, measured, derived, assumed or unknown). Code never reads the objective, so it
+  cannot argue a phase past a check. A candidate that leaves a gap, ends before the last event,
+  has no taper in an event's week or does not say what its numbers rest on is refused with why.
+- **Code reconciles it** into weeks and keeps what it changed: a week steps from where the athlete
+  is towards the targets, no faster than the ramps the evaluator allows (read on the part of the
+  week that is not held, since a booked class is someone else's to set), never over the time they
+  have in clock minutes, never under what is held, and an easier week is never heavier than the
+  week before it. Each change is recorded as proposed, used and why, so the proposal is never
+  silently rewritten. The phases are derived from the weeks, not copied.
+- **It is accepted** (`accepted-roadmap.ts`) only if the weeks pass the evaluator and the audit's
+  macro and meso checks and the race week is lighter than the week before it; any failure refuses
+  it whole, and warnings are kept with the revision. When it is refused, the skeleton code builds
+  is the roadmap, with the reasons kept. A proposal for a taper as heavy as the building is
+  refused for having no taper, not quietly rewritten.
+- **A change is a new revision.** Revisions are never changed: each names its parent and its
+  cause, and the roadmap is the list. Dates the athlete cannot train arrive as a patch against
+  the head: committed once however often it is sent, refused if made against an older revision
+  or if its weeks fail a check, and the drift from the first revision is counted by code, per
+  modality, so a series of small changes cannot add up unseen.
+- **What it shows.** The tests: a hand-written candidate whose easier weeks fall where it
+  put them (not where the planner's own rule does) is accepted inside the athlete's time, longest
+  ride and held minutes; a tighter time and a shorter ride hold whatever is proposed; a proposal
+  that asks for four times the volume is brought to what the ramps allow; each refusal; what the
+  candidate says of itself changes nothing; the fall back to the skeleton; a patch as revision two
+  with revision one untouched; a patch told twice is one revision and one against an old revision
+  is refused; and a candidate for an athlete it was not written for. Removing the fail gate, the
+  stale or duplicate check, the time cap, the easier-week rule or the ramp fails them.
+- **What it does not show.** That a model writes good candidates (none has been asked to); that the
+  reconciled weeks are better coaching than the skeleton's (the hand-written ride block reaches
+  only a 45-minute long ride, because over the ramps it is the biggest modality that gives way and
+  not the one the athlete is training for); and that a plan written inside it is better. It is
+  not yet wired into `coach:plan`, the review or the in-app flow.
+- **Next, in order.** A prompt and a parser for a model-written candidate, tested by replay;
+  `coach:plan --roadmap` writing sessions inside the accepted revision; the other changes as
+  patches (an event added or removed, a limit, the weekly hours); a rebase as its own operation;
+  and a trimming that gives way in the modalities the event does not ask for first.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete
