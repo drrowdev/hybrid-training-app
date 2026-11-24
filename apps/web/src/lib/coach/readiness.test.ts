@@ -12,7 +12,7 @@ describe("readiness", () => {
   it("says ready, with the numbers, for an athlete whose recovery is steady", () => {
     const result = readiness({ asOf: "2027-01-17" });
     expect(result).toMatchObject({ state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high" });
-    expect(result.reasons[0]).toContain("within the athlete's own recent range");
+    expect(result.reasons[0]).toContain("No flag from HRV, resting heart rate, sleep or load");
   });
 
   it("says recover when sleep has been short for a week, and names it; a long decline is not a drop against its own baseline", () => {

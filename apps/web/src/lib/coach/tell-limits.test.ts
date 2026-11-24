@@ -123,6 +123,17 @@ describe("what is told in the athlete's own words", () => {
     expect(read.tells.map((one) => one.kind)).toEqual(["session-limit", "avoid", "weekly-hours"]);
     expect(read.unclear).toHaveLength(4);
     expect(read.unclear[0]).toBe("How long the wrist problem lasts.");
+    const dropped = (days: unknown) => parseTells(JSON.stringify({ changes: [{ kind: "session-limit", modality: "bike", maxMinutes: 90, days }] }));
+    for (const bad of [["Monday", "Tue"], ["Funday"], "weekdays", [3]]) {
+      const read = dropped(bad);
+      if (!("tells" in read)) throw new Error("not read");
+      expect(read.tells, JSON.stringify(bad)).toEqual([]);
+      expect(read.unclear[0]).toContain("not all weekdays");
+    }
+    const some = dropped(["Tue", "Thu", "Tue"]);
+    expect("tells" in some && some.tells[0]).toMatchObject({ days: ["Tue", "Thu"] });
+    const every = dropped([]);
+    expect("tells" in every && every.tells[0]).not.toHaveProperty("days");
     expect(parseTells("no answer here")).toEqual({ errors: ["The reply holds no answer."] });
     expect(parseTells("{\"changes\": 3}")).toEqual({ errors: ["The reply has no list of changes."] });
   });
@@ -153,7 +164,7 @@ describe("the plan for an athlete who has told the coach what they can fit in", 
     expect(longest(limited)).toBeLessThanOrEqual(45);
     expect(longest(limited)).toBeLessThan(longest(plain));
     expect(Math.max(...limited.skeleton.weeks.map((entry) => entry.total))).toBeLessThanOrEqual(540 + 30);
-    expect(rideCapacity(limited.skeleton, limited.events)[0]).toMatchObject({ enough: false, wantedLongRideMinutes: 450 });
+    expect(rideCapacity(limited.skeleton, limited.events)[0]!.peakLongRideMinutes).toBeLessThanOrEqual(45);
     const brief = withSkeleton(undefined, limited.skeleton, undefined, limited.events, { ...limited.availability, sessionLimits: limited.sessionLimits }).training as { skeleton: { availability: Record<string, unknown> } };
     expect(brief.skeleton.availability).toEqual({ weeklyMinutes: 540, weeklyMinutesStatedByAthlete: true, bestFourWeeksInARowMinutes: sustained, sessionLimits: [{ modality: "bike", maxMinutes: 45 }] });
     expect((withSkeleton(undefined, plain.skeleton, undefined, plain.events, { ...plain.availability, sessionLimits: [] }).training as { skeleton: { availability: Record<string, unknown> } }).skeleton.availability).toEqual({ weeklyMinutes: plain.availability.weeklyMinutes, weeklyMinutesStatedByAthlete: false, bestFourWeeksInARowMinutes: sustained });

@@ -67,7 +67,7 @@ if (planned) console.log(`time a week: ${planned.availability.weeklyMinutes} min
 const skeleton = planned ? planned.skeleton : buildSkeleton({ start, races, recent, weights, demonstrated, ...(commitments ? { commitments } : {}), held, ...(events ? { events } : { goal: (option("goal") ?? "general") as Goal }), startFactor: readiness.loadFactor, ...(maxArg ? { maxWeeklyMinutes: Number(maxArg) } : availability ? { maxWeeklyMinutes: availability } : {}) });
 row("baseline  ", skeleton.baseline, skeleton.baseline.total, `effort ${skeleton.baseline.effort}`);
 for (const week of skeleton.weeks) row(week.weekStart.slice(5) + (week.race ? "*" : " ") + "     ", week.minutes, week.total, `${week.kind}, effort ${week.effort}${week.longRide ? `, long ride ${week.longRide}` : ""}`);
-if (events) for (const entry of rideCapacity(skeleton, events)) console.log(`${entry.date} ride of ${entry.expectedMinutes} min: longest long ride ${entry.peakLongRideMinutes} min against ${entry.wantedLongRideMinutes} wanted, ${entry.enough ? "enough" : "not enough"}`);
+if (events) for (const entry of rideCapacity(skeleton, events, planned?.longestRideMinutes)) console.log(`${entry.date} ride, expected ${entry.expectedMinutes} min (${entry.expectedMinutesFrom}): this draft reaches a ${entry.peakLongRideMinutes} min long ride; longest recorded in the last year ${entry.athleteLongestRideMinutes ?? "none"} min`);
 console.log("phases: " + skeleton.phases.map((phase) => `${phase.kind} ${phase.startDate.slice(5)}..${phase.endDate.slice(5)} ${phase.weeklyHours}h`).join(" | "));
 
 if (args.includes("--replay")) {

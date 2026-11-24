@@ -118,7 +118,7 @@ async function main(): Promise<void> {
   console.log(`  ${change.changedWeeks} weeks differ by 15 minutes or more`);
   console.log("micro: the next four weeks (total minutes)");
   for (const week of change.firstWeeks) line(week.weekStart, week.before, week.after);
-  for (const entry of rideCapacity(after.skeleton, after.events)) console.log(`${entry.date}: longest long ride ${entry.peakLongRideMinutes} min against ${entry.wantedLongRideMinutes} the ${entry.expectedMinutes}-minute event asks, ${entry.enough ? "enough" : "not enough"}`);
+  for (const entry of rideCapacity(after.skeleton, after.events, after.longestRideMinutes)) console.log(`${entry.date}: expected ${entry.expectedMinutes} min; this draft reaches a ${entry.peakLongRideMinutes} min long ride; longest recorded in the last year ${entry.athleteLongestRideMinutes ?? "none"} min`);
   if (after.avoid.length > 0) console.log("not prescribed: " + after.avoid.map((trigger) => trigger.label).join(", "));
   for (const modality of new Set(after.sessionLimits.map((limit) => limit.modality))) {
     const open = DAYS.filter((day) => limitOn(after.sessionLimits, modality, day) === null);

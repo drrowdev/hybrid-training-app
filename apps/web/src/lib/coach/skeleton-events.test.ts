@@ -150,11 +150,15 @@ describe("a long event in the brief and in the check of a plan", () => {
   it("says how far the long rides get towards what the event asks, and gives it to the coach with the weeks", () => {
     const [capacity] = rideCapacity(skeleton, EVENTS);
     const peak = Math.max(...skeleton.weeks.map((week) => week.longRide ?? 0));
-    expect(capacity).toMatchObject({ date: "2027-07-09", expectedMinutes: 818, peakLongRideMinutes: peak, wantedLongRideMinutes: 450, enough: peak >= 360 });
+    expect(capacity).toMatchObject({ date: "2027-07-09", expectedMinutes: 818, peakLongRideMinutes: peak });
+    expect(capacity).not.toHaveProperty("athleteLongestRideMinutes");
+    expect(capacity).not.toHaveProperty("enough");
+    expect(rideCapacity(skeleton, EVENTS, 271)[0]).toMatchObject({ peakLongRideMinutes: peak, athleteLongestRideMinutes: 271 });
     expect(rideCapacity(skeleton, EVENTS.filter((event) => event.kind !== "ride"))).toEqual([]);
-    const brief = withSkeleton(undefined, skeleton, undefined, EVENTS).training as { skeleton: { events: Record<string, unknown>[]; weeks: { longRide?: number }[] } };
+    const brief = withSkeleton(undefined, skeleton, undefined, EVENTS, undefined, 271).training as { skeleton: { events: Record<string, unknown>[]; weeks: { longRide?: number }[] } };
     expect(brief.skeleton.events.map((event) => event["kind"])).toEqual(["hyrox", "hyrox", "ride"]);
-    expect(brief.skeleton.events[2]).toMatchObject({ expectedMinutes: 818, peakLongRideMinutes: peak, longRideEnough: capacity!.enough });
+    expect(brief.skeleton.events[2]).toMatchObject({ expectedMinutes: 818, peakLongRideMinutes: peak, athleteLongestRideMinutes: 271 });
+    expect(JSON.stringify(brief)).not.toMatch(/enough|cannot prepare|not prepared/i);
     expect(brief.skeleton.weeks.map((week) => week.longRide)).toEqual(skeleton.weeks.map((week) => week.longRide));
     expect(withSkeleton(undefined, skeleton).training).not.toHaveProperty("skeleton.events");
   });

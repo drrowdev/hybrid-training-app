@@ -22,6 +22,8 @@ The three research papers (`hybrid-training-research-{v1,v2,new}.md`) are **raw 
 - **RLS on every user-data table:** every table with `user_id` has a `USING (auth.uid() = user_id)` policy. Verified by the multi-user e2e test in `apps/web`.
 - **Methodology purity (plan §1, owner-confirmed):** zero external program names in catalog, data model, or engine.
 - **Override-and-warn, never silent overrule (DC-K4):** when a user overrides a principle-derived default, the engine records the override and shows a warning. Hard blocks reserved for safety (tendon refractory, active-limitation gates, RLS/auth violations).
+- **Coach policy:** do not hardcode athlete facts, availability, event demands or coaching decisions in code, prompts or validators. Use sourced, dated data or a named, replaceable default, and show an unknown as unknown. Every hard block cites its DC-* and has a rejection test. A coaching-policy change adds a behaviour test that varies one relevant input, and a held-out case it was not tuned against; agreement with the planner's own audit is not acceptance evidence.
+- **Coach claims:** every number or verdict the coach gives the athlete carries its basis (stated, measured, derived, assumed or unknown) and names the premise it depends on. A heuristic target never supports saying the athlete can or cannot do an event.
 
 ## UI copy
 

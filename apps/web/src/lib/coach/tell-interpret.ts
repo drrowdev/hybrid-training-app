@@ -50,7 +50,14 @@ const MODALITIES: readonly string[] = ["strength", "run", "hyrox", "swim", "mobi
 
 function readChange(row: Row): Tell | string {
   const kind = row["kind"];
-  const days = (): Day[] | undefined => { const listed = strings(row["days"]); return listed ? DAYS.filter((day) => listed.includes(day)) : undefined; };
+  // Days that are not weekdays are not dropped: a limit meant for some days would then hold on every day.
+  const days = (): Day[] | undefined | null => {
+    if (row["days"] === undefined) return undefined;
+    const listed = strings(row["days"]);
+    if (!listed || listed.length !== (row["days"] as unknown[]).length) return null;
+    const known = DAYS.filter((day) => listed.includes(day));
+    return known.length === new Set(listed).size ? known : null;
+  };
   switch (kind) {
     case "add-event": {
       const name = text(row["name"]);
@@ -66,11 +73,13 @@ function readChange(row: Row): Tell | string {
       const minutes = number(row["maxMinutes"]);
       if (!MODALITIES.includes(row["modality"] as string) || minutes === undefined) return "a session limit needs a kind of session and the minutes";
       const listed = days();
+      if (listed === null) return "the days of a session limit are not all weekdays (Mon to Sun)";
       return { kind, modality: row["modality"] as Modality, maxMinutes: minutes, ...(listed && listed.length > 0 ? { days: listed } : {}) };
     }
     case "clear-limit": {
       if (!MODALITIES.includes(row["modality"] as string)) return "a limit to clear needs a kind of session";
       const listed = days();
+      if (listed === null) return "the days of a limit to clear are not all weekdays (Mon to Sun)";
       return { kind, modality: row["modality"] as Modality, ...(listed && listed.length > 0 ? { days: listed } : {}) };
     }
     case "avoid": {

@@ -31,6 +31,8 @@ export type AthleteSkeleton = {
   avoid: Trigger[];
   /** The minutes a week the plan was built to, and whether the athlete said so or it is an assumption. */
   availability: { weeklyMinutes: number; stated: boolean; sustainedMinutes?: number };
+  /** The longest ride they have recorded in the last year, in minutes. */
+  longestRideMinutes: number | null;
 };
 
 /**
@@ -40,7 +42,8 @@ export type AthleteSkeleton = {
  */
 export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; start?: string; externalRuns?: boolean }): AthleteSkeleton {
   // What a ride takes is judged at the pace of the athlete's own long rides when they have them.
-  const events = eventsFromIntake(intake, (() => { const pace = ridingFromExport(raw, options.asOf).longRidePaceKmh; return pace !== null ? { rideKmh: pace } : {}; })());
+  const riding = ridingFromExport(raw, options.asOf);
+  const events = eventsFromIntake(intake, riding.longRidePaceKmh !== null ? { rideKmh: riding.longRidePaceKmh } : {});
   if (events.length === 0) throw new Error("The athlete has no reported event to plan towards.");
   const rules = watchRulesFromIntake(intake);
   const start = options.start ?? addDaysToYmd(mondayOfYmd(options.asOf), 7);
@@ -65,5 +68,6 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   return {
     skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf),
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
+    longestRideMinutes: riding.longest[0]?.minutes ?? null,
   };
 }

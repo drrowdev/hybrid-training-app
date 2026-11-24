@@ -6,7 +6,7 @@ import { DAYS, type CoachPlan, type PlanPhase } from "./plan-eval";
 import { MODALITIES, weekProfiles, type ModalityMinutes } from "./progression-eval";
 import type { TrainingEvent } from "./events";
 import type { SessionLimit } from "./limits";
-import { rideLongTarget, type Goal, type Skeleton, type SkeletonKind } from "./progression-skeleton";
+import type { Goal, Skeleton, SkeletonKind } from "./progression-skeleton";
 
 /** Between a plan and the skeleton it was written inside: what the model is shown, what code fixes, and how far the sessions follow it. */
 
@@ -62,17 +62,21 @@ export function auditPeakAllowance(skeleton: Skeleton): number {
   return usual > 0 ? Math.max(1.3, Math.ceil((peak / usual) * 1.02 * 20) / 20) : 1.3;
 }
 
-/** How far a plan's long rides get towards what an event that long asks for. */
-export type EventCapacity = { date: string; name?: string; expectedMinutes: number; peakLongRideMinutes: number; wantedLongRideMinutes: number; enough: boolean };
-/** A plan whose longest ride is under this share of what the event asks for does not prepare the athlete for it. */
-export const LONG_RIDE_ENOUGH = 0.8;
+/**
+ * What a draft's long rides reach before an event, beside what the event is expected to take and the longest ride the athlete has recorded. These
+ * are numbers about the draft and the athlete's record; whether the athlete can prepare for the event is not decided here, since the draft's
+ * reach follows from the weekly time, what is held for other training and the limits it was built with.
+ */
+export type EventCapacity = { date: string; name?: string; expectedMinutes: number; expectedMinutesFrom?: TrainingEvent["minutesBasis"]; peakLongRideMinutes: number; athleteLongestRideMinutes?: number };
 
-/** For each ride the athlete has an event in, the longest ride the skeleton reaches before it against the one the event asks for. */
-export function rideCapacity(skeleton: Skeleton, events: readonly TrainingEvent[]): EventCapacity[] {
+/** For each ride the athlete has an event in, the longest ride the skeleton reaches before it. */
+export function rideCapacity(skeleton: Skeleton, events: readonly TrainingEvent[], athleteLongestRideMinutes?: number | null): EventCapacity[] {
   return events.filter((event) => event.kind === "ride" && event.minutes !== undefined && event.priority !== "C").map((event) => {
     const peak = Math.max(0, ...skeleton.weeks.filter((week) => week.weekStart < event.date).map((week) => week.longRide ?? 0));
-    const wanted = Math.round(rideLongTarget(event.minutes!));
-    return { date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), expectedMinutes: event.minutes!, peakLongRideMinutes: peak, wantedLongRideMinutes: wanted, enough: peak >= wanted * LONG_RIDE_ENOUGH };
+    return {
+      date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), expectedMinutes: event.minutes!, ...(event.minutesBasis ? { expectedMinutesFrom: event.minutesBasis } : {}),
+      peakLongRideMinutes: peak, ...(athleteLongestRideMinutes ? { athleteLongestRideMinutes } : {}),
+    };
   });
 }
 
@@ -130,15 +134,15 @@ export function effortWeights(load: readonly LoadWeek[]): ModalityMinutes {
 /** What the plan was built to as to time: the minutes a week, whether the athlete said so, and the longest sessions they said they can fit in. */
 export type Availability = { weeklyMinutes: number; stated: boolean; /** The most the athlete's own record shows they sustain, which the time is judged against when they have not said. */ sustainedMinutes?: number; sessionLimits?: readonly SessionLimit[] };
 
-export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skeleton, readiness?: Pick<Readiness, "state" | "loadFactor" | "reasons">, events?: readonly TrainingEvent[], availability?: Availability): SpecialistBrief {
-  const capacity = events ? rideCapacity(skeleton, events) : [];
+export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skeleton, readiness?: Pick<Readiness, "state" | "loadFactor" | "reasons">, events?: readonly TrainingEvent[], availability?: Availability, athleteLongestRideMinutes?: number | null): SpecialistBrief {
+  const capacity = events ? rideCapacity(skeleton, events, athleteLongestRideMinutes) : [];
   const training = {
     ...(brief?.training !== null && typeof brief?.training === "object" ? brief.training : {}),
     skeleton: {
       phases: skeleton.phases.map((phase) => ({ index: phase.index, kind: phase.kind, startDate: phase.startDate, endDate: phase.endDate, weeklyHours: phase.weeklyHours })),
       weeks: skeleton.weeks.map((week) => ({ weekStart: week.weekStart, phase: week.phase, kind: week.kind, ...(week.race ? { raceWeek: true } : {}), minutes: week.minutes, total: week.total, ...(week.longRide !== undefined ? { longRide: week.longRide } : {}) })),
       ...(availability ? { availability: { weeklyMinutes: availability.weeklyMinutes, weeklyMinutesStatedByAthlete: availability.stated, ...(availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: availability.sustainedMinutes } : {}), ...(availability.sessionLimits && availability.sessionLimits.length > 0 ? { sessionLimits: availability.sessionLimits } : {}) } } : {}),
-      ...(events && events.length > 0 ? { events: events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes, expectedMinutesFrom: event.minutesBasis } : {}), ...(capacity.find((entry) => entry.date === event.date) ? { peakLongRideMinutes: capacity.find((entry) => entry.date === event.date)!.peakLongRideMinutes, longRideEnough: capacity.find((entry) => entry.date === event.date)!.enough } : {}) })) } : {}),
+      ...(events && events.length > 0 ? { events: events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes, expectedMinutesFrom: event.minutesBasis } : {}), ...(() => { const reach = capacity.find((entry) => entry.date === event.date); return reach ? { peakLongRideMinutes: reach.peakLongRideMinutes, ...(reach.athleteLongestRideMinutes ? { athleteLongestRideMinutes: reach.athleteLongestRideMinutes } : {}) } : {}; })() })) } : {}),
     },
   };
   const eased = readiness !== undefined && readiness.loadFactor < 1;

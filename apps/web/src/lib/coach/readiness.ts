@@ -92,7 +92,7 @@ export function readinessFromGarmin(garmin: GarminSummary | null, asOf: string):
   if (illnessSuspected) reasons.unshift(`The last 3 days show HRV ${Math.abs(hrv3!)}% below and resting heart rate ${rest3} bpm above the 28-day average, the pattern of an illness coming on.`);
 
   const state: ReadinessState = illnessSuspected || flags >= 2 ? "recover" : flags === 1 ? "caution" : "ready";
-  if (state === "ready") reasons.push("HRV, resting heart rate, sleep and load are within the athlete's own recent range.");
+  if (state === "ready") reasons.push("No flag from HRV, resting heart rate, sleep or load against the last 28 days.");
   return {
     asOf, state, illnessSuspected, reasons,
     loadFactor: illnessSuspected ? LOAD_FACTOR.ill : LOAD_FACTOR[state],

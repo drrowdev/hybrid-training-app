@@ -57,13 +57,13 @@ async function main(): Promise<void> {
   const withSkeletonFlag = flags.has("--skeleton");
   const catalog = seedCatalog();
 
-  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner, sessionLimits, avoid, availability } = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
+  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner, sessionLimits, avoid, availability, longestRideMinutes } = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
   // What the athlete said they cannot do is a limitation like any other the coach and the checks respect.
   const triggers = [...recordedTriggers, ...avoid];
   const lastRace = events.at(-1)!.date;
   const skeleton = withSkeletonFlag ? built : null;
   const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake), runSourceFromIntake(intake)) : undefined;
-  const planned = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events, { ...availability, sessionLimits }) : baseBrief;
+  const planned = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events, { ...availability, sessionLimits }, longestRideMinutes) : baseBrief;
   const brief = events.some((event) => event.kind === "ride") ? withRiding(planned, ridingFromExport(raw, today)) : planned;
 
   const prepared = prepareModelPayload({
@@ -93,7 +93,7 @@ async function main(): Promise<void> {
     estimatedInputTokens: estimatedInput, estimatedInputCostUsd: +(estimatedInput * 9.6 / 1e6).toFixed(4),
     factsStatus: Object.fromEntries(Object.entries(prepared.payload.context).filter(([key]) => key !== "questions").map(([key, fact]) => [key, (fact as { status?: string }).status])),
     questions: prepared.payload.context.questions.map((question) => `${question.code} (${question.blocks})`),
-    ...(skeleton ? { eventCapacity: rideCapacity(skeleton, events) } : {}),
+    ...(skeleton ? { eventCapacity: rideCapacity(skeleton, events, longestRideMinutes) } : {}),
     payloadFile,
   }, null, 2));
   if (!flags.has("--send")) return;

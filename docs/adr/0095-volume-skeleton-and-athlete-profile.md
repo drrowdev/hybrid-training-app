@@ -291,6 +291,62 @@ the athlete's record and words hold: what each kind of event asks of training (`
 a marathon or a triathlon is planned as a general event), the growth, taper and easier-week
 shares, which are not fitted to how this athlete has responded to past blocks, the readiness
 thresholds, which are the same numbers for everyone, and the 90 minutes a HYROX race day counts for.
+## Review of this design by a second model (2026-11-24)
+
+The owner asked why coaching judgment was written into constants and for the plan to be
+criticised by another model. The review's findings, and what was done with them:
+
+- **The mistake.** The skeleton fixed a real problem (volume with no owner across weekly
+  reviews) by freezing coaching judgment into constants, then was tuned together with its own
+  audit. "0 fail, 0 warn" showed they agree with each other, not that the plan is good
+  coaching. The review's correction: keeping one authoritative plan was right; what failed was
+  giving ordinary reviews no legitimate way to revise its strategic commitments.
+- **The direction (not yet built).** The model proposes priorities, phase objectives, target
+  ranges and the trade-offs between events; code builds or reconciles the weekly budgets from
+  them and derives the phases, so there is one version of the plan and not three. The present
+  skeleton stays as a named fallback and as a baseline to compare with; a disagreement with it
+  is a question, not a rejection. An ordinary review is a patch against an accepted, immutable
+  revision, with the evidence, scope and expiry of each change, and the cumulative change by
+  modality kept by code; a rebase (a changed goal, calendar or durable availability) is a
+  separate operation. The checks that gate a revision must not be satisfiable by the model's
+  own words: an explanation is not proof, and a model cannot grant an override.
+- **A verdict withdrawn.** The coach told the owner that the hours available do not prepare him
+  for 300 km and a shorter course is better supported. That rested on the planner's own
+  constants (a weekly time derived from all training, strength and station work held after the
+  HYROX race, fixed riding steps from 20 minutes, a long ride of 55% of the event), and the
+  plan's biggest riding week and longest ride were below what he has already done. The prompt
+  no longer asks for a conclusion about whether an event can be done: the brief carries the
+  longest ride the draft reaches, the longest he has recorded in the last year and the
+  expected length with its basis, and the coach names what the draft assumed. The readiness
+  message no longer says "within your own range", which was never checked.
+- **A bug found.** A session limit whose days the model got wrong (for example "Monday")
+  silently held on every day. A days list that is not entirely weekdays is now refused.
+- **Order, revised.**
+  1. The claims and the accounting: separate an event's target, its expected elapsed time and
+     its training load, and show an unknown race length as unknown.
+  2. An acceptance harness before any planner change: no unauthorised change across 30 calm
+     reviews, constraints survive a restart, one changed fact moves only what it should, a
+     correction replayed twice commits once.
+  3. A thin slice of an accepted roadmap, with a hand-authored candidate, and one dated change
+     to it, before paying for model-written roadmaps.
+  4. Readiness as one evidence service (the weekly review repeats the thresholds in another
+     place), judged against the athlete's own variation with missing days handled.
+  5. Events by stable identity with explicit roles; dated constraints (a cancelled class, a
+     closed pool); weekly time checked in clock minutes; one rulebook in place of three.
+  The ride is planned as two candidates (keep the other commitments; give time to riding after
+  the HYROX race) and the 230 minutes a week and the 271-minute ride are evidence of past
+  exposure, not today's starting dose.
+- **Reported by the review, to be confirmed before they are changed:** the weekly cap is
+  converted to effort and back and is not checked in clock minutes; an event is identified by
+  its date; the prompt, the evaluator and the audit give different ramp rules; the four-week
+  detail window is also an enforcement boundary; bike and swim sessions carry no parts, so
+  their minutes cannot be checked against the workout; an external run defaults to 40 minutes
+  in the prompt and can be estimated as zero in code; matching of watch sessions to planned
+  ones is greedy.
+- **The guard.** AGENTS.md now has a coach-policy rule and a coach-claims rule: no athlete
+  fact or coaching decision in code, prompts or validators; a policy change needs a behaviour
+  test that varies one input and a held-out case; every number or verdict to the athlete
+  carries its basis. Neither a judge's score nor the planner's own audit is acceptance.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete

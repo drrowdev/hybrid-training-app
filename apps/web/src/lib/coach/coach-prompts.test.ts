@@ -41,6 +41,13 @@ describe("coach task prompts", () => {
     expect(coachSystemPrompt(true, ["review format"], false, false, ["general"])).not.toContain("In HYROX Doubles");
   });
 
+  it("gives the coach the numbers about a ride event and what they assume, and no verdict on whether the athlete can do it", () => {
+    const rules = SKELETON_RULES.join(" ");
+    expect(rules).toContain("never say the athlete can or cannot prepare for it");
+    expect(rules).toContain("athleteLongestRideMinutes");
+    expect(rules).not.toMatch(/does not prepare|not adequately prepared|longRideEnough/);
+  });
+
   it("names the other coach by what the athlete called it, and not by a name written into the rules", () => {
     expect(EXTERNAL_RUN_RULES.join(" ")).not.toMatch(/Runna/);
     expect(EXTERNAL_RUN_RULES.join(" ")).toContain("brief.training.programmedBy");
