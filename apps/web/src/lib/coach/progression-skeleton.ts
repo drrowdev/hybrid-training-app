@@ -12,6 +12,16 @@ import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 export const GROWTH: ModalityMinutes = { strength: 0.015, run: 0.04, hyrox: 0.06, swim: 0, mobility: 0 };
 /** What a modality may grow to, as a multiple of the athlete's recent weekly minutes. */
 export const PEAK_FACTOR: ModalityMinutes = { strength: 1.15, run: 1.5, hyrox: 2.5, swim: 1, mobility: 1 };
+/**
+ * What a plan builds for decides how its minutes are shared. A race of stations asks for station work to grow and the lifting to be
+ * held at what the athlete has, since a long lifting background is kept with the sets it already does; a general plan grows both.
+ */
+export type Goal = "general" | "hyrox";
+export const GOAL_PROFILES: Record<Goal, { growth: ModalityMinutes; peak: ModalityMinutes; stepMinutes: ModalityMinutes }> = {
+  general: { growth: GROWTH, peak: PEAK_FACTOR, stepMinutes: { strength: 5, run: 5, hyrox: 5, swim: 5, mobility: 5 } },
+  // Station work may step up ten minutes a week where a tenth of it is less; the evaluator allows twenty.
+  hyrox: { growth: { ...GROWTH, strength: 0, hyrox: 0.08 }, peak: { ...PEAK_FACTOR, strength: 1 }, stepMinutes: { strength: 5, run: 5, hyrox: 10, swim: 5, mobility: 5 } },
+};
 /** A modality below what the athlete has sustained is rebuilt faster, by up to this much more of its usual rate, the further below it is. */
 const REBUILD_BOOST_MAX = 2;
 /** Growth is never more than this multiple of GROWTH: a modality still rises well under what the evaluator allows in a week. */
@@ -27,6 +37,8 @@ export const MAX_BUILD_WEEKS = 4;
 export const DELOAD_SHARE = 0.75;
 /** A week at or below this share of the one before it counts as an easier one. */
 const DIP = 0.9;
+/** A week below this share of the athlete's typical week is rebuilding, not building, as the evaluator reads it. */
+const REBUILDING_SHARE = 0.9;
 const TAPER_SHARES = { final: [0.8, 0.65], other: [0.8] } as const;
 const RACE_WEEK_SHARE = { final: 0.5, other: 0.55 } as const;
 const RECOVERY_SHARE = 0.65;
@@ -91,6 +103,8 @@ export type SkeletonInput = {
   demonstrated?: Partial<ModalityMinutes>;
   /** The readiness load factor: below 1 the first week is that share of the typical week, and the weeks after climb back to it. */
   startFactor?: number;
+  /** What the plan builds for; "general" when not given. */
+  goal?: Goal;
 };
 
 const median = (values: readonly number[]) => {
@@ -217,6 +231,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const held = Object.fromEntries(MODALITIES.map((key) => [key, round5(Math.max(0, input.held?.[key] ?? 0))])) as ModalityMinutes;
   const baseline = withCommitments(baselineFrom(recent), weigh(Object.fromEntries(MODALITIES.map((key) => [key, Math.max(input.commitments?.[key] ?? 0, held[key])])) as ModalityMinutes));
   if (baseline.total <= 0) throw new Error("A skeleton needs some recent training to start from.");
+  const profile = GOAL_PROFILES[input.goal ?? "general"];
   const cap = input.maxWeeklyMinutes ?? DEFAULT_MAX_WEEKLY_MINUTES;
   const weekCount = weeksBetween(input.start, mondayOf(lastRace)) + 1;
   if (weekCount < 1) throw new Error("The last race is before the start.");
@@ -313,13 +328,15 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
             const from = key === "hyrox" && index > 0 ? Math.max(chain[key], HYROX_FLOOR) : chain[key];
             // Never more than a step above what last week showed, rounding included, or the evaluator reads it as a ramp.
             const shown = round5(chain[key]);
-            const step = key === "run" ? Math.max(RUN_CLIMB_MINUTES, shown * (RUN_CLIMB - 1)) : Math.max(CLIMB_MIN_MINUTES, shown * (CLIMB - 1));
+            const step = key === "run" ? Math.max(RUN_CLIMB_MINUTES, shown * (RUN_CLIMB - 1)) : Math.max(profile.stepMinutes[key], shown * (CLIMB - 1));
             const reach = shown + Math.max(5, Math.floor(step / 5) * 5);
             const gap = demonstrated[key] > 0 ? Math.min(REBUILD_BOOST_MAX, Math.max(0, demonstrated[key] / Math.max(from, 1) - 1)) : 0;
-            const grown = index === 0 ? from : Math.min(from * (1 + GROWTH[key] * scale * (1 + gap)), Math.max(reach, from));
-            const limit = Math.max(Math.max(baseline[key], key === "hyrox" ? HYROX_FLOOR : 0) * PEAK_FACTOR[key], demonstrated[key]);
+            const grown = index === 0 ? from : Math.min(from * (1 + profile.growth[key] * scale * (1 + gap)), Math.max(reach, from));
+            const limit = Math.max(Math.max(baseline[key], key === "hyrox" ? HYROX_FLOOR : 0) * profile.peak[key], demonstrated[key]);
+            // A modality that does not grow, a swim or a class, still comes back to the athlete's usual week for it; it is not left at the share it climbed to.
+            const restored = profile.growth[key] === 0 ? Math.min(baseline[key], reach) : 0;
             if (grown > limit + 0.5) clipped = true;
-            next[key] = Math.min(grown, limit);
+            next[key] = Math.min(Math.max(grown, restored), limit);
           }
         }
         // Over the ceiling, only what is growing gives way, in proportion; swimming and mobility keep their minutes.
@@ -404,12 +421,15 @@ export type ResumeInput = {
 
 const filled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(Math.max(0, minutes[key] ?? 0))])) as ModalityMinutes;
 
-/** Weeks since the last easier one, counting back from the last of `totals`: an easier week is at or below DIP of the larger of the two before it. */
-function weeksSinceEasier(totals: readonly number[]): number {
+/**
+ * Weeks since the last easier one, counting back from the last of `totals`: an easier week is at or below DIP of the larger of the two before
+ * it, or below `usual` of the athlete's typical week, which is rebuilding and not building.
+ */
+function weeksSinceEasier(totals: readonly number[], usual: number): number {
   let since = 0;
   for (let index = totals.length - 1; index >= 0; index--) {
     const reference = Math.max(totals[index - 1] ?? 0, totals[index - 2] ?? 0);
-    if (reference > 0 && totals[index]! <= reference * DIP) break;
+    if ((reference > 0 && totals[index]! <= reference * DIP) || totals[index]! < usual) break;
     since++;
   }
   return since;
@@ -433,7 +453,10 @@ export function resumeSkeleton(original: Skeleton, input: ResumeInput): Skeleton
 
   const sequence = input.recent.map(filled);
   if (underway) sequence.push(input.current ? filled(input.current) : { ...underway.minutes });
-  let since = weeksSinceEasier(sequence.map(total));
+  // What the evaluator will take the athlete's usual week to be: the median of their last twelve weeks as the review finds them.
+  const lastTwelve = sequence.map(total).slice(-12).sort((a, b) => a - b);
+  const usual = (lastTwelve[Math.floor(lastTwelve.length / 2)] ?? 0) * REBUILDING_SHARE;
+  let since = weeksSinceEasier(sequence.map(total), usual);
   const factor = Math.min(1, Math.max(0.3, input.startFactor ?? 1));
 
   const weeks: SkeletonWeek[] = [];
@@ -458,7 +481,7 @@ export function resumeSkeleton(original: Skeleton, input: ResumeInput): Skeleton
     const minutes = heldToRamp(index === 0 && factor < 1 && !planned.race ? scaled(target, factor) : target, sequence, climbing ? [sequence.at(-1)!] : undefined);
     const weekTotal = total(minutes);
     const reference = Math.max(...sequence.slice(-2).map(total), 0);
-    since = reference > 0 && weekTotal <= reference * DIP ? 0 : since + 1;
+    since = (reference > 0 && weekTotal <= reference * DIP) || weekTotal < usual ? 0 : since + 1;
     const kind: SkeletonKind = skipped ? "return" : (planned.kind === "build" || planned.kind === "return") && weekTotal < planned.total * RETURN_PHASE_SHARE ? "return" : planned.kind;
     weeks.push({
       weekStart: planned.weekStart, kind, race: planned.race, phase: 0, minutes, total: weekTotal,

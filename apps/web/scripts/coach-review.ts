@@ -178,7 +178,7 @@ async function main(): Promise<void> {
   const parts = checkSessionParts(after, catalog, SYNTHETIC_TRIGGERS, weekStarts);
   console.log(`audit: ${audit.fail} fail, ${audit.warn} warn; parts: ${parts.filter((entry) => entry.level === "fail").length} fail, ${parts.filter((entry) => entry.level === "warn").length} warn`);
 
-  const next = recordReview(roadmap, after, { at: today, evidence: [...review.flags, ...(missedCount > 0 ? [`${missedCount} missed sessions`] : [])], changes, ...(resumed ? { skeleton: resumed } : {}) });
+  const next = recordReview(roadmap, after, { at: today, evidence: [...review.flags, ...(missedCount > 0 ? [`${missedCount} missed sessions`] : [])], changes });
   console.log(`roadmap: version ${next.roadmap.version}, ${next.roadmap.decisions.length} decisions, last diff ${JSON.stringify(next.roadmap.decisions.at(-1)!.diff)}`);
   console.log(`goalAssessment: ${after.goalAssessment.slice(0, 600)}`);
 

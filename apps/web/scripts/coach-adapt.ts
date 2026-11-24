@@ -91,7 +91,8 @@ async function main(): Promise<void> {
   const load = fusedWeeklyLoad(raw);
   const recent = recentWeeksByModality(load, today);
   const readiness = readinessFromGarmin(garminSummaryFromExport(raw), today);
-  const skeleton = withSkeletonFlag ? buildSkeleton({ start: from, races: [SYNTHETIC_RACE.date], recent, weights: effortWeights(load), startFactor: readiness.loadFactor }) : null;
+  const goalArg = args.find((arg) => arg.startsWith("--goal="))?.slice(7);
+  const skeleton = withSkeletonFlag ? buildSkeleton({ start: from, races: [SYNTHETIC_RACE.date], recent, weights: effortWeights(load), startFactor: readiness.loadFactor, ...(goalArg === "hyrox" ? { goal: "hyrox" as const } : {}) }) : null;
   const baseBrief = externalRuns ? externalRunsBrief(runnerProfileFromExport(raw, today)) : undefined;
   const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness) : baseBrief;
   const prepare = (plan: unknown) => prepareModelPayload({

@@ -7,6 +7,8 @@ import { fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
 import { readinessFromGarmin } from "../src/lib/coach/readiness";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
 import { buildSkeleton } from "../src/lib/coach/progression-skeleton";
+import type { Goal } from "../src/lib/coach/progression-skeleton";
+import { replaySeason, type WeekBehaviour } from "../src/lib/coach/season-replay";
 import { demonstratedPeaks, effortWeights, recentWeeksByModality } from "../src/lib/coach/skeleton-plan";
 import { RUN_SETUP, type RunScenario } from "./coach-scenarios";
 import { SYNTHETIC_RACE, syntheticExport } from "../src/lib/coach/synthetic-athlete";
@@ -14,6 +16,7 @@ import { addDaysToYmd, mondayOfYmd } from "../src/lib/dates";
 
 // Prints the volume skeleton the head coach would be given: the athlete's recent weeks by modality and every planned week to the last race.
 // Local and free; nothing is sent. --scenario=<case> (fictional athlete) | --export=<export.json> --asof=YYYY-MM-DD --start=YYYY-MM-DD --races=YYYY-MM-DD,...
+// --replay lives the season against the skeleton under some disturbances, reviewing every week (see season-replay.ts), and prints the weeks as lived.
 // --intake=<intake.json> applies what the athlete said about watch sports (indoor cardio as a class, for example). Effort weights come from the watch's training load.
 const args = process.argv.slice(2);
 const option = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -51,7 +54,27 @@ console.log("week        " + MODALITIES.map((key) => key.padStart(8)).join("") +
 for (const week of recent.slice(-6)) row("recent    ", week, Object.values(week).reduce((sum, value) => sum + value, 0));
 const readiness = readinessFromGarmin(garminSummaryFromExport(raw), asOf);
 console.log(`readiness ${readiness.state}, load factor ${readiness.loadFactor}`);
-const skeleton = buildSkeleton({ start, races, recent, weights, demonstrated, ...(commitments ? { commitments } : {}), held, startFactor: readiness.loadFactor, ...(max ? { maxWeeklyMinutes: Number(max) } : {}) });
+const skeleton = buildSkeleton({ start, races, recent, weights, demonstrated, ...(commitments ? { commitments } : {}), held, goal: (option("goal") ?? "general") as Goal, startFactor: readiness.loadFactor, ...(max ? { maxWeeklyMinutes: Number(max) } : {}) });
 row("baseline  ", skeleton.baseline, skeleton.baseline.total, `effort ${skeleton.baseline.effort}`);
 for (const week of skeleton.weeks) row(week.weekStart.slice(5) + (week.race ? "*" : " ") + "     ", week.minutes, week.total, `${week.kind}, effort ${week.effort}`);
 console.log("phases: " + skeleton.phases.map((phase) => `${phase.kind} ${phase.startDate.slice(5)}..${phase.endDate.slice(5)} ${phase.weeklyHours}h`).join(" | "));
+
+if (args.includes("--replay")) {
+  const weeks = skeleton.weeks.length;
+  const scenarios: [string, (index: number) => WeekBehaviour][] = [
+    ["followed", () => ({ adherence: 1 })],
+    ["ill weeks 4-5", (index) => (index === 3 ? { adherence: 0.5, readiness: 0.7 } : index === 4 ? { adherence: 0.3, readiness: 0.85 } : { adherence: 1 })],
+    ["trip wk 8, slump wk 11", (index) => (index === 7 ? { adherence: 0.4 } : index === 10 ? { adherence: 1, readiness: 0.7 } : { adherence: 1 })],
+    ["4 weeks at half, 6-9", (index) => (index >= 5 && index < 9 ? { adherence: 0.5 } : { adherence: 1 })],
+    ["85% every week", () => ({ adherence: 0.85 })],
+  ];
+  const seasons = scenarios.map(([, behave]) => replaySeason(skeleton, recent, (index) => behave(index)));
+  const sum = (minutes: Record<string, number>) => MODALITIES.reduce((total, key) => total + (minutes[key] ?? 0), 0);
+  console.log("\nthe season as lived, total minutes a week (the plan | what the athlete did under each disturbance):");
+  console.log("week       kind      plan  " + scenarios.map(([name]) => name.slice(0, 12).padStart(14)).join(""));
+  console.log(scenarios.map(([name]) => name).join(" | "));
+  for (let index = 0; index < weeks; index++) {
+    const week = skeleton.weeks[index]!;
+    console.log(`${week.weekStart.slice(5)}${week.race ? "*" : " "}  ${week.kind.padEnd(9)} ${String(week.total).padStart(4)}  ` + seasons.map((season) => `${String(sum(season.executed[index]!))} ${season.planned[index]!.kind[0]}`.padStart(14)).join(""));
+  }
+}

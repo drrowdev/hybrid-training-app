@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LoadWeek } from "./load-fusion";
 import { parsePlan, type CoachPlan, type Day, type PlanPhase, type PlanSession } from "./plan-eval";
 import { buildSkeleton } from "./progression-skeleton";
-import { applySkeleton, checkSkeleton, demonstratedPeaks, effortWeights, recentWeeksByModality, withSkeleton } from "./skeleton-plan";
+import { applySkeleton, checkSkeleton, demonstratedPeaks, effortWeights, goalFromRaces, recentWeeksByModality, withSkeleton } from "./skeleton-plan";
 
 const skeleton = buildSkeleton({ start: "2027-01-18", races: ["2027-05-08"], recent: Array.from({ length: 6 }, () => ({ strength: 120, run: 90, swim: 60, hyrox: 30 })) });
 const s = (modality: PlanSession["modality"], minutes: number, race = false): PlanSession => ({ modality, title: `${modality} ${minutes}`, minutes, intensity: "moderate", ...(race ? { race } : {}) });
@@ -16,6 +16,13 @@ const following = (index: number): CoachPlan["detailedWeeks"][number] => {
 };
 
 describe("skeleton in a plan", () => {
+  it("builds for a HYROX race when the last race is one, and for nothing in particular otherwise", () => {
+    expect(goalFromRaces([{ name: "Open Doubles" }, { name: "HYROX Men's Open (single)" }])).toBe("hyrox");
+    expect(goalFromRaces([{ name: "HYROX Doubles" }, { name: "Marathon" }])).toBe("general");
+    expect(goalFromRaces([{}])).toBe("general");
+    expect(goalFromRaces([])).toBe("general");
+  });
+
   it("counts station work and rowing as HYROX work and a named class as mobility, leaves out what the coach does not plan, and takes only complete weeks", () => {
     const week = (weekStart: string, byModality: LoadWeek["byModality"], load: LoadWeek["load"] = {}): LoadWeek => ({ weekStart, sessions: 0, minutes: 0, byModality, load });
     const load = [week("2027-01-11", { strength: 100, run: 50.4, hyrox: 20, row: 10, bike: 30, walk: 15, class: 20, other: 5, swim: 40 }), week("2027-01-04", { strength: 90 }), week("2027-01-18", { run: 999 })];

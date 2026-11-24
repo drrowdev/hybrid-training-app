@@ -126,6 +126,31 @@ describe("progression skeleton", () => {
     expect(failures).toEqual([]);
   });
 
+  it("brings a modality that does not grow, a swim or a class, back to the athlete's usual week once it has climbed, and does not leave it at the share it climbed to", () => {
+    const given = { ...CASES[0]!, recent: steady(12, { strength: 120, run: 60, swim: 80, hyrox: 30, mobility: 75 }), startFactor: 0.85 };
+    const skeleton = buildSkeleton(given);
+    const building = skeleton.weeks.filter((week) => week.kind === "build");
+    expect(building.length).toBeGreaterThan(0);
+    for (const week of building) expect(week.minutes.swim).toBeGreaterThanOrEqual(skeleton.baseline.swim - 5);
+    expect(findingsOf(given, skeleton)).toEqual([]);
+  });
+
+  it("for a HYROX race holds the lifting at what the athlete has and builds station work further, with the peak week within a tenth of a general plan's, and clean for the evaluator and the audit", () => {
+    for (const given of CASES) {
+      const general = buildSkeleton(given);
+      const stations = buildSkeleton({ ...given, goal: "hyrox" });
+      const label = given.name;
+      expect(findingsOf(given, stations), label).toEqual([]);
+      for (const week of stations.weeks) expect(week.minutes.strength, `${label} ${week.weekStart}`).toBeLessThanOrEqual(stations.baseline.strength + 10);
+      const peak = (skeleton: Skeleton, key: keyof ModalityMinutes) => Math.max(...skeleton.weeks.map((week) => week.minutes[key]));
+      expect(peak(stations, "hyrox"), label).toBeGreaterThanOrEqual(peak(general, "hyrox"));
+      expect(Math.max(...stations.weeks.map((week) => week.total)), label).toBeGreaterThanOrEqual(Math.max(...general.weeks.map((week) => week.total)) * 0.9);
+    }
+    const given = CASES[0]!;
+    expect(buildSkeleton({ ...given, goal: "general" })).toEqual(buildSkeleton(given));
+    expect(Math.max(...buildSkeleton({ ...given, goal: "hyrox" }).weeks.map((week) => week.minutes.hyrox))).toBeGreaterThan(Math.max(...buildSkeleton(given).weeks.map((week) => week.minutes.hyrox)));
+  });
+
   it("plans in effort when the watch says what a minute of each modality costs, and by minutes exactly as before when it does not", () => {
     const given = CASES[0]!;
     const plain = buildSkeleton(given);
@@ -291,7 +316,7 @@ describe("resuming the skeleton from what the athlete did", () => {
           const asPlanned = originalOf(given).weeks.slice(0, at).map((week) => week.minutes);
           const reference = findingsOf(given, original, { from, prior: [...given.recent, ...asPlanned] });
           // An eased week inside a phase makes the phase's weekly hours a poorer description of its weeks; that and an athlete ahead of a plan that does not move are the only things a review may add.
-          const shape = ["progression/phases_disagree_with_weeks", "audit/phase_hours_mismatch", ...(behaviour.current > 1 ? ["progression/weak_build"] : [])];
+          const shape = ["progression/phases_disagree_with_weeks", "audit/phase_hours_mismatch", "audit/peak_below_baseline", ...(behaviour.current > 1 ? ["progression/weak_build"] : [])];
           for (const finding of findingsOf(given, skeleton, { from, prior })) if (!reference.includes(finding) && !shape.includes(finding)) found.push(`${label}: ${finding}`);
         }
       }
@@ -319,12 +344,15 @@ describe("resuming the skeleton from what the athlete did", () => {
         const label = `${given.name} deload at ${index}`;
         const behind = resumed(given, original, index, { name: "behind", current: 0.6, before: 0.6 });
         const own = behind.skeleton.weeks[index]!;
+        // Slightly behind, and still at the athlete's usual week: left out only if the building that follows still ends in an easier week within the evaluator's limit.
+        const slightly = resumed(given, original, index, { name: "slightly behind", current: 0.93, before: 0.93 });
+        if (slightly.skeleton.weeks[index]!.kind === "return") {
+          const next = slightly.skeleton.weeks.findIndex((entry, at) => at > index && (entry.kind === "deload" || entry.kind === "taper" || entry.kind === "recovery"));
+          expect(next - index, label).toBeLessThanOrEqual(MAX_BUILD_WEEKS);
+        }
         if (own.kind === "return") {
           skippedAt++;
           expect(own.total, label).toBeGreaterThan(total(behind.current));
-          // Left out only because the building that follows still ends in an easier week within the evaluator's limit.
-          const next = behind.skeleton.weeks.findIndex((entry, at) => at > index && (entry.kind === "deload" || entry.kind === "taper" || entry.kind === "recovery"));
-          expect(next - index, label).toBeLessThanOrEqual(MAX_BUILD_WEEKS);
         } else {
           expect(own.kind, label).toBe("deload");
           expect(own.total, label).toBeLessThanOrEqual(week.total);

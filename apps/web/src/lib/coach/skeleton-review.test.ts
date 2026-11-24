@@ -74,13 +74,12 @@ describe("a review inside the skeleton", () => {
     expect(parseReviewReply(JSON.stringify({ goalAssessment: "x", assumptions: [], questions: [], lifestyle: [], monitoring: [], sessions: [], newWeeks: [], changes: [], adjustments: [{ weekStart: 5 }] }))).toEqual({ errors: ["review:adjustments"] });
   });
 
-  it("keeps the skeleton with the roadmap, and the one a review leaves is the one the next review starts from", () => {
+  it("keeps the skeleton the plan was written in with the roadmap, and a review never replaces it", () => {
     const plan: CoachPlan = { goalAssessment: "x", assumptions: [], questions: [], lifestyle: [], monitoring: [], phases: [], detailedWeeks: [] };
     const started = startRoadmap(plan, START, original);
     expect(started.skeleton).toBe(original);
-    const eased = reviewSkeleton(original, { review: review({ flags: ["hrv_down", "resting_hr_up"] }), load: followed(4), today: SUNDAY, from: FROM });
-    expect(recordReview(started, plan, { at: SUNDAY, evidence: [], changes: [], skeleton: eased }).roadmap.skeleton).toBe(eased);
     expect(recordReview(started, plan, { at: SUNDAY, evidence: [], changes: [] }).roadmap.skeleton).toBe(original);
     expect(startRoadmap(plan, START).skeleton).toBeUndefined();
+    expect(recordReview(startRoadmap(plan, START), plan, { at: SUNDAY, evidence: [], changes: [] }).roadmap.skeleton).toBeUndefined();
   });
 });

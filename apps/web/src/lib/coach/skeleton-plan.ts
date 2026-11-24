@@ -4,7 +4,7 @@ import type { SpecialistBrief } from "./outbound";
 import type { Readiness } from "./readiness";
 import type { CoachPlan, PlanPhase } from "./plan-eval";
 import { MODALITIES, weekProfiles, type ModalityMinutes } from "./progression-eval";
-import type { Skeleton, SkeletonKind } from "./progression-skeleton";
+import type { Goal, Skeleton, SkeletonKind } from "./progression-skeleton";
 
 /** Between a plan and the skeleton it was written inside: what the model is shown, what code fixes, and how far the sessions follow it. */
 
@@ -29,6 +29,11 @@ export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): 
   return [...load].filter((week) => addDaysISO(week.weekStart, 6) <= asOf).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((week) => ({
     strength: by(week, "strength"), run: by(week, "run"), swim: by(week, "swim"), hyrox: by(week, "hyrox", "row"), mobility: by(week, "class"),
   }));
+}
+
+/** What a plan builds for, from the race it ends on: a HYROX race asks for station work, anything else is a general plan. */
+export function goalFromRaces(races: readonly { name?: string }[]): Goal {
+  return /hyrox/i.test(races.at(-1)?.name ?? "") ? "hyrox" : "general";
 }
 
 /** Garmin training load of a minute of ordinary moderate training: the athlete's own strength sessions average about this. */

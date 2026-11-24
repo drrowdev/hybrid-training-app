@@ -15,7 +15,7 @@ import { fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
 import { readinessFromGarmin } from "../src/lib/coach/readiness";
 import { checkExternalRuns, externalRunMinutes, externalRunsBrief, withStatedRunDays } from "../src/lib/coach/external-runs";
 import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
-import { applySkeleton, checkSkeleton, demonstratedPeaks, effortWeights, recentWeeksByModality, withSkeleton } from "../src/lib/coach/skeleton-plan";
+import { applySkeleton, checkSkeleton, demonstratedPeaks, effortWeights, goalFromRaces, recentWeeksByModality, withSkeleton } from "../src/lib/coach/skeleton-plan";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
@@ -72,7 +72,7 @@ async function main(): Promise<void> {
   const commitments = { ...commitmentsFromIntake(intake), ...(externalRuns ? { run: externalRunMinutes(runner) } : {}) };
   const held = commitmentsFromIntake(intake, { held: true });
   const skeleton = withSkeletonFlag
-    ? buildSkeleton({ start: from, races: events.map((event) => event.date), recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, today), commitments, held, startFactor: readiness.loadFactor })
+    ? buildSkeleton({ start: from, races: events.map((event) => event.date), recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, today), commitments, held, goal: goalFromRaces([...events].sort((a, b) => a.date.localeCompare(b.date))), startFactor: readiness.loadFactor })
     : null;
   const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake)) : undefined;
   const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness) : baseBrief;

@@ -19,7 +19,7 @@ export type Decision = {
 };
 
 /** What the coach has committed to and why. The current plan is the latest version; the decisions are append-only. */
-/** `skeleton` is the volume the plan was written inside, as the latest review left it, so the next review resumes from it. */
+/** `skeleton` is the volume the plan was written inside. Reviews work it out again from what the athlete did but never replace it: it is what the athlete is brought back to. */
 export type Roadmap = { version: number; plan: CoachPlan; decisions: Decision[]; skeleton?: Skeleton };
 
 const SUMMARY_CHARS = 400;
@@ -40,11 +40,10 @@ export function countDiff(diff: PlanDiff): NonNullable<Decision["diff"]> {
 }
 
 /** Commits a reviewed plan as the next version and records why, with the change counted from the two plans. */
-export function recordReview(roadmap: Roadmap, next: CoachPlan, review: { at: string; evidence: string[]; changes: ReviewChange[]; skeleton?: Skeleton }): { roadmap: Roadmap; diff: PlanDiff } {
+export function recordReview(roadmap: Roadmap, next: CoachPlan, review: { at: string; evidence: string[]; changes: ReviewChange[] }): { roadmap: Roadmap; diff: PlanDiff } {
   const diff = diffPlans(roadmap.plan, next);
   const decision: Decision = { at: review.at, kind: "review", summary: summarise(next.goalAssessment), evidence: review.evidence, changes: review.changes, diff: countDiff(diff) };
-  const skeleton = review.skeleton ?? roadmap.skeleton;
-  return { roadmap: { version: roadmap.version + 1, plan: next, decisions: [...roadmap.decisions, decision], ...(skeleton ? { skeleton } : {}) }, diff };
+  return { roadmap: { version: roadmap.version + 1, plan: next, decisions: [...roadmap.decisions, decision], ...(roadmap.skeleton ? { skeleton: roadmap.skeleton } : {}) }, diff };
 }
 
 /** The latest decisions, newest last, for the coach to read before it reviews. */

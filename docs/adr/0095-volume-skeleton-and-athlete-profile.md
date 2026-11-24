@@ -141,6 +141,29 @@ coach had never been given the athlete's sex, age, height or years of training.
   the sessions inside them, lists a week it departs from under `adjustments`, and is
   checked against them (`checkSkeleton`). The review rules say the skeleton governs where
   they differ on how much a week holds.
+- **The goal shapes the mix, and a modality that does not grow comes back.** Two things
+  the first real plans showed. A swim or a class, which have no growth rate, stayed
+  where the climb back after a race left them (85% of the athlete's usual week) for
+  the rest of the build, below what the athlete said they do; they now return to their
+  usual week at the ramp's pace. And for a race of stations (`goal: "hyrox"`, from the
+  last race's name) the lifting is held at the athlete's usual week and station work may
+  step up ten minutes a week where a tenth of it is less, within the twenty the
+  evaluator allows. On the owner's history the peak is 400 min against 405 with the general
+  profile, with lifting at 105 instead of 125 and station work at 70 instead of 55; the
+  swim is 80 in every building week instead of 65. The constants are heuristic.
+- **The season is replayed against the skeleton.** `replaySeason` lives a season week by
+  week, reviewing every Sunday, with the athlete able to do only part of a week
+  (an illness, a trip) or a tenth more than they are given, and a test holds the weeks as
+  lived to the evaluator. Findings from the first replay: (1) deloads were kept when the
+  athlete was far below the plan, where they only cost training; weeks below 90% of the
+  athlete's usual week (the median of their last twelve) now count as rebuilding, not
+  building, in both the evaluator's run of building weeks and the review's own count;
+  (2) a roadmap that stored the latest review's skeleton would have ratcheted the plan
+  down, since each review could only go lower; the roadmap keeps the skeleton the plan was
+  written in and every review starts from it. Replayed on a 24-week plan with weeks 6-7
+  ill, a trip and a poor recovery week, or four weeks at half, the weeks as lived have no
+  ramp, acute-to-chronic or easier-week finding; the athlete is back to at least 95%, 95%
+  and 85% of the plan's peak before the taper, and the taper is kept.
 - **With a skeleton the task no longer asks the plan for a taper 20% below the
   build.** The application sizes every taper; the clause made the model report a
   conflict.

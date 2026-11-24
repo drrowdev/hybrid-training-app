@@ -43,6 +43,9 @@ const ACUTE_CHRONIC_WARN = 1.3;
 const HARD_MINUTES_WARN = 1.25;
 const HARD_MINUTES_FLOOR = 15;
 const DIP = 0.9;
+/** A week below this share of the athlete's usual week is rebuilding. Their usual week is the median of their last twelve, so a few weeks of illness do not lower it. */
+const REBUILDING_SHARE = 0.9;
+const USUAL_WEEKS = 12;
 const MAX_BUILD_WEEKS = 4;
 const MAX_BUILD_PHASE_WEEKS = 7;
 const FLAT_PHASE_SPREAD = 0.1;
@@ -104,12 +107,15 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
 
   // An easier week: not more than four building weeks in a row among the detailed weeks. It is judged against the larger of the two weeks
   // before, as the ramp rules are, so the week after a taper and a race week counts when it is lighter than the taper.
+  // A week below what the athlete usually does is a week of rebuilding, not of building, and does not count towards the run.
   let run = 0;
   const earlier = context.priorWeeklyMinutes.slice(-2);
+  const usual = context.priorWeeklyMinutes.length === 0 ? null : [...context.priorWeeklyMinutes.slice(-USUAL_WEEKS)].sort((a, b) => a - b)[Math.floor(Math.min(USUAL_WEEKS, context.priorWeeklyMinutes.length) / 2)]!;
   for (const week of weeks) {
     const reference = earlier.length === 0 ? null : Math.max(...earlier);
     const dipped = reference !== null && week.total <= reference * DIP;
-    run = dipped || raced(week) ? 0 : run + 1;
+    const rebuilding = usual !== null && week.total < usual * REBUILDING_SHARE;
+    run = dipped || rebuilding || raced(week) ? 0 : run + 1;
     if (run > MAX_BUILD_WEEKS) { add("warn", "meso", "no_easier_week", `${run} weeks in a row without a week at least 10% lighter, ending ${week.weekStart}.`); break; }
     earlier.push(week.total);
     if (earlier.length > 2) earlier.shift();
