@@ -41,7 +41,7 @@ const SHAPE_CHECKS: readonly string[] = ["race_week_not_reduced"];
  */
 export function skeletonFindings(
   skeleton: Skeleton, events: readonly TrainingEvent[], history: readonly Partial<ModalityMinutes>[], start: string,
-  options: { lived?: readonly Partial<ModalityMinutes>[]; unavailable?: readonly Unavailable[]; statedWeeklyMinutes?: number } = {},
+  options: { lived?: readonly Partial<ModalityMinutes>[]; unavailable?: readonly Unavailable[]; statedWeeklyMinutes?: number; startFromMinutes?: number } = {},
 ): ContractFinding[] {
   const unavailable = options.unavailable ?? [];
   const plan = planFromSkeleton(skeleton, events, options.lived);
@@ -52,6 +52,7 @@ export function skeletonFindings(
     baselineWeekMinutes: skeleton.baseline.total, peakAllowance: auditPeakAllowance(skeleton),
     maxTrainingDays: 7, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [], unavailable,
     ...(options.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: options.statedWeeklyMinutes } : {}),
+    ...(options.startFromMinutes !== undefined ? { startFromMinutes: options.startFromMinutes } : {}),
   }).flatMap((finding): ContractFinding[] => (finding.level === "info" || (finding.scope !== "macro" && finding.scope !== "meso" && !SHAPE_CHECKS.includes(finding.code)) ? [] : [{ level: finding.level, source: "audit", code: finding.code, detail: finding.detail }]));
   return [...evaluated, ...audited];
 }

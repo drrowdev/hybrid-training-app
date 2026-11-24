@@ -47,6 +47,8 @@ export type RoadmapFacts = {
   maxWeeklyMinutes?: number;
   /** The longest single ride they can fit in. */
   maxLongRideMinutes?: number;
+  /** Where the athlete is now when that is not their typical week: the last week they lived, for a plan that carries on from weeks already gone. */
+  level?: Partial<ModalityMinutes>;
 };
 
 /** What code did to a proposed week and why: the proposal is never silently changed. */
@@ -120,7 +122,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   const reconciled: Reconciliation[] = [];
   const weeks: SkeletonWeek[] = [];
   // The athlete's typical week with what is held in it, as big as their weeks show and only mixed differently.
-  let level: ModalityMinutes = filled(withCommitments(baseline, held));
+  let level: ModalityMinutes = facts.level ? filled(facts.level) : filled(withCommitments(baseline, held));
   let previousLong: number | undefined;
 
   for (const phase of candidate.phases) {

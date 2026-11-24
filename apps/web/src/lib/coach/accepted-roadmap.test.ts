@@ -248,7 +248,7 @@ describe("a change the athlete tells the coach is the next revision, and the ear
     expect(first.revisions).toHaveLength(1);
   });
 
-  it("does not patch a change of what the plan is for: an event added, moved or removed, or another start, needs the coach to propose the season again, and says what changed", () => {
+  it("does not patch a change of what the plan is for: an event added, moved or removed, or a start before the plan began, needs the coach to propose the season again, and says what changed", () => {
     const first = start();
     const added: TrainingEvent = { date: "2027-09-04", kind: "ride", priority: "A", name: "later ride", minutes: 600 };
     const patched = (events: TrainingEvent[], over: Partial<RoadmapFacts> = {}) => patchRoadmap(first, change("events", "r1", { facts: { ...FACTS, events, ...over } }));
@@ -261,9 +261,9 @@ describe("a change the athlete tells the coach is the next revision, and the ear
     const moved = patched(EVENTS.map((event) => (event.date === "2027-04-16" ? { ...event, date: "2027-04-23" } : event)));
     if (moved.committed) throw new Error("committed");
     expect(moved.detail).toHaveLength(2);
-    const later = patched(EVENTS, { start: "2026-12-07" });
-    if (later.committed) throw new Error("committed");
-    expect(later.detail).toEqual(["the plan now starts 2026-12-07, not 2026-11-30"]);
+    const earlier = patched(EVENTS, { start: "2026-11-23" });
+    if (earlier.committed) throw new Error("committed");
+    expect(earlier.detail).toEqual(["the plan now starts 2026-11-23, before 2026-11-30"]);
     // An event that is only ridden through, or a name that changed, is not a change of the plan's purpose.
     expect(patched([...EVENTS, { ...added, priority: "C" }])).toMatchObject({ committed: false, reason: "unchanged" });
     expect(patched(EVENTS.map((event) => ({ ...event, name: "renamed" })))).toMatchObject({ committed: false, reason: "unchanged" });
@@ -483,5 +483,120 @@ describe("when the athlete's time is shorter than the plan, what the coach said 
     expect(headOf(patched.roadmap).intents.filter((entry) => entry.protect).length).toBeGreaterThan(0);
     const direct = weeksOf(shortOn(BIKE_FIRST()));
     expect(weeksOf(patched.roadmap)).toEqual(direct);
+  });
+});
+
+describe("time passes: the roadmap carries on from what the athlete did", () => {
+  const first = () => accepted(acceptCandidate(candidate(), context())).roadmap;
+  const weekStartOf = (index: number) => addDaysISO(FACTS.start, index * 7);
+  /** The facts after `count` weeks, the athlete having lived each week as `lived` says (a share of what was planned). */
+  const after = (roadmap: AcceptedRoadmap, count: number, lived: (index: number) => number = () => 1): RoadmapFacts => {
+    const start = weekStartOf(count);
+    const done = headOf(roadmap).skeleton.weeks.slice(0, count).map((week, index) => Object.fromEntries(MODALITIES.map((key) => [key, Math.round((week.minutes[key] * lived(index)) / 5) * 5])) as Record<(typeof MODALITIES)[number], number>);
+    return { ...FACTS, start, recent: [...RECENT, ...done], events: EVENTS.filter((event) => event.date >= start) };
+  };
+  const rebase = (roadmap: AcceptedRoadmap, facts: RoadmapFacts, extra: Partial<RoadmapChange> = {}) => patchRoadmap(roadmap, { id: `rebase-${facts.start}`, base: headOf(roadmap).id, at: facts.start, facts, unavailable: [], ...extra });
+  const taken = (value: ReturnType<typeof patchRoadmap>) => {
+    if (!value.committed) throw new Error(`${value.reason}: ${value.detail.join("; ")}`);
+    return value.roadmap;
+  };
+
+  it("is a revision of its own kind that drops the phases that are over, keeps the one under way from the next week, and leaves the first revision as it was", () => {
+    const original = first();
+    const before = structuredClone(original);
+    const next = taken(rebase(original, after(original, 3)));
+    const head = headOf(next);
+    expect(head).toMatchObject({ id: "r2", parent: "r1", cause: { kind: "rebase" } });
+    expect(head.skeleton.weeks[0]!.weekStart).toBe("2026-12-21");
+    expect(head.intents.map((entry) => entry.id)).toEqual(before.revisions[0]!.intents.filter((entry) => entry.until >= "2026-12-21").map((entry) => entry.id));
+    expect(head.intents[0]).toMatchObject({ from: "2026-12-21", role: "recovery" });
+    expect(original).toEqual(before);
+    // The phase under way is cut at the day the plan now starts, and keeps its end.
+    const mid = taken(rebase(original, after(original, 6)));
+    const under = headOf(mid).intents[0]!;
+    expect(under.from).toBe(weekStartOf(6));
+    expect(under.until).toBe(before.revisions[0]!.intents.find((entry) => entry.from <= weekStartOf(6) && weekStartOf(6) <= entry.until)!.until);
+  });
+
+  it("gives the weeks back as they were when the athlete lived the plan, at any point of the season", () => {
+    const original = first();
+    for (const count of [1, 2, 3, 5, 8, 12, 16, 22, 28]) {
+      const head = headOf(taken(rebase(original, after(original, count))));
+      const was = headOf(original).skeleton.weeks.slice(count);
+      expect(head.skeleton.weeks.map((week) => week.weekStart), `after ${count} weeks`).toEqual(was.map((week) => week.weekStart));
+      for (const [index, week] of head.skeleton.weeks.entries()) {
+        for (const key of MODALITIES) expect(Math.abs(week.minutes[key] - was[index]!.minutes[key]), `${key} in ${week.weekStart} after ${count} weeks`).toBeLessThanOrEqual(15);
+      }
+    }
+  });
+
+  it("climbs back from where the athlete was after weeks lived light, and never above what the plan was going to ask", () => {
+    const original = first();
+    const light = (index: number) => (index >= 5 && index <= 6 ? 0.5 : 1);
+    const head = headOf(taken(rebase(original, after(original, 7, light))));
+    const was = headOf(original).skeleton.weeks.slice(7);
+    expect(head.skeleton.weeks[0]!.total).toBeLessThan(was[0]!.total);
+    for (const [index, week] of head.skeleton.weeks.entries()) {
+      for (const key of MODALITIES) expect(week.minutes[key], `${key} in ${week.weekStart}`).toBeLessThanOrEqual(was[index]!.minutes[key] + 5);
+    }
+    expect(head.skeleton.weeks.at(-1)!.race).toBe(true);
+    expect(head.drift.bike).toBeLessThanOrEqual(0);
+  });
+
+  it("is committed once however often it arrives, refused against an older revision, and plain data", () => {
+    const original = first();
+    const facts = after(original, 4);
+    const once = taken(rebase(original, facts));
+    expect(rebase(once, facts)).toMatchObject({ committed: true, duplicate: true });
+    expect(patchRoadmap(once, { id: "x", base: "r1", at: "2026-12-28", facts: after(original, 5), unavailable: [] })).toMatchObject({ committed: false, reason: "stale" });
+    const restored = JSON.parse(JSON.stringify(original)) as AcceptedRoadmap;
+    expect(rebase(restored, facts)).toEqual(rebase(original, facts));
+    const again = taken(rebase(once, after(original, 6)));
+    expect(headOf(again)).toMatchObject({ id: "r3", parent: "r2" });
+    expect(patchRoadmap(again, { id: "back", base: "r3", at: "2027-01-10", facts: after(original, 4), unavailable: [] })).toMatchObject({ committed: false, reason: "needs-candidate" });
+  });
+
+  it("takes in what else changed with it, and refuses what a later start cannot carry: an event that came or went ahead, or none left", () => {
+    const original = first();
+    const facts = after(original, 4);
+    const both = taken(rebase(original, { ...facts, maxWeeklyMinutes: 400 }, { unavailable: [{ modality: "swim", from: "2027-02-01", until: "2027-02-14" }], statedWeeklyMinutes: 400 }));
+    expect(Math.max(...headOf(both).skeleton.weeks.map((week) => week.total))).toBeLessThanOrEqual(400);
+    expect(headOf(both).skeleton.weeks.filter((week) => week.weekStart >= "2027-02-01" && week.weekStart <= "2027-02-08").map((week) => week.minutes.swim)).toEqual([0, 0]);
+    const added = rebase(original, { ...facts, events: [...facts.events, { date: "2027-02-27", kind: "general", priority: "B", name: "new race" }] });
+    expect(added).toMatchObject({ committed: false, reason: "needs-candidate" });
+    expect(rebase(original, { ...facts, events: facts.events.slice(1) })).toMatchObject({ committed: false, reason: "needs-candidate" });
+    // An event that has passed is not a change.
+    expect(rebase(original, { ...facts, events: EVENTS })).toMatchObject({ committed: true });
+    const over = after(original, 31);
+    expect(rebase(original, { ...over, start: "2027-07-12", events: [] })).toMatchObject({ committed: false, reason: "failed" });
+    expect(rebase(original, { ...facts, start: "2026-12-23" })).toMatchObject({ committed: false, reason: "needs-candidate" });
+  });
+
+  it("holds for an athlete it was not written for: six weeks into a plan for a 100 km ride, lived as planned and lived light", () => {
+    const start = "2027-01-18";
+    const events: TrainingEvent[] = [{ date: "2027-06-12", kind: "ride", priority: "A", name: "100 km", minutes: 330 }];
+    const recent = Array.from({ length: 12 }, () => ({ strength: 60, run: 30, bike: 30 }));
+    const factsAt: RoadmapFacts = { start, events, recent, maxWeeklyMinutes: 330 };
+    const week = (index: number) => addDaysISO(start, index * 7);
+    count = 0;
+    const phases: PhaseIntent[] = [];
+    for (let block = 0; block < 4; block++) {
+      phases.push(phase("build", week(block * 4), addDaysISO(week(block * 4 + 2), 6), { strength: 60 + block * 5, run: 30 + block * 3, bike: 40 + block * 20 }, 60 + block * 25));
+      phases.push(phase("deload", week(block * 4 + 3), addDaysISO(week(block * 4 + 3), 6), { strength: 40, run: 20, bike: 30 }, 50));
+    }
+    phases.push(phase("build", week(16), addDaysISO(week(17), 6), { strength: 80, run: 40, bike: 120 }, 160));
+    phases.push(phase("taper", week(18), addDaysISO(week(18), 6), { strength: 55, run: 28, bike: 80 }, 110));
+    phases.push(phase("taper", week(19), addDaysISO(week(19), 6), { strength: 40, run: 20, bike: 50 }, 70));
+    phases.push(phase("taper", week(20), "2027-06-12", { strength: 25, run: 12, bike: 15 }, 30));
+    const original = accepted(acceptCandidate({ id: "held-out", phases }, { at: "2027-01-10", facts: factsAt, baseline: buildSkeleton({ start, events, recent, maxWeeklyMinutes: 330 }), statedWeeklyMinutes: 330 })).roadmap;
+    for (const lived of [() => 1, (index: number) => (index === 4 || index === 5 ? 0.4 : 1)]) {
+      const done = headOf(original).skeleton.weeks.slice(0, 6).map((entry, index) => Object.fromEntries(MODALITIES.map((key) => [key, Math.round((entry.minutes[key] * lived(index)) / 5) * 5])) as Record<(typeof MODALITIES)[number], number>);
+      const next = patchRoadmap(original, { id: "six", base: "r1", at: week(6), facts: { ...factsAt, start: week(6), recent: [...recent, ...done] }, unavailable: [], statedWeeklyMinutes: 330 });
+      if (!next.committed) throw new Error(`${next.reason}: ${next.detail.join("; ")}`);
+      const head = headOf(next.roadmap);
+      expect(head.skeleton.weeks[0]!.weekStart).toBe(week(6));
+      expect(Math.max(...head.skeleton.weeks.map((entry) => entry.total))).toBeLessThanOrEqual(330);
+      expect(head.skeleton.phases.at(-1)!.endDate).toBe("2027-06-12");
+    }
   });
 });

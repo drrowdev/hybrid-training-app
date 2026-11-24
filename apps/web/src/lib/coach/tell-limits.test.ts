@@ -191,6 +191,30 @@ describe("a plan within the time the athlete said they have", () => {
   });
 });
 
+describe("a first week against where the athlete is", () => {
+  const FACTS = { planStart: "2026-11-30", races: [], maxTrainingDays: 7, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [] };
+  const first = (minutes: number): CoachPlan => ({
+    goalAssessment: "", assumptions: [], questions: [], lifestyle: [], monitoring: [],
+    phases: [{ name: "Build", startDate: "2026-11-30", endDate: "2026-12-06", emphasis: [], weeklyHours: minutes / 60, rationale: "" }],
+    detailedWeeks: [{ weekStart: "2026-11-30", days: { Mon: [{ modality: "run", title: "run", minutes, intensity: "easy" }] } }],
+  });
+  const found = (minutes: number, baseline: number, startFromMinutes?: number) => auditPlan(first(minutes), { ...FACTS, baselineWeekMinutes: baseline, ...(startFromMinutes !== undefined ? { startFromMinutes } : {}) }).filter((finding) => finding.code.startsWith("load_")).map((finding) => `${finding.level} ${finding.code}`);
+
+  it("fails a jump of more than a seventh and half an hour, and does not read a start from a small base as one", () => {
+    expect(found(300, 240)).toEqual(["fail load_jump_from_baseline"]);
+    expect(found(270, 240)).toEqual([]);
+    expect(found(75, 50)).toEqual([]);
+    expect(found(100, 50)).toEqual(["fail load_jump_from_baseline"]);
+  });
+
+  it("reads the first week of a plan carried on from weeks gone by against the weeks just lived and not the typical week", () => {
+    expect(found(330, 245)).toEqual(["fail load_jump_from_baseline"]);
+    expect(found(330, 245, 320)).toEqual([]);
+    expect(found(330, 400, 330)).toEqual([]);
+    expect(found(200, 400, 330)).toEqual(["warn load_drop_from_baseline"]);
+  });
+});
+
 describe("what the plan takes from the athlete's own record", () => {
   it("takes the most they have averaged over four weeks in a row as what they sustain, and none from a record shorter than that", () => {
     const week = (minutes: number) => ({ strength: minutes });

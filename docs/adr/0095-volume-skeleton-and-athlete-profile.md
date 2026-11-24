@@ -539,9 +539,22 @@ with hand-written candidates, before any model is paid to write one.
   same 6 hours then cost 55 minutes of riding, with the cuts in strength (145) and swimming (175).
   Tests: a protected modality keeps at least what it kept unprotected, the week stays within the
   time, a floor is never broken, and breaking any of them fails.
-- **Next, in order.** A rebase as its own operation when the plan starts on a later day; a way to
-  choose between candidates; and putting the roadmap in the weekly review.
-
+- **Time passes** (`rebaseRoadmap`, reached by a change that starts the plan on a later day). The coach's
+  phases stay as proposed, those that are over are dropped and the one under way continues from the
+  next week; the weeks ahead are worked out from where the athlete is now, the last week they
+  lived, so a plan that was followed gives the same weeks back (within 15 minutes a modality, at
+  nine points of the season) and one that was lived light climbs back from there and never above
+  what it was going to ask. Events that are over are dropped; one that came or went in the weeks
+  ahead is not carried, it needs a new proposal. The first week of a carried-on plan is read
+  against the larger of the last two weeks lived, not the typical week, which made every plan
+  begun after a lighter stretch fail as a jump; and a rise of half an hour or less is no longer a
+  jump in the audit's first-week check, as it already was not in the week-to-week ramp. The
+  tests include an athlete the plan was not written for, six weeks in, lived as planned and lived
+  light; removing the start from where they are, the cut of the phase under way, the dropping of
+  past events or the check of events ahead each fails one.
+- **Next, in order.** A way to choose between candidates; putting the roadmap in the weekly review (a
+  rebase each week from what the athlete did); and a measure of whether these plans are better
+  than the skeleton's.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete

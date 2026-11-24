@@ -14,7 +14,7 @@ export type Revision = {
   id: string;
   parent: string | null;
   at: string;
-  cause: { kind: "candidate" | "baseline" | "absence" | "facts"; ref: string };
+  cause: { kind: "candidate" | "baseline" | "absence" | "facts" | "rebase"; ref: string };
   facts: RoadmapFacts;
   statedWeeklyMinutes?: number;
   plain: Skeleton;
@@ -53,8 +53,13 @@ const driftFrom = (first: Skeleton, now: Skeleton): ModalityMinutes => {
   return out;
 };
 
-const judge = (skeleton: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts, statedWeeklyMinutes: number | undefined): ContractFinding[] =>
-  skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}) });
+/** What the first week is read against for a plan carried on from weeks gone by: the larger of the last two weeks, as the ramp checks read it. */
+const startFrom = (facts: RoadmapFacts): number | undefined => (facts.level ? Math.max(0, ...facts.recent.slice(-2).map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0))) : undefined);
+
+const judge = (skeleton: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts, statedWeeklyMinutes: number | undefined): ContractFinding[] => {
+  const from = startFrom(facts);
+  return skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}) });
+};
 
 export type Accepted = { accepted: true; roadmap: AcceptedRoadmap; warnings: string[] };
 export type Refused = { accepted: false; reasons: string[] };
@@ -117,6 +122,16 @@ export type RoadmapChange = {
 
 const eventKey = (event: RoadmapFacts["events"][number]) => `${event.date} ${event.kind} ${event.priority}`;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** What changed in the events that are still to come from `from` on, as sentences: an event added or moved, or removed or moved. Events ridden through (priority C) are not what a plan is for. */
+const eventChanges = (was: RoadmapFacts, now: RoadmapFacts, from: string): string[] => {
+  const keys = (facts: RoadmapFacts) => new Set(facts.events.filter((event) => event.priority !== "C" && event.date >= from).map(eventKey));
+  const before = keys(was);
+  const after = keys(now);
+  return [
+    ...[...after].filter((key) => !before.has(key)).map((key) => `an event is added or moved: ${key}`),
+    ...[...before].filter((key) => !after.has(key)).map((key) => `an event is removed or moved: ${key}`),
+  ];
+};
 const byDate = (entries: readonly Unavailable[]) => [...entries].sort((a, b) => a.from.localeCompare(b.from) || (a.modality ?? "").localeCompare(b.modality ?? "") || a.until.localeCompare(b.until));
 
 /**
@@ -131,13 +146,10 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   const head = headOf(roadmap);
   if (change.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${change.base}, the roadmap is at ${head.id}`] };
 
-  const was = new Set(head.facts.events.filter((event) => event.priority !== "C").map(eventKey));
-  const now = new Set(change.facts.events.filter((event) => event.priority !== "C").map(eventKey));
-  const needs = [
-    ...[...now].filter((key) => !was.has(key)).map((key) => `an event is added or moved: ${key}`),
-    ...[...was].filter((key) => !now.has(key)).map((key) => `an event is removed or moved: ${key}`),
-    ...(change.facts.start !== head.facts.start ? [`the plan now starts ${change.facts.start}, not ${head.facts.start}`] : []),
-  ];
+  // A plan that starts on a later day carries on from the weeks that have gone: that is a rebase, which also takes in whatever else changed.
+  if (change.facts.start > head.facts.start) return rebaseRoadmap(roadmap, change);
+  const needs = eventChanges(head.facts, change.facts, head.facts.start);
+  if (change.facts.start < head.facts.start) needs.push(`the plan now starts ${change.facts.start}, before ${head.facts.start}`);
   if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
 
   // What the athlete can change is taken from the change; everything else the revision was worked out from stays as it was.
@@ -191,6 +203,44 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
     id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: revising.at, cause: { kind: "candidate", ref: revising.id }, facts: revising.facts,
     ...(revising.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: revising.statedWeeklyMinutes } : {}),
     plain, unavailable, skeleton, intents: revising.candidate.phases, reconciled, warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
+  };
+  return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
+}
+
+/**
+ * The roadmap carried forward to a later start, from what the athlete did in the weeks that have gone. The coach's phases stay as it proposed them,
+ * the ones that are over are dropped and the one that is under way continues from the next week; the weeks ahead are worked out from where the athlete
+ * is now (the last week they lived), so a plan that was followed gives the same weeks back, and one that was not climbs back from where they were, no
+ * higher than it was going to be. Anything else that changed comes in with it. It passes the same gate as any revision. An event that came or went in the
+ * weeks ahead is a change of what the plan is for and needs the coach to propose the season again.
+ */
+export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): Patched {
+  if (roadmap.revisions.some((revision) => revision.cause.ref === change.id)) return { committed: true, duplicate: true, roadmap };
+  const head = headOf(roadmap);
+  if (change.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${change.base}, the roadmap is at ${head.id}`] };
+  if (change.facts.start <= head.facts.start) return { committed: false, reason: "unchanged", detail: [`the plan does not start later than ${head.facts.start}`] };
+  const needs = eventChanges(head.facts, change.facts, change.facts.start);
+  if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
+  if (head.intents.length === 0) return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to carry forward"] };
+
+  const phases = head.intents.filter((phase) => phase.until >= change.facts.start).map((phase) => (phase.from < change.facts.start ? { ...phase, from: change.facts.start } : phase));
+  if (phases.length === 0) return { committed: false, reason: "failed", detail: [`every phase of the proposal is over by ${change.facts.start}`] };
+  const last = change.facts.recent.at(-1);
+  // Events that are over are not what the plan is for any more.
+  const facts: RoadmapFacts = { ...change.facts, events: change.facts.events.filter((event) => event.date >= change.facts.start), ...(last ? { level: last } : {}) };
+  const candidate: RoadmapCandidate = { id: head.cause.ref, phases };
+  const errors = checkCandidate(candidate, facts);
+  if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
+  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts);
+  const unavailable = byDate(change.unavailable);
+  const skeleton = withAbsences(plain, unavailable, facts.recent, facts.held);
+  const findings = judge(skeleton, unavailable, facts, change.statedWeeklyMinutes);
+  const failing = findings.filter((finding) => finding.level === "fail");
+  if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };
+  const next: Revision = {
+    id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: change.at, cause: { kind: "rebase", ref: change.id }, facts,
+    ...(change.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: change.statedWeeklyMinutes } : {}),
+    plain, unavailable, skeleton, intents: phases, reconciled, warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
   };
   return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
 }

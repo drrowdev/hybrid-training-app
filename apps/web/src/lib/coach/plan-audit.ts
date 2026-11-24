@@ -19,6 +19,8 @@ export type AuditFacts = {
   sessionLimits?: readonly SessionLimit[];
   /** Dates the athlete said they cannot do a kind of training, or any: no session of it is on them. */
   unavailable?: readonly Unavailable[];
+  /** What the first week is read against when the plan does not start from the athlete's typical week: the larger of the last two weeks they lived, for a plan carried on from weeks gone by. */
+  startFromMinutes?: number;
   /** The most minutes a week the athlete said they can train, when they said it. An assumed amount is not held against the plan. */
   statedWeeklyMinutes?: number;
   /** How far above the recent week the peak phase may be before it is a finding, as a multiple; 1.3 when not given. A plan for a long event needs more. */
@@ -177,9 +179,11 @@ function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
 
   if (facts.baselineWeekMinutes !== null) {
     const first = minutesOf(weeks[0]!);
-    const ratio = first / facts.baselineWeekMinutes;
-    const detail = `First week ${first} min against a recent ${facts.baselineWeekMinutes} min a week (${(ratio * 100).toFixed(0)}%).`;
-    if (ratio > BASELINE_HIGH) add("fail", "load_jump_from_baseline", detail);
+    const reference = facts.startFromMinutes ?? facts.baselineWeekMinutes;
+    const ratio = first / reference;
+    const detail = `First week ${first} min against ${facts.startFromMinutes !== undefined ? "the last weeks" : "a recent"} ${reference} min a week (${(ratio * 100).toFixed(0)}%).`;
+    // A rise of half an hour or less is a start from a small base, as in the week-to-week ramp, and not a jump.
+    if (ratio > BASELINE_HIGH && first - reference > RAMP_FLOOR_MINUTES) add("fail", "load_jump_from_baseline", detail);
     else if (ratio < BASELINE_LOW) add("warn", "load_drop_from_baseline", detail);
   }
 }
