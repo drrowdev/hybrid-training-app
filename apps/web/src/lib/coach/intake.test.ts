@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assembleCoachContext } from "./context";
-import { intakeToLedger } from "./intake";
+import { commitmentsFromIntake, intakeToLedger } from "./intake";
 import { prepareModelPayload } from "./outbound";
 
 // A fictional intake in the same shape the real one has.
@@ -65,6 +65,13 @@ describe("intake to memory", () => {
   it("keeps the athlete's statement that two sessions in a day are allowed as a structured fact, and not the assistant's preference", () => {
     const schedule = intakeToLedger(intake, "2026-11-22").find((entry) => entry.topic === "schedule");
     expect(schedule?.data).toEqual({ swimWithHybridWorkout: "allowed", allowsTwoADays: true, athleteStatement: "fine with two-a-days" });
+  });
+
+  it("reads the weekly minutes the athlete says they commit to, and nothing they only suggested or that is not a modality", () => {
+    const entry = { modality: "mobility", minutesPerWeek: 75, provenance: "reported" };
+    expect(commitmentsFromIntake({ commitments: [entry, { ...entry, modality: "swim", minutesPerWeek: 80 }, { ...entry, minutesPerWeek: 15 }] })).toEqual({ mobility: 90, swim: 80 });
+    expect(commitmentsFromIntake({ commitments: [{ ...entry, provenance: "suggested" }, { ...entry, modality: "bike" }, { ...entry, minutesPerWeek: 0 }, { ...entry, minutesPerWeek: "75" }] })).toEqual({});
+    expect(commitmentsFromIntake({})).toEqual({});
   });
 
   it("DC-K4 keeps the findings out of the request even when the athlete has consented to health data", () => {

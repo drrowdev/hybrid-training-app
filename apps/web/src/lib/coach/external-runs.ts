@@ -6,6 +6,11 @@ import type { RunnerProfile } from "./run-profile";
  * What the head coach is told when another coach, such as the Runna app, programs the athlete's runs: the
  * days they usually run, how long, and how much they have been running. Watch data only, so it goes with Garmin consent.
  */
+/** The athlete's own statement of their run days beats the days the watch history suggests. */
+export function withStatedRunDays(profile: RunnerProfile, days: RunnerProfile["usualRunDays"] | undefined): RunnerProfile {
+  return days && days.length > 0 ? { ...profile, usualRunDays: days } : profile;
+}
+
 export function externalRunsBrief(profile: RunnerProfile): SpecialistBrief {
   return {
     kind: "external-runs",

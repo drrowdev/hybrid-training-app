@@ -137,6 +137,23 @@ describe("progression skeleton", () => {
     for (const week of weighed.weeks) expect(week.effort).toBeLessThanOrEqual(weighed.baseline.effort * 1.25 + 25);
   });
 
+  it("mixes the typical week to include what the athlete says they commit to, without making it any bigger", () => {
+    const given = { ...CASES[0]!, recent: steady(12, { strength: 150, run: 40, swim: 40, hyrox: 30, mobility: 40 }) };
+    const plain = buildSkeleton(given);
+    expect(plain.baseline.mobility).toBe(40);
+    const committed = buildSkeleton({ ...given, commitments: { mobility: 75, swim: 80 } });
+    expect(committed.baseline.mobility).toBe(75);
+    expect(committed.baseline.swim).toBe(80);
+    expect(committed.baseline.strength).toBeLessThan(plain.baseline.strength);
+    expect(Math.abs(committed.baseline.total - plain.baseline.total)).toBeLessThanOrEqual(10);
+    expect(committed.baseline.total).toBe(MODALITIES.reduce((sum, key) => sum + committed.baseline[key], 0));
+    // More commitments than the week has room for are met in proportion, not past what the athlete has shown.
+    const crowded = buildSkeleton({ ...given, commitments: { mobility: 400, swim: 400 } });
+    expect(Math.abs(crowded.baseline.total - plain.baseline.total)).toBeLessThanOrEqual(15);
+    expect(findingsOf(given, committed)).toEqual([]);
+    expect(buildSkeleton({ ...given, commitments: { mobility: 0 } })).toEqual(plain);
+  });
+
   it("rebuilds a modality the athlete has let slip faster, within the room the whole week allows, and no further than they have sustained", () => {
     const given = { ...CASES[0]!, recent: steady(8, { strength: 120, run: 30, swim: 60 }) };
     const usual = buildSkeleton(given);

@@ -37,6 +37,12 @@ describe("coach task prompts", () => {
     expect(coachSystemPrompt(true, undefined, false, true)).not.toContain("under the other coach");
   });
 
+  it("leaves the size of a taper to the skeleton when the application sets the volume", () => {
+    expect(planTask(task)).toContain("at least 20% below");
+    expect(planTask({ ...task, withSkeleton: true })).not.toContain("at least 20% below");
+    expect(planTask({ ...task, withSkeleton: true })).toContain("no gaps and no overlaps");
+  });
+
   it("keeps every task short enough for the provider to send whole, so no instruction is cut off", () => {
     const weeks = Array.from({ length: 12 }, (_, index) => `2027-01-${String(index + 4).padStart(2, "0")}`);
     for (const text of [planTask({ ...task, detailedWeekStarts: weeks, withParts: true }), reviewTask({ ...task, detailedWeekStarts: weeks, withParts: true }), planTask({ ...task, detailedWeekStarts: weeks, withParts: true, withSpecialists: true }), reviewTask({ ...task, detailedWeekStarts: weeks, withParts: true, withSpecialists: true })]) {

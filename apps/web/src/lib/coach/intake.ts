@@ -1,5 +1,6 @@
 import { GARMIN_MODALITIES, WATCH_WEEKDAYS, type GarminModality, type WatchRule } from "./garmin-modality";
 import { appendMemory, type MemoryEntry, type MemoryLedger } from "./memory";
+import type { Day, Modality } from "./plan-eval";
 
 type Row = Record<string, unknown>;
 const pick = (source: Row, keys: string[]) => Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
@@ -7,6 +8,25 @@ const reported = (item: Row) => item["provenance"] === "reported";
 
 /** Keeps the body region and drops a parenthesised label, which is where diagnoses tend to sit. */
 const region = (area: unknown): string => String(area).replace(/\s*\([^)]*\)/g, "").trim();
+
+/** The days the athlete says their runs are on, as `runSchedule.days`; these beat the days the watch history suggests. */
+export function runDaysFromIntake(intake: Row): Day[] | undefined {
+  const schedule = (intake["runSchedule"] ?? {}) as Row;
+  const days = Array.isArray(schedule["days"]) ? (schedule["days"] as unknown[]).filter((day): day is Day => WATCH_WEEKDAYS.includes(day as string)) : [];
+  return reported(schedule) && days.length > 0 ? days : undefined;
+}
+
+/** Minutes a week the athlete says are a regular commitment in a modality, as `commitments`: a class they attend, the swims they do. */
+export function commitmentsFromIntake(intake: Row): Partial<Record<Modality, number>> {
+  const out: Partial<Record<Modality, number>> = {};
+  for (const entry of Array.isArray(intake["commitments"]) ? (intake["commitments"] as Row[]) : []) {
+    const minutes = entry["minutesPerWeek"];
+    if (!reported(entry) || typeof minutes !== "number" || !(minutes > 0) || !["strength", "run", "hyrox", "swim", "mobility"].includes(entry["modality"] as string)) continue;
+    const key = entry["modality"] as Modality;
+    out[key] = (out[key] ?? 0) + minutes;
+  }
+  return out;
+}
 
 /**
  * What the athlete has said about a watch sport that does not say what the session was, as `watchClassification`: for example

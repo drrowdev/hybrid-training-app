@@ -74,6 +74,11 @@ export type SkeletonInput = {
    * judged on effort, so minutes of an easy modality do not use up room that hard work needs. 1 for every modality when not given.
    */
   weights?: ModalityMinutes;
+  /**
+   * Minutes a week the athlete says are a regular commitment in a modality, such as a class or their swims. The typical week
+   * is mixed to include them, without being any bigger than the recent weeks show.
+   */
+  commitments?: Partial<ModalityMinutes>;
   /** The most of each modality the athlete has sustained, in minutes a week. A modality may be built up to this as well as to its usual multiple of the typical week. */
   demonstrated?: Partial<ModalityMinutes>;
   /** The readiness load factor: below 1 the first week is that share of the typical week, and the weeks after climb back to it. */
@@ -120,6 +125,23 @@ function trimTo(minutes: ModalityMinutes, limit: number): ModalityMinutes {
   return trimmed;
 }
 
+/**
+ * Raises each modality the athlete commits to up to the commitment, paid for by the modalities that are above their own, so that the
+ * typical week is as big as the athlete has shown it to be, only mixed differently. Short of room, the commitments are met in proportion.
+ */
+function withCommitments(baseline: ModalityMinutes & { total: number }, committed: ModalityMinutes): ModalityMinutes & { total: number } {
+  const need = MODALITIES.reduce((sum, key) => sum + Math.max(0, committed[key] - baseline[key]), 0);
+  const spare = MODALITIES.reduce((sum, key) => sum + Math.max(0, baseline[key] - committed[key]), 0);
+  if (need <= 0 || spare <= 0) return baseline;
+  const moved = Math.min(need, spare);
+  const out = zero();
+  for (const key of MODALITIES) {
+    const change = committed[key] > baseline[key] ? ((committed[key] - baseline[key]) * moved) / need : (-(baseline[key] - committed[key]) * moved) / spare;
+    out[key] = round5(baseline[key] + change);
+  }
+  return { ...out, total: total(out) };
+}
+
 /** One week's step up from `before` towards `target`, in fives: no modality, and not the whole week, rises faster than the evaluator allows. */
 function climbStep(before: ModalityMinutes, target: ModalityMinutes, totalLimit = Infinity): ModalityMinutes {
   const next = zero();
@@ -141,7 +163,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const unweigh = (effort: ModalityMinutes): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(effort[key] / weights[key])])) as ModalityMinutes;
   const recent = input.recent.map(weigh);
   const demonstrated = weigh(input.demonstrated ?? {});
-  const baseline = baselineFrom(recent);
+  const baseline = withCommitments(baselineFrom(recent), weigh(input.commitments ?? {}));
   if (baseline.total <= 0) throw new Error("A skeleton needs some recent training to start from.");
   const cap = input.maxWeeklyMinutes ?? DEFAULT_MAX_WEEKLY_MINUTES;
   const weekCount = weeksBetween(input.start, mondayOf(lastRace)) + 1;

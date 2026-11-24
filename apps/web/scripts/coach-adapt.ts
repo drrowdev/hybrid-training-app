@@ -103,7 +103,7 @@ async function main(): Promise<void> {
 
   const weekStarts = [0, 1, 2, 3].map((index) => addDaysToYmd(from, index * 7));
   const planning = { today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, withParts, withSpecialists: specialists || externalRuns };
-  const task = scenario === "illness" || scenario === "symptom" ? reviewTask(planning) : planTask(planning);
+  const task = scenario === "illness" || scenario === "symptom" ? reviewTask(planning) : planTask({ ...planning, withSkeleton: skeleton !== null });
 
   const history = liftHistoryFromExport(raw);
   const seen = baselineWeekMinutes(load, today);

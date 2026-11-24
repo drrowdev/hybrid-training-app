@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
-import { watchRulesFromIntake } from "../src/lib/coach/intake";
+import { commitmentsFromIntake, watchRulesFromIntake } from "../src/lib/coach/intake";
 import { fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
 import { readinessFromGarmin } from "../src/lib/coach/readiness";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
@@ -28,7 +28,9 @@ const start = option("start") ?? addDaysToYmd(mondayOfYmd(asOf), 7);
 const races = scenario ? [SYNTHETIC_RACE.date] : (option("races") ?? "").split(",").filter(Boolean);
 const max = option("max");
 const intakePath = option("intake");
-const rules = intakePath ? watchRulesFromIntake(JSON.parse(readFileSync(intakePath, "utf8")) as Record<string, unknown>) : undefined;
+const intake = intakePath ? (JSON.parse(readFileSync(intakePath, "utf8")) as Record<string, unknown>) : undefined;
+const rules = intake ? watchRulesFromIntake(intake) : undefined;
+const commitments = intake ? commitmentsFromIntake(intake) : undefined;
 
 // The typical week is the last weeks; what a minute costs and what the athlete has sustained come from the whole history.
 const history = fusedWeeklyLoad(raw, 110, rules);
@@ -42,7 +44,7 @@ console.log("week        " + MODALITIES.map((key) => key.padStart(8)).join("") +
 for (const week of recent.slice(-6)) row("recent    ", week, Object.values(week).reduce((sum, value) => sum + value, 0));
 const readiness = readinessFromGarmin(garminSummaryFromExport(raw), asOf);
 console.log(`readiness ${readiness.state}, load factor ${readiness.loadFactor}`);
-const skeleton = buildSkeleton({ start, races, recent, weights, demonstrated, startFactor: readiness.loadFactor, ...(max ? { maxWeeklyMinutes: Number(max) } : {}) });
+const skeleton = buildSkeleton({ start, races, recent, weights, demonstrated, ...(commitments ? { commitments } : {}), startFactor: readiness.loadFactor, ...(max ? { maxWeeklyMinutes: Number(max) } : {}) });
 row("baseline  ", skeleton.baseline, skeleton.baseline.total, `effort ${skeleton.baseline.effort}`);
 for (const week of skeleton.weeks) row(week.weekStart.slice(5) + (week.race ? "*" : " ") + "     ", week.minutes, week.total, `${week.kind}, effort ${week.effort}`);
 console.log("phases: " + skeleton.phases.map((phase) => `${phase.kind} ${phase.startDate.slice(5)}..${phase.endDate.slice(5)} ${phase.weeklyHours}h`).join(" | "));

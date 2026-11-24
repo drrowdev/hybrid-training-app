@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkExternalRuns, externalRunsBrief } from "./external-runs";
+import { checkExternalRuns, externalRunsBrief, withStatedRunDays } from "./external-runs";
+import { runDaysFromIntake } from "./intake";
 import type { CoachPlan, PlanSession } from "./plan-eval";
 import { prepareModelPayload } from "./outbound";
 import { runnerProfileFromExport } from "./run-profile";
@@ -18,6 +19,18 @@ describe("runs programmed by another coach", () => {
     const consent = (garmin: boolean) => prepareModelPayload({ today: "2027-01-17", context: { questions: [] } as never, memory: [], limitations: [], brief }, { granted: false, garmin }).payload.brief;
     expect(consent(false)).toEqual({ kind: "external-runs" });
     expect(JSON.stringify(consent(true))).toContain("usualRunDays");
+  });
+
+  it("uses the days the athlete says they run over the days the watch suggests, and only when they said it", () => {
+    const stated = runDaysFromIntake({ runSchedule: { days: ["Mon", "Thu", "Sunday"], provenance: "reported" } });
+    expect(stated).toEqual(["Mon", "Thu"]);
+    expect(runDaysFromIntake({ runSchedule: { days: ["Mon"], provenance: "suggested" } })).toBeUndefined();
+    expect(runDaysFromIntake({})).toBeUndefined();
+    const own = withStatedRunDays(profile, stated);
+    expect(externalRunsBrief(own)).toMatchObject({ garmin: { usualRunDays: ["Mon", "Thu"] } });
+    expect(checkExternalRuns(plan({ Mon: [run()], Thu: [run()] }), own)).toEqual([]);
+    expect(checkExternalRuns(plan({ Wed: [run()] }), own).map((finding) => finding.code)).toEqual(["external_run_day"]);
+    expect(withStatedRunDays(profile, undefined)).toBe(profile);
   });
 
   it("fails a run that was prescribed and warns about a run on a day the athlete does not usually run", () => {

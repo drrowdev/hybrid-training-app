@@ -1,13 +1,21 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addDaysToYmd, mondayOfYmd } from "../src/lib/dates";
-import { COACH_SYSTEM_PROMPT, planTask } from "../src/lib/coach/coach-prompts";
+import { coachSystemPrompt, planTask } from "../src/lib/coach/coach-prompts";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
-import { intakeToLedger, watchRulesFromIntake } from "../src/lib/coach/intake";
+import { commitmentsFromIntake, intakeToLedger, runDaysFromIntake, watchRulesFromIntake } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
-import { parsePlan } from "../src/lib/coach/plan-eval";
+import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
+import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
+import { evaluateProgression } from "../src/lib/coach/progression-eval";
+import { buildSkeleton } from "../src/lib/coach/progression-skeleton";
+import { fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
+import { readinessFromGarmin } from "../src/lib/coach/readiness";
+import { checkExternalRuns, externalRunsBrief, withStatedRunDays } from "../src/lib/coach/external-runs";
+import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
+import { applySkeleton, checkSkeleton, demonstratedPeaks, effortWeights, recentWeeksByModality, withSkeleton } from "../src/lib/coach/skeleton-plan";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
@@ -20,6 +28,8 @@ import type { Trigger } from "../src/lib/coach/triggers";
 // --consent shares health information; --garmin shares data from the athlete's Garmin account.
 // --parts asks for each session's exercises from the app's movement catalog, so the plan can be applied.
 // --today=YYYY-MM-DD plans as of that date instead of the day of the export.
+// --skeleton has the application set the volume of every week to the last race and the head coach write inside it (ADR 0095).
+// --external-runs reserves the runs another coach programs (the Runna app) instead of prescribing them.
 const args = process.argv.slice(2);
 const files = args.filter((arg) => !arg.startsWith("--"));
 const flags = new Set(args.filter((arg) => arg.startsWith("--") && !arg.includes("=")));
@@ -45,28 +55,46 @@ async function main(): Promise<void> {
   const memory = intakeToLedger(intake, today);
   const consent = flags.has("--consent");
   const withParts = flags.has("--parts");
+  const externalRuns = flags.has("--external-runs");
+  const withSkeletonFlag = flags.has("--skeleton");
   const catalog = seedCatalog();
+
+  const rules = watchRulesFromIntake(intake);
+  const events = ((intake["goals"] as { events: { date: string; name?: string; provenance?: string }[] }).events).filter((event) => event.provenance === "reported" || event.provenance === undefined);
+  const lastRace = events.map((event) => event.date).sort().at(-1)!;
+  const from = addDaysToYmd(mondayOfYmd(today), 7);
+  const history = fusedWeeklyLoad(raw, 110, rules);
+  const recent = recentWeeksByModality(history.slice(-12), today);
+  const garminSummary = garminSummaryFromExport(raw, rules);
+  const readiness = readinessFromGarmin(garminSummary, today);
+  const skeleton = withSkeletonFlag
+    ? buildSkeleton({ start: from, races: events.map((event) => event.date), recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, today), commitments: commitmentsFromIntake(intake), startFactor: readiness.loadFactor })
+    : null;
+  const runner = withStatedRunDays(runnerProfileFromExport(raw, today), runDaysFromIntake(intake));
+  const baseBrief = externalRuns ? externalRunsBrief(runner) : undefined;
+  const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness) : baseBrief;
 
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: triggers,
     training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw),
-    garmin: garminSummaryFromExport(raw, watchRulesFromIntake(intake)) ?? undefined,
+    garmin: garminSummary ?? undefined,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     ...(withParts ? { catalog: catalogLines(catalog) } : {}),
+    ...(brief ? { brief } : {}),
   }, { granted: consent, garmin });
 
-  const lastRace = (intake["goals"] as { events: { date: string }[] }).events.map((event) => event.date).sort().at(-1)!;
-  const from = addDaysToYmd(mondayOfYmd(today), 7);
   const weekStarts = [0, 1, 2, 3].map((index) => addDaysToYmd(from, index * 7));
-  const task = planTask({ today, from, to: lastRace, detailedWeekStarts: weekStarts, withParts });
+  const task = planTask({ today, from, to: lastRace, detailedWeekStarts: weekStarts, withParts, withSpecialists: externalRuns, withSkeleton: skeleton !== null });
+  const system = coachSystemPrompt(false, undefined, externalRuns, skeleton !== null);
 
   const folder = join(process.cwd(), ".cache", "coach-run");
   mkdirSync(folder, { recursive: true });
-  const payloadFile = join(folder, `payload${consent ? "-with-health" : "-training-only"}${garmin ? "-garmin" : ""}${withParts ? "-parts" : ""}.json`);
+  const suffix = `${consent ? "-with-health" : "-training-only"}${garmin ? "-garmin" : ""}${withParts ? "-parts" : ""}${externalRuns ? "-ext" : ""}${skeleton ? "-sk" : ""}`;
+  const payloadFile = join(folder, `payload${suffix}.json`);
   writeFileSync(payloadFile, JSON.stringify(prepared.payload, null, 2));
 
   const { manifest } = prepared;
-  const estimatedInput = Math.ceil((Buffer.byteLength(prepared.body) + Buffer.byteLength(COACH_SYSTEM_PROMPT) + Buffer.byteLength(task)) / 3);
+  const estimatedInput = Math.ceil((Buffer.byteLength(prepared.body) + Buffer.byteLength(system) + Buffer.byteLength(task)) / 3);
   console.log(JSON.stringify({
     mode: flags.has("--send") ? "send" : "dry run, nothing sent", consentToHealthData: consent, consentToGarminData: garmin, tiers: manifest.tiers, fields: manifest.fields,
     memoryEntries: manifest.memoryEntries, withheld: manifest.withheld, bytes: manifest.bytes, sha256: manifest.sha256.slice(0, 16),
@@ -77,17 +105,41 @@ async function main(): Promise<void> {
   }, null, 2));
   if (!flags.has("--send")) return;
 
-  const result = await askCoach(coachConfigFromEnv(process.env, "plan"), { system: COACH_SYSTEM_PROMPT, task, prepared, day: today }, { ledger: memoryLedger() });
-  const replyFile = join(folder, withParts ? "plan-reply-parts.json" : "plan-reply.json");
+  const result = await askCoach(coachConfigFromEnv(process.env, "plan"), { system, task, prepared, day: today }, { ledger: memoryLedger() });
+  const replyFile = join(folder, `plan-reply${withParts ? "-parts" : ""}${externalRuns ? "-ext" : ""}${skeleton ? "-sk" : ""}.json`);
   writeFileSync(replyFile, result.text);
   const parsed = parsePlan(result.text);
   const partFindings = withParts && "plan" in parsed ? checkSessionParts(parsed.plan, catalog, triggers, weekStarts) : [];
+  const checks: string[] = [];
+  if ("plan" in parsed) {
+    let plan: CoachPlan = parsed.plan;
+    if (skeleton) {
+      const applied = applySkeleton(plan, skeleton);
+      plan = applied.plan;
+      const budget = checkSkeleton(plan, skeleton, { ...(externalRuns ? { skip: ["run" as const] } : {}), weekStarts });
+      for (const finding of [...applied.findings, ...budget]) checks.push(`skeleton ${finding.level} ${finding.code} ${finding.where}: ${finding.detail}`);
+      writeFileSync(replyFile.replace(".json", "-applied.json"), JSON.stringify(plan, null, 2));
+    }
+    if (externalRuns) for (const finding of checkExternalRuns(plan, runner, weekStarts)) checks.push(`external runs ${finding.level} ${finding.code} ${finding.where}: ${finding.detail}`);
+    const prior = recent.map((week) => Object.values(week).reduce((sum, value) => sum + value, 0));
+    for (const finding of evaluateProgression(plan, { priorWeeklyMinutes: prior, priorByModality: recent, races: events.map((event) => ({ date: event.date })) }).filter((entry) => entry.level !== "info")) checks.push(`progression ${finding.level} ${finding.code}: ${finding.detail}`);
+    const facts: AuditFacts = {
+      planStart: from, races: events.map((event) => ({ date: event.date, name: event.name ?? "race" })), baselineWeekMinutes: skeleton ? skeleton.baseline.total : null,
+      maxTrainingDays: typeof profile["training_days_per_week"] === "number" ? (profile["training_days_per_week"] as number) : 6, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0,
+      restricted: triggers.flatMap((trigger) => (trigger.patterns ?? []).map((pattern) => ({ label: trigger.label, pattern }))), held: [], mustKeep: null, evidence: [],
+    };
+    const audited: CoachPlan = { ...plan, detailedWeeks: plan.detailedWeeks.filter((week) => weekStarts.includes(week.weekStart)) };
+    const counts = summariseFindings(auditPlan(audited, facts));
+    checks.push(`audit ${counts.fail} fail, ${counts.warn} warn`);
+    for (const finding of auditPlan(audited, facts).filter((entry) => entry.level !== "info")) checks.push(`audit ${finding.level} ${finding.scope}/${finding.code}: ${finding.detail}`);
+  }
   console.log(JSON.stringify({
     replyFile, tokensIn: result.inputTokens, tokensOut: result.outputTokens, costUsd: +result.costUsd.toFixed(4), requestId: result.requestId,
     reply: "plan" in parsed
       ? { phases: parsed.plan.phases.length, detailedWeeks: parsed.plan.detailedWeeks.length, questions: parsed.plan.questions.length, assumptions: parsed.plan.assumptions.length }
       : { schemaErrors: parsed.errors },
     ...(withParts ? { parts: partFindings.map((finding) => `${finding.level} ${finding.code} ${finding.where}: ${finding.detail}`) } : {}),
+    checks,
   }, null, 2));
 }
 

@@ -47,6 +47,7 @@ export const EXTERNAL_RUN_RULES = [
 export const SKELETON_RULES = [
   "The volume of the plan is set by the application from the athlete's own recent weeks, in brief.training.skeleton: for every week to the last race the minutes of each modality (strength, run, hyrox, swim, mobility), and the phases. You never set or change it. HYROX minutes are station work, rowing and cycling; mobility is classes and walks.",
   "Write exactly the skeleton's phases, in order, with its dates and weeklyHours. Name a phase by what it is, so a lighter phase is called Deload, Taper, Recovery or Return, and give each emphasis and a rationale of one or two sentences on why that kind of week suits the athlete now. Phase text says what the phase is for and never states minutes or hours: the skeleton holds every week's volume.",
+  "A building week after a deload or recovery week returns to the level before it; that is not a rise from the lighter week, and it is not yours to smooth. The skeleton also sets the size of each taper and race week.",
   "In each detailed week the sessions of a modality add up to that week's minutes for it, within 10%; a race day is a session on top. When brief.health.readiness is present the skeleton's first weeks are already eased for it: say so in goalAssessment and name the signals. A detailed week the skeleton does not suit, because of illness, symptoms, travel, a limitation, something in memory, or what the data shows (a lift that has stalled or fallen, effort rising, poor sleep, heart-rate variability or resting heart rate off), may differ: ease it as you would without a skeleton, and name the signal. List each such week under adjustments as {\"weekStart\": \"YYYY-MM-DD\", \"why\": string}, and add adjustments to the reply only then. A week that is not detailed follows the skeleton and is never adjusted.",
 ];
 
@@ -61,7 +62,7 @@ export function coachSystemPrompt(withSpecialists: boolean, reviewRules?: readon
   return owner.length + fixed.length > 0 ? [COACH_SYSTEM_PROMPT, ...owner, ...fixed].join("\n") : COACH_SYSTEM_PROMPT;
 }
 
-export type PlanTask = { today: string; from: string; to: string; detailedWeekStarts: readonly string[]; withParts?: boolean; /** Run sessions are left unwritten: a running specialist writes them, or another coach programs them. */ withSpecialists?: boolean };
+export type PlanTask = { today: string; from: string; to: string; detailedWeekStarts: readonly string[]; withParts?: boolean; /** The volume of every week, tapers included, is set by the application, so the plan is not asked to size a taper itself. */ withSkeleton?: boolean; /** Run sessions are left unwritten: a running specialist writes them, or another coach programs them. */ withSpecialists?: boolean };
 
 /** What a session's parts are, in the words the coach is given; each exercise is one the app can run and log. */
 export const PARTS_RULE = [
@@ -86,7 +87,9 @@ export function planTask(task: PlanTask): string {
 
 function planRules(task: PlanTask): string[] {
   return [
-    "- phases cover every day from " + task.from + " through " + task.to + " with no gaps and no overlaps, and include a taper into each race you decide to target; in a taper phase weeklyHours, race day included, is at least 20% below the build before it.",
+    task.withSkeleton
+      ? "- phases cover every day from " + task.from + " through " + task.to + " with no gaps and no overlaps."
+      : "- phases cover every day from " + task.from + " through " + task.to + " with no gaps and no overlaps, and include a taper into each race you decide to target; in a taper phase weeklyHours, race day included, is at least 20% below the build before it.",
     `- detailedWeeks contains exactly the weeks starting ${task.detailedWeekStarts.join(", ")} and no others, within the schedule and limits in the athlete context; phases carry the rest of the plan.`,
     "- Start goalAssessment with the athlete's recent weekly training load from the data and the load of your first week. Explain any change of more than 20%. Account for every recurring commitment in memory, and ask about load in the data that nothing explains.",
     "- Give goalAssessment (is each target realistic from the numbers, and what it would take), assumptions, questions, lifestyle (how the plan deals with their work and recovery) and monitoring (what you will watch and what would change the plan).",
