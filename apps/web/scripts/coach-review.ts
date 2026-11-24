@@ -6,7 +6,7 @@ import { coachSystemPrompt, reviewPatchTask } from "../src/lib/coach/coach-promp
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
-import { intakeToLedger } from "../src/lib/coach/intake";
+import { intakeToLedger, watchRulesFromIntake } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
 import { diffPlans } from "../src/lib/coach/plan-diff";
@@ -70,7 +70,7 @@ async function main(): Promise<void> {
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const catalog = seedCatalog();
-  const garmin = garminSummaryFromExport(raw);
+  const garmin = garminSummaryFromExport(raw, watchRulesFromIntake(intake));
   const training = trainingSummaryFromExport(raw);
   const review = planVsActual(before, garmin, training, today);
   const roadmap = startRoadmap(before, "2027-01-17");

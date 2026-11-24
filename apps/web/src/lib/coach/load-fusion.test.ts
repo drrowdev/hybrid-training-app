@@ -44,6 +44,28 @@ describe("fused weekly load", () => {
     expect(fusedWeeklyLoad({})).toEqual([]);
   });
 
+  it("keeps what the watch says each activity cost, with the minutes it covers, and leaves out an activity with no load", () => {
+    const withLoad = (startedAt: string, sport: string, minutes: number, points: number) => ({ ...watch(startedAt, sport, minutes), summary: { activityTrainingLoad: points } });
+    const load = fusedWeeklyLoad(exportOf({ garmin_activities: [withLoad("2026-11-17T15:00:00Z", "running", 20, 91), withLoad("2026-11-19T15:00:00Z", "running", 40, 40), watch("2026-11-20T15:00:00Z", "running", 30)] }));
+    expect(week(load, "2026-11-16").load).toEqual({ run: { points: 131, minutes: 60 } });
+    expect(week(load, "2026-11-16").byModality).toEqual({ run: 90 });
+  });
+
+  it("counts indoor cardio as a class only in the slot the athlete named, in their own time zone, and as HYROX-style work otherwise", () => {
+    const rules = [{ sport: "indoor_cardio", otherwise: "hyrox" as const, classes: [{ name: "gymnastics", weekday: "Wed" as const, from: "17:00", to: "23:00" }] }];
+    const profile = { timezone: "Europe/Helsinki" };
+    const load = fusedWeeklyLoad(exportOf({
+      profile,
+      garmin_activities: [
+        watch("2026-11-18T17:05:00Z", "indoor_cardio", 76), // Wednesday 19:05 in Helsinki
+        watch("2026-11-17T12:36:00Z", "indoor_cardio", 20), // Tuesday afternoon
+        watch("2026-11-18T08:00:00Z", "indoor_cardio", 30), // Wednesday 10:00: before the class
+      ],
+    }), 12, rules);
+    expect(week(load, "2026-11-16").byModality).toEqual({ other: 76, hyrox: 50 });
+    expect(week(fusedWeeklyLoad(exportOf({ garmin_activities: [watch("2026-11-17T12:36:00Z", "indoor_cardio", 20)] })), "2026-11-16").byModality).toEqual({ other: 20 });
+  });
+
   it("takes the baseline from the last complete weeks only", () => {
     const load = fusedWeeklyLoad(exportOf({
       garmin_activities: [

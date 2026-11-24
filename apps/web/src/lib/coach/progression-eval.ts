@@ -128,9 +128,10 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
     const hours = building.map((phase) => phase.weeklyHours);
     const spread = (Math.max(...hours) - Math.min(...hours)) / Math.min(...hours);
     if (totalWeeks >= FLAT_MIN_WEEKS && spread < FLAT_PHASE_SPREAD) add("warn", "macro", "flat_volume", `${totalWeeks} weeks of building phases within ${Math.round(spread * 100)}% of each other: no progressive overload across the phases.`);
-    // The last of any phases level with the highest, so a later build that matches an earlier peak is not a peak that came too early.
+    // The last of any phases within 5% of the highest, so a later build that nearly matches an earlier peak, as after a race part-way
+    // through, is not a peak that came too early.
     const highest = Math.max(...hours);
-    const peakIndex = hours.findLastIndex((value) => value >= highest * 0.98);
+    const peakIndex = hours.findLastIndex((value) => value >= highest * 0.95);
     if (building.length - 1 - peakIndex >= PEAK_EARLY_PHASES) add("warn", "macro", "peak_too_early", `The highest phase (${building[peakIndex]!.name}, ${hours[peakIndex]} h) is ${building.length - 1 - peakIndex} phases before the end of the build.`);
     const first = context.priorWeeklyMinutes.length > 0 ? (mean(context.priorWeeklyMinutes.slice(-4)) ?? 0) / 60 : hours[0]!;
     add("info", "macro", "net_growth", `Weekly hours from ${first.toFixed(1)} (recent) to a peak of ${Math.max(...hours).toFixed(1)} over ${totalWeeks} building weeks.`);

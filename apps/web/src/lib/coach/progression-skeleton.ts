@@ -52,9 +52,10 @@ export const RACE_MINUTES = 90;
 
 /** A return week is one of those that climb back to the level the plan is built from, after a recovery week or a poor start. */
 export type SkeletonKind = "build" | "deload" | "taper" | "recovery" | "return";
-export type SkeletonWeek = { weekStart: string; kind: SkeletonKind; race: boolean; phase: number; minutes: ModalityMinutes; total: number };
+/** `total` is the week's minutes; `effort` is what they cost, in minutes of ordinary moderate training (the same as `total` when every modality is weighted 1). */
+export type SkeletonWeek = { weekStart: string; kind: SkeletonKind; race: boolean; phase: number; minutes: ModalityMinutes; total: number; effort: number };
 export type SkeletonPhase = { index: number; kind: SkeletonKind; startDate: string; endDate: string; weeklyHours: number };
-export type Skeleton = { weeks: SkeletonWeek[]; phases: SkeletonPhase[]; baseline: ModalityMinutes & { total: number } };
+export type Skeleton = { weeks: SkeletonWeek[]; phases: SkeletonPhase[]; baseline: ModalityMinutes & { total: number; effort: number } };
 
 export type SkeletonInput = {
   /** A Monday. */
@@ -63,7 +64,14 @@ export type SkeletonInput = {
   races: readonly string[];
   /** The athlete's recent complete weeks by modality, oldest first. */
   recent: readonly Partial<ModalityMinutes>[];
+  /** Minutes a week the athlete can train at most. */
   maxWeeklyMinutes?: number;
+  /**
+   * What a minute of each modality costs against a minute of ordinary moderate training, from the athlete's own watch load: a
+   * gymnastics class is a fraction of one and a hard station session is several. Ramps, the ceiling and the weekly cap are
+   * judged on effort, so minutes of an easy modality do not use up room that hard work needs. 1 for every modality when not given.
+   */
+  weights?: ModalityMinutes;
   /** The readiness load factor: below 1 the first week is that share of the typical week, and the weeks after climb back to it. */
   startFactor?: number;
 };
@@ -123,13 +131,20 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const races = [...input.races].sort();
   const lastRace = races.at(-1);
   if (!lastRace) throw new Error("A skeleton needs a race.");
-  const baseline = baselineFrom(input.recent);
+  // Everything below runs in effort: a minute of each modality weighted by what it costs, and is turned back into minutes at the end.
+  const weights = Object.fromEntries(MODALITIES.map((key) => [key, Math.min(3, Math.max(0.25, input.weights?.[key] ?? 1))])) as ModalityMinutes;
+  const weigh = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, (minutes[key] ?? 0) * weights[key]])) as ModalityMinutes;
+  const unweigh = (effort: ModalityMinutes): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(effort[key] / weights[key])])) as ModalityMinutes;
+  const recent = input.recent.map(weigh);
+  const baseline = baselineFrom(recent);
   if (baseline.total <= 0) throw new Error("A skeleton needs some recent training to start from.");
   const cap = input.maxWeeklyMinutes ?? DEFAULT_MAX_WEEKLY_MINUTES;
   const weekCount = weeksBetween(input.start, mondayOf(lastRace)) + 1;
   if (weekCount < 1) throw new Error("The last race is before the start.");
   const starts = Array.from({ length: weekCount }, (_, index) => addDaysISO(input.start, index * 7));
-  const ceiling = Math.min(cap, baseline.total * PEAK_TOTAL);
+  // The weekly cap is hours the athlete has, so it is turned into effort at the cost per minute of their own mix.
+  const effortPerMinute = baseline.total / Math.max(1, total(unweigh(baseline)));
+  const ceiling = Math.min(cap * effortPerMinute, baseline.total * PEAK_TOTAL);
 
   // What each week is, decided by the races: race week, the taper before it, the recovery after it.
   const role = new Map<number, Role>();
@@ -163,9 +178,9 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
 
   // The first week steps up from the weeks just done, not from the typical week: an athlete who has been below it is eased back to it.
   const weeklyTotal = (week: Partial<ModalityMinutes>) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0);
-  const meanOfLast = (count: number) => { const last = input.recent.slice(-count).map(weeklyTotal); return last.reduce((sum, value) => sum + value, 0) / Math.max(1, last.length); };
-  const priorTotals = input.recent.map(weeklyTotal);
-  const lastTwo = input.recent.slice(-2);
+  const meanOfLast = (count: number) => { const last = recent.slice(-count).map(weeklyTotal); return last.reduce((sum, value) => sum + value, 0) / Math.max(1, last.length); };
+  const priorTotals = recent.map(weeklyTotal);
+  const lastTwo = recent.slice(-2);
   const startFrom = zero();
   for (const key of MODALITIES) startFrom[key] = Math.max(0, ...lastTwo.map((week) => week[key] ?? 0));
   const largerOfLastTwo = Math.max(0, ...lastTwo.map(weeklyTotal));
@@ -208,7 +223,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
           aim = baseline.total;
           Object.assign(next, climbStep(startFrom, factor < 1 ? scaled(baseline, factor) : baseline, startLimit));
           if (MODALITIES.some((key) => next[key] < baseline[key])) climbTo = { ...baseline };
-          if (total(next) <= weeklyTotal(input.recent.at(-1) ?? {}) * DIP) sinceEasier = 0;
+          if (total(next) <= weeklyTotal(recent.at(-1) ?? {}) * DIP) sinceEasier = 0;
         } else if (climbTo) {
           // From the last building week, so an easier week in the middle of a climb does not restart it.
           aim = total(climbTo);
@@ -243,7 +258,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
         if (total(minutes) > ACUTE_CHRONIC * chronic) { minutes = trimTo(minutes, ACUTE_CHRONIC * chronic); chain = { ...minutes }; }
         if (total(minutes) < aim * RETURN_PHASE_SHARE) kind = "return";
       }
-      weeks.push({ weekStart, kind, race: fixed?.race ?? false, phase: 0, minutes, total: total(minutes) });
+      weeks.push({ weekStart, kind, race: fixed?.race ?? false, phase: 0, minutes, total: total(minutes), effort: total(minutes) });
     });
     return { weeks, clipped };
   };
@@ -260,6 +275,33 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
     }
     weeks = simulate(low).weeks;
   }
+
+  for (const week of weeks) {
+    week.minutes = unweigh(week.minutes);
+    week.total = total(week.minutes);
+  }
+  // The evaluator judges minutes, and weighting then rounding can leave a building week a few minutes over what its rules allow:
+  // each one is held to them in minutes, against the larger of the two weeks before it, the athlete's own weeks first.
+  const priorMinutes = input.recent.map((week) => Object.fromEntries(MODALITIES.map((key) => [key, week[key] ?? 0])) as ModalityMinutes);
+  const priorMinuteTotals = priorMinutes.map(total);
+  weeks.forEach((week, index) => {
+    if (week.kind !== "build" && week.kind !== "return") return;
+    const before = (back: number): ModalityMinutes | undefined => (index - back >= 0 ? weeks[index - back]!.minutes : priorMinutes.at(-(back - index)));
+    for (const key of MODALITIES) {
+      const reference = Math.max(before(1)?.[key] ?? 0, before(2)?.[key] ?? 0);
+      if (reference <= 0) continue;
+      const reach = reference + (key === "run" ? Math.max(RUN_CLIMB_MINUTES, Math.floor((reference * (RUN_CLIMB - 1)) / 5) * 5) : Math.max(20, Math.floor((reference * 0.15) / 5) * 5));
+      week.minutes[key] = Math.min(week.minutes[key], reach);
+    }
+    const totals = [...priorMinuteTotals, ...weeks.slice(0, index).map((entry) => entry.total)];
+    const reference = Math.max(...totals.slice(-2), 0);
+    const chronic = totals.slice(-4).reduce((sum, value) => sum + value, 0) / Math.max(1, totals.slice(-4).length);
+    const limits = [chronic * ACUTE_CHRONIC];
+    if (reference > 0) limits.push(reference + Math.max(CLIMB_TOTAL_FLOOR, Math.floor((reference * 0.15) / 5) * 5));
+    week.minutes = trimTo(week.minutes, Math.min(...limits));
+    week.total = total(week.minutes);
+  });
+  for (const week of weeks) week.effort = Math.round(MODALITIES.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0));
 
   // Phases: a run of building weeks is one phase, and so is a run of return weeks; an easier week, a taper with its race week, and a recovery each stand alone.
   const phases: SkeletonPhase[] = [];
@@ -278,5 +320,6 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
     const minutes = own.map((week) => week.total + (week.race ? RACE_MINUTES : 0));
     phase.weeklyHours = Math.round((minutes.reduce((sum, value) => sum + value, 0) / minutes.length / 60) * 20) / 20;
   }
-  return { weeks, phases, baseline };
+  const baselineMinutes = unweigh(baseline);
+  return { weeks, phases, baseline: { ...baselineMinutes, total: total(baselineMinutes), effort: baseline.total } };
 }

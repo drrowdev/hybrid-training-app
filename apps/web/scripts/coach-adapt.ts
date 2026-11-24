@@ -21,7 +21,7 @@ import { checkExternalRuns, externalRunsBrief } from "../src/lib/coach/external-
 import { evaluateProgression } from "../src/lib/coach/progression-eval";
 import { buildSkeleton } from "../src/lib/coach/progression-skeleton";
 import { fillRuns } from "../src/lib/coach/run-orchestrate";
-import { applySkeleton, checkSkeleton, recentWeeksByModality, withSkeleton } from "../src/lib/coach/skeleton-plan";
+import { applySkeleton, checkSkeleton, effortWeights, recentWeeksByModality, withSkeleton } from "../src/lib/coach/skeleton-plan";
 import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
 import { SCENARIOS, SETUP, TRIP, type Scenario } from "./coach-scenarios";
 import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
@@ -91,7 +91,7 @@ async function main(): Promise<void> {
   const load = fusedWeeklyLoad(raw);
   const recent = recentWeeksByModality(load, today);
   const readiness = readinessFromGarmin(garminSummaryFromExport(raw), today);
-  const skeleton = withSkeletonFlag ? buildSkeleton({ start: from, races: [SYNTHETIC_RACE.date], recent, startFactor: readiness.loadFactor }) : null;
+  const skeleton = withSkeletonFlag ? buildSkeleton({ start: from, races: [SYNTHETIC_RACE.date], recent, weights: effortWeights(load), startFactor: readiness.loadFactor }) : null;
   const baseBrief = externalRuns ? externalRunsBrief(runnerProfileFromExport(raw, today)) : undefined;
   const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness) : baseBrief;
   const prepare = (plan: unknown) => prepareModelPayload({

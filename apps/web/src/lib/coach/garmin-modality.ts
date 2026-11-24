@@ -5,6 +5,47 @@ export const GARMIN_MODALITIES: readonly GarminModality[] = ["run", "bike", "swi
 /** An in-app session this close to a Garmin activity's start is the same session. */
 export const SAME_SESSION_MINUTES = 30;
 
+/**
+ * What the athlete says about a watch sport that does not say what the session was: indoor cardio, for one athlete, is a
+ * gymnastics class on Wednesday evenings and HYROX-style work otherwise. Sessions inside a class slot keep their usual
+ * modality; the rest count as `otherwise`.
+ */
+export type WatchRule = {
+  sport: string;
+  classes: { name: string; weekday: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun"; from: string; to: string }[];
+  otherwise: GarminModality;
+};
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+
+/** The athlete's own weekday and clock time of a UTC instant, in minutes since midnight. */
+function localTime(startedAt: string, timeZone: string): { weekday: string; minutes: number } | null {
+  const at = new Date(startedAt);
+  if (Number.isNaN(at.getTime())) return null;
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
+  } catch {
+    return null;
+  }
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return { weekday: get("weekday"), minutes: Number(get("hour")) * 60 + Number(get("minute")) };
+}
+
+const clock = (value: string) => { const [hours, minutes] = value.split(":").map(Number); return (hours ?? 0) * 60 + (minutes ?? 0); };
+
+/** The one place a watch activity becomes a modality: the sport, and what the athlete has said about when a sport is a class. */
+export function classifyActivity(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string): GarminModality {
+  const base = garminModality(sport);
+  const rule = rules?.find((entry) => entry.sport === sport.toLowerCase());
+  if (!rule) return base;
+  const when = localTime(startedAt, timeZone);
+  const inClass = when !== null && rule.classes.some((slot) => slot.weekday === when.weekday && when.minutes >= clock(slot.from) && when.minutes <= clock(slot.to));
+  return inClass ? base : rule.otherwise;
+}
+
+export const WATCH_WEEKDAYS: readonly string[] = WEEKDAYS;
+
 export function garminModality(sport: string): GarminModality {
   const key = sport.toLowerCase();
   if (key.includes("hyrox")) return "hyrox";

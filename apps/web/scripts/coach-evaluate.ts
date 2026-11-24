@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
-import { intakeToLedger } from "../src/lib/coach/intake";
+import { intakeToLedger, watchRulesFromIntake } from "../src/lib/coach/intake";
 import { fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { groundingTriage } from "../src/lib/coach/plan-audit";
@@ -84,7 +84,7 @@ if (intake) {
   const memory = intakeToLedger(intake, asOf);
   const payload = prepareModelPayload({
     today: asOf, context: assembleCoachContext(input, memory), memory, limitations: triggers, training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw),
-    garmin: garminSummaryFromExport(raw) ?? undefined, identity: [],
+    garmin: garminSummaryFromExport(raw, watchRulesFromIntake(intake)) ?? undefined, identity: [],
   }, { granted: true, garmin: true }).payload;
   const evidence = numbersIn(payload);
   console.log("\n=== figures in the narrative that match nothing the model was given");

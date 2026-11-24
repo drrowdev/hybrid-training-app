@@ -1,3 +1,4 @@
+import { GARMIN_MODALITIES, WATCH_WEEKDAYS, type GarminModality, type WatchRule } from "./garmin-modality";
 import { appendMemory, type MemoryEntry, type MemoryLedger } from "./memory";
 
 type Row = Record<string, unknown>;
@@ -6,6 +7,24 @@ const reported = (item: Row) => item["provenance"] === "reported";
 
 /** Keeps the body region and drops a parenthesised label, which is where diagnoses tend to sit. */
 const region = (area: unknown): string => String(area).replace(/\s*\([^)]*\)/g, "").trim();
+
+/**
+ * What the athlete has said about a watch sport that does not say what the session was, as `watchClassification`: for example
+ * indoor cardio is a gymnastics class on Wednesday evenings and HYROX-style work otherwise. Only reported entries count, and an
+ * entry that does not parse is left out rather than guessed at.
+ */
+export function watchRulesFromIntake(intake: Row): WatchRule[] {
+  const entries = Array.isArray(intake["watchClassification"]) ? (intake["watchClassification"] as Row[]) : [];
+  const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
+  return entries.filter((entry) => reported(entry) && typeof entry["sport"] === "string" && GARMIN_MODALITIES.includes(entry["otherwise"] as GarminModality)).map((entry) => ({
+    sport: String(entry["sport"]).toLowerCase(),
+    otherwise: entry["otherwise"] as GarminModality,
+    classes: (Array.isArray(entry["classes"]) ? (entry["classes"] as Row[]) : []).filter((slot) =>
+      typeof slot["name"] === "string" && WATCH_WEEKDAYS.includes(slot["weekday"] as string) && clock.test(String(slot["from"])) && clock.test(String(slot["to"]))).map((slot) => ({
+      name: String(slot["name"]), weekday: slot["weekday"] as WatchRule["classes"][number]["weekday"], from: String(slot["from"]), to: String(slot["to"]),
+    })),
+  }));
+}
 
 /**
  * Turns an intake record into the athlete's own statements. Only what the athlete reported goes in, and

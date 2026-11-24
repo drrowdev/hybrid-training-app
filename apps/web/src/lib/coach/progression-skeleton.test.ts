@@ -106,19 +106,35 @@ describe("progression skeleton", () => {
     const addWeeks = (date: string, weeks: number) => new Date(Date.parse(`${date}T00:00:00Z`) + weeks * 7 * 86_400_000).toISOString().slice(0, 10);
     const failures: string[] = [];
     let checked = 0;
-    for (const mix of mixes) for (const shape of shapes) for (const startFactor of [1, 0.85]) for (const weeks of [8, 16, 24]) for (const secondRaceWeek of [0, 6]) {
+    const costs: (ModalityMinutes | undefined)[] = [undefined, { strength: 1, run: 1.6, hyrox: 1.5, swim: 1.3, mobility: 0.4 }];
+    for (const weights of costs) for (const mix of mixes) for (const shape of shapes) for (const startFactor of [1, 0.85]) for (const weeks of [8, 16, 24]) for (const secondRaceWeek of [0, 6]) {
       // Two races less than a month apart are one block, not a taper for each.
       if (secondRaceWeek > 0 && weeks - secondRaceWeek < 4) continue;
       const recent = shape.map((share) => Object.fromEntries(MODALITIES.map((key) => [key, Math.round(300 * share * (mix[key] ?? 0))])) as ModalityMinutes);
       const start = "2027-01-18";
       const races = secondRaceWeek > 0 ? [addWeeks(start, secondRaceWeek), addWeeks(start, weeks)] : [addWeeks(start, weeks)];
-      const given = { recent, start, races: races.map((date) => addDaysISO(date, 5)), startFactor };
+      const given = { recent, start, races: races.map((date) => addDaysISO(date, 5)), startFactor, ...(weights ? { weights } : {}) };
       const found = findingsOf(given, buildSkeleton(given));
       checked++;
-      if (found.length > 0) failures.push(`${JSON.stringify({ mix, shape, startFactor, weeks, secondRaceWeek })}: ${found.join(", ")}`);
+      if (found.length > 0) failures.push(`${JSON.stringify({ mix, shape, startFactor, weeks, secondRaceWeek, weights })}: ${found.join(", ")}`);
     }
-    expect(checked).toBe(60);
+    expect(checked).toBe(120);
     expect(failures).toEqual([]);
+  });
+
+  it("plans in effort when the watch says what a minute of each modality costs, and by minutes exactly as before when it does not", () => {
+    const given = CASES[0]!;
+    const plain = buildSkeleton(given);
+    expect(plain.weeks.every((week) => week.effort === week.total)).toBe(true);
+    expect(buildSkeleton({ ...given, weights: { strength: 1, run: 1, hyrox: 1, swim: 1, mobility: 1 } })).toEqual(plain);
+    const weights = { strength: 1, run: 1.5, hyrox: 1.5, swim: 1.2, mobility: 0.4 };
+    const weighed = buildSkeleton({ ...given, recent: steady(12, { strength: 120, run: 60, swim: 60, hyrox: 30, mobility: 130 }), weights });
+    for (const week of weighed.weeks) expect(Math.abs(week.effort - MODALITIES.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0))).toBeLessThanOrEqual(40);
+    // A class that costs little counts for little: the athlete's typical week is smaller in effort than the same minutes counted at face value,
+    // and no week goes past a quarter above it.
+    const counted = buildSkeleton({ ...given, recent: steady(12, { strength: 120, run: 60, swim: 60, hyrox: 30, mobility: 130 }), weights: { ...weights, mobility: 1 } });
+    expect(weighed.baseline.effort).toBeLessThan(counted.baseline.effort);
+    for (const week of weighed.weeks) expect(week.effort).toBeLessThanOrEqual(weighed.baseline.effort * 1.25 + 25);
   });
 
   it("lays a plan with two races out with a taper and race week for each, and a recovery week after the first", () => {

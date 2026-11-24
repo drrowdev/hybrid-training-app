@@ -5,7 +5,7 @@ import { COACH_SYSTEM_PROMPT, planTask } from "../src/lib/coach/coach-prompts";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
-import { intakeToLedger } from "../src/lib/coach/intake";
+import { intakeToLedger, watchRulesFromIntake } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { parsePlan } from "../src/lib/coach/plan-eval";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
@@ -50,7 +50,7 @@ async function main(): Promise<void> {
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: triggers,
     training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw),
-    garmin: garminSummaryFromExport(raw) ?? undefined,
+    garmin: garminSummaryFromExport(raw, watchRulesFromIntake(intake)) ?? undefined,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     ...(withParts ? { catalog: catalogLines(catalog) } : {}),
   }, { granted: consent, garmin });

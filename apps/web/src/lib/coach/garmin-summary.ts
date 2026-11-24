@@ -1,5 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { GARMIN_MODALITIES, garminModality, SAME_SESSION_MINUTES, type GarminModality } from "./garmin-modality";
+import { classifyActivity, GARMIN_MODALITIES, garminModality, SAME_SESSION_MINUTES, type GarminModality, type WatchRule } from "./garmin-modality";
 import { baselineWeekMinutes, fusedWeeklyLoad } from "./load-fusion";
 import { sessionsInCoachSummary } from "./training-summary";
 
@@ -63,12 +63,12 @@ function lapsOf(summary: Row): GarminActivityView["laps"] {
   });
 }
 
-function view(row: Row, inApp: boolean): GarminActivityView | null {
+function view(row: Row, inApp: boolean, rules: readonly WatchRule[] | undefined, timeZone: string): GarminActivityView | null {
   const startedAt = text(row, "started_at");
   const durationS = num(row, "duration_s");
   if (!startedAt || durationS === null) return null;
   const summary = isRow(row["summary"]) ? row["summary"] : {};
-  const modality = garminModality(text(row, "sport") ?? "");
+  const modality = classifyActivity(text(row, "sport") ?? "", startedAt, rules, timeZone);
   const meters = num(row, "distance_m");
   const hasDistance = meters !== null && meters > 0;
   const heart = {
@@ -120,13 +120,14 @@ function dayOf(row: Row): GarminDay | null {
  * is the app and the watch together, so nothing is counted twice and the coach has one series to read.
  * Returns null when the export holds no Garmin data.
  */
-export function garminSummaryFromExport(raw: Record<string, unknown>): GarminSummary | null {
+export function garminSummaryFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[]): GarminSummary | null {
   const activities = rowsOf(raw["garmin_activities"]);
   const dailyRows = rowsOf(raw["garmin_daily_health"]);
   if (activities.length === 0 && dailyRows.length === 0) return null;
   const exportedAt = typeof raw["exported_at"] === "string" ? (raw["exported_at"] as string) : null;
   if (!exportedAt) return null;
   const asOf = exportedAt.slice(0, 10);
+  const timeZone = isRow(raw["profile"]) && typeof raw["profile"]["timezone"] === "string" ? (raw["profile"]["timezone"] as string) : "UTC";
 
   const starts = sessionsInCoachSummary(raw).map((session) => Date.parse(text(session, "performed_at") ?? "")).filter(Number.isFinite);
   const windowMs = SAME_SESSION_MINUTES * 60_000;
@@ -139,13 +140,13 @@ export function garminSummaryFromExport(raw: Record<string, unknown>): GarminSum
   const recentFrom = addDaysToYmd(asOf, -ACTIVITY_DAYS);
   const recent: GarminActivityView[] = [];
   for (const row of activities) {
-    const entry = view(row, matched(row));
+    const entry = view(row, matched(row), rules, timeZone);
     if (!entry || entry.date > asOf || entry.date < from) continue;
     if (entry.date > recentFrom) recent.push(entry);
   }
   recent.sort((a, b) => b.date.localeCompare(a.date)).splice(MAX_ACTIVITIES);
 
-  const load = fusedWeeklyLoad(raw, GARMIN_SUMMARY_WEEKS);
+  const load = fusedWeeklyLoad(raw, GARMIN_SUMMARY_WEEKS, rules);
   const days = dailyRows.map(dayOf).filter((day): day is GarminDay => day !== null && day.date <= asOf)
     .sort((a, b) => a.date.localeCompare(b.date));
   const within = (count: number) => days.filter((day) => day.date > addDaysToYmd(asOf, -count));

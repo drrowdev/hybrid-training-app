@@ -5,7 +5,7 @@ import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
-import { intakeToLedger } from "../src/lib/coach/intake";
+import { intakeToLedger, watchRulesFromIntake } from "../src/lib/coach/intake";
 import { parsePlan, DAYS, type CoachPlan, type PlanSession } from "../src/lib/coach/plan-eval";
 import { memoryLedger, type Send } from "../src/lib/coach/provider";
 import { fillRuns } from "../src/lib/coach/run-orchestrate";
@@ -69,7 +69,7 @@ async function main(): Promise<void> {
   const replyFile = join(folder, `${scenario}${option("tag") ? `-${option("tag")}` : ""}-reply.json`);
   const context = {
     today, context: assembleCoachContext(input, memory), memory, limitations: SYNTHETIC_TRIGGERS,
-    training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw), garmin: garminSummaryFromExport(raw) ?? undefined,
+    training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw), garmin: garminSummaryFromExport(raw, watchRulesFromIntake(intake)) ?? undefined,
     identity: ["Alex Example"],
   };
   console.log(`scenario ${scenario}: today ${today}, weeks ${weekStarts.join(" ")}, profile evidence ${profile.evidence}, recent run minutes ${profile.recentWeeklyMinutes}, peak ${profile.peakWeeklyMinutes}`);

@@ -55,6 +55,22 @@ coach had never been given the athlete's sex, age, height or years of training.
   its ramp rules do, and a later phase level with an earlier peak is not a peak
   that came too early.
 
+- **Effort, not minutes.** The watch records Garmin's training load for every
+  activity (heart rate and duration, EPOC-based), and minutes mislead badly: in
+  the owner's own history a 20-minute HYROX-style session scored 91 against 34
+  for an 83-minute class, and his Wednesday-evening gymnastics (52 to 88 minutes
+  at 102 to 118 bpm) mostly scored 10 to 35. Two things follow. What a
+  session was now comes from what the athlete said (`watchClassification` in the
+  intake, read by `classifyActivity`): indoor cardio inside the named slot, by
+  the athlete's own time zone, is the class, and any other indoor cardio is
+  HYROX-style work. And the skeleton plans in effort: each modality is
+  weighted by what its minutes cost against an ordinary moderate minute
+  (`effortWeights`, from the watch load; 1 where there is too little to tell, so
+  an athlete whose watch records no load is planned exactly by minutes), the
+  baseline, the ceiling, the ramps and the acute:chronic limit are judged in
+  effort, and the result is turned back into minutes the coach can prescribe,
+  then held to the evaluator's rules in minutes. A cheap class no longer
+  inflates the typical week or uses up room that hard work needs.
 - **A history backfill, written and tested, not run** (`garmin/backfill.ts`,
   `garmin:backfill`). The routine sync reaches 90 days of activities and 27 days
   of health on its first run; those are our settings, not Garmin's limit. The
@@ -82,6 +98,10 @@ coach had never been given the athlete's sex, age, height or years of training.
   The head coach can move minutes in the detailed weeks with a reason, but a
   goal-driven target mix (a short, voted macro step before the skeleton) is the
   next piece.
+- **Effort is weighted per modality, not per session.** A hard session and an
+  easy one of the same modality weigh the same in the plan; intensity is held
+  down by the labels and the hard-minutes rule. Per-session effort is used for
+  history only.
 - **Session layout still varies between runs** (which day a session lands on, how
   hard it is labelled). Volume does not. The plan is stored once and patched, so
   this matters for the first plan only; best-of-three for it is not built.

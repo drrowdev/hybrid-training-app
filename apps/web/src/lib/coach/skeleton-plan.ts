@@ -31,6 +31,28 @@ export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): 
   }));
 }
 
+/** Garmin training load of a minute of ordinary moderate training: the athlete's own strength sessions average about this. */
+export const LOAD_PER_MINUTE = 0.6;
+/** Minutes of watch activities with a training load a modality needs before its own cost is trusted over 1. */
+const MIN_WEIGHED_MINUTES = 120;
+const GARMIN_OF: Record<keyof ModalityMinutes, (keyof LoadWeek["byModality"])[]> = { strength: ["strength"], run: ["run"], swim: ["swim"], hyrox: ["hyrox", "row", "bike"], mobility: ["other", "walk"] };
+
+/**
+ * What a minute of each modality costs the athlete against a minute of ordinary moderate training, from the training load their
+ * watch recorded: a gymnastics class is a fraction of one, a hard station session several. A modality with too little
+ * history to tell is weighted 1, so an athlete whose watch records no load is planned exactly as by minutes.
+ */
+export function effortWeights(load: readonly LoadWeek[]): ModalityMinutes {
+  const weights = { strength: 1, run: 1, hyrox: 1, swim: 1, mobility: 1 } as ModalityMinutes;
+  for (const key of MODALITIES) {
+    let points = 0;
+    let minutes = 0;
+    for (const week of load) for (const garmin of GARMIN_OF[key]) { points += week.load[garmin]?.points ?? 0; minutes += week.load[garmin]?.minutes ?? 0; }
+    if (minutes >= MIN_WEIGHED_MINUTES) weights[key] = Math.round(Math.min(3, Math.max(0.25, points / minutes / LOAD_PER_MINUTE)) * 100) / 100;
+  }
+  return weights;
+}
+
 /**
  * The skeleton as the model reads it, added to whatever brief the plan already has. It is a plan, so it goes with the training tier.
  * When readiness has eased the first weeks, the signals behind it go with the health tier, so the coach can name them.

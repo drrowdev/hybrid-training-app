@@ -5,7 +5,7 @@ import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
-import { intakeToLedger } from "../src/lib/coach/intake";
+import { intakeToLedger, watchRulesFromIntake } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
 import { memoryLedger } from "../src/lib/coach/provider";
@@ -55,7 +55,7 @@ async function main(): Promise<void> {
   const runner = runnerProfileFromExport(raw, today);
   const context = {
     today, context: assembleCoachContext(input, memory), memory, limitations: triggers, training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw),
-    garmin: garminSummaryFromExport(raw) ?? undefined, identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
+    garmin: garminSummaryFromExport(raw, watchRulesFromIntake(intake)) ?? undefined, identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
   };
   const catalog = seedCatalog();
   const slice = { ...plan, detailedWeeks: plan.detailedWeeks.filter((week) => weekStarts.includes(week.weekStart)) };
