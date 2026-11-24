@@ -37,6 +37,13 @@ describe("skeleton in a plan", () => {
     expect(withSkeleton(undefined, skeleton).kind).toBe("plan-skeleton");
   });
 
+  it("adds the readiness signals under the health tier only when they ease the start", () => {
+    const readiness = { state: "recover" as const, loadFactor: 0.7, reasons: ["5.9 h less sleep than 7.5 h a night"] };
+    expect(withSkeleton({ kind: "x", health: { other: 1 } }, skeleton, readiness).health).toEqual({ other: 1, readiness });
+    expect(withSkeleton(undefined, skeleton, { ...readiness, state: "ready", loadFactor: 1 })).not.toHaveProperty("health");
+    expect(withSkeleton(undefined, skeleton)).not.toHaveProperty("health");
+  });
+
   describe("applying it", () => {
     const written = skeleton.phases.map((own, index) => phase(index === 1 ? "Lighter week" : `Block ${index}`, own.startDate, own.endDate, 9));
 
@@ -54,6 +61,15 @@ describe("skeleton in a plan", () => {
       expect(findings.some((finding) => finding.code === "phase_boundary" && finding.where === skeleton.phases[1]!.startDate)).toBe(true);
       expect(applySkeleton(planWith(written, []), skeleton).plan.phases[1]!.name).toBe("Deload: Lighter week");
       expect(applySkeleton(planWith(written.map((entry, index) => (index === 1 ? { ...entry, name: "Deload week" } : entry)), []), skeleton).plan.phases[1]!.name).toBe("Deload week");
+    });
+
+    it("drops an adjustment for a week the plan does not detail, and notes minutes or hours stated in a phase's text", () => {
+      const detailed = following(0);
+      const adjusted = planWith(written.map((entry, index) => (index === 0 ? { ...entry, rationale: "Build to 335 minutes a week." } : entry)), [detailed], [{ weekStart: "2027-01-18", why: "travel" }, { weekStart: "2027-03-01", why: "a flare" }]);
+      const { plan, findings } = applySkeleton(adjusted, skeleton);
+      expect(plan.adjustments).toEqual([{ weekStart: "2027-01-18", why: "travel" }]);
+      expect(findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: "adjustment_outside_detail", where: "2027-03-01" }), expect.objectContaining({ code: "phase_text_volume", where: "2027-01-18" })]));
+      expect(applySkeleton(planWith(written.map((entry) => ({ ...entry, rationale: "Two 40-minute swims; the 85-minute race budget." })), []), skeleton).findings.some((finding) => finding.code === "phase_text_volume")).toBe(false);
     });
 
     it("leaves a plan that already matches exactly as it is", () => {

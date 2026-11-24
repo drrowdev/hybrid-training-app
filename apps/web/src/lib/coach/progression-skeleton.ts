@@ -8,10 +8,12 @@ import { MODALITIES, type ModalityMinutes } from "./progression-eval";
  */
 
 // heuristic, no calibration data: common practice for an experienced recreational athlete building toward a race.
-/** The fastest weekly growth of a modality's minutes in a building week. A long plan grows more slowly, so that it peaks at its end. */
+/** The usual weekly growth of a modality's minutes in a building week. A plan grows at up to GROWTH_SCALE_MAX times this, as fast as still arrives at its ceiling only at its end. */
 export const GROWTH: ModalityMinutes = { strength: 0.015, run: 0.04, hyrox: 0.06, swim: 0, mobility: 0 };
 /** What a modality may grow to, as a multiple of the athlete's recent weekly minutes. */
 export const PEAK_FACTOR: ModalityMinutes = { strength: 1.15, run: 1.5, hyrox: 2.5, swim: 1, mobility: 1 };
+/** Growth is never more than this multiple of GROWTH: a modality still rises well under what the evaluator allows in a week. */
+export const GROWTH_SCALE_MAX = 2;
 /** The whole week at its peak, as a multiple of the athlete's typical week; the audit warns above 1.3. */
 export const PEAK_TOTAL = 1.25;
 /** Station work is built up from at least this many minutes a week, from the second week of the plan. */
@@ -21,6 +23,8 @@ export const BUILD_WEEKS = 3;
 export const MAX_BUILD_WEEKS = 4;
 /** An easier week, as a share of the building week before it. */
 export const DELOAD_SHARE = 0.75;
+/** A week at or below this share of the one before it counts as an easier one. */
+const DIP = 0.9;
 const TAPER_SHARES = { final: [0.8, 0.65], other: [0.8] } as const;
 const RACE_WEEK_SHARE = { final: 0.5, other: 0.55 } as const;
 const RECOVERY_SHARE = 0.65;
@@ -36,13 +40,18 @@ const CLIMB_MIN_MINUTES = 5;
 /** The first week is at most this multiple of the mean of the last four weeks (the evaluator warns at 1.3) and of the last three (the audit warns at 1.15). */
 const EASE_IN = 1.2;
 const START_BASELINE = 1.1;
+/** A building week is at most this multiple of the mean of the four weeks before it; the evaluator warns at 1.3. */
+const ACUTE_CHRONIC = 1.25;
+/** A climbing week is a return week while it is below this share of the level it climbs to. */
+const RETURN_PHASE_SHARE = 0.95;
 export const DEFAULT_MAX_WEEKLY_MINUTES = 480;
 /** The athlete's recent weeks the baseline is the median of. */
 export const BASELINE_WEEKS = 6;
 /** A race is added to its week's hours so a taper is judged the way the audit does, race day included. */
 export const RACE_MINUTES = 90;
 
-export type SkeletonKind = "build" | "deload" | "taper" | "recovery";
+/** A return week is one of those that climb back to the level the plan is built from, after a recovery week or a poor start. */
+export type SkeletonKind = "build" | "deload" | "taper" | "recovery" | "return";
 export type SkeletonWeek = { weekStart: string; kind: SkeletonKind; race: boolean; phase: number; minutes: ModalityMinutes; total: number };
 export type SkeletonPhase = { index: number; kind: SkeletonKind; startDate: string; endDate: string; weeklyHours: number };
 export type Skeleton = { weeks: SkeletonWeek[]; phases: SkeletonPhase[]; baseline: ModalityMinutes & { total: number } };
@@ -55,7 +64,7 @@ export type SkeletonInput = {
   /** The athlete's recent complete weeks by modality, oldest first. */
   recent: readonly Partial<ModalityMinutes>[];
   maxWeeklyMinutes?: number;
-  /** Scales the first week and half of the second, for an athlete who is not recovered: a readiness load factor. */
+  /** The readiness load factor: below 1 the first week is that share of the typical week, and the weeks after climb back to it. */
   startFactor?: number;
 };
 
@@ -71,31 +80,43 @@ const scaled = (minutes: ModalityMinutes, share: number): ModalityMinutes => Obj
 const weeksBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / (7 * 86_400_000));
 const mondayOf = (date: string) => addDaysISO(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
 
-/** The athlete's typical week: the median of each modality over the recent weeks, so one illness week or one big week does not set it. */
+/**
+ * The athlete's typical week: the median of the weekly totals over the recent weeks, so one illness week or one big week does not set
+ * it, split by the mix of modalities over those weeks. Modalities that rise and fall on their own do not add up to a week that happened.
+ */
 export function baselineFrom(recent: readonly Partial<ModalityMinutes>[]): ModalityMinutes & { total: number } {
   const last = recent.slice(-BASELINE_WEEKS);
+  const typical = median(last.map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0)));
+  const sums = zero();
+  for (const week of last) for (const key of MODALITIES) sums[key] += week[key] ?? 0;
+  const all = total(sums);
   const minutes = zero();
-  for (const key of MODALITIES) minutes[key] = round5(median(last.map((week) => week[key] ?? 0)));
+  for (const key of MODALITIES) minutes[key] = all > 0 ? round5((typical * sums[key]) / all) : 0;
   return { ...minutes, total: total(minutes) };
 }
 
 type Role = { kind: SkeletonKind; share: number; race: boolean };
+
+/** Takes five minutes at a time off the biggest modality until the week is within the limit. */
+function trimTo(minutes: ModalityMinutes, limit: number): ModalityMinutes {
+  const trimmed = { ...minutes };
+  while (total(trimmed) > limit) {
+    const biggest = MODALITIES.reduce((a, b) => (trimmed[b] > trimmed[a] ? b : a));
+    if (trimmed[biggest] < 5) break;
+    trimmed[biggest] -= 5;
+  }
+  return trimmed;
+}
 
 /** One week's step up from `before` towards `target`, in fives: no modality, and not the whole week, rises faster than the evaluator allows. */
 function climbStep(before: ModalityMinutes, target: ModalityMinutes, totalLimit = Infinity): ModalityMinutes {
   const next = zero();
   for (const key of MODALITIES) {
     const up = key === "run" ? Math.max(RUN_CLIMB_MINUTES, before.run * (RUN_CLIMB - 1)) : Math.max(CLIMB_MIN_MINUTES, before[key] * (CLIMB - 1));
-    next[key] = Math.min(target[key], before[key] + Math.max(5, round5(up)));
+    next[key] = Math.min(target[key], before[key] + Math.max(5, Math.floor(up / 5) * 5));
   }
   const previous = total(before);
-  const limit = Math.min(Math.max(previous * CLIMB, previous + CLIMB_TOTAL_FLOOR), totalLimit);
-  while (total(next) > limit) {
-    const biggest = MODALITIES.reduce((a, b) => (next[b] > next[a] ? b : a));
-    if (next[biggest] < 5) break;
-    next[biggest] -= 5;
-  }
-  return next;
+  return trimTo(next, Math.min(Math.max(previous * CLIMB, previous + CLIMB_TOTAL_FLOOR), totalLimit));
 }
 
 export function buildSkeleton(input: SkeletonInput): Skeleton {
@@ -123,18 +144,16 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   });
 
   // The weeks between races are cut into blocks of building weeks, each but the last closed by an easier week, so that the last
-  // block runs straight into the taper and none is longer than MAX_BUILD_WEEKS. A recovery week before the stretch counts as the
-  // first week of its first block, the way the evaluator counts it.
+  // block runs straight into the taper and none is longer than MAX_BUILD_WEEKS.
   const deloads = new Set<number>();
   for (let from = 0; from < weekCount; ) {
     if (role.has(from)) { from++; continue; }
     let to = from;
     while (to < weekCount && !role.has(to)) to++;
-    const lead = role.get(from - 1)?.kind === "recovery" ? 1 : 0;
-    const weeks = to - from + lead;
+    const weeks = to - from;
     const blocks = Math.max(1, Math.floor((weeks + 1) / (BUILD_WEEKS + 1)), Math.ceil((weeks + 1) / (MAX_BUILD_WEEKS + 1)));
     const building = weeks - (blocks - 1);
-    let at = from - lead;
+    let at = from;
     for (let block = 0; block < blocks - 1; block++) {
       at += Math.floor(building / blocks) + (block < building % blocks ? 1 : 0);
       deloads.add(at++);
@@ -145,10 +164,12 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   // The first week steps up from the weeks just done, not from the typical week: an athlete who has been below it is eased back to it.
   const weeklyTotal = (week: Partial<ModalityMinutes>) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0);
   const meanOfLast = (count: number) => { const last = input.recent.slice(-count).map(weeklyTotal); return last.reduce((sum, value) => sum + value, 0) / Math.max(1, last.length); };
+  const priorTotals = input.recent.map(weeklyTotal);
   const lastTwo = input.recent.slice(-2);
   const startFrom = zero();
   for (const key of MODALITIES) startFrom[key] = Math.max(0, ...lastTwo.map((week) => week[key] ?? 0));
   const largerOfLastTwo = Math.max(0, ...lastTwo.map(weeklyTotal));
+  const factor = Math.min(1, Math.max(0.3, input.startFactor ?? 1));
   const startLimit = Math.min(Math.max(largerOfLastTwo * CLIMB, largerOfLastTwo + CLIMB_TOTAL_FLOOR), EASE_IN * meanOfLast(4), START_BASELINE * meanOfLast(3));
 
   /** Lays out the weeks with the growth rates scaled; `clipped` says whether a ceiling held the volume back. */
@@ -158,8 +179,9 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
     let chain: ModalityMinutes = { ...baseline };
     // While the athlete is climbing back to a level, weeks step up towards it and no easier week is put in the way.
     let climbTo: ModalityMinutes | null = null;
-    // Weeks in a row without an easier one, the way the evaluator counts them: a recovery week is not one.
+    // Weeks in a row without an easier one, the way the evaluator counts them, and whether a planned easier week was held back by a climb.
     let sinceEasier = 0;
+    let owed = false;
     const freeAhead = (index: number) => { let count = 0; while (index + count < weekCount && !role.has(index + count)) count++; return count; };
     starts.forEach((weekStart, index) => {
       const fixed = role.get(index);
@@ -168,27 +190,38 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
       if (fixed) {
         kind = fixed.kind;
         minutes = scaled(chain, fixed.share);
-        sinceEasier = fixed.kind === "recovery" ? 1 : 0;
-        if (fixed.kind === "recovery") { climbTo = scaled(chain, RETURN_SHARE); chain = minutes; }
-      } else if (!climbTo && (deloads.has(index) || (sinceEasier >= MAX_BUILD_WEEKS && freeAhead(index) >= 2))) {
+        sinceEasier = 0;
+        // The climb back is to the athlete's own level, not to a first week that was eased for how they started.
+        if (fixed.kind === "recovery") { climbTo = scaled(Object.fromEntries(MODALITIES.map((key) => [key, Math.max(chain[key], baseline[key])])) as ModalityMinutes, RETURN_SHARE); chain = minutes; }
+      } else if (((deloads.has(index) || owed) && (!climbTo || sinceEasier >= BUILD_WEEKS) && freeAhead(index) >= 2) || (sinceEasier >= MAX_BUILD_WEEKS && freeAhead(index) >= 2)) {
         kind = "deload";
         minutes = scaled(chain, DELOAD_SHARE);
         sinceEasier = 0;
+        owed = false;
       } else {
+        if (deloads.has(index) || owed) owed = freeAhead(index) >= 2;
         kind = "build";
         sinceEasier++;
         const next = zero();
-        const before = weeks.at(-1)?.minutes;
+        let aim = 0;
         if (index === 0) {
-          Object.assign(next, climbStep(startFrom, baseline, startLimit));
+          aim = baseline.total;
+          Object.assign(next, climbStep(startFrom, factor < 1 ? scaled(baseline, factor) : baseline, startLimit));
           if (MODALITIES.some((key) => next[key] < baseline[key])) climbTo = { ...baseline };
-        } else if (climbTo && before) {
-          Object.assign(next, climbStep(before, climbTo));
+          if (total(next) <= weeklyTotal(input.recent.at(-1) ?? {}) * DIP) sinceEasier = 0;
+        } else if (climbTo) {
+          // From the last building week, so an easier week in the middle of a climb does not restart it.
+          aim = total(climbTo);
+          Object.assign(next, climbStep(scaled(chain, 1), climbTo));
           if (MODALITIES.every((key) => next[key] >= climbTo![key])) climbTo = null;
         } else {
           for (const key of MODALITIES) {
             const from = key === "hyrox" && index > 0 ? Math.max(chain[key], HYROX_FLOOR) : chain[key];
-            const grown = index === 0 ? from : from * (1 + GROWTH[key] * scale);
+            // Never more than a step above what last week showed, rounding included, or the evaluator reads it as a ramp.
+            const shown = round5(chain[key]);
+            const step = key === "run" ? Math.max(RUN_CLIMB_MINUTES, shown * (RUN_CLIMB - 1)) : Math.max(CLIMB_MIN_MINUTES, shown * (CLIMB - 1));
+            const reach = shown + Math.max(5, Math.floor(step / 5) * 5);
+            const grown = index === 0 ? from : Math.min(from * (1 + GROWTH[key] * scale), Math.max(reach, from));
             const limit = Math.max(baseline[key], key === "hyrox" ? HYROX_FLOOR : 0) * PEAK_FACTOR[key];
             if (grown > limit + 0.5) clipped = true;
             next[key] = Math.min(grown, limit);
@@ -204,17 +237,23 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
         }
         chain = next;
         minutes = scaled(chain, 1);
+        // Against the mean of the four weeks before it, the athlete's own history first.
+        const lastFour = [...priorTotals, ...weeks.map((week) => week.total)].slice(-4);
+        const chronic = lastFour.reduce((sum, value) => sum + value, 0) / Math.max(1, lastFour.length);
+        if (total(minutes) > ACUTE_CHRONIC * chronic) { minutes = trimTo(minutes, ACUTE_CHRONIC * chronic); chain = { ...minutes }; }
+        if (total(minutes) < aim * RETURN_PHASE_SHARE) kind = "return";
       }
       weeks.push({ weekStart, kind, race: fixed?.race ?? false, phase: 0, minutes, total: total(minutes) });
     });
     return { weeks, clipped };
   };
 
-  // The athlete grows as fast as the rates allow unless that would reach a ceiling early and sit there: then as fast as still arrives at the end.
-  let weeks = simulate(1).weeks;
-  if (simulate(1).clipped) {
+  // The athlete grows as fast as still arrives at a ceiling only at the end of the build: a long plan more slowly than the usual rates,
+  // a short one faster, up to GROWTH_SCALE_MAX. A ceiling reached early would be sat on for weeks, with nothing left to progress.
+  let weeks = simulate(GROWTH_SCALE_MAX).weeks;
+  if (simulate(GROWTH_SCALE_MAX).clipped) {
     let low = 0;
-    let high = 1;
+    let high = GROWTH_SCALE_MAX;
     for (let step = 0; step < 24; step++) {
       const mid = (low + high) / 2;
       if (simulate(mid).clipped) high = mid; else low = mid;
@@ -222,19 +261,11 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
     weeks = simulate(low).weeks;
   }
 
-  if (input.startFactor !== undefined && input.startFactor < 1 && weeks[0]) {
-    weeks.slice(0, 2).forEach((week, at) => {
-      const factor = at === 0 ? input.startFactor! : (1 + input.startFactor!) / 2;
-      week.minutes = scaled(week.minutes, factor);
-      week.total = total(week.minutes);
-    });
-  }
-
-  // Phases: a run of building weeks is one phase; an easier week, a taper with its race week, and a recovery each stand alone.
+  // Phases: a run of building weeks is one phase, and so is a run of return weeks; an easier week, a taper with its race week, and a recovery each stand alone.
   const phases: SkeletonPhase[] = [];
   weeks.forEach((week, index) => {
     const previous = weeks[index - 1];
-    const joins = previous !== undefined && week.kind === previous.kind && week.kind === "build";
+    const joins = previous !== undefined && week.kind === previous.kind && (week.kind === "build" || week.kind === "return");
     const joinsTaper = previous !== undefined && week.kind === "taper" && previous.kind === "taper" && !previous.race;
     if (joins || joinsTaper) { week.phase = phases.length - 1; return; }
     week.phase = phases.length;

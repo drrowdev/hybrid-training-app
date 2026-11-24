@@ -1,6 +1,7 @@
 import { addDaysISO } from "@hta/domain";
 import type { LoadWeek } from "./load-fusion";
 import type { SpecialistBrief } from "./outbound";
+import type { Readiness } from "./readiness";
 import type { CoachPlan, PlanPhase } from "./plan-eval";
 import { MODALITIES, weekProfiles, type ModalityMinutes } from "./progression-eval";
 import type { Skeleton, SkeletonKind } from "./progression-skeleton";
@@ -14,8 +15,8 @@ export const BUDGET_FLOOR_MINUTES = 10;
 export const BUDGET_FAIL = 0.25;
 export const BUDGET_FAIL_FLOOR_MINUTES = 20;
 
-const KIND_WORD: Record<SkeletonKind, RegExp | null> = { build: null, deload: /deload/i, taper: /taper/i, recovery: /recover/i };
-const KIND_LABEL: Record<SkeletonKind, string> = { build: "Build", deload: "Deload", taper: "Taper", recovery: "Recovery" };
+const KIND_WORD: Record<SkeletonKind, RegExp | null> = { build: null, deload: /deload/i, taper: /taper/i, recovery: /recover/i, return: /return/i };
+const KIND_LABEL: Record<SkeletonKind, string> = { build: "Build", deload: "Deload", taper: "Taper", recovery: "Recovery", return: "Return" };
 
 export type SkeletonFinding = { level: "fail" | "warn" | "info"; code: string; where: string; detail: string };
 
@@ -30,8 +31,11 @@ export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): 
   }));
 }
 
-/** The skeleton as the model reads it, added to whatever brief the plan already has. It is a plan, so it goes with the training tier. */
-export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skeleton): SpecialistBrief {
+/**
+ * The skeleton as the model reads it, added to whatever brief the plan already has. It is a plan, so it goes with the training tier.
+ * When readiness has eased the first weeks, the signals behind it go with the health tier, so the coach can name them.
+ */
+export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skeleton, readiness?: Pick<Readiness, "state" | "loadFactor" | "reasons">): SpecialistBrief {
   const training = {
     ...(brief?.training !== null && typeof brief?.training === "object" ? brief.training : {}),
     skeleton: {
@@ -39,26 +43,40 @@ export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skele
       weeks: skeleton.weeks.map((week) => ({ weekStart: week.weekStart, phase: week.phase, kind: week.kind, ...(week.race ? { raceWeek: true } : {}), minutes: week.minutes, total: week.total })),
     },
   };
-  return { ...(brief ?? { kind: "plan-skeleton" }), training };
+  const eased = readiness !== undefined && readiness.loadFactor < 1;
+  const health = eased ? { ...(brief?.health !== null && typeof brief?.health === "object" ? brief.health : {}), readiness: { state: readiness.state, loadFactor: readiness.loadFactor, reasons: readiness.reasons } } : brief?.health;
+  return { ...(brief ?? { kind: "plan-skeleton" }), training, ...(health !== undefined ? { health } : {}) };
 }
 
 const isKind = (phase: PlanPhase, kind: SkeletonKind) => KIND_WORD[kind]?.test(phase.name) ?? false;
 
+/** A weekly total in a phase's text: three-digit minutes or a few hours. The skeleton is the only place the plan states volume. */
+const VOLUME_FIGURE = /\b\d{3}\s*(?:minutes?|mins?)\b|\b\d(?:\.\d+)?\s*(?:hours?|hrs?|h)\b/i;
+
 /**
  * Puts the skeleton's dates and weekly hours on the plan's phases, so they cannot drift, and keeps the model's names, emphasis and
- * reasons. A phase the model left out is added with its kind as its name; an easier phase's name always says what it is.
+ * reasons. A phase the model left out is added with its kind as its name; an easier phase's name always says what it is. An
+ * adjustment for a week the plan does not detail is dropped, since the skeleton holds every week beyond them.
  */
 export function applySkeleton(plan: CoachPlan, skeleton: Skeleton): { plan: CoachPlan; findings: SkeletonFinding[] } {
   const findings: SkeletonFinding[] = [];
+  const detailed = new Set(plan.detailedWeeks.map((week) => week.weekStart));
+  const adjustments = (plan.adjustments ?? []).filter((entry) => {
+    if (detailed.has(entry.weekStart)) return true;
+    findings.push({ level: "warn", code: "adjustment_outside_detail", where: entry.weekStart, detail: "An adjustment for a week the plan does not detail; the skeleton holds it." });
+    return false;
+  });
   const written = [...plan.phases].sort((a, b) => a.startDate.localeCompare(b.startDate));
   const phases: PlanPhase[] = skeleton.phases.map((own) => {
     const match = written.find((phase) => phase.startDate === own.startDate) ?? written.find((phase) => phase.startDate <= own.startDate && own.startDate <= phase.endDate);
     if (match?.startDate !== own.startDate) findings.push({ level: "warn", code: "phase_boundary", where: own.startDate, detail: `The plan has no phase starting ${own.startDate} (${KIND_LABEL[own.kind]}, to ${own.endDate}).` });
     const base = match ?? { name: KIND_LABEL[own.kind], emphasis: [], rationale: "" };
+    if (VOLUME_FIGURE.test([...base.emphasis, base.rationale].join(" "))) findings.push({ level: "warn", code: "phase_text_volume", where: own.startDate, detail: "The phase's text states minutes or hours; the skeleton holds the volume." });
     const named = KIND_WORD[own.kind] === null || isKind(base as PlanPhase, own.kind) ? base.name : `${KIND_LABEL[own.kind]}: ${base.name}`;
     return { name: named, startDate: own.startDate, endDate: own.endDate, emphasis: base.emphasis, weeklyHours: own.weeklyHours, rationale: base.rationale };
   });
-  return { plan: { ...plan, phases }, findings };
+  const { adjustments: _written, ...rest } = plan;
+  return { plan: { ...rest, phases, ...(adjustments.length > 0 ? { adjustments } : {}) }, findings };
 }
 
 /**

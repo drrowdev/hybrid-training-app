@@ -9,6 +9,7 @@ import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
 import { intakeToLedger } from "../src/lib/coach/intake";
 import { baselineWeekMinutes, fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
+import { readinessFromGarmin } from "../src/lib/coach/readiness";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { liftHistoryFromExport } from "../src/lib/coach/lift-history";
 import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
@@ -89,9 +90,10 @@ async function main(): Promise<void> {
   const from = addDaysToYmd(mondayOfYmd(today), 7);
   const load = fusedWeeklyLoad(raw);
   const recent = recentWeeksByModality(load, today);
-  const skeleton = withSkeletonFlag ? buildSkeleton({ start: from, races: [SYNTHETIC_RACE.date], recent }) : null;
+  const readiness = readinessFromGarmin(garminSummaryFromExport(raw), today);
+  const skeleton = withSkeletonFlag ? buildSkeleton({ start: from, races: [SYNTHETIC_RACE.date], recent, startFactor: readiness.loadFactor }) : null;
   const baseBrief = externalRuns ? externalRunsBrief(runnerProfileFromExport(raw, today)) : undefined;
-  const brief = skeleton ? withSkeleton(baseBrief, skeleton) : baseBrief;
+  const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness) : baseBrief;
   const prepare = (plan: unknown) => prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: SYNTHETIC_TRIGGERS,
     training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw), garmin: garminSummaryFromExport(raw) ?? undefined,
@@ -106,7 +108,7 @@ async function main(): Promise<void> {
   const history = liftHistoryFromExport(raw);
   const seen = baselineWeekMinutes(load, today);
   const facts: AuditFacts = {
-    planStart: from, races: [SYNTHETIC_RACE], baselineWeekMinutes: scenario === "illness" || scenario === "symptom" ? SYNTHETIC_WEEKLY_MINUTES : seen,
+    planStart: from, races: [SYNTHETIC_RACE], baselineWeekMinutes: skeleton ? skeleton.baseline.total : scenario === "illness" || scenario === "symptom" ? SYNTHETIC_WEEKLY_MINUTES : seen,
     maxTrainingDays: 6, maxSessionsPerDay: 2, minRunsPerWeek: 2, minSwimsPerWeek: 2,
     restricted: [{ label: "squat", pattern: "squat" }],
     held: [{ label: "sled", pattern: "sled" }],

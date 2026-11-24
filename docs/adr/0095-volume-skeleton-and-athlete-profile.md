@@ -1,0 +1,92 @@
+# ADR 0095: A volume skeleton the head coach writes inside, and the athlete it knows
+
+Date: 2026-11-24
+Status: Built and measured offline on a fictional athlete. Run on real data
+only locally (the skeleton printed, nothing sent). Nothing here is reachable
+from the app.
+
+## Why
+
+The owner asked whether the head coach plans micro, meso and macro cycles with
+progressive, sustainable overload in total and per modality, and why it answers
+differently each time. Measured on six synthetic plans (log, 2026-11-24): the
+phase structure was stable, but the plans built only 2 to 10% above the
+athlete's recent load over 12 to 15 weeks, deloads were 4 to 12% lighter, weekly
+totals differed 2 to 3% between runs, per modality up to 25%, and the phases
+carried hours and text only. The model deployments accept no `temperature`,
+`top_p` or `seed`, so consistency has to come from the design. Separately, the
+coach had never been given the athlete's sex, age, height or years of training.
+
+## Decision
+
+- **The coach knows who it is coaching.** `intake.athlete` (sex, birth year,
+  height, years of training, and the disciplines those years were in) becomes an
+  `athlete` memory entry with the age as a two-year range, never the birth year.
+  The profile's sex and declared experience tier join bodyweight in
+  `biometrics`. All of it sits behind health consent. A prompt rule says what it
+  is for: age and training years set how fast load rises and how much recovery
+  follows, sex, height and bodyweight set loads and station targets, and years
+  of training apply only to the disciplines named.
+- **Code owns the volume** (`progression-skeleton.ts`): minutes per modality for
+  every week to the last race, from the athlete's own recent weeks. The typical
+  week is the median of the last six weekly totals split by their mix, so one
+  illness week or one huge week does not set it. Building weeks grow at fixed
+  rates (strength 1.5%, running 4%, HYROX 6%, up to twice that), paced so the
+  ceiling (1.25 times the typical week, at most 8 h) is reached at the end of the
+  build and not early. Blocks of three or four building weeks are closed by a
+  deload at 75%; each race gets a taper and a race week; a non-final race gets
+  a recovery week and a stepped climb back. A first week is stepped up from the
+  weeks just done and from the readiness load factor, never started at a level the
+  athlete was not at.
+- **The head coach writes inside it** (`skeleton-plan.ts`). It is given the
+  skeleton under the training tier (and the readiness signals under the health
+  tier when they eased the start), writes phase names, emphasis and reasons, and
+  sessions whose minutes add up to each week's budget within 10%. Code puts the
+  skeleton's dates and weekly hours on the phases, so they cannot drift, and
+  checks each detailed week. A detailed week may differ for a reason in the data
+  (illness, a stalled lift, poor sleep, travel) if it is listed under
+  `adjustments` with the reason; weeks that are not detailed are never
+  adjusted, and phase text never states minutes or hours.
+- **The skeleton is held to the existing judges.** A test grid of athletes
+  (three mixes, steady and irregular recent weeks, two readiness levels, plan
+  lengths 8 to 24 weeks, one or two races) must pass `evaluateProgression` and the
+  macro and meso checks of `auditPlan` with no finding. The easier-week rule in
+  the evaluator now judges a week against the larger of the two before it, as
+  its ramp rules do, and a later phase level with an earlier peak is not a peak
+  that came too early.
+
+## What the loop found
+
+| Run | What | Result |
+| --- | --- | --- |
+| Baseline, three plans | same prompt, no skeleton | 8 phases each, hours differ 0.07 to 0.14 h, weekly totals 266 to 279 min, session slots 17 to 81% alike; 3, 3 and 1 progression warnings (weak build, shallow deload) |
+| Skeleton, three plans | same prompt, skeleton | 6 phases, identical dates and hours, weekly totals and every modality's minutes identical (0% difference), no progression finding, no audit warning |
+| Skeleton, stall case | readiness not yet in the skeleton | the model followed the fixed volume and failed 3 of 5 adaptation checks the unconstrained model passed |
+| Skeleton, stall case, readiness in | load factor 0.7 starts the plan at 210 min and climbs back | passes 5 of 5 in both runs; one run moved minutes from strength to swimming and listed why under adjustments |
+| Judge, one plan each | cheaper model, rubric | progression fell from 4 to 3 when the model used adjustments to rewrite future weeks and restated minutes in phase text; both are now disallowed and checked, and a later run listed no adjustments |
+
+## Not done
+
+- **The modality mix follows the athlete's history, not the goal.** An athlete
+  who runs and does station work little gets a skeleton that keeps them small.
+  The head coach can move minutes in the detailed weeks with a reason, but a
+  goal-driven target mix (a short, voted macro step before the skeleton) is the
+  next piece.
+- **Session layout still varies between runs** (which day a session lands on, how
+  hard it is labelled). Volume does not. The plan is stored once and patched, so
+  this matters for the first plan only; best-of-three for it is not built.
+- **An athlete already near the 8 h cap cannot build volume**, and the evaluator
+  says so (flat volume, weak build) by design. Intensity would have to carry the
+  progression, which the skeleton does not plan.
+- **Two races less than four weeks apart** are not handled as separate tapers.
+- **The review path (illness, symptom, weekly review) does not use the skeleton
+  yet.** It should recompute it from what the athlete did.
+- The constants are heuristic, as elsewhere in the coach: no calibration data,
+  not tuned to the owner. The real athlete's baseline is six weeks of watch data
+  until the history is backfilled.
+
+## References
+
+DC-K4 (override and warn: a differing week is allowed with its reason on the
+record); plan section 6.9 (a derived value has one canonical function: the
+baseline the audit reads is the skeleton's, the load factor is readiness's).

@@ -102,14 +102,17 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
     if (chronic && week.total / chronic > ACUTE_CHRONIC_WARN) add("warn", "meso", "acute_chronic", `${week.weekStart}: ${week.total} min is ${(week.total / chronic).toFixed(2)} times the mean of the four weeks before (${Math.round(chronic)}).`);
   });
 
-  // An easier week: not more than four building weeks in a row among the detailed weeks.
+  // An easier week: not more than four building weeks in a row among the detailed weeks. It is judged against the larger of the two weeks
+  // before, as the ramp rules are, so the week after a taper and a race week counts when it is lighter than the taper.
   let run = 0;
-  let previousTotal = context.priorWeeklyMinutes.at(-1) ?? null;
+  const earlier = context.priorWeeklyMinutes.slice(-2);
   for (const week of weeks) {
-    const dipped = previousTotal !== null && week.total <= previousTotal * DIP;
+    const reference = earlier.length === 0 ? null : Math.max(...earlier);
+    const dipped = reference !== null && week.total <= reference * DIP;
     run = dipped || raced(week) ? 0 : run + 1;
     if (run > MAX_BUILD_WEEKS) { add("warn", "meso", "no_easier_week", `${run} weeks in a row without a week at least 10% lighter, ending ${week.weekStart}.`); break; }
-    previousTotal = week.total;
+    earlier.push(week.total);
+    if (earlier.length > 2) earlier.shift();
   }
 
   // Macro: the phases, in order.
@@ -125,7 +128,9 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
     const hours = building.map((phase) => phase.weeklyHours);
     const spread = (Math.max(...hours) - Math.min(...hours)) / Math.min(...hours);
     if (totalWeeks >= FLAT_MIN_WEEKS && spread < FLAT_PHASE_SPREAD) add("warn", "macro", "flat_volume", `${totalWeeks} weeks of building phases within ${Math.round(spread * 100)}% of each other: no progressive overload across the phases.`);
-    const peakIndex = hours.indexOf(Math.max(...hours));
+    // The last of any phases level with the highest, so a later build that matches an earlier peak is not a peak that came too early.
+    const highest = Math.max(...hours);
+    const peakIndex = hours.findLastIndex((value) => value >= highest * 0.98);
     if (building.length - 1 - peakIndex >= PEAK_EARLY_PHASES) add("warn", "macro", "peak_too_early", `The highest phase (${building[peakIndex]!.name}, ${hours[peakIndex]} h) is ${building.length - 1 - peakIndex} phases before the end of the build.`);
     const first = context.priorWeeklyMinutes.length > 0 ? (mean(context.priorWeeklyMinutes.slice(-4)) ?? 0) / 60 : hours[0]!;
     add("info", "macro", "net_growth", `Weekly hours from ${first.toFixed(1)} (recent) to a peak of ${Math.max(...hours).toFixed(1)} over ${totalWeeks} building weeks.`);
