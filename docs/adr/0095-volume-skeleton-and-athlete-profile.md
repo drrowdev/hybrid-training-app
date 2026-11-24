@@ -619,7 +619,21 @@ with hand-written candidates, before any model is paid to write one.
   step a week can climb and the 70 percent default are still written; the three-week minimum
   and taking the middle are defaults. Ten mutations (the share lowering the allowance, two weeks
   being enough, the maximum instead of the middle, the reconciliation, the skeleton, the resume
-  step, the held-floor cut, the facts, the patch and the brief each ignoring it) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  step, the held-floor cut, the facts, the patch and the brief each ignoring it) fail a test.- **A fifth real roadmap, with the share in the brief, and the blind judge on it** ($0.98 and $0.72).
+  Told the share, the coach wrote a season whose longest ride is 275 minutes (the earlier
+  roadmaps' 170 and 235) and whose riding peaks at 280 a week inside the 535-minute ceiling, with
+  11 of its numbers changed by code (30 before); it was accepted with the same four warnings. Read
+  blind in both orders against the code-built season, the roadmap's won again, the two orders
+  agreeing on every criterion, with medium confidence: better for the 300 km ride, cycling
+  progression from the little riding the athlete has done, recovery, weekly time and room; the code's
+  season was better for arriving rested for the April singles race and for keeping strength and
+  swimming through the build. The worst problem the judge named in the roadmap's season is the
+  consequence of the share: the peak week's riding is one long ride (275 of 280 minutes), so a
+  shift change could remove most of that week's riding. That is how the athlete's own long weeks
+  have been, and nothing here says whether it suits a build for a 13-hour ride; it is for the
+  owner to say (a limit on riding days or a minimum of rides a week is not something the coach can
+  be told yet). The longest ride is 34 percent of the estimated 814 minutes, and the judge again
+  called both seasons short of that event.- **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
 ## Not done
