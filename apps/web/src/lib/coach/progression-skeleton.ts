@@ -83,7 +83,7 @@ export type SkeletonInput = {
   commitments?: Partial<ModalityMinutes>;
   /**
    * Minutes a week the athlete does whatever the week is, because someone else sets them: a booked class, runs programmed by another
-   * coach. Every week has at least these, the other modalities give way so that the week is no bigger in effort, and they are part of
+   * coach. Every week has at least these, the other modalities give way so that the week is no bigger in minutes, and they are part of
    * the typical week.
    */
   held?: Partial<ModalityMinutes>;
@@ -322,11 +322,11 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const others = MODALITIES.filter((key) => !heldKeys.includes(key));
   if (heldKeys.length > 0) {
     for (const week of weeks) {
-      const target = MODALITIES.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0);
+      const target = total(week.minutes);
       const next = { ...week.minutes };
       for (const key of heldKeys) next[key] = Math.max(next[key], held[key]);
-      const kept = heldKeys.reduce((sum, key) => sum + next[key] * weights[key], 0);
-      const rest = others.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0);
+      const kept = heldKeys.reduce((sum, key) => sum + next[key], 0);
+      const rest = others.reduce((sum, key) => sum + week.minutes[key], 0);
       const scale = rest > 0 ? Math.min(1, Math.max(HELD_GIVE_MIN, (target - kept) / rest)) : 1;
       for (const key of others) next[key] = round5(week.minutes[key] * scale);
       week.minutes = next;

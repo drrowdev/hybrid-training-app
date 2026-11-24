@@ -163,7 +163,7 @@ describe("progression skeleton", () => {
       expect(held.baseline.mobility, given.name).toBeGreaterThanOrEqual(75);
       expect(findingsOf(mixed, held), given.name).toEqual([]);
       const plain = buildSkeleton(mixed);
-      for (const [index, week] of held.weeks.entries()) expect(Math.abs(week.effort - plain.weeks[index]!.effort), `${given.name} ${week.weekStart}`).toBeLessThanOrEqual(plain.weeks[index]!.effort * 0.12 + 25);
+      for (const [index, week] of held.weeks.entries()) expect(Math.abs(week.total - plain.weeks[index]!.total), `${given.name} ${week.weekStart}`).toBeLessThanOrEqual(15);
     }
   });
 
