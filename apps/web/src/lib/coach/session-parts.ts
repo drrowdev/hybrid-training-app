@@ -185,7 +185,7 @@ export function checkSessionParts(plan: CoachPlan, catalog: readonly CatalogMove
         const read = readParts(session.parts);
         for (const problem of read.problems) add("fail", problem.code, problem.detail);
         if (read.parts.length === 0) {
-          if (LOAD_BEARING.has(session.modality) && read.problems.length === 0 && !session.race) add("warn", "parts_missing", session.title.slice(0, 80));
+          if (LOAD_BEARING.has(session.modality) && read.problems.length === 0 && !session.race && !session.external) add("warn", "parts_missing", session.title.slice(0, 80));
           return;
         }
         if (session.modality === "swim") add("warn", "swim_has_parts", "Swims are planned in the swimming module.");

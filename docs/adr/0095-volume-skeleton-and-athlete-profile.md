@@ -94,6 +94,23 @@ coach had never been given the athlete's sex, age, height or years of training.
   defaults to a dry run that needs only the Garmin key and shows how far back
   Garmin serves; `--write` also needs the account and service-role settings of
   the target project.
+- **What the athlete states beats what the watch suggests.** The intake holds
+  `runSchedule` (the days the athlete runs, as reported) and `commitments`
+  (minutes a week in a modality, as reported: the class, the swims). The first plan
+  on the real history reserved Wednesday and Saturday for the runs another coach
+  programs, because the watch showed those days, and planned a typical week with the
+  class and the swims below what the athlete does. Stated run days now replace the
+  watch-derived ones, and a commitment raises that modality in the typical week, paid
+  for by the modalities above their own commitment, so the week is no bigger than the
+  recent weeks show. The runs another coach sets count as part of the typical week
+  (run days times the usual run) and ease with it.
+- **A booked session is held.** A commitment marked `held` (the class) is in every
+  week at its length, however light the week, and the rest of the week gives way for
+  it in minutes. Without it the second plan put the class back after the skeleton had
+  eased it, and its detailed weeks ran 23% over their phases.
+- **With a skeleton the task no longer asks the plan for a taper 20% below the
+  build.** The application sizes every taper; the clause made the model report a
+  conflict.
 
 ## What the loop found
 
@@ -103,6 +120,10 @@ coach had never been given the athlete's sex, age, height or years of training.
 | Skeleton, three plans | same prompt, skeleton | 6 phases, identical dates and hours, weekly totals and every modality's minutes identical (0% difference), no progression finding, no audit warning |
 | Skeleton, stall case | readiness not yet in the skeleton | the model followed the fixed volume and failed 3 of 5 adaptation checks the unconstrained model passed |
 | Skeleton, stall case, readiness in | load factor 0.7 starts the plan at 210 min and climbs back | passes 5 of 5 in both runs; one run moved minutes from strength to swimming and listed why under adjustments |
+| Real history, first plan | the owner's 23 months of watch data, athlete profile, Runna runs, skeleton | 9 phases, 4 weeks, totals honoured by moving minutes between modalities with reasons; but runs on Wednesday and Saturday (the watch's days, not the stated ones), the class and swims below what he does, and a taper clause the skeleton contradicted |
+| Real history, second plan | stated run days and commitments, class not held | stated days used; every light week over its budget because the fixed class and runs had been eased (detailed weeks 23% off their phases, 3 audit warnings) |
+| Real history, third plan | class held in every week, effort kept | no skeleton or progression finding; audit warned of a shallow final taper (81% of the build) and race week, because 75 held class minutes cost little but count in minutes |
+| Real history, fourth plan | the class held in minutes, the week no bigger in minutes | audit 0 fail, 0 warn; no skeleton or progression finding; the detailed weeks follow the skeleton, with the reserved Runna runs (58 min) listed as a placeholder against a 20 to 45 min allowance |
 | Judge, one plan each | cheaper model, rubric | progression fell from 4 to 3 when the model used adjustments to rewrite future weeks and restated minutes in phase text; both are now disallowed and checked, and a later run listed no adjustments |
 
 ## Not done
@@ -126,8 +147,11 @@ coach had never been given the athlete's sex, age, height or years of training.
 - **The review path (illness, symptom, weekly review) does not use the skeleton
   yet.** It should recompute it from what the athlete did.
 - The constants are heuristic, as elsewhere in the coach: no calibration data,
-  not tuned to the owner. The real athlete's baseline is six weeks of watch data
-  until the history is backfilled.
+  not tuned to the owner. The baseline is the last six weeks of the backfilled
+  history; the best four weeks in a row over a year only cap and speed a rebuild.
+- **The runs another coach sets are an estimate** (run days times the usual run,
+  eased with the week) until the athlete shares what the other coach has programmed;
+  the plan asks for it.
 
 ## References
 

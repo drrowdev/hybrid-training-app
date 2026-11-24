@@ -92,4 +92,9 @@ describe("coach session parts", () => {
     expect(codes(planOf(session("strength", 60, strength)))).toContain("warn:length_mismatch");
     expect(estimateMinutes(strength, catalog)).toBeGreaterThan(10);
   });
+
+  it("does not ask for parts on a run reserved for the athlete's other coach", () => {
+    const reserved = { ...session("run", 30), external: true };
+    expect(codes(planOf(reserved))).toEqual([]);
+  });
 });
