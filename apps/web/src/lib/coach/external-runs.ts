@@ -11,6 +11,11 @@ export function withStatedRunDays(profile: RunnerProfile, days: RunnerProfile["u
   return days && days.length > 0 ? { ...profile, usualRunDays: days } : profile;
 }
 
+/** Minutes of running in a week the other coach sets: the days the athlete runs, each as long as their usual run. */
+export function externalRunMinutes(profile: Pick<RunnerProfile, "usualRunDays" | "typicalRunMinutes">): number {
+  return profile.usualRunDays.length * Math.max(0, profile.typicalRunMinutes ?? 0);
+}
+
 export function externalRunsBrief(profile: RunnerProfile): SpecialistBrief {
   return {
     kind: "external-runs",

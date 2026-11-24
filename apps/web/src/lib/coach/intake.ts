@@ -16,12 +16,16 @@ export function runDaysFromIntake(intake: Row): Day[] | undefined {
   return reported(schedule) && days.length > 0 ? days : undefined;
 }
 
-/** Minutes a week the athlete says are a regular commitment in a modality, as `commitments`: a class they attend, the swims they do. */
-export function commitmentsFromIntake(intake: Row): Partial<Record<Modality, number>> {
+/**
+ * Minutes a week the athlete says are a regular commitment in a modality, as `commitments`: a class they attend, the swims they do.
+ * With `held` only the ones that stay as they are in every week, such as a booked class.
+ */
+export function commitmentsFromIntake(intake: Row, options: { held?: boolean } = {}): Partial<Record<Modality, number>> {
   const out: Partial<Record<Modality, number>> = {};
   for (const entry of Array.isArray(intake["commitments"]) ? (intake["commitments"] as Row[]) : []) {
     const minutes = entry["minutesPerWeek"];
     if (!reported(entry) || typeof minutes !== "number" || !(minutes > 0) || !["strength", "run", "hyrox", "swim", "mobility"].includes(entry["modality"] as string)) continue;
+    if (options.held && entry["held"] !== true) continue;
     const key = entry["modality"] as Modality;
     out[key] = (out[key] ?? 0) + minutes;
   }

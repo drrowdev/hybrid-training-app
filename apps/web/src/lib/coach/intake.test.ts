@@ -72,6 +72,7 @@ describe("intake to memory", () => {
     expect(commitmentsFromIntake({ commitments: [entry, { ...entry, modality: "swim", minutesPerWeek: 80 }, { ...entry, minutesPerWeek: 15 }] })).toEqual({ mobility: 90, swim: 80 });
     expect(commitmentsFromIntake({ commitments: [{ ...entry, provenance: "suggested" }, { ...entry, modality: "bike" }, { ...entry, minutesPerWeek: 0 }, { ...entry, minutesPerWeek: "75" }] })).toEqual({});
     expect(commitmentsFromIntake({})).toEqual({});
+    expect(commitmentsFromIntake({ commitments: [{ ...entry, held: true }, { ...entry, modality: "swim", minutesPerWeek: 80 }] }, { held: true })).toEqual({ mobility: 75 });
   });
 
   it("DC-K4 keeps the findings out of the request even when the athlete has consented to health data", () => {

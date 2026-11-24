@@ -13,7 +13,7 @@ import { evaluateProgression } from "../src/lib/coach/progression-eval";
 import { buildSkeleton } from "../src/lib/coach/progression-skeleton";
 import { fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
 import { readinessFromGarmin } from "../src/lib/coach/readiness";
-import { checkExternalRuns, externalRunsBrief, withStatedRunDays } from "../src/lib/coach/external-runs";
+import { checkExternalRuns, externalRunMinutes, externalRunsBrief, withStatedRunDays } from "../src/lib/coach/external-runs";
 import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
 import { applySkeleton, checkSkeleton, demonstratedPeaks, effortWeights, recentWeeksByModality, withSkeleton } from "../src/lib/coach/skeleton-plan";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
@@ -67,10 +67,13 @@ async function main(): Promise<void> {
   const recent = recentWeeksByModality(history.slice(-12), today);
   const garminSummary = garminSummaryFromExport(raw, rules);
   const readiness = readinessFromGarmin(garminSummary, today);
-  const skeleton = withSkeletonFlag
-    ? buildSkeleton({ start: from, races: events.map((event) => event.date), recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, today), commitments: commitmentsFromIntake(intake), startFactor: readiness.loadFactor })
-    : null;
   const runner = withStatedRunDays(runnerProfileFromExport(raw, today), runDaysFromIntake(intake));
+  // The runs another coach sets are part of the athlete's typical week and ease with it; a booked class stays as it is.
+  const commitments = { ...commitmentsFromIntake(intake), ...(externalRuns ? { run: externalRunMinutes(runner) } : {}) };
+  const held = commitmentsFromIntake(intake, { held: true });
+  const skeleton = withSkeletonFlag
+    ? buildSkeleton({ start: from, races: events.map((event) => event.date), recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, today), commitments, held, startFactor: readiness.loadFactor })
+    : null;
   const baseBrief = externalRuns ? externalRunsBrief(runner) : undefined;
   const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness) : baseBrief;
 

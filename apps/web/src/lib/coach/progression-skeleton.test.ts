@@ -154,6 +154,19 @@ describe("progression skeleton", () => {
     expect(buildSkeleton({ ...given, commitments: { mobility: 0 } })).toEqual(plain);
   });
 
+  it("keeps what is held in every week, however light, and the rest of the week gives way for it", () => {
+    for (const given of [...CASES, AFTER_LIGHTER_WEEKS]) {
+      // The class is already in the athlete's weeks, so holding it is no ramp.
+      const mixed = { ...given, recent: given.recent.map((week) => ({ ...week, mobility: 75 })) };
+      const held = buildSkeleton({ ...mixed, held: { mobility: 75 } });
+      expect(held.weeks.every((week) => week.minutes.mobility >= 75), given.name).toBe(true);
+      expect(held.baseline.mobility, given.name).toBeGreaterThanOrEqual(75);
+      expect(findingsOf(mixed, held), given.name).toEqual([]);
+      const plain = buildSkeleton(mixed);
+      for (const [index, week] of held.weeks.entries()) expect(Math.abs(week.effort - plain.weeks[index]!.effort), `${given.name} ${week.weekStart}`).toBeLessThanOrEqual(plain.weeks[index]!.effort * 0.12 + 25);
+    }
+  });
+
   it("rebuilds a modality the athlete has let slip faster, within the room the whole week allows, and no further than they have sustained", () => {
     const given = { ...CASES[0]!, recent: steady(8, { strength: 120, run: 30, swim: 60 }) };
     const usual = buildSkeleton(given);

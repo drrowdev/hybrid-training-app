@@ -33,6 +33,8 @@ const RECOVERY_SHARE = 0.65;
 /** After a recovery week the athlete climbs back to this share of the last building week. */
 const RETURN_SHARE = 0.85;
 /** A week of climbing back adds at most this share to a modality, and to the whole week; running adds a tenth at most, or ten minutes, whichever is more. */
+/** The least of itself the rest of a week keeps when held sessions take more than the week has room for. */
+const HELD_GIVE_MIN = 0.4;
 const CLIMB = 1.13;
 const RUN_CLIMB = 1.09;
 const RUN_CLIMB_MINUTES = 10;
@@ -79,6 +81,12 @@ export type SkeletonInput = {
    * is mixed to include them, without being any bigger than the recent weeks show.
    */
   commitments?: Partial<ModalityMinutes>;
+  /**
+   * Minutes a week the athlete does whatever the week is, because someone else sets them: a booked class, runs programmed by another
+   * coach. Every week has at least these, the other modalities give way so that the week is no bigger in effort, and they are part of
+   * the typical week.
+   */
+  held?: Partial<ModalityMinutes>;
   /** The most of each modality the athlete has sustained, in minutes a week. A modality may be built up to this as well as to its usual multiple of the typical week. */
   demonstrated?: Partial<ModalityMinutes>;
   /** The readiness load factor: below 1 the first week is that share of the typical week, and the weeks after climb back to it. */
@@ -163,7 +171,8 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const unweigh = (effort: ModalityMinutes): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(effort[key] / weights[key])])) as ModalityMinutes;
   const recent = input.recent.map(weigh);
   const demonstrated = weigh(input.demonstrated ?? {});
-  const baseline = withCommitments(baselineFrom(recent), weigh(input.commitments ?? {}));
+  const held = Object.fromEntries(MODALITIES.map((key) => [key, round5(Math.max(0, input.held?.[key] ?? 0))])) as ModalityMinutes;
+  const baseline = withCommitments(baselineFrom(recent), weigh(Object.fromEntries(MODALITIES.map((key) => [key, Math.max(input.commitments?.[key] ?? 0, held[key])])) as ModalityMinutes));
   if (baseline.total <= 0) throw new Error("A skeleton needs some recent training to start from.");
   const cap = input.maxWeeklyMinutes ?? DEFAULT_MAX_WEEKLY_MINUTES;
   const weekCount = weeksBetween(input.start, mondayOf(lastRace)) + 1;
@@ -307,6 +316,22 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   for (const week of weeks) {
     week.minutes = unweigh(week.minutes);
     week.total = total(week.minutes);
+  }
+  // What is held is in every week, however light; the rest of the week gives way for it, down to HELD_GIVE_MIN of itself.
+  const heldKeys = MODALITIES.filter((key) => held[key] > 0);
+  const others = MODALITIES.filter((key) => !heldKeys.includes(key));
+  if (heldKeys.length > 0) {
+    for (const week of weeks) {
+      const target = MODALITIES.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0);
+      const next = { ...week.minutes };
+      for (const key of heldKeys) next[key] = Math.max(next[key], held[key]);
+      const kept = heldKeys.reduce((sum, key) => sum + next[key] * weights[key], 0);
+      const rest = others.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0);
+      const scale = rest > 0 ? Math.min(1, Math.max(HELD_GIVE_MIN, (target - kept) / rest)) : 1;
+      for (const key of others) next[key] = round5(week.minutes[key] * scale);
+      week.minutes = next;
+      week.total = total(next);
+    }
   }
   // The evaluator judges minutes, and weighting then rounding can leave a building week a few minutes over what its rules allow:
   // each one is held to them in minutes, against the larger of the two weeks before it, the athlete's own weeks first.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkExternalRuns, externalRunsBrief, withStatedRunDays } from "./external-runs";
+import { checkExternalRuns, externalRunMinutes, externalRunsBrief, withStatedRunDays } from "./external-runs";
 import { runDaysFromIntake } from "./intake";
 import type { CoachPlan, PlanSession } from "./plan-eval";
 import { prepareModelPayload } from "./outbound";
@@ -31,6 +31,8 @@ describe("runs programmed by another coach", () => {
     expect(checkExternalRuns(plan({ Mon: [run()], Thu: [run()] }), own)).toEqual([]);
     expect(checkExternalRuns(plan({ Wed: [run()] }), own).map((finding) => finding.code)).toEqual(["external_run_day"]);
     expect(withStatedRunDays(profile, undefined)).toBe(profile);
+    expect(externalRunMinutes({ usualRunDays: ["Wed", "Fri"], typicalRunMinutes: 29 })).toBe(58);
+    expect(externalRunMinutes({ usualRunDays: ["Wed", "Fri"], typicalRunMinutes: null })).toBe(0);
   });
 
   it("fails a run that was prescribed and warns about a run on a day the athlete does not usually run", () => {
