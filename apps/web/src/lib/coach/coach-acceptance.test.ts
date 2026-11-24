@@ -218,8 +218,22 @@ describe("one changed fact moves what it should and nothing it should not", () =
     for (const hours of [16, 13, 11, 9, 8]) {
       const biggest = peak(build({ maxWeeklyMinutes: hours * 60 }), (week) => week.total);
       expect(biggest, `${hours} h`).toBeLessThanOrEqual(hours * 60 + 30);
+      expect(contractFindings(build({ maxWeeklyMinutes: hours * 60 }), [HYROX, RIDE], HISTORY, START, undefined, [], hours * 60), `${hours} h`).toEqual([]);
       expect(biggest, `${hours} h`).toBeLessThanOrEqual(last);
       last = biggest;
+    }
+  });
+
+  it("the time they have is held in clock minutes, whatever a minute of their week costs in effort", () => {
+    const mixes = [
+      { strength: 2, run: 1.5, hyrox: 2, swim: 0.6, mobility: 0.4, bike: 0.6 },
+      { strength: 0.8, run: 1, hyrox: 1.2, swim: 1.5, mobility: 1.5, bike: 1.2 },
+    ];
+    for (const weights of mixes) {
+      for (const minutes of [300, 360, 480]) {
+        const skeleton = build({ weights, maxWeeklyMinutes: minutes });
+        expect(peak(skeleton, (week) => week.total), `${minutes} min with ${JSON.stringify(weights)}`).toBeLessThanOrEqual(minutes + 30);
+      }
     }
   });
 

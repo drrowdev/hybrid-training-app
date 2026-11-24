@@ -163,13 +163,17 @@ describe("a long event in the brief and in the check of a plan", () => {
     expect(withSkeleton(undefined, skeleton).training).not.toHaveProperty("skeleton.events");
   });
 
-  it("holds a week's longest ride to the skeleton's long ride, and an adjusted week is reported, not failed", () => {
-    const weekStarts = skeleton.weeks.slice(8, 12).map((week) => week.weekStart);
+  it("holds a week's longest ride to the skeleton's long ride, and a reason eases a deviation within the margin and no further", () => {
+    // The weeks whose long ride is long enough that a fifth off is more than the check's floor.
+    const weekStarts = skeleton.weeks.slice(8, 12).filter((week) => (week.longRide ?? 0) * 0.22 > 15).map((week) => week.weekStart);
+    expect(weekStarts.length).toBeGreaterThan(1);
     const codes = (plan: CoachPlan) => checkSkeleton(plan, skeleton, { weekStarts }).filter((finding) => finding.code.startsWith("long_ride")).map((finding) => `${finding.level} ${finding.code}`);
     expect(codes(withLongRides(skeleton, (planned) => planned))).toEqual([]);
     expect(codes(withLongRides(skeleton, (planned) => planned * 0.4))).toEqual(weekStarts.map(() => "fail long_ride_deviation"));
-    const adjusted = { ...withLongRides(skeleton, (planned) => planned * 0.4), adjustments: weekStarts.map((weekStart) => ({ weekStart, why: "a trip" })) };
-    expect(codes(adjusted)).toEqual(weekStarts.map(() => "info long_ride_adjusted"));
+    const explained = (share: number) => ({ ...withLongRides(skeleton, (planned) => planned * share), adjustments: weekStarts.map((weekStart) => ({ weekStart, why: "a long week at work" })) });
+    expect(codes(withLongRides(skeleton, (planned) => planned * 0.78))).toEqual(weekStarts.map(() => "warn long_ride_deviation"));
+    expect(codes(explained(0.78))).toEqual(weekStarts.map(() => "info long_ride_adjusted"));
+    expect(codes(explained(0.4))).toEqual(weekStarts.map(() => "fail long_ride_deviation"));
   });
 
   it("lets a long ride be as long as the skeleton's and no other session, and keeps the length of an event out of the training hours of its week", () => {

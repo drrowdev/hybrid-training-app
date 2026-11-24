@@ -120,7 +120,7 @@ async function main(): Promise<void> {
       planStart: from, races: events.map((event) => ({ date: event.date, name: event.name ?? "race", modality: EVENT_MODALITY[event.kind] })), baselineWeekMinutes: skeleton ? skeleton.baseline.total : null,
       ...(skeleton ? { peakAllowance: auditPeakAllowance(skeleton), maxSessionMinutes: { bike: Math.max(120, Math.ceil((Math.max(0, ...skeleton.weeks.map((week) => week.longRide ?? 0)) * 1.1) / 5) * 5) } } : {}),
       maxTrainingDays: typeof profile["training_days_per_week"] === "number" ? (profile["training_days_per_week"] as number) : 6, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0,
-      restricted: triggers.flatMap((trigger) => [...(trigger.patterns ?? []), ...(trigger.slugs ?? []).map((slug) => slug.replace(/-/g, "[ -]"))].map((pattern) => ({ label: trigger.label, pattern }))), held: [], mustKeep: null, evidence: [], sessionLimits, unavailable,
+      restricted: triggers.flatMap((trigger) => [...(trigger.patterns ?? []), ...(trigger.slugs ?? []).map((slug) => slug.replace(/-/g, "[ -]"))].map((pattern) => ({ label: trigger.label, pattern }))), held: [], mustKeep: null, evidence: [], sessionLimits, unavailable, ...(availability.stated ? { statedWeeklyMinutes: availability.weeklyMinutes } : {}),
     };
     const audited: CoachPlan = { ...plan, detailedWeeks: plan.detailedWeeks.filter((week) => weekStarts.includes(week.weekStart)) };
     const counts = summariseFindings(auditPlan(audited, facts));

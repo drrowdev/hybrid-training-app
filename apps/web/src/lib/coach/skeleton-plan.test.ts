@@ -125,11 +125,14 @@ describe("skeleton in a plan", () => {
       expect(checkSkeleton(base(fail), skeleton)).toEqual([expect.objectContaining({ level: "fail", code: "budget_deviation" })]);
     });
 
-    it("reports a week the plan explains under adjustments as information, with the reason", () => {
+    it("reports a week the plan explains under adjustments as information, with the reason, and a reason does not excuse a deviation beyond the margin", () => {
       const week = following(0);
-      week.days["Tue"] = [s("run", 30)];
-      expect(checkSkeleton(base(week), skeleton)[0]).toMatchObject({ level: expect.stringMatching(/warn|fail/) });
+      week.days["Mon"] = [s("strength", skeleton.weeks[0]!.minutes.strength + 20)];
+      expect(checkSkeleton(base(week), skeleton)[0]).toMatchObject({ level: "warn" });
       expect(checkSkeleton(base(week, [{ weekStart: "2027-01-18", why: "travelling" }]), skeleton)).toEqual([expect.objectContaining({ level: "info", code: "budget_adjusted", detail: expect.stringContaining("travelling") })]);
+      const far = following(0);
+      far.days["Tue"] = [s("run", skeleton.weeks[0]!.minutes.run + 50)];
+      expect(checkSkeleton(base(far, [{ weekStart: "2027-01-18", why: "travelling" }]), skeleton)).toEqual([expect.objectContaining({ level: "fail", code: "budget_deviation", detail: expect.stringContaining("Beyond what a reason can adjust: travelling") })]);
     });
 
     it("leaves a race session out, skips a modality someone else programs and a week outside the ones asked for", () => {

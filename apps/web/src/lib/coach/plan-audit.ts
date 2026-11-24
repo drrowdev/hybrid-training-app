@@ -19,6 +19,8 @@ export type AuditFacts = {
   sessionLimits?: readonly SessionLimit[];
   /** Dates the athlete said they cannot do a kind of training, or any: no session of it is on them. */
   unavailable?: readonly Unavailable[];
+  /** The most minutes a week the athlete said they can train, when they said it. An assumed amount is not held against the plan. */
+  statedWeeklyMinutes?: number;
   /** How far above the recent week the peak phase may be before it is a finding, as a multiple; 1.3 when not given. A plan for a long event needs more. */
   peakAllowance?: number;
   /** Mean weekly minutes over the last complete weeks, from the app and the watch together. */
@@ -49,6 +51,9 @@ const PEAK_HIGH = 1.3;
 const HOURS_TOLERANCE = 0.25;
 
 const RACE_WEEK_WARN = 0.8;
+/** A week may go this far over the time the athlete said they have before it fails: a tenth, and at least the half hour by which the skeleton itself can pass a small cap, in rounding and a first step. */
+const STATED_TIME_SLACK = 0.1;
+const STATED_TIME_SLACK_MINUTES = 30;
 /** A taper phase should sit clearly below the build before it, in training time: an event is not training load, however long it takes. */
 const TAPER_MAX_SHARE = 0.8;
 const MAX_SESSION_MINUTES = 120;
@@ -134,6 +139,10 @@ function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
   weeks.forEach((week, index) => {
     if (index > 0 && week.weekStart !== addDaysISO(weeks[index - 1]!.weekStart, 7)) add("fail", "week_gap", `Detailed week ${week.weekStart} does not follow ${weeks[index - 1]!.weekStart}.`);
     const minutes = minutesOf(week);
+    if (facts.statedWeeklyMinutes !== undefined && minutes > facts.statedWeeklyMinutes) {
+      const over = minutes > facts.statedWeeklyMinutes + Math.max(facts.statedWeeklyMinutes * STATED_TIME_SLACK, STATED_TIME_SLACK_MINUTES);
+      add(over ? "fail" : "warn", "over_stated_time", `Week ${week.weekStart} is ${minutes} min, the athlete said they have ${facts.statedWeeklyMinutes}.`);
+    }
     const before = live.filter((entry) => entry.weekStart < week.weekStart);
     const previous = before.at(-1);
     if (previous && !absentWeek(unavailable, week.weekStart) && !raceOf(previous, facts.races) && !raceOf(week, facts.races)) {

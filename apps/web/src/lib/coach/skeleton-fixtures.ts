@@ -33,14 +33,14 @@ export function planFromSkeleton(skeleton: Skeleton, events: readonly TrainingEv
 }
 
 /** Every finding of the evaluator and of the audit's macro and meso checks on a skeleton, other than information. Empty when the plan holds together. */
-export function contractFindings(skeleton: Skeleton, events: readonly TrainingEvent[], history: readonly Partial<ModalityMinutes>[], start: string, lived?: readonly Partial<ModalityMinutes>[], unavailable: readonly Unavailable[] = []): string[] {
+export function contractFindings(skeleton: Skeleton, events: readonly TrainingEvent[], history: readonly Partial<ModalityMinutes>[], start: string, lived?: readonly Partial<ModalityMinutes>[], unavailable: readonly Unavailable[] = [], statedWeeklyMinutes?: number): string[] {
   const plan = planFromSkeleton(skeleton, events, lived);
   const evaluated = evaluateProgression(plan, { priorWeeklyMinutes: history.map(totalOf), priorByModality: history, races: events.filter((event) => event.priority !== "C").map(({ date }) => ({ date })), unavailable })
     .filter((finding) => finding.level !== "info").map((finding) => `progression/${finding.code}`);
   const audited = auditPlan(plan, {
     planStart: start, races: events.filter((event) => event.priority !== "C").map((event) => ({ date: event.date, name: event.name ?? "event", modality: EVENT_MODALITY[event.kind] })),
     baselineWeekMinutes: skeleton.baseline.total, peakAllowance: auditPeakAllowance(skeleton),
-    maxTrainingDays: 7, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [], unavailable,
+    maxTrainingDays: 7, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [], unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}),
   }).filter((finding) => finding.level !== "info" && (finding.scope === "macro" || finding.scope === "meso")).map((finding) => `audit/${finding.code}`);
   return [...evaluated, ...audited];
 }

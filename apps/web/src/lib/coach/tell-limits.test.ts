@@ -169,6 +169,28 @@ describe("a plan with nothing on the days the athlete cannot", () => {
   });
 });
 
+describe("a plan within the time the athlete said they have", () => {
+  const FACTS = { planStart: "2026-11-30", races: [], baselineWeekMinutes: null, maxTrainingDays: 7, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [] };
+  const week = (minutes: number, race = false): CoachPlan => ({
+    goalAssessment: "", assumptions: [], questions: [], lifestyle: [], monitoring: [],
+    phases: [{ name: "Build", startDate: "2026-11-30", endDate: "2026-12-06", emphasis: [], weeklyHours: minutes / 60, rationale: "" }],
+    detailedWeeks: [{ weekStart: "2026-11-30", days: { Mon: [{ modality: "run", title: "run", minutes: minutes / 2, intensity: "easy" }], Wed: [{ modality: "run", title: "run", minutes: minutes / 2, intensity: "easy" }], ...(race ? { Sun: [{ modality: "bike", title: "event", minutes: 600, intensity: "hard", race: true }] } : {}) } }],
+  });
+  const found = (plan: CoachPlan, stated?: number) => auditPlan(plan, { ...FACTS, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}) }).filter((finding) => finding.code === "over_stated_time").map((finding) => finding.level);
+
+  it("is held to it in clock minutes: a little over is a warning, well over a failure, and an event's own time is not counted", () => {
+    expect(found(week(300), 300)).toEqual([]);
+    expect(found(week(320), 300)).toEqual(["warn"]);
+    expect(found(week(360), 300)).toEqual(["fail"]);
+    expect(found(week(300, true), 300)).toEqual([]);
+    expect(found(week(205), 180)).toEqual(["warn"]);
+  });
+
+  it("holds nothing against a plan when they did not say, because a time that is assumed is not theirs", () => {
+    expect(found(week(900))).toEqual([]);
+  });
+});
+
 describe("what the plan takes from the athlete's own record", () => {
   it("takes the most they have averaged over four weeks in a row as what they sustain, and none from a record shorter than that", () => {
     const week = (minutes: number) => ({ strength: minutes });

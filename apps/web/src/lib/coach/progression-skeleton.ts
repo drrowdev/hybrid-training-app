@@ -462,6 +462,15 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
           const share = Math.max(0, (ceiling - fixedMinutes) / growing);
           for (const key of ["strength", "run", "hyrox"] as const) next[key] *= share;
         }
+        // The cap is hours on the clock, whatever the mix of the week: the same effort costs more minutes in a week of swimming and mobility than in the athlete's usual one.
+        const clock = (key: keyof ModalityMinutes) => next[key] / weights[key];
+        const clockFixed = clock("swim") + clock("mobility") + (ride ? clock("bike") : 0);
+        const clockGrowing = clock("strength") + clock("run") + clock("hyrox") + (ride ? 0 : clock("bike"));
+        if (clockFixed + clockGrowing > cap + 0.5 && clockGrowing > 0) {
+          clipped = true;
+          const share = Math.max(0, (cap - clockFixed) / clockGrowing);
+          for (const key of ride ? (["strength", "run", "hyrox"] as const) : (["strength", "run", "hyrox", "bike"] as const)) next[key] *= share;
+        }
         chain = next;
         minutes = scaled(chain, 1);
         // Against the mean of the four weeks before it, the athlete's own history first.

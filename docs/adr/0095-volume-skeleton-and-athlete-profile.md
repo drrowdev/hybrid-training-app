@@ -436,6 +436,20 @@ A class that is cancelled, a pool that is closed, a trip: the athlete says the d
   newly told absence in: the skeleton is built again at plan time, and the review resumes the
   roadmap's own. How hard to return after a stop is the review's resume rules, which are
   defaults with no calibration.
+## Two checks that no longer depend on what the coach says (2026-11-24)
+
+- **A reason eases a deviation and no further.** A week that left the skeleton was reported as
+  information whenever the plan listed a reason, however far it had left it. A deviation beyond
+  the failing margin now stays a failure with the reason shown beside it, so how far a plan may
+  leave the skeleton does not depend on what the plan says of itself. What the athlete tells the
+  coach in dates and limits is in the skeleton already, so it needs no reason. The prompts say so.
+- **The time the athlete said they have is held in clock minutes.** The skeleton was held to it as
+  effort at the cost per minute of the athlete's usual mix, so a week with more swimming and
+  mobility than usual ran over: with a stated 6 hours the owner's skeleton reached 400 minutes. It
+  is now held to the cap on the clock as well (a test with two different mixes fails without it),
+  and the audit fails a week over what they said by more than a tenth (and at least half an hour,
+  which is as far as the skeleton itself can pass a small cap) and warns above it. An assumed time
+  is not held against the plan.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete

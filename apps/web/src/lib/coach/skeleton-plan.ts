@@ -201,7 +201,9 @@ export function checkSkeleton(plan: CoachPlan, skeleton: Skeleton, options: { sk
       if (gap > LONG_RIDE_FLOOR_MINUTES && gap > planned.longRide * BUDGET_TOLERANCE) {
         const detail = `longest ride ${longest} min against a long ride of ${planned.longRide}.`;
         const why = explained.get(week.weekStart);
-        findings.push(why !== undefined ? { level: "info", code: "long_ride_adjusted", where: week.weekStart, detail: `${detail} Adjusted: ${why}` } : { level: longest < planned.longRide * (1 - BUDGET_FAIL) && gap > BUDGET_FAIL_FLOOR_MINUTES ? "fail" : "warn", code: "long_ride_deviation", where: week.weekStart, detail });
+        const failing = longest < planned.longRide * (1 - BUDGET_FAIL) && gap > BUDGET_FAIL_FLOOR_MINUTES;
+        // A reason eases a deviation that is within the margin and no further: how far a plan may leave the skeleton does not depend on what it says of itself.
+        findings.push(why !== undefined && !failing ? { level: "info", code: "long_ride_adjusted", where: week.weekStart, detail: `${detail} Adjusted: ${why}` } : { level: failing ? "fail" : "warn", code: "long_ride_deviation", where: week.weekStart, detail: why !== undefined ? `${detail} Beyond what a reason can adjust: ${why}` : detail });
       }
     }
     for (const modality of MODALITIES) {
@@ -213,7 +215,7 @@ export function checkSkeleton(plan: CoachPlan, skeleton: Skeleton, options: { sk
       const failing = gap > BUDGET_FAIL_FLOOR_MINUTES && gap > wanted * BUDGET_FAIL;
       const detail = `${modality} ${actual} min against a budget of ${wanted}.`;
       const why = explained.get(week.weekStart);
-      findings.push(why !== undefined ? { level: "info", code: "budget_adjusted", where: week.weekStart, detail: `${detail} Adjusted: ${why}` } : { level: failing ? "fail" : "warn", code: "budget_deviation", where: week.weekStart, detail });
+      findings.push(why !== undefined && !failing ? { level: "info", code: "budget_adjusted", where: week.weekStart, detail: `${detail} Adjusted: ${why}` } : { level: failing ? "fail" : "warn", code: "budget_deviation", where: week.weekStart, detail: why !== undefined ? `${detail} Beyond what a reason can adjust: ${why}` : detail });
     }
   }
   return findings;
