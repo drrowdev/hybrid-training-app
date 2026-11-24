@@ -30,6 +30,8 @@ const RACE_BEFORE_RUN_MINUTES = 40;
 const RACE_AFTER_RUN_MINUTES = 30;
 const RETURN_NO_HARD_DAYS = 14;
 const NOTE_FROM_MINUTES = 45;
+const NOTE_WARN_CHARS = 400;
+const NOTE_FAIL_CHARS = 650;
 const GAP_DAYS = 14;
 const RETURN_RUN_MINUTES = 30;
 
@@ -119,6 +121,11 @@ export function checkRuns(plan: CoachPlan, profile: RunnerProfile, weeks: readon
       if (!noted && (effort.hard > 0 || session.minutes >= NOTE_FROM_MINUTES)) add("warn", "run_no_note", where, "A run with hard efforts or of 45 minutes or more has no note on how to know it went right and when to stop.");
       for (let at = 1; at < intervals.length; at++) {
         if (intervals[at]!.effort === "hard" && intervals[at - 1]!.effort === "hard") { add("fail", "run_no_recovery", where, "Hard efforts run back to back; program the recovery between them as an interval."); break; }
+      }
+      for (const part of parts) {
+        const length = part.kind === "cardio" ? (part.notes ?? "").length : 0;
+        if (length > NOTE_FAIL_CHARS) add("fail", "run_note_long", where, `A note of ${length} characters; keep it to the start check, the stop rule and the next step, under ${NOTE_WARN_CHARS}.`);
+        else if (length > NOTE_WARN_CHARS) add("warn", "run_note_long", where, `A note of ${length} characters is longer than ${NOTE_WARN_CHARS}.`);
       }
       checkTargets(intervals, profile, where, add);
     }

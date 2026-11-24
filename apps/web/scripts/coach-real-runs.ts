@@ -11,7 +11,7 @@ import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
 import { memoryLedger } from "../src/lib/coach/provider";
 import { fillRuns } from "../src/lib/coach/run-orchestrate";
 import { formatPace, runnerProfileFromExport } from "../src/lib/coach/run-profile";
-import { runBrief, runWeeks } from "../src/lib/coach/run-specialist";
+import { runBrief, runWeeks, stripRuns } from "../src/lib/coach/run-specialist";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { catalogLines } from "../src/lib/coach/session-parts";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
@@ -50,9 +50,7 @@ async function main(): Promise<void> {
   const head = parsePlan(readFileSync(headPath!, "utf8"));
   if (!("plan" in head)) { console.error(`The head-coach plan does not parse: ${head.errors.join(", ")}`); process.exit(1); }
   let plan: CoachPlan = head.plan;
-  if (flags.has("--strip-runs")) {
-    plan = { ...plan, detailedWeeks: plan.detailedWeeks.map((week) => ({ ...week, days: Object.fromEntries(Object.entries(week.days).map(([day, sessions]) => [day, (sessions ?? []).map((session) => (session.modality === "run" && !session.race ? { modality: session.modality, title: session.title, minutes: session.minutes, intensity: session.intensity } : session))])) })) };
-  }
+  if (flags.has("--strip-runs")) plan = stripRuns(plan);
   const weekStarts = [0, 1, 2, 3].map((index) => addDaysToYmd(mondayOfYmd(today), 7 + index * 7)).filter((start) => plan.detailedWeeks.some((week) => week.weekStart === start));
   const runner = runnerProfileFromExport(raw, today);
   const context = {

@@ -10,7 +10,7 @@ import { parsePlan, DAYS, type CoachPlan, type PlanSession } from "../src/lib/co
 import { memoryLedger, type Send } from "../src/lib/coach/provider";
 import { fillRuns } from "../src/lib/coach/run-orchestrate";
 import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
-import { runWeeks } from "../src/lib/coach/run-specialist";
+import { runWeeks, stripRuns } from "../src/lib/coach/run-specialist";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { SYNTHETIC_TRIGGERS, syntheticExport, syntheticIntake } from "../src/lib/coach/synthetic-athlete";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
@@ -54,6 +54,7 @@ async function main(): Promise<void> {
   if (!existsSync(headPath)) { console.error(`No head-coach plan at ${headPath}.`); process.exit(1); }
   const head = parsePlan(readFileSync(headPath, "utf8"));
   if (!("plan" in head)) { console.error(`The head-coach plan does not parse: ${head.errors.join(", ")}`); process.exit(1); }
+  head.plan = stripRuns(head.plan);
   const raceOn = option("race");
   if (raceOn) {
     const week = head.plan.detailedWeeks.find((entry) => raceOn >= entry.weekStart && raceOn < addDaysToYmd(entry.weekStart, 7));

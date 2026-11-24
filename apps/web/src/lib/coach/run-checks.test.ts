@@ -126,6 +126,14 @@ describe("run checks", () => {
     expect(codes(planOf({ Thu: [noRecovery] }), usable())).toContain("run_no_recovery");
   });
 
+  it("keeps a note short enough to read before a run", () => {
+    const wordy = (length: number) => ({ ...easyRun(35), parts: [cardio("run-easy-z2", [{ label: EASY_LABEL, effort: "easy", seconds: 2100 }], 1, "Stop if the hip hurts. ".repeat(Math.ceil(length / 23)).slice(0, length))] });
+    const result = (length: number) => checkRuns(planOf({ Tue: [wordy(length)] }), usable(), runWeeks(planOf({ Tue: [wordy(length)] }), usable())).filter((finding) => finding.code === "run_note_long").map((finding) => finding.level);
+    expect(result(300)).toEqual([]);
+    expect(result(500)).toEqual(["warn"]);
+    expect(result(800)).toEqual(["fail"]);
+  });
+
   it("requires a warm-up and a cool-down around hard efforts", () => {
     const bare: PlanSession = { ...quality(), parts: [quality().parts![1]!] , minutes: 24 };
     expect(codes(planOf({ Thu: [bare] }), usable())).toEqual(expect.arrayContaining(["run_no_warmup", "run_no_cooldown"]));

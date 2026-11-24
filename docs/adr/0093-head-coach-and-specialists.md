@@ -1,9 +1,9 @@
 # ADR 0093: A head coach with specialists, and the running specialist
 
 Date: 2026-11-23
-Status: Built and run offline on a fictional athlete, seven cases, five
-iterations. It has not run on real data and has not been wired into the plan
-flow. Nothing here shows a run is physiologically right for anyone.
+Status: Built and run offline on a fictional athlete, seven cases, six
+iterations, and once on the owner's real plan (runs only). It is wired into the
+head coach's plan flow in the test scripts, not into the app. Nothing here shows a run is physiologically right for anyone.
 
 ## Why
 
@@ -64,12 +64,15 @@ read the reviewer, change the instructions or the checks, repeat.
 | 5 | an interval always has a duration | 1 | 3.57 | 2 / 26 |
 | 6 | one correction round on failed checks | 0 | 3.64 | 3 / 27 |
 | 7 | the athlete reads notes, not flags; fallbacks as fixed doses | 0 | 3.69 | 6 / 25 |
+| 9 | a note is at most 400 characters (after the first run on real data produced notes of about 1,000) | 0 | 3.67 | 5 / 28 |
 
 The reviewer's first round found what the rules did not: reference heart-rate
 bands presented as tested, hard minutes added against the phase, a recovery with
 no duration, a long run two days after a race, threshold work two weeks after a
 month off. Each became a rule or a check; the check for recovery then caught the
-same fault in earlier replies. Two failures of the checks were the model's:
+same fault in earlier replies. The first run on the owner's real plan (about $0.13, with his consent to send run and Garmin data) passed every check, put an easy range and a heart-rate reference from his own runs on every run, flagged that the easy pace would feel slower than his usual runs, and wrote notes of about 1,000 characters each, too long to read before a run. A note is now limited by the prompt and by a check (warning above 400 characters, failure above 650).
+
+Two failures of the checks were the model's:
 a hard run the day before a race, and a recovery with no duration, both fixed by
 a correction round. What the reviewer still raises is mostly the chain of
 conditions ("what if last week's run was skipped"), a head-coach concern (phase
