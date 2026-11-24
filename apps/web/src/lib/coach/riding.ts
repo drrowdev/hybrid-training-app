@@ -24,7 +24,10 @@ export type RidingHistory = {
   longest: Ride[];
   /** The middle of the rides' lengths in minutes. */
   typicalMinutes: number | null;
+  /** Kilometres an hour over their long rides with a distance, all of them together; null with fewer than MIN_PACE_RIDES, since a pace from one ride says little. */
+  longRidePaceKmh: number | null;
 };
+const MIN_PACE_RIDES = 3;
 
 /** What the athlete's own recorded rides, indoors and out, say about their riding in the last year. Pure; reads a personal export and sends nothing. */
 export function ridingFromExport(raw: Row, asOf: string): RidingHistory {
@@ -40,6 +43,8 @@ export function ridingFromExport(raw: Row, asOf: string): RidingHistory {
     const meters = num(row, "distance_m");
     rides.push({ date, minutes: Math.round(durationS / 60), km: meters !== null && meters > 0 ? Math.round(meters / 100) / 10 : null });
   }
+  const measured = rides.filter((ride) => ride.minutes >= LONG_RIDE_MINUTES && ride.km !== null);
+  const hours = measured.reduce((sum, ride) => sum + ride.minutes / 60, 0);
   const lengths = rides.map((ride) => ride.minutes).sort((a, b) => a - b);
   const mid = Math.floor(lengths.length / 2);
   return {
@@ -48,6 +53,7 @@ export function ridingFromExport(raw: Row, asOf: string): RidingHistory {
     longRides: rides.filter((ride) => ride.minutes >= LONG_RIDE_MINUTES).length,
     longest: [...rides].sort((a, b) => b.minutes - a.minutes).slice(0, LONGEST),
     typicalMinutes: lengths.length === 0 ? null : lengths.length % 2 ? lengths[mid]! : Math.round((lengths[mid - 1]! + lengths[mid]!) / 2),
+    longRidePaceKmh: measured.length >= MIN_PACE_RIDES && hours > 0 ? Math.round((measured.reduce((sum, ride) => sum + ride.km!, 0) / hours) * 10) / 10 : null,
   };
 }
 

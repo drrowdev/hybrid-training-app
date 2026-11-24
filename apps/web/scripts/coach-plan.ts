@@ -7,7 +7,7 @@ import { assembleCoachContext } from "../src/lib/coach/context";
 import { athleteSkeleton } from "../src/lib/coach/athlete-skeleton";
 import { EVENT_MODALITY } from "../src/lib/coach/events";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
-import { intakeToLedger, runScheduleFromIntake } from "../src/lib/coach/intake";
+import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
 import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
@@ -27,7 +27,7 @@ import type { Trigger } from "../src/lib/coach/triggers";
 // --parts asks for each session's exercises from the app's movement catalog, so the plan can be applied.
 // --today=YYYY-MM-DD plans as of that date instead of the day of the export.
 // --skeleton has the application set the volume of every week to the last race and the head coach write inside it (ADR 0095).
-// --external-runs reserves the runs another coach programs (the Runna app) instead of prescribing them.
+// --external-runs reserves the runs another coach programs (an app or coach the athlete names) instead of prescribing them.
 const args = process.argv.slice(2);
 const files = args.filter((arg) => !arg.startsWith("--"));
 const flags = new Set(args.filter((arg) => arg.startsWith("--") && !arg.includes("=")));
@@ -62,7 +62,7 @@ async function main(): Promise<void> {
   const triggers = [...recordedTriggers, ...avoid];
   const lastRace = events.at(-1)!.date;
   const skeleton = withSkeletonFlag ? built : null;
-  const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake)) : undefined;
+  const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake), runSourceFromIntake(intake)) : undefined;
   const planned = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events, { ...availability, sessionLimits }) : baseBrief;
   const brief = events.some((event) => event.kind === "ride") ? withRiding(planned, ridingFromExport(raw, today)) : planned;
 
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
 
   const weekStarts = [0, 1, 2, 3].map((index) => addDaysToYmd(from, index * 7));
   const task = planTask({ today, from, to: lastRace, detailedWeekStarts: weekStarts, withParts, withSpecialists: externalRuns, withSkeleton: skeleton !== null });
-  const system = coachSystemPrompt(false, undefined, externalRuns, skeleton !== null);
+  const system = coachSystemPrompt(false, undefined, externalRuns, skeleton !== null, events.map((event) => event.kind));
 
   const folder = join(process.cwd(), ".cache", "coach-run");
   mkdirSync(folder, { recursive: true });

@@ -35,7 +35,7 @@ import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coac
 // --parts asks for each session's exercises from the app's movement catalog and checks them.
 // --judge has a second, cheaper model review the plan against a rubric (with --send).
 // --specialists leaves the runs to the running specialist, which writes them after the head coach (with --parts and --send).
-// --external-runs plans as if another coach (the Runna app) programs the runs: the head coach reserves them and does not prescribe them.
+// --external-runs plans as if another coach (an app or coach the athlete names) programs the runs: the head coach reserves them and does not prescribe them.
 // --skeleton has the application set the plan's volume (week by week, per modality) and the head coach write inside it.
 // --replay re-checks saved replies without calling the model.
 const args = process.argv.slice(2);

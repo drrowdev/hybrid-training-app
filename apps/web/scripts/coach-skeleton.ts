@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
 import { externalRunMinutes } from "../src/lib/coach/external-runs";
+import { athleteSkeleton } from "../src/lib/coach/athlete-skeleton";
 import { eventsFromIntake, maxWeeklyMinutesFromIntake } from "../src/lib/coach/events";
 import { commitmentsFromIntake, runDaysFromIntake, watchRulesFromIntake } from "../src/lib/coach/intake";
 import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
@@ -40,7 +41,6 @@ const events = args.includes("--events") && intake ? eventsFromIntake(intake) : 
 const races = events ? events.map((event) => event.date) : racesArg;
 const maxArg = option("max");
 const availability = intake ? maxWeeklyMinutesFromIntake(intake) : undefined;
-if (events) console.log("events: " + events.map((event) => `${event.date} ${event.kind} ${event.priority}${event.minutes ? ` ${event.minutes} min` : ""}`).join(" | "));
 let commitments = intake ? commitmentsFromIntake(intake) : undefined;
 const runner = args.includes("--external-runs") ? runnerProfileFromExport(raw, asOf) : null;
 const statedDays = intake ? runDaysFromIntake(intake) : undefined;
@@ -60,7 +60,11 @@ console.log("week        " + MODALITIES.map((key) => key.padStart(8)).join("") +
 for (const week of recent.slice(-6)) row("recent    ", week, Object.values(week).reduce((sum, value) => sum + value, 0));
 const readiness = readinessFromGarmin(garminSummaryFromExport(raw), asOf);
 console.log(`readiness ${readiness.state}, load factor ${readiness.loadFactor}`);
-const skeleton = buildSkeleton({ start, races, recent, weights, demonstrated, ...(commitments ? { commitments } : {}), held, ...(events ? { events } : { goal: (option("goal") ?? "general") as Goal }), startFactor: readiness.loadFactor, ...(maxArg ? { maxWeeklyMinutes: Number(maxArg) } : availability ? { maxWeeklyMinutes: availability } : {}) });
+// With --events the skeleton is the one a plan is built from, so this prints what the plan holds.
+const planned = events && intake ? athleteSkeleton(raw, intake, { asOf, start, externalRuns: args.includes("--external-runs") }) : null;
+for (const shown of [planned?.events ?? events ?? []]) if (shown.length > 0) console.log("events: " + shown.map((event) => `${event.date} ${event.kind} ${event.priority}${event.minutes ? ` ${event.minutes} min (${event.minutesBasis})` : ""}`).join(" | "));
+if (planned) console.log(`time a week: ${planned.availability.weeklyMinutes} min (${planned.availability.stated ? "as the athlete said" : `from their best four weeks in a row, ${planned.availability.sustainedMinutes} min`}); limits: ` + (planned.sessionLimits.length ? planned.sessionLimits.map((limit) => `${limit.modality} ${limit.maxMinutes}${limit.days ? ` ${limit.days.join("/")}` : ""}`).join(", ") : "none"));
+const skeleton = planned ? planned.skeleton : buildSkeleton({ start, races, recent, weights, demonstrated, ...(commitments ? { commitments } : {}), held, ...(events ? { events } : { goal: (option("goal") ?? "general") as Goal }), startFactor: readiness.loadFactor, ...(maxArg ? { maxWeeklyMinutes: Number(maxArg) } : availability ? { maxWeeklyMinutes: availability } : {}) });
 row("baseline  ", skeleton.baseline, skeleton.baseline.total, `effort ${skeleton.baseline.effort}`);
 for (const week of skeleton.weeks) row(week.weekStart.slice(5) + (week.race ? "*" : " ") + "     ", week.minutes, week.total, `${week.kind}, effort ${week.effort}${week.longRide ? `, long ride ${week.longRide}` : ""}`);
 if (events) for (const entry of rideCapacity(skeleton, events)) console.log(`${entry.date} ride of ${entry.expectedMinutes} min: longest long ride ${entry.peakLongRideMinutes} min against ${entry.wantedLongRideMinutes} wanted, ${entry.enough ? "enough" : "not enough"}`);

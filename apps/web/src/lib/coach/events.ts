@@ -14,12 +14,14 @@ export type TrainingEvent = {
   priority: EventPriority;
   /** How long the event takes the athlete, in minutes: what an endurance event asks them to keep doing. */
   minutes?: number;
+  /** Where `minutes` comes from: what the athlete said, their own riding pace, or the pace assumed for want of either. */
+  minutesBasis?: "stated" | "rides" | "assumed";
 };
 
 /** The training type an event itself is done in, which is what its race day is in the plan. */
 export const EVENT_MODALITY: Record<EventKind, Modality> = { general: "hyrox", hyrox: "hyrox", ride: "bike" };
 
-/** The pace a long ride is taken to be ridden at when the athlete has not said, in km an hour, over a day on mixed roads. */
+/** The pace a long ride is taken to be ridden at when the athlete has not said and has no long rides to show it, in km an hour. */
 export const DEFAULT_RIDE_KMH = 22;
 
 type Row = Record<string, unknown>;
@@ -42,9 +44,10 @@ export function maxWeeklyMinutesFromIntake(intake: Row): number | undefined {
 
 /**
  * The events the athlete has reported, in date order. A kind they did not give is read from the name, a priority they did not give is A for
- * the last event and B for the rest, and the time a ride takes is its distance at DEFAULT_RIDE_KMH unless they gave hours.
+ * the last event and B for the rest, and the time a ride takes is what they said in hours, or its distance at the pace of their own long rides when
+ * they have ridden enough of them (`options.rideKmh`), or at DEFAULT_RIDE_KMH.
  */
-export function eventsFromIntake(intake: Row): TrainingEvent[] {
+export function eventsFromIntake(intake: Row, options: { rideKmh?: number } = {}): TrainingEvent[] {
   const goals = isRow(intake["goals"]) ? intake["goals"] : {};
   const entries = (Array.isArray(goals["events"]) ? goals["events"] : []).filter(isRow).filter((entry) => entry["provenance"] === "reported" && typeof entry["date"] === "string");
   const sorted = [...entries].sort((a, b) => String(a["date"]).localeCompare(String(b["date"])));
@@ -53,7 +56,10 @@ export function eventsFromIntake(intake: Row): TrainingEvent[] {
     const priority = entry["priority"] === "A" || entry["priority"] === "B" || entry["priority"] === "C" ? entry["priority"] : index === sorted.length - 1 ? "A" : "B";
     const hours = entry["expectedHours"];
     const distance = entry["distanceKm"];
-    const minutes = typeof hours === "number" && hours > 0 ? Math.round(hours * 60) : kind === "ride" && typeof distance === "number" && distance > 0 ? Math.round((distance / DEFAULT_RIDE_KMH) * 60) : undefined;
-    return { date: String(entry["date"]), ...(typeof entry["name"] === "string" ? { name: entry["name"] } : {}), kind, priority, ...(minutes ? { minutes } : {}) };
+    const stated = typeof hours === "number" && hours > 0;
+    const kmh = options.rideKmh !== undefined && options.rideKmh > 0 ? options.rideKmh : DEFAULT_RIDE_KMH;
+    const minutes = stated ? Math.round(hours * 60) : kind === "ride" && typeof distance === "number" && distance > 0 ? Math.round((distance / kmh) * 60) : undefined;
+    const minutesBasis = minutes === undefined ? undefined : stated ? "stated" : options.rideKmh !== undefined && options.rideKmh > 0 ? "rides" : "assumed";
+    return { date: String(entry["date"]), ...(typeof entry["name"] === "string" ? { name: entry["name"] } : {}), kind, priority, ...(minutes ? { minutes, minutesBasis } : {}) };
   });
 }

@@ -26,14 +26,31 @@ describe("coach task prompts", () => {
     expect(coachSystemPrompt(true, undefined, true)).toContain(EXTERNAL_RUN_RULES[0]);
     expect(coachSystemPrompt(true, undefined, true)).not.toContain("A running specialist writes each run");
     expect(coachSystemPrompt(true, ["review format"], true)).toContain("You never prescribe or change a run");
-    expect(coachSystemPrompt(false)).not.toContain("Runna");
+    expect(coachSystemPrompt(false, undefined, true)).not.toContain("Runna");
+  });
+
+  it("gives the rules about racing HYROX only to an athlete with a HYROX event, and every rule when the kinds are not known", () => {
+    const all = coachSystemPrompt(false);
+    expect(all).toContain("In HYROX Doubles");
+    expect(coachSystemPrompt(false, undefined, false, false, undefined)).toBe(all);
+    expect(coachSystemPrompt(false, undefined, false, false, ["hyrox", "ride"])).toBe(all);
+    const ride = coachSystemPrompt(false, undefined, false, false, ["ride"]);
+    expect(ride).not.toContain("In HYROX Doubles");
+    expect(ride).not.toContain("eight stations");
+    expect(ride).toContain("Respect every limitation");
+    expect(coachSystemPrompt(true, ["review format"], false, false, ["general"])).not.toContain("In HYROX Doubles");
+  });
+
+  it("names the other coach by what the athlete called it, and not by a name written into the rules", () => {
+    expect(EXTERNAL_RUN_RULES.join(" ")).not.toMatch(/Runna/);
+    expect(EXTERNAL_RUN_RULES.join(" ")).toContain("brief.training.programmedBy");
   });
 
   it("tells the head coach that what the athlete said is current, and that a run reserved for another coach is neither asked for nor prescribed", () => {
     const prompt = coachSystemPrompt(false, undefined, true);
     expect(prompt).toContain("never ask the athlete to change a setting or a record in the app");
     expect(prompt).toContain("an earlier injury is history");
-    expect(prompt).toContain("you never ask the athlete for the Runna plan or calendar");
+    expect(prompt).toContain("you never ask the athlete for that plan or calendar");
     expect(prompt).toContain("brief.training.runs");
   });
 

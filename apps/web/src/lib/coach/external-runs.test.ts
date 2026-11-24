@@ -28,6 +28,9 @@ describe("runs programmed by another coach", () => {
     expect(runDaysFromIntake({})).toBeUndefined();
     const own = withStatedRunDays(profile, stated);
     expect(externalRunsBrief(own)).toMatchObject({ garmin: { usualRunDays: ["Mon", "Thu"] } });
+    expect(externalRunsBrief(own, [{ day: "Mon", kind: "long" }], "Plan app").training).toEqual({ runs: [{ day: "Mon", kind: "long" }], programmedBy: "Plan app" });
+    expect(externalRunsBrief(own, [], "Plan app").training).toEqual({ programmedBy: "Plan app" });
+    expect(externalRunsBrief(own)).not.toHaveProperty("training");
     expect(checkExternalRuns(plan({ Mon: [run()], Thu: [run()] }), own)).toEqual([]);
     expect(checkExternalRuns(plan({ Wed: [run()] }), own).map((finding) => finding.code)).toEqual(["external_run_day"]);
     expect(withStatedRunDays(profile, undefined)).toBe(profile);

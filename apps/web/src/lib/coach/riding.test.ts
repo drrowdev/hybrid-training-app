@@ -17,8 +17,16 @@ describe("the riding the athlete has done", () => {
     expect(riding.longest).toEqual([{ date: "2026-07-04", minutes: 271, km: 108.4 }, { date: "2026-10-20", minutes: 60, km: null }, { date: "2026-09-01", minutes: 45, km: 18 }]);
   });
 
+  it("gives the pace of the long rides all together, from at least three of them with a distance, and none from fewer", () => {
+    const longRide = (date: string, minutes: number, km: number | null) => ({ sport: "cycling", started_at: `${date}T07:00:00Z`, duration_s: minutes * 60, distance_m: km === null ? null : km * 1000 });
+    const three = { garmin_activities: [longRide("2026-06-01", 180, 60), longRide("2026-07-01", 240, 84), longRide("2026-08-01", 120, 42), longRide("2026-09-01", 60, 40)] };
+    expect(ridingFromExport(three, "2026-11-24").longRidePaceKmh).toBe(20.7);
+    expect(ridingFromExport({ garmin_activities: three.garmin_activities.slice(0, 2) }, "2026-11-24").longRidePaceKmh).toBeNull();
+    expect(ridingFromExport({ garmin_activities: [...three.garmin_activities.slice(0, 2), longRide("2026-08-01", 120, null)] }, "2026-11-24").longRidePaceKmh).toBeNull();
+  });
+
   it("is empty for an athlete who has not ridden, and adds to the training tier of a brief without losing what it holds", () => {
-    expect(ridingFromExport({}, "2026-11-24")).toEqual({ asOf: "2026-11-24", rides: 0, longRides: 0, longest: [], typicalMinutes: null });
+    expect(ridingFromExport({}, "2026-11-24")).toEqual({ asOf: "2026-11-24", rides: 0, longRides: 0, longest: [], typicalMinutes: null, longRidePaceKmh: null });
     const brief = withRiding({ kind: "external-runs", training: { runs: ["Wed"] } }, ridingFromExport(raw, "2026-11-24"));
     expect(brief.kind).toBe("external-runs");
     expect(brief.training).toMatchObject({ runs: ["Wed"], riding: { rides: 3 } });

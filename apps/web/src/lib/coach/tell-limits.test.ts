@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { eventsFromIntake } from "./events";
-import { intakeToLedger } from "./intake";
+import { intakeToLedger, runSourceFromIntake } from "./intake";
 import { avoidFromIntake, limitOn, longRideCap, sessionLimitsFromIntake } from "./limits";
 import { auditPlan } from "./plan-audit";
 import type { CoachPlan, PlanSession } from "./plan-eval";
 import { seedCatalog } from "./seed-catalog";
-import { rideCapacity, withSkeleton } from "./skeleton-plan";
+import { PEAK_TOTAL } from "./progression-skeleton";
+import { recentWeeksByModality, rideCapacity, sustainedWeeklyMinutes, withSkeleton } from "./skeleton-plan";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, TellError, type Tell } from "./tell";
 import { parseTells, tellBrief } from "./tell-interpret";
@@ -89,6 +90,21 @@ describe("a plan that holds to what the athlete cannot fit in", () => {
   });
 });
 
+describe("what the plan takes from the athlete's own record", () => {
+  it("takes the most they have averaged over four weeks in a row as what they sustain, and none from a record shorter than that", () => {
+    const week = (minutes: number) => ({ strength: minutes });
+    expect(sustainedWeeklyMinutes([week(300), week(300), week(300), week(300), week(500), week(500), week(100), week(100), week(100)])).toBe(400);
+    expect(sustainedWeeklyMinutes([week(300), week(300), week(300)])).toBeNull();
+    expect(sustainedWeeklyMinutes([])).toBeNull();
+  });
+
+  it("reads who programs the runs from what the athlete said, and nothing otherwise", () => {
+    expect(runSourceFromIntake({ runSchedule: { days: ["Wed"], source: " Plan app ", provenance: "reported" } })).toBe("Plan app");
+    expect(runSourceFromIntake({ runSchedule: { days: ["Wed"], source: "Plan app" } })).toBeUndefined();
+    expect(runSourceFromIntake({})).toBeUndefined();
+  });
+});
+
 describe("what is told in the athlete's own words", () => {
   it("reads the changes the model proposes, keeps each that reads, and reports each that does not instead of repairing it", () => {
     const reply = JSON.stringify({
@@ -128,16 +144,18 @@ describe("the plan for an athlete who has told the coach what they can fit in", 
   const intake = { goals: { main: "keep fit", events: [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }, { name: "300 km", date: "2027-09-04", kind: "ride", distanceKm: 300, provenance: "reported" }] } };
   it("tells the coach the time it is built to and whether the athlete said it, and holds the long ride to their limit while saying how far that is from the event", () => {
     const plain = athleteSkeleton(raw, intake, { asOf });
-    const limited = athleteSkeleton(raw, tell(intake, { kind: "session-limit", modality: "bike", maxMinutes: 100 }, { kind: "weekly-hours", hours: 9 }), { asOf });
-    expect(plain.availability).toEqual({ weeklyMinutes: 660, stated: false });
-    expect(limited.availability).toEqual({ weeklyMinutes: 540, stated: true });
+    const limited = athleteSkeleton(raw, tell(intake, { kind: "session-limit", modality: "bike", maxMinutes: 45 }, { kind: "weekly-hours", hours: 9 }), { asOf });
+    const sustained = sustainedWeeklyMinutes(recentWeeksByModality(plain.history, asOf))!;
+    expect(sustained).toBeGreaterThan(0);
+    expect(plain.availability).toEqual({ weeklyMinutes: Math.round((sustained * PEAK_TOTAL) / 5) * 5, stated: false, sustainedMinutes: sustained });
+    expect(limited.availability).toEqual({ weeklyMinutes: 540, stated: true, sustainedMinutes: sustained });
     const longest = (of: typeof plain) => Math.max(...of.skeleton.weeks.map((entry) => entry.longRide ?? 0));
-    expect(longest(limited)).toBeLessThanOrEqual(100);
+    expect(longest(limited)).toBeLessThanOrEqual(45);
     expect(longest(limited)).toBeLessThan(longest(plain));
     expect(Math.max(...limited.skeleton.weeks.map((entry) => entry.total))).toBeLessThanOrEqual(540 + 30);
     expect(rideCapacity(limited.skeleton, limited.events)[0]).toMatchObject({ enough: false, wantedLongRideMinutes: 450 });
     const brief = withSkeleton(undefined, limited.skeleton, undefined, limited.events, { ...limited.availability, sessionLimits: limited.sessionLimits }).training as { skeleton: { availability: Record<string, unknown> } };
-    expect(brief.skeleton.availability).toEqual({ weeklyMinutes: 540, weeklyMinutesStatedByAthlete: true, sessionLimits: [{ modality: "bike", maxMinutes: 100 }] });
-    expect((withSkeleton(undefined, plain.skeleton, undefined, plain.events, { ...plain.availability, sessionLimits: [] }).training as { skeleton: { availability: Record<string, unknown> } }).skeleton.availability).toEqual({ weeklyMinutes: 660, weeklyMinutesStatedByAthlete: false });
+    expect(brief.skeleton.availability).toEqual({ weeklyMinutes: 540, weeklyMinutesStatedByAthlete: true, bestFourWeeksInARowMinutes: sustained, sessionLimits: [{ modality: "bike", maxMinutes: 45 }] });
+    expect((withSkeleton(undefined, plain.skeleton, undefined, plain.events, { ...plain.availability, sessionLimits: [] }).training as { skeleton: { availability: Record<string, unknown> } }).skeleton.availability).toEqual({ weeklyMinutes: plain.availability.weeklyMinutes, weeklyMinutesStatedByAthlete: false, bestFourWeeksInARowMinutes: sustained });
   });
 });

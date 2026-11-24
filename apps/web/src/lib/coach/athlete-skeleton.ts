@@ -6,11 +6,12 @@ import { commitmentsFromIntake, runDaysFromIntake, watchRulesFromIntake } from "
 import { fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
 import type { ModalityMinutes } from "./progression-eval";
 import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, type SessionLimit } from "./limits";
-import { buildSkeleton, weeklyCap, type Skeleton } from "./progression-skeleton";
+import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
+import { ridingFromExport } from "./riding";
 import type { Trigger } from "./triggers";
 import { readinessFromGarmin, type Readiness } from "./readiness";
 import { runnerProfileFromExport, type RunnerProfile } from "./run-profile";
-import { demonstratedPeaks, effortWeights, recentWeeksByModality } from "./skeleton-plan";
+import { demonstratedPeaks, effortWeights, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
 
 type Row = Record<string, unknown>;
 
@@ -29,7 +30,7 @@ export type AthleteSkeleton = {
   sessionLimits: SessionLimit[];
   avoid: Trigger[];
   /** The minutes a week the plan was built to, and whether the athlete said so or it is an assumption. */
-  availability: { weeklyMinutes: number; stated: boolean };
+  availability: { weeklyMinutes: number; stated: boolean; sustainedMinutes?: number };
 };
 
 /**
@@ -38,7 +39,8 @@ export type AthleteSkeleton = {
  * from here, so that a number is worked out in one place.
  */
 export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; start?: string; externalRuns?: boolean }): AthleteSkeleton {
-  const events = eventsFromIntake(intake);
+  // What a ride takes is judged at the pace of the athlete's own long rides when they have them.
+  const events = eventsFromIntake(intake, (() => { const pace = ridingFromExport(raw, options.asOf).longRidePaceKmh; return pace !== null ? { rideKmh: pace } : {}; })());
   if (events.length === 0) throw new Error("The athlete has no reported event to plan towards.");
   const rules = watchRulesFromIntake(intake);
   const start = options.start ?? addDaysToYmd(mondayOfYmd(options.asOf), 7);
@@ -50,7 +52,10 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   // The runs another coach sets are part of the athlete's typical week and ease with it; a booked class stays as it is.
   const commitments = { ...commitmentsFromIntake(intake), ...(options.externalRuns ? { run: externalRunMinutes(runner) } : {}) };
   const held = commitmentsFromIntake(intake, { held: true });
-  const maxWeeklyMinutes = maxWeeklyMinutesFromIntake(intake);
+  // The time a week is what the athlete said; failing that, what their own best stretch shows they sustain, with the growth a plan may add to a usual week.
+  const sustained = sustainedWeeklyMinutes(recentWeeksByModality(history, options.asOf));
+  const stated = maxWeeklyMinutesFromIntake(intake);
+  const maxWeeklyMinutes = stated ?? (sustained !== null ? Math.round((sustained * PEAK_TOTAL) / 5) * 5 : undefined);
   const sessionLimits = sessionLimitsFromIntake(intake, options.asOf);
   const maxLongRideMinutes = longRideCap(sessionLimits);
   const skeleton = buildSkeleton({
@@ -59,6 +64,6 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   });
   return {
     skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf),
-    availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: maxWeeklyMinutes !== undefined },
+    availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
   };
 }

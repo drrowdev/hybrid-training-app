@@ -48,11 +48,13 @@ export function coachConfigFromEnv(env: Record<string, string | undefined>, tier
   };
   const dailyCapUsd = number("COACH_DAILY_CAP_USD", 5);
   const timeoutMs = number(`${defaults.prefix}_TIMEOUT_MS`, defaults.timeoutMs);
+  // A deployment chosen in the environment is priced in the environment too; the defaults are the prices of the deployments they name.
+  const price = { inputPerMTok: number(`${defaults.prefix}_PRICE_IN_PER_MTOK`, defaults.price.inputPerMTok), outputPerMTok: number(`${defaults.prefix}_PRICE_OUT_PER_MTOK`, defaults.price.outputPerMTok) };
 
   if (problems.length > 0 || !baseUrl || !apiKey) throw new CoachConfigError(problems);
   return {
     baseUrl, apiKey, deployment: env[`${defaults.prefix}_DEPLOYMENT`]?.trim() || defaults.deployment,
-    price: defaults.price, dailyCapUsd, maxOutputTokens: defaults.maxOutputTokens, timeoutMs,
+    price, dailyCapUsd, maxOutputTokens: defaults.maxOutputTokens, timeoutMs,
     reasoningEffort: effort as ReasoningEffort,
   };
 }

@@ -31,6 +31,13 @@ export function runScheduleFromIntake(intake: Row): StatedRun[] {
   return out;
 }
 
+/** Who the athlete says programs their runs, by the name they give it, when they say. */
+export function runSourceFromIntake(intake: Row): string | undefined {
+  const schedule = (intake["runSchedule"] ?? {}) as Row;
+  const source = reported(schedule) ? schedule["source"] : undefined;
+  return typeof source === "string" && source.trim() !== "" ? source.trim().slice(0, 40) : undefined;
+}
+
 export function runDaysFromIntake(intake: Row): Day[] | undefined {
   const days = runScheduleFromIntake(intake).map((run) => run.day);
   return days.length > 0 ? days : undefined;

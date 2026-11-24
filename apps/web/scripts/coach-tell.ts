@@ -106,8 +106,8 @@ async function main(): Promise<void> {
   const after = athleteSkeleton(raw, told, { asOf, externalRuns });
   const change = compareSkeletons(before.skeleton, after.skeleton);
   const line = (label: string, was: number | string, now: number | string) => console.log(`  ${label.padEnd(22)} ${String(was).padStart(10)}  ->  ${String(now).padEnd(10)}`);
-  console.log("events: " + after.events.map((event) => `${event.date} ${event.name ?? event.kind} (${event.kind}, ${event.priority}${event.minutes ? `, ${event.minutes} min` : ""})`).join(" | "));
-  console.log(`time: ${after.availability.weeklyMinutes} min a week (${after.availability.stated ? "as you said" : "assumed"})` + (after.sessionLimits.length ? "; limits: " + after.sessionLimits.map((limit) => `${limit.modality} ${limit.maxMinutes}${limit.days ? ` ${limit.days.join("/")}` : ""}`).join(", ") : ""));
+  console.log("events: " + after.events.map((event) => `${event.date} ${event.name ?? event.kind} (${event.kind}, ${event.priority}${event.minutes ? `, ${event.minutes} min ${event.minutesBasis === "stated" ? "as you said" : event.minutesBasis === "rides" ? "at the pace of your long rides" : "at an assumed pace"}` : ""})`).join(" | "));
+  console.log(`time: ${after.availability.weeklyMinutes} min a week (${after.availability.stated ? "as you said" : `from your best four weeks in a row, ${after.availability.sustainedMinutes ?? "no record"} min`})` + (after.sessionLimits.length ? "; limits: " + after.sessionLimits.map((limit) => `${limit.modality} ${limit.maxMinutes}${limit.days ? ` ${limit.days.join("/")}` : ""}`).join(", ") : ""));
   console.log("macro");
   line("plan runs to", change.lastDay.before, change.lastDay.after);
   line("weeks", before.skeleton.weeks.length, after.skeleton.weeks.length);

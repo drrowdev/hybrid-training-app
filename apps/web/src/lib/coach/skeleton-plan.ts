@@ -35,6 +35,23 @@ export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): 
   }));
 }
 
+/** Weeks in a row the athlete's best stretch is judged over. */
+export const SUSTAINED_WINDOW_WEEKS = 4;
+
+/**
+ * The most the athlete has trained in a week on average over a stretch of SUSTAINED_WINDOW_WEEKS weeks in a row in the history they have, in minutes: what
+ * their own record shows they can keep up. Null when the history is shorter than the stretch.
+ */
+export function sustainedWeeklyMinutes(weeks: readonly Partial<ModalityMinutes>[]): number | null {
+  const totals = weeks.map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0));
+  let best: number | null = null;
+  for (let from = 0; from + SUSTAINED_WINDOW_WEEKS <= totals.length; from++) {
+    const mean = totals.slice(from, from + SUSTAINED_WINDOW_WEEKS).reduce((sum, value) => sum + value, 0) / SUSTAINED_WINDOW_WEEKS;
+    if (best === null || mean > best) best = mean;
+  }
+  return best === null ? null : Math.round(best);
+}
+
 /**
  * How far above the athlete's usual week the audit lets the peak phase be, for this skeleton: the usual 1.3, or more where the skeleton builds
  * to a long event on purpose, since the audit judges a plan against a typical week and the skeleton is the plan's own statement of how far it goes.
@@ -111,7 +128,7 @@ export function effortWeights(load: readonly LoadWeek[]): ModalityMinutes {
  * When readiness has eased the first weeks, the signals behind it go with the health tier, so the coach can name them.
  */
 /** What the plan was built to as to time: the minutes a week, whether the athlete said so, and the longest sessions they said they can fit in. */
-export type Availability = { weeklyMinutes: number; stated: boolean; sessionLimits?: readonly SessionLimit[] };
+export type Availability = { weeklyMinutes: number; stated: boolean; /** The most the athlete's own record shows they sustain, which the time is judged against when they have not said. */ sustainedMinutes?: number; sessionLimits?: readonly SessionLimit[] };
 
 export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skeleton, readiness?: Pick<Readiness, "state" | "loadFactor" | "reasons">, events?: readonly TrainingEvent[], availability?: Availability): SpecialistBrief {
   const capacity = events ? rideCapacity(skeleton, events) : [];
@@ -120,8 +137,8 @@ export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skele
     skeleton: {
       phases: skeleton.phases.map((phase) => ({ index: phase.index, kind: phase.kind, startDate: phase.startDate, endDate: phase.endDate, weeklyHours: phase.weeklyHours })),
       weeks: skeleton.weeks.map((week) => ({ weekStart: week.weekStart, phase: week.phase, kind: week.kind, ...(week.race ? { raceWeek: true } : {}), minutes: week.minutes, total: week.total, ...(week.longRide !== undefined ? { longRide: week.longRide } : {}) })),
-      ...(availability ? { availability: { weeklyMinutes: availability.weeklyMinutes, weeklyMinutesStatedByAthlete: availability.stated, ...(availability.sessionLimits && availability.sessionLimits.length > 0 ? { sessionLimits: availability.sessionLimits } : {}) } } : {}),
-      ...(events && events.length > 0 ? { events: events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes } : {}), ...(capacity.find((entry) => entry.date === event.date) ? { peakLongRideMinutes: capacity.find((entry) => entry.date === event.date)!.peakLongRideMinutes, longRideEnough: capacity.find((entry) => entry.date === event.date)!.enough } : {}) })) } : {}),
+      ...(availability ? { availability: { weeklyMinutes: availability.weeklyMinutes, weeklyMinutesStatedByAthlete: availability.stated, ...(availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: availability.sustainedMinutes } : {}), ...(availability.sessionLimits && availability.sessionLimits.length > 0 ? { sessionLimits: availability.sessionLimits } : {}) } } : {}),
+      ...(events && events.length > 0 ? { events: events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes, expectedMinutesFrom: event.minutesBasis } : {}), ...(capacity.find((entry) => entry.date === event.date) ? { peakLongRideMinutes: capacity.find((entry) => entry.date === event.date)!.peakLongRideMinutes, longRideEnough: capacity.find((entry) => entry.date === event.date)!.enough } : {}) })) } : {}),
     },
   };
   const eased = readiness !== undefined && readiness.loadFactor < 1;

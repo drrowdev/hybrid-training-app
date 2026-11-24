@@ -4,7 +4,7 @@ import type { CoachPlan } from "./plan-eval";
 import type { RunnerProfile } from "./run-profile";
 
 /**
- * What the head coach is told when another coach, such as the Runna app, programs the athlete's runs: the
+ * What the head coach is told when another coach, such as a running app, programs the athlete's runs: the
  * days they usually run, how long, and how much they have been running. Watch data only, so it goes with Garmin consent.
  */
 /** The athlete's own statement of their run days beats the days the watch history suggests. */
@@ -22,11 +22,11 @@ export function externalRunMinutes(profile: Pick<RunnerProfile, "usualRunDays" |
   return profile.usualRunDays.reduce((sum, day) => sum + runMinutesOn(profile, day), 0);
 }
 
-/** `stated` is what the athlete says each run day is: the days and kinds the head coach reserves, not watch data, so they go without Garmin consent. */
-export function externalRunsBrief(profile: RunnerProfile, stated: readonly StatedRun[] = []): SpecialistBrief {
+/** `stated` is what the athlete says each run day is (and `programmedBy` who sets them): the days and kinds the head coach reserves, not watch data, so they go without Garmin consent. */
+export function externalRunsBrief(profile: RunnerProfile, stated: readonly StatedRun[] = [], programmedBy?: string): SpecialistBrief {
   return {
     kind: "external-runs",
-    ...(stated.length > 0 ? { training: { runs: stated.map((run) => ({ day: run.day, ...(run.kind ? { kind: run.kind } : {}) })) } } : {}),
+    ...(stated.length > 0 || programmedBy ? { training: { ...(stated.length > 0 ? { runs: stated.map((run) => ({ day: run.day, ...(run.kind ? { kind: run.kind } : {}) })) } : {}), ...(programmedBy ? { programmedBy } : {}) } } : {}),
     garmin: {
       asOf: profile.asOf, usualRunDays: profile.usualRunDays, typicalRunMinutes: profile.typicalRunMinutes, typicalMinutesByDay: profile.typicalMinutesByDay,
       recentWeeklyMinutes: profile.recentWeeklyMinutes, peakWeeklyMinutes: profile.peakWeeklyMinutes, longestRun: profile.longestRun,

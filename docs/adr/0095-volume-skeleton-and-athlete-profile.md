@@ -260,6 +260,37 @@ be done or fitted in, in plain words, and have the plan follow.
   shorter course or deferral is better supported. The audit passed with 0 fail and 0 warn.
   "I can't do sled push or wall balls in January" became a dated limitation for the sled
   and an unclear note for wall balls, which the catalog does not hold.
+## What is derived from the athlete, and what is still a written rule
+
+The owner's rule is that nothing dynamic is written into the code. An audit of the coach found
+what was an assumption standing in for something the athlete's own record or words hold, and
+changed it:
+
+- **The time a week** was 11 hours for a plan with a long ride, a figure with nothing behind
+  it: the owner's best four weeks in a row are 7.1 hours (428 minutes), his best single week
+  10.6. The time is now what he said, or failing that his best four weeks in a row with the
+  growth a plan adds to a usual week (x1.25), and the brief says which it is
+  (`bestFourWeeksInARowMinutes`, `weeklyMinutesStatedByAthlete`). The plan for the ride is
+  lower for it: weekly riding peaks at 225 minutes and the long ride at 160, not 275 and 195.
+- **How long a ride takes** was a pace of 22 km/h. It is now the pace of the athlete's own long
+  rides (all rides of two hours or more with a distance in the last year, at least three), and
+  the brief says whether the length was stated, taken from their rides, or assumed. The
+  owner's is 22.1 km/h, so 300 km is 814 minutes.
+- **The rules about racing HYROX** (the Doubles format, the stations to rehearse) are only in
+  the prompt of an athlete with a HYROX event.
+- **The name of the app that programs the runs** was written into the prompt and into the
+  titles it asks for; it is now what the athlete called it (`runSchedule.source`), and
+  External when they did not say. The day of the long ride was Sunday by default and is now
+  the day with the most room for it given their schedule and limits.
+- **The price of a model deployment** follows the deployment chosen in the environment.
+
+Still written rules, by decision and not by oversight: the ramps and easier-week rules the
+evaluator and audit enforce (DC-K4 safety rails), the weekly layout of a block, and the
+vocabulary of what an athlete can tell the coach. Still written, and to be replaced by what
+the athlete's record and words hold: what each kind of event asks of training (`KIND_PROFILES`;
+a marathon or a triathlon is planned as a general event), the growth, taper and easier-week
+shares, which are not fitted to how this athlete has responded to past blocks, the readiness
+thresholds, which are the same numbers for everyone, and the 90 minutes a HYROX race day counts for.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete
