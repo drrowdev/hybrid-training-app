@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 import { auditPlan } from "./plan-audit";
 import type { CoachPlan, Day, PlanSession } from "./plan-eval";
 import { evaluateProgression, MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { baselineFrom, buildSkeleton, DEFAULT_MAX_WEEKLY_MINUTES, MAX_BUILD_WEEKS, PEAK_FACTOR, PEAK_TOTAL, RACE_MINUTES, type Skeleton } from "./progression-skeleton";
+import { baselineFrom, buildSkeleton, DEFAULT_MAX_WEEKLY_MINUTES, MAX_BUILD_WEEKS, PEAK_FACTOR, PEAK_TOTAL, RACE_MINUTES, resumeSkeleton, type Skeleton } from "./progression-skeleton";
 
 const DAY: Record<keyof ModalityMinutes, Day> = { strength: "Mon", run: "Tue", hyrox: "Wed", swim: "Thu", mobility: "Fri" };
 const steady = (weeks: number, minutes: Partial<ModalityMinutes>) => Array.from({ length: weeks }, () => ({ ...minutes }));
 const totalOf = (week: Partial<ModalityMinutes>) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0);
+const total = totalOf;
 
 /** The skeleton as a plan with one session per modality a week, so the evaluator and the audit can judge its shape. */
 function asPlan(skeleton: Skeleton): CoachPlan {
@@ -25,9 +26,12 @@ function asPlan(skeleton: Skeleton): CoachPlan {
 }
 
 /** Everything the evaluator and the audit find in the skeleton's shape. The audit reads the skeleton's own baseline, so the two agree on the athlete's typical week. */
-function findingsOf(given: { recent: Partial<ModalityMinutes>[]; start: string; races: string[]; startFactor?: number }, skeleton: Skeleton): string[] {
+/** `ahead` judges only the weeks from a date on, against what the athlete did before it, as a review does; the audit still reads the whole plan. */
+function findingsOf(given: { recent: Partial<ModalityMinutes>[]; start: string; races: string[]; startFactor?: number }, skeleton: Skeleton, ahead?: { from: string; prior: Partial<ModalityMinutes>[] }): string[] {
   const plan = asPlan(skeleton);
-  const evaluated = evaluateProgression(plan, { priorWeeklyMinutes: given.recent.map(totalOf), priorByModality: given.recent, races: given.races.map((date) => ({ date })) }).filter((finding) => finding.level !== "info").map((finding) => `progression/${finding.code}`);
+  const judged = ahead ? asPlan({ ...skeleton, weeks: skeleton.weeks.filter((week) => week.weekStart >= ahead.from), phases: skeleton.phases.filter((phase) => phase.endDate >= ahead.from) }) : plan;
+  const prior = ahead?.prior ?? given.recent;
+  const evaluated = evaluateProgression(judged, { priorWeeklyMinutes: prior.map(totalOf), priorByModality: prior, races: given.races.map((date) => ({ date })) }).filter((finding) => finding.level !== "info").map((finding) => `progression/${finding.code}`);
   const audited = auditPlan(plan, {
     planStart: given.start, races: given.races.map((date) => ({ date, name: "race" })), baselineWeekMinutes: skeleton.baseline.total,
     maxTrainingDays: 6, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [],
@@ -233,5 +237,120 @@ describe("progression skeleton", () => {
     expect(() => buildSkeleton({ start: "2027-01-18", races: [], recent: steady(4, { run: 60 }) })).toThrow("needs a race");
     expect(() => buildSkeleton({ start: "2027-01-18", races: ["2027-05-08"], recent: [] })).toThrow("recent training");
     expect(() => buildSkeleton({ start: "2027-01-18", races: ["2027-01-01"], recent: steady(4, { run: 60 }) })).toThrow("before the start");
+  });
+});
+
+describe("resuming the skeleton from what the athlete did", () => {
+  type Behaviour = { name: string; current: number; before: number; factor?: number };
+  const BEHAVIOURS: Behaviour[] = [
+    { name: "followed", current: 1, before: 1 },
+    { name: "missed half of the week under way", current: 0.5, before: 1 },
+    { name: "two weeks at 60%", current: 0.6, before: 0.6 },
+    { name: "not recovered", current: 1, before: 1, factor: 0.7 },
+    { name: "ahead of the plan", current: 1.2, before: 1.2 },
+  ];
+  // Plans of every length to one race, so that some easier week is followed by only a short build before the taper.
+  const LENGTHS: Case[] = Array.from({ length: 16 }, (_, index) => ({ ...CASES[0]!, name: `${index + 7} weeks to one race`, races: [addDaysISO("2027-01-18", (index + 7) * 7 - 2)] }));
+  const share = (minutes: ModalityMinutes, by: number): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, Math.round((minutes[key] * by) / 5) * 5])) as ModalityMinutes;
+  const originalOf = (given: Case) => buildSkeleton({ ...given, recent: given.recent });
+  const resumed = (given: Case, original: Skeleton, at: number, behaviour: Behaviour) => {
+    const from = original.weeks[at]!.weekStart;
+    const actual = original.weeks.slice(0, at - 1).map((week, index) => (index >= at - 3 ? share(week.minutes, behaviour.before) : week.minutes));
+    const current = share(original.weeks[at - 1]!.minutes, behaviour.current);
+    const recent = [...given.recent, ...actual];
+    return { from, recent, current, prior: [...recent, current], skeleton: resumeSkeleton(original, { from, recent, current, ...(behaviour.factor ? { startFactor: behaviour.factor } : {}) }) };
+  };
+
+  it("gives the same weeks and phases back to an athlete who followed the plan, or did more than it", () => {
+    for (const given of [...CASES, AFTER_LIGHTER_WEEKS]) {
+      const original = originalOf(given);
+      for (const at of [2, 5, 9, 14].filter((index) => index < original.weeks.length)) {
+        for (const behaviour of BEHAVIOURS.filter((entry) => entry.current >= 1 && !entry.factor)) {
+          const { skeleton } = resumed(given, original, at, behaviour);
+          expect(skeleton, `${given.name} at ${at} ${behaviour.name}`).toEqual(original);
+        }
+      }
+    }
+  });
+
+  it("never plans above the original and stays clean for the evaluator and the audit, whatever the athlete did", () => {
+    const found: string[] = [];
+    for (const given of [...CASES, AFTER_LIGHTER_WEEKS, ...LENGTHS]) {
+      const original = originalOf(given);
+      for (const at of [2, 4, 7, 11, 16].filter((index) => index < original.weeks.length - 1)) {
+        for (const behaviour of BEHAVIOURS) {
+          const { skeleton, from, prior } = resumed(given, original, at, behaviour);
+          const label = `${given.name} at ${at}, ${behaviour.name}`;
+          skeleton.weeks.forEach((week, index) => {
+            // A planned easier week the athlete is too far below to ease from is the one week allowed to be above the plan, as a climb.
+            if (original.weeks[index]!.kind === "deload" && week.kind === "return") return;
+            for (const key of MODALITIES) expect(week.minutes[key], `${label} ${week.weekStart} ${key}`).toBeLessThanOrEqual(original.weeks[index]!.minutes[key]);
+          });
+          expect(skeleton.weeks.map((week) => week.weekStart)).toEqual(original.weeks.map((week) => week.weekStart));
+          // What the plan was already read as is not the review's doing: the same weeks, as the athlete would have followed them, are the reference.
+          const asPlanned = originalOf(given).weeks.slice(0, at).map((week) => week.minutes);
+          const reference = findingsOf(given, original, { from, prior: [...given.recent, ...asPlanned] });
+          // An eased week inside a phase makes the phase's weekly hours a poorer description of its weeks; that and an athlete ahead of a plan that does not move are the only things a review may add.
+          const shape = ["progression/phases_disagree_with_weeks", "audit/phase_hours_mismatch", ...(behaviour.current > 1 ? ["progression/weak_build"] : [])];
+          for (const finding of findingsOf(given, skeleton, { from, prior })) if (!reference.includes(finding) && !shape.includes(finding)) found.push(`${label}: ${finding}`);
+        }
+      }
+    }
+    expect(found).toEqual([]);
+  });
+
+  it("eases the first week for an athlete who is not recovered and climbs back to the plan", () => {
+    const given = CASES[0]!;
+    const original = originalOf(given);
+    const { skeleton, from } = resumed(given, original, 6, BEHAVIOURS.find((entry) => entry.factor)!);
+    const first = skeleton.weeks.find((week) => week.weekStart === from)!;
+    expect(first.total).toBeLessThanOrEqual(original.weeks[6]!.total * 0.75);
+    expect(skeleton.weeks.at(-3)!.total).toBe(original.weeks.at(-3)!.total);
+    const regained = skeleton.weeks.findIndex((week, index) => index >= 7 && week.total === original.weeks[index]!.total);
+    expect(regained).toBeGreaterThan(6);
+  });
+
+  it("leaves out a planned easier week while the athlete is still below the level it would ease from, and keeps one that is due", () => {
+    let skippedAt = 0;
+    for (const given of [...CASES, AFTER_LIGHTER_WEEKS, ...LENGTHS]) {
+      const original = originalOf(given);
+      original.weeks.forEach((week, index) => {
+        if (week.kind !== "deload" || index < 3) return;
+        const label = `${given.name} deload at ${index}`;
+        const behind = resumed(given, original, index, { name: "behind", current: 0.6, before: 0.6 });
+        const own = behind.skeleton.weeks[index]!;
+        if (own.kind === "return") {
+          skippedAt++;
+          expect(own.total, label).toBeGreaterThan(total(behind.current));
+          // Left out only because the building that follows still ends in an easier week within the evaluator's limit.
+          const next = behind.skeleton.weeks.findIndex((entry, at) => at > index && (entry.kind === "deload" || entry.kind === "taper" || entry.kind === "recovery"));
+          expect(next - index, label).toBeLessThanOrEqual(MAX_BUILD_WEEKS);
+        } else {
+          expect(own.kind, label).toBe("deload");
+          expect(own.total, label).toBeLessThanOrEqual(week.total);
+        }
+        expect(resumed(given, original, index, BEHAVIOURS[0]!).skeleton.weeks[index], label).toEqual(week);
+      });
+    }
+    expect(skippedAt).toBeGreaterThan(0);
+  });
+
+  it("makes a taper lighter when the athlete has been below the plan for weeks, and leaves it as planned after one lighter week", () => {
+    const given = CASES[0]!;
+    const original = originalOf(given);
+    const taper = original.weeks.findIndex((week) => week.kind === "taper");
+    const sustained = resumed(given, original, taper, { name: "below the plan", current: 0.7, before: 0.7 }).skeleton;
+    expect(sustained.weeks[taper]!.total).toBeLessThan(original.weeks[taper]!.total);
+    expect(sustained.weeks[taper]!.total).toBeGreaterThan(0);
+    expect(original.weeks.slice(taper).every((week, index) => sustained.weeks[taper + index]!.total <= week.total)).toBe(true);
+    const oneWeek = buildSkeleton({ ...given, recent: given.recent });
+    const half = resumeSkeleton(oneWeek, { from: oneWeek.weeks[taper]!.weekStart, recent: [...given.recent, ...oneWeek.weeks.slice(0, taper - 1).map((week) => week.minutes)], current: share(oneWeek.weeks[taper - 1]!.minutes, 0.5) });
+    expect(half.weeks[taper]!.total).toBe(oneWeek.weeks[taper]!.total);
+  });
+
+  it("returns the skeleton unchanged when no week is left to plan again", () => {
+    const given = CASES[0]!;
+    const original = originalOf(given);
+    expect(resumeSkeleton(original, { from: addDaysISO(original.weeks.at(-1)!.weekStart, 7), recent: given.recent })).toBe(original);
   });
 });

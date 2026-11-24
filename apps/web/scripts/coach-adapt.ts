@@ -122,6 +122,7 @@ async function main(): Promise<void> {
   const config = send ? coachConfigFromEnv(process.env, "plan") : null;
   for (let run = 1; run <= runs; run++) {
     const file = join(folder, `${scenario}${withParts ? "-parts" : ""}${specialists ? "-spec" : ""}${externalRuns ? "-ext" : ""}${skeleton ? "-sk" : ""}-${run}.json`);
+    if (skeleton) writeFileSync(file.replace(".json", "-skeleton.json"), JSON.stringify(skeleton, null, 2));
     let result: { text: string; outputTokens: number; costUsd: number };
     if (config) {
       result = await askCoach(config, { system: coachSystemPrompt(specialists, undefined, externalRuns, skeleton !== null), task, prepared, day: today }, { ledger: memoryLedger() });

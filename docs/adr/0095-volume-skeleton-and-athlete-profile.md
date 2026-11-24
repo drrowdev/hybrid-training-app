@@ -123,6 +123,24 @@ coach had never been given the athlete's sex, age, height or years of training.
   quality or long) and their length from the runs on that weekday; the coach reviews
   each run on the watch afterwards instead of asking for the plan. A reserved run the
   day before a race is noted in the audit, not counted against the plan.
+- **A review works inside the skeleton too.** `resumeSkeleton` takes the skeleton the plan
+  was written in and works it out again from a later week, from what the athlete did and
+  how they are recovering, and keeps the layout, the peak and every week the plan had. A
+  week is as planned unless the athlete's own weeks or their recovery do not allow it, and
+  then it is eased as far as they require and climbs back to the plan at the evaluator's
+  pace: the evaluator's ramp rules against the larger of the two weeks before it, the
+  readiness load factor (at least a tenth while recovery is slipping, the rule the review
+  check already holds) on the first week, a step from the eased week while climbing, and a
+  taper, recovery or easier week as much lighter as the athlete's level is below the
+  plan's. A planned easier week is left out while the athlete is below the level it would
+  ease from, unless that would leave more than four building weeks before the next easier
+  one. Nothing is ever planned above the original: an athlete ahead of the plan gets the
+  same weeks back. An athlete who followed the plan gets exactly the weeks they had, so a
+  review that finds nothing to change changes nothing. The roadmap keeps the skeleton with
+  the plan; the review is shown the weeks it may change (`brief.training.skeleton`), writes
+  the sessions inside them, lists a week it departs from under `adjustments`, and is
+  checked against them (`checkSkeleton`). The review rules say the skeleton governs where
+  they differ on how much a week holds.
 - **With a skeleton the task no longer asks the plan for a taper 20% below the
   build.** The application sizes every taper; the clause made the model report a
   conflict.
@@ -139,6 +157,7 @@ coach had never been given the athlete's sex, age, height or years of training.
 | Real history, second plan | stated run days and commitments, class not held | stated days used; every light week over its budget because the fixed class and runs had been eased (detailed weeks 23% off their phases, 3 audit warnings) |
 | Real history, third plan | class held in every week, effort kept | no skeleton or progression finding; audit warned of a shallow final taper (81% of the build) and race week, because 75 held class minutes cost little but count in minutes |
 | Real history, fourth plan | the class held in minutes, the week no bigger in minutes | audit 0 fail, 0 warn; no skeleton or progression finding; the detailed weeks follow the skeleton, with the reserved Runna runs (58 min) listed as a placeholder against a 20 to 45 min allowance |
+| Review, synthetic athlete, followed / missed half of a week / overreached | the base plan written inside its skeleton, a review resuming from it, the model writing the sessions | followed: 0 of 14 sessions changed, 0 fail, 0 warn, an empty sessions list; missed: the next two weeks 5% lighter by one session shortened, the skeleton's weeks met, 0 fail, 0 warn; overreached (HRV down 12%, sleep short, effort up): the next week 225 min against 325 planned, climbing 255, 190 (the easier week, lighter), 290, every modality within the skeleton, 0 fail, 0 warn, no hard session |
 | Judge, one plan each | cheaper model, rubric | progression fell from 4 to 3 when the model used adjustments to rewrite future weeks and restated minutes in phase text; both are now disallowed and checked, and a later run listed no adjustments |
 
 ## Not done
@@ -159,8 +178,11 @@ coach had never been given the athlete's sex, age, height or years of training.
   says so (flat volume, weak build) by design. Intensity would have to carry the
   progression, which the skeleton does not plan.
 - **Two races less than four weeks apart** are not handled as separate tapers.
-- **The review path (illness, symptom, weekly review) does not use the skeleton
-  yet.** It should recompute it from what the athlete did.
+- **The weekly review resumes the skeleton; the illness and symptom reviews do not yet**,
+  and an athlete who is ahead of the plan is not moved up by it: the plan is the ceiling a
+  review works to. A review that eases weeks changes the weekly hours of the phases that
+  hold them, so a phase's hours describe its weeks less closely until the weeks come back
+  to the plan.
 - The constants are heuristic, as elsewhere in the coach: no calibration data,
   not tuned to the owner. The baseline is the last six weeks of the backfilled
   history; the best four weeks in a row over a year only cap and speed a rebuild.

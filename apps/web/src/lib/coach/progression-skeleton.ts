@@ -150,6 +150,28 @@ function withCommitments(baseline: ModalityMinutes & { total: number }, committe
   return { ...out, total: total(out) };
 }
 
+/**
+ * Holds a week to what the evaluator allows after the weeks before it: no modality more than a step above the larger of its last two
+ * weeks, the whole week no more than a step above the larger of its last two and ACUTE_CHRONIC times the mean of its last four.
+ * `prior` is the weeks before it, oldest first, the athlete's own first. `step` is the two weeks a step is taken from, the last two of `prior`
+ * unless the week climbs back from an easier one.
+ */
+function heldToRamp(week: ModalityMinutes, prior: readonly ModalityMinutes[], step: readonly ModalityMinutes[] = prior.slice(-2)): ModalityMinutes {
+  const out = { ...week };
+  for (const key of MODALITIES) {
+    const reference = Math.max(...step.map((entry) => entry[key]), 0);
+    if (reference <= 0) continue;
+    const reach = reference + (key === "run" ? Math.max(RUN_CLIMB_MINUTES, Math.floor((reference * (RUN_CLIMB - 1)) / 5) * 5) : Math.max(20, Math.floor((reference * 0.15) / 5) * 5));
+    out[key] = Math.min(out[key], reach);
+  }
+  const totals = prior.map(total);
+  const reference = Math.max(...step.map(total), 0);
+  const chronic = totals.slice(-4).reduce((sum, value) => sum + value, 0) / Math.max(1, totals.slice(-4).length);
+  const limits = [chronic * ACUTE_CHRONIC];
+  if (reference > 0) limits.push(reference + Math.max(CLIMB_TOTAL_FLOOR, Math.floor((reference * 0.15) / 5) * 5));
+  return trimTo(out, Math.min(...limits));
+}
+
 /** One week's step up from `before` towards `target`, in fives: no modality, and not the whole week, rises faster than the evaluator allows. */
 function climbStep(before: ModalityMinutes, target: ModalityMinutes, totalLimit = Infinity): ModalityMinutes {
   const next = zero();
@@ -159,6 +181,27 @@ function climbStep(before: ModalityMinutes, target: ModalityMinutes, totalLimit 
   }
   const previous = total(before);
   return trimTo(next, Math.min(Math.max(previous * CLIMB, previous + CLIMB_TOTAL_FLOOR), totalLimit));
+}
+
+/** Phases: a run of building weeks is one phase, and so is a run of return weeks; an easier week, a taper with its race week, and a recovery each stand alone. Sets each week's phase. */
+function phasesOf(weeks: SkeletonWeek[], lastRace: string): SkeletonPhase[] {
+  const phases: SkeletonPhase[] = [];
+  weeks.forEach((week, index) => {
+    const previous = weeks[index - 1];
+    const joins = previous !== undefined && week.kind === previous.kind && (week.kind === "build" || week.kind === "return");
+    const joinsTaper = previous !== undefined && week.kind === "taper" && previous.kind === "taper" && !previous.race;
+    if (joins || joinsTaper) { week.phase = phases.length - 1; return; }
+    week.phase = phases.length;
+    phases.push({ index: phases.length, kind: week.kind, startDate: week.weekStart, endDate: week.weekStart, weeklyHours: 0 });
+  });
+  for (const phase of phases) {
+    const own = weeks.filter((week) => week.phase === phase.index);
+    phase.startDate = own[0]!.weekStart;
+    phase.endDate = phase.index === phases.length - 1 ? lastRace : addDaysISO(own.at(-1)!.weekStart, 6);
+    const minutes = own.map((week) => week.total + (week.race ? RACE_MINUTES : 0));
+    phase.weeklyHours = Math.round((minutes.reduce((sum, value) => sum + value, 0) / minutes.length / 60) * 20) / 20;
+  }
+  return phases;
 }
 
 export function buildSkeleton(input: SkeletonInput): Skeleton {
@@ -336,43 +379,95 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   // The evaluator judges minutes, and weighting then rounding can leave a building week a few minutes over what its rules allow:
   // each one is held to them in minutes, against the larger of the two weeks before it, the athlete's own weeks first.
   const priorMinutes = input.recent.map((week) => Object.fromEntries(MODALITIES.map((key) => [key, week[key] ?? 0])) as ModalityMinutes);
-  const priorMinuteTotals = priorMinutes.map(total);
   weeks.forEach((week, index) => {
     if (week.kind !== "build" && week.kind !== "return") return;
-    const before = (back: number): ModalityMinutes | undefined => (index - back >= 0 ? weeks[index - back]!.minutes : priorMinutes.at(-(back - index)));
-    for (const key of MODALITIES) {
-      const reference = Math.max(before(1)?.[key] ?? 0, before(2)?.[key] ?? 0);
-      if (reference <= 0) continue;
-      const reach = reference + (key === "run" ? Math.max(RUN_CLIMB_MINUTES, Math.floor((reference * (RUN_CLIMB - 1)) / 5) * 5) : Math.max(20, Math.floor((reference * 0.15) / 5) * 5));
-      week.minutes[key] = Math.min(week.minutes[key], reach);
-    }
-    const totals = [...priorMinuteTotals, ...weeks.slice(0, index).map((entry) => entry.total)];
-    const reference = Math.max(...totals.slice(-2), 0);
-    const chronic = totals.slice(-4).reduce((sum, value) => sum + value, 0) / Math.max(1, totals.slice(-4).length);
-    const limits = [chronic * ACUTE_CHRONIC];
-    if (reference > 0) limits.push(reference + Math.max(CLIMB_TOTAL_FLOOR, Math.floor((reference * 0.15) / 5) * 5));
-    week.minutes = trimTo(week.minutes, Math.min(...limits));
+    week.minutes = heldToRamp(week.minutes, [...priorMinutes, ...weeks.slice(0, index).map((entry) => entry.minutes)]);
     week.total = total(week.minutes);
   });
   for (const week of weeks) week.effort = Math.round(MODALITIES.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0));
 
-  // Phases: a run of building weeks is one phase, and so is a run of return weeks; an easier week, a taper with its race week, and a recovery each stand alone.
-  const phases: SkeletonPhase[] = [];
-  weeks.forEach((week, index) => {
-    const previous = weeks[index - 1];
-    const joins = previous !== undefined && week.kind === previous.kind && (week.kind === "build" || week.kind === "return");
-    const joinsTaper = previous !== undefined && week.kind === "taper" && previous.kind === "taper" && !previous.race;
-    if (joins || joinsTaper) { week.phase = phases.length - 1; return; }
-    week.phase = phases.length;
-    phases.push({ index: phases.length, kind: week.kind, startDate: week.weekStart, endDate: week.weekStart, weeklyHours: 0 });
-  });
-  for (const phase of phases) {
-    const own = weeks.filter((week) => week.phase === phase.index);
-    phase.startDate = own[0]!.weekStart;
-    phase.endDate = phase.index === phases.length - 1 ? lastRace : addDaysISO(own.at(-1)!.weekStart, 6);
-    const minutes = own.map((week) => week.total + (week.race ? RACE_MINUTES : 0));
-    phase.weeklyHours = Math.round((minutes.reduce((sum, value) => sum + value, 0) / minutes.length / 60) * 20) / 20;
-  }
+  const phases = phasesOf(weeks, lastRace);
   const baselineMinutes = unweigh(baseline);
   return { weeks, phases, baseline: { ...baselineMinutes, total: total(baselineMinutes), effort: baseline.total } };
+}
+
+export type ResumeInput = {
+  /** The first week to plan again, a Monday. Weeks before it are done or under way. */
+  from: string;
+  /** The athlete's complete weeks by modality before `from`, oldest first, as they happened. */
+  recent: readonly Partial<ModalityMinutes>[];
+  /** The week under way, as it is going to be: what was planned less what was missed. When not given it is taken as planned. */
+  current?: Partial<ModalityMinutes>;
+  /** The readiness load factor: below 1 the first week is that share of what was planned and the weeks after climb back to the plan. */
+  startFactor?: number;
+};
+
+const filled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(Math.max(0, minutes[key] ?? 0))])) as ModalityMinutes;
+
+/** Weeks since the last easier one, counting back from the last of `totals`: an easier week is at or below DIP of the larger of the two before it. */
+function weeksSinceEasier(totals: readonly number[]): number {
+  let since = 0;
+  for (let index = totals.length - 1; index >= 0; index--) {
+    const reference = Math.max(totals[index - 1] ?? 0, totals[index - 2] ?? 0);
+    if (reference > 0 && totals[index]! <= reference * DIP) break;
+    since++;
+  }
+  return since;
+}
+
+/**
+ * The skeleton again from a later week, from what the athlete did and how they are recovering. It keeps the layout, the peak and every
+ * week the plan already had: a week is as planned unless the athlete's own weeks or their recovery do not allow it, and then it is
+ * eased as far as they require and climbs back to the plan at the evaluator's own pace. An athlete who followed the plan gets the same
+ * weeks back. A planned easier week is left out while the athlete is still below the level it would ease from, unless that would leave more
+ * than MAX_BUILD_WEEKS of building before the next easier week, and a taper or recovery after a lighter week is lighter by as much. Never above the plan: what an athlete
+ * does beyond it is not progress the plan has not earned.
+ * Pure and deterministic.
+ */
+export function resumeSkeleton(original: Skeleton, input: ResumeInput): Skeleton {
+  const ahead = original.weeks.filter((week) => week.weekStart >= input.from);
+  if (ahead.length === 0) return original;
+  const done = original.weeks.filter((week) => week.weekStart < input.from);
+  const lastRace = original.phases.at(-1)!.endDate;
+  const underway = done.at(-1)?.weekStart === addDaysISO(input.from, -7) ? done.at(-1) : undefined;
+
+  const sequence = input.recent.map(filled);
+  if (underway) sequence.push(input.current ? filled(input.current) : { ...underway.minutes });
+  let since = weeksSinceEasier(sequence.map(total));
+  const factor = Math.min(1, Math.max(0.3, input.startFactor ?? 1));
+
+  const weeks: SkeletonWeek[] = [];
+  // A building week eased below its plan is a week the athlete climbs back from: the next one is a step above it, not a return to the level before.
+  let climbing = false;
+  ahead.forEach((planned, index) => {
+    const wasPlanned = index === 0 ? underway : ahead[index - 1];
+    // How far the athlete is below the plan, as the evaluator reads a level: the larger of the last two weeks against the larger of the two planned.
+    const at = original.weeks.indexOf(planned);
+    const plannedLevel = Math.max(original.weeks[at - 1]?.total ?? 0, original.weeks[at - 2]?.total ?? 0);
+    const level = Math.max(...sequence.slice(-2).map(total), 0);
+    const ratio = plannedLevel > 0 ? level / plannedLevel : 1;
+    const behind = ratio < RETURN_PHASE_SHARE;
+    // The easier week is left out only if the weeks of building that follow still end in an easier one within MAX_BUILD_WEEKS.
+    let building = 0;
+    while ((ahead[index + 1 + building]?.kind === "build" || ahead[index + 1 + building]?.kind === "return")) building++;
+    const skipped = planned.kind === "deload" && behind && wasPlanned !== undefined && since + 1 + building <= MAX_BUILD_WEEKS;
+    // An easier week, a taper or a recovery keeps its size against the week before it: after a lighter week it is lighter by as much.
+    const eases = behind && !skipped && (planned.kind === "deload" || planned.kind === "taper" || planned.kind === "recovery");
+    const target = skipped ? { ...wasPlanned!.minutes } : eases ? scaled(planned.minutes, ratio) : { ...planned.minutes };
+    // Readiness eases the first week whatever it was, except a race week, which is already as light as it is going to be.
+    const minutes = heldToRamp(index === 0 && factor < 1 && !planned.race ? scaled(target, factor) : target, sequence, climbing ? [sequence.at(-1)!] : undefined);
+    const weekTotal = total(minutes);
+    const reference = Math.max(...sequence.slice(-2).map(total), 0);
+    since = reference > 0 && weekTotal <= reference * DIP ? 0 : since + 1;
+    const kind: SkeletonKind = skipped ? "return" : (planned.kind === "build" || planned.kind === "return") && weekTotal < planned.total * RETURN_PHASE_SHARE ? "return" : planned.kind;
+    weeks.push({
+      weekStart: planned.weekStart, kind, race: planned.race, phase: 0, minutes, total: weekTotal,
+      effort: planned.total > 0 ? Math.round((planned.effort * weekTotal) / planned.total) : weekTotal,
+    });
+    climbing = (planned.kind === "build" || planned.kind === "return") && !skipped && weekTotal < planned.total * RETURN_PHASE_SHARE;
+    sequence.push(minutes);
+  });
+
+  const all = [...done.map((week) => ({ ...week, minutes: { ...week.minutes } })), ...weeks];
+  return { weeks: all, phases: phasesOf(all, lastRace), baseline: original.baseline };
 }

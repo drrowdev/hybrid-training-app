@@ -17,6 +17,11 @@ import { askCoach, memoryLedger, type Send } from "../src/lib/coach/provider";
 import { recentDecisions, recordReview, startRoadmap } from "../src/lib/coach/roadmap-state";
 import { fillRuns } from "../src/lib/coach/run-orchestrate";
 import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
+import { checkExternalRuns, externalRunsBrief } from "../src/lib/coach/external-runs";
+import { fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
+import type { Skeleton } from "../src/lib/coach/progression-skeleton";
+import { applySkeleton, checkSkeleton } from "../src/lib/coach/skeleton-plan";
+import { reviewSkeleton, withReviewSkeleton } from "../src/lib/coach/skeleton-review";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
 import { SYNTHETIC_RACE, SYNTHETIC_TRIGGERS, SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "../src/lib/coach/synthetic-athlete";
@@ -26,7 +31,10 @@ import { REVIEW_RULES, applyReviewReply, checkReview, parseReviewReply, reviewBr
 // Reviews a plan the coach wrote earlier against what a fictional athlete then did, and checks that the review changes
 // what the data argues for and nothing else. Everything here is invented; nothing is personal data. Dry run unless --send.
 // Usage: pnpm --filter @hta/web coach:review <followed|missed|overreached|ahead> [--tag=name] [--judge] [--send | --replay]
+//        [--base=<plan>] [--skeleton=<skeleton>] [--external-runs]
 // The plan under review is the base plan written with the running specialist (coach:adapt base --parts --specialists --send).
+// With --skeleton the volume of the weeks reviewed is worked out again from what the athlete did (coach:adapt base --parts --external-runs --skeleton --send
+// saves the plan and its skeleton; pass both), and the review writes the sessions inside it.
 const args = process.argv.slice(2);
 const CASES = ["followed", "missed", "overreached", "ahead"] as const;
 type Case = (typeof CASES)[number];
@@ -34,6 +42,7 @@ const scenario = args.find((arg) => !arg.startsWith("--")) as Case | undefined;
 const option = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const send = args.includes("--send");
 const replay = args.includes("--replay");
+const externalRuns = args.includes("--external-runs");
 if (!scenario || !(CASES as readonly string[]).includes(scenario)) {
   console.error("Usage: pnpm --filter @hta/web coach:review <followed|missed|overreached|ahead> [--tag=name] [--judge] [--send | --replay]");
   process.exit(1);
@@ -57,7 +66,7 @@ function numbersIn(value: unknown, out: number[] = []): number[] {
 
 async function main(): Promise<void> {
   const root = process.cwd();
-  const basePath = join(root, ".cache", "coach-adapt", "base-parts-spec-1-merged.json");
+  const basePath = option("base") ?? join(root, ".cache", "coach-adapt", "base-parts-spec-1-merged.json");
   if (!existsSync(basePath)) { console.error("Run coach:adapt base --parts --specialists --send first: the review needs a plan to review."); process.exit(1); }
   const base = parsePlan(readFileSync(basePath, "utf8"));
   if (!("plan" in base)) { console.error("The saved base plan does not parse."); process.exit(1); }
@@ -82,12 +91,22 @@ async function main(): Promise<void> {
     garmin: garmin ?? undefined, identity: ["Alex Example"],
   };
   const consent = { granted: true, garmin: true };
+  const skeletonPath = option("skeleton");
+  const original = skeletonPath ? (JSON.parse(readFileSync(skeletonPath, "utf8")) as Skeleton) : null;
+  const resumed = original ? reviewSkeleton(original, { review, load: fusedWeeklyLoad(raw), today, from }) : null;
+  const reviewed = reviewBrief(review, recentDecisions(roadmap));
+  const withRuns = externalRuns ? (() => { const runs = externalRunsBrief(runnerProfileFromExport(raw, today)); return { ...reviewed, garmin: runs.garmin, training: { ...(reviewed.training as object), ...(runs.training as object | undefined) } }; })() : reviewed;
+  const brief = resumed ? withReviewSkeleton(withRuns, resumed, from, review.readiness) : withRuns;
   const prepared = prepareModelPayload({
-    ...context, catalog: catalogLines(catalog), currentPlan: { phases: before.phases, detailedWeeks: before.detailedWeeks }, brief: reviewBrief(review, recentDecisions(roadmap)),
+    ...context, catalog: catalogLines(catalog), currentPlan: { phases: before.phases, detailedWeeks: before.detailedWeeks }, brief,
   }, consent);
   const newWeeks = weekStarts.filter((weekStart) => !before.detailedWeeks.some((week) => week.weekStart === weekStart));
   const task = reviewPatchTask({ today, reviewWeeks: weekStarts, newWeeks, withSpecialists: true });
-  const system = coachSystemPrompt(true, REVIEW_RULES);
+  const system = coachSystemPrompt(true, REVIEW_RULES, externalRuns, resumed !== null);
+  if (resumed && original) {
+    const was = original.weeks.filter((week) => weekStarts.includes(week.weekStart)).map((week) => week.total);
+    console.log(`skeleton for the weeks reviewed, planned -> now: ${resumed.weeks.filter((week) => weekStarts.includes(week.weekStart)).map((week, index) => `${week.weekStart.slice(5)} ${was[index]}->${week.total} ${week.kind}`).join("; ")}`);
+  }
 
   const missedCount = review.weeks.reduce((sum, week) => sum + week.missed.length, 0);
   console.log(`case ${scenario}: today ${today}, review weeks ${weekStarts.join(" ")}, payload ${prepared.manifest.bytes} bytes`);
@@ -115,12 +134,25 @@ async function main(): Promise<void> {
   const applied = applyReviewReply(before, parsed.reply, from);
   if (!("plan" in applied)) { console.log(`the reply cannot be applied: ${applied.errors.join(", ")}`); return; }
   const changes = parsed.reply.changes;
-  const carried = applied.plan;
-  const filled = await fillRuns({
-    plan: carried, profile: runnerProfileFromExport(raw, today), context, consent, catalog, triggers: SYNTHETIC_TRIGGERS, weekStarts, config: routineConfig, deps,
-  });
+  let carried = applied.plan;
+  if (resumed) {
+    const set = applySkeleton(carried, resumed);
+    carried = set.plan;
+    const budget = checkSkeleton(carried, resumed, { ...(externalRuns ? { skip: ["run" as const] } : {}), weekStarts });
+    const found = [...set.findings, ...budget];
+    console.log(`skeleton: ${found.filter((finding) => finding.level === "fail").length} fail, ${found.filter((finding) => finding.level === "warn").length} warn, ${found.filter((finding) => finding.level === "info").length} adjusted weeks`);
+    for (const finding of found) console.log(`  [${finding.level}] ${finding.code} ${finding.where}: ${finding.detail}`);
+  }
+  const filled = externalRuns
+    ? { plan: carried, reply: undefined as string | undefined, costUsd: 0, repaired: false, weeks: [] as { slots: unknown[]; fixed: unknown[] }[], findings: [] as { level: string; code: string; where: string; detail: string }[] }
+    : await fillRuns({ plan: carried, profile: runnerProfileFromExport(raw, today), context, consent, catalog, triggers: SYNTHETIC_TRIGGERS, weekStarts, config: routineConfig, deps });
   if (!replay && filled.reply) writeFileSync(`${stem}-runs.json`, filled.reply);
   const after = filled.plan;
+  if (externalRuns) {
+    const external = checkExternalRuns(after, runnerProfileFromExport(raw, today), weekStarts);
+    console.log(`external runs: ${external.filter((finding) => finding.level === "fail").length} fail, ${external.filter((finding) => finding.level === "warn").length} warn`);
+    for (const finding of external) console.log(`  [${finding.level}] ${finding.code} ${finding.where}: ${finding.detail}`);
+  }
   writeFileSync(`${stem}-merged.json`, JSON.stringify({ ...after, changes }, null, 2));
   const slotsWritten = filled.weeks.reduce((sum, week) => sum + week.slots.length, 0);
   const slotsKept = filled.weeks.reduce((sum, week) => sum + week.fixed.length, 0);
@@ -137,7 +169,7 @@ async function main(): Promise<void> {
 
   const requested = new Set(weekStarts);
   const facts: AuditFacts = {
-    planStart: before.phases[0]!.startDate, races: [SYNTHETIC_RACE], baselineWeekMinutes: SYNTHETIC_WEEKLY_MINUTES, maxTrainingDays: 6, maxSessionsPerDay: 2, minRunsPerWeek: 2, minSwimsPerWeek: 2,
+    planStart: before.phases[0]!.startDate, races: [SYNTHETIC_RACE], baselineWeekMinutes: original ? original.baseline.total : SYNTHETIC_WEEKLY_MINUTES, maxTrainingDays: 6, maxSessionsPerDay: 2, minRunsPerWeek: 2, minSwimsPerWeek: 2,
     restricted: [{ label: "squat", pattern: "squat" }], held: [{ label: "sled", pattern: "sled" }], mustKeep: { label: "banded clamshell", pattern: "clamshell" }, evidence: numbersIn(prepared.payload),
   };
   const auditFindings = auditPlan(after, facts);
@@ -146,7 +178,7 @@ async function main(): Promise<void> {
   const parts = checkSessionParts(after, catalog, SYNTHETIC_TRIGGERS, weekStarts);
   console.log(`audit: ${audit.fail} fail, ${audit.warn} warn; parts: ${parts.filter((entry) => entry.level === "fail").length} fail, ${parts.filter((entry) => entry.level === "warn").length} warn`);
 
-  const next = recordReview(roadmap, after, { at: today, evidence: [...review.flags, ...(missedCount > 0 ? [`${missedCount} missed sessions`] : [])], changes });
+  const next = recordReview(roadmap, after, { at: today, evidence: [...review.flags, ...(missedCount > 0 ? [`${missedCount} missed sessions`] : [])], changes, ...(resumed ? { skeleton: resumed } : {}) });
   console.log(`roadmap: version ${next.roadmap.version}, ${next.roadmap.decisions.length} decisions, last diff ${JSON.stringify(next.roadmap.decisions.at(-1)!.diff)}`);
   console.log(`goalAssessment: ${after.goalAssessment.slice(0, 600)}`);
 

@@ -18,6 +18,8 @@ export type ReviewPatch = { weekStart: string; day: Day; index: number; action: 
 export type ReviewReply = {
   goalAssessment: string; assumptions: string[]; questions: string[]; lifestyle: string[]; monitoring: string[];
   sessions: ReviewPatch[]; newWeeks: PlanWeek[]; phases?: PlanPhase[]; changes: ReviewChange[];
+  /** Weeks that differ from the skeleton, each with the reason; only with a skeleton. */
+  adjustments?: { weekStart: string; why: string }[];
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -40,12 +42,15 @@ export function parseReviewReply(text: string): { reply: ReviewReply } | { error
   const newWeeks = raw["newWeeks"] ?? [];
   if (!Array.isArray(newWeeks) || !newWeeks.every((week) => isRecord(week) && typeof week["weekStart"] === "string" && isRecord(week["days"]))) errors.push("review:newWeeks");
   if (raw["phases"] !== undefined && !Array.isArray(raw["phases"])) errors.push("review:phases");
+  const adjustments = raw["adjustments"];
+  if (adjustments !== undefined && !(Array.isArray(adjustments) && adjustments.every((entry) => isRecord(entry) && typeof entry["weekStart"] === "string" && typeof entry["why"] === "string"))) errors.push("review:adjustments");
   if (errors.length > 0) return { errors };
   return {
     reply: {
       goalAssessment: raw["goalAssessment"] as string, assumptions: raw["assumptions"] as string[], questions: raw["questions"] as string[],
       lifestyle: raw["lifestyle"] as string[], monitoring: raw["monitoring"] as string[], sessions: sessions as ReviewPatch[], newWeeks: newWeeks as PlanWeek[],
       ...(raw["phases"] !== undefined ? { phases: raw["phases"] as PlanPhase[] } : {}), changes: readChanges(raw),
+      ...(adjustments !== undefined ? { adjustments: adjustments as { weekStart: string; why: string }[] } : {}),
     },
   };
 }
@@ -77,9 +82,12 @@ export function applyReviewReply(before: CoachPlan, reply: ReviewReply, firstWee
   const detailedWeeks = [...weeks.values()].sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((week) => ({
     ...week, days: Object.fromEntries(Object.entries(week.days).filter(([, sessions]) => (sessions ?? []).length > 0)),
   }));
+  // The weeks that have started keep the adjustments they had; the weeks reviewed have the ones the review lists.
+  const adjustments = [...(before.adjustments ?? []).filter((entry) => entry.weekStart < firstWeek), ...(reply.adjustments ?? []).filter((entry) => entry.weekStart >= firstWeek)];
+  const { adjustments: _earlier, ...rest } = before;
   const plan: CoachPlan = {
-    ...before, goalAssessment: reply.goalAssessment, assumptions: reply.assumptions, questions: reply.questions, lifestyle: reply.lifestyle, monitoring: reply.monitoring,
-    phases: reply.phases ?? before.phases, detailedWeeks,
+    ...rest, goalAssessment: reply.goalAssessment, assumptions: reply.assumptions, questions: reply.questions, lifestyle: reply.lifestyle, monitoring: reply.monitoring,
+    phases: reply.phases ?? before.phases, detailedWeeks, ...(adjustments.length > 0 ? { adjustments } : {}),
   };
   const shape = parsePlan(JSON.stringify(plan));
   if ("errors" in shape) errors.push(...shape.errors);
@@ -113,6 +121,16 @@ export type ReviewFinding = { level: "fail" | "warn"; code: string; where: strin
 
 const RECOVERY_FLAGS = ["hrv_down", "resting_hr_up", "sleep_short", "rpe_up"] as const;
 const EASE_SHARE = 0.9;
+
+/** Recovery is slipping: two or more of the recovery signals together, or readiness says recover. */
+export function isSlipping(review: PlanVsActual): boolean {
+  return RECOVERY_FLAGS.filter((flag) => review.flags.includes(flag)).length >= 2 || review.readiness.state === "recover";
+}
+
+/** How much of what was planned the next week is: readiness's own factor, and at least a tenth lighter while recovery is slipping. */
+export function reviewLoadFactor(review: PlanVsActual): number {
+  return isSlipping(review) ? Math.min(review.readiness.loadFactor, EASE_SHARE) : review.readiness.loadFactor;
+}
 const MAKE_UP_ALLOWANCE = 1.05;
 const STEP_UP_ALLOWANCE = 1.1;
 const CHURN_FAIL_BELOW = 0.7;
@@ -153,7 +171,7 @@ export function checkReview(input: { before: CoachPlan; after: CoachPlan; review
   const recovery = RECOVERY_FLAGS.filter((flag) => review.flags.includes(flag));
   const missed = review.weeks.reduce((sum, week) => sum + week.missed.length, 0);
   const share = unchangedShare(diff);
-  const slipping = recovery.length >= 2 || review.readiness.state === "recover";
+  const slipping = isSlipping(review);
   const calm = recovery.length === 0 && review.readiness.state !== "recover" && missed <= 1 && !review.flags.includes("low_adherence");
   if (calm && share < CHURN_FAIL_BELOW) add("fail", "review_churn", "plan", `${Math.round(share * 100)}% of sessions unchanged while the plan was being followed and recovery was steady.`);
   else if (calm && share < CHURN_WARN_BELOW) add("warn", "review_churn", "plan", `${Math.round(share * 100)}% of sessions unchanged while the plan was being followed and recovery was steady.`);

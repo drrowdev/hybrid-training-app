@@ -52,13 +52,18 @@ export const SKELETON_RULES = [
   "In each detailed week the sessions of a modality add up to that week's minutes for it, within 10%; a race day is a session on top. When brief.health.readiness is present the skeleton's first weeks are already eased for it: say so in goalAssessment and name the signals. A detailed week the skeleton does not suit, because of illness, symptoms, travel, a limitation, something in memory, or what the data shows (a lift that has stalled or fallen, effort rising, poor sleep, heart-rate variability or resting heart rate off), may differ: ease it as you would without a skeleton, and name the signal. List each such week under adjustments as {\"weekStart\": \"YYYY-MM-DD\", \"why\": string}, and add adjustments to the reply only then. A week that is not detailed follows the skeleton and is never adjusted.",
 ];
 
+/** Added to a review when the application sets the volume: the skeleton is worked out again from what the athlete did, and the review writes the sessions inside it. */
+export const REVIEW_SKELETON_RULES = [
+  "The volume of the weeks you review is set by the application in brief.training.skeleton, worked out again from what the athlete did and how they are recovering: for every week the minutes of each modality, and the phases. You never set or change it, and where these rules and the skeleton differ on how much a week holds, the skeleton governs. The weeks in currentPlan were written inside an earlier skeleton. A week whose minutes by modality are already within 10% of the new ones stays exactly as it is, and when every week is, the answer is an empty sessions list. For a week that is not, replace sessions so that each modality adds up to its minutes: keep the sessions the athlete's data supports, shorten or drop the rest, never add work to make up for missed sessions, and give the week an entry in changes. A week the skeleton does not suit because of illness, symptoms, travel, a limitation, something in memory or what the data shows may differ: ease it as you would without a skeleton, name the signal, and list it as {\"weekStart\": \"YYYY-MM-DD\", \"why\": string} under adjustments, which you add to the reply only then. Leave out phases: the application sets their dates and hours.",
+];
+
 /** With another coach programming the runs, the run minutes of the skeleton are what that coach will have the athlete run. */
 const SKELETON_EXTERNAL_RUNS = "The skeleton's run minutes are what the athlete will run under the other coach: plan around them and do not add them up from the runs you reserve.";
 
 /** `reviewRules` replace the plan format with the format of a review. */
 export function coachSystemPrompt(withSpecialists: boolean, reviewRules?: readonly string[], externalRuns = false, skeleton = false): string {
   const owner = externalRuns ? EXTERNAL_RUN_RULES : withSpecialists ? SPECIALIST_RULES : [];
-  const fixed = skeleton ? [...SKELETON_RULES, ...(externalRuns ? [SKELETON_EXTERNAL_RUNS] : [])] : [];
+  const fixed = skeleton ? [...(reviewRules ? REVIEW_SKELETON_RULES : SKELETON_RULES), ...(externalRuns ? [SKELETON_EXTERNAL_RUNS] : [])] : [];
   if (reviewRules) return [...COACH_RULES, ...owner, ...fixed, ...reviewRules].join("\n");
   return owner.length + fixed.length > 0 ? [COACH_SYSTEM_PROMPT, ...owner, ...fixed].join("\n") : COACH_SYSTEM_PROMPT;
 }

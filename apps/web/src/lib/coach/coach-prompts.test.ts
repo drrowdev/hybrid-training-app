@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXTERNAL_RUN_RULES, PARTS_RULE, PARTS_RULE_WITH_SPECIALISTS, SKELETON_RULES, coachSystemPrompt, planTask, reviewTask } from "./coach-prompts";
+import { EXTERNAL_RUN_RULES, PARTS_RULE, PARTS_RULE_WITH_SPECIALISTS, REVIEW_SKELETON_RULES, SKELETON_RULES, coachSystemPrompt, planTask, reviewTask } from "./coach-prompts";
 import { MAX_TASK_CHARS } from "./provider";
 
 const task = { today: "2027-01-17", from: "2027-01-18", to: "2027-05-08", detailedWeekStarts: ["2027-01-18", "2027-01-25"] };
@@ -39,7 +39,7 @@ describe("coach task prompts", () => {
 
   it("tells the head coach the application sets the volume, and where to list a week that differs, only when it does", () => {
     for (const rule of SKELETON_RULES) expect(coachSystemPrompt(false, undefined, false, true)).toContain(rule);
-    expect(coachSystemPrompt(false, ["review format"], false, true)).toContain(SKELETON_RULES[0]);
+    expect(coachSystemPrompt(false, ["review format"], false, true)).toContain(REVIEW_SKELETON_RULES[0]);
     expect(coachSystemPrompt(false)).not.toContain("brief.training.skeleton");
     expect(coachSystemPrompt(true, undefined, true, true)).toContain("under the other coach");
     expect(coachSystemPrompt(true, undefined, false, true)).not.toContain("under the other coach");
