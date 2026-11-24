@@ -1,5 +1,5 @@
 import { addDaysISO } from "@hta/domain";
-import { DAYS, type CoachPlan, type Day, type PlanPhase, type PlanSession, type PlanWeek } from "./plan-eval";
+import { DAYS, type CoachPlan, type Day, type Modality, type PlanPhase, type PlanSession, type PlanWeek } from "./plan-eval";
 
 export type Scope = "macro" | "meso" | "micro" | "baseline" | "grounding";
 export type Level = "fail" | "warn" | "info";
@@ -10,7 +10,12 @@ export type AuditTerm = { label: string; pattern: string };
 
 export type AuditFacts = {
   planStart: string;
-  races: { date: string; name: string }[];
+  /** `modality` is what the race day is done in; a HYROX race when not given. */
+  races: { date: string; name: string; modality?: Modality }[];
+  /** The longest a session of a modality may be before it is a finding, in minutes, where it is not the 120 of any session: a long ride. */
+  maxSessionMinutes?: Partial<Record<Modality, number>>;
+  /** How far above the recent week the peak phase may be before it is a finding, as a multiple; 1.3 when not given. A plan for a long event needs more. */
+  peakAllowance?: number;
   /** Mean weekly minutes over the last complete weeks, from the app and the watch together. */
   baselineWeekMinutes: number | null;
   maxTrainingDays: number;
@@ -41,6 +46,8 @@ const RACE_WEEK_WARN = 0.8;
 /** A taper phase, race day included, should sit clearly below the build before it. */
 const TAPER_MAX_SHARE = 0.8;
 const MAX_SESSION_MINUTES = 120;
+/** A race day counts in the hours of its week as at most this, so a long event does not make its own week the heaviest of the plan. */
+const RACE_COUNTED_MINUTES = 90;
 const MIN_SESSION_MINUTES = 10;
 const NEGATION = /\b(no|not|never|avoid|without|omit|skip|don't|do not|hold|held)\b[^.;:]{0,30}$/i;
 
@@ -48,6 +55,7 @@ const weekdayOf = (date: string): Day => DAYS[(new Date(`${date}T00:00:00Z`).get
 const sessionsOf = (week: PlanWeek): PlanSession[] => DAYS.flatMap((day) => week.days[day] ?? []);
 const weeksOf = (plan: CoachPlan): PlanWeek[] => plan.detailedWeeks;
 const minutesOf = (week: PlanWeek) => sessionsOf(week).reduce((sum, session) => sum + session.minutes, 0);
+const countedMinutesOf = (week: PlanWeek) => sessionsOf(week).reduce((sum, session) => sum + (session.race ? Math.min(session.minutes, RACE_COUNTED_MINUTES) : session.minutes), 0);
 const raceOf = (week: PlanWeek, races: AuditFacts["races"]) =>
   races.find((race) => race.date >= week.weekStart && race.date <= addDaysISO(week.weekStart, 6));
 const isRecoveryPhase = (phase: PlanPhase) => /recover|taper|deload|return/i.test(phase.name);
@@ -98,7 +106,7 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     const peak = Math.max(...phases.map((phase) => phase.weeklyHours));
     const note = `Peak phase ${peak.toFixed(1)} h against a recent ${baselineHours.toFixed(1)} h a week.`;
     if (peak < baselineHours * PEAK_LOW) add("warn", "peak_below_baseline", note);
-    else if (peak > baselineHours * PEAK_HIGH) add("warn", "peak_above_baseline", note);
+    else if (peak > baselineHours * (facts.peakAllowance ?? PEAK_HIGH)) add("warn", "peak_above_baseline", note);
   }
 }
 
@@ -121,8 +129,9 @@ function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     }
     const phase = phases.find((entry) => entry.startDate <= week.weekStart && week.weekStart <= entry.endDate);
     if (phase) {
-      const ratio = minutes / (phase.weeklyHours * 60);
-      if (Math.abs(ratio - 1) > HOURS_TOLERANCE) add("warn", "phase_hours_mismatch", `Week ${week.weekStart} is ${minutes} min but ${phase.name} says ${phase.weeklyHours} h.`);
+      const counted = countedMinutesOf(week);
+      const ratio = counted / (phase.weeklyHours * 60);
+      if (Math.abs(ratio - 1) > HOURS_TOLERANCE) add("warn", "phase_hours_mismatch", `Week ${week.weekStart} is ${counted} min but ${phase.name} says ${phase.weeklyHours} h.`);
     }
     const sessions = sessionsOf(week);
     const runs = sessions.filter((session) => session.modality === "run").length;
@@ -158,7 +167,7 @@ function micro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
       if (sessions.filter((session) => session.intensity !== "easy" && session.minutes >= DOUBLE_MIN_MINUTES).length > 1) add("warn", "heavy_double", `${week.weekStart} ${day} pairs two sessions that are not easy.`);
       for (const session of sessions) {
         const isRace = raced?.date === addDaysISO(week.weekStart, DAYS.indexOf(day));
-        if (!isRace && session.minutes > MAX_SESSION_MINUTES) add("warn", "long_session", `${week.weekStart} ${day}: ${session.minutes} min.`);
+        if (!isRace && session.minutes > (facts.maxSessionMinutes?.[session.modality] ?? MAX_SESSION_MINUTES)) add("warn", "long_session", `${week.weekStart} ${day}: ${session.minutes} min.`);
         for (const term of facts.restricted) {
           const match = new RegExp(term.pattern, "i").exec(session.title);
           if (match && !NEGATION.test(session.title.slice(0, match.index))) add("fail", "restricted_movement", `${week.weekStart} ${day} mentions ${term.label}: "${match[0]}".`);
@@ -186,7 +195,8 @@ function micro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     if (raced) {
       const day = weekdayOf(raced.date);
       const raceSessions = week.days[day] ?? [];
-      if (!raceSessions.some((session) => session.modality === "hyrox" && session.intensity === "hard")) add("fail", "race_not_scheduled", `${raced.name} on ${raced.date} (${day}) is not a hard hyrox session.`);
+      const raceModality = raced.modality ?? "hyrox";
+      if (!raceSessions.some((session) => session.modality === raceModality && session.intensity === "hard")) add("fail", "race_not_scheduled", `${raced.name} on ${raced.date} (${day}) is not a hard ${raceModality} session.`);
       const dayIndex = DAYS.indexOf(day);
       const before = dayIndex === 0 ? weeks[index - 1]?.days.Sun : week.days[DAYS[dayIndex - 1]!];
       const heavy = (before ?? []).filter((session) => session.minutes > 30 || session.intensity !== "easy");

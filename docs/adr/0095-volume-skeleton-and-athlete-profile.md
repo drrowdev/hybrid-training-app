@@ -183,6 +183,44 @@ coach had never been given the athlete's sex, age, height or years of training.
 | Review, synthetic athlete, followed / missed half of a week / overreached | the base plan written inside its skeleton, a review resuming from it, the model writing the sessions | followed: 0 of 14 sessions changed, 0 fail, 0 warn, an empty sessions list; missed: the next two weeks 5% lighter by one session shortened, the skeleton's weeks met, 0 fail, 0 warn; overreached (HRV down 12%, sleep short, effort up): the next week 225 min against 325 planned, climbing 255, 190 (the easier week, lighter), 290, every modality within the skeleton, 0 fail, 0 warn, no hard session |
 | Judge, one plan each | cheaper model, rubric | progression fell from 4 to 3 when the model used adjustments to rewrite future weeks and restated minutes in phase text; both are now disallowed and checked, and a later run listed no adjustments |
 
+## Events of more than one kind
+
+The skeleton was built for races of one kind. The owner then added a 300 km ride
+(9 July 2027) to the HYROX races, to be trained for at the same time and more as it
+nears, and asked that he can tell the coach such things and have the macro, meso and
+micro plans follow.
+
+- **Goals are data.** An event has a kind (`general`, `hyrox`, `ride`), a priority (A,
+  B or C) and a date; a ride has the time it takes (hours given, or distance at 22 km/h).
+  `eventsFromIntake` reads them from what the athlete reported. Nothing about a sport is
+  written into the planning, only into what a kind asks for (`KIND_PROFILES`).
+- **Emphasis over time.** Each event asks for its kind's growth, peak and step, weighted
+  by how near it is (a ride from 30 weeks out, from 20% of its weight to all of it); the
+  rates of a week are the most any event asks. A plan given only race dates is planned
+  exactly as before (DC-K4: the same weeks).
+- **Riding is led by a target, not a rate.** A rate of growth from a few minutes of riding
+  never arrives, so riding goes in a straight line from the athlete's week to a target (70%
+  of the event time, within the hours the athlete has), held back only by the step a week
+  allows. The weekly long ride rises towards 55% of the event time (at most 8 h), a step at
+  a time, easier in an easier week, and never most of the riding of its week.
+- **Easier weeks are measured against their block.** A block that rises steeply ends far
+  above its own average, so an easier week is also at most 78% of the block's mean (the
+  evaluator reads phases as means).
+- **The event is told what it asks for.** `rideCapacity` compares the longest long ride
+  the skeleton reaches with what the event asks, and the brief carries it
+  (`longRideEnough`); the coach says so and asks for the hours the athlete has, instead of
+  promising a result the weeks do not build. A race day counts in the hours of its week as
+  at most 90 minutes, and a long ride is allowed to be as long as the skeleton's.
+- **Telling the coach** (`coach:tell`, `applyTell`, `compareSkeletons`): an event, the
+  hours a week or a note is recorded as reported, dated, and replaces what it contradicts;
+  the plan is worked out again before and after and what changes is shown for the macro
+  (where the plan ends, its peak), the meso (peak minutes by modality, the long ride) and
+  the micro (the next four weeks), with a warning when the week the athlete is in would
+  change by more than 10% (DC-K4). Nothing is recorded without `--apply`.
+- **The brief and the audit** carry the events, the long ride of each week and the
+  capacity; the audit takes the race's modality and a peak allowance from the skeleton
+  that builds to a long event on purpose. A ride is not written into the app's program: it
+  has no parts, and is left to the watch like a run another coach sets.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete
@@ -201,6 +239,16 @@ coach had never been given the athlete's sex, age, height or years of training.
   says so (flat volume, weak build) by design. Intensity would have to carry the
   progression, which the skeleton does not plan.
 - **Two races less than four weeks apart** are not handled as separate tapers.
+- **A ride plan is limited by how little the athlete rides now.** From a few minutes a
+  week the steps the evaluator allows reach about 5.5 h of riding and a 3.7 h long ride
+  by mid-June, against the 7.5 h the event asks for; the plan says so rather than
+  hiding it. Riding is cut with everything else around a HYROX race: sparing it was tried
+  and broke the recovery contract and squeezed the station work.
+- **After a lost month the climb back is slow** (the acute:chronic limit counts the weeks
+  that were lost), so a disturbance in winter leaves the long ride shorter at the event;
+  `rideCapacity` on the resumed skeleton says by how much.
+- **The review, the illness and symptom paths and the in-app weekly check-in do not yet
+  pass the events** to the brief; `coach:plan` and `coach:tell` do.
 - **The weekly review resumes the skeleton; the illness and symptom reviews do not yet**,
   and an athlete who is ahead of the plan is not moved up by it: the plan is the ceiling a
   review works to. A review that eases weeks changes the weekly hours of the phases that

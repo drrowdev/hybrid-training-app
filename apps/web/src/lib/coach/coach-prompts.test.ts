@@ -15,7 +15,7 @@ describe("coach task prompts", () => {
   it("leaves run sessions to the running specialist only when asked, in plans and reviews", () => {
     const text = planTask({ ...task, withParts: true, withSpecialists: true });
     expect(text).toContain(PARTS_RULE_WITH_SPECIALISTS[0]);
-    expect(text).toContain("Swim and run sessions have no parts");
+    expect(text).toContain("run sessions have no parts");
     expect(reviewTask({ ...task, withParts: true, withSpecialists: true })).toContain(PARTS_RULE_WITH_SPECIALISTS[0]);
     expect(coachSystemPrompt(true)).toContain("running specialist writes each run");
     expect(coachSystemPrompt(false)).not.toContain("running specialist");

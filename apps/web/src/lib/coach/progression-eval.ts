@@ -6,11 +6,11 @@ import { DAYS, type CoachPlan, type Modality, type PlanPhase, type PlanSession }
  * the same thing. Pure: reads plans and numbers, never a model. The audit judges a schedule; this judges its trajectory.
  */
 
-export const MODALITIES: readonly Modality[] = ["strength", "run", "hyrox", "swim", "mobility"];
+export const MODALITIES: readonly Modality[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
 export type ModalityMinutes = Record<Modality, number>;
 export type WeekProfile = { weekStart: string; minutes: ModalityMinutes; total: number; hardSessions: number; hardMinutes: number; race: boolean };
 
-const empty = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0 });
+const empty = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
 const sessionsOf = (week: CoachPlan["detailedWeeks"][number]): PlanSession[] => DAYS.flatMap((day) => week.days[day] ?? []);
 
 export function weekProfiles(plan: Pick<CoachPlan, "detailedWeeks">): WeekProfile[] {
@@ -78,7 +78,7 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
       const ratio = week.total / reference;
       if (ratio > TOTAL_RAMP.warn && week.total - reference > TOTAL_RAMP.floor) add(ratio > TOTAL_RAMP.fail ? "fail" : "warn", "meso", "total_ramp", `${week.weekStart}: ${week.total} min, ${pct(ratio)} above the larger of the two weeks before (${reference}).`);
     }
-    for (const modality of ["strength", "run", "hyrox", "swim"] as const) {
+    for (const modality of ["strength", "run", "hyrox", "swim", "bike"] as const) {
       const earlier = [
         ...(context.priorByModality ?? []).slice(-2).map((entry) => entry[modality] ?? 0),
         ...weeks.slice(0, index).map((entry) => entry.minutes[modality]),

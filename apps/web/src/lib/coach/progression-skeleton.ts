@@ -1,4 +1,5 @@
 import { addDaysISO } from "@hta/domain";
+import type { EventKind, TrainingEvent } from "./events";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 
 /**
@@ -9,18 +10,28 @@ import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 
 // heuristic, no calibration data: common practice for an experienced recreational athlete building toward a race.
 /** The usual weekly growth of a modality's minutes in a building week. A plan grows at up to GROWTH_SCALE_MAX times this, as fast as still arrives at its ceiling only at its end. */
-export const GROWTH: ModalityMinutes = { strength: 0.015, run: 0.04, hyrox: 0.06, swim: 0, mobility: 0 };
+export const GROWTH: ModalityMinutes = { strength: 0.015, run: 0.04, hyrox: 0.06, swim: 0, mobility: 0, bike: 0.04 };
 /** What a modality may grow to, as a multiple of the athlete's recent weekly minutes. */
-export const PEAK_FACTOR: ModalityMinutes = { strength: 1.15, run: 1.5, hyrox: 2.5, swim: 1, mobility: 1 };
-/**
- * What a plan builds for decides how its minutes are shared. A race of stations asks for station work to grow and the lifting to be
- * held at what the athlete has, since a long lifting background is kept with the sets it already does; a general plan grows both.
- */
+export const PEAK_FACTOR: ModalityMinutes = { strength: 1.15, run: 1.5, hyrox: 2.5, swim: 1, mobility: 1, bike: 1.5 };
+/** What a plan with one kind of event in it asks for, kept as before: a plan for HYROX events, or for nothing in particular. */
 export type Goal = "general" | "hyrox";
-export const GOAL_PROFILES: Record<Goal, { growth: ModalityMinutes; peak: ModalityMinutes; stepMinutes: ModalityMinutes }> = {
-  general: { growth: GROWTH, peak: PEAK_FACTOR, stepMinutes: { strength: 5, run: 5, hyrox: 5, swim: 5, mobility: 5 } },
-  // Station work may step up ten minutes a week where a tenth of it is less; the evaluator allows twenty.
-  hyrox: { growth: { ...GROWTH, strength: 0, hyrox: 0.08 }, peak: { ...PEAK_FACTOR, strength: 1 }, stepMinutes: { strength: 5, run: 5, hyrox: 10, swim: 5, mobility: 5 } },
+
+/**
+ * What a kind of event asks of the plan at full emphasis: how fast each modality grows, how far it may go as a multiple of the athlete's
+ * usual week, and the least it may step up in a week. A kind with a `lead` is emphasised from `floor` at that many weeks before the event
+ * to full on its day, so training for it starts early and rises as it nears; after the event it asks for nothing. The sport an event is in is
+ * written here and nowhere else.
+ */
+export type KindProfile = { growth: ModalityMinutes; peak: ModalityMinutes; stepMinutes: ModalityMinutes; hold: ModalityMinutes; lead: number; floor: number };
+const STEPS: ModalityMinutes = { strength: 5, run: 5, hyrox: 5, swim: 5, mobility: 5, bike: 5 };
+const ALL: ModalityMinutes = { strength: 1, run: 1, hyrox: 1, swim: 1, mobility: 1, bike: 1 };
+export const KIND_PROFILES: Record<EventKind, KindProfile> = {
+  general: { growth: GROWTH, peak: PEAK_FACTOR, stepMinutes: STEPS, hold: ALL, lead: 0, floor: 1 },
+  // A race of stations asks for station work to grow and the lifting to be held at what the athlete has, since a long lifting background is
+  // kept with the sets it already does. Station work may step up ten minutes a week where a tenth of it is less; the evaluator allows twenty.
+  hyrox: { growth: { ...GROWTH, strength: 0, hyrox: 0.08 }, peak: { ...PEAK_FACTOR, strength: 1 }, stepMinutes: { ...STEPS, hyrox: 10 }, hold: ALL, lead: 0, floor: 1 },
+  // A long ride asks for riding, built towards a weekly target and a long day; everything else is held at what the athlete has.
+  ride: { growth: { ...GROWTH, strength: 0, hyrox: 0, run: 0.02, bike: 0.06 }, peak: { ...PEAK_FACTOR, strength: 1, hyrox: 1, run: 1.2, bike: 1.5 }, stepMinutes: { ...STEPS, bike: 20 }, hold: { ...ALL, strength: 0.75, hyrox: 0.75 }, lead: 30, floor: 0.2 },
 };
 /** A modality below what the athlete has sustained is rebuilt faster, by up to this much more of its usual rate, the further below it is. */
 const REBUILD_BOOST_MAX = 2;
@@ -35,6 +46,9 @@ export const BUILD_WEEKS = 3;
 export const MAX_BUILD_WEEKS = 4;
 /** An easier week, as a share of the building week before it. */
 export const DELOAD_SHARE = 0.75;
+/** An easier week is also this much of the average of the block before it at most: a block that rose steeply ends far above its own average. */
+const DELOAD_BLOCK_SHARE = 0.78;
+const DELOAD_FLOOR = 0.6;
 /** A week at or below this share of the one before it counts as an easier one. */
 const DIP = 0.9;
 /** A week below this share of the athlete's typical week is rebuilding, not building, as the evaluator reads it. */
@@ -61,6 +75,27 @@ const ACUTE_CHRONIC = 1.25;
 /** A climbing week is a return week while it is below this share of the level it climbs to. */
 const RETURN_PHASE_SHARE = 0.95;
 export const DEFAULT_MAX_WEEKLY_MINUTES = 480;
+/** Training a week assumed for an athlete who has an endurance event to ride and has not said how much they have; they are asked. */
+export const RIDE_DEFAULT_MAX_WEEKLY_MINUTES = 660;
+/** The most of the weekly minutes of a long ride's event that the weekly riding is built to, and of the event's own length that the longest ride reaches. */
+export const RIDE_WEEK_SHARE = 0.7;
+export const RIDE_LONG_SHARE = 0.55;
+/** The longest ride is never more than this, and is never more than this share of the riding in its week. */
+export const RIDE_LONG_MAX_MINUTES = 480;
+/** The longest ride a plan builds to for an event that takes this long, in minutes. */
+export const rideLongTarget = (eventMinutes: number): number => Math.min(eventMinutes * RIDE_LONG_SHARE, RIDE_LONG_MAX_MINUTES);
+const RIDE_LONG_OF_WEEK = 0.7;
+/** A ride this long is taken as where the long rides start, when the athlete has not done one lately, and each is at most this much longer than the larger of the two before it. */
+const RIDE_LONG_START = 90;
+const RIDE_LONG_STEP = 1.2;
+/** An easier week's long ride, as a share of the last building week's. */
+const DELOAD_LONG_SHARE = 0.7;
+/** What a minute of steady riding costs at most, against a moderate minute, in a plan with a long ride to train for. */
+const RIDE_WEIGHT_MAX = 1;
+/** What the rest of the week is taken to hold, as a share of the athlete's usual week for it, when riding is at its peak. */
+const RIDE_OTHERS_SHARE = 0.75;
+/** The way riding rises towards its target over the plan: in a straight line from where the athlete is, held back only by the step a week allows. */
+const RIDE_CURVE = 1;
 /** The athlete's recent weeks the baseline is the median of. */
 export const BASELINE_WEEKS = 6;
 /** A race is added to its week's hours so a taper is judged the way the audit does, race day included. */
@@ -69,15 +104,18 @@ export const RACE_MINUTES = 90;
 /** A return week is one of those that climb back to the level the plan is built from, after a recovery week or a poor start. */
 export type SkeletonKind = "build" | "deload" | "taper" | "recovery" | "return";
 /** `total` is the week's minutes; `effort` is what they cost, in minutes of ordinary moderate training (the same as `total` when every modality is weighted 1). */
-export type SkeletonWeek = { weekStart: string; kind: SkeletonKind; race: boolean; phase: number; minutes: ModalityMinutes; total: number; effort: number };
+/** `longRide` is the day's longest ride, in minutes, in a plan with a long ride to train for; it is in `minutes.bike` too. */
+export type SkeletonWeek = { weekStart: string; kind: SkeletonKind; race: boolean; phase: number; minutes: ModalityMinutes; total: number; effort: number; longRide?: number };
 export type SkeletonPhase = { index: number; kind: SkeletonKind; startDate: string; endDate: string; weeklyHours: number };
 export type Skeleton = { weeks: SkeletonWeek[]; phases: SkeletonPhase[]; baseline: ModalityMinutes & { total: number; effort: number } };
 
 export type SkeletonInput = {
   /** A Monday. */
   start: string;
-  /** Race dates in order; the last is the one the plan peaks for. */
-  races: readonly string[];
+  /** Race dates in order; the last is the one the plan peaks for. Not needed when `events` are given. */
+  races?: readonly string[];
+  /** What the athlete is training for. Events of priority A and B are raced, with a taper, and the last of them is the one the plan peaks for. */
+  events?: readonly TrainingEvent[];
   /** The athlete's recent complete weeks by modality, oldest first. */
   recent: readonly Partial<ModalityMinutes>[];
   /** Minutes a week the athlete can train at most. */
@@ -105,6 +143,8 @@ export type SkeletonInput = {
   startFactor?: number;
   /** What the plan builds for; "general" when not given. */
   goal?: Goal;
+  /** The longest ride the athlete has done lately, in minutes: where the long rides start from. */
+  longestRide?: number;
 };
 
 const median = (values: readonly number[]) => {
@@ -112,7 +152,7 @@ const median = (values: readonly number[]) => {
   const mid = Math.floor(sorted.length / 2);
   return sorted.length === 0 ? 0 : sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
-const zero = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0 });
+const zero = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
 const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum + minutes[key], 0);
 const round5 = (value: number) => Math.round(value / 5) * 5;
 const scaled = (minutes: ModalityMinutes, share: number): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(minutes[key] * share)])) as ModalityMinutes;
@@ -219,11 +259,17 @@ function phasesOf(weeks: SkeletonWeek[], lastRace: string): SkeletonPhase[] {
 }
 
 export function buildSkeleton(input: SkeletonInput): Skeleton {
-  const races = [...input.races].sort();
+  // What the athlete is training for. A plan given only race dates is a plan for one kind of event, as it always was.
+  const events: TrainingEvent[] = input.events
+    ? [...input.events].sort((a, b) => a.date.localeCompare(b.date))
+    : [...(input.races ?? [])].sort().map((date, index, all): TrainingEvent => ({ date, kind: input.goal === "hyrox" ? "hyrox" : "general", priority: index === all.length - 1 ? "A" : "B" }));
+  const races = [...new Set(events.filter((event) => event.priority !== "C").map((event) => event.date))].sort();
   const lastRace = races.at(-1);
   if (!lastRace) throw new Error("A skeleton needs a race.");
   // Everything below runs in effort: a minute of each modality weighted by what it costs, and is turned back into minutes at the end.
   const weights = Object.fromEntries(MODALITIES.map((key) => [key, Math.min(3, Math.max(0.25, input.weights?.[key] ?? 1))])) as ModalityMinutes;
+  // Steady riding costs no more than a moderate minute, whatever the athlete's short hard rides cost them.
+  if ((input.events ?? []).some((event) => event.kind === "ride" && event.minutes !== undefined && event.priority !== "C")) weights.bike = Math.min(weights.bike, RIDE_WEIGHT_MAX);
   const weigh = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, (minutes[key] ?? 0) * weights[key]])) as ModalityMinutes;
   const unweigh = (effort: ModalityMinutes): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(effort[key] / weights[key])])) as ModalityMinutes;
   const recent = input.recent.map(weigh);
@@ -231,14 +277,45 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const held = Object.fromEntries(MODALITIES.map((key) => [key, round5(Math.max(0, input.held?.[key] ?? 0))])) as ModalityMinutes;
   const baseline = withCommitments(baselineFrom(recent), weigh(Object.fromEntries(MODALITIES.map((key) => [key, Math.max(input.commitments?.[key] ?? 0, held[key])])) as ModalityMinutes));
   if (baseline.total <= 0) throw new Error("A skeleton needs some recent training to start from.");
-  const profile = GOAL_PROFILES[input.goal ?? "general"];
-  const cap = input.maxWeeklyMinutes ?? DEFAULT_MAX_WEEKLY_MINUTES;
   const weekCount = weeksBetween(input.start, mondayOf(lastRace)) + 1;
   if (weekCount < 1) throw new Error("The last race is before the start.");
   const starts = Array.from({ length: weekCount }, (_, index) => addDaysISO(input.start, index * 7));
+  const eventWeek = (event: TrainingEvent) => weeksBetween(input.start, mondayOf(event.date));
+
+  // How much each event asks for in a week, as the weeks go by, and what that makes of the rates and limits of the week: the most any one asks.
+  const emphasis = (event: TrainingEvent, index: number): number => {
+    const at = eventWeek(event);
+    const own = KIND_PROFILES[event.kind];
+    if (index > at) return 0;
+    return own.lead <= 0 ? 1 : own.floor + (1 - own.floor) * Math.min(1, Math.max(0, 1 - (at - index) / own.lead));
+  };
+  const profileAt = (index: number): { growth: ModalityMinutes; peak: ModalityMinutes; stepMinutes: ModalityMinutes; hold: ModalityMinutes } => {
+    const asks = events.map((event) => ({ own: KIND_PROFILES[event.kind], weight: emphasis(event, index) })).filter((entry) => entry.weight > 0);
+    const out = { growth: zero(), peak: { ...STEPS }, stepMinutes: { ...STEPS }, hold: { ...STEPS } };
+    for (const key of MODALITIES) {
+      out.growth[key] = Math.max(0, ...asks.map((entry) => entry.weight * entry.own.growth[key]));
+      out.peak[key] = Math.max(1, ...asks.map((entry) => 1 + entry.weight * (entry.own.peak[key] - 1)));
+      out.stepMinutes[key] = Math.max(5, ...asks.map((entry) => entry.own.stepMinutes[key]));
+      // What the athlete keeps of their usual week for a modality that is not growing: all of it for any event that keeps it, less for one that gives way to its own.
+      out.hold[key] = Math.max(0, ...asks.map((entry) => 1 - entry.weight * (1 - entry.own.hold[key])));
+    }
+    return out;
+  };
+
+  // A long ride to train for: riding is led by a target the athlete is taken to over the plan, instead of by a rate of growth, since a rate of growth
+  // from a few minutes of riding never arrives, and the athlete's own weekly hours are what it is fitted into.
+  const ride = [...events].reverse().find((event) => event.kind === "ride" && event.minutes !== undefined && event.priority !== "C");
+  const cap = input.maxWeeklyMinutes ?? (ride ? RIDE_DEFAULT_MAX_WEEKLY_MINUTES : DEFAULT_MAX_WEEKLY_MINUTES);
+  const others = total(unweigh(baseline)) - unweigh(baseline).bike;
+  const bikeBaseline = unweigh(baseline).bike;
+  const bikeTarget = ride ? Math.max(bikeBaseline, Math.min(ride.minutes! * RIDE_WEEK_SHARE, cap - others * RIDE_OTHERS_SHARE)) : 0;
+  const rideBuildEnd = ride ? Math.max(1, eventWeek(ride) - TAPER_SHARES.final.length - 1) : 0;
+  const rideProgress = (index: number) => (ride ? Math.min(1, Math.max(0, index / rideBuildEnd)) ** RIDE_CURVE : 0);
+  /** What riding is taken to in a week, in effort. */
+  const bikeLed = (index: number): number => weights.bike * (bikeBaseline + (bikeTarget - bikeBaseline) * rideProgress(index));
   // The weekly cap is hours the athlete has, so it is turned into effort at the cost per minute of their own mix.
   const effortPerMinute = baseline.total / Math.max(1, total(unweigh(baseline)));
-  const ceiling = Math.min(cap * effortPerMinute, baseline.total * PEAK_TOTAL);
+  const ceiling = ride ? cap * effortPerMinute : Math.min(cap * effortPerMinute, baseline.total * PEAK_TOTAL);
 
   // What each week is, decided by the races: race week, the taper before it, the recovery after it.
   const role = new Map<number, Role>();
@@ -304,7 +381,10 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
         if (fixed.kind === "recovery") { climbTo = scaled(Object.fromEntries(MODALITIES.map((key) => [key, Math.max(chain[key], baseline[key])])) as ModalityMinutes, RETURN_SHARE); chain = minutes; }
       } else if (((deloads.has(index) || owed) && (!climbTo || sinceEasier >= BUILD_WEEKS) && freeAhead(index) >= 2) || (sinceEasier >= MAX_BUILD_WEEKS && freeAhead(index) >= 2)) {
         kind = "deload";
-        minutes = scaled(chain, DELOAD_SHARE);
+        const block: number[] = [];
+        for (let back = weeks.length - 1; back >= 0 && weeks[back]!.kind === "build"; back--) block.push(weeks[back]!.total);
+        const blockMean = block.length > 0 ? block.reduce((sum, value) => sum + value, 0) / block.length : 0;
+        minutes = scaled(chain, blockMean > 0 ? Math.max(DELOAD_FLOOR, Math.min(DELOAD_SHARE, (DELOAD_BLOCK_SHARE * blockMean) / Math.max(1, total(chain)))) : DELOAD_SHARE);
         sinceEasier = 0;
         owed = false;
       } else {
@@ -313,34 +393,51 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
         sinceEasier++;
         const next = zero();
         let aim = 0;
+        let stepped = false;
         if (index === 0) {
+          stepped = true;
           aim = baseline.total;
           Object.assign(next, climbStep(startFrom, factor < 1 ? scaled(baseline, factor) : baseline, startLimit));
-          if (MODALITIES.some((key) => next[key] < baseline[key])) climbTo = { ...baseline };
+          if (MODALITIES.some((key) => !(ride && key === "bike") && next[key] < baseline[key])) climbTo = { ...baseline };
           if (total(next) <= weeklyTotal(recent.at(-1) ?? {}) * DIP) sinceEasier = 0;
         } else if (climbTo) {
+          stepped = true;
           // From the last building week, so an easier week in the middle of a climb does not restart it.
           aim = total(climbTo);
           Object.assign(next, climbStep(scaled(chain, 1), climbTo));
-          if (MODALITIES.every((key) => next[key] >= climbTo![key])) climbTo = null;
+          if (MODALITIES.every((key) => (ride && key === "bike") || next[key] >= climbTo![key])) climbTo = null;
         } else {
+          const profile = profileAt(index);
           for (const key of MODALITIES) {
             const from = key === "hyrox" && index > 0 ? Math.max(chain[key], HYROX_FLOOR) : chain[key];
             // Never more than a step above what last week showed, rounding included, or the evaluator reads it as a ramp.
             const shown = round5(chain[key]);
             const step = key === "run" ? Math.max(RUN_CLIMB_MINUTES, shown * (RUN_CLIMB - 1)) : Math.max(profile.stepMinutes[key], shown * (CLIMB - 1));
             const reach = shown + Math.max(5, Math.floor(step / 5) * 5);
+            if (key === "bike" && ride) {
+              // Led by the target: as far towards it as a step allows, and never clipped, since a step is what holds it back.
+              next[key] = Math.min(bikeLed(index), Math.max(reach, from));
+              continue;
+            }
             const gap = demonstrated[key] > 0 ? Math.min(REBUILD_BOOST_MAX, Math.max(0, demonstrated[key] / Math.max(from, 1) - 1)) : 0;
             const grown = index === 0 ? from : Math.min(from * (1 + profile.growth[key] * scale * (1 + gap)), Math.max(reach, from));
             const limit = Math.max(Math.max(baseline[key], key === "hyrox" ? HYROX_FLOOR : 0) * profile.peak[key], demonstrated[key]);
             // A modality that does not grow, a swim or a class, still comes back to the athlete's usual week for it; it is not left at the share it climbed to.
-            const restored = profile.growth[key] === 0 ? Math.min(baseline[key], reach) : 0;
+            const restored = profile.growth[key] === 0 ? Math.min(baseline[key] * profile.hold[key], reach) : 0;
             if (grown > limit + 0.5) clipped = true;
-            next[key] = Math.min(Math.max(grown, restored), limit);
+            // A modality the athlete keeps only part of eases down to that part, a tenth a week at most.
+            const heldDown = profile.growth[key] === 0 && from > baseline[key] * profile.hold[key] + 0.5 ? Math.max(baseline[key] * profile.hold[key], from * 0.9) : Infinity;
+            next[key] = Math.min(Math.max(grown, restored), limit, heldDown);
           }
         }
-        // Over the ceiling, only what is growing gives way, in proportion; swimming and mobility keep their minutes.
-        const fixedMinutes = next.swim + next.mobility;
+        // Riding led by a target steps towards it whatever else the week is doing.
+        if (ride && stepped) {
+          const shown = round5(chain.bike);
+          const step = Math.max(profileAt(index).stepMinutes.bike, shown * (CLIMB - 1));
+          next.bike = Math.min(bikeLed(index), shown + Math.max(5, Math.floor(step / 5) * 5));
+        }
+        // Over the ceiling, only what is growing gives way, in proportion; swimming and mobility keep their minutes, and so does riding that is led by a target.
+        const fixedMinutes = next.swim + next.mobility + (ride ? next.bike : 0);
         const growing = next.strength + next.run + next.hyrox;
         if (fixedMinutes + growing > ceiling + 0.5 && growing > 0) {
           clipped = true;
@@ -379,16 +476,16 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   }
   // What is held is in every week, however light; the rest of the week gives way for it, down to HELD_GIVE_MIN of itself.
   const heldKeys = MODALITIES.filter((key) => held[key] > 0);
-  const others = MODALITIES.filter((key) => !heldKeys.includes(key));
+  const givers = MODALITIES.filter((key) => !heldKeys.includes(key) && !(ride && key === "bike"));
   if (heldKeys.length > 0) {
     for (const week of weeks) {
       const target = total(week.minutes);
       const next = { ...week.minutes };
       for (const key of heldKeys) next[key] = Math.max(next[key], held[key]);
       const kept = heldKeys.reduce((sum, key) => sum + next[key], 0);
-      const rest = others.reduce((sum, key) => sum + week.minutes[key], 0);
+      const rest = givers.reduce((sum, key) => sum + week.minutes[key], 0);
       const scale = rest > 0 ? Math.min(1, Math.max(HELD_GIVE_MIN, (target - kept) / rest)) : 1;
-      for (const key of others) next[key] = round5(week.minutes[key] * scale);
+      for (const key of givers) next[key] = round5(week.minutes[key] * scale);
       week.minutes = next;
       week.total = total(next);
     }
@@ -402,6 +499,28 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
     week.total = total(week.minutes);
   });
   for (const week of weeks) week.effort = Math.round(MODALITIES.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0));
+
+  // The long ride of each week: the day's ride the event is trained for, rising towards its own target and no more than a step above the larger of
+  // the two before it, easier in an easier week, and never most of the riding of its week.
+  if (ride) {
+    const longPeak = rideLongTarget(ride.minutes!);
+    const longStart = Math.min(input.longestRide ?? RIDE_LONG_START, longPeak);
+    const longs = [longStart];
+    let lastBuilding = longStart;
+    const rideWeek = eventWeek(ride);
+    weeks.forEach((week, index) => {
+      if (index === rideWeek) return;
+      const room = round5(week.minutes.bike * RIDE_LONG_OF_WEEK);
+      let long: number;
+      if (week.kind === "build" || week.kind === "return") {
+        const target = longStart + (longPeak - longStart) * rideProgress(index);
+        long = Math.min(target, Math.max(...longs.slice(-2)) * RIDE_LONG_STEP + 15, room, longPeak);
+        lastBuilding = Math.max(0, round5(long));
+      } else long = Math.min(lastBuilding * DELOAD_LONG_SHARE, room);
+      week.longRide = Math.max(0, round5(long));
+      longs.push(week.longRide);
+    });
+  }
 
   const phases = phasesOf(weeks, lastRace);
   const baselineMinutes = unweigh(baseline);
@@ -486,6 +605,7 @@ export function resumeSkeleton(original: Skeleton, input: ResumeInput): Skeleton
     weeks.push({
       weekStart: planned.weekStart, kind, race: planned.race, phase: 0, minutes, total: weekTotal,
       effort: planned.total > 0 ? Math.round((planned.effort * weekTotal) / planned.total) : weekTotal,
+      ...(planned.longRide !== undefined ? { longRide: Math.min(planned.longRide, round5(minutes.bike * RIDE_LONG_OF_WEEK)) } : {}),
     });
     climbing = (planned.kind === "build" || planned.kind === "return") && !skipped && weekTotal < planned.total * RETURN_PHASE_SHARE;
     sequence.push(minutes);

@@ -92,7 +92,7 @@ export function planToProgram(plan: CoachPlan, options: { today: string; catalog
         for (const problem of read.problems) issues.push({ where: ref, code: problem.code, detail: problem.detail });
         if (read.parts.length === 0) {
           if (read.problems.length === 0) {
-            if (session.modality === "mobility") skipped.push({ date, title, reason: "no_parts" });
+            if (session.modality === "mobility" || session.modality === "bike") skipped.push({ date, title, reason: "no_parts" });
             else issues.push({ where: ref, code: "no_parts", detail: `${title} has no exercises.` });
           }
           return;

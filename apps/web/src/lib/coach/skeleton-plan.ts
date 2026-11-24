@@ -2,9 +2,10 @@ import { addDaysISO } from "@hta/domain";
 import type { LoadWeek } from "./load-fusion";
 import type { SpecialistBrief } from "./outbound";
 import type { Readiness } from "./readiness";
-import type { CoachPlan, PlanPhase } from "./plan-eval";
+import { DAYS, type CoachPlan, type PlanPhase } from "./plan-eval";
 import { MODALITIES, weekProfiles, type ModalityMinutes } from "./progression-eval";
-import type { Goal, Skeleton, SkeletonKind } from "./progression-skeleton";
+import type { TrainingEvent } from "./events";
+import { rideLongTarget, type Goal, type Skeleton, type SkeletonKind } from "./progression-skeleton";
 
 /** Between a plan and the skeleton it was written inside: what the model is shown, what code fixes, and how far the sessions follow it. */
 
@@ -14,6 +15,7 @@ export const BUDGET_FLOOR_MINUTES = 10;
 /** Beyond this share, and this many minutes, a deviation is a failure. */
 export const BUDGET_FAIL = 0.25;
 export const BUDGET_FAIL_FLOOR_MINUTES = 20;
+const LONG_RIDE_FLOOR_MINUTES = 15;
 
 const KIND_WORD: Record<SkeletonKind, RegExp | null> = { build: null, deload: /deload/i, taper: /taper/i, recovery: /recover/i, return: /return/i };
 const KIND_LABEL: Record<SkeletonKind, string> = { build: "Build", deload: "Deload", taper: "Taper", recovery: "Recovery", return: "Return" };
@@ -22,13 +24,38 @@ export type SkeletonFinding = { level: "fail" | "warn" | "info"; code: string; w
 
 /**
  * The athlete's complete weeks by modality, oldest first. Station work, HYROX-style sessions and rowing count as HYROX work, and a class
- * the athlete named as mobility. Cycling, hiking, skiing, racket sports and the like are not the coach's to plan and are left out.
+ * the athlete named as mobility; cycling of every kind, indoors and out, is bike. Hiking, skiing, racket sports and the like are not the coach's
+ * to plan and are left out.
  */
 export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): ModalityMinutes[] {
   const by = (week: LoadWeek, ...keys: (keyof LoadWeek["byModality"])[]) => Math.round(keys.reduce((sum, key) => sum + (week.byModality[key] ?? 0), 0));
   return [...load].filter((week) => addDaysISO(week.weekStart, 6) <= asOf).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((week) => ({
-    strength: by(week, "strength"), run: by(week, "run"), swim: by(week, "swim"), hyrox: by(week, "hyrox", "row"), mobility: by(week, "class"),
+    strength: by(week, "strength"), run: by(week, "run"), swim: by(week, "swim"), hyrox: by(week, "hyrox", "row"), mobility: by(week, "class"), bike: by(week, "bike"),
   }));
+}
+
+/**
+ * How far above the athlete's usual week the audit lets the peak phase be, for this skeleton: the usual 1.3, or more where the skeleton builds
+ * to a long event on purpose, since the audit judges a plan against a typical week and the skeleton is the plan's own statement of how far it goes.
+ */
+export function auditPeakAllowance(skeleton: Skeleton): number {
+  const peak = Math.max(0, ...skeleton.phases.map((phase) => phase.weeklyHours));
+  const usual = skeleton.baseline.total / 60;
+  return usual > 0 ? Math.max(1.3, Math.ceil((peak / usual) * 1.02 * 20) / 20) : 1.3;
+}
+
+/** How far a plan's long rides get towards what an event that long asks for. */
+export type EventCapacity = { date: string; name?: string; expectedMinutes: number; peakLongRideMinutes: number; wantedLongRideMinutes: number; enough: boolean };
+/** A plan whose longest ride is under this share of what the event asks for does not prepare the athlete for it. */
+export const LONG_RIDE_ENOUGH = 0.8;
+
+/** For each ride the athlete has an event in, the longest ride the skeleton reaches before it against the one the event asks for. */
+export function rideCapacity(skeleton: Skeleton, events: readonly TrainingEvent[]): EventCapacity[] {
+  return events.filter((event) => event.kind === "ride" && event.minutes !== undefined && event.priority !== "C").map((event) => {
+    const peak = Math.max(0, ...skeleton.weeks.filter((week) => week.weekStart < event.date).map((week) => week.longRide ?? 0));
+    const wanted = Math.round(rideLongTarget(event.minutes!));
+    return { date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), expectedMinutes: event.minutes!, peakLongRideMinutes: peak, wantedLongRideMinutes: wanted, enough: peak >= wanted * LONG_RIDE_ENOUGH };
+  });
 }
 
 /** What a plan builds for, from the race it ends on: a HYROX race asks for station work, anything else is a general plan. */
@@ -40,7 +67,7 @@ export function goalFromRaces(races: readonly { name?: string }[]): Goal {
 export const LOAD_PER_MINUTE = 0.6;
 /** Minutes of watch activities with a training load a modality needs before its own cost is trusted over 1. */
 const MIN_WEIGHED_MINUTES = 120;
-const GARMIN_OF: Record<keyof ModalityMinutes, (keyof LoadWeek["byModality"])[]> = { strength: ["strength"], run: ["run"], swim: ["swim"], hyrox: ["hyrox", "row"], mobility: ["class"] };
+const GARMIN_OF: Record<keyof ModalityMinutes, (keyof LoadWeek["byModality"])[]> = { strength: ["strength"], run: ["run"], swim: ["swim"], hyrox: ["hyrox", "row"], mobility: ["class"], bike: ["bike"] };
 
 /** How many of the athlete's last weeks are searched for what they have already sustained, and how many in a row count as sustained. */
 const DEMONSTRATED_WEEKS = 52;
@@ -52,7 +79,7 @@ const SUSTAINED_WEEKS = 4;
  */
 export function demonstratedPeaks(load: readonly LoadWeek[], asOf: string): ModalityMinutes {
   const weeks = recentWeeksByModality(load, asOf).slice(-DEMONSTRATED_WEEKS);
-  const peaks = { strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0 } as ModalityMinutes;
+  const peaks = { strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 } as ModalityMinutes;
   for (const key of MODALITIES) {
     for (let at = 0; at + SUSTAINED_WEEKS <= weeks.length; at++) {
       const mean = weeks.slice(at, at + SUSTAINED_WEEKS).reduce((sum, week) => sum + week[key], 0) / SUSTAINED_WEEKS;
@@ -68,7 +95,7 @@ export function demonstratedPeaks(load: readonly LoadWeek[], asOf: string): Moda
  * history to tell is weighted 1, so an athlete whose watch records no load is planned exactly as by minutes.
  */
 export function effortWeights(load: readonly LoadWeek[]): ModalityMinutes {
-  const weights = { strength: 1, run: 1, hyrox: 1, swim: 1, mobility: 1 } as ModalityMinutes;
+  const weights = { strength: 1, run: 1, hyrox: 1, swim: 1, mobility: 1, bike: 1 } as ModalityMinutes;
   for (const key of MODALITIES) {
     let points = 0;
     let minutes = 0;
@@ -82,12 +109,14 @@ export function effortWeights(load: readonly LoadWeek[]): ModalityMinutes {
  * The skeleton as the model reads it, added to whatever brief the plan already has. It is a plan, so it goes with the training tier.
  * When readiness has eased the first weeks, the signals behind it go with the health tier, so the coach can name them.
  */
-export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skeleton, readiness?: Pick<Readiness, "state" | "loadFactor" | "reasons">): SpecialistBrief {
+export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skeleton, readiness?: Pick<Readiness, "state" | "loadFactor" | "reasons">, events?: readonly TrainingEvent[]): SpecialistBrief {
+  const capacity = events ? rideCapacity(skeleton, events) : [];
   const training = {
     ...(brief?.training !== null && typeof brief?.training === "object" ? brief.training : {}),
     skeleton: {
       phases: skeleton.phases.map((phase) => ({ index: phase.index, kind: phase.kind, startDate: phase.startDate, endDate: phase.endDate, weeklyHours: phase.weeklyHours })),
-      weeks: skeleton.weeks.map((week) => ({ weekStart: week.weekStart, phase: week.phase, kind: week.kind, ...(week.race ? { raceWeek: true } : {}), minutes: week.minutes, total: week.total })),
+      weeks: skeleton.weeks.map((week) => ({ weekStart: week.weekStart, phase: week.phase, kind: week.kind, ...(week.race ? { raceWeek: true } : {}), minutes: week.minutes, total: week.total, ...(week.longRide !== undefined ? { longRide: week.longRide } : {}) })),
+      ...(events && events.length > 0 ? { events: events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes } : {}), ...(capacity.find((entry) => entry.date === event.date) ? { peakLongRideMinutes: capacity.find((entry) => entry.date === event.date)!.peakLongRideMinutes, longRideEnough: capacity.find((entry) => entry.date === event.date)!.enough } : {}) })) } : {}),
     },
   };
   const eased = readiness !== undefined && readiness.loadFactor < 1;
@@ -139,6 +168,16 @@ export function checkSkeleton(plan: CoachPlan, skeleton: Skeleton, options: { sk
     const planned = budget.get(week.weekStart);
     if (!planned) { findings.push({ level: "warn", code: "week_outside_skeleton", where: week.weekStart, detail: "The skeleton has no week starting here." }); continue; }
     if (planned.race) continue;
+    if (planned.longRide !== undefined && !options.skip?.includes("bike")) {
+      const sessions = plan.detailedWeeks.find((entry) => entry.weekStart === week.weekStart);
+      const longest = Math.max(0, ...DAYS.flatMap((day) => sessions?.days[day] ?? []).filter((session) => session.modality === "bike" && !session.race).map((session) => session.minutes));
+      const gap = Math.abs(longest - planned.longRide);
+      if (gap > LONG_RIDE_FLOOR_MINUTES && gap > planned.longRide * BUDGET_TOLERANCE) {
+        const detail = `longest ride ${longest} min against a long ride of ${planned.longRide}.`;
+        const why = explained.get(week.weekStart);
+        findings.push(why !== undefined ? { level: "info", code: "long_ride_adjusted", where: week.weekStart, detail: `${detail} Adjusted: ${why}` } : { level: longest < planned.longRide * (1 - BUDGET_FAIL) && gap > BUDGET_FAIL_FLOOR_MINUTES ? "fail" : "warn", code: "long_ride_deviation", where: week.weekStart, detail });
+      }
+    }
     for (const modality of MODALITIES) {
       if (options.skip?.includes(modality)) continue;
       const wanted = planned.minutes[modality];

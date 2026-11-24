@@ -5,7 +5,7 @@ import type { CoachPlan, Day, PlanSession } from "./plan-eval";
 import { evaluateProgression, MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { baselineFrom, buildSkeleton, DEFAULT_MAX_WEEKLY_MINUTES, MAX_BUILD_WEEKS, PEAK_FACTOR, PEAK_TOTAL, RACE_MINUTES, resumeSkeleton, type Skeleton } from "./progression-skeleton";
 
-const DAY: Record<keyof ModalityMinutes, Day> = { strength: "Mon", run: "Tue", hyrox: "Wed", swim: "Thu", mobility: "Fri" };
+const DAY: Record<keyof ModalityMinutes, Day> = { strength: "Mon", run: "Tue", hyrox: "Wed", swim: "Thu", mobility: "Fri", bike: "Sat" };
 const steady = (weeks: number, minutes: Partial<ModalityMinutes>) => Array.from({ length: weeks }, () => ({ ...minutes }));
 const totalOf = (week: Partial<ModalityMinutes>) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0);
 const total = totalOf;
@@ -110,7 +110,7 @@ describe("progression skeleton", () => {
     const addWeeks = (date: string, weeks: number) => new Date(Date.parse(`${date}T00:00:00Z`) + weeks * 7 * 86_400_000).toISOString().slice(0, 10);
     const failures: string[] = [];
     let checked = 0;
-    const costs: (ModalityMinutes | undefined)[] = [undefined, { strength: 1, run: 1.6, hyrox: 1.5, swim: 1.3, mobility: 0.4 }];
+    const costs: (ModalityMinutes | undefined)[] = [undefined, { strength: 1, run: 1.6, hyrox: 1.5, swim: 1.3, mobility: 0.4, bike: 0.8 }];
     for (const weights of costs) for (const mix of mixes) for (const shape of shapes) for (const startFactor of [1, 0.85]) for (const weeks of [8, 16, 24]) for (const secondRaceWeek of [0, 6]) {
       // Two races less than a month apart are one block, not a taper for each.
       if (secondRaceWeek > 0 && weeks - secondRaceWeek < 4) continue;
@@ -155,8 +155,8 @@ describe("progression skeleton", () => {
     const given = CASES[0]!;
     const plain = buildSkeleton(given);
     expect(plain.weeks.every((week) => week.effort === week.total)).toBe(true);
-    expect(buildSkeleton({ ...given, weights: { strength: 1, run: 1, hyrox: 1, swim: 1, mobility: 1 } })).toEqual(plain);
-    const weights = { strength: 1, run: 1.5, hyrox: 1.5, swim: 1.2, mobility: 0.4 };
+    expect(buildSkeleton({ ...given, weights: { strength: 1, run: 1, hyrox: 1, swim: 1, mobility: 1, bike: 1 } })).toEqual(plain);
+    const weights = { strength: 1, run: 1.5, hyrox: 1.5, swim: 1.2, mobility: 0.4, bike: 1 };
     const weighed = buildSkeleton({ ...given, recent: steady(12, { strength: 120, run: 60, swim: 60, hyrox: 30, mobility: 130 }), weights });
     for (const week of weighed.weeks) expect(Math.abs(week.effort - MODALITIES.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0))).toBeLessThanOrEqual(40);
     // A class that costs little counts for little: the athlete's typical week is smaller in effort than the same minutes counted at face value,

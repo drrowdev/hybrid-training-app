@@ -23,32 +23,32 @@ describe("skeleton in a plan", () => {
     expect(goalFromRaces([])).toBe("general");
   });
 
-  it("counts station work and rowing as HYROX work and a named class as mobility, leaves out what the coach does not plan, and takes only complete weeks", () => {
+  it("counts station work and rowing as HYROX work, a named class as mobility and every kind of cycling as bike, leaves out what the coach does not plan, and takes only complete weeks", () => {
     const week = (weekStart: string, byModality: LoadWeek["byModality"], load: LoadWeek["load"] = {}): LoadWeek => ({ weekStart, sessions: 0, minutes: 0, byModality, load });
     const load = [week("2027-01-11", { strength: 100, run: 50.4, hyrox: 20, row: 10, bike: 30, walk: 15, class: 20, other: 5, swim: 40 }), week("2027-01-04", { strength: 90 }), week("2027-01-18", { run: 999 })];
     expect(recentWeeksByModality(load, "2027-01-17")).toEqual([
-      { strength: 90, run: 0, swim: 0, hyrox: 0, mobility: 0 },
-      { strength: 100, run: 50, swim: 40, hyrox: 30, mobility: 20 },
+      { strength: 90, run: 0, swim: 0, hyrox: 0, mobility: 0, bike: 0 },
+      { strength: 100, run: 50, swim: 40, hyrox: 30, mobility: 20, bike: 30 },
     ]);
   });
 
   it("finds the most the athlete has sustained in each modality: the best four weeks in a row over the last year", () => {
     const week = (weekStart: string, run: number, strength: number): LoadWeek => ({ weekStart, sessions: 0, minutes: 0, byModality: { run, strength }, load: {} });
     const weeks = [week("2026-09-07", 120, 100), week("2026-09-14", 100, 100), week("2026-09-21", 140, 100), week("2026-09-28", 120, 100), week("2026-10-05", 0, 100), week("2026-10-12", 0, 100), week("2026-10-19", 40, 100), week("2026-10-26", 0, 100)];
-    expect(demonstratedPeaks(weeks, "2026-11-01")).toEqual({ strength: 100, run: 120, hyrox: 0, swim: 0, mobility: 0 });
-    expect(demonstratedPeaks(weeks.slice(-3), "2026-11-01")).toEqual({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0 });
+    expect(demonstratedPeaks(weeks, "2026-11-01")).toEqual({ strength: 100, run: 120, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
+    expect(demonstratedPeaks(weeks.slice(-3), "2026-11-01")).toEqual({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
   });
 
   it("weighs a modality by what its minutes cost on the watch, and by 1 where there is too little to tell", () => {
     const week = (weekStart: string, load: LoadWeek["load"]): LoadWeek => ({ weekStart, sessions: 0, minutes: 0, byModality: {}, load });
     const weeks = [
-      week("2026-11-02", { class: { points: 15, minutes: 75 }, strength: { points: 36, minutes: 60 }, run: { points: 600, minutes: 100 }, row: { points: 18, minutes: 60 }, swim: { points: 5, minutes: 30 }, bike: { points: 900, minutes: 300 } }),
+      week("2026-11-02", { class: { points: 15, minutes: 75 }, strength: { points: 36, minutes: 60 }, run: { points: 600, minutes: 100 }, row: { points: 18, minutes: 60 }, swim: { points: 5, minutes: 30 }, bike: { points: 120, minutes: 300 } }),
       week("2026-11-09", { class: { points: 15, minutes: 75 }, strength: { points: 36, minutes: 60 }, run: { points: 600, minutes: 100 }, row: { points: 18, minutes: 60 } }),
     ];
     // A gymnastics class costs a third of a moderate minute, strength is the reference, running is capped at three times it, rowing is
-    // half, cycling is not the coach's to plan and counts for nothing, and 30 minutes of swimming is too little to trust.
-    expect(effortWeights(weeks)).toEqual({ strength: 1, run: 3, hyrox: 0.5, swim: 1, mobility: 0.33 });
-    expect(effortWeights([])).toEqual({ strength: 1, run: 1, hyrox: 1, swim: 1, mobility: 1 });
+    // half, easy riding is two thirds of it (120 points in 300 minutes), and 30 minutes of swimming is too little to trust.
+    expect(effortWeights(weeks)).toEqual({ strength: 1, run: 3, hyrox: 0.5, swim: 1, mobility: 0.33, bike: 0.67 });
+    expect(effortWeights([])).toEqual({ strength: 1, run: 1, hyrox: 1, swim: 1, mobility: 1, bike: 1 });
   });
 
   it("gives the model the skeleton under the training tier, next to whatever a brief already holds", () => {

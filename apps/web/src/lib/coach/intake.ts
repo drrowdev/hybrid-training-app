@@ -97,7 +97,7 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   }
   const goals = (intake["goals"] ?? {}) as Row;
   add("goal", pick(goals, ["main", "alsoWants"]));
-  for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) add("race", pick(event, ["name", "date", "target"]));
+  for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) add("race", pick(event, ["name", "date", "target", "kind", "priority", "distanceKm", "expectedHours"]));
   for (const constraint of (goals["constraints"] as Row[] | undefined ?? []).filter(reported)) add("preference", { text: constraint["text"] });
 
   const swimming = (intake["swimming"] ?? {}) as Row;

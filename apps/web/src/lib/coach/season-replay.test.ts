@@ -5,7 +5,7 @@ import { evaluateProgression, MODALITIES, type ModalityMinutes } from "./progres
 import { buildSkeleton, RACE_MINUTES, type Skeleton } from "./progression-skeleton";
 import { replaySeason, type SeasonReplay, type WeekBehaviour } from "./season-replay";
 
-const DAY: Record<keyof ModalityMinutes, Day> = { strength: "Mon", run: "Tue", hyrox: "Wed", swim: "Thu", mobility: "Fri" };
+const DAY: Record<keyof ModalityMinutes, Day> = { strength: "Mon", run: "Tue", hyrox: "Wed", swim: "Thu", mobility: "Fri", bike: "Sat" };
 const totalOf = (week: Partial<ModalityMinutes>) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0);
 const HISTORY = Array.from({ length: 12 }, () => ({ strength: 105, run: 60, swim: 80, hyrox: 45, mobility: 75 }));
 const START = "2027-01-18";

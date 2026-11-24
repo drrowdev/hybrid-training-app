@@ -1,23 +1,20 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { addDaysToYmd, mondayOfYmd } from "../src/lib/dates";
+import { addDaysToYmd } from "../src/lib/dates";
 import { coachSystemPrompt, planTask } from "../src/lib/coach/coach-prompts";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
+import { athleteSkeleton } from "../src/lib/coach/athlete-skeleton";
+import { EVENT_MODALITY } from "../src/lib/coach/events";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
-import { commitmentsFromIntake, intakeToLedger, runDaysFromIntake, runScheduleFromIntake, watchRulesFromIntake } from "../src/lib/coach/intake";
+import { intakeToLedger, runScheduleFromIntake } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
 import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
 import { evaluateProgression } from "../src/lib/coach/progression-eval";
-import { buildSkeleton } from "../src/lib/coach/progression-skeleton";
-import { fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
-import { readinessFromGarmin } from "../src/lib/coach/readiness";
-import { checkExternalRuns, externalRunMinutes, externalRunsBrief, withStatedRunDays } from "../src/lib/coach/external-runs";
-import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
-import { applySkeleton, checkSkeleton, demonstratedPeaks, effortWeights, goalFromRaces, recentWeeksByModality, withSkeleton } from "../src/lib/coach/skeleton-plan";
+import { checkExternalRuns, externalRunsBrief } from "../src/lib/coach/external-runs";
+import { applySkeleton, auditPeakAllowance, checkSkeleton, rideCapacity, withSkeleton } from "../src/lib/coach/skeleton-plan";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
-import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
@@ -59,23 +56,11 @@ async function main(): Promise<void> {
   const withSkeletonFlag = flags.has("--skeleton");
   const catalog = seedCatalog();
 
-  const rules = watchRulesFromIntake(intake);
-  const events = ((intake["goals"] as { events: { date: string; name?: string; provenance?: string }[] }).events).filter((event) => event.provenance === "reported" || event.provenance === undefined);
-  const lastRace = events.map((event) => event.date).sort().at(-1)!;
-  const from = addDaysToYmd(mondayOfYmd(today), 7);
-  const history = fusedWeeklyLoad(raw, 110, rules);
-  const recent = recentWeeksByModality(history.slice(-12), today);
-  const garminSummary = garminSummaryFromExport(raw, rules);
-  const readiness = readinessFromGarmin(garminSummary, today);
-  const runner = withStatedRunDays(runnerProfileFromExport(raw, today), runDaysFromIntake(intake));
-  // The runs another coach sets are part of the athlete's typical week and ease with it; a booked class stays as it is.
-  const commitments = { ...commitmentsFromIntake(intake), ...(externalRuns ? { run: externalRunMinutes(runner) } : {}) };
-  const held = commitmentsFromIntake(intake, { held: true });
-  const skeleton = withSkeletonFlag
-    ? buildSkeleton({ start: from, races: events.map((event) => event.date), recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, today), commitments, held, goal: goalFromRaces([...events].sort((a, b) => a.date.localeCompare(b.date))), startFactor: readiness.loadFactor })
-    : null;
+  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner } = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
+  const lastRace = events.at(-1)!.date;
+  const skeleton = withSkeletonFlag ? built : null;
   const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake)) : undefined;
-  const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness) : baseBrief;
+  const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events) : baseBrief;
 
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: triggers,
@@ -104,6 +89,7 @@ async function main(): Promise<void> {
     estimatedInputTokens: estimatedInput, estimatedInputCostUsd: +(estimatedInput * 9.6 / 1e6).toFixed(4),
     factsStatus: Object.fromEntries(Object.entries(prepared.payload.context).filter(([key]) => key !== "questions").map(([key, fact]) => [key, (fact as { status?: string }).status])),
     questions: prepared.payload.context.questions.map((question) => `${question.code} (${question.blocks})`),
+    ...(skeleton ? { eventCapacity: rideCapacity(skeleton, events) } : {}),
     payloadFile,
   }, null, 2));
   if (!flags.has("--send")) return;
@@ -127,7 +113,8 @@ async function main(): Promise<void> {
     const prior = recent.map((week) => Object.values(week).reduce((sum, value) => sum + value, 0));
     for (const finding of evaluateProgression(plan, { priorWeeklyMinutes: prior, priorByModality: recent, races: events.map((event) => ({ date: event.date })) }).filter((entry) => entry.level !== "info")) checks.push(`progression ${finding.level} ${finding.code}: ${finding.detail}`);
     const facts: AuditFacts = {
-      planStart: from, races: events.map((event) => ({ date: event.date, name: event.name ?? "race" })), baselineWeekMinutes: skeleton ? skeleton.baseline.total : null,
+      planStart: from, races: events.map((event) => ({ date: event.date, name: event.name ?? "race", modality: EVENT_MODALITY[event.kind] })), baselineWeekMinutes: skeleton ? skeleton.baseline.total : null,
+      ...(skeleton ? { peakAllowance: auditPeakAllowance(skeleton), maxSessionMinutes: { bike: Math.max(120, Math.ceil((Math.max(0, ...skeleton.weeks.map((week) => week.longRide ?? 0)) * 1.1) / 5) * 5) } } : {}),
       maxTrainingDays: typeof profile["training_days_per_week"] === "number" ? (profile["training_days_per_week"] as number) : 6, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0,
       restricted: triggers.flatMap((trigger) => (trigger.patterns ?? []).map((pattern) => ({ label: trigger.label, pattern }))), held: [], mustKeep: null, evidence: [],
     };
