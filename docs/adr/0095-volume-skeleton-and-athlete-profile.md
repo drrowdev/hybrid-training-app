@@ -203,9 +203,12 @@ micro plans follow.
   of the event time, within the hours the athlete has), held back only by the step a week
   allows. The weekly long ride rises towards 55% of the event time (at most 8 h), a step at
   a time, easier in an easier week, and never most of the riding of its week.
-- **Easier weeks are measured against their block.** A block that rises steeply ends far
-  above its own average, so an easier week is also at most 78% of the block's mean (the
-  evaluator reads phases as means).
+- **Easier phases are measured against their block, in minutes.** A block that rises steeply
+  ends far above its own average, and the evaluator and the audit read a phase as a mean. A
+  deload, a taper (race day counted at 90 minutes) and a recovery are therefore also at most
+  80%, 76% and 72% of the mean of the building weeks they follow, judged in minutes after
+  the ramps and the held classes have had their say, and the builds after them are held to
+  the ramps again from the weeks as they now are.
 - **The event is told what it asks for.** `rideCapacity` compares the longest long ride
   the skeleton reaches with what the event asks, and the brief carries it
   (`longRideEnough`); the coach says so and asks for the hours the athlete has, instead of
@@ -217,6 +220,9 @@ micro plans follow.
   (where the plan ends, its peak), the meso (peak minutes by modality, the long ride) and
   the micro (the next four weeks), with a warning when the week the athlete is in would
   change by more than 10% (DC-K4). Nothing is recorded without `--apply`.
+- **What the athlete has ridden** (`ridingFromExport`, `withRiding`): the rides of the last year,
+  indoors and out, with the longest three, go to the coach in the training tier, so it judges
+  the distance to the event by what the athlete has done and not by their last weeks.
 - **The brief and the audit** carry the events, the long ride of each week and the
   capacity; the audit takes the race's modality and a peak allowance from the skeleton
   that builds to a long event on purpose. A ride is not written into the app's program: it

@@ -15,6 +15,7 @@ import { evaluateProgression } from "../src/lib/coach/progression-eval";
 import { checkExternalRuns, externalRunsBrief } from "../src/lib/coach/external-runs";
 import { applySkeleton, auditPeakAllowance, checkSkeleton, rideCapacity, withSkeleton } from "../src/lib/coach/skeleton-plan";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
+import { ridingFromExport, withRiding } from "../src/lib/coach/riding";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
@@ -60,7 +61,8 @@ async function main(): Promise<void> {
   const lastRace = events.at(-1)!.date;
   const skeleton = withSkeletonFlag ? built : null;
   const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake)) : undefined;
-  const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events) : baseBrief;
+  const planned = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events) : baseBrief;
+  const brief = events.some((event) => event.kind === "ride") ? withRiding(planned, ridingFromExport(raw, today)) : planned;
 
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: triggers,

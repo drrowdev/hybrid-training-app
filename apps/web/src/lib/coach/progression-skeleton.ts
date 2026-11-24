@@ -49,6 +49,8 @@ export const DELOAD_SHARE = 0.75;
 /** An easier week is also this much of the average of the block before it at most: a block that rose steeply ends far above its own average. */
 const DELOAD_BLOCK_SHARE = 0.78;
 const DELOAD_FLOOR = 0.6;
+/** How much of the building weeks' average an easier phase, race day included, is at most in minutes: the evaluator and the audit read an easier phase against the build before it. */
+const EASIER_BLOCK_SHARE: Record<"deload" | "taper" | "recovery", number> = { deload: 0.8, taper: 0.76, recovery: 0.72 };
 /** A week at or below this share of the one before it counts as an easier one. */
 const DIP = 0.9;
 /** A week below this share of the athlete's typical week is rebuilding, not building, as the evaluator reads it. */
@@ -94,6 +96,7 @@ const DELOAD_LONG_SHARE = 0.7;
 const RIDE_WEIGHT_MAX = 1;
 /** What the rest of the week is taken to hold, as a share of the athlete's usual week for it, when riding is at its peak. */
 const RIDE_OTHERS_SHARE = 0.75;
+const RIDE_START_MINUTES = 20;
 /** The way riding rises towards its target over the plan: in a straight line from where the athlete is, held back only by the step a week allows. */
 const RIDE_CURVE = 1;
 /** The athlete's recent weeks the baseline is the median of. */
@@ -307,7 +310,8 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const ride = [...events].reverse().find((event) => event.kind === "ride" && event.minutes !== undefined && event.priority !== "C");
   const cap = input.maxWeeklyMinutes ?? (ride ? RIDE_DEFAULT_MAX_WEEKLY_MINUTES : DEFAULT_MAX_WEEKLY_MINUTES);
   const others = total(unweigh(baseline)) - unweigh(baseline).bike;
-  const bikeBaseline = unweigh(baseline).bike;
+  // Riding starts at a ride's worth of minutes at least: a few minutes a week is not a session.
+  const bikeBaseline = Math.max(unweigh(baseline).bike, RIDE_START_MINUTES);
   const bikeTarget = ride ? Math.max(bikeBaseline, Math.min(ride.minutes! * RIDE_WEEK_SHARE, cap - others * RIDE_OTHERS_SHARE)) : 0;
   const rideBuildEnd = ride ? Math.max(1, eventWeek(ride) - TAPER_SHARES.final.length - 1) : 0;
   const rideProgress = (index: number) => (ride ? Math.min(1, Math.max(0, index / rideBuildEnd)) ** RIDE_CURVE : 0);
@@ -368,6 +372,14 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
     // Weeks in a row without an easier one, the way the evaluator counts them, and whether a planned easier week was held back by a climb.
     let sinceEasier = 0;
     let owed = false;
+    // The average of the building weeks the last easier week, taper or recovery follows, in effort; 0 when there are none.
+    const blockMean = (): number => {
+      let back = weeks.length - 1;
+      while (back >= 0 && (weeks[back]!.kind === "taper" || weeks[back]!.kind === "recovery")) back--;
+      const block: number[] = [];
+      for (; back >= 0 && weeks[back]!.kind === "build"; back--) block.push(weeks[back]!.total);
+      return block.length > 0 ? block.reduce((sum, value) => sum + value, 0) / block.length : 0;
+    };
     const freeAhead = (index: number) => { let count = 0; while (index + count < weekCount && !role.has(index + count)) count++; return count; };
     starts.forEach((weekStart, index) => {
       const fixed = role.get(index);
@@ -375,16 +387,16 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
       let minutes: ModalityMinutes;
       if (fixed) {
         kind = fixed.kind;
-        minutes = scaled(chain, fixed.share);
+        // A taper, a race week or a recovery is a share of the lower of the last building week and the block's average: a block that rose steeply ends above its own average.
+        const mean = blockMean();
+        minutes = scaled(chain, mean > 0 ? (fixed.share * Math.min(total(chain), mean)) / Math.max(1, total(chain)) : fixed.share);
         sinceEasier = 0;
         // The climb back is to the athlete's own level, not to a first week that was eased for how they started.
         if (fixed.kind === "recovery") { climbTo = scaled(Object.fromEntries(MODALITIES.map((key) => [key, Math.max(chain[key], baseline[key])])) as ModalityMinutes, RETURN_SHARE); chain = minutes; }
       } else if (((deloads.has(index) || owed) && (!climbTo || sinceEasier >= BUILD_WEEKS) && freeAhead(index) >= 2) || (sinceEasier >= MAX_BUILD_WEEKS && freeAhead(index) >= 2)) {
         kind = "deload";
-        const block: number[] = [];
-        for (let back = weeks.length - 1; back >= 0 && weeks[back]!.kind === "build"; back--) block.push(weeks[back]!.total);
-        const blockMean = block.length > 0 ? block.reduce((sum, value) => sum + value, 0) / block.length : 0;
-        minutes = scaled(chain, blockMean > 0 ? Math.max(DELOAD_FLOOR, Math.min(DELOAD_SHARE, (DELOAD_BLOCK_SHARE * blockMean) / Math.max(1, total(chain)))) : DELOAD_SHARE);
+        const mean = blockMean();
+        minutes = scaled(chain, mean > 0 ? Math.max(DELOAD_FLOOR, Math.min(DELOAD_SHARE, (DELOAD_BLOCK_SHARE * mean) / Math.max(1, total(chain)))) : DELOAD_SHARE);
         sinceEasier = 0;
         owed = false;
       } else {
@@ -493,11 +505,51 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   // The evaluator judges minutes, and weighting then rounding can leave a building week a few minutes over what its rules allow:
   // each one is held to them in minutes, against the larger of the two weeks before it, the athlete's own weeks first.
   const priorMinutes = input.recent.map((week) => Object.fromEntries(MODALITIES.map((key) => [key, week[key] ?? 0])) as ModalityMinutes);
-  weeks.forEach((week, index) => {
-    if (week.kind !== "build" && week.kind !== "return") return;
-    week.minutes = heldToRamp(week.minutes, [...priorMinutes, ...weeks.slice(0, index).map((entry) => entry.minutes)]);
+  const rampBuilds = (): void => {
+    weeks.forEach((week, index) => {
+      if (week.kind !== "build" && week.kind !== "return") return;
+      week.minutes = heldToRamp(week.minutes, [...priorMinutes, ...weeks.slice(0, index).map((entry) => entry.minutes)]);
+      week.total = total(week.minutes);
+    });
+  };
+  rampBuilds();
+  // An easier phase is judged in minutes against the average of the building weeks it follows, so a week eased in effort that the steps above
+  // have since held below its plan, or one that a held class keeps up, is eased again until its phase is as far under the build as it has to be.
+  const buildBefore = (index: number): number[] => {
+    let back = index - 1;
+    while (back >= 0 && weeks[back]!.kind !== "build") back--;
+    const block: number[] = [];
+    for (; back >= 0 && weeks[back]!.kind === "build"; back--) block.push(weeks[back]!.total);
+    return block;
+  };
+  const easeTo = (week: SkeletonWeek, target: number): void => {
+    const now = total(week.minutes);
+    const keep = heldKeys.reduce((sum, key) => sum + week.minutes[key], 0);
+    if (now <= target || now - keep <= 0) return;
+    const scale = Math.max(HELD_GIVE_MIN, (target - keep) / (now - keep));
+    for (const key of MODALITIES) if (!heldKeys.includes(key)) week.minutes[key] = round5(week.minutes[key] * scale);
     week.total = total(week.minutes);
-  });
+  };
+  const easeEasier = (): void => {
+    for (let index = 0; index < weeks.length; ) {
+      const kind = weeks[index]!.kind;
+      let end = index + 1;
+      while (end < weeks.length && weeks[end]!.kind === kind) end++;
+      const block = buildBefore(index);
+      if (block.length > 0 && kind !== "build" && kind !== "return") {
+        const reference = block.reduce((sum, value) => sum + value, 0) / block.length;
+        const run = weeks.slice(index, end);
+        const races = run.filter((week) => week.race).length;
+        const wanted = reference * EASIER_BLOCK_SHARE[kind] * run.length - races * RACE_MINUTES;
+        const now = run.reduce((sum, week) => sum + week.total, 0);
+        if (now > wanted && wanted > 0) for (const week of run) easeTo(week, week.total * (wanted / now));
+      }
+      index = end;
+    }
+  };
+  // The builds after an easier week are held to the ramps again from the weeks as they now are, and the easier weeks once more from the builds as they now are.
+  for (let pass = 0; pass < 2; pass++) { easeEasier(); rampBuilds(); }
+  easeEasier();
   for (const week of weeks) week.effort = Math.round(MODALITIES.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0));
 
   // The long ride of each week: the day's ride the event is trained for, rising towards its own target and no more than a step above the larger of
