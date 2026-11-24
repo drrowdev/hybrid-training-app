@@ -48,6 +48,13 @@ describe("coach task prompts", () => {
     expect(rules).not.toMatch(/does not prepare|not adequately prepared|longRideEnough/);
   });
 
+  it("keeps an event's own time out of the training hours and does not give it a length of its own", () => {
+    const rules = SKELETON_RULES.join(" ");
+    expect(rules).toContain("not part of the week's training minutes");
+    expect(rules).toContain("a goal and not a length");
+    expect(rules).not.toMatch(/\b90\b/);
+  });
+
   it("names the other coach by what the athlete called it, and not by a name written into the rules", () => {
     expect(EXTERNAL_RUN_RULES.join(" ")).not.toMatch(/Runna/);
     expect(EXTERNAL_RUN_RULES.join(" ")).toContain("brief.training.programmedBy");

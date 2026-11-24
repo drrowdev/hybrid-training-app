@@ -205,7 +205,7 @@ micro plans follow.
   a time, easier in an easier week, and never most of the riding of its week.
 - **Easier phases are measured against their block, in minutes.** A block that rises steeply
   ends far above its own average, and the evaluator and the audit read a phase as a mean. A
-  deload, a taper (race day counted at 90 minutes) and a recovery are therefore also at most
+  deload, a taper and a recovery are therefore also at most
   80%, 76% and 72% of the mean of the building weeks they follow, judged in minutes after
   the ramps and the held classes have had their say, and the builds after them are held to
   the ramps again from the weeks as they now are.
@@ -290,7 +290,7 @@ vocabulary of what an athlete can tell the coach. Still written, and to be repla
 the athlete's record and words hold: what each kind of event asks of training (`KIND_PROFILES`;
 a marathon or a triathlon is planned as a general event), the growth, taper and easier-week
 shares, which are not fitted to how this athlete has responded to past blocks, the readiness
-thresholds, which are the same numbers for everyone, and the 90 minutes a HYROX race day counts for.
+thresholds, which are the same numbers for everyone.
 ## Review of this design by a second model (2026-11-24)
 
 The owner asked why coaching judgment was written into constants and for the plan to be
@@ -347,6 +347,44 @@ criticised by another model. The review's findings, and what was done with them:
   fact or coaching decision in code, prompts or validators; a policy change needs a behaviour
   test that varies one input and a held-out case; every number or verdict to the athlete
   carries its basis. Neither a judge's score nor the planner's own audit is acceptance.
+## First steps of the revised order, built and measured (2026-11-24)
+
+- **An event's time is not training time.** A phase's weekly hours, the audit's checks and the
+  skeleton's easier-week sizing are in training minutes only; a race day (a session marked as
+  one) is outside them, and the 90 minutes that had stood in for every race day are gone. The
+  coach is told an event's length is its `expectedMinutes` when it has them (stated, from the
+  athlete's own rides, or an assumed pace, and which), otherwise its own estimate with what it
+  rests on; a hoped-for finish time is a goal and not a length. The old accounting had been
+  hiding a flaw in a check: the audit held every week to its phase's mean within a quarter, and
+  a taper that steps down by design (80%, 65%, 50%) is outside that, which the race day's
+  minutes happened to cover. A phase whose every week is detailed is now judged as the mean it
+  is (within a quarter, as a single week is: a first version of this check allowed a tenth, and the
+  first real plan, whose weeks were each inside what the budget check allows, was warned for it);
+  a phase only partly detailed is judged week by week as before.
+- **A commit gate for reviews** (`commitReview`). A reviewed plan becomes the roadmap only if no
+  check failed, so a reply that explains a failure does not pass it; a review sent again
+  commits once; a review made against an older version of the roadmap changes nothing. The
+  review script uses it.
+- **An acceptance harness** (`coach-acceptance.test.ts`) that does not ask whether the planner
+  agrees with its own audit:
+  - thirty calm weekly reviews commit once each, change no session already planned, keep every
+    decision and the skeleton, and come out the same after a restart in the middle;
+  - a change nobody explains, a week that has started, a cut of a steady week however it is
+    explained, work added to make up for missed sessions and a moved race day are each refused,
+    and the roadmap is left as it was;
+  - every kind of thing the athlete can tell the coach is the same when told twice, and plans
+    exactly as before after being saved and read back;
+  - one changed fact moves what it should: a tighter limit on the longest ride, told in the
+    athlete's way, never gives a longer one; fewer hours never give a bigger week; an athlete who
+    rides more now never starts lower; adding a ride event brings riding in and a plan without
+    one has no long ride; an event of any length costs its week's training hours nothing;
+  - five athletes the planner was not tuned on (a beginner with a 100 km ride, a big-week runner
+    and rider with a general race and a 200 km ride, an athlete back from a layoff, a ride six
+    weeks after a HYROX race, an athlete with few hours and a long ride) all produce plans that
+    hold together.
+  Breaking the gate, or the way a stated limit reaches the plan, fails the harness.
+  What it does not show is that the plans are good coaching: that needs a judge that is blind to
+  the planner's own scores and, in the end, results.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete

@@ -14,7 +14,7 @@ import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
 import { JUDGE_SYSTEM, judgeTask, parseJudge } from "../src/lib/coach/plan-judge";
 import { planVsActual } from "../src/lib/coach/plan-vs-actual";
 import { askCoach, memoryLedger, type Send } from "../src/lib/coach/provider";
-import { recentDecisions, recordReview, startRoadmap } from "../src/lib/coach/roadmap-state";
+import { commitReview, recentDecisions, startRoadmap } from "../src/lib/coach/roadmap-state";
 import { fillRuns } from "../src/lib/coach/run-orchestrate";
 import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
 import { checkExternalRuns, externalRunsBrief } from "../src/lib/coach/external-runs";
@@ -135,11 +135,13 @@ async function main(): Promise<void> {
   if (!("plan" in applied)) { console.log(`the reply cannot be applied: ${applied.errors.join(", ")}`); return; }
   const changes = parsed.reply.changes;
   let carried = applied.plan;
+  const skeletonFails: string[] = [];
   if (resumed) {
     const set = applySkeleton(carried, resumed);
     carried = set.plan;
     const budget = checkSkeleton(carried, resumed, { ...(externalRuns ? { skip: ["run" as const] } : {}), weekStarts });
     const found = [...set.findings, ...budget];
+    skeletonFails.push(...found.filter((finding) => finding.level === "fail").map((finding) => `skeleton ${finding.code} ${finding.where}`));
     console.log(`skeleton: ${found.filter((finding) => finding.level === "fail").length} fail, ${found.filter((finding) => finding.level === "warn").length} warn, ${found.filter((finding) => finding.level === "info").length} adjusted weeks`);
     for (const finding of found) console.log(`  [${finding.level}] ${finding.code} ${finding.where}: ${finding.detail}`);
   }
@@ -178,8 +180,16 @@ async function main(): Promise<void> {
   const parts = checkSessionParts(after, catalog, SYNTHETIC_TRIGGERS, weekStarts);
   console.log(`audit: ${audit.fail} fail, ${audit.warn} warn; parts: ${parts.filter((entry) => entry.level === "fail").length} fail, ${parts.filter((entry) => entry.level === "warn").length} warn`);
 
-  const next = recordReview(roadmap, after, { at: today, evidence: [...review.flags, ...(missedCount > 0 ? [`${missedCount} missed sessions`] : [])], changes });
-  console.log(`roadmap: version ${next.roadmap.version}, ${next.roadmap.decisions.length} decisions, last diff ${JSON.stringify(next.roadmap.decisions.at(-1)!.diff)}`);
+  // The roadmap takes the reviewed plan only if nothing that checks it failed; a reply that explains a failure does not pass it.
+  const gate = [
+    ...findings.filter((entry) => entry.level === "fail").map((entry) => `review ${entry.code} ${entry.where}`),
+    ...auditFindings.filter((entry) => entry.level === "fail").map((entry) => `audit ${entry.scope}/${entry.code}`),
+    ...parts.filter((entry) => entry.level === "fail").map((entry) => `parts ${entry.code} ${entry.where}`),
+    ...skeletonFails, ...filled.findings.filter((entry) => entry.level === "fail").map((entry) => `running ${entry.code} ${entry.where}`),
+  ];
+  const next = commitReview(roadmap, after, { id: `${scenario}-${today}`, baseVersion: roadmap.version, at: today, evidence: [...review.flags, ...(missedCount > 0 ? [`${missedCount} missed sessions`] : [])], changes, failures: gate });
+  if (!next.committed) console.log(`roadmap: not committed (${next.reason}): ${next.detail.join("; ")}`);
+  else console.log(`roadmap: version ${next.roadmap.version}, ${next.roadmap.decisions.length} decisions, last diff ${JSON.stringify(next.roadmap.decisions.at(-1)!.diff)}`);
   console.log(`goalAssessment: ${after.goalAssessment.slice(0, 600)}`);
 
   if (args.includes("--judge") && !replay) {

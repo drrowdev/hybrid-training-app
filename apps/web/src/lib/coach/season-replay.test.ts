@@ -2,12 +2,14 @@ import { addDaysISO } from "@hta/domain";
 import { describe, expect, it } from "vitest";
 import type { CoachPlan, Day, PlanSession } from "./plan-eval";
 import { evaluateProgression, MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { buildSkeleton, RACE_MINUTES, type Skeleton } from "./progression-skeleton";
+import { buildSkeleton, type Skeleton } from "./progression-skeleton";
 import { replaySeason, type SeasonReplay, type WeekBehaviour } from "./season-replay";
 
 const DAY: Record<keyof ModalityMinutes, Day> = { strength: "Mon", run: "Tue", hyrox: "Wed", swim: "Thu", mobility: "Fri", bike: "Sat" };
 const totalOf = (week: Partial<ModalityMinutes>) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0);
 const HISTORY = Array.from({ length: 12 }, () => ({ strength: 105, run: 60, swim: 80, hyrox: 45, mobility: 75 }));
+/** How long the event in these tests takes; nothing a plan is judged on depends on it. */
+const EVENT_MINUTES = 100;
 const START = "2027-01-18";
 const WEEKS = 24;
 const RACE = addDaysISO(START, WEEKS * 7 - 2);
@@ -22,7 +24,7 @@ function lived(season: SeasonReplay, skeleton: Skeleton): CoachPlan {
       weekStart: skeleton.weeks[index]!.weekStart,
       days: {
         ...Object.fromEntries(MODALITIES.filter((key) => minutes[key] > 0).map((key) => [DAY[key], [{ modality: key, title: key, minutes: minutes[key], intensity: "moderate" } as PlanSession]])),
-        ...(skeleton.weeks[index]!.race ? { Sat: [{ modality: "hyrox", title: "Race", minutes: RACE_MINUTES, intensity: "hard", race: true } as PlanSession] } : {}),
+        ...(skeleton.weeks[index]!.race ? { Sat: [{ modality: "hyrox", title: "Race", minutes: EVENT_MINUTES, intensity: "hard", race: true } as PlanSession] } : {}),
       },
     })),
   };

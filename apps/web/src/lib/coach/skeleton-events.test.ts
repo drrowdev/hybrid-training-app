@@ -172,13 +172,15 @@ describe("a long event in the brief and in the check of a plan", () => {
     expect(codes(adjusted)).toEqual(weekStarts.map(() => "info long_ride_adjusted"));
   });
 
-  it("lets a long ride be as long as the skeleton's and no other session, and counts a race day as part of a week for no more than 90 minutes", () => {
-    const week = (minutes: number, race = false): CoachPlan => ({ goalAssessment: "", assumptions: [], questions: [], lifestyle: [], monitoring: [], phases: [{ name: "Build", startDate: START, endDate: addDaysISO(START, 6), emphasis: [], weeklyHours: 2.5, rationale: "" }], detailedWeeks: [{ weekStart: START, days: { Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" } as PlanSession], Sat: [{ modality: "bike", title: race ? "Event" : "Long ride", minutes, intensity: "easy", ...(race ? { race: true } : {}) } as PlanSession] } }] });
+  it("lets a long ride be as long as the skeleton's and no other session, and keeps the length of an event out of the training hours of its week", () => {
+    const week = (minutes: number, race = false): CoachPlan => ({ goalAssessment: "", assumptions: [], questions: [], lifestyle: [], monitoring: [], phases: [{ name: "Build", startDate: START, endDate: addDaysISO(START, 6), emphasis: [], weeklyHours: (60 + (race ? 0 : minutes)) / 60, rationale: "" }], detailedWeeks: [{ weekStart: START, days: { Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" } as PlanSession], Sat: [{ modality: "bike", title: race ? "Event" : "Long ride", minutes, intensity: "easy", ...(race ? { race: true } : {}) } as PlanSession] } }] });
     const codes = (plan: CoachPlan, extra = {}) => auditPlan(plan, { ...FACTS, ...extra }).map((finding) => `${finding.scope}/${finding.code}`);
     expect(codes(week(200))).toContain("micro/long_session");
     expect(codes(week(200), { maxSessionMinutes: { bike: 220 } })).not.toContain("micro/long_session");
     expect(codes(week(240), { maxSessionMinutes: { bike: 220 } })).toContain("micro/long_session");
-    expect(codes(week(818, true), { races: [{ date: addDaysISO(START, 5), name: "Event", modality: "bike" }] })).not.toContain("meso/phase_hours_mismatch");
+    for (const eventMinutes of [45, 90, 818]) {
+      expect(codes(week(eventMinutes, true), { races: [{ date: addDaysISO(START, 5), name: "Event", modality: "bike" }] }), `an event of ${eventMinutes} min`).not.toContain("meso/phase_hours_mismatch");
+    }
   });
 });
 

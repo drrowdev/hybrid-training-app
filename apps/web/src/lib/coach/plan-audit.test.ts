@@ -17,19 +17,24 @@ const lift = (title = "Bench and pull-ups plus single-leg RDL", minutes = 45): C
 /** Six training days a week, about 4 h: two runs, two swims, two lifts. */
 const normal = (start: string) => week(start, { Mon: [lift()], Tue: [swim()], Wed: [run()], Thu: [lift()], Fri: [run(40)], Sat: [swim()] });
 
-const plan = (): CoachPlan => ({
+/** A race day is a session marked as one; its length is the event's, not training. */
+const raceDay = (minutes = 100): PlanSession => ({ modality: "hyrox", minutes, intensity: "hard", title: "Race day", race: true });
+
+const base = (): CoachPlan => ({
   goalAssessment: "Race 1 is a benchmark. Recent 41 min at 6:12/km at 80 kg.",
   assumptions: ["Six days a week at most."], questions: [], lifestyle: [], monitoring: [],
   phases: [
     { name: "Base", startDate: "2026-11-23", endDate: "2026-12-06", emphasis: ["aerobic"], weeklyHours: 4, rationale: "Build." },
     { name: "Build", startDate: "2026-12-07", endDate: "2026-12-20", emphasis: ["specific"], weeklyHours: 4.3, rationale: "Build." },
-    { name: "Taper and race", startDate: "2026-12-21", endDate: "2026-12-26", emphasis: ["fresh"], weeklyHours: 3, rationale: "Taper." },
+    { name: "Taper and race", startDate: "2026-12-21", endDate: "2026-12-26", emphasis: ["fresh"], weeklyHours: 1.5, rationale: "Taper." },
   ],
   detailedWeeks: [
     normal("2026-11-23"), normal("2026-11-30"), normal("2026-12-07"), normal("2026-12-14"),
-    week("2026-12-21", { Mon: [lift("Primer: single-leg RDL", 25)], Tue: [swim(30)], Wed: [run(20)], Thu: [run(15)], Sat: [["hyrox", 100, "hard", "Race day"]] }),
+    week("2026-12-21", { Mon: [lift("Primer: single-leg RDL", 25)], Tue: [swim(30)], Wed: [run(20)], Thu: [run(15)] }),
   ],
 });
+const withRace = (p: CoachPlan, minutes = 100): CoachPlan => { p.detailedWeeks[4]!.days.Sat = [raceDay(minutes)]; return p; };
+const plan = (): CoachPlan => withRace(base());
 
 const facts = (overrides: Partial<AuditFacts> = {}): AuditFacts => ({
   planStart: "2026-11-23",
@@ -136,6 +141,30 @@ describe("plan audit", () => {
       expect(failures(fewRuns)).toContain("runs_below_minimum");
       const mismatch = plan(); mismatch.phases[0]!.weeklyHours = 6;
       expect(codes(mismatch)).toContain("warn:phase_hours_mismatch");
+    });
+
+    it("judges a phase whose every week is detailed as the mean of its weeks, so a taper that steps down by design is not flagged, and one whose mean is off is", () => {
+      const stepped = (hours: number) => {
+        const p = plan();
+        p.phases = [{ name: "Build", startDate: "2026-11-23", endDate: "2026-12-06", emphasis: [], weeklyHours: 4, rationale: "" }, { name: "Taper", startDate: "2026-12-07", endDate: "2026-12-26", emphasis: [], weeklyHours: hours, rationale: "" }];
+        p.detailedWeeks = [normal("2026-11-23"), normal("2026-11-30"),
+          week("2026-12-07", { Mon: [lift("x", 60)], Tue: [swim(60)], Wed: [run(60)], Thu: [lift("x", 60)] }),
+          week("2026-12-14", { Mon: [lift("x", 45)], Tue: [swim(45)], Wed: [run(45)], Thu: [lift("x", 45)] }),
+          week("2026-12-21", { Mon: [lift("x", 30)], Tue: [swim(30)], Wed: [run(30)], Thu: [lift("x", 30)] })];
+        return withRace(p);
+      };
+      // The weeks are 240, 180 and 120 minutes: a mean of 3 h, and no week within a quarter of it.
+      expect(codes(stepped(3))).not.toContain("warn:phase_hours_mismatch");
+      expect(codes(stepped(4.5))).toContain("warn:phase_hours_mismatch");
+    });
+
+    it("holds each detailed week to its phase when only some of the phase's weeks are detailed, and does not count an event's own time as training", () => {
+      const partial = plan(); partial.phases[0]!.endDate = "2026-12-13"; partial.phases[1]!.startDate = "2026-12-14"; partial.phases[0]!.weeklyHours = 6;
+      expect(codes(partial)).toContain("warn:phase_hours_mismatch");
+      for (const minutes of [45, 100, 800]) {
+        const raced = withRace(base(), minutes);
+        expect(codes(raced), `a race of ${minutes} min`).not.toContain("warn:phase_hours_mismatch");
+      }
     });
 
     it("requires the detailed weeks to start at the plan start and follow each other", () => {

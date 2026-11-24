@@ -122,7 +122,9 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
   } else {
     const text = tell.text.trim();
     if (text === "") throw new TellError("The note is empty.");
-    goals["constraints"] = [...(Array.isArray(goals["constraints"]) ? goals["constraints"] : []), { text, ...stamp }];
+    const held = Array.isArray(goals["constraints"]) ? goals["constraints"] : [];
+    // The same note told again is the same note.
+    goals["constraints"] = held.some((entry) => isRow(entry) && entry["text"] === text) ? held : [...held, { text, ...stamp }];
   }
   return next;
 }

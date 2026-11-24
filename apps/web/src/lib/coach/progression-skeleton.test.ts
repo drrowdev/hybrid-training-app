@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest";
 import { auditPlan } from "./plan-audit";
 import type { CoachPlan, Day, PlanSession } from "./plan-eval";
 import { evaluateProgression, MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { baselineFrom, buildSkeleton, DEFAULT_MAX_WEEKLY_MINUTES, MAX_BUILD_WEEKS, PEAK_FACTOR, PEAK_TOTAL, RACE_MINUTES, resumeSkeleton, type Skeleton } from "./progression-skeleton";
+import { baselineFrom, buildSkeleton, DEFAULT_MAX_WEEKLY_MINUTES, MAX_BUILD_WEEKS, PEAK_FACTOR, PEAK_TOTAL, resumeSkeleton, type Skeleton } from "./progression-skeleton";
 
 const DAY: Record<keyof ModalityMinutes, Day> = { strength: "Mon", run: "Tue", hyrox: "Wed", swim: "Thu", mobility: "Fri", bike: "Sat" };
 const steady = (weeks: number, minutes: Partial<ModalityMinutes>) => Array.from({ length: weeks }, () => ({ ...minutes }));
 const totalOf = (week: Partial<ModalityMinutes>) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0);
 const total = totalOf;
+/** How long the event in these tests takes. It is the event's: nothing a plan is judged on depends on it. */
+const EVENT_MINUTES = 100;
 
 /** The skeleton as a plan with one session per modality a week, so the evaluator and the audit can judge its shape. */
 function asPlan(skeleton: Skeleton): CoachPlan {
@@ -19,7 +21,7 @@ function asPlan(skeleton: Skeleton): CoachPlan {
       weekStart: week.weekStart,
       days: {
         ...Object.fromEntries(MODALITIES.filter((key) => week.minutes[key] > 0).map((key) => [DAY[key], [{ modality: key, title: key, minutes: week.minutes[key], intensity: "moderate" } as PlanSession]])),
-        ...(week.race ? { Sat: [{ modality: "hyrox", title: "Race", minutes: RACE_MINUTES, intensity: "hard", race: true } as PlanSession] } : {}),
+        ...(week.race ? { Sat: [{ modality: "hyrox", title: "Race", minutes: EVENT_MINUTES, intensity: "hard", race: true } as PlanSession] } : {}),
       },
     })),
   };

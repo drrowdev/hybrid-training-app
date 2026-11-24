@@ -49,7 +49,7 @@ export const DELOAD_SHARE = 0.75;
 /** An easier week is also this much of the average of the block before it at most: a block that rose steeply ends far above its own average. */
 const DELOAD_BLOCK_SHARE = 0.78;
 const DELOAD_FLOOR = 0.6;
-/** How much of the building weeks' average an easier phase, race day included, is at most in minutes: the evaluator and the audit read an easier phase against the build before it. */
+/** How much of the building weeks' average an easier phase is at most in training minutes: the evaluator and the audit read an easier phase against the build before it. */
 const EASIER_BLOCK_SHARE: Record<"deload" | "taper" | "recovery", number> = { deload: 0.8, taper: 0.76, recovery: 0.72 };
 /** A week at or below this share of the one before it counts as an easier one. */
 const DIP = 0.9;
@@ -101,8 +101,6 @@ const RIDE_START_MINUTES = 20;
 const RIDE_CURVE = 1;
 /** The athlete's recent weeks the baseline is the median of. */
 export const BASELINE_WEEKS = 6;
-/** A race is added to its week's hours so a taper is judged the way the audit does, race day included. */
-export const RACE_MINUTES = 90;
 
 /** A return week is one of those that climb back to the level the plan is built from, after a recovery week or a poor start. */
 export type SkeletonKind = "build" | "deload" | "taper" | "recovery" | "return";
@@ -257,8 +255,8 @@ function phasesOf(weeks: SkeletonWeek[], lastRace: string): SkeletonPhase[] {
     const own = weeks.filter((week) => week.phase === phase.index);
     phase.startDate = own[0]!.weekStart;
     phase.endDate = phase.index === phases.length - 1 ? lastRace : addDaysISO(own.at(-1)!.weekStart, 6);
-    const minutes = own.map((week) => week.total + (week.race ? RACE_MINUTES : 0));
-    phase.weeklyHours = Math.round((minutes.reduce((sum, value) => sum + value, 0) / minutes.length / 60) * 20) / 20;
+    // Training time only: the length of an event is the event's, and says nothing about how hard its phase is.
+    phase.weeklyHours = Math.round((own.reduce((sum, week) => sum + week.total, 0) / own.length / 60) * 20) / 20;
   }
   return phases;
 }
@@ -547,8 +545,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
       if (block.length > 0 && kind !== "build" && kind !== "return") {
         const reference = block.reduce((sum, value) => sum + value, 0) / block.length;
         const run = weeks.slice(index, end);
-        const races = run.filter((week) => week.race).length;
-        const wanted = reference * EASIER_BLOCK_SHARE[kind] * run.length - races * RACE_MINUTES;
+        const wanted = reference * EASIER_BLOCK_SHARE[kind] * run.length;
         const now = run.reduce((sum, week) => sum + week.total, 0);
         if (now > wanted && wanted > 0) for (const week of run) easeTo(week, week.total * (wanted / now));
       }
