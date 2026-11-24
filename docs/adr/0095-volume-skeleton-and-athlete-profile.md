@@ -399,6 +399,43 @@ criticised by another model. The review's findings, and what was done with them:
   On the owner''s record this reads his resting heart rate, which varies by under a beat, 1.6
   above his usual: with last week''s load at twice the three before it, the state is recover and
   the first week is eased to 70%, where the fixed thresholds gave 85%.
+## Days the athlete cannot train (2026-11-24)
+
+A class that is cancelled, a pool that is closed, a trip: the athlete says the dates, and the plan follows.
+
+- **Told in words, kept as dates.** `unavailable` and `clear-unavailable` take a kind of training
+  (or none, for all of it) and a first and last day. Saying the same kind and dates again
+  replaces them; a day that has passed is dropped when the record is read. An absence is at most
+  180 days, and a stop of all training at most 28: that is the four weeks the plan reads a week
+  against, and a longer stop changes where the plan starts from, so what the athlete can do now
+  is what to say.
+- **The skeleton takes the minutes out and does not make them up** (`withAbsences`). A week the
+  dates fall in loses the share of the week they cover, per kind, and nothing moves to another
+  day, kind or week. The weeks after are the skeleton resumed from the weeks the athlete could
+  train in, the way the weekly review resumes it, so after a stop the plan climbs back from where
+  they were and not from the stop. Phase hours are those of the weeks they could train in.
+- **The evaluator and the audit read those weeks apart.** A week the dates fall in is not judged
+  and is not one of the weeks another is read against, except that a kind counts in a week unless
+  that kind was the one absent. Race week is read against the last week the athlete could train
+  in on every day. Without this the same plan was judged as a drop and a jump back, and a plan
+  that did what the athlete said was flagged for it (a test shows both).
+- **A session on a day they cannot is a failure in the audit**, whatever the coach says about it.
+  The coach is told the dates and that none of it is moved; how it eases back in is the coach's
+  to say in its adjustments.
+- **Evidence.** The acceptance harness has the pool closed for a fortnight, three days of one
+  kind in a week, a trip with no training, two stretches in one season, the athlete's own words
+  read, kept and read back, and three athletes it was not tuned on taking a fortnight off in the
+  middle of the build; a plan that trains in the closed weeks or makes the swimming up after is
+  refused. Removing the reduction, the climb back or the reading of those weeks fails it. On the
+  owner's record, "the pool is closed for two weeks from 7 December and I am away skiing 4 to 10
+  January so no training at all" was read correctly for $0.02, and the plan ($1.06) has no swim
+  on 7 to 20 December and says "January 4-10 is completely off ... nothing is banked"; the audit
+  had no failure.
+- **What is not done.** The coach writes four weeks at a time, so a trip beyond them is seen by
+  the skeleton and not yet by the weeks the coach writes. A stored roadmap does not yet take a
+  newly told absence in: the skeleton is built again at plan time, and the review resumes the
+  roadmap's own. How hard to return after a stop is the review's resume rules, which are
+  defaults with no calibration.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete
@@ -425,8 +462,9 @@ criticised by another model. The review's findings, and what was done with them:
 - **After a lost month the climb back is slow** (the acute:chronic limit counts the weeks
   that were lost), so a disturbance in winter leaves the long ride shorter at the event;
   `rideCapacity` on the resumed skeleton says by how much.
-- **Some things told are only a note**: a class cancelled for two weeks is remembered and the
-  coach adjusts the weeks with a reason, but the skeleton still holds the class in those weeks.
+- **Some things told are only a note**: anything outside the closed vocabulary (a change to what a class
+  holds, equipment they do not have, how hard they want to push) is remembered as a note and the coach
+  adjusts with a reason, but nothing in the skeleton changes for it.
 - **The review, the illness and symptom paths and the in-app weekly check-in do not yet
   pass the events** to the brief; `coach:plan` and `coach:tell` do.
 - **The weekly review resumes the skeleton; the illness and symptom reviews do not yet**,

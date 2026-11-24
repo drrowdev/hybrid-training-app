@@ -1,4 +1,4 @@
-import type { SessionLimit } from "./limits";
+import type { SessionLimit, Unavailable } from "./limits";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import type { EventKind, EventPriority, TrainingEvent } from "./events";
 import type { SpecialistBrief } from "./outbound";
@@ -17,13 +17,15 @@ export const TELL_SYSTEM = [
   "- clear-limit: modality and days as in session-limit, when they can now do what they could not.",
   "- avoid: label (the movement or work itself in their words, such as burpees, never a negation like no burpees), slugs and patterns, and from and until (YYYY-MM-DD) when they gave the period: a month named runs from its first day to its last, and a stretch such as three weeks runs from today. When they gave no end, leave until out, since it holds until they say otherwise. Never leave an avoid out because the period is open. A movement or kind of work they cannot or will not do. Name it with catalog entries only: a slug is a part of a catalog slug that picks the movement out (for example burpee), a pattern is a catalog pattern. Choose the narrowest set that covers what they said and nothing they did not say. When nothing in the catalog is what they mean, leave it out and say so under unclear.",
   "- clear-avoid: label, as they said it before, when they can do it again.",
+  "- unavailable: modality (strength, run, hyrox, swim, mobility or bike; leave it out when they can do no training at all), from and until (YYYY-MM-DD, both days included): dates on which they cannot do that kind of training, for a class that is cancelled, a pool that is closed, a trip, an illness. A class they attend is the kind of training brief.training.state.commitments says it is. What falls in those dates is dropped, not moved. For a period with no end given, put the missing end under unclear.",
+  "- clear-unavailable: modality, from and until as in unavailable, when they can do it again.",
   "- note: text, for what they want the coach to remember that none of the kinds above holds.",
   "A message may hold several changes, and a change that is only a feeling or a question holds none. Work out dates from today. Never invent a number or a date they did not give: put what is missing under unclear as one short sentence each, and leave the change out. Use the kinds exactly, in lowercase.",
 ].join("\n");
 
 export const TELL_TASK = "Turn what the athlete said into changes, as the system instructions describe.";
 
-export type TellState = { events: readonly TrainingEvent[]; sessionLimits: readonly SessionLimit[]; avoid: readonly Trigger[]; weeklyMinutes?: number };
+export type TellState = { events: readonly TrainingEvent[]; sessionLimits: readonly SessionLimit[]; avoid: readonly Trigger[]; unavailable?: readonly Unavailable[]; /** The classes and other fixed parts of their week, and the kind of training each is. */ commitments?: Partial<Record<Modality, number>>; weeklyMinutes?: number };
 
 /** What the interpreter is given: their words, today, and what is already held, so a change can replace it. */
 export function tellBrief(said: string, today: string, state: TellState): SpecialistBrief {
@@ -35,6 +37,8 @@ export function tellBrief(said: string, today: string, state: TellState): Specia
         events: state.events.map((event) => ({ date: event.date, ...(event.name ? { name: event.name } : {}), kind: event.kind, priority: event.priority })),
         sessionLimits: state.sessionLimits,
         avoid: state.avoid.map((trigger) => trigger.label),
+        ...(state.unavailable && state.unavailable.length > 0 ? { unavailable: state.unavailable } : {}),
+        ...(state.commitments && Object.keys(state.commitments).length > 0 ? { commitmentsMinutesPerWeek: state.commitments } : {}),
         ...(state.weeklyMinutes !== undefined ? { weeklyMinutes: state.weeklyMinutes } : {}),
       },
     },
@@ -86,6 +90,15 @@ function readChange(row: Row): Tell | string {
       const label = text(row["label"]);
       if (!label) return "something to avoid needs a name";
       return { kind, label, ...(strings(row["slugs"])?.length ? { slugs: strings(row["slugs"])! } : {}), ...(strings(row["patterns"])?.length ? { patterns: strings(row["patterns"])! } : {}), ...(text(row["from"]) ? { from: text(row["from"])! } : {}), ...(text(row["until"]) ? { until: text(row["until"])! } : {}) };
+    }
+    case "unavailable":
+    case "clear-unavailable": {
+      const from = text(row["from"]);
+      const until = text(row["until"]);
+      if (!from || !until) return "an absence needs a first and a last day";
+      const modality = row["modality"];
+      if (modality !== undefined && !MODALITIES.includes(modality as string)) return "an absence is of a kind of training or of all of it";
+      return { kind, from, until, ...(modality !== undefined ? { modality: modality as Modality } : {}) };
     }
     case "clear-avoid": { const label = text(row["label"]); return label ? { kind, label } : "what to allow again needs a name"; }
     case "note": { const body = text(row["text"]); return body ? { kind, text: body } : "a note is empty"; }

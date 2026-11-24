@@ -18,6 +18,9 @@ export type Tell =
   /** The longest a session of a kind can be, on the days named or on every day. */
   | { kind: "session-limit"; modality: Modality; maxMinutes: number; days?: Day[] }
   | { kind: "clear-limit"; modality: Modality; days?: Day[] }
+  /** Dates on which a kind of training, or any, cannot be done. What falls in them is not made up. */
+  | { kind: "unavailable"; modality?: Modality; from: string; until: string }
+  | { kind: "clear-unavailable"; modality?: Modality; from: string; until: string }
   | { kind: "note"; text: string };
 
 /** What a tell says, in plain words, for the athlete to check before it is kept. */
@@ -28,6 +31,8 @@ export function describeTell(tell: Tell): string {
     case "remove-event": return `no event on ${tell.date}`;
     case "weekly-hours": return `at most ${tell.hours} hours a week`;
     case "session-limit": return `a ${tell.modality} session is at most ${tell.maxMinutes} minutes${days(tell.days)}`;
+    case "unavailable": return `cannot do ${tell.modality ?? "any training"} from ${tell.from} until ${tell.until}`;
+    case "clear-unavailable": return `can do ${tell.modality ?? "any training"} again from ${tell.from} until ${tell.until}`;
     case "clear-limit": return `no limit on ${tell.modality} sessions${days(tell.days)}`;
     case "avoid": return `cannot do ${tell.label}${tell.from ? ` from ${tell.from}` : ""}${tell.until ? ` until ${tell.until}` : ""} (${[...(tell.slugs ?? []), ...(tell.patterns ?? [])].join(", ")})`;
     case "clear-avoid": return `can do ${tell.label} again`;
@@ -44,6 +49,11 @@ const EVENT_KINDS: readonly EventKind[] = ["general", "hyrox", "ride"];
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 
 export const SESSION_MINUTES_RANGE = { min: 10, max: 720 } as const;
+/** The longest a single absence is taken to be: beyond it the athlete's plan or events are what has changed. */
+export const MAX_ABSENCE_DAYS = 180;
+/** A stop of all training longer than this is the four weeks the plan reads a week against, and changes where it starts from: what the athlete can do now is what to say. */
+export const MAX_TOTAL_STOP_DAYS = 28;
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const MODALITY_LIST: readonly Modality[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
 
 const positive = (value: number | undefined, what: string): number | undefined => {
@@ -105,6 +115,21 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     const kept = before.filter((existing) => !isRow(existing) || String(existing["label"]).toLowerCase() !== tell.label.trim().toLowerCase());
     if (kept.length === before.length) throw new TellError(`${tell.label} is not something you have said you cannot do.`);
     next["avoid"] = kept;
+  } else if (tell.kind === "unavailable" || tell.kind === "clear-unavailable") {
+    if (tell.modality !== undefined && !MODALITY_LIST.includes(tell.modality)) throw new TellError(`A kind of training is one of ${MODALITY_LIST.join(", ")}.`);
+    if (!DATE.test(tell.from) || !DATE.test(tell.until)) throw new TellError("The dates are given as YYYY-MM-DD.");
+    if (tell.from > tell.until) throw new TellError("The first day is after the last.");
+    const held = Array.isArray(next["unavailable"]) ? next["unavailable"] : [];
+    const overlaps = (entry: unknown) => isRow(entry) && entry["modality"] === tell.modality && String(entry["from"]) <= tell.until && String(entry["until"]) >= tell.from;
+    if (tell.kind === "clear-unavailable") {
+      if (!held.some(overlaps)) throw new TellError("There is nothing you said you cannot do in those dates.");
+      next["unavailable"] = held.filter((entry) => !overlaps(entry));
+    } else {
+      if (tell.until < today) throw new TellError(`${tell.until} has passed.`);
+      if (addDays(tell.from, MAX_ABSENCE_DAYS) < tell.until) throw new TellError(`An absence is at most ${MAX_ABSENCE_DAYS} days.`);
+      if (tell.modality === undefined && addDays(tell.from, MAX_TOTAL_STOP_DAYS) < tell.until) throw new TellError(`A stop of all training is at most ${MAX_TOTAL_STOP_DAYS} days. For longer, say what you can do.`);
+      next["unavailable"] = [...held.filter((entry) => !overlaps(entry)), { ...(tell.modality !== undefined ? { modality: tell.modality } : {}), from: tell.from, until: tell.until, ...stamp }];
+    }
   } else if (tell.kind === "session-limit" || tell.kind === "clear-limit") {
     if (!MODALITY_LIST.includes(tell.modality)) throw new TellError(`A session is one of ${MODALITY_LIST.join(", ")}.`);
     const days = tell.days === undefined ? [] : DAYS.filter((day) => tell.days!.includes(day));

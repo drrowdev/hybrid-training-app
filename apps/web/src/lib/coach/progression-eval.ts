@@ -1,4 +1,5 @@
 import { addDaysISO } from "@hta/domain";
+import { absentWeek, unavailableShare, type Unavailable } from "./limits";
 import { DAYS, type CoachPlan, type Modality, type PlanPhase, type PlanSession } from "./plan-eval";
 
 /**
@@ -35,6 +36,8 @@ export type ProgressionContext = {
   /** The same by modality, for the weeks in `priorWeeklyMinutes`, when known. */
   priorByModality?: readonly Partial<Record<Modality, number>>[];
   races: readonly { date: string }[];
+  /** Dates the athlete said they cannot do a kind of training, or any. A week they fall in is not judged and is not taken as one of the weeks before another: what falls in them says nothing of how the plan ramps. */
+  unavailable?: readonly Unavailable[];
 };
 
 const RAMP = { run: { warn: 1.1, fail: 1.25, floor: 10 }, other: { warn: 1.15, fail: 1.3, floor: 20 } };
@@ -65,7 +68,10 @@ const pct = (ratio: number) => `${Math.round((ratio - 1) * 100)}%`;
 export function evaluateProgression(plan: CoachPlan, context: ProgressionContext): ProgressionFinding[] {
   const out: ProgressionFinding[] = [];
   const add = (level: ProgressionFinding["level"], scope: ProgressionFinding["scope"], code: string, detail: string) => { out.push({ level, scope, code, detail }); };
-  const weeks = weekProfiles(plan);
+  const all = weekProfiles(plan);
+  const unavailable = context.unavailable ?? [];
+  // The weeks the athlete could train in on every day, in order: what a week is read against.
+  const weeks = all.filter((week) => !absentWeek(unavailable, week.weekStart));
   const raced = (week: WeekProfile) => week.race || context.races.some((race) => race.date >= week.weekStart && race.date <= addDaysISO(week.weekStart, 6));
 
   // Totals and modalities against the larger of the two weeks before, the prior weeks of the athlete included.
@@ -81,7 +87,7 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
     for (const modality of ["strength", "run", "hyrox", "swim", "bike"] as const) {
       const earlier = [
         ...(context.priorByModality ?? []).slice(-2).map((entry) => entry[modality] ?? 0),
-        ...weeks.slice(0, index).map((entry) => entry.minutes[modality]),
+        ...all.filter((entry) => entry.weekStart < week.weekStart && unavailableShare(unavailable, modality, entry.weekStart) === 0).map((entry) => entry.minutes[modality]),
       ].slice(-2);
       if (earlier.length === 0) continue;
       const base = Math.max(...earlier);
@@ -111,9 +117,11 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
   let run = 0;
   const earlier = context.priorWeeklyMinutes.slice(-2);
   const usual = context.priorWeeklyMinutes.length === 0 ? null : [...context.priorWeeklyMinutes.slice(-USUAL_WEEKS)].sort((a, b) => a - b)[Math.floor(Math.min(USUAL_WEEKS, context.priorWeeklyMinutes.length) / 2)]!;
-  for (const week of weeks) {
+  for (const week of all) {
     const reference = earlier.length === 0 ? null : Math.max(...earlier);
     const dipped = reference !== null && week.total <= reference * DIP;
+    // A week the athlete could not train in part is a rest if it is one, and is not what the next is read against.
+    if (absentWeek(unavailable, week.weekStart)) { if (dipped) run = 0; continue; }
     const rebuilding = usual !== null && week.total < usual * REBUILDING_SHARE;
     run = dipped || rebuilding || raced(week) ? 0 : run + 1;
     if (run > MAX_BUILD_WEEKS) { add("warn", "meso", "no_easier_week", `${run} weeks in a row without a week at least 10% lighter, ending ${week.weekStart}.`); break; }

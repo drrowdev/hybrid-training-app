@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { eventsFromIntake } from "./events";
 import { intakeToLedger, runSourceFromIntake } from "./intake";
-import { avoidFromIntake, limitOn, longRideCap, sessionLimitsFromIntake } from "./limits";
+import { avoidFromIntake, limitOn, longRideCap, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { auditPlan } from "./plan-audit";
 import type { CoachPlan, PlanSession } from "./plan-eval";
 import { seedCatalog } from "./seed-catalog";
 import { PEAK_TOTAL } from "./progression-skeleton";
 import { recentWeeksByModality, rideCapacity, sustainedWeeklyMinutes, withSkeleton } from "./skeleton-plan";
 import { syntheticExport } from "./synthetic-athlete";
-import { applyTell, TellError, type Tell } from "./tell";
+import { applyTell, describeTell, TellError, type Tell } from "./tell";
 import { parseTells, tellBrief } from "./tell-interpret";
 import { triggeredBy } from "./triggers";
 
@@ -87,6 +87,85 @@ describe("a plan that holds to what the athlete cannot fit in", () => {
     expect(found(week({ Tue: [ride(75)], Sat: [ride(240)] }), limits)).toEqual(["fail 2026-11-30 Tue: a bike session of 75 min, the athlete can fit in 60."]);
     expect(found(week({ Tue: [ride(60)], Sat: [ride(240)] }), limits)).toEqual([]);
     expect(found(week({ Sat: [ride(240)] }), [])).toEqual([]);
+  });
+});
+
+describe("what the athlete cannot do on certain dates", () => {
+  const away = (modality?: "swim" | "run" | "bike") => ({ kind: "unavailable" as const, ...(modality ? { modality } : {}), from: "2026-12-07", until: "2026-12-20" });
+  it("is recorded until its last day, one of a kind and dates at a time, and taken back", () => {
+    const told = tell(INTAKE, away("swim"), { kind: "unavailable", from: "2027-01-04", until: "2027-01-10" });
+    expect(unavailableFromIntake(told, TODAY)).toEqual([{ modality: "swim", from: "2026-12-07", until: "2026-12-20" }, { from: "2027-01-04", until: "2027-01-10" }]);
+    expect(unavailableFromIntake(told, "2026-12-21")).toEqual([{ from: "2027-01-04", until: "2027-01-10" }]);
+    const moved = tell(told, { kind: "unavailable", modality: "swim", from: "2026-12-14", until: "2026-12-27" });
+    expect(unavailableFromIntake(moved, TODAY).filter((entry) => entry.modality === "swim")).toEqual([{ modality: "swim", from: "2026-12-14", until: "2026-12-27" }]);
+    expect(unavailableFromIntake(tell(told, { kind: "clear-unavailable", modality: "swim", from: "2026-12-07", until: "2026-12-20" }), TODAY)).toEqual([{ from: "2027-01-04", until: "2027-01-10" }]);
+    const texts = intakeToLedger(told, TODAY).filter((entry) => entry.topic === "preference").map((entry) => (entry.data as { text: string }).text);
+    expect(texts).toContain("the athlete cannot do swim from 2026-12-07 until 2026-12-20; the training that falls in it is dropped and not made up");
+    expect(describeTell(away("swim"))).toBe("cannot do swim from 2026-12-07 until 2026-12-20");
+  });
+
+  it("is refused when it cannot be what they meant, and never recorded in part", () => {
+    expect(() => tell(INTAKE, { ...away("swim"), from: "2026-12-21" })).toThrow("after the last");
+    expect(() => tell(INTAKE, { ...away("swim"), until: "2020-01-01", from: "2020-01-01" })).toThrow("has passed");
+    expect(() => tell(INTAKE, { ...away("swim"), from: "7 December" })).toThrow("YYYY-MM-DD");
+    expect(() => tell(INTAKE, { ...away("swim"), modality: "rowing" as never })).toThrow("one of");
+    expect(() => tell(INTAKE, { kind: "unavailable", from: "2026-12-01", until: "2027-02-01" })).toThrow("For longer, say what you can do");
+    expect(() => tell(INTAKE, { kind: "unavailable", modality: "swim", from: "2026-12-01", until: "2027-07-01" })).toThrow("at most");
+    expect(() => tell(INTAKE, { kind: "clear-unavailable", modality: "swim", from: "2026-12-07", until: "2026-12-20" })).toThrow("nothing you said");
+    expect(unavailableFromIntake(tell(INTAKE, away("swim")), TODAY)).toHaveLength(1);
+  });
+
+  it("is read from the athlete's words, with the end asked for when they gave none", () => {
+    const reply = JSON.stringify({
+      changes: [
+        { kind: "unavailable", modality: "swim", from: "2026-12-07", until: "2026-12-20" },
+        { kind: "unavailable", from: "2027-01-04" },
+        { kind: "unavailable", modality: "rowing", from: "2027-01-04", until: "2027-01-10" },
+        { kind: "clear-unavailable", modality: "run", from: "2027-01-04", until: "2027-01-10" },
+      ],
+    });
+    const read = parseTells(reply);
+    if (!("tells" in read)) throw new Error("not read");
+    expect(read.tells.map((one) => one.kind)).toEqual(["unavailable", "clear-unavailable"]);
+    expect(read.unclear).toHaveLength(2);
+  });
+});
+
+describe("a plan with nothing on the days the athlete cannot", () => {
+  const FACTS = { planStart: "2026-11-30", races: [], baselineWeekMinutes: null, maxTrainingDays: 7, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [] };
+  const session = (modality: PlanSession["modality"]): PlanSession => ({ modality, title: modality, minutes: 40, intensity: "easy" });
+  const week = (days: Record<string, PlanSession[]>): CoachPlan => ({ goalAssessment: "", assumptions: [], questions: [], lifestyle: [], monitoring: [], phases: [{ name: "Build", startDate: "2026-11-30", endDate: "2026-12-06", emphasis: [], weeklyHours: 3, rationale: "" }], detailedWeeks: [{ weekStart: "2026-11-30", days }] });
+  const found = (plan: CoachPlan, unavailable: { modality?: PlanSession["modality"]; from: string; until: string }[], races: { date: string; name: string; modality: PlanSession["modality"] }[] = []) =>
+    auditPlan(plan, { ...FACTS, races, unavailable }).filter((finding) => finding.code === "scheduled_while_unavailable").map((finding) => `${finding.level} ${finding.detail}`);
+
+  it("fails a session of a kind on a day they said they cannot do it, and only on that day", () => {
+    const closed = [{ modality: "swim" as const, from: "2026-12-01", until: "2026-12-02" }];
+    expect(found(week({ Tue: [session("swim")], Thu: [session("swim")] }), closed)).toEqual(["fail 2026-11-30 Tue: a swim session on a day the athlete said they cannot do it."]);
+    expect(found(week({ Tue: [session("run")], Thu: [session("swim")] }), closed)).toEqual([]);
+  });
+
+  it("reads race week against the last week they could train in on every day, not the lighter one before it", () => {
+    const run = (minutes: number, race = false): PlanSession => ({ modality: "run", title: "run", minutes, intensity: race ? "hard" : "easy", ...(race ? { race } : {}) });
+    const plan: CoachPlan = {
+      goalAssessment: "", assumptions: [], questions: [], lifestyle: [], monitoring: [],
+      phases: [{ name: "Build", startDate: "2026-11-30", endDate: "2026-12-20", emphasis: [], weeklyHours: 4, rationale: "" }],
+      detailedWeeks: [
+        { weekStart: "2026-11-30", days: { Mon: [run(100)], Wed: [run(100)], Sat: [run(100)] } },
+        { weekStart: "2026-12-07", days: { Mon: [run(70)], Wed: [run(70)], Sat: [run(80)] } },
+        { weekStart: "2026-12-14", days: { Mon: [run(60)], Wed: [run(60)], Fri: [run(70)], Sun: [run(60, true)] } },
+      ],
+    };
+    const races = [{ date: "2026-12-20", name: "event", modality: "run" as const }];
+    const codes = (unavailable: { modality?: PlanSession["modality"]; from: string; until: string }[]) =>
+      auditPlan(plan, { ...FACTS, races, unavailable }).filter((finding) => finding.code.startsWith("race_week")).map((finding) => `${finding.level} ${finding.code}: ${finding.detail}`);
+    expect(codes([])).toEqual(["warn race_week_shallow: Race week training is 86% of the week before."]);
+    expect(codes([{ modality: "swim", from: "2026-12-07", until: "2026-12-13" }])).toEqual(["info race_week_reduction: Race week training is 63% of the week of 2026-11-30."]);
+  });
+
+  it("fails every kind on a day they said they cannot train at all, and a race day of their own choosing is not one of them", () => {
+    const trip = [{ from: "2026-12-01", until: "2026-12-02" }];
+    expect(found(week({ Tue: [session("run")], Wed: [session("strength")], Thu: [session("run")] }), trip)).toHaveLength(2);
+    expect(found(week({ Tue: [{ ...session("run"), race: true }] }), trip, [{ date: "2026-12-01", name: "event", modality: "run" }])).toEqual([]);
   });
 });
 

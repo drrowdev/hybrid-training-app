@@ -5,7 +5,8 @@ import { garminSummaryFromExport } from "./garmin-summary";
 import { commitmentsFromIntake, runDaysFromIntake, watchRulesFromIntake } from "./intake";
 import { fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
 import type { ModalityMinutes } from "./progression-eval";
-import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, type SessionLimit } from "./limits";
+import { withAbsences } from "./absences";
+import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, unavailableFromIntake, type SessionLimit, type Unavailable } from "./limits";
 import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
 import { ridingFromExport } from "./riding";
 import type { Trigger } from "./triggers";
@@ -29,6 +30,7 @@ export type AthleteSkeleton = {
   /** What the athlete has told the coach they cannot do or fit in, still in force. */
   sessionLimits: SessionLimit[];
   avoid: Trigger[];
+  unavailable: Unavailable[];
   /** The minutes a week the plan was built to, and whether the athlete said so or it is an assumption. */
   availability: { weeklyMinutes: number; stated: boolean; sustainedMinutes?: number };
   /** The longest ride they have recorded in the last year, in minutes. */
@@ -61,12 +63,15 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const maxWeeklyMinutes = stated ?? (sustained !== null ? Math.round((sustained * PEAK_TOTAL) / 5) * 5 : undefined);
   const sessionLimits = sessionLimitsFromIntake(intake, options.asOf);
   const maxLongRideMinutes = longRideCap(sessionLimits);
-  const skeleton = buildSkeleton({
+  const unavailable = unavailableFromIntake(intake, options.asOf);
+  const planned = buildSkeleton({
     start, events, recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
     startFactor: readiness.loadFactor, ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}),
   });
+  // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were.
+  const skeleton = withAbsences(planned, unavailable, recent);
   return {
-    skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf),
+    skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null,
   };

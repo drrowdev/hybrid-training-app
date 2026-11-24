@@ -1,15 +1,17 @@
 import { addDaysISO } from "@hta/domain";
 import { describe, expect, it } from "vitest";
+import { withAbsences } from "./absences";
 import { athleteSkeleton } from "./athlete-skeleton";
 import type { TrainingEvent } from "./events";
-import { sessionLimitsFromIntake } from "./limits";
+import { sessionLimitsFromIntake, unavailableFromIntake, type Unavailable } from "./limits";
 import type { CoachPlan, PlanSession } from "./plan-eval";
 import type { PlanVsActual } from "./plan-vs-actual";
 import { MODALITIES } from "./progression-eval";
 import { buildSkeleton, type Skeleton } from "./progression-skeleton";
 import { commitReview, hasReview, startRoadmap, type CommitResult, type Roadmap } from "./roadmap-state";
 import { seedCatalog } from "./seed-catalog";
-import { contractFindings } from "./skeleton-fixtures";
+import { checkSkeleton } from "./skeleton-plan";
+import { contractFindings, planFromSkeleton } from "./skeleton-fixtures";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, TellError, type Tell } from "./tell";
 import { applyReviewReply, checkReview, parseReviewReply } from "./weekly-review";
@@ -249,6 +251,104 @@ describe("one changed fact moves what it should and nothing it should not", () =
   });
 });
 
+describe("days on which the athlete cannot do a kind of training, or any", () => {
+  const events: TrainingEvent[] = [{ date: "2027-04-16", kind: "hyrox", priority: "A", name: "race" }, { date: "2027-07-09", kind: "ride", priority: "A", name: "ride", minutes: 700 }];
+  const history = Array.from({ length: 12 }, () => ({ strength: 100, run: 60, swim: 60, hyrox: 40, mobility: 60, bike: 30 }));
+  const plain = buildSkeleton({ start: START, events, recent: history, held: { mobility: 60 } });
+  const swimAway: Unavailable[] = [{ modality: "swim", from: weekOf(2), until: addDaysISO(weekOf(3), 6) }];
+  const trip: Unavailable[] = [{ from: weekOf(3), until: addDaysISO(weekOf(4), 6) }];
+  type Lived = Partial<Record<(typeof MODALITIES)[number], number>>[];
+  const planOf = (skeleton: Skeleton, change: (index: number, kind: (typeof MODALITIES)[number]) => number = () => 1) =>
+    planFromSkeleton(skeleton, events, skeleton.weeks.map((week, index) => Object.fromEntries(MODALITIES.map((kind) => [kind, Math.round(week.minutes[kind] * change(index, kind))])) as Lived[number]));
+  // The fixture rides once a week for the week's whole bike budget, so the long-ride check is not what these judge.
+  const judged = (plan: CoachPlan, against: Skeleton) =>
+    checkSkeleton(plan, against).filter((finding) => finding.level !== "info" && !finding.code.startsWith("long_ride")).map((finding) => `${finding.level} ${finding.code} ${finding.where}`);
+  const sameBefore = (adjusted: Skeleton, base: Skeleton, count: number) => adjusted.weeks.slice(0, count).every((week, index) => JSON.stringify(week) === JSON.stringify(base.weeks[index]));
+  const volume = (skeleton: Skeleton) => skeleton.weeks.reduce((sum, week) => sum + week.total, 0);
+
+  it("a pool closed for two weeks takes those two weeks of swimming out and moves nothing to other days, kinds or weeks", () => {
+    expect(plain.weeks[2]!.minutes.swim, "the weeks must have swimming in them for this to show anything").toBeGreaterThan(30);
+    const adjusted = withAbsences(plain, swimAway, history);
+    for (const index of [2, 3]) expect(adjusted.weeks[index]!.minutes).toEqual({ ...plain.weeks[index]!.minutes, swim: 0 });
+    expect(sameBefore(adjusted, plain, 2)).toBe(true);
+    expect(volume(adjusted)).toBeLessThan(volume(plain));
+    expect(contractFindings(adjusted, events, history, START, undefined, swimAway)).toEqual([]);
+  });
+
+  it("is read apart from the weeks around it: without being told, the same weeks are a drop and a jump back", () => {
+    const adjusted = withAbsences(plain, trip, history);
+    expect(contractFindings(adjusted, events, history, START, undefined, trip)).toEqual([]);
+    expect(contractFindings(adjusted, events, history, START)).not.toEqual([]);
+  });
+
+  it("a plan that follows it holds, one that trains in the closed weeks or makes the swimming up afterwards does not", () => {
+    const adjusted = withAbsences(plain, swimAway, history);
+    expect(judged(planOf(adjusted), adjusted)).toEqual([]);
+    const swimming = planFromSkeleton(adjusted, events, adjusted.weeks.map((week, index) => (index === 2 || index === 3 ? plain.weeks[index]!.minutes : week.minutes)));
+    expect(judged(swimming, adjusted)).toEqual([expect.stringContaining(`budget_deviation ${weekOf(2)}`), expect.stringContaining(`budget_deviation ${weekOf(3)}`)]);
+    expect(judged(planOf(adjusted, (index, kind) => (kind === "swim" && index === 4 ? 2.2 : 1)), adjusted)).toEqual([expect.stringContaining(`budget_deviation ${weekOf(4)}`)]);
+  });
+
+  it("covers the days of a week it holds for, in proportion, and only the kind it was told of", () => {
+    const threeDays: Unavailable[] = [{ modality: "swim", from: weekOf(2), until: addDaysISO(weekOf(2), 2) }];
+    const adjusted = withAbsences(plain, threeDays, history);
+    expect(adjusted.weeks[2]!.minutes).toEqual({ ...plain.weeks[2]!.minutes, swim: Math.round((plain.weeks[2]!.minutes.swim * 4) / 7 / 5) * 5 });
+    expect(sameBefore(adjusted, plain, 2)).toBe(true);
+    expect(contractFindings(adjusted, events, history, START, undefined, threeDays)).toEqual([]);
+  });
+
+  it("a trip with no training drops every kind for its dates and climbs back from where the athlete was, not from the stop", () => {
+    const adjusted = withAbsences(plain, trip, history);
+    expect(adjusted.weeks.slice(3, 5).map((week) => week.total)).toEqual([0, 0]);
+    expect(sameBefore(adjusted, plain, 3)).toBe(true);
+    const back = adjusted.weeks[5]!.total;
+    expect(back).toBeGreaterThan(adjusted.weeks[2]!.total * 0.5);
+    expect(back).toBeLessThanOrEqual(plain.weeks[5]!.total);
+    expect(volume(adjusted)).toBeLessThan(volume(plain));
+    expect(judged(planOf(plain), adjusted).length).toBeGreaterThan(0);
+  });
+
+  it("is the same weeks every time, and two stretches in one season each take their own", () => {
+    const both: Unavailable[] = [...swimAway, { from: weekOf(8), until: addDaysISO(weekOf(8), 6) }];
+    const adjusted = withAbsences(plain, both, history);
+    expect(withAbsences(plain, both, history)).toEqual(adjusted);
+    expect(adjusted.weeks[2]!.minutes.swim).toBe(0);
+    expect(adjusted.weeks[8]!.total).toBe(0);
+    expect(sameBefore(adjusted, plain, 2)).toBe(true);
+    expect(contractFindings(adjusted, events, history, START, undefined, both)).toEqual([]);
+  });
+
+  it("the athlete's own words, read, kept and read back, give the same dates and the weeks they take out", () => {
+    const raw = syntheticExport({ asOf: START });
+    const intake = { goals: { main: "keep fit", events: [{ name: "ride", date: "2027-09-04", kind: "ride", distanceKm: 300, provenance: "reported" }] } };
+    const told = applyTell(intake, { kind: "unavailable", modality: "swim", from: weekOf(2), until: addDaysISO(weekOf(3), 6) }, START);
+    const built = athleteSkeleton(raw, told, { asOf: START });
+    expect(built.unavailable).toEqual(swimAway);
+    const swim = (weekStart: string) => built.skeleton.weeks.find((week) => week.weekStart === weekStart)!.minutes.swim;
+    expect([swim(weekOf(2)), swim(weekOf(3))]).toEqual([0, 0]);
+    expect(unavailableFromIntake(JSON.parse(JSON.stringify(told)), START)).toEqual(swimAway);
+    expect(unavailableFromIntake(told, addDaysISO(weekOf(3), 7))).toEqual([]);
+    expect(athleteSkeleton(raw, applyTell(told, { kind: "clear-unavailable", modality: "swim", from: weekOf(2), until: addDaysISO(weekOf(3), 6) }, START), { asOf: START }).skeleton).toEqual(athleteSkeleton(raw, intake, { asOf: START }).skeleton);
+  });
+
+  describe("held-out athletes: a fortnight with no training at all, in the middle of the build", () => {
+    type Held = { name: string; recent: Lived; events: TrainingEvent[] };
+    const flat = (minutes: Lived[number]) => Array.from({ length: 12 }, () => minutes);
+    const HELD: Held[] = [
+      { name: "a beginner with one 100 km ride", recent: flat({ strength: 60, run: 30, bike: 30 }), events: [{ date: "2027-06-12", kind: "ride", priority: "A", name: "100 km", minutes: 330 }] },
+      { name: "a runner and rider with a big week", recent: flat({ strength: 60, run: 180, swim: 90, mobility: 30, bike: 200 }), events: [{ date: "2027-03-20", kind: "general", priority: "B", name: "race" }, { date: "2027-08-14", kind: "ride", priority: "A", name: "200 km", minutes: 540 }] },
+      { name: "a HYROX athlete back from a layoff", recent: [...Array.from({ length: 6 }, () => ({ strength: 120, run: 90, swim: 40, hyrox: 40 })), ...Array.from({ length: 6 }, () => ({ strength: 20, run: 20 }))], events: [{ date: "2027-06-05", kind: "hyrox", priority: "A", name: "race" }] },
+    ];
+    it.each(HELD.map((entry) => [entry.name, entry] as const))("%s", (_name, entry) => {
+      const built = buildSkeleton({ start: START, events: entry.events, recent: entry.recent });
+      const adjusted = withAbsences(built, trip, entry.recent);
+      expect(adjusted.weeks.slice(3, 5).map((week) => week.total)).toEqual([0, 0]);
+      expect(sameBefore(adjusted, built, 3)).toBe(true);
+      expect(volume(adjusted)).toBeLessThan(volume(built));
+      expect(contractFindings(adjusted, entry.events, entry.recent, START, undefined, trip)).toEqual([]);
+    });
+  });
+});
 describe("the planner holds for athletes it was not tuned on", () => {
   type Held = { name: string; recent: Partial<Record<(typeof MODALITIES)[number], number>>[]; events: TrainingEvent[]; maxWeeklyMinutes?: number };
   const flat = (minutes: Held["recent"][number]) => Array.from({ length: 12 }, () => minutes);

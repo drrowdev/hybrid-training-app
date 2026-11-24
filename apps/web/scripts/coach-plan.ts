@@ -57,13 +57,13 @@ async function main(): Promise<void> {
   const withSkeletonFlag = flags.has("--skeleton");
   const catalog = seedCatalog();
 
-  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner, sessionLimits, avoid, availability, longestRideMinutes } = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
+  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner, sessionLimits, avoid, availability, longestRideMinutes, unavailable } = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
   // What the athlete said they cannot do is a limitation like any other the coach and the checks respect.
   const triggers = [...recordedTriggers, ...avoid];
   const lastRace = events.at(-1)!.date;
   const skeleton = withSkeletonFlag ? built : null;
   const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake), runSourceFromIntake(intake)) : undefined;
-  const planned = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events, { ...availability, sessionLimits }, longestRideMinutes) : baseBrief;
+  const planned = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events, { ...availability, sessionLimits, unavailable }, longestRideMinutes) : baseBrief;
   const brief = events.some((event) => event.kind === "ride") ? withRiding(planned, ridingFromExport(raw, today)) : planned;
 
   const prepared = prepareModelPayload({
@@ -115,12 +115,12 @@ async function main(): Promise<void> {
     }
     if (externalRuns) for (const finding of checkExternalRuns(plan, runner, weekStarts)) checks.push(`external runs ${finding.level} ${finding.code} ${finding.where}: ${finding.detail}`);
     const prior = recent.map((week) => Object.values(week).reduce((sum, value) => sum + value, 0));
-    for (const finding of evaluateProgression(plan, { priorWeeklyMinutes: prior, priorByModality: recent, races: events.map((event) => ({ date: event.date })) }).filter((entry) => entry.level !== "info")) checks.push(`progression ${finding.level} ${finding.code}: ${finding.detail}`);
+    for (const finding of evaluateProgression(plan, { priorWeeklyMinutes: prior, priorByModality: recent, races: events.map((event) => ({ date: event.date })), unavailable }).filter((entry) => entry.level !== "info")) checks.push(`progression ${finding.level} ${finding.code}: ${finding.detail}`);
     const facts: AuditFacts = {
       planStart: from, races: events.map((event) => ({ date: event.date, name: event.name ?? "race", modality: EVENT_MODALITY[event.kind] })), baselineWeekMinutes: skeleton ? skeleton.baseline.total : null,
       ...(skeleton ? { peakAllowance: auditPeakAllowance(skeleton), maxSessionMinutes: { bike: Math.max(120, Math.ceil((Math.max(0, ...skeleton.weeks.map((week) => week.longRide ?? 0)) * 1.1) / 5) * 5) } } : {}),
       maxTrainingDays: typeof profile["training_days_per_week"] === "number" ? (profile["training_days_per_week"] as number) : 6, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0,
-      restricted: triggers.flatMap((trigger) => [...(trigger.patterns ?? []), ...(trigger.slugs ?? []).map((slug) => slug.replace(/-/g, "[ -]"))].map((pattern) => ({ label: trigger.label, pattern }))), held: [], mustKeep: null, evidence: [], sessionLimits,
+      restricted: triggers.flatMap((trigger) => [...(trigger.patterns ?? []), ...(trigger.slugs ?? []).map((slug) => slug.replace(/-/g, "[ -]"))].map((pattern) => ({ label: trigger.label, pattern }))), held: [], mustKeep: null, evidence: [], sessionLimits, unavailable,
     };
     const audited: CoachPlan = { ...plan, detailedWeeks: plan.detailedWeeks.filter((week) => weekStarts.includes(week.weekStart)) };
     const counts = summariseFindings(auditPlan(audited, facts));

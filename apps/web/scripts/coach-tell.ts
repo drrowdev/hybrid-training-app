@@ -4,9 +4,9 @@ import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import type { EventKind, EventPriority } from "../src/lib/coach/events";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
-import { intakeToLedger } from "../src/lib/coach/intake";
+import { commitmentsFromIntake, intakeToLedger } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
-import { limitOn } from "../src/lib/coach/limits";
+import { describeAbsence, limitOn } from "../src/lib/coach/limits";
 import { DAYS } from "../src/lib/coach/plan-eval";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
@@ -62,6 +62,7 @@ async function main(): Promise<void> {
   const externalRuns = args.includes("--external-runs");
   const catalog = seedCatalog();
   const before = athleteSkeleton(raw, intake, { asOf, externalRuns });
+  const commitments = commitmentsFromIntake(intake);
 
   let tells: Tell[] = [];
   let unclear: string[] = [];
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
     const memory = intakeToLedger(intake, asOf);
     const prepared = prepareModelPayload({
       today: asOf, context: assembleCoachContext(contextInputFromExport(raw, { garmin: false }), memory), memory, limitations: [], catalog: catalogLines(catalog),
-      brief: tellBrief(said, asOf, { events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined }),
+      brief: tellBrief(said, asOf, { events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable, commitments, weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined }),
     }, { granted: false });
     const config = { ...coachConfigFromEnv(process.env, "routine"), maxOutputTokens: 6000, reasoningEffort: "medium" as const };
     const result = await askCoach(config, { system: TELL_SYSTEM, task: TELL_TASK, prepared, day: asOf }, { ledger: memoryLedger() });
@@ -119,6 +120,7 @@ async function main(): Promise<void> {
   console.log("micro: the next four weeks (total minutes)");
   for (const week of change.firstWeeks) line(week.weekStart, week.before, week.after);
   for (const entry of rideCapacity(after.skeleton, after.events, after.longestRideMinutes)) console.log(`${entry.date}: expected ${entry.expectedMinutes} min; this draft reaches a ${entry.peakLongRideMinutes} min long ride; longest recorded in the last year ${entry.athleteLongestRideMinutes ?? "none"} min`);
+  if (after.unavailable.length > 0) console.log("cannot do: " + after.unavailable.map((entry) => describeAbsence(entry)).join("; ") + " (what falls in these dates is dropped, not made up)");
   if (after.avoid.length > 0) console.log("not prescribed: " + after.avoid.map((trigger) => trigger.label).join(", "));
   for (const modality of new Set(after.sessionLimits.map((limit) => limit.modality))) {
     const open = DAYS.filter((day) => limitOn(after.sessionLimits, modality, day) === null);

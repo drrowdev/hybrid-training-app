@@ -63,8 +63,46 @@ export function avoidFromIntake(intake: Row, today: string): (Trigger & { from?:
 }
 
 /** The dates an avoided movement holds between, in words, for the plain record the coach reads. */
+export function describeAbsence(entry: Unavailable): string {
+  return `${entry.modality ?? "any training"} from ${entry.from} until ${entry.until}`;
+}
+
 export function describeWindow(entry: { from?: unknown; until?: unknown }): string {
   return `${typeof entry.from === "string" ? ` from ${entry.from}` : ""}${typeof entry.until === "string" ? ` until ${entry.until}` : ""}`;
+}
+
+/**
+ * Dates on which the athlete cannot do a kind of training, or any: a class that is cancelled, a pool that is closed, a trip. What falls in them is not
+ * moved to another day or another kind of training.
+ */
+export type Unavailable = { modality?: Modality; from: string; until: string };
+
+/** The absences the athlete has told the coach of that have not ended, from `unavailable`. */
+export function unavailableFromIntake(intake: Row, today: string): Unavailable[] {
+  const out: Unavailable[] = [];
+  for (const entry of Array.isArray(intake["unavailable"]) ? intake["unavailable"] : []) {
+    if (!isRow(entry) || !reported(entry) || typeof entry["from"] !== "string" || typeof entry["until"] !== "string" || entry["until"] < today || entry["from"] > entry["until"]) continue;
+    const modality = entry["modality"];
+    if (modality !== undefined && !MODALITY_NAMES.includes(modality as string)) continue;
+    out.push({ ...(modality !== undefined ? { modality: modality as Modality } : {}), from: entry["from"], until: entry["until"] });
+  }
+  return out;
+}
+
+/** Whether the athlete cannot do a kind of training on a date. */
+export function unavailableOn(unavailable: readonly Unavailable[], modality: Modality, date: string): boolean {
+  return unavailable.some((entry) => (entry.modality === undefined || entry.modality === modality) && entry.from <= date && date <= entry.until);
+}
+
+/** Whether the athlete cannot do some kind of training on at least one day of the week starting here. */
+export const absentWeek = (unavailable: readonly Unavailable[], weekStart: string): boolean =>
+  unavailable.some((entry) => entry.from <= addDaysISO(weekStart, 6) && weekStart <= entry.until);
+
+/** The share of a week's seven days on which the athlete cannot do a kind of training. */
+export function unavailableShare(unavailable: readonly Unavailable[], modality: Modality, weekStart: string): number {
+  let days = 0;
+  for (let index = 0; index < 7; index++) if (unavailableOn(unavailable, modality, addDaysISO(weekStart, index))) days++;
+  return days / 7;
 }
 
 /** What an athlete's statements of this kind are, in words, for the plain record the coach reads. */

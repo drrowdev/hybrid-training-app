@@ -86,7 +86,7 @@ export const RIDE_LONG_SHARE = 0.55;
 export const RIDE_LONG_MAX_MINUTES = 480;
 /** The longest ride a plan builds to for an event that takes this long, in minutes. */
 export const rideLongTarget = (eventMinutes: number): number => Math.min(eventMinutes * RIDE_LONG_SHARE, RIDE_LONG_MAX_MINUTES);
-const RIDE_LONG_OF_WEEK = 0.7;
+export const RIDE_LONG_OF_WEEK = 0.7;
 /** A ride this long is taken as where the long rides start, when the athlete has not done one lately, and each is at most this much longer than the larger of the two before it. */
 const RIDE_LONG_START = 90;
 const RIDE_LONG_STEP = 1.2;
@@ -241,7 +241,7 @@ function climbStep(before: ModalityMinutes, target: ModalityMinutes, totalLimit 
 }
 
 /** Phases: a run of building weeks is one phase, and so is a run of return weeks; an easier week, a taper with its race week, and a recovery each stand alone. Sets each week's phase. */
-function phasesOf(weeks: SkeletonWeek[], lastRace: string): SkeletonPhase[] {
+export function phasesOf(weeks: SkeletonWeek[], lastRace: string): SkeletonPhase[] {
   const phases: SkeletonPhase[] = [];
   weeks.forEach((week, index) => {
     const previous = weeks[index - 1];

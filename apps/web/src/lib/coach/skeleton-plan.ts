@@ -5,7 +5,7 @@ import type { Readiness } from "./readiness";
 import { DAYS, type CoachPlan, type PlanPhase } from "./plan-eval";
 import { MODALITIES, weekProfiles, type ModalityMinutes } from "./progression-eval";
 import type { TrainingEvent } from "./events";
-import type { SessionLimit } from "./limits";
+import type { SessionLimit, Unavailable } from "./limits";
 import type { Goal, Skeleton, SkeletonKind } from "./progression-skeleton";
 
 /** Between a plan and the skeleton it was written inside: what the model is shown, what code fixes, and how far the sessions follow it. */
@@ -132,7 +132,7 @@ export function effortWeights(load: readonly LoadWeek[]): ModalityMinutes {
  * When readiness has eased the first weeks, the signals behind it go with the health tier, so the coach can name them.
  */
 /** What the plan was built to as to time: the minutes a week, whether the athlete said so, and the longest sessions they said they can fit in. */
-export type Availability = { weeklyMinutes: number; stated: boolean; /** The most the athlete's own record shows they sustain, which the time is judged against when they have not said. */ sustainedMinutes?: number; sessionLimits?: readonly SessionLimit[] };
+export type Availability = { weeklyMinutes: number; stated: boolean; /** The most the athlete's own record shows they sustain, which the time is judged against when they have not said. */ sustainedMinutes?: number; sessionLimits?: readonly SessionLimit[]; /** Dates the athlete said they cannot train; the skeleton already has them out of its weeks. */ unavailable?: readonly Unavailable[] };
 
 export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skeleton, readiness?: Pick<Readiness, "state" | "loadFactor" | "reasons">, events?: readonly TrainingEvent[], availability?: Availability, athleteLongestRideMinutes?: number | null): SpecialistBrief {
   const capacity = events ? rideCapacity(skeleton, events, athleteLongestRideMinutes) : [];
@@ -141,7 +141,7 @@ export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skele
     skeleton: {
       phases: skeleton.phases.map((phase) => ({ index: phase.index, kind: phase.kind, startDate: phase.startDate, endDate: phase.endDate, weeklyHours: phase.weeklyHours })),
       weeks: skeleton.weeks.map((week) => ({ weekStart: week.weekStart, phase: week.phase, kind: week.kind, ...(week.race ? { raceWeek: true } : {}), minutes: week.minutes, total: week.total, ...(week.longRide !== undefined ? { longRide: week.longRide } : {}) })),
-      ...(availability ? { availability: { weeklyMinutes: availability.weeklyMinutes, weeklyMinutesStatedByAthlete: availability.stated, ...(availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: availability.sustainedMinutes } : {}), ...(availability.sessionLimits && availability.sessionLimits.length > 0 ? { sessionLimits: availability.sessionLimits } : {}) } } : {}),
+      ...(availability ? { availability: { weeklyMinutes: availability.weeklyMinutes, weeklyMinutesStatedByAthlete: availability.stated, ...(availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: availability.sustainedMinutes } : {}), ...(availability.sessionLimits && availability.sessionLimits.length > 0 ? { sessionLimits: availability.sessionLimits } : {}), ...(availability.unavailable && availability.unavailable.length > 0 ? { unavailable: availability.unavailable } : {}) } } : {}),
       ...(events && events.length > 0 ? { events: events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes, expectedMinutesFrom: event.minutesBasis } : {}), ...(() => { const reach = capacity.find((entry) => entry.date === event.date); return reach ? { peakLongRideMinutes: reach.peakLongRideMinutes, ...(reach.athleteLongestRideMinutes ? { athleteLongestRideMinutes: reach.athleteLongestRideMinutes } : {}) } : {}; })() })) } : {}),
     },
   };
