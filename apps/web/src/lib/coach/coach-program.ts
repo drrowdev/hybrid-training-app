@@ -23,7 +23,7 @@ export type CoachProgramRow = {
   prescription: Prescription;
 };
 
-export type SkippedSession = { date: string; title: string; reason: "swim" | "no_parts" | "past" | "race" };
+export type SkippedSession = { date: string; title: string; reason: "swim" | "no_parts" | "past" | "race" | "external" };
 export type CoachProgramIssue = { where: string; code: string; detail: string };
 
 export type CoachProgram = {
@@ -86,6 +86,7 @@ export function planToProgram(plan: CoachPlan, options: { today: string; catalog
         const title = session.title.trim().slice(0, MAX_TITLE) || `${day} ${session.modality}`;
         if (date < options.today) { skipped.push({ date, title, reason: "past" }); return; }
         if (session.race) { skipped.push({ date, title, reason: "race" }); return; }
+        if (session.external) { skipped.push({ date, title, reason: "external" }); return; }
         if (session.modality === "swim") { skipped.push({ date, title, reason: "swim" }); return; }
         const read = readParts(session.parts);
         for (const problem of read.problems) issues.push({ where: ref, code: problem.code, detail: problem.detail });

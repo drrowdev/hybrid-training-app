@@ -65,6 +65,15 @@ describe("coach-owned program from a plan", () => {
     expect(program.rows).toHaveLength(1);
   });
 
+  it("leaves a run that another coach programs out of the program, and still refuses a run left unwritten", () => {
+    const external = planOf({ weekStart: "2027-01-18", days: { Mon: [session("strength", "Full body", lift)], Wed: [{ ...session("run", "Runna run"), external: true }] } });
+    const program = planToProgram(external, { today: "2027-01-17", catalog });
+    expect(program.issues).toEqual([]);
+    expect(program.skipped).toEqual([{ date: "2027-01-20", title: "Runna run", reason: "external" }]);
+    const unwritten = planOf({ weekStart: "2027-01-18", days: { Wed: [session("run", "Run")] } });
+    expect(planToProgram(unwritten, { today: "2027-01-17", catalog }).issues.map((issue) => issue.code)).toEqual(["no_parts"]);
+  });
+
   it("does not apply a plan with a session it cannot build, and says which", () => {
     const bad = planOf({
       weekStart: "2027-01-18", days: {

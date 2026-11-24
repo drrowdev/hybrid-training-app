@@ -9,7 +9,7 @@ import { ProgramConfirmation } from "@/components/program/ProgramDialog";
 import builder from "@/components/program/ProgramBuilder.module.css";
 import styles from "./CoachPlanApply.module.css";
 
-const REASONS = { swim: "Swim", no_parts: "No exercises", past: "Already past", race: "Race" } as const;
+const REASONS = { swim: "Swim", no_parts: "No exercises", past: "Already past", race: "Race", external: "Programmed elsewhere" } as const;
 
 export function CoachPlanApply() {
   const router = useRouter();

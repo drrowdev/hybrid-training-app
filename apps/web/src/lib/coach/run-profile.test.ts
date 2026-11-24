@@ -15,6 +15,8 @@ describe("runner profile", () => {
     expect(profile.longestRun).toMatchObject({ minutes: 50, km: 9 });
     expect(profile.typicalPaceSecPerKm).toBe(338);
     expect(profile.hr).toMatchObject({ maxObservedBpm: 160 });
+    expect(profile.usualRunDays).toEqual(["Wed", "Fri"]);
+    expect(profile.typicalRunMinutes).toBe(45);
     expect(profile.evidence).toBe("thin");
     expect(profile.paceAtHr?.tempo).toBeNull();
     expect(profile.notes.join(" ")).toContain("calibration");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PARTS_RULE, PARTS_RULE_WITH_SPECIALISTS, coachSystemPrompt, planTask, reviewTask } from "./coach-prompts";
+import { EXTERNAL_RUN_RULES, PARTS_RULE, PARTS_RULE_WITH_SPECIALISTS, coachSystemPrompt, planTask, reviewTask } from "./coach-prompts";
 import { MAX_TASK_CHARS } from "./provider";
 
 const task = { today: "2027-01-17", from: "2027-01-18", to: "2027-05-08", detailedWeekStarts: ["2027-01-18", "2027-01-25"] };
@@ -20,6 +20,13 @@ describe("coach task prompts", () => {
     expect(coachSystemPrompt(true)).toContain("running specialist writes each run");
     expect(coachSystemPrompt(false)).not.toContain("running specialist");
     expect(planTask({ ...task, withParts: true })).not.toContain("running specialist");
+  });
+
+  it("tells the head coach not to prescribe runs when another coach programs them", () => {
+    expect(coachSystemPrompt(true, undefined, true)).toContain(EXTERNAL_RUN_RULES[0]);
+    expect(coachSystemPrompt(true, undefined, true)).not.toContain("A running specialist writes each run");
+    expect(coachSystemPrompt(true, ["review format"], true)).toContain("You never prescribe or change a run");
+    expect(coachSystemPrompt(false)).not.toContain("Runna");
   });
 
   it("keeps every task short enough for the provider to send whole, so no instruction is cut off", () => {

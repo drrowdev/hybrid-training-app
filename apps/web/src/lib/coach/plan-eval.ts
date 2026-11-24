@@ -7,7 +7,8 @@ export type Modality = "strength" | "run" | "hyrox" | "swim" | "mobility";
 export type Intensity = "easy" | "moderate" | "hard";
 export type Stage = "A" | "B";
 
-export type PlanSession = { modality: Modality; title: string; minutes: number; intensity: Intensity; parts?: CoachPart[]; race?: boolean };
+/** `external` marks a run that another coach programs: the plan only reserves its time. */
+export type PlanSession = { modality: Modality; title: string; minutes: number; intensity: Intensity; parts?: CoachPart[]; race?: boolean; external?: boolean };
 export type PlanWeek = { weekStart: string; days: Partial<Record<Day, PlanSession[]>> };
 export type PlanPhase = {
   name: string; startDate: string; endDate: string; emphasis: string[]; weeklyHours: number; rationale: string;
@@ -172,7 +173,7 @@ export function parsePlan(text: string): { plan: CoachPlan } | { errors: string[
   const sessionOk = (session: unknown): boolean => isRecord(session) && MODALITIES.includes(session["modality"]) &&
     typeof session["title"] === "string" && Number.isInteger(session["minutes"]) && (session["minutes"] as number) > 0 &&
     INTENSITIES.includes(session["intensity"]) && (session["parts"] === undefined || Array.isArray(session["parts"])) &&
-    (session["race"] === undefined || typeof session["race"] === "boolean");
+    (session["race"] === undefined || typeof session["race"] === "boolean") && (session["external"] === undefined || typeof session["external"] === "boolean");
   if (!Array.isArray(detailedWeeks) || !detailedWeeks.every((week) =>
     isRecord(week) && isDate(week["weekStart"]) && isRecord(week["days"]) &&
     Object.entries(week["days"]).every(([day, sessions]) =>

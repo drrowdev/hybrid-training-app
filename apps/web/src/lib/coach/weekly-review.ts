@@ -102,9 +102,10 @@ export function reviewBrief(review: PlanVsActual, decisions: readonly Decision[]
       asOf: review.asOf,
       weeks: review.weeks,
       adherenceLow: review.flags.includes("low_adherence"),
+      running: review.running, runRampHigh: review.flags.includes("run_ramp_high"),
       decisions: decisions.map((decision) => ({ at: decision.at, kind: decision.kind, summary: decision.summary, evidence: decision.evidence, changes: decision.changes })),
     },
-    health: { signals: review.signals, flags: review.flags.filter((flag) => flag !== "low_adherence"), readiness: review.readiness },
+    health: { signals: review.signals, flags: review.flags.filter((flag) => flag !== "low_adherence" && flag !== "run_ramp_high"), readiness: review.readiness },
   };
 }
 

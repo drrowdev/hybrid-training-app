@@ -37,13 +37,19 @@ export const SPECIALIST_RULES = [
   "A running specialist writes each run (modality run) from the days, minutes and intensity you give it, within the limits of the week's running that you set. Give each run a short title, the minutes it lasts and easy, moderate or hard, plan a week's running as a budget, and put a hard run at least two days from another hard or long run.",
 ];
 
+/** Added when another coach programs the athlete's runs, as the Runna app does. */
+export const EXTERNAL_RUN_RULES = [
+  "The athlete's runs are programmed by another coach, the Runna app, whose plan you cannot see. You never prescribe or change a run. Reserve them: put one run session titled \"Runna run\" with \"external\": true on each day in brief.garmin.usualRunDays, with brief.garmin.typicalRunMinutes (or 40 when it is null) and intensity moderate, no parts, and plan strength, HYROX and swimming around them: no heavy legs or hard station work the day before a run day, and no hard session the day before the longest run. When recent weekly running rises sharply (brief.training.running or the run minutes in garmin.weeks), lighten the lower-body and HYROX work around the run days instead of the runs, and say so in goalAssessment.",
+];
+
 /** `reviewRules` replace the plan format with the format of a review. */
-export function coachSystemPrompt(withSpecialists: boolean, reviewRules?: readonly string[]): string {
-  if (reviewRules) return [...COACH_RULES, ...(withSpecialists ? SPECIALIST_RULES : []), ...reviewRules].join("\n");
-  return withSpecialists ? [COACH_SYSTEM_PROMPT, ...SPECIALIST_RULES].join("\n") : COACH_SYSTEM_PROMPT;
+export function coachSystemPrompt(withSpecialists: boolean, reviewRules?: readonly string[], externalRuns = false): string {
+  const owner = externalRuns ? EXTERNAL_RUN_RULES : withSpecialists ? SPECIALIST_RULES : [];
+  if (reviewRules) return [...COACH_RULES, ...owner, ...reviewRules].join("\n");
+  return owner.length > 0 ? [COACH_SYSTEM_PROMPT, ...owner].join("\n") : COACH_SYSTEM_PROMPT;
 }
 
-export type PlanTask = { today: string; from: string; to: string; detailedWeekStarts: readonly string[]; withParts?: boolean; /** Run sessions are left for the running specialist to write. */ withSpecialists?: boolean };
+export type PlanTask = { today: string; from: string; to: string; detailedWeekStarts: readonly string[]; withParts?: boolean; /** Run sessions are left unwritten: a running specialist writes them, or another coach programs them. */ withSpecialists?: boolean };
 
 /** What a session's parts are, in the words the coach is given; each exercise is one the app can run and log. */
 export const PARTS_RULE = [

@@ -39,6 +39,10 @@ export type RunnerProfile = {
   peakWeeklyMinutes: number;
   longestRun: { minutes: number; km: number | null; date: string } | null;
   daysSinceLastRun: number | null;
+  /** The weekdays the athlete most often runs in these weeks (at least two runs each), most frequent first. */
+  usualRunDays: ("Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun")[];
+  /** The middle of the runs' lengths in minutes. */
+  typicalRunMinutes: number | null;
   runsLast28Days: number;
   typicalPaceSecPerKm: number | null;
   fastestPaceSecPerKm: number | null;
@@ -139,6 +143,7 @@ export function runnerProfileFromExport(raw: Record<string, unknown>, asOfOverri
     peakWeeklyMinutes: Math.max(0, ...weeks.map((week) => week.minutes)),
     longestRun: longest ? { minutes: longest.minutes, km: longest.km !== null ? round(longest.km, 1) : null, date: longest.date } : null,
     daysSinceLastRun: daysSince,
+    usualRunDays: usualDays(runs), typicalRunMinutes: median(runs.map((run) => run.minutes)) !== null ? Math.round(median(runs.map((run) => run.minutes))!) : null,
     runsLast28Days: runs.filter((run) => run.date > addDaysToYmd(asOf, -28)).length,
     typicalPaceSecPerKm: typical !== null ? round(typical) : null,
     fastestPaceSecPerKm: fastest !== null ? round(fastest) : null,
@@ -147,6 +152,18 @@ export function runnerProfileFromExport(raw: Record<string, unknown>, asOfOverri
     evidence, hrBands, paceAtHr, notes,
     recentRuns: [...runs].reverse().slice(0, 10).map((run) => ({ date: run.date, minutes: run.minutes, km: run.km !== null ? round(run.km, 1) : null, paceSecPerKm: run.pace !== null ? round(run.pace) : null, avgBpm: run.avgBpm })),
   };
+}
+
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+const USUAL_DAY_RUNS = 2;
+
+function usualDays(runs: readonly Run[]): RunnerProfile["usualRunDays"] {
+  const counts = new Map<number, number>();
+  for (const run of runs) {
+    const day = (new Date(`${run.date}T00:00:00Z`).getUTCDay() + 6) % 7;
+    counts.set(day, (counts.get(day) ?? 0) + 1);
+  }
+  return [...counts].filter(([, count]) => count >= USUAL_DAY_RUNS).sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([day]) => DAY_NAMES[day]!);
 }
 
 /** 372 -> "6:12". */

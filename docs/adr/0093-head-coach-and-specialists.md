@@ -78,6 +78,10 @@ a correction round. What the reviewer still raises is mostly the chain of
 conditions ("what if last week's run was skipped"), a head-coach concern (phase
 totals that do not match a layoff) and a heart-rate range on thin data.
 
+## When another coach programs the runs
+
+The owner follows the Runna app for his runs. The coach cannot see what Runna plans: his Garmin export has no activity names, workout ids or scheduled workouts, so a Runna run cannot be told from any other. He chose to keep to completed runs and review after the fact, so the head coach does not write his runs. With `--external-runs` it reserves a run on each day he usually runs (`usualRunDays` and `typicalRunMinutes` from his watch data, in `external-runs.ts`), marked `external: true`, and plans strength, HYROX and swimming around them. The apply step lists them as "Programmed elsewhere" instead of refusing a run with no exercises. The weekly review now flags a week of running that rose more than 15% over the larger of the two before it, whoever programmed it, and the head coach is told to lighten the lower-body and HYROX work around the run days rather than touch the runs. The running specialist stays for runs the coach does write: those inside HYROX sessions, or if he stops using Runna.
+
 ## What this does not show
 
 - That a run is right for a body. A running coach would still have to read it.
