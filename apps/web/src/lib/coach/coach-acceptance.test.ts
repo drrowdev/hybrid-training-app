@@ -237,6 +237,27 @@ describe("one changed fact moves what it should and nothing it should not", () =
     }
   });
 
+  it("what is held is in every week of the plan, however light the week and whatever the steps allowed, and the plan still holds together", () => {
+    for (const held of [{ mobility: 75 }, { run: 58, mobility: 75 }, { run: 60 }, { swim: 60, mobility: 40 }]) {
+      const skeleton = build({ held });
+      for (const week of skeleton.weeks) {
+        for (const [key, minutes] of Object.entries(held)) expect(week.minutes[key as keyof typeof held], `${key} ${minutes} in ${week.weekStart} (${week.kind})`).toBeGreaterThanOrEqual(minutes);
+      }
+      expect(contractFindings(skeleton, [HYROX, RIDE], HISTORY, START), JSON.stringify(held)).toEqual([]);
+    }
+  });
+
+  it("holds them in the weeks after a race too, where the steps back up are what used to take them: a class and the runs of another coach through a recovery and a return", () => {
+    const start = "2026-11-30";
+    const events: TrainingEvent[] = [{ date: "2026-12-20", kind: "hyrox", priority: "B", name: "doubles" }, { date: "2027-04-16", kind: "hyrox", priority: "A", name: "open" }, { date: "2027-07-09", kind: "ride", priority: "A", name: "ride", minutes: 814 }];
+    const recent = Array.from({ length: 12 }, () => ({ strength: 85, run: 45, hyrox: 35, swim: 55, mobility: 75, bike: 20 }));
+    const held = { mobility: 75, run: 58 };
+    const skeleton = buildSkeleton({ start, events, recent, held, maxWeeklyMinutes: 535 });
+    const under = skeleton.weeks.filter((week) => week.minutes.mobility < 75 || week.minutes.run < 58).map((week) => `${week.weekStart} ${week.kind}`);
+    expect(under).toEqual([]);
+    expect(skeleton.weeks.some((week) => week.kind === "return")).toBe(true);
+  });
+
   it("an athlete who rides more now starts higher and is never planned lower for it", () => {
     let last = -1;
     for (const bike of [0, 30, 90, 180]) {

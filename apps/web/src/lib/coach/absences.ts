@@ -1,6 +1,6 @@
 import { absentWeek, unavailableShare, type Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { phasesOf, resumeSkeleton, RIDE_LONG_OF_WEEK, type Skeleton, type SkeletonWeek } from "./progression-skeleton";
+import { holdFloors, phasesOf, resumeSkeleton, RIDE_LONG_OF_WEEK, type Skeleton, type SkeletonWeek } from "./progression-skeleton";
 
 const round5 = (value: number) => Math.round(value / 5) * 5;
 const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum + minutes[key], 0);
@@ -13,20 +13,6 @@ function reduced(week: SkeletonWeek, unavailable: readonly Unavailable[]): Skele
   const out: SkeletonWeek = { ...week, minutes, total: weekTotal, effort: week.total > 0 ? Math.round((week.effort * weekTotal) / week.total) : weekTotal };
   if (week.longRide === undefined || bike >= 1) delete out.longRide;
   else if (bike > 0) out.longRide = Math.min(week.longRide, round5(minutes.bike * RIDE_LONG_OF_WEEK));
-  return out;
-}
-
-/** The minutes of a week with what is held back in it, the rest giving way five minutes at a time from the biggest so that the week is no bigger than it was. */
-function holdingFloors(minutes: ModalityMinutes, held: Partial<ModalityMinutes>): ModalityMinutes {
-  const floor = (key: keyof ModalityMinutes) => round5(Math.max(0, held[key] ?? 0));
-  const before = total(minutes);
-  const out = { ...minutes };
-  for (const key of MODALITIES) out[key] = Math.max(out[key], floor(key));
-  while (total(out) > before) {
-    const giver = MODALITIES.reduce((a, b) => (out[b] - floor(b) > out[a] - floor(a) ? b : a));
-    if (out[giver] - floor(giver) < 5) break;
-    out[giver] -= 5;
-  }
   return out;
 }
 
@@ -55,7 +41,7 @@ export function withAbsences(skeleton: Skeleton, unavailable: readonly Unavailab
     at = last + 1;
   }
   // What is held is in every week the athlete can train in: a ramp that trimmed it is made good by the rest of the week giving way.
-  const weeks = current.weeks.map((week) => (absent(week) ? reduced(week, unavailable) : { ...week, minutes: holdingFloors(week.minutes, held) }));
+  const weeks = current.weeks.map((week) => (absent(week) ? reduced(week, unavailable) : { ...week, minutes: holdFloors(week.minutes, held) }));
   for (const week of weeks) week.total = total(week.minutes);
   const phases = phasesOf(weeks, skeleton.phases.at(-1)!.endDate);
   for (const phase of phases) {

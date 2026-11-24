@@ -191,6 +191,22 @@ function trimTo(minutes: ModalityMinutes, limit: number): ModalityMinutes {
 }
 
 /**
+ * The minutes of a week with what is held back in it, the rest giving way five minutes at a time from the biggest so that the week is no bigger than it
+ * was. Short of anything to give, a held modality keeps its minutes and the week is bigger by what could not.
+ */
+export function holdFloors(minutes: ModalityMinutes, held: Partial<ModalityMinutes>): ModalityMinutes {
+  const floor = (key: keyof ModalityMinutes) => round5(Math.max(0, held[key] ?? 0));
+  const before = total(minutes);
+  const out = { ...minutes };
+  for (const key of MODALITIES) out[key] = Math.max(out[key], floor(key));
+  while (total(out) > before) {
+    const giver = MODALITIES.reduce((a, b) => (out[b] - floor(b) > out[a] - floor(a) ? b : a));
+    if (out[giver] - floor(giver) < 5) break;
+    out[giver] -= 5;
+  }
+  return out;
+}
+/**
  * Raises each modality the athlete commits to up to the commitment, paid for by the modalities that are above their own, so that the
  * typical week is as big as the athlete has shown it to be, only mixed differently. Short of room, the commitments are met in proportion.
  */
@@ -564,6 +580,8 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   // The builds after an easier week are held to the ramps again from the weeks as they now are, and the easier weeks once more from the builds as they now are.
   for (let pass = 0; pass < 2; pass++) { easeEasier(); rampBuilds(); }
   easeEasier();
+  // What is held is in every week the steps above could have trimmed it from: the rest of the week gives way, so no week is bigger than the steps allowed.
+  if (heldKeys.length > 0) for (const week of weeks) { week.minutes = holdFloors(week.minutes, held); week.total = total(week.minutes); }
   for (const week of weeks) week.effort = Math.round(MODALITIES.reduce((sum, key) => sum + week.minutes[key] * weights[key], 0));
 
   // The long ride of each week: the day's ride the event is trained for, rising towards its own target and no more than a step above the larger of

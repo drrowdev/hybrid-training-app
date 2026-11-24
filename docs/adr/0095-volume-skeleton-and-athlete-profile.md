@@ -552,10 +552,31 @@ with hand-written candidates, before any model is paid to write one.
   tests include an athlete the plan was not written for, six weeks in, lived as planned and lived
   light; removing the start from where they are, the cut of the phase under way, the dropping of
   past events or the check of events ahead each fails one.
-- **Next, in order.** A way to choose between candidates; putting the roadmap in the weekly review (a
-  rebase each week from what the athlete did); and a measure of whether these plans are better
-  than the skeleton's.
-## Not done
+- **A blind comparison of the two seasons** (`season-judge.ts`, `coach:judge`). A model reads the
+  athlete's facts and each season as the same plain table of weeks, with nothing that says where
+  either came from and no reasons from either, and it is asked in both orders, since a judge that
+  prefers whichever it reads first says nothing about the plans. On the owner's record the kept
+  roadmap's season beat the skeleton's in both orders, twice ($0.62 each), with high confidence and
+  the two orders picking the same plan on every criterion they both named. It was better at the
+  taper for the B event, recovery after each race, the riding built for the 300 km (a 170-minute
+  longest ride against 145) and how it is progressed from the little riding the athlete has done,
+  at keeping the class and the externally set runs, and at leaving room in the week; the skeleton
+  was better at preparing for the April solo race (the roadmap takes the station work out of its
+  last weeks) and at keeping strength and swimming through the cycling block. Both were named as
+  falling far short of an event estimated at 814 minutes with a 170-minute and a 145-minute longest
+  ride. It is one candidate judged by one model reading tables only: it says nothing about the
+  sessions, and another candidate may be worse.
+- **What the judge found in the skeleton, which the planner's own checks had not.** The first
+  comparison named the held runs and the class: the skeleton let them fall below their fixed
+  minutes in the weeks climbing back after a race, because the steps that hold a week to the
+  ramps trimmed the biggest modality, and the class was sometimes the biggest. The runs another
+  coach programs were also treated as easing with the week, against the brief's statement that they
+  are held. Both are fixed: those runs are held like a booked class, and a final step puts what is
+  held back in every week with the rest of the week giving way, never making the week bigger. A
+  test through a recovery and a return fails without it. The second comparison, with both seasons
+  holding them, was the same verdict.
+- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  putting the roadmap in the weekly review (a rebase each week from what the athlete did).## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete
   who runs and does station work little gets a skeleton that keeps them small.

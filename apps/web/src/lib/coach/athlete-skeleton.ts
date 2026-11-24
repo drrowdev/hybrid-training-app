@@ -58,7 +58,8 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const runner = withStatedRunDays(runnerProfileFromExport(raw, options.asOf), runDaysFromIntake(intake));
   // The runs another coach sets are part of the athlete's typical week and ease with it; a booked class stays as it is.
   const commitments = { ...commitmentsFromIntake(intake), ...(options.externalRuns ? { run: externalRunMinutes(runner) } : {}) };
-  const held = commitmentsFromIntake(intake, { held: true });
+  // What is in every week because someone else sets it: a class the athlete is booked into, and the runs another coach programs, whatever the week is.
+  const held = { ...commitmentsFromIntake(intake, { held: true }), ...(options.externalRuns && (commitments.run ?? 0) > 0 ? { run: commitments.run } : {}) };
   // The time a week is what the athlete said; failing that, what their own best stretch shows they sustain, with the growth a plan may add to a usual week.
   const sustained = sustainedWeeklyMinutes(recentWeeksByModality(history, options.asOf));
   const stated = maxWeeklyMinutesFromIntake(intake);
