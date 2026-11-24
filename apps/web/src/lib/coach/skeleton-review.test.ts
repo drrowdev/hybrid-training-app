@@ -18,7 +18,7 @@ const loadWeek = (weekStart: string, minutes: ModalityMinutes): LoadWeek => ({
   weekStart, sessions: 5, minutes: MODALITIES.reduce((sum, key) => sum + minutes[key], 0),
   byModality: { strength: minutes.strength, run: minutes.run, swim: minutes.swim, hyrox: minutes.hyrox, class: minutes.mobility }, load: {},
 });
-const READY: PlanVsActual["readiness"] = { asOf: "2027-02-14", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
+const READY: PlanVsActual["readiness"] = { asOf: "2027-02-14", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], flags: [], basis: "defaults", figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
 const review = (overrides: Partial<PlanVsActual> = {}): PlanVsActual => ({
   asOf: "2027-02-14", flags: [], readiness: READY, running: { weeklyMinutes: [], lastWeekVsBeforePct: null }, weeks: [],
   signals: { hrv: { last7: 60, baseline: 60, changePct: 0 }, restingHr: { last7: 50, baseline: 50, change: 0 }, sleepHours: { last7: 7, baseline: 7 }, sessionRpe: { recent: 7, before: 7, change: 0 } },

@@ -39,7 +39,47 @@ export type GarminDay = {
   hrvMs: number | null; hrvStatus: string | null; stress: number | null;
 };
 export type GarminDayAverages = { sleepHours: number | null; sleepBpm: number | null; restingBpm: number | null; hrvMs: number | null; stress: number | null };
-export type GarminHealth = { days: GarminDay[]; avg7: GarminDayAverages; avg28: GarminDayAverages };
+/**
+ * How far the mean of a measure over a window of days moves from one such window to the next in the athlete's own record, taken over the weeks
+ * before the days it is judged on: what is usual for them, and so how far from it is more than their ordinary variation.
+ */
+export type OwnSpread = { mean: number; sd: number; windows: number };
+export type OwnVariation = Partial<Record<"hrvMs" | "restingBpm" | "sleepHours", { w3: OwnSpread | null; w7: OwnSpread | null }>>;
+export type GarminHealth = { days: GarminDay[]; avg7: GarminDayAverages; avg28: GarminDayAverages; /** From the athlete's own record; absent when it is too short to say. */ own?: OwnVariation };
+
+/** How far back the athlete's own variation is taken from, and how many windows and days in a window it takes to say anything about it. */
+export const OWN_VARIATION_DAYS = 90;
+export const OWN_MIN_WINDOWS = 20;
+const OWN_MIN_SHARE_OF_WINDOW = 0.6;
+
+/** The spread of window means of `pick` over the windows of `size` days that end before the last `size` days up to `asOf`. Null when the record is too thin. */
+export function ownSpread(days: readonly GarminDay[], pick: (day: GarminDay) => number | null, size: number, asOf: string): OwnSpread | null {
+  const byDate = new Map(days.map((day) => [day.date, pick(day)]));
+  const means: number[] = [];
+  for (let back = size; back <= OWN_VARIATION_DAYS - size; back++) {
+    const values: number[] = [];
+    for (let offset = 0; offset < size; offset++) {
+      const value = byDate.get(addDaysToYmd(asOf, -(back + offset)));
+      if (value !== undefined && value !== null) values.push(value);
+    }
+    if (values.length >= Math.ceil(size * OWN_MIN_SHARE_OF_WINDOW)) means.push(values.reduce((sum, value) => sum + value, 0) / values.length);
+  }
+  if (means.length < OWN_MIN_WINDOWS) return null;
+  const mean = means.reduce((sum, value) => sum + value, 0) / means.length;
+  const sd = Math.sqrt(means.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (means.length - 1));
+  return { mean: round(mean, 2), sd: round(sd, 2), windows: means.length };
+}
+
+function ownVariation(days: readonly GarminDay[], asOf: string): OwnVariation | undefined {
+  const out: OwnVariation = {};
+  const picks = { hrvMs: (day: GarminDay) => day.hrvMs, restingBpm: (day: GarminDay) => day.restingBpm, sleepHours: (day: GarminDay) => day.sleepHours } as const;
+  for (const key of Object.keys(picks) as (keyof typeof picks)[]) {
+    const w3 = ownSpread(days, picks[key], 3, asOf);
+    const w7 = ownSpread(days, picks[key], 7, asOf);
+    if (w3 || w7) out[key] = { w3, w7 };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 export type GarminSummary = {
   asOf: string;
@@ -155,6 +195,6 @@ export function garminSummaryFromExport(raw: Record<string, unknown>, rules?: re
     activities: recent,
     weeks: load.map((week) => ({ weekStart: week.weekStart, sessions: week.sessions, minutes: { ...emptyMinutes(), ...Object.fromEntries(Object.entries(week.byModality).map(([key, value]) => [key, Math.round(value as number)])) } })),
     baselineWeeklyMinutes: baselineWeekMinutes(load, asOf),
-    health: days.length === 0 ? null : { days: within(HEALTH_DAYS), avg7: averages(within(7)), avg28: averages(within(28)) },
+    health: days.length === 0 ? null : { days: within(HEALTH_DAYS), avg7: averages(within(7)), avg28: averages(within(28)), ...(() => { const own = ownVariation(days, asOf); return own ? { own } : {}; })() },
   };
 }

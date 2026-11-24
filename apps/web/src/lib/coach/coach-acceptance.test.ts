@@ -30,7 +30,7 @@ const INITIAL: CoachPlan = {
   detailedWeeks: [0, 1, 2, 3].map((index) => calmWeek(weekOf(index))),
 };
 
-const READY: PlanVsActual["readiness"] = { asOf: "2027-01-24", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
+const READY: PlanVsActual["readiness"] = { asOf: "2027-01-24", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], flags: [], basis: "defaults", figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
 /** A week in which everything planned was done and recovery was steady. */
 const calm = (missed = 0): PlanVsActual => ({
   asOf: "2027-01-24", flags: [], readiness: READY, running: { weeklyMinutes: [], lastWeekVsBeforePct: null },

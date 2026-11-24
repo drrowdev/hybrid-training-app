@@ -13,8 +13,10 @@ const plan: Pick<CoachPlan, "detailedWeeks"> = {
   detailedWeeks: [{ weekStart: "2027-01-18", days: { Mon: [s("strength", 60)], Tue: [s("run", 40, "easy")], Thu: [s("hyrox", 45)], Sat: [s("run", 60, "easy")] } }],
 };
 const act = (date: string, modality: GarminModality, minutes: number) => ({ date, modality, minutes, km: null, paceSecPerKm: null, swimPaceSecPer100m: null, laps: [], inApp: false, heart: null });
+/** Five recent days that average what the week does, as a summary built from a real export holds them. */
+const recentDays = (hrv: number, rest: number, sleep: number) => ["2027-01-20", "2027-01-21", "2027-01-22", "2027-01-23", "2027-01-24"].map((date) => ({ date, sleepHours: sleep, sleepBpm: null, restingBpm: rest, hrvMs: hrv, hrvStatus: null, stress: null }));
 const health = (hrv7: number, hrv28: number, rest7 = 50, rest28 = 50, sleep7 = 7.2): GarminSummary["health"] => ({
-  days: [], avg7: { sleepHours: sleep7, sleepBpm: null, restingBpm: rest7, hrvMs: hrv7, stress: null }, avg28: { sleepHours: 7, sleepBpm: null, restingBpm: rest28, hrvMs: hrv28, stress: null },
+  days: recentDays(hrv7, rest7, sleep7), avg7: { sleepHours: sleep7, sleepBpm: null, restingBpm: rest7, hrvMs: hrv7, stress: null }, avg28: { sleepHours: 7, sleepBpm: null, restingBpm: rest28, hrvMs: hrv28, stress: null },
 });
 const garmin = (activities: GarminSummary["activities"], h: GarminSummary["health"] = health(60, 60)): GarminSummary => ({ asOf: "2027-01-24", activities, weeks: [], baselineWeeklyMinutes: null, health: h });
 const rpe = (recent: number, before: number): TrainingSummary => ({

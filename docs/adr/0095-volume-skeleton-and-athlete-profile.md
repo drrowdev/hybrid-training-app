@@ -289,8 +289,8 @@ evaluator and audit enforce (DC-K4 safety rails), the weekly layout of a block, 
 vocabulary of what an athlete can tell the coach. Still written, and to be replaced by what
 the athlete's record and words hold: what each kind of event asks of training (`KIND_PROFILES`;
 a marathon or a triathlon is planned as a general event), the growth, taper and easier-week
-shares, which are not fitted to how this athlete has responded to past blocks, the readiness
-thresholds, which are the same numbers for everyone.
+shares, which are not fitted to how this athlete has responded to past blocks. Readiness is
+no longer one of them: see below.
 ## Review of this design by a second model (2026-11-24)
 
 The owner asked why coaching judgment was written into constants and for the plan to be
@@ -385,6 +385,20 @@ criticised by another model. The review's findings, and what was done with them:
   Breaking the gate, or the way a stated limit reaches the plan, fails the harness.
   What it does not show is that the plans are good coaching: that needs a judge that is blind to
   the planner's own scores and, in the end, results.
+- **Readiness is judged against the athlete''s own variation, in one place.** HRV, resting heart
+  rate and sleep over the last seven days are set against the usual spread of the athlete''s own
+  seven-day means over the weeks before (`own` in the watch summary, from up to 90 days and at
+  least 20 windows), and flagged at 1.5 of their own variations, with a floor of what the watch can
+  tell apart (2 ms, 1 bpm, a quarter of an hour). An illness is a sudden change, so the last three
+  days are set against the 28 days just before them, at 2 variations; a decline of weeks is a
+  sustained low reading, not an illness coming on. With too short a record the old fixed
+  thresholds apply and the reasons say so (`basis`). The weekly review took its own copy of the
+  thresholds; it now takes the flags readiness raised. The 1.5 and 2 are defaults with no
+  calibration; what changed is that they are measured in the athlete''s own variation, so the
+  same drop is a flag for an athlete whose HRV hardly moves and not for one whose HRV swings.
+  On the owner''s record this reads his resting heart rate, which varies by under a beat, 1.6
+  above his usual: with last week''s load at twice the three before it, the state is recover and
+  the first week is eased to 70%, where the fixed thresholds gave 85%.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete

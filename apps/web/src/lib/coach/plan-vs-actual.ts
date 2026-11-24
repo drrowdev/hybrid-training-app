@@ -49,9 +49,6 @@ const round = (value: number, places = 1) => Math.round(value * 10 ** places) / 
 const mean = (values: number[]) => (values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length);
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
-const HRV_DOWN_PCT = -10;
-const RESTING_UP_BPM = 4;
-const SLEEP_SHORT_HOURS = 6.5;
 const RPE_UP = 1;
 const LOW_ADHERENCE = 0.7;
 const AHEAD_ADHERENCE = 0.95;
@@ -111,10 +108,9 @@ export function planVsActual(plan: Pick<CoachPlan, "detailedWeeks">, garmin: Gar
     sessionRpe: { recent: recentRpe, before: before === null ? null : round(before), change: recentRpe === null || before === null ? null : round(recentRpe - before) },
   };
 
-  const flags: ReviewFlag[] = [];
-  if (signals.hrv.changePct !== null && signals.hrv.changePct <= HRV_DOWN_PCT) flags.push("hrv_down");
-  if (signals.restingHr.change !== null && signals.restingHr.change >= RESTING_UP_BPM) flags.push("resting_hr_up");
-  if (signals.sleepHours.last7 !== null && signals.sleepHours.last7 < SLEEP_SHORT_HOURS) flags.push("sleep_short");
+  // The recovery readings are judged once, in readiness, against the athlete's own usual variation or the defaults; what is flagged here is what it flagged.
+  const readiness = readinessFromGarmin(garmin, asOf);
+  const flags: ReviewFlag[] = readiness.flags.filter((flag): flag is "hrv_down" | "resting_hr_up" | "sleep_short" => flag === "hrv_down" || flag === "resting_hr_up" || flag === "sleep_short");
   if (signals.sessionRpe.change !== null && signals.sessionRpe.change >= RPE_UP) flags.push("rpe_up");
   const planned = weeks.reduce((sum, week) => sum + week.planned.minutes, 0);
   const done = weeks.reduce((sum, week) => sum + week.actual.minutes, 0);
@@ -128,5 +124,5 @@ export function planVsActual(plan: Pick<CoachPlan, "detailedWeeks">, garmin: Gar
   const before2 = Math.max(0, ...runWeeks.slice(-3, -1).map((week) => week.minutes));
   const running: Running = { weeklyMinutes: runWeeks.slice(-6), lastWeekVsBeforePct: lastRun && before2 > 0 ? round((lastRun.minutes - before2) / before2 * 100) : null };
   if (lastRun && lastRun.minutes >= RUN_RAMP_FROM_MINUTES && before2 > 0 && lastRun.minutes > before2 * RUN_RAMP_HIGH) flags.push("run_ramp_high");
-  return { asOf, weeks, signals, flags, readiness: readinessFromGarmin(garmin, asOf), running };
+  return { asOf, weeks, signals, flags, readiness, running };
 }

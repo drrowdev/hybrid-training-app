@@ -14,7 +14,7 @@ const plan = (weeks: CoachPlan["detailedWeeks"]): CoachPlan => ({
   phases: [{ name: "Base", startDate: "2027-01-18", endDate: "2027-03-14", emphasis: ["base"], weeklyHours: 5, rationale: "Build." }], detailedWeeks: weeks,
 });
 const before = plan([week("2027-01-25", [60, 40, 60]), week("2027-02-01", [60, 40, 60]), week("2027-02-08", [60, 40, 60])]);
-const READY: PlanVsActual["readiness"] = { asOf: "2027-01-31", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
+const READY: PlanVsActual["readiness"] = { asOf: "2027-01-31", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], flags: [], basis: "defaults", figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
 const review = (flags: PlanVsActual["flags"], missed = 0, readiness: PlanVsActual["readiness"] = READY): PlanVsActual => ({
   asOf: "2027-01-31", flags, readiness, running: { weeklyMinutes: [], lastWeekVsBeforePct: null },
   weeks: [{ weekStart: "2027-01-25", planned: { sessions: 3, minutes: 160 }, actual: { sessions: 3 - missed, minutes: 160 }, missed: Array.from({ length: missed }, (_, index) => ({ where: `2027-01-25 Mon #${index}`, title: "x", modality: "strength" as const, minutes: 60 })), extra: [], adherence: 1 }],
