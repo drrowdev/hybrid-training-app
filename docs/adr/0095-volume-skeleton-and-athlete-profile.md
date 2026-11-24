@@ -71,6 +71,15 @@ coach had never been given the athlete's sex, age, height or years of training.
   effort, and the result is turned back into minutes the coach can prescribe,
   then held to the evaluator's rules in minutes. A cheap class no longer
   inflates the typical week or uses up room that hard work needs.
+- **What the coach plans, and what the year shows.** With 23 months of
+  history in hand, a named class is its own modality (`class`) and is the skeleton's
+  mobility; what the coach does not plan (cycling, hiking, skiing, racket sports,
+  HIIT) is left out of the skeleton's weeks, so a ski trip is not read as
+  mobility. What a minute costs comes from the whole history, not the last
+  weeks. `demonstratedPeaks` finds the most the athlete sustained in each
+  modality (the best four weeks in a row over the last year), a modality may be
+  built up to that, and one far below it is rebuilt faster, up to three times its
+  usual rate. The whole week's ceiling still decides how much room there is.
 - **A history backfill, written and tested** (`garmin/backfill.ts`,
   `garmin:backfill`). A first dry run by the owner (nothing written) found that
   Garmin returns nothing before 30 December 2024: 13 empty windows, then 106
@@ -98,7 +107,7 @@ coach had never been given the athlete's sex, age, height or years of training.
 
 ## Not done
 
-- **The modality mix follows the athlete's history, not the goal.** An athlete
+- **The modality mix still follows the athlete's history, not the goal.** An athlete
   who runs and does station work little gets a skeleton that keeps them small.
   The head coach can move minutes in the detailed weeks with a reason, but a
   goal-driven target mix (a short, voted macro step before the skeleton) is the

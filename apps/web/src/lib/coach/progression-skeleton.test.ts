@@ -137,6 +137,19 @@ describe("progression skeleton", () => {
     for (const week of weighed.weeks) expect(week.effort).toBeLessThanOrEqual(weighed.baseline.effort * 1.25 + 25);
   });
 
+  it("rebuilds a modality the athlete has let slip faster, within the room the whole week allows, and no further than they have sustained", () => {
+    const given = { ...CASES[0]!, recent: steady(8, { strength: 120, run: 30, swim: 60 }) };
+    const usual = buildSkeleton(given);
+    const sustained = buildSkeleton({ ...given, demonstrated: { run: 120 } });
+    const peakRun = (skeleton: Skeleton) => Math.max(...skeleton.weeks.map((week) => week.minutes.run));
+    expect(peakRun(usual)).toBeLessThanOrEqual(45);
+    expect(peakRun(sustained)).toBeGreaterThan(peakRun(usual) + 5);
+    expect(peakRun(sustained)).toBeLessThanOrEqual(120);
+    const total = (skeleton: Skeleton) => Math.max(...skeleton.weeks.map((week) => week.total));
+    expect(total(sustained)).toBeLessThanOrEqual(total(usual) + 10);
+    expect(findingsOf(given, sustained)).toEqual([]);
+  });
+
   it("lays a plan with two races out with a taper and race week for each, and a recovery week after the first", () => {
     const skeleton = buildSkeleton(CASES[4]!);
     expect(skeleton.weeks.filter((week) => week.race).map((week) => week.weekStart)).toEqual(["2026-12-14", "2027-04-12"]);

@@ -21,13 +21,13 @@ const KIND_LABEL: Record<SkeletonKind, string> = { build: "Build", deload: "Delo
 export type SkeletonFinding = { level: "fail" | "warn" | "info"; code: string; where: string; detail: string };
 
 /**
- * The athlete's complete weeks by modality, oldest first. Station work, rowing and cycling count as HYROX work,
- * and walks and classes as mobility.
+ * The athlete's complete weeks by modality, oldest first. Station work, HYROX-style sessions and rowing count as HYROX work, and a class
+ * the athlete named as mobility. Cycling, hiking, skiing, racket sports and the like are not the coach's to plan and are left out.
  */
 export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): ModalityMinutes[] {
   const by = (week: LoadWeek, ...keys: (keyof LoadWeek["byModality"])[]) => Math.round(keys.reduce((sum, key) => sum + (week.byModality[key] ?? 0), 0));
   return [...load].filter((week) => addDaysISO(week.weekStart, 6) <= asOf).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((week) => ({
-    strength: by(week, "strength"), run: by(week, "run"), swim: by(week, "swim"), hyrox: by(week, "hyrox", "row", "bike"), mobility: by(week, "other", "walk"),
+    strength: by(week, "strength"), run: by(week, "run"), swim: by(week, "swim"), hyrox: by(week, "hyrox", "row"), mobility: by(week, "class"),
   }));
 }
 
@@ -35,7 +35,27 @@ export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): 
 export const LOAD_PER_MINUTE = 0.6;
 /** Minutes of watch activities with a training load a modality needs before its own cost is trusted over 1. */
 const MIN_WEIGHED_MINUTES = 120;
-const GARMIN_OF: Record<keyof ModalityMinutes, (keyof LoadWeek["byModality"])[]> = { strength: ["strength"], run: ["run"], swim: ["swim"], hyrox: ["hyrox", "row", "bike"], mobility: ["other", "walk"] };
+const GARMIN_OF: Record<keyof ModalityMinutes, (keyof LoadWeek["byModality"])[]> = { strength: ["strength"], run: ["run"], swim: ["swim"], hyrox: ["hyrox", "row"], mobility: ["class"] };
+
+/** How many of the athlete's last weeks are searched for what they have already sustained, and how many in a row count as sustained. */
+const DEMONSTRATED_WEEKS = 52;
+const SUSTAINED_WEEKS = 4;
+
+/**
+ * The most the athlete has sustained in each modality: the best mean of four weeks in a row over the last year, in minutes a week.
+ * A plan may build a modality back towards this, which the last few weeks alone cannot show.
+ */
+export function demonstratedPeaks(load: readonly LoadWeek[], asOf: string): ModalityMinutes {
+  const weeks = recentWeeksByModality(load, asOf).slice(-DEMONSTRATED_WEEKS);
+  const peaks = { strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0 } as ModalityMinutes;
+  for (const key of MODALITIES) {
+    for (let at = 0; at + SUSTAINED_WEEKS <= weeks.length; at++) {
+      const mean = weeks.slice(at, at + SUSTAINED_WEEKS).reduce((sum, week) => sum + week[key], 0) / SUSTAINED_WEEKS;
+      peaks[key] = Math.max(peaks[key], Math.round(mean / 5) * 5);
+    }
+  }
+  return peaks;
+}
 
 /**
  * What a minute of each modality costs the athlete against a minute of ordinary moderate training, from the training load their

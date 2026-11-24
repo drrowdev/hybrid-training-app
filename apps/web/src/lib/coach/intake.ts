@@ -16,7 +16,7 @@ const region = (area: unknown): string => String(area).replace(/\s*\([^)]*\)/g, 
 export function watchRulesFromIntake(intake: Row): WatchRule[] {
   const entries = Array.isArray(intake["watchClassification"]) ? (intake["watchClassification"] as Row[]) : [];
   const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
-  return entries.filter((entry) => reported(entry) && typeof entry["sport"] === "string" && GARMIN_MODALITIES.includes(entry["otherwise"] as GarminModality)).map((entry) => ({
+  return entries.filter((entry) => reported(entry) && typeof entry["sport"] === "string" && GARMIN_MODALITIES.includes(entry["otherwise"] as GarminModality) && entry["otherwise"] !== "class").map((entry) => ({
     sport: String(entry["sport"]).toLowerCase(),
     otherwise: entry["otherwise"] as GarminModality,
     classes: (Array.isArray(entry["classes"]) ? (entry["classes"] as Row[]) : []).filter((slot) =>

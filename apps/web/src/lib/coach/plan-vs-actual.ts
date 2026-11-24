@@ -11,7 +11,7 @@ const COUNTS_AS: Record<Modality, readonly GarminModality[]> = {
   strength: ["strength"],
   hyrox: ["hyrox", "strength", "row", "other"],
   swim: ["swim"],
-  mobility: ["other", "walk"],
+  mobility: ["class", "other", "walk"],
 };
 /** A session done a day early or late still counts. */
 const SHIFT_DAYS = 1;

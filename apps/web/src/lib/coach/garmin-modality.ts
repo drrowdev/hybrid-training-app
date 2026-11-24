@@ -1,14 +1,15 @@
 /** The sports the coach reasons about, and how a Garmin activity type maps onto them. */
-export type GarminModality = "run" | "bike" | "swim" | "row" | "strength" | "walk" | "hyrox" | "other";
-export const GARMIN_MODALITIES: readonly GarminModality[] = ["run", "bike", "swim", "row", "strength", "walk", "hyrox", "other"];
+/** `class` is a scheduled class the athlete named (gymnastics on Wednesday evenings); `other` is any sport the coach does not plan. */
+export type GarminModality = "run" | "bike" | "swim" | "row" | "strength" | "walk" | "hyrox" | "class" | "other";
+export const GARMIN_MODALITIES: readonly GarminModality[] = ["run", "bike", "swim", "row", "strength", "walk", "hyrox", "class", "other"];
 
 /** An in-app session this close to a Garmin activity's start is the same session. */
 export const SAME_SESSION_MINUTES = 30;
 
 /**
  * What the athlete says about a watch sport that does not say what the session was: indoor cardio, for one athlete, is a
- * gymnastics class on Wednesday evenings and HYROX-style work otherwise. Sessions inside a class slot keep their usual
- * modality; the rest count as `otherwise`.
+ * gymnastics class on Wednesday evenings and HYROX-style work otherwise. Sessions inside a class slot are a `class`; the rest
+ * count as `otherwise`.
  */
 export type WatchRule = {
   sport: string;
@@ -41,7 +42,7 @@ export function classifyActivity(sport: string, startedAt: string, rules: readon
   if (!rule) return base;
   const when = localTime(startedAt, timeZone);
   const inClass = when !== null && rule.classes.some((slot) => slot.weekday === when.weekday && when.minutes >= clock(slot.from) && when.minutes <= clock(slot.to));
-  return inClass ? base : rule.otherwise;
+  return inClass ? "class" : rule.otherwise;
 }
 
 export const WATCH_WEEKDAYS: readonly string[] = WEEKDAYS;

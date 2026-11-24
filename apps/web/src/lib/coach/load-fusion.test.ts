@@ -62,7 +62,7 @@ describe("fused weekly load", () => {
         watch("2026-11-18T08:00:00Z", "indoor_cardio", 30), // Wednesday 10:00: before the class
       ],
     }), 12, rules);
-    expect(week(load, "2026-11-16").byModality).toEqual({ other: 76, hyrox: 50 });
+    expect(week(load, "2026-11-16").byModality).toEqual({ class: 76, hyrox: 50 });
     expect(week(fusedWeeklyLoad(exportOf({ garmin_activities: [watch("2026-11-17T12:36:00Z", "indoor_cardio", 20)] })), "2026-11-16").byModality).toEqual({ other: 20 });
   });
 

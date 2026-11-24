@@ -12,6 +12,8 @@ import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 export const GROWTH: ModalityMinutes = { strength: 0.015, run: 0.04, hyrox: 0.06, swim: 0, mobility: 0 };
 /** What a modality may grow to, as a multiple of the athlete's recent weekly minutes. */
 export const PEAK_FACTOR: ModalityMinutes = { strength: 1.15, run: 1.5, hyrox: 2.5, swim: 1, mobility: 1 };
+/** A modality below what the athlete has sustained is rebuilt faster, by up to this much more of its usual rate, the further below it is. */
+const REBUILD_BOOST_MAX = 2;
 /** Growth is never more than this multiple of GROWTH: a modality still rises well under what the evaluator allows in a week. */
 export const GROWTH_SCALE_MAX = 2;
 /** The whole week at its peak, as a multiple of the athlete's typical week; the audit warns above 1.3. */
@@ -72,6 +74,8 @@ export type SkeletonInput = {
    * judged on effort, so minutes of an easy modality do not use up room that hard work needs. 1 for every modality when not given.
    */
   weights?: ModalityMinutes;
+  /** The most of each modality the athlete has sustained, in minutes a week. A modality may be built up to this as well as to its usual multiple of the typical week. */
+  demonstrated?: Partial<ModalityMinutes>;
   /** The readiness load factor: below 1 the first week is that share of the typical week, and the weeks after climb back to it. */
   startFactor?: number;
 };
@@ -136,6 +140,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const weigh = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, (minutes[key] ?? 0) * weights[key]])) as ModalityMinutes;
   const unweigh = (effort: ModalityMinutes): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(effort[key] / weights[key])])) as ModalityMinutes;
   const recent = input.recent.map(weigh);
+  const demonstrated = weigh(input.demonstrated ?? {});
   const baseline = baselineFrom(recent);
   if (baseline.total <= 0) throw new Error("A skeleton needs some recent training to start from.");
   const cap = input.maxWeeklyMinutes ?? DEFAULT_MAX_WEEKLY_MINUTES;
@@ -236,8 +241,9 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
             const shown = round5(chain[key]);
             const step = key === "run" ? Math.max(RUN_CLIMB_MINUTES, shown * (RUN_CLIMB - 1)) : Math.max(CLIMB_MIN_MINUTES, shown * (CLIMB - 1));
             const reach = shown + Math.max(5, Math.floor(step / 5) * 5);
-            const grown = index === 0 ? from : Math.min(from * (1 + GROWTH[key] * scale), Math.max(reach, from));
-            const limit = Math.max(baseline[key], key === "hyrox" ? HYROX_FLOOR : 0) * PEAK_FACTOR[key];
+            const gap = demonstrated[key] > 0 ? Math.min(REBUILD_BOOST_MAX, Math.max(0, demonstrated[key] / Math.max(from, 1) - 1)) : 0;
+            const grown = index === 0 ? from : Math.min(from * (1 + GROWTH[key] * scale * (1 + gap)), Math.max(reach, from));
+            const limit = Math.max(Math.max(baseline[key], key === "hyrox" ? HYROX_FLOOR : 0) * PEAK_FACTOR[key], demonstrated[key]);
             if (grown > limit + 0.5) clipped = true;
             next[key] = Math.min(grown, limit);
           }

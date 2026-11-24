@@ -127,7 +127,7 @@ describe("coach outbound policy", () => {
         laps: [{ durationS: 300, distanceM: 1000 }], inApp: false,
         heart: { avgBpm: 148, maxBpm: 171, aerobicEffect: 3.2, anaerobicEffect: 0.4 },
       }],
-      weeks: [{ weekStart: "2026-11-16", sessions: 1, minutes: { run: 50, bike: 0, swim: 0, row: 0, strength: 0, walk: 0, hyrox: 0, other: 0 } }],
+      weeks: [{ weekStart: "2026-11-16", sessions: 1, minutes: { run: 50, bike: 0, swim: 0, row: 0, strength: 0, walk: 0, hyrox: 0, class: 0, other: 0 } }],
       baselineWeeklyMinutes: 300,
       health: {
         days: [{ date: "2026-11-20", sleepHours: 7.2, sleepBpm: 52, restingBpm: 47, hrvMs: 62, hrvStatus: "BALANCED", stress: 28 }],

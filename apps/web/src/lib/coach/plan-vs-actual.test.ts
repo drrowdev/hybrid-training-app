@@ -57,7 +57,7 @@ describe("plan versus actual", () => {
   });
 
   it("flags a week of running that rose more than 15% over the larger of the two before it, whoever programmed it", () => {
-    const minutes = (run: number) => ({ run, bike: 0, swim: 0, row: 0, strength: 0, walk: 0, hyrox: 0, other: 0 });
+    const minutes = (run: number) => ({ run, bike: 0, swim: 0, row: 0, strength: 0, walk: 0, hyrox: 0, class: 0, other: 0 });
     const weeks = (runs: number[]) => runs.map((run, index) => ({ weekStart: ["2026-12-28", "2027-01-04", "2027-01-11"][index]!, sessions: 2, minutes: minutes(run) }));
     const withWeeks = (runs: number[]) => ({ ...garmin([]), weeks: weeks(runs) });
     const steep = planVsActual(plan, withWeeks([60, 60, 80]), null, ASOF);
