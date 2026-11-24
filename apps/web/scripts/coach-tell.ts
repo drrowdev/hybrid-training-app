@@ -10,6 +10,7 @@ import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { describeAbsence, limitOn } from "../src/lib/coach/limits";
 import { DAYS } from "../src/lib/coach/plan-eval";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
+import { describeAccount, seasonAccount } from "../src/lib/coach/season-account";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { rideCapacity } from "../src/lib/coach/skeleton-plan";
@@ -141,6 +142,7 @@ async function main(): Promise<void> {
       const peak = (revision: typeof head) => Math.max(...revision.skeleton.weeks.map((week) => week.total));
       console.log(`roadmap: ${patched.duplicate ? `already at ${now.id}` : `${head.id} -> ${now.id} (${now.cause.kind})`}; busiest week ${peak(head)} -> ${peak(now)} min; away from the first revision: ${MODALITIES.map((key) => `${key} ${now.drift[key]}`).join(", ")}`);
       if (!patched.duplicate) revised = { ...state, roadmap: patched.roadmap };
+      for (const line of describeAccount(seasonAccount(now))) console.log(`  ${line}`);
     } else if (patched.reason === "needs-candidate") console.log(`roadmap: the season has to be proposed again (coach:roadmap --send --revise), because ${patched.detail.join("; ")}`);
     else if (patched.reason === "unchanged") console.log(`roadmap: ${head.id} stays; ${patched.detail.join("; ")}`);
     else console.log(`roadmap: ${head.id} stays, because the weeks this makes fail: ${patched.detail.join("; ")}`);

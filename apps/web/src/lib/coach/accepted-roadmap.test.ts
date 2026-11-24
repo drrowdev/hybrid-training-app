@@ -12,7 +12,8 @@ import { buildSkeleton } from "./progression-skeleton";
 import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, withRoadmapPlan } from "./roadmap-ask";
 import { SKELETON_RULES } from "./coach-prompts";
 import { checkSkeleton, withSkeleton } from "./skeleton-plan";
-import { checkCandidate, fitTo, reconcileCandidate, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { describeAccount, seasonAccount } from "./season-account";
+import { checkCandidate, fitTo, reconcileCandidate, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { planFromSkeleton, skeletonFindings } from "./skeleton-contract";
 
 /**
@@ -109,6 +110,48 @@ describe("a roadmap the coach proposes and code accepts", () => {
   });
 });
 
+describe("what the season reaches against what the coach asked and what the events ask", () => {
+  const riding = (facts: RoadmapFacts = FACTS, asked: RoadmapCandidate = candidate()) => seasonAccount(headOf(accepted(acceptCandidate(asked, context({}, facts))).roadmap));
+
+  it("says where the longest ride fell short of the one asked for, and what held it back: the week's riding or the longest ride that fits", () => {
+    const sharing = riding();
+    expect(sharing.longRide).toMatchObject({ asked: 200, because: "riding share" });
+    expect(sharing.longRide!.reaches).toBeLessThan(200);
+    expect(riding({ ...FACTS, maxLongRideMinutes: 40 }).longRide).toMatchObject({ asked: 200, reaches: 40, because: "session limit" });
+  });
+
+  it("says where a modality peaks below the peak asked, and why: how fast a week can build, or the time there is", () => {
+    const eager = candidate();
+    eager.phases = eager.phases.map((entry) => (entry.role === "build" ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, value! * 4])) } : entry));
+    const fast = riding(FACTS, eager).weeks;
+    expect(fast.find((entry) => entry.modality === "bike")).toMatchObject({ because: "ramp" });
+    expect(riding({ ...FACTS, maxWeeklyMinutes: 300 }).weeks.map((entry) => entry.because)).toContain("weekly time");
+    for (const entry of fast) expect(entry.asked - entry.reaches).toBeGreaterThanOrEqual(10);
+    // Cut twice, first by how fast it can build and then by the time, it is the larger cut that is named.
+    expect(riding({ ...FACTS, maxWeeklyMinutes: 300 }, eager).weeks.find((entry) => entry.modality === "bike")).toMatchObject({ because: "ramp" });
+  });
+
+  it("names what cut the week that was meant to be the peak, not a smaller cut nearer the plan's own peak", () => {
+    const revision = headOf(accepted(acceptCandidate(candidate(), context())).roadmap);
+    const peak = Math.max(...revision.skeleton.weeks.map((week) => week.minutes.bike));
+    const cut = (weekStart: string, proposed: number, used: number, because: Reconciliation["because"]): Reconciliation => ({ weekStart, modality: "bike", proposed, used, because });
+    const account = seasonAccount({ ...revision, intents: [{ ...revision.intents[0]!, targets: { bike: peak + 100 } }], reconciled: [cut("2027-06-14", peak + 100, peak, "ramp"), cut("2027-06-07", peak + 20, peak + 5, "weekly time")] });
+    expect(account.weeks.find((entry) => entry.modality === "bike")).toMatchObject({ asked: peak + 100, reaches: peak, because: "ramp" });
+  });
+  it("claims nothing was asked of a plan code built itself, and gives the length of the event with where the figure comes from", () => {
+    const own = seasonAccount(headOf(startFromCandidateOrBaseline(undefined, context()).roadmap));
+    expect(own.weeks).toEqual([]);
+    expect(own.longRide).toBeUndefined();
+    const text = describeAccount(own).join("\n");
+    expect(text).toContain("814");
+    expect(text).toContain("no basis");
+    const known = describeAccount(seasonAccount(headOf(accepted(acceptCandidate(candidate(), context({}, { ...FACTS, events: EVENTS.map((event) => (event.kind === "ride" ? { ...event, minutesBasis: "rides" as const } : event)) }))).roadmap)));
+    const ride = known.find((line) => line.includes("814"))!;
+    expect(ride).toContain("pace of your own long rides");
+    const longest = Math.max(...headOf(accepted(acceptCandidate(candidate(), context())).roadmap).skeleton.weeks.map((week) => week.longRide ?? 0));
+    expect(ride).toContain(`${Math.round((longest / 814) * 100)}%`);
+  });
+});
 describe("a candidate that is not a plan is refused whole, and what it says of itself is not read", () => {
   it("refuses one that leaves a gap, ends early, misses an event's week or has no taper there, with the reasons", () => {
     const gap = candidate();
@@ -573,7 +616,8 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
       for (const key of MODALITIES) expect(week.minutes[key], `${key} in ${week.weekStart}`).toBeLessThanOrEqual(plain.weeks[index + 1]!.minutes[key]);
       expect(week.minutes.mobility, week.weekStart).toBeGreaterThanOrEqual(75);
     }
-    expect(eased.skeleton.weeks.map((week) => week.race)).toEqual(plain.weeks.map((week) => week.race));    expect(eased.reconciled.filter((entry) => entry.because === "readiness").length).toBeGreaterThan(0);
+    expect(eased.skeleton.weeks.map((week) => week.race)).toEqual(plain.weeks.map((week) => week.race));
+    expect(eased.reconciled.filter((entry) => entry.because === "readiness").length).toBeGreaterThan(0);
     const phase = eased.skeleton.phases.find((entry) => entry.startDate === facts.start)!;
     expect(phase.weeklyHours).toBeLessThanOrEqual(plain.phases.find((entry) => entry.startDate === facts.start)!.weeklyHours);
     // Recovering well, or nothing known, changes nothing; recovering very badly is eased to a floor and no further.

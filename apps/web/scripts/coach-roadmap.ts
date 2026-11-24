@@ -8,6 +8,7 @@ import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { intakeToLedger } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
+import { describeAccount, seasonAccount } from "../src/lib/coach/season-account";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
 import { checkCandidate, stableId } from "../src/lib/coach/roadmap-candidate";
 import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "../src/lib/coach/roadmap-ask";
@@ -97,6 +98,7 @@ async function main(): Promise<void> {
   });
   console.log("\npeak week by modality, roadmap vs skeleton: " + MODALITIES.map((key) => `${key} ${Math.max(...revision.skeleton.weeks.map((week) => week.minutes[key]))}/${Math.max(...skeleton.weeks.map((week) => week.minutes[key]))}`).join(", "));
   console.log(`longest ride: roadmap ${Math.max(0, ...revision.skeleton.weeks.map((week) => week.longRide ?? 0))}, skeleton ${Math.max(0, ...skeleton.weeks.map((week) => week.longRide ?? 0))}; the event asks about ${built.events.find((event) => event.kind === "ride")?.minutes ?? "-"} min`);
+  console.log("\nwhat the plan reaches:\n  " + describeAccount(seasonAccount(revision)).join("\n  "));
   const byReason = new Map<string, number>();
   for (const entry of revision.reconciled) byReason.set(entry.because, (byReason.get(entry.because) ?? 0) + 1);
   console.log(`code changed ${revision.reconciled.length} proposed week numbers: ${[...byReason].map(([reason, count]) => `${reason} ${count}`).join(", ")}`);

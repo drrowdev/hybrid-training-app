@@ -587,7 +587,21 @@ with hand-written candidates, before any model is paid to write one.
   recovery is a different change and the same one sent twice is still committed once. The eased
   minutes are kept on the revision with the reason "readiness". The 30 percent floor and the
   straight-line easing are defaults, uncalibrated. Removing the easing, ignoring what is held, the
-  floor, or easing every week rather than the first each fails the test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  floor, or easing every week rather than the first each fails the test.- **What the season reaches is told against what the coach asked** (`season-account.ts`, printed by
+  `coach:roadmap` and `coach:tell`). The roadmap's own assumptions and tradeoffs are the coach's words
+  about its proposal, and code works the proposal into weeks; on the owner's record the coach wrote
+  of a 265-minute peak in riding with a 235-minute longest ride, and the weeks the athlete would
+  follow reach 240 and 170. The account is counted from the revision, never from what the coach said:
+  where each modality's busiest week and the longest ride fall short of the highest the coach asked
+  for by 10 minutes or more, what cut it (the largest cut to the week meant to be the peak), and the
+  event's estimated length with where that figure comes from (stated, the pace of the athlete's own
+  long rides, or an assumed pace) against the plan's longest ride as a share, with no verdict on
+  whether the athlete can do it. It also found a wrong label: a long ride held to its share of the
+  week's riding was recorded as a ramp cut, and is now "riding share" and marked as the long ride's
+  own. The 70 percent share a long ride may be of a week's riding is still a written default.
+  Tests vary the longest ride that fits and the time in a week, and fail if the long ride is not
+  marked, the label reverts, the smallest cut or the lowest week is read as the cause, the basis is
+  dropped or the share is left out.- **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
 ## Not done

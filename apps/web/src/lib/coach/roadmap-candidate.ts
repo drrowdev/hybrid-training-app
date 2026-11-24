@@ -52,7 +52,8 @@ export type RoadmapFacts = {
 };
 
 /** What code did to a proposed week and why: the proposal is never silently changed. */
-export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; because: "ramp" | "weekly time" | "held" | "session limit" | "easier" | "readiness" };
+/** `of` says the entry is the week's longest ride rather than its minutes. */
+export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; of?: "long ride"; because: "ramp" | "weekly time" | "held" | "session limit" | "riding share" | "easier" | "readiness" };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
@@ -164,7 +165,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         const start = previousLong ?? round5(minutes.bike * RIDE_LONG_OF_WEEK);
         const wanted = round5(start + ((phase.longRide - start) * (step + 1)) / inPhase.length);
         longRide = Math.max(0, Math.min(wanted, limit, round5(minutes.bike * RIDE_LONG_OF_WEEK)));
-        if (longRide < wanted - 9) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, because: wanted > limit ? "session limit" : "ramp" });
+        if (longRide < wanted - 9) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride", because: wanted > limit ? "session limit" : "riding share" });
         previousLong = longRide;
       }
       const race = races.some((date) => date >= weekStart && date <= addDaysISO(weekStart, 6));
