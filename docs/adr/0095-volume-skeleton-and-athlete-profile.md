@@ -601,7 +601,25 @@ with hand-written candidates, before any model is paid to write one.
   own. The 70 percent share a long ride may be of a week's riding is still a written default.
   Tests vary the longest ride that fits and the time in a week, and fail if the long ride is not
   marked, the label reverts, the smallest cut or the lowest week is read as the cause, the basis is
-  dropped or the share is left out.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  dropped or the share is left out.- **How much of a week's riding a long ride may be comes from the athlete's rides, not a written 70
+  percent** (`longRideShareFromExport`). The account above showed the plan's longest ride was held to
+  170 minutes by a fixed rule that a long ride is at most 70 percent of its week's riding, while the
+  owner's own record has single long rides at 100 percent of their weeks several times (271 in a
+  271-minute week, 382 in a 512-minute week). The share is now the middle of the longest ride's
+  share of the week, over every recorded week with a ride of two hours or more, when there are at
+  least three such weeks; it only raises the allowance above the 70 percent default, never lowers
+  it, and says whether it was measured or assumed. It travels on the skeleton and the roadmap's
+  facts (so the same change with another share is another change, committed as the next revision),
+  the roadmap prompt is told it, and the weeks the athlete cannot ride keep it. A second finding on
+  the way: putting what is held back into a week after an absence could leave a long ride longer
+  than the riding left in that week; it is now cut to what the week allows. On the owner's record
+  the roadmap's longest ride goes from 170 to 235 (what the coach asked), the code's changes of the
+  proposal from 30 to 7 numbers, and the code-built season's longest ride from 145 to 210; the
+  riding peak is still 240 against 265 asked, held by how fast a week can build. The 15 percent
+  step a week can climb and the 70 percent default are still written; the three-week minimum
+  and taking the middle are defaults. Ten mutations (the share lowering the allowance, two weeks
+  being enough, the maximum instead of the middle, the reconciliation, the skeleton, the resume
+  step, the held-floor cut, the facts, the patch and the brief each ignoring it) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
 ## Not done

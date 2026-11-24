@@ -1,7 +1,7 @@
 import { addDaysISO } from "@hta/domain";
 import type { TrainingEvent } from "./events";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { baselineFrom, heldToRamp, mondayOf, phasesOf, RIDE_LONG_OF_WEEK, weeksBetween, withCommitments, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
+import { baselineFrom, heldToRamp, mondayOf, phasesOf, longRideRoom, weeksBetween, withCommitments, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
 
 export const BASES = ["stated", "measured", "derived", "assumed", "unknown"] as const;
 /** Where a number a phase rests on comes from, so that an assumption is never taken for a fact. */
@@ -47,6 +47,8 @@ export type RoadmapFacts = {
   maxWeeklyMinutes?: number;
   /** The longest single ride they can fit in. */
   maxLongRideMinutes?: number;
+  /** The most of a week's riding its longest ride may be, from the athlete's own long-ride weeks; the default when not given. */
+  longRideShare?: number;
   /** Where the athlete is now when that is not their typical week: the last week they lived, for a plan that carries on from weeks already gone. */
   level?: Partial<ModalityMinutes>;
 };
@@ -162,9 +164,9 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], held[key])) note(key, Math.max(ramped[key], held[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");
       let longRide: number | undefined;
       if (phase.longRide !== undefined && minutes.bike > 0) {
-        const start = previousLong ?? round5(minutes.bike * RIDE_LONG_OF_WEEK);
+        const start = previousLong ?? longRideRoom(minutes.bike, facts.longRideShare);
         const wanted = round5(start + ((phase.longRide - start) * (step + 1)) / inPhase.length);
-        longRide = Math.max(0, Math.min(wanted, limit, round5(minutes.bike * RIDE_LONG_OF_WEEK)));
+        longRide = Math.max(0, Math.min(wanted, limit, longRideRoom(minutes.bike, facts.longRideShare)));
         if (longRide < wanted - 9) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride", because: wanted > limit ? "session limit" : "riding share" });
         previousLong = longRide;
       }
@@ -174,7 +176,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       level = minutes;
     });
   }  const phases = phasesOf(weeks, lastRace);
-  return { skeleton: { weeks, phases, baseline: { ...filled(baseline), total: baseline.total, effort: baseline.total } }, reconciled };
+  return { skeleton: { weeks, phases, baseline: { ...filled(baseline), total: baseline.total, effort: baseline.total }, ...(facts.longRideShare !== undefined ? { longRideShare: facts.longRideShare } : {}) }, reconciled };
 }
 
 /** A short name for a value that is the same whenever the value is the same, so that the same change sent twice is recognised without anyone keeping a counter. */

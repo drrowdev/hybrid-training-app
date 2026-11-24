@@ -158,9 +158,9 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   const facts: RoadmapFacts = {
     start: head.facts.start, events: head.facts.events, recent: head.facts.recent, held: change.facts.held ?? {},
     ...(change.facts.maxWeeklyMinutes !== undefined ? { maxWeeklyMinutes: change.facts.maxWeeklyMinutes } : {}),
-    ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}),
+    ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}), ...(change.facts.longRideShare !== undefined ? { longRideShare: change.facts.longRideShare } : {}),
   };
-  const factsChanged = !same(facts.maxWeeklyMinutes, head.facts.maxWeeklyMinutes) || !same(facts.maxLongRideMinutes, head.facts.maxLongRideMinutes) || !same(facts.held ?? {}, head.facts.held ?? {}) || !same(change.statedWeeklyMinutes, head.statedWeeklyMinutes);
+  const factsChanged = !same(facts.maxWeeklyMinutes, head.facts.maxWeeklyMinutes) || !same(facts.maxLongRideMinutes, head.facts.maxLongRideMinutes) || !same(facts.longRideShare, head.facts.longRideShare) || !same(facts.held ?? {}, head.facts.held ?? {}) || !same(change.statedWeeklyMinutes, head.statedWeeklyMinutes);
   const unavailable = byDate(change.unavailable);
   const absencesChanged = !same(unavailable, byDate(head.unavailable));
   if (!factsChanged && !absencesChanged) return { committed: false, reason: "unchanged", detail: ["nothing the plan is worked out from has changed"] };

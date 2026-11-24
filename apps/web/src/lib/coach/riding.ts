@@ -1,6 +1,8 @@
 import { addDaysISO } from "@hta/domain";
+import { mondayOfYmd } from "../dates";
 import { garminModality } from "./garmin-modality";
 import type { SpecialistBrief } from "./outbound";
+import { RIDE_LONG_OF_WEEK } from "./progression-skeleton";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -29,9 +31,8 @@ export type RidingHistory = {
 };
 const MIN_PACE_RIDES = 3;
 
-/** What the athlete's own recorded rides, indoors and out, say about their riding in the last year. Pure; reads a personal export and sends nothing. */
-export function ridingFromExport(raw: Row, asOf: string): RidingHistory {
-  const from = addDaysISO(asOf, -RIDING_DAYS);
+/** The athlete's recorded rides between two dates, indoors and out. */
+function recordedRides(raw: Row, from: string, asOf: string): Ride[] {
   const rides: Ride[] = [];
   for (const row of rowsOf(raw["garmin_activities"])) {
     if (garminModality(text(row, "sport") ?? "") !== "bike") continue;
@@ -43,6 +44,12 @@ export function ridingFromExport(raw: Row, asOf: string): RidingHistory {
     const meters = num(row, "distance_m");
     rides.push({ date, minutes: Math.round(durationS / 60), km: meters !== null && meters > 0 ? Math.round(meters / 100) / 10 : null });
   }
+  return rides;
+}
+
+/** What the athlete's own recorded rides, indoors and out, say about their riding in the last year. Pure; reads a personal export and sends nothing. */
+export function ridingFromExport(raw: Row, asOf: string): RidingHistory {
+  const rides = recordedRides(raw, addDaysISO(asOf, -RIDING_DAYS), asOf);
   const measured = rides.filter((ride) => ride.minutes >= LONG_RIDE_MINUTES && ride.km !== null);
   const hours = measured.reduce((sum, ride) => sum + ride.minutes / 60, 0);
   const lengths = rides.map((ride) => ride.minutes).sort((a, b) => a - b);
@@ -61,4 +68,24 @@ export function ridingFromExport(raw: Row, asOf: string): RidingHistory {
 export function withRiding(brief: SpecialistBrief | undefined, riding: RidingHistory): SpecialistBrief {
   const training = { ...(brief?.training !== null && typeof brief?.training === "object" ? brief.training : {}), riding };
   return { ...(brief ?? { kind: "plan-riding" }), training };
+}
+
+/** Weeks with a long ride that a share needs before it says anything of how the athlete rides; with fewer the default stands. */
+export const MIN_LONG_RIDE_WEEKS = 3;
+export type LongRideShare = { share: number; basis: "measured" | "assumed"; weeks: number };
+
+/**
+ * The most of a week's riding a long ride may be for this athlete. In every week of their recorded rides that has a long ride in it, the share the longest
+ * ride was of the week's riding; the middle of those is how they ride. It can only raise the allowance above RIDE_LONG_OF_WEEK, since a week the athlete rode
+ * more often than they had to is no reason to ask less of a long one. With fewer than MIN_LONG_RIDE_WEEKS the default stands, and says it is assumed.
+ */
+export function longRideShareFromExport(raw: Row, asOf: string): LongRideShare {
+  const byWeek = new Map<string, number[]>();
+  for (const ride of recordedRides(raw, "0000-01-01", asOf)) byWeek.set(mondayOfYmd(ride.date), [...(byWeek.get(mondayOfYmd(ride.date)) ?? []), ride.minutes]);
+  const shares = [...byWeek.values()].filter((minutes) => Math.max(...minutes) >= LONG_RIDE_MINUTES).map((minutes) => Math.max(...minutes) / minutes.reduce((sum, value) => sum + value, 0)).sort((a, b) => a - b);
+  if (shares.length < MIN_LONG_RIDE_WEEKS) return { share: RIDE_LONG_OF_WEEK, basis: "assumed", weeks: shares.length };
+  const mid = Math.floor(shares.length / 2);
+  const middle = shares.length % 2 ? shares[mid]! : (shares[mid - 1]! + shares[mid]!) / 2;
+  const share = Math.min(1, Math.round(middle * 20) / 20);
+  return share > RIDE_LONG_OF_WEEK ? { share, basis: "measured", weeks: shares.length } : { share: RIDE_LONG_OF_WEEK, basis: "assumed", weeks: shares.length };
 }

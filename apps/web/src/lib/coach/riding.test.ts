@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ridingFromExport, withRiding } from "./riding";
+import { longRideShareFromExport, ridingFromExport, withRiding } from "./riding";
 
 const ride = (date: string, minutes: number, extra: Record<string, unknown> = {}) => ({ sport: "cycling", started_at: `${date}T07:00:00Z`, duration_s: minutes * 60, distance_m: minutes * 400, ...extra });
 const raw = {
@@ -31,5 +31,28 @@ describe("the riding the athlete has done", () => {
     expect(brief.kind).toBe("external-runs");
     expect(brief.training).toMatchObject({ runs: ["Wed"], riding: { rides: 3 } });
     expect(withRiding(undefined, ridingFromExport({}, "2026-11-24")).kind).toBe("plan-riding");
+  });
+});
+
+describe("how much of a week's riding the athlete's long ride has been", () => {
+  const weekOf = (monday: string, minutes: number[]) => minutes.map((value, index) => ride(`2026-${monday}`.replace(/(\d\d)$/, (day) => String(Number(day) + index).padStart(2, "0")), value));
+  it("takes the middle share of the longest ride in the weeks that have one, as many weeks of single long rides raise it", () => {
+    const single = { garmin_activities: [...weekOf("05-04", [200]), ...weekOf("06-01", [180]), ...weekOf("07-06", [240]), ...weekOf("08-03", [150, 30])] };
+    expect(longRideShareFromExport(single, "2026-11-24")).toEqual({ share: 1, basis: "measured", weeks: 4 });
+    const mixed = { garmin_activities: [...weekOf("05-04", [200, 40]), ...weekOf("06-01", [180, 20, 20]), ...weekOf("07-06", [240, 20]), ...weekOf("08-03", [150, 60, 40])] };
+    expect(longRideShareFromExport(mixed, "2026-11-24")).toMatchObject({ share: 0.85, basis: "measured" });
+  });
+
+  it("never asks less of a long ride than the default does, and leaves the default standing with too few weeks to go on", () => {
+    const shared = { garmin_activities: [...weekOf("05-04", [150, 100, 100]), ...weekOf("06-01", [150, 100, 100]), ...weekOf("07-06", [150, 100, 100])] };
+    expect(longRideShareFromExport(shared, "2026-11-24")).toMatchObject({ share: 0.7, basis: "assumed", weeks: 3 });
+    const two = { garmin_activities: [...weekOf("05-04", [200]), ...weekOf("06-01", [180])] };
+    expect(longRideShareFromExport(two, "2026-11-24")).toMatchObject({ share: 0.7, basis: "assumed", weeks: 2 });
+    expect(longRideShareFromExport({}, "2026-11-24")).toMatchObject({ share: 0.7, basis: "assumed", weeks: 0 });
+  });
+
+  it("counts weeks up to the day and not the rides after it, and not rides that are short", () => {
+    const later = { garmin_activities: [...weekOf("05-04", [200]), ...weekOf("06-01", [180]), ...weekOf("12-07", [240]), ...weekOf("07-06", [60])] };
+    expect(longRideShareFromExport(later, "2026-11-24")).toMatchObject({ basis: "assumed", weeks: 2 });
   });
 });

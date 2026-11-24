@@ -1,18 +1,28 @@
 import { absentWeek, unavailableShare, type Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { holdFloors, phasesOf, resumeSkeleton, RIDE_LONG_OF_WEEK, type Skeleton, type SkeletonWeek } from "./progression-skeleton";
+import { holdFloors, longRideRoom, phasesOf, resumeSkeleton, type Skeleton, type SkeletonWeek } from "./progression-skeleton";
 
 const round5 = (value: number) => Math.round(value / 5) * 5;
 const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum + minutes[key], 0);
 
 /** A week with what the athlete cannot do on some of its days taken out of it. Nothing is moved to other days or other kinds of training. */
-function reduced(week: SkeletonWeek, unavailable: readonly Unavailable[]): SkeletonWeek {
+function reduced(week: SkeletonWeek, unavailable: readonly Unavailable[], longRideShare: number | undefined): SkeletonWeek {
   const minutes = Object.fromEntries(MODALITIES.map((key) => [key, round5(week.minutes[key] * (1 - unavailableShare(unavailable, key, week.weekStart)))])) as ModalityMinutes;
   const weekTotal = total(minutes);
   const bike = unavailableShare(unavailable, "bike", week.weekStart);
   const out: SkeletonWeek = { ...week, minutes, total: weekTotal, effort: week.total > 0 ? Math.round((week.effort * weekTotal) / week.total) : weekTotal };
   if (week.longRide === undefined || bike >= 1) delete out.longRide;
-  else if (bike > 0) out.longRide = Math.min(week.longRide, round5(minutes.bike * RIDE_LONG_OF_WEEK));
+  else if (bike > 0) out.longRide = Math.min(week.longRide, longRideRoom(minutes.bike, longRideShare));
+  return out;
+}
+
+/** A week with what is held put back in it, and its long ride no longer than the riding left in the week allows. */
+function withHeld(week: SkeletonWeek, held: Partial<ModalityMinutes>, longRideShare: number | undefined): SkeletonWeek {
+  const out: SkeletonWeek = { ...week, minutes: holdFloors(week.minutes, held) };
+  if (out.longRide !== undefined) {
+    if (out.minutes.bike <= 0) delete out.longRide;
+    else out.longRide = Math.min(out.longRide, longRideRoom(out.minutes.bike, longRideShare));
+  }
   return out;
 }
 
@@ -41,7 +51,7 @@ export function withAbsences(skeleton: Skeleton, unavailable: readonly Unavailab
     at = last + 1;
   }
   // What is held is in every week the athlete can train in: a ramp that trimmed it is made good by the rest of the week giving way.
-  const weeks = current.weeks.map((week) => (absent(week) ? reduced(week, unavailable) : { ...week, minutes: holdFloors(week.minutes, held) }));
+  const weeks = current.weeks.map((week) => (absent(week) ? reduced(week, unavailable, skeleton.longRideShare) : withHeld(week, held, skeleton.longRideShare)));
   for (const week of weeks) week.total = total(week.minutes);
   const phases = phasesOf(weeks, skeleton.phases.at(-1)!.endDate);
   for (const phase of phases) {

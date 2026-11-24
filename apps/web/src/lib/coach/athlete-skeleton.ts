@@ -10,7 +10,7 @@ import type { RoadmapChange } from "./accepted-roadmap";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
 import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, unavailableFromIntake, type SessionLimit, type Unavailable } from "./limits";
 import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
-import { ridingFromExport } from "./riding";
+import { longRideShareFromExport, ridingFromExport, type LongRideShare } from "./riding";
 import type { Trigger } from "./triggers";
 import { readinessFromGarmin, type Readiness } from "./readiness";
 import { runnerProfileFromExport, type RunnerProfile } from "./run-profile";
@@ -37,6 +37,8 @@ export type AthleteSkeleton = {
   availability: { weeklyMinutes: number; stated: boolean; sustainedMinutes?: number };
   /** The longest ride they have recorded in the last year, in minutes. */
   longestRideMinutes: number | null;
+  /** The most of a week's riding a long ride may be for this athlete, from their own long-ride weeks, or the default. */
+  longRideShare: LongRideShare;
 };
 
 /**
@@ -47,6 +49,7 @@ export type AthleteSkeleton = {
 export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; start?: string; externalRuns?: boolean }): AthleteSkeleton {
   // What a ride takes is judged at the pace of the athlete's own long rides when they have them.
   const riding = ridingFromExport(raw, options.asOf);
+  const longRideShare = longRideShareFromExport(raw, options.asOf);
   const events = eventsFromIntake(intake, riding.longRidePaceKmh !== null ? { rideKmh: riding.longRidePaceKmh } : {});
   if (events.length === 0) throw new Error("The athlete has no reported event to plan towards.");
   const rules = watchRulesFromIntake(intake);
@@ -69,14 +72,14 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const unavailable = unavailableFromIntake(intake, options.asOf);
   const planned = buildSkeleton({
     start, events, recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
-    startFactor: readiness.loadFactor, ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}),
+    startFactor: readiness.loadFactor, ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}), ...(longRideShare.basis === "measured" ? { longRideShare: longRideShare.share } : {}),
   });
   // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were.
   const skeleton = withAbsences(planned, unavailable, recent, held);
   return {
     skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
-    longestRideMinutes: riding.longest[0]?.minutes ?? null,
+    longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare,
   };
 }
 
@@ -92,6 +95,7 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
   return {
     start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(run > 0 ? { run } : {}) },
     maxWeeklyMinutes: built.availability.weeklyMinutes, ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
+    ...(built.longRideShare.basis === "measured" ? { longRideShare: built.longRideShare.share } : {}),
   };
 }
 
@@ -102,6 +106,6 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
 export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean } = {}): RoadmapChange {
   const facts = roadmapFactsOf(built, options);
   const stated = built.availability.stated ? built.availability.weeklyMinutes : undefined;
-  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, stated ?? null, built.unavailable, built.readiness.loadFactor])}`;
+  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, stated ?? null, built.unavailable, built.readiness.loadFactor])}`;
   return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton, readinessFactor: built.readiness.loadFactor };
 }

@@ -87,6 +87,8 @@ export const RIDE_LONG_MAX_MINUTES = 480;
 /** The longest ride a plan builds to for an event that takes this long, in minutes. */
 export const rideLongTarget = (eventMinutes: number): number => Math.min(eventMinutes * RIDE_LONG_SHARE, RIDE_LONG_MAX_MINUTES);
 export const RIDE_LONG_OF_WEEK = 0.7;
+/** The most a long ride can be in a week with this much riding, in fives of minutes. */
+export const longRideRoom = (bikeMinutes: number, share: number = RIDE_LONG_OF_WEEK): number => Math.round((bikeMinutes * share) / 5) * 5;
 /** A ride this long is taken as where the long rides start, when the athlete has not done one lately, and each is at most this much longer than the larger of the two before it. */
 const RIDE_LONG_START = 90;
 const RIDE_LONG_STEP = 1.2;
@@ -108,8 +110,8 @@ export type SkeletonKind = "build" | "deload" | "taper" | "recovery" | "return";
 /** `longRide` is the day's longest ride, in minutes, in a plan with a long ride to train for; it is in `minutes.bike` too. */
 export type SkeletonWeek = { weekStart: string; kind: SkeletonKind; race: boolean; phase: number; minutes: ModalityMinutes; total: number; effort: number; longRide?: number };
 export type SkeletonPhase = { index: number; kind: SkeletonKind; startDate: string; endDate: string; weeklyHours: number };
-export type Skeleton = { weeks: SkeletonWeek[]; phases: SkeletonPhase[]; baseline: ModalityMinutes & { total: number; effort: number } };
-
+/** `longRideShare` is the most of a week's riding that its longest ride may be, when it is not RIDE_LONG_OF_WEEK: what the athlete's own long-ride weeks show. */
+export type Skeleton = { weeks: SkeletonWeek[]; phases: SkeletonPhase[]; baseline: ModalityMinutes & { total: number; effort: number }; longRideShare?: number };
 export type SkeletonInput = {
   /** A Monday. */
   start: string;
@@ -148,6 +150,8 @@ export type SkeletonInput = {
   longestRide?: number;
   /** The longest single ride the athlete can fit in, from what they have said; the long rides rise towards it and no further. */
   maxLongRideMinutes?: number;
+  /** The most of a week's riding its longest ride may be; RIDE_LONG_OF_WEEK when not given. */
+  longRideShare?: number;
 };
 
 const median = (values: readonly number[]) => {
@@ -594,7 +598,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
     const rideWeek = eventWeek(ride);
     weeks.forEach((week, index) => {
       if (index === rideWeek) return;
-      const room = round5(week.minutes.bike * RIDE_LONG_OF_WEEK);
+      const room = longRideRoom(week.minutes.bike, input.longRideShare);
       let long: number;
       if (week.kind === "build" || week.kind === "return") {
         const target = longStart + (longPeak - longStart) * rideProgress(index);
@@ -608,7 +612,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
 
   const phases = phasesOf(weeks, lastRace);
   const baselineMinutes = unweigh(baseline);
-  return { weeks, phases, baseline: { ...baselineMinutes, total: total(baselineMinutes), effort: baseline.total } };
+  return { weeks, phases, baseline: { ...baselineMinutes, total: total(baselineMinutes), effort: baseline.total }, ...(input.longRideShare !== undefined ? { longRideShare: input.longRideShare } : {}) };
 }
 
 export type ResumeInput = {
@@ -689,12 +693,12 @@ export function resumeSkeleton(original: Skeleton, input: ResumeInput): Skeleton
     weeks.push({
       weekStart: planned.weekStart, kind, race: planned.race, phase: 0, minutes, total: weekTotal,
       effort: planned.total > 0 ? Math.round((planned.effort * weekTotal) / planned.total) : weekTotal,
-      ...(planned.longRide !== undefined ? { longRide: Math.min(planned.longRide, round5(minutes.bike * RIDE_LONG_OF_WEEK)) } : {}),
+      ...(planned.longRide !== undefined ? { longRide: Math.min(planned.longRide, longRideRoom(minutes.bike, original.longRideShare)) } : {}),
     });
     climbing = (planned.kind === "build" || planned.kind === "return") && !skipped && weekTotal < planned.total * RETURN_PHASE_SHARE;
     sequence.push(minutes);
   });
 
   const all = [...done.map((week) => ({ ...week, minutes: { ...week.minutes } })), ...weeks];
-  return { weeks: all, phases: phasesOf(all, lastRace), baseline: original.baseline };
+  return { weeks: all, phases: phasesOf(all, lastRace), baseline: original.baseline, ...(original.longRideShare !== undefined ? { longRideShare: original.longRideShare } : {}) };
 }

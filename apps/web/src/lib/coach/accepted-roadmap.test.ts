@@ -1,5 +1,6 @@
 import { addDaysISO } from "@hta/domain";
 import { describe, expect, it } from "vitest";
+import { withAbsences } from "./absences";
 import { acceptCandidate, headOf, patchRoadmap, reviseRoadmap, startFromCandidateOrBaseline, type AcceptContext, type AcceptedRoadmap, type RoadmapChange } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
 import type { TrainingEvent } from "./events";
@@ -137,6 +138,20 @@ describe("what the season reaches against what the coach asked and what the even
     const cut = (weekStart: string, proposed: number, used: number, because: Reconciliation["because"]): Reconciliation => ({ weekStart, modality: "bike", proposed, used, because });
     const account = seasonAccount({ ...revision, intents: [{ ...revision.intents[0]!, targets: { bike: peak + 100 } }], reconciled: [cut("2027-06-14", peak + 100, peak, "ramp"), cut("2027-06-07", peak + 20, peak + 5, "weekly time")] });
     expect(account.weeks.find((entry) => entry.modality === "bike")).toMatchObject({ asked: peak + 100, reaches: peak, because: "ramp" });
+  });
+  it("lets a long ride be as much of a week's riding as the athlete's own long-ride weeks show, and keeps that through the weeks they cannot ride", () => {
+    const skeletonOf = (longRideShare?: number) => headOf(accepted(acceptCandidate(candidate(), context({}, { ...FACTS, ...(longRideShare !== undefined ? { longRideShare } : {}) }))).roadmap).skeleton;
+    const [usual, whole] = [skeletonOf(), skeletonOf(1)];
+    const longest = (skeleton: typeof usual) => Math.max(...skeleton.weeks.map((week) => week.longRide ?? 0));
+    expect(longest(whole)).toBeGreaterThan(longest(usual));
+    for (const week of usual.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(Math.round((week.minutes.bike * 0.7) / 5) * 5);
+    for (const week of whole.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(week.minutes.bike);
+    expect(usual.longRideShare).toBeUndefined();
+    expect(whole.longRideShare).toBe(1);
+    const away = withAbsences(whole, [{ modality: "swim", from: "2027-05-17", until: "2027-05-30" }], FACTS.recent, FACTS.held);
+    expect(away.longRideShare).toBe(1);
+    const half = withAbsences(whole, [{ modality: "bike", from: "2027-06-07", until: "2027-06-10" }], FACTS.recent, FACTS.held);
+    for (const week of half.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(week.minutes.bike);
   });
   it("claims nothing was asked of a plan code built itself, and gives the length of the event with where the figure comes from", () => {
     const own = seasonAccount(headOf(startFromCandidateOrBaseline(undefined, context()).roadmap));
@@ -452,6 +467,24 @@ describe("what the athlete tells the coach reaches the roadmap as the next revis
   };
   const apply = (roadmap: AcceptedRoadmap, ...tells: Tell[]) => patchRoadmap(roadmap, roadmapChangeOf(athleteSkeleton(raw, told(...tells), { asOf }), headOf(roadmap).id, asOf));
 
+  it("reads how the athlete rides long from their own weeks into every plan made for them, and reads the default for one with too few", () => {
+    const longWeek = (date: string, minutes: number) => ({ sport: "cycling", started_at: `${date}T07:00:00Z`, duration_s: minutes * 60, distance_m: minutes * 400 });
+    const rides = [longWeek("2026-10-04", 200), longWeek("2026-10-11", 180), longWeek("2026-10-18", 220)];
+    const rode = { ...raw, garmin_activities: [...(raw["garmin_activities"] as unknown[]), ...rides] };
+    const built = athleteSkeleton(rode, intake, { asOf });
+    expect(built.longRideShare).toMatchObject({ basis: "measured", share: 1 });
+    expect(roadmapFactsOf(built).longRideShare).toBe(1);
+    expect(built.skeleton.longRideShare).toBe(1);
+    expect(roadmapBrief({ today: asOf, facts: roadmapFactsOf(built), weeklyTime: { minutes: 480, stated: false }, sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null }).training).toMatchObject({ roadmap: { longestRideShareOfWeek: { share: 1, basis: "measured" } } });
+    const usual = athleteSkeleton(raw, intake, { asOf });
+    expect(usual.longRideShare.basis).toBe("assumed");
+    expect(roadmapFactsOf(usual).longRideShare).toBeUndefined();
+    expect(roadmapChangeOf(built, "r1", asOf).id).not.toBe(roadmapChangeOf(usual, "r1", asOf).id);
+    // Riding long weeks that the athlete has now recorded is a change of what the plan is held to, committed as the next revision.
+    const learned = patchRoadmap(roadmapFrom().roadmap, roadmapChangeOf(built, "r1", asOf));
+    if (!learned.committed) throw new Error(learned.detail.join("; "));
+    expect(headOf(learned.roadmap)).toMatchObject({ id: "r2", cause: { kind: "facts" }, facts: { longRideShare: 1 } });
+  });
   it("makes fewer hours, a shorter longest ride and a closed pool each a revision, the same words once, and a changed event a call for a new season", () => {
     const { roadmap } = roadmapFrom();
     expect(headOf(roadmap).cause.kind).toBe("baseline");
