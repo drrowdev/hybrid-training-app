@@ -1,5 +1,6 @@
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
-import { athleteSkeleton } from "../src/lib/coach/athlete-skeleton";
+import { headOf, patchRoadmap } from "../src/lib/coach/accepted-roadmap";
+import { athleteSkeleton, roadmapChangeOf } from "../src/lib/coach/athlete-skeleton";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import type { EventKind, EventPriority } from "../src/lib/coach/events";
@@ -15,6 +16,7 @@ import { rideCapacity } from "../src/lib/coach/skeleton-plan";
 import { catalogLines } from "../src/lib/coach/session-parts";
 import { applyTell, compareSkeletons, describeTell, TellError, warningsOf, type Tell } from "../src/lib/coach/tell";
 import { parseTells, tellBrief, TELL_SYSTEM, TELL_TASK } from "../src/lib/coach/tell-interpret";
+import { readRoadmapState, writeRoadmapState, type RoadmapState } from "./coach-roadmap-state";
 
 // Tells the coach something, in your own words or as a flag, and shows what changes in the plan before it is kept.
 //   --say="I can't ride more than two hours on weekdays, and my wrist rules out burpees for a month" --send
@@ -128,10 +130,27 @@ async function main(): Promise<void> {
   }
   for (const warning of warningsOf(change)) console.log(`warning: ${warning}`);
 
+  // What this does to the roadmap that is kept: the next revision of it, or why it cannot be.
+  const state = readRoadmapState();
+  let revised: RoadmapState | null = null;
+  if (state) {
+    const head = headOf(state.roadmap);
+    const patched = patchRoadmap(state.roadmap, roadmapChangeOf(after, head.id, asOf, { externalRuns }));
+    if (patched.committed) {
+      const now = headOf(patched.roadmap);
+      const peak = (revision: typeof head) => Math.max(...revision.skeleton.weeks.map((week) => week.total));
+      console.log(`roadmap: ${patched.duplicate ? `already at ${now.id}` : `${head.id} -> ${now.id} (${now.cause.kind})`}; busiest week ${peak(head)} -> ${peak(now)} min; away from the first revision: ${MODALITIES.map((key) => `${key} ${now.drift[key]}`).join(", ")}`);
+      if (!patched.duplicate) revised = { ...state, roadmap: patched.roadmap };
+    } else if (patched.reason === "needs-candidate") console.log(`roadmap: the season has to be proposed again (coach:roadmap --send --revise), because ${patched.detail.join("; ")}`);
+    else if (patched.reason === "unchanged") console.log(`roadmap: ${head.id} stays; ${patched.detail.join("; ")}`);
+    else console.log(`roadmap: ${head.id} stays, because the weeks this makes fail: ${patched.detail.join("; ")}`);
+  }
+
   if (args.includes("--apply")) {
     copyFileSync(intakePath!, `${intakePath}.bak-before-tell`);
     writeFileSync(intakePath!, JSON.stringify(told, null, 2) + "\n");
     console.log(`recorded in ${intakePath}; the one before is ${intakePath}.bak-before-tell`);
+    if (revised) console.log(`roadmap kept as ${headOf(revised.roadmap).id} in ${writeRoadmapState(revised)}`);
   } else console.log("nothing recorded; add --apply to keep it");
 }
 

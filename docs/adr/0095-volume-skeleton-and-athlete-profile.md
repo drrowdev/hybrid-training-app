@@ -516,9 +516,33 @@ with hand-written candidates, before any model is paid to write one.
   ($1.05) had no audit failure and no deviation from the accepted weeks, no riding in December as the
   roadmap decided (the skeleton had some), and phase text that follows the roadmap's reasons.
   Still not measured: whether this plan is better than the skeleton-only plan, which also had no failures.
-- **Next, in order.** The other changes as patches (an event added or removed, a limit, the weekly
-  hours); a rebase as its own operation; a trimming that gives way in the modalities the event does
-  not ask for first; a way to choose between candidates; and putting it in the weekly review.## Not done
+- **What the athlete tells the coach reaches the roadmap as its next revision** (`patchRoadmap`).
+  The time they have, the longest ride they can fit in, what is held, and the dates they cannot
+  train change the weeks, not the proposal: the coach's phases are worked out again against the
+  new facts, so the same words always give the same weeks. A change is named by the revision it
+  was made against and the facts, so sent twice it is one revision; it is refused if made against
+  an older revision, if its weeks fail a check (with why), or when nothing the plan is worked
+  out from changed. An event added, moved or removed, or the plan starting on another day, is a
+  change of what the plan is for: it is not patched, it says what changed and asks for a new
+  proposal, which (`reviseRoadmap`, `coach:roadmap --revise`) passes the same gate as the first
+  and is the next revision, and a refused proposal leaves the roadmap as it was. Drift from the
+  first revision is counted by date, so a plan that gains or loses weeks is still counted.
+  `coach:tell` says what the words do to the kept roadmap and keeps the revision with `--apply`;
+  `coach:plan --roadmap` works the kept roadmap out again for anything told since, and falls back
+  to the skeleton, saying why, when it cannot.
+- **What to protect is the coach's call.** When the athlete's time is shorter than the plan, minutes
+  were taken from the biggest modality, so a stated 6 hours cut the riding by 425 minutes over a
+  season built for a 300 km ride. Code now takes them from everything above what is held in
+  proportion, and a phase may name what it protects (`protect`, validated against the modalities,
+  never read for its reasons): those give way only when the others have nothing left. The model
+  protected the station work in the HYROX phases and the riding in the cycling phases, and the
+  same 6 hours then cost 55 minutes of riding, with the cuts in strength (145) and swimming (175).
+  Tests: a protected modality keeps at least what it kept unprotected, the week stays within the
+  time, a floor is never broken, and breaking any of them fails.
+- **Next, in order.** A rebase as its own operation when the plan starts on a later day; a way to
+  choose between candidates; and putting the roadmap in the weekly review.
+
+## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete
   who runs and does station work little gets a skeleton that keeps them small.

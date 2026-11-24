@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptCandidate, headOf } from "../src/lib/coach/accepted-roadmap";
-import { athleteSkeleton, roadmapFactsOf } from "../src/lib/coach/athlete-skeleton";
+import { acceptCandidate, headOf, reviseRoadmap, type AcceptedRoadmap } from "../src/lib/coach/accepted-roadmap";
+import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "../src/lib/coach/athlete-skeleton";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
@@ -9,20 +9,22 @@ import { intakeToLedger } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
-import { checkCandidate } from "../src/lib/coach/roadmap-candidate";
+import { checkCandidate, stableId } from "../src/lib/coach/roadmap-candidate";
 import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "../src/lib/coach/roadmap-ask";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
+import { readRoadmapState, writeRoadmapState } from "./coach-roadmap-state";
 
 // Asks the plan model for a roadmap (ADR 0095): phases from the start to the last event, what each is for and where the athlete's typical week is at the end of each.
 // The application works the weeks out, accepts the roadmap only if its weeks pass the same checks the skeleton's do, and otherwise keeps the skeleton.
 // Default is a dry run: nothing leaves the machine. --send asks the model and saves the reply; --replay reads the saved reply and asks nobody.
 // --consent shares health information; --garmin shares data from the athlete's Garmin account; --external-runs counts runs another coach programs as held.
+// The accepted roadmap is kept in .cache/coach-run/roadmap-state.json. When one is kept, --revise makes this proposal its next revision (for an event that changed) and --fresh starts over.
 const args = process.argv.slice(2);
 const files = args.filter((arg) => !arg.startsWith("--"));
 const flags = new Set(args.filter((arg) => arg.startsWith("--") && !arg.includes("=")));
 const [exportPath, intakePath] = files;
 if (!exportPath || !intakePath) {
-  console.error("Usage: pnpm --filter @hta/web exec tsx scripts/coach-roadmap.ts <export.json> <intake.json> [--consent] [--garmin] [--external-runs] [--send | --replay]");
+  console.error("Usage: pnpm --filter @hta/web exec tsx scripts/coach-roadmap.ts <export.json> <intake.json> [--consent] [--garmin] [--external-runs] [--send | --replay] [--revise | --fresh]");
   process.exit(1);
 }
 type Row = Record<string, unknown>;
@@ -70,10 +72,22 @@ async function main(): Promise<void> {
   const { candidate } = read;
   const errors = checkCandidate(candidate, facts);
   if (errors.length > 0) console.log(`not a plan from the start to the last event:\n  ${errors.join("\n  ")}`);
-  const taken = acceptCandidate(candidate, { at: today, facts, baseline: built.skeleton, unavailable: built.unavailable, ...(built.availability.stated ? { statedWeeklyMinutes: built.availability.weeklyMinutes } : {}) });
-  if (!taken.accepted) { console.log(`REFUSED (the skeleton stays):\n  ${taken.reasons.join("\n  ")}`); return; }
-  const revision = headOf(taken.roadmap);
+  // A roadmap already kept is the one to change: --revise puts this proposal in as its next revision, --fresh starts over, and without either it is left as it is.
+  const state = readRoadmapState();
+  let roadmap: AcceptedRoadmap;
+  if (state && flags.has("--revise")) {
+    const head = headOf(state.roadmap);
+    const revised = reviseRoadmap(state.roadmap, { ...roadmapChangeOf(built, head.id, today, { externalRuns: flags.has("--external-runs") }), id: `candidate-${stableId(candidate.phases)}`, candidate });
+    if (!revised.committed) { console.log(`REFUSED as the next revision (the roadmap stays at ${head.id}):\n  ${revised.detail.join("\n  ")}`); return; }
+    roadmap = revised.roadmap;
+  } else {
+    const taken = acceptCandidate(candidate, { at: today, facts, baseline: built.skeleton, unavailable: built.unavailable, ...(built.availability.stated ? { statedWeeklyMinutes: built.availability.weeklyMinutes } : {}) });
+    if (!taken.accepted) { console.log(`REFUSED (the skeleton stays):\n  ${taken.reasons.join("\n  ")}`); return; }
+    roadmap = taken.roadmap;
+  }
+  const revision = headOf(roadmap);
   console.log(`ACCEPTED as ${revision.id}; warnings: ${revision.warnings.length === 0 ? "none" : "\n  " + revision.warnings.join("\n  ")}`);
+  if (revision.parent !== null) console.log(`away from the first revision by minutes over the whole plan: ${MODALITIES.map((key) => `${key} ${revision.drift[key]}`).join(", ")}`);
 
   const skeleton = built.skeleton;
   console.log("\nweek        kind   roadmap  skeleton   bike (long)   run  strength");
@@ -90,6 +104,8 @@ async function main(): Promise<void> {
   for (const phase of candidate.phases) console.log(`  ${phase.from} to ${phase.until} ${phase.role} [${phase.basis}]: ${phase.objective}`);
   if (candidate.assumptions?.length) console.log("\nassumptions:\n  " + candidate.assumptions.join("\n  "));
   if (candidate.tradeoffs?.length) console.log("\ntradeoffs:\n  " + candidate.tradeoffs.join("\n  "));
+  if (state && !flags.has("--revise") && !flags.has("--fresh")) console.log(`\nA roadmap is already kept (${headOf(state.roadmap).id}) and is left as it is. Add --revise for this as its next revision, or --fresh to start over.`);
+  else console.log(`\nkept in ${writeRoadmapState({ roadmap, assumptions: candidate.assumptions ?? [], tradeoffs: candidate.tradeoffs ?? [] })}`);
 }
 
 main().catch((error) => { console.error(error instanceof Error ? error.message : error); process.exit(1); });

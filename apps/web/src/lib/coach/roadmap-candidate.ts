@@ -25,6 +25,8 @@ export type PhaseIntent = {
   targets: Partial<ModalityMinutes>;
   /** The longest ride at the end of the phase, in minutes. */
   longRide?: number;
+  /** What the phase must not give up first when the athlete's time is short: the application takes minutes from the other modalities, in proportion, and only then from these. */
+  protect?: (keyof ModalityMinutes)[];
   basis: Basis;
 };
 
@@ -85,6 +87,7 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[
     for (const [key, value] of Object.entries(phase.targets ?? {})) {
       if (!MODALITIES.includes(key as never) || typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_TARGET_MINUTES) errors.push(`${at} has a target for ${key} that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
     }
+    if (phase.protect !== undefined && (!Array.isArray(phase.protect) || phase.protect.some((key) => !MODALITIES.includes(key)))) errors.push(`${at} protects something that is not one of ${MODALITIES.join(", ")}.`);
     if (phase.longRide !== undefined && (typeof phase.longRide !== "number" || !Number.isFinite(phase.longRide) || phase.longRide < 0 || phase.longRide > MAX_TARGET_MINUTES)) errors.push(`${at} has a long ride that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
   });
   if (errors.length > 0) return errors;
@@ -141,13 +144,9 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       for (const key of MODALITIES) note(key, proposed[key], ramped[key], "ramp");
       const minutes = { ...ramped };
       for (const key of heldKeys) minutes[key] = Math.max(minutes[key], held[key]);
-      // The week is no bigger than the ramp allowed or than the time they have; what is not held gives way, five minutes at a time from the biggest.
-      const room = Math.min(cap, total(ramped));
-      while (total(minutes) > room) {
-        const giver = MODALITIES.reduce((a, b) => (minutes[b] - held[b] > minutes[a] - held[a] ? b : a));
-        if (minutes[giver] - held[giver] < 5) break;
-        minutes[giver] -= 5;
-      }
+      // The week is no bigger than the ramp allowed or than the time they have; what is not held gives way, what the phase protects last.
+      const fitted = fitTo(minutes, held, phase.protect ?? [], Math.min(cap, total(ramped)));
+      for (const key of MODALITIES) minutes[key] = fitted[key];
       for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], held[key])) note(key, Math.max(ramped[key], held[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");
       let longRide: number | undefined;
       if (phase.longRide !== undefined && minutes.bike > 0) {
@@ -164,4 +163,36 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
     });
   }  const phases = phasesOf(weeks, lastRace);
   return { skeleton: { weeks, phases, baseline: { ...filled(baseline), total: baseline.total, effort: baseline.total } }, reconciled };
+}
+
+/** A short name for a value that is the same whenever the value is the same, so that the same change sent twice is recognised without anyone keeping a counter. */
+export function stableId(value: unknown): string {
+  const text = JSON.stringify(value);
+  let hash = 5381;
+  for (let index = 0; index < text.length; index++) hash = ((hash * 33) ^ text.charCodeAt(index)) >>> 0;
+  return hash.toString(16).padStart(8, "0");
+}
+
+/**
+ * A week brought down to `room` minutes: what is above each modality's floor (what is held) gives way in proportion, in fives, first in the modalities
+ * the phase does not protect and only then in those it does. Nothing goes below a floor, and a week already within `room` is left as it is.
+ */
+export function fitTo(minutes: ModalityMinutes, floors: ModalityMinutes, protect: readonly (keyof ModalityMinutes)[], room: number): ModalityMinutes {
+  const out = { ...minutes };
+  const free = (key: keyof ModalityMinutes) => Math.max(0, out[key] - floors[key]);
+  for (const keys of [MODALITIES.filter((key) => !protect.includes(key)), MODALITIES.filter((key) => protect.includes(key))]) {
+    const over = total(out) - room;
+    const available = keys.reduce((sum, key) => sum + free(key), 0);
+    if (over <= 0) break;
+    if (available <= 0) continue;
+    const share = Math.max(0, available - over) / available;
+    for (const key of keys) out[key] = floors[key] + round5(free(key) * share);
+    // Rounding can leave the week a few minutes over: take them five at a time from the biggest still above its floor.
+    while (total(out) > room) {
+      const giver = keys.reduce((a, b) => (free(b) > free(a) ? b : a));
+      if (free(giver) < 5) break;
+      out[giver] -= 5;
+    }
+  }
+  return out;
 }

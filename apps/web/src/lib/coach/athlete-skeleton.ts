@@ -6,7 +6,8 @@ import { commitmentsFromIntake, runDaysFromIntake, watchRulesFromIntake } from "
 import { fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
 import type { ModalityMinutes } from "./progression-eval";
 import { withAbsences } from "./absences";
-import type { RoadmapFacts } from "./roadmap-candidate";
+import type { RoadmapChange } from "./accepted-roadmap";
+import { stableId, type RoadmapFacts } from "./roadmap-candidate";
 import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, unavailableFromIntake, type SessionLimit, type Unavailable } from "./limits";
 import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
 import { ridingFromExport } from "./riding";
@@ -91,4 +92,15 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
     start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(run > 0 ? { run } : {}) },
     maxWeeklyMinutes: built.availability.weeklyMinutes, ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
   };
+}
+
+/**
+ * What the athlete's facts are now, as a change to the roadmap's head: named by the head and the facts, so that the same facts sent again to the same
+ * head are the same change.
+ */
+export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean } = {}): RoadmapChange {
+  const facts = roadmapFactsOf(built, options);
+  const stated = built.availability.stated ? built.availability.weeklyMinutes : undefined;
+  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, stated ?? null, built.unavailable])}`;
+  return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton };
 }
