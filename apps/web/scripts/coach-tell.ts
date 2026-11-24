@@ -1,26 +1,40 @@
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { athleteSkeleton } from "../src/lib/coach/athlete-skeleton";
+import { coachConfigFromEnv } from "../src/lib/coach/config";
+import { assembleCoachContext } from "../src/lib/coach/context";
 import type { EventKind, EventPriority } from "../src/lib/coach/events";
+import { contextInputFromExport } from "../src/lib/coach/export-input";
+import { intakeToLedger } from "../src/lib/coach/intake";
+import { prepareModelPayload } from "../src/lib/coach/outbound";
+import { limitOn } from "../src/lib/coach/limits";
+import { DAYS } from "../src/lib/coach/plan-eval";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
+import { askCoach, memoryLedger } from "../src/lib/coach/provider";
+import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { rideCapacity } from "../src/lib/coach/skeleton-plan";
-import { applyTell, compareSkeletons, TellError, warningsOf, type Tell } from "../src/lib/coach/tell";
+import { catalogLines } from "../src/lib/coach/session-parts";
+import { applyTell, compareSkeletons, describeTell, TellError, warningsOf, type Tell } from "../src/lib/coach/tell";
+import { parseTells, tellBrief, TELL_SYSTEM, TELL_TASK } from "../src/lib/coach/tell-interpret";
 
-// Tells the coach something that changes what it plans for, and shows what changes in the plan before it is kept.
+// Tells the coach something, in your own words or as a flag, and shows what changes in the plan before it is kept.
+//   --say="I can't ride more than two hours on weekdays, and my wrist rules out burpees for a month" --send
 //   --add-event="300 km bike event" --date=2027-07-09 [--kind=ride|hyrox|general] [--priority=A|B|C] [--distance-km=300] [--hours=13] [--target="..."]
 //   --remove-event=2027-07-09 | --weekly-hours=12 | --note="long rides are on Sundays"
-// With --apply the intake is rewritten (a copy is kept next to it); without it nothing is written.
+// With --say the words are sent to the model to be read into changes (the plan model is not used; nothing else about you leaves except what a plan
+// send holds without health or watch data), and each change is checked in code before it counts. With --apply the intake is rewritten, with a
+// copy next to it; without it nothing is written.
 // --export=<export.json> --intake=<intake.json> [--asof=YYYY-MM-DD] [--external-runs]
 const args = process.argv.slice(2);
 const option = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const exportPath = option("export");
 const intakePath = option("intake");
 if (!exportPath || !intakePath) {
-  console.error("Usage: pnpm --filter @hta/web coach:tell --export=<export.json> --intake=<intake.json> (--add-event=<name> --date=YYYY-MM-DD | --remove-event=YYYY-MM-DD | --weekly-hours=<hours> | --note=<text>) [--apply]");
+  console.error('Usage: pnpm --filter @hta/web coach:tell --export=<export.json> --intake=<intake.json> (--say="<in your words>" --send | --add-event=<name> --date=YYYY-MM-DD | --remove-event=YYYY-MM-DD | --weekly-hours=<hours> | --note=<text>) [--apply]');
   process.exit(1);
 }
 
 const number = (name: string) => { const value = option(name); return value === undefined ? undefined : Number(value); };
-function tellFromArgs(): Tell {
+function tellFromFlags(): Tell | null {
   const add = option("add-event");
   if (add !== undefined) {
     const date = option("date");
@@ -38,21 +52,62 @@ function tellFromArgs(): Tell {
   if (hours !== undefined) return { kind: "weekly-hours", hours };
   const note = option("note");
   if (note !== undefined) return { kind: "note", text: note };
-  throw new TellError("Nothing to tell: give --add-event, --remove-event, --weekly-hours or --note.");
+  return null;
 }
 
-try {
-  const raw = JSON.parse(readFileSync(exportPath, "utf8")) as Record<string, unknown>;
-  const intake = JSON.parse(readFileSync(intakePath, "utf8")) as Record<string, unknown>;
+async function main(): Promise<void> {
+  const raw = JSON.parse(readFileSync(exportPath!, "utf8")) as Record<string, unknown>;
+  const intake = JSON.parse(readFileSync(intakePath!, "utf8")) as Record<string, unknown>;
   const asOf = option("asof") ?? String(raw["exported_at"]).slice(0, 10);
   const externalRuns = args.includes("--external-runs");
-  const told = applyTell(intake, tellFromArgs(), asOf);
+  const catalog = seedCatalog();
   const before = athleteSkeleton(raw, intake, { asOf, externalRuns });
+
+  let tells: Tell[] = [];
+  let unclear: string[] = [];
+  const said = option("say");
+  if (said !== undefined) {
+    if (!args.includes("--send")) {
+      console.log("--say sends your words to the model to be read into changes; add --send to do it. Nothing was sent.");
+      return;
+    }
+    const memory = intakeToLedger(intake, asOf);
+    const prepared = prepareModelPayload({
+      today: asOf, context: assembleCoachContext(contextInputFromExport(raw, { garmin: false }), memory), memory, limitations: [], catalog: catalogLines(catalog),
+      brief: tellBrief(said, asOf, { events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined }),
+    }, { granted: false });
+    const config = { ...coachConfigFromEnv(process.env, "routine"), maxOutputTokens: 6000, reasoningEffort: "medium" as const };
+    const result = await askCoach(config, { system: TELL_SYSTEM, task: TELL_TASK, prepared, day: asOf }, { ledger: memoryLedger() });
+    const read = parseTells(result.text);
+    if ("errors" in read) throw new TellError(read.errors.join(" "));
+    tells = read.tells;
+    unclear = read.unclear;
+    console.log(`read by the model for $${result.costUsd.toFixed(4)} (${result.inputTokens} in, ${result.outputTokens} out)`);
+  } else {
+    const flagged = tellFromFlags();
+    if (!flagged) throw new TellError('Nothing to tell: give --say="...", --add-event, --remove-event, --weekly-hours or --note.');
+    tells = [flagged];
+  }
+
+  let told = intake;
+  const taken: string[] = [];
+  const refused: string[] = [];
+  for (const tell of tells) {
+    try { told = applyTell(told, tell, asOf, catalog); taken.push(describeTell(tell)); } catch (error) {
+      if (!(error instanceof TellError)) throw error;
+      refused.push(`${describeTell(tell)} -- ${error.message}`);
+    }
+  }
+  console.log(taken.length > 0 ? "understood:\n" + taken.map((line) => `  + ${line}`).join("\n") : "nothing to change");
+  for (const line of refused) console.log(`  not taken: ${line}`);
+  for (const line of unclear) console.log(`  unclear: ${line}`);
+  if (taken.length === 0) return;
+
   const after = athleteSkeleton(raw, told, { asOf, externalRuns });
   const change = compareSkeletons(before.skeleton, after.skeleton);
-
   const line = (label: string, was: number | string, now: number | string) => console.log(`  ${label.padEnd(22)} ${String(was).padStart(10)}  ->  ${String(now).padEnd(10)}`);
   console.log("events: " + after.events.map((event) => `${event.date} ${event.name ?? event.kind} (${event.kind}, ${event.priority}${event.minutes ? `, ${event.minutes} min` : ""})`).join(" | "));
+  console.log(`time: ${after.availability.weeklyMinutes} min a week (${after.availability.stated ? "as you said" : "assumed"})` + (after.sessionLimits.length ? "; limits: " + after.sessionLimits.map((limit) => `${limit.modality} ${limit.maxMinutes}${limit.days ? ` ${limit.days.join("/")}` : ""}`).join(", ") : ""));
   console.log("macro");
   line("plan runs to", change.lastDay.before, change.lastDay.after);
   line("weeks", before.skeleton.weeks.length, after.skeleton.weeks.length);
@@ -60,18 +115,25 @@ try {
   console.log("meso: peak minutes a week by modality");
   for (const key of MODALITIES) line(key, change.modalityPeaks[key]!.before, change.modalityPeaks[key]!.after);
   line("longest long ride", change.longestLongRide.before, change.longestLongRide.after);
-  console.log(`  ${change.changedWeeks} weeks differ by ${15} minutes or more`);
+  console.log(`  ${change.changedWeeks} weeks differ by 15 minutes or more`);
   console.log("micro: the next four weeks (total minutes)");
   for (const week of change.firstWeeks) line(week.weekStart, week.before, week.after);
   for (const entry of rideCapacity(after.skeleton, after.events)) console.log(`${entry.date}: longest long ride ${entry.peakLongRideMinutes} min against ${entry.wantedLongRideMinutes} the ${entry.expectedMinutes}-minute event asks, ${entry.enough ? "enough" : "not enough"}`);
+  if (after.avoid.length > 0) console.log("not prescribed: " + after.avoid.map((trigger) => trigger.label).join(", "));
+  for (const modality of new Set(after.sessionLimits.map((limit) => limit.modality))) {
+    const open = DAYS.filter((day) => limitOn(after.sessionLimits, modality, day) === null);
+    if (open.length > 0 && open.length < 7) console.log(`${modality}: no limit said for ${open.join(", ")}`);
+  }
   for (const warning of warningsOf(change)) console.log(`warning: ${warning}`);
 
   if (args.includes("--apply")) {
-    copyFileSync(intakePath, `${intakePath}.bak-before-tell`);
-    writeFileSync(intakePath, JSON.stringify(told, null, 2) + "\n");
+    copyFileSync(intakePath!, `${intakePath}.bak-before-tell`);
+    writeFileSync(intakePath!, JSON.stringify(told, null, 2) + "\n");
     console.log(`recorded in ${intakePath}; the one before is ${intakePath}.bak-before-tell`);
   } else console.log("nothing recorded; add --apply to keep it");
-} catch (error) {
-  console.error(error instanceof TellError ? error.message : error instanceof Error ? error.stack : "Unexpected failure.");
-  process.exit(1);
 }
+
+main().catch((error: unknown) => {
+  console.error(error instanceof TellError ? error.message : error instanceof Error ? error.message : "Unexpected failure.");
+  process.exit(1);
+});

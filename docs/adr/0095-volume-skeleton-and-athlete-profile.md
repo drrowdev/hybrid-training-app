@@ -227,6 +227,39 @@ micro plans follow.
   capacity; the audit takes the race's modality and a peak allowance from the skeleton
   that builds to a long event on purpose. A ride is not written into the app's program: it
   has no parts, and is left to the watch like a run another coach sets.
+## Telling the coach in words
+
+The first version of telling the coach took flags, and the plan asked the athlete for the
+hours they have: a sentence in the prompt that told the coach to ask, which is the coach's
+behaviour written in advance. The owner asked for the opposite: tell the coach what cannot
+be done or fitted in, in plain words, and have the plan follow.
+
+- **The model reads, the code decides.** `coach:tell --say="..." --send` gives the athlete's
+  words to the routine model as data (with today's date, what the coach already holds and the
+  movement catalog) and gets back changes from a closed set: add or remove an event, the hours
+  a week, the longest session of a kind on some days, a movement or kind of work that cannot
+  be done for a period, and a note. Each change is checked in code before it counts: a date
+  that has passed, a limit out of range, or a movement that matches nothing in the catalog is
+  refused with its reason, never recorded as something that would not apply. What the model
+  cannot place goes back as "unclear", never invented. About two cents a time.
+- **Where it lands.** A session limit shapes the long ride (it rises to the athlete's limit
+  and no further, and `rideCapacity` says how far that is from what the event asks), goes to
+  the coach in the brief, and is a failure in the audit when a session is over it on its
+  day. A movement that cannot be done becomes a limitation like any other (the parts check,
+  the title check and the prompt), from the day it starts to the day it ends, and is respected
+  for the weeks a plan details when it starts within them. The athlete's hours replace the
+  assumed ones, and the coach is told which it is. Everything is also written into the plain
+  record the coach reads.
+- **The coach assumes and says so.** The prompt no longer asks for the hours or anything else
+  that can be an assumption: a question is for what would change the weeks being written and
+  is held by neither memory nor data.
+- **Measured on the owner's history.** "I can't ride more than 2 hours on any day, I can only
+  train 10 hours a week, and my wrist rules out burpees for three weeks" was read into three
+  changes; the plan written after it held the long ride to two hours, planned no burpee work,
+  asked nothing about hours, and said that with the cap the event is out of reach and a
+  shorter course or deferral is better supported. The audit passed with 0 fail and 0 warn.
+  "I can't do sled push or wall balls in January" became a dated limitation for the sled
+  and an unclear note for wall balls, which the catalog does not hold.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete
@@ -253,6 +286,8 @@ micro plans follow.
 - **After a lost month the climb back is slow** (the acute:chronic limit counts the weeks
   that were lost), so a disturbance in winter leaves the long ride shorter at the event;
   `rideCapacity` on the resumed skeleton says by how much.
+- **Some things told are only a note**: a class cancelled for two weeks is remembered and the
+  coach adjusts the weeks with a reason, but the skeleton still holds the class in those weeks.
 - **The review, the illness and symptom paths and the in-app weekly check-in do not yet
   pass the events** to the brief; `coach:plan` and `coach:tell` do.
 - **The weekly review resumes the skeleton; the illness and symptom reviews do not yet**,

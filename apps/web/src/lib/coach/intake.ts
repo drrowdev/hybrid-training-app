@@ -1,5 +1,6 @@
 import { GARMIN_MODALITIES, WATCH_WEEKDAYS, type GarminModality, type WatchRule } from "./garmin-modality";
 import { appendMemory, type MemoryEntry, type MemoryLedger } from "./memory";
+import { avoidFromIntake, describeLimit, describeWindow, sessionLimitsFromIntake } from "./limits";
 import type { Day, Modality } from "./plan-eval";
 
 type Row = Record<string, unknown>;
@@ -99,6 +100,8 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   add("goal", pick(goals, ["main", "alsoWants"]));
   for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) add("race", pick(event, ["name", "date", "target", "kind", "priority", "distanceKm", "expectedHours"]));
   for (const constraint of (goals["constraints"] as Row[] | undefined ?? []).filter(reported)) add("preference", { text: constraint["text"] });
+  for (const limit of sessionLimitsFromIntake(intake, today)) add("preference", { text: `the athlete can fit in ${describeLimit(limit)}` });
+  for (const avoided of avoidFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${avoided.label}${describeWindow(avoided)}; none of it is prescribed` });
 
   const swimming = (intake["swimming"] ?? {}) as Row;
   const swim: Row = {};

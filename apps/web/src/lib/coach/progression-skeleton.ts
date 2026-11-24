@@ -148,6 +148,8 @@ export type SkeletonInput = {
   goal?: Goal;
   /** The longest ride the athlete has done lately, in minutes: where the long rides start from. */
   longestRide?: number;
+  /** The longest single ride the athlete can fit in, from what they have said; the long rides rise towards it and no further. */
+  maxLongRideMinutes?: number;
 };
 
 const median = (values: readonly number[]) => {
@@ -261,6 +263,12 @@ function phasesOf(weeks: SkeletonWeek[], lastRace: string): SkeletonPhase[] {
   return phases;
 }
 
+/** The most minutes a week the plan builds to: what the athlete has said, or, when they have not, the hours a plan for the kind of event assumes. */
+export function weeklyCap(events: readonly TrainingEvent[], stated?: number): number {
+  const ride = events.some((event) => event.kind === "ride" && event.minutes !== undefined && event.priority !== "C");
+  return stated ?? (ride ? RIDE_DEFAULT_MAX_WEEKLY_MINUTES : DEFAULT_MAX_WEEKLY_MINUTES);
+}
+
 export function buildSkeleton(input: SkeletonInput): Skeleton {
   // What the athlete is training for. A plan given only race dates is a plan for one kind of event, as it always was.
   const events: TrainingEvent[] = input.events
@@ -308,7 +316,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   // A long ride to train for: riding is led by a target the athlete is taken to over the plan, instead of by a rate of growth, since a rate of growth
   // from a few minutes of riding never arrives, and the athlete's own weekly hours are what it is fitted into.
   const ride = [...events].reverse().find((event) => event.kind === "ride" && event.minutes !== undefined && event.priority !== "C");
-  const cap = input.maxWeeklyMinutes ?? (ride ? RIDE_DEFAULT_MAX_WEEKLY_MINUTES : DEFAULT_MAX_WEEKLY_MINUTES);
+  const cap = weeklyCap(events, input.maxWeeklyMinutes);
   const others = total(unweigh(baseline)) - unweigh(baseline).bike;
   // Riding starts at a ride's worth of minutes at least: a few minutes a week is not a session.
   const bikeBaseline = Math.max(unweigh(baseline).bike, RIDE_START_MINUTES);
@@ -555,7 +563,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   // The long ride of each week: the day's ride the event is trained for, rising towards its own target and no more than a step above the larger of
   // the two before it, easier in an easier week, and never most of the riding of its week.
   if (ride) {
-    const longPeak = rideLongTarget(ride.minutes!);
+    const longPeak = Math.min(rideLongTarget(ride.minutes!), input.maxLongRideMinutes ?? Infinity);
     const longStart = Math.min(input.longestRide ?? RIDE_LONG_START, longPeak);
     const longs = [longStart];
     let lastBuilding = longStart;

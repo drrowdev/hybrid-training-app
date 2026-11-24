@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import { athleteSkeleton } from "./athlete-skeleton";
+import { eventsFromIntake } from "./events";
+import { intakeToLedger } from "./intake";
+import { avoidFromIntake, limitOn, longRideCap, sessionLimitsFromIntake } from "./limits";
+import { auditPlan } from "./plan-audit";
+import type { CoachPlan, PlanSession } from "./plan-eval";
+import { seedCatalog } from "./seed-catalog";
+import { rideCapacity, withSkeleton } from "./skeleton-plan";
+import { syntheticExport } from "./synthetic-athlete";
+import { applyTell, TellError, type Tell } from "./tell";
+import { parseTells, tellBrief } from "./tell-interpret";
+import { triggeredBy } from "./triggers";
+
+const TODAY = "2026-11-24";
+const catalog = seedCatalog();
+const INTAKE = {
+  goals: { main: "keep fit", events: [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }, { name: "300 km", date: "2027-07-09", kind: "ride", distanceKm: 300, provenance: "reported" }] },
+};
+const tell = (intake: Record<string, unknown>, ...tells: Tell[]) => tells.reduce((now, one) => applyTell(now, one, TODAY, catalog), intake);
+
+describe("what the athlete cannot do or cannot fit in", () => {
+  it("records a movement they cannot do as a limitation the checks already respect, until the date they gave, and lets them take it back", () => {
+    const told = tell(INTAKE, { kind: "avoid", label: "burpees", slugs: ["burpee"], until: "2026-12-31" });
+    const [trigger] = avoidFromIntake(told, TODAY);
+    expect(trigger).toMatchObject({ label: "burpees", slugs: ["burpee"] });
+    const burpee = catalog.find((entry) => entry.slug === "burpee")!;
+    expect(triggeredBy({ slug: burpee.slug, pattern: burpee.pattern }, [trigger!])).not.toBeNull();
+    expect(triggeredBy({ slug: "forward-lunge", pattern: "squat" }, [trigger!])).toBeNull();
+    expect(avoidFromIntake(told, "2027-01-01")).toEqual([]);
+    expect(avoidFromIntake(tell(told, { kind: "clear-avoid", label: "Burpees" }), TODAY)).toEqual([]);
+    expect(() => tell(INTAKE, { kind: "clear-avoid", label: "burpees" })).toThrow(TellError);
+  });
+
+  it("respects a movement that cannot be done only while it holds: not before it starts, a plan's detailed weeks ahead included, and not after it ends", () => {
+    const told = tell(INTAKE, { kind: "avoid", label: "sled work", slugs: ["sled-push"], from: "2027-01-10", until: "2027-01-31" });
+    expect(avoidFromIntake(told, "2026-11-24")).toEqual([]);
+    expect(avoidFromIntake(told, "2026-12-20").map((trigger) => trigger.label)).toEqual(["sled work"]);
+    expect(avoidFromIntake(told, "2027-01-20").map((trigger) => trigger.label)).toEqual(["sled work"]);
+    expect(avoidFromIntake(told, "2027-02-01")).toEqual([]);
+    expect(() => tell(INTAKE, { kind: "avoid", label: "sled work", slugs: ["sled-push"], from: "2027-02-10", until: "2027-01-31" })).toThrow("not after the day it ends");
+    const texts = intakeToLedger(told, "2026-12-20").filter((entry) => entry.topic === "preference").map((entry) => (entry.data as { text: string }).text);
+    expect(texts).toContain("the athlete cannot do sled work from 2027-01-10 until 2027-01-31; none of it is prescribed");
+  });
+
+  it("refuses to record what matches nothing in the catalog, and what names nothing, rather than a limitation that never applies", () => {
+    expect(() => tell(INTAKE, { kind: "avoid", label: "moon jumps", slugs: ["moonjump"] })).toThrow("Nothing in the movement catalog");
+    expect(() => tell(INTAKE, { kind: "avoid", label: "legs", patterns: ["legs"] })).toThrow("Nothing in the movement catalog");
+    expect(() => tell(INTAKE, { kind: "avoid", label: "something" })).toThrow("does not name a movement");
+    expect(() => tell(INTAKE, { kind: "avoid", label: "burpees", slugs: ["burpee"], until: "2020-01-01" })).toThrow("a day to come");
+  });
+
+  it("records the longest session of a kind on some days or every day, replaces the same kind and days, and clears it", () => {
+    const told = tell(INTAKE, { kind: "session-limit", modality: "bike", maxMinutes: 90, days: ["Mon", "Tue", "Wed", "Thu", "Fri"] }, { kind: "session-limit", modality: "bike", maxMinutes: 180, days: ["Sat", "Sun"] });
+    const limits = sessionLimitsFromIntake(told, TODAY);
+    expect(limits).toHaveLength(2);
+    expect(limitOn(limits, "bike", "Wed")).toBe(90);
+    expect(limitOn(limits, "bike", "Sun")).toBe(180);
+    expect(limitOn(limits, "run", "Sun")).toBeNull();
+    expect(longRideCap(limits)).toBe(180);
+    const replaced = sessionLimitsFromIntake(tell(told, { kind: "session-limit", modality: "bike", maxMinutes: 240, days: ["Sat", "Sun"] }), TODAY);
+    expect(replaced).toHaveLength(2);
+    expect(longRideCap(replaced)).toBe(240);
+    expect(longRideCap(sessionLimitsFromIntake(tell(told, { kind: "clear-limit", modality: "bike", days: ["Sat", "Sun"] }), TODAY))).toBeNull();
+    expect(longRideCap(sessionLimitsFromIntake(tell(INTAKE, { kind: "session-limit", modality: "bike", maxMinutes: 120 }), TODAY))).toBe(120);
+    expect(() => tell(INTAKE, { kind: "session-limit", modality: "bike", maxMinutes: 3 })).toThrow("between");
+    expect(() => tell(INTAKE, { kind: "clear-limit", modality: "swim" })).toThrow(TellError);
+  });
+
+  it("is read into the record the coach reads as plain statements, with the limit in words", () => {
+    const told = tell(INTAKE, { kind: "session-limit", modality: "bike", maxMinutes: 90, days: ["Tue", "Thu"] }, { kind: "avoid", label: "burpees", slugs: ["burpee"] });
+    const texts = intakeToLedger(told, TODAY).filter((entry) => entry.topic === "preference").map((entry) => (entry.data as { text: string }).text);
+    expect(texts).toContain("the athlete can fit in a bike session of at most 90 minutes on Tue, Thu");
+    expect(texts).toContain("the athlete cannot do burpees; none of it is prescribed");
+  });
+});
+
+describe("a plan that holds to what the athlete cannot fit in", () => {
+  const FACTS = { planStart: "2026-11-30", races: [], baselineWeekMinutes: null, maxTrainingDays: 7, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [] };
+  const week = (days: Record<string, PlanSession[]>): CoachPlan => ({ goalAssessment: "", assumptions: [], questions: [], lifestyle: [], monitoring: [], phases: [{ name: "Build", startDate: "2026-11-30", endDate: "2026-12-06", emphasis: [], weeklyHours: 3, rationale: "" }], detailedWeeks: [{ weekStart: "2026-11-30", days }] });
+  const ride = (minutes: number): PlanSession => ({ modality: "bike", title: "Ride", minutes, intensity: "easy" });
+  const found = (plan: CoachPlan, limits: ReturnType<typeof sessionLimitsFromIntake>) => auditPlan(plan, { ...FACTS, sessionLimits: limits, maxSessionMinutes: { bike: 400 } }).filter((finding) => finding.code === "over_session_limit").map((finding) => `${finding.level} ${finding.detail}`);
+
+  it("fails a session longer than what they said they can fit in on its day, and only on its day", () => {
+    const limits = sessionLimitsFromIntake(tell(INTAKE, { kind: "session-limit", modality: "bike", maxMinutes: 60, days: ["Tue"] }), TODAY);
+    expect(found(week({ Tue: [ride(75)], Sat: [ride(240)] }), limits)).toEqual(["fail 2026-11-30 Tue: a bike session of 75 min, the athlete can fit in 60."]);
+    expect(found(week({ Tue: [ride(60)], Sat: [ride(240)] }), limits)).toEqual([]);
+    expect(found(week({ Sat: [ride(240)] }), [])).toEqual([]);
+  });
+});
+
+describe("what is told in the athlete's own words", () => {
+  it("reads the changes the model proposes, keeps each that reads, and reports each that does not instead of repairing it", () => {
+    const reply = JSON.stringify({
+      changes: [
+        { kind: "session-limit", modality: "bike", maxMinutes: 90, days: ["Mon", "Tue", "Wed", "Thu", "Fri"] },
+        { kind: "avoid", label: "burpees", slugs: ["burpee"], until: "2026-12-31" },
+        { kind: "weekly-hours", hours: 12 },
+        { kind: "session-limit", modality: "bike" },
+        { kind: "teleport", where: "home" },
+        "not an object",
+      ],
+      unclear: ["How long the wrist problem lasts."],
+    });
+    const read = parseTells(`Here you go:\n\`\`\`json\n${reply}\n\`\`\``);
+    if (!("tells" in read)) throw new Error("not read");
+    expect(read.tells.map((one) => one.kind)).toEqual(["session-limit", "avoid", "weekly-hours"]);
+    expect(read.unclear).toHaveLength(4);
+    expect(read.unclear[0]).toBe("How long the wrist problem lasts.");
+    expect(parseTells("no answer here")).toEqual({ errors: ["The reply holds no answer."] });
+    expect(parseTells("{\"changes\": 3}")).toEqual({ errors: ["The reply has no list of changes."] });
+  });
+
+  it("gives the interpreter their words as data, with what the coach already holds, and nothing else about them", () => {
+    const events = eventsFromIntake(INTAKE);
+    const brief = tellBrief("I can't ride more than 2 hours", TODAY, { events, sessionLimits: [{ modality: "run", maxMinutes: 90 }], avoid: [{ label: "burpees", slugs: ["burpee"] }], weeklyMinutes: 720 });
+    expect(brief.kind).toBe("tell");
+    expect(brief.training).toEqual({
+      said: "I can't ride more than 2 hours", today: TODAY,
+      state: { events: [{ date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "B" }, { date: "2027-07-09", name: "300 km", kind: "ride", priority: "A" }], sessionLimits: [{ modality: "run", maxMinutes: 90 }], avoid: ["burpees"], weeklyMinutes: 720 },
+    });
+  });
+});
+
+describe("the plan for an athlete who has told the coach what they can fit in", () => {
+  const raw = syntheticExport({ asOf: "2027-01-17" });
+  const asOf = "2027-01-17";
+  const intake = { goals: { main: "keep fit", events: [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }, { name: "300 km", date: "2027-09-04", kind: "ride", distanceKm: 300, provenance: "reported" }] } };
+  it("tells the coach the time it is built to and whether the athlete said it, and holds the long ride to their limit while saying how far that is from the event", () => {
+    const plain = athleteSkeleton(raw, intake, { asOf });
+    const limited = athleteSkeleton(raw, tell(intake, { kind: "session-limit", modality: "bike", maxMinutes: 100 }, { kind: "weekly-hours", hours: 9 }), { asOf });
+    expect(plain.availability).toEqual({ weeklyMinutes: 660, stated: false });
+    expect(limited.availability).toEqual({ weeklyMinutes: 540, stated: true });
+    const longest = (of: typeof plain) => Math.max(...of.skeleton.weeks.map((entry) => entry.longRide ?? 0));
+    expect(longest(limited)).toBeLessThanOrEqual(100);
+    expect(longest(limited)).toBeLessThan(longest(plain));
+    expect(Math.max(...limited.skeleton.weeks.map((entry) => entry.total))).toBeLessThanOrEqual(540 + 30);
+    expect(rideCapacity(limited.skeleton, limited.events)[0]).toMatchObject({ enough: false, wantedLongRideMinutes: 450 });
+    const brief = withSkeleton(undefined, limited.skeleton, undefined, limited.events, { ...limited.availability, sessionLimits: limited.sessionLimits }).training as { skeleton: { availability: Record<string, unknown> } };
+    expect(brief.skeleton.availability).toEqual({ weeklyMinutes: 540, weeklyMinutesStatedByAthlete: true, sessionLimits: [{ modality: "bike", maxMinutes: 100 }] });
+    expect((withSkeleton(undefined, plain.skeleton, undefined, plain.events, { ...plain.availability, sessionLimits: [] }).training as { skeleton: { availability: Record<string, unknown> } }).skeleton.availability).toEqual({ weeklyMinutes: 660, weeklyMinutesStatedByAthlete: false });
+  });
+});

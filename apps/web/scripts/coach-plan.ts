@@ -43,7 +43,7 @@ const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8")) as Row
 async function main(): Promise<void> {
   const raw = readJson(exportPath!);
   const intake = readJson(intakePath!);
-  const triggers = (readJson(triggersPath!)["triggers"] ?? []) as Trigger[];
+  const recordedTriggers = (readJson(triggersPath!)["triggers"] ?? []) as Trigger[];
   const profile = (raw["profile"] ?? {}) as Row;
   const garmin = flags.has("--garmin");
   const todayFlag = args.find((arg) => arg.startsWith("--today="))?.slice("--today=".length);
@@ -57,11 +57,13 @@ async function main(): Promise<void> {
   const withSkeletonFlag = flags.has("--skeleton");
   const catalog = seedCatalog();
 
-  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner } = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
+  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner, sessionLimits, avoid, availability } = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
+  // What the athlete said they cannot do is a limitation like any other the coach and the checks respect.
+  const triggers = [...recordedTriggers, ...avoid];
   const lastRace = events.at(-1)!.date;
   const skeleton = withSkeletonFlag ? built : null;
   const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake)) : undefined;
-  const planned = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events) : baseBrief;
+  const planned = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events, { ...availability, sessionLimits }) : baseBrief;
   const brief = events.some((event) => event.kind === "ride") ? withRiding(planned, ridingFromExport(raw, today)) : planned;
 
   const prepared = prepareModelPayload({
@@ -118,7 +120,7 @@ async function main(): Promise<void> {
       planStart: from, races: events.map((event) => ({ date: event.date, name: event.name ?? "race", modality: EVENT_MODALITY[event.kind] })), baselineWeekMinutes: skeleton ? skeleton.baseline.total : null,
       ...(skeleton ? { peakAllowance: auditPeakAllowance(skeleton), maxSessionMinutes: { bike: Math.max(120, Math.ceil((Math.max(0, ...skeleton.weeks.map((week) => week.longRide ?? 0)) * 1.1) / 5) * 5) } } : {}),
       maxTrainingDays: typeof profile["training_days_per_week"] === "number" ? (profile["training_days_per_week"] as number) : 6, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0,
-      restricted: triggers.flatMap((trigger) => (trigger.patterns ?? []).map((pattern) => ({ label: trigger.label, pattern }))), held: [], mustKeep: null, evidence: [],
+      restricted: triggers.flatMap((trigger) => [...(trigger.patterns ?? []), ...(trigger.slugs ?? []).map((slug) => slug.replace(/-/g, "[ -]"))].map((pattern) => ({ label: trigger.label, pattern }))), held: [], mustKeep: null, evidence: [], sessionLimits,
     };
     const audited: CoachPlan = { ...plan, detailedWeeks: plan.detailedWeeks.filter((week) => weekStarts.includes(week.weekStart)) };
     const counts = summariseFindings(auditPlan(audited, facts));

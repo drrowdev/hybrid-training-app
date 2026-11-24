@@ -1,4 +1,5 @@
 import { addDaysISO } from "@hta/domain";
+import { limitOn, type SessionLimit } from "./limits";
 import { DAYS, type CoachPlan, type Day, type Modality, type PlanPhase, type PlanSession, type PlanWeek } from "./plan-eval";
 
 export type Scope = "macro" | "meso" | "micro" | "baseline" | "grounding";
@@ -14,6 +15,8 @@ export type AuditFacts = {
   races: { date: string; name: string; modality?: Modality }[];
   /** The longest a session of a modality may be before it is a finding, in minutes, where it is not the 120 of any session: a long ride. */
   maxSessionMinutes?: Partial<Record<Modality, number>>;
+  /** What the athlete said they cannot fit in: no session of the kind is longer on those days. */
+  sessionLimits?: readonly SessionLimit[];
   /** How far above the recent week the peak phase may be before it is a finding, as a multiple; 1.3 when not given. A plan for a long event needs more. */
   peakAllowance?: number;
   /** Mean weekly minutes over the last complete weeks, from the app and the watch together. */
@@ -167,6 +170,8 @@ function micro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
       if (sessions.filter((session) => session.intensity !== "easy" && session.minutes >= DOUBLE_MIN_MINUTES).length > 1) add("warn", "heavy_double", `${week.weekStart} ${day} pairs two sessions that are not easy.`);
       for (const session of sessions) {
         const isRace = raced?.date === addDaysISO(week.weekStart, DAYS.indexOf(day));
+        const limit = isRace ? null : limitOn(facts.sessionLimits ?? [], session.modality, day);
+        if (limit !== null && session.minutes > limit) add("fail", "over_session_limit", `${week.weekStart} ${day}: a ${session.modality} session of ${session.minutes} min, the athlete can fit in ${limit}.`);
         if (!isRace && session.minutes > (facts.maxSessionMinutes?.[session.modality] ?? MAX_SESSION_MINUTES)) add("warn", "long_session", `${week.weekStart} ${day}: ${session.minutes} min.`);
         for (const term of facts.restricted) {
           const match = new RegExp(term.pattern, "i").exec(session.title);

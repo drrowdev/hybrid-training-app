@@ -5,7 +5,9 @@ import { garminSummaryFromExport } from "./garmin-summary";
 import { commitmentsFromIntake, runDaysFromIntake, watchRulesFromIntake } from "./intake";
 import { fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
 import type { ModalityMinutes } from "./progression-eval";
-import { buildSkeleton, type Skeleton } from "./progression-skeleton";
+import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, type SessionLimit } from "./limits";
+import { buildSkeleton, weeklyCap, type Skeleton } from "./progression-skeleton";
+import type { Trigger } from "./triggers";
 import { readinessFromGarmin, type Readiness } from "./readiness";
 import { runnerProfileFromExport, type RunnerProfile } from "./run-profile";
 import { demonstratedPeaks, effortWeights, recentWeeksByModality } from "./skeleton-plan";
@@ -23,6 +25,11 @@ export type AthleteSkeleton = {
   runner: RunnerProfile;
   commitments: Partial<ModalityMinutes>;
   held: Partial<ModalityMinutes>;
+  /** What the athlete has told the coach they cannot do or fit in, still in force. */
+  sessionLimits: SessionLimit[];
+  avoid: Trigger[];
+  /** The minutes a week the plan was built to, and whether the athlete said so or it is an assumption. */
+  availability: { weeklyMinutes: number; stated: boolean };
 };
 
 /**
@@ -44,9 +51,14 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const commitments = { ...commitmentsFromIntake(intake), ...(options.externalRuns ? { run: externalRunMinutes(runner) } : {}) };
   const held = commitmentsFromIntake(intake, { held: true });
   const maxWeeklyMinutes = maxWeeklyMinutesFromIntake(intake);
+  const sessionLimits = sessionLimitsFromIntake(intake, options.asOf);
+  const maxLongRideMinutes = longRideCap(sessionLimits);
   const skeleton = buildSkeleton({
     start, events, recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
-    startFactor: readiness.loadFactor, ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}),
+    startFactor: readiness.loadFactor, ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}),
   });
-  return { skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held };
+  return {
+    skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf),
+    availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: maxWeeklyMinutes !== undefined },
+  };
 }
