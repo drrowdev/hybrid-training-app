@@ -27,6 +27,7 @@
     "coach:real-runs": "tsx scripts/coach-real-runs.ts",
     "coach:evaluate": "tsx scripts/coach-evaluate.ts",
     "coach:skeleton": "tsx scripts/coach-skeleton.ts",
+    "garmin:backfill": "tsx scripts/garmin-backfill.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:mobile": "playwright test --project=mobile-chromium"

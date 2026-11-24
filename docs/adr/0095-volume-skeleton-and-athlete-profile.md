@@ -2,8 +2,8 @@
 
 Date: 2026-11-24
 Status: Built and measured offline on a fictional athlete. Run on real data
-only locally (the skeleton printed, nothing sent). Nothing here is reachable
-from the app.
+only locally (the skeleton printed, nothing sent). The Garmin backfill has not
+been run against Garmin or the database. Nothing here is reachable from the app.
 
 ## Why
 
@@ -54,6 +54,16 @@ coach had never been given the athlete's sex, age, height or years of training.
   the evaluator now judges a week against the larger of the two before it, as
   its ramp rules do, and a later phase level with an earlier peak is not a peak
   that came too early.
+
+- **A history backfill, written and tested, not run** (`garmin/backfill.ts`,
+  `garmin:backfill`). The routine sync reaches 90 days of activities and 27 days
+  of health on its first run; those are our settings, not Garmin's limit. The
+  backfill walks 28-day windows oldest first with the sync's own idempotent
+  upserts, never touches the sync state, saves each window whole, and on a rate
+  limit, key or outage failure stops and prints the date to resume from. It
+  defaults to a dry run that needs only the Garmin key and shows how far back
+  Garmin serves; `--write` also needs the account and service-role settings of
+  the target project.
 
 ## What the loop found
 
