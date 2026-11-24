@@ -118,6 +118,8 @@ export type RoadmapChange = {
   statedWeeklyMinutes?: number;
   /** The skeleton code builds from `facts`, for a roadmap that is that skeleton and has no proposal to work out again. */
   baseline?: Skeleton;
+  /** How the athlete is recovering, as the share of the planned load to aim for. Below 1 it eases the first week of a plan carried on from weeks gone by. */
+  readinessFactor?: number;
 };
 
 const eventKey = (event: RoadmapFacts["events"][number]) => `${event.date} ${event.kind} ${event.priority}`;
@@ -231,7 +233,8 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const candidate: RoadmapCandidate = { id: head.cause.ref, phases };
   const errors = checkCandidate(candidate, facts);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
-  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts);
+  // The weeks are the proposal worked out from where the athlete is; how they are recovering eases the first of them, as the weekly review eases it.
+  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, { firstWeekFactor: change.readinessFactor ?? 1 });
   const unavailable = byDate(change.unavailable);
   const skeleton = withAbsences(plain, unavailable, facts.recent, facts.held);
   const findings = judge(skeleton, unavailable, facts, change.statedWeeklyMinutes);

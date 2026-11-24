@@ -52,7 +52,7 @@ export type RoadmapFacts = {
 };
 
 /** What code did to a proposed week and why: the proposal is never silently changed. */
-export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; because: "ramp" | "weekly time" | "held" | "session limit" | "easier" };
+export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; because: "ramp" | "weekly time" | "held" | "session limit" | "easier" | "readiness" };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
@@ -109,7 +109,9 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[
  * athlete's recent weeks allow, never over the time they have, never under what is held, never past their longest ride. What the proposal asked
  * for and what the week became are both kept. Pure and deterministic; assumes `checkCandidate` passes.
  */
-export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts): { skeleton: Skeleton; reconciled: Reconciliation[] } {
+export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, options: { firstWeekFactor?: number } = {}): { skeleton: Skeleton; reconciled: Reconciliation[] } {
+  // How the athlete is recovering eases the first week, and the weeks after climb back from it as far as the ramps allow, so no week is a jump from it.
+  const easeBy = Math.min(1, Math.max(0.3, options.firstWeekFactor ?? 1));
   const races = racedDates(facts.events);
   const lastRace = races.at(-1)!;
   const weekCount = weeksBetween(facts.start, mondayOf(lastRace)) + 1;
@@ -144,6 +146,13 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       // A step is taken from the last two weeks of the plan, as the audit reads it, and from the athlete's own weeks only for the first.
       const ramped = { ...heldToRamp(proposed, sequence, weeks.length > 0 ? weeks.slice(-2).map((week) => week.minutes) : sequence.slice(-2)) };
       for (const key of MODALITIES) note(key, proposed[key], ramped[key], "ramp");
+      if (weeks.length === 0 && easeBy < 1 && !races.some((date) => date >= weekStart && date <= addDaysISO(weekStart, 6))) {
+        for (const key of MODALITIES) {
+          const eased = Math.min(ramped[key], held[key] + round5((ramped[key] - held[key]) * easeBy));
+          note(key, ramped[key], eased, "readiness");
+          ramped[key] = eased;
+        }
+      }
       const minutes = { ...ramped };
       for (const key of heldKeys) minutes[key] = Math.max(minutes[key], held[key]);
       // The week is no bigger than the ramp allowed or than the time they have; what is not held gives way, what the phase protects last.

@@ -102,6 +102,6 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
 export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean } = {}): RoadmapChange {
   const facts = roadmapFactsOf(built, options);
   const stated = built.availability.stated ? built.availability.weeklyMinutes : undefined;
-  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, stated ?? null, built.unavailable])}`;
-  return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton };
+  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, stated ?? null, built.unavailable, built.readiness.loadFactor])}`;
+  return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton, readinessFactor: built.readiness.loadFactor };
 }

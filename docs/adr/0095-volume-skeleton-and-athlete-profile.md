@@ -575,8 +575,22 @@ with hand-written candidates, before any model is paid to write one.
   held back in every week with the rest of the week giving way, never making the week bigger. A
   test through a recovery and a return fails without it. The second comparison, with both seasons
   holding them, was the same verdict.
-- **Next, in order.** Several candidates judged against each other, to choose between them; and
-  putting the roadmap in the weekly review (a rebase each week from what the athlete did).## Not done
+- **How the athlete is recovering eases the first week of a carried-on plan.** A rebase read the
+  readiness load factor nowhere: the weeks ahead were worked out from the last week lived, however
+  worn the athlete was. The first week's flexible minutes (not the class, not the runs another coach
+  sets) are now brought towards what is held by that factor, to a floor at 30 percent of the
+  flexible minutes, inside the reconciliation, after the ramp step, so every later week climbs back
+  from the eased one as far as the ramps allow and none is a jump from it; none is ever heavier than
+  it would have been, and the held minutes stay. A week with a race in it is not eased, and a change
+  that is not a later start eases nothing, since the roadmap's own first week was written with how
+  the athlete was. The factor is part of the change's name, so the same change with a different
+  recovery is a different change and the same one sent twice is still committed once. The eased
+  minutes are kept on the revision with the reason "readiness". The 30 percent floor and the
+  straight-line easing are defaults, uncalibrated. Removing the easing, ignoring what is held, the
+  floor, or easing every week rather than the first each fails the test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  putting the roadmap in the weekly review (a rebase each week from what the athlete did).
+
+## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete
   who runs and does station work little gets a skeleton that keeps them small.

@@ -556,6 +556,36 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(patchRoadmap(again, { id: "back", base: "r3", at: "2027-01-10", facts: after(original, 4), unavailable: [] })).toMatchObject({ committed: false, reason: "needs-candidate" });
   });
 
+  it("eases the first week for how the athlete is recovering, in what is not held, and the weeks after climb back from it without a jump", () => {
+    const original = first();
+    const facts = after(original, 8);
+    const plain = headOf(taken(rebase(original, facts))).skeleton;
+    const eased = headOf(taken(patchRoadmap(original, { id: "ready", base: "r1", at: facts.start, facts, unavailable: [], readinessFactor: 0.7 })));
+    const [was, now] = [plain.weeks[0]!, eased.skeleton.weeks[0]!];
+    expect(now.total).toBeLessThan(was.total);
+    expect(now.minutes.mobility).toBeGreaterThanOrEqual(75);
+    for (const key of MODALITIES) expect(now.minutes[key], key).toBeLessThanOrEqual(was.minutes[key]);
+    const free = (week: typeof was) => week.total - week.minutes.mobility;
+    expect(free(now) / free(was)).toBeGreaterThan(0.6);
+    expect(free(now) / free(was)).toBeLessThan(0.8);
+    // The weeks after climb back from the eased one: none is a jump from it, none is heavier than it would have been, and the held minutes stay in every one.
+    for (const [index, week] of eased.skeleton.weeks.slice(1).entries()) {
+      for (const key of MODALITIES) expect(week.minutes[key], `${key} in ${week.weekStart}`).toBeLessThanOrEqual(plain.weeks[index + 1]!.minutes[key]);
+      expect(week.minutes.mobility, week.weekStart).toBeGreaterThanOrEqual(75);
+    }
+    expect(eased.skeleton.weeks.map((week) => week.race)).toEqual(plain.weeks.map((week) => week.race));    expect(eased.reconciled.filter((entry) => entry.because === "readiness").length).toBeGreaterThan(0);
+    const phase = eased.skeleton.phases.find((entry) => entry.startDate === facts.start)!;
+    expect(phase.weeklyHours).toBeLessThanOrEqual(plain.phases.find((entry) => entry.startDate === facts.start)!.weeklyHours);
+    // Recovering well, or nothing known, changes nothing; recovering very badly is eased to a floor and no further.
+    expect(headOf(taken(patchRoadmap(original, { id: "ready-1", base: "r1", at: facts.start, facts, unavailable: [], readinessFactor: 1 }))).skeleton).toEqual(plain);
+    const floor = headOf(taken(patchRoadmap(original, { id: "ready-0", base: "r1", at: facts.start, facts, unavailable: [], readinessFactor: 0 }))).skeleton.weeks[0]!;
+    expect(free(floor) / free(was)).toBeGreaterThanOrEqual(0.25);
+    expect(floor.total).toBeLessThan(now.total);
+    // A change that is not a later start does not ease anything: the roadmap's own first week was written with how the athlete was.
+    const same = taken(patchRoadmap(original, { id: "hours", base: "r1", at: "2026-11-25", facts: { ...FACTS, maxWeeklyMinutes: 420 }, unavailable: [], statedWeeklyMinutes: 420, readinessFactor: 0.5 }));
+    expect(headOf(same).skeleton.weeks[0]).toEqual(headOf(taken(patchRoadmap(original, { id: "hours2", base: "r1", at: "2026-11-25", facts: { ...FACTS, maxWeeklyMinutes: 420 }, unavailable: [], statedWeeklyMinutes: 420 }))).skeleton.weeks[0]);
+  });
+
   it("takes in what else changed with it, and refuses what a later start cannot carry: an event that came or went ahead, or none left", () => {
     const original = first();
     const facts = after(original, 4);
