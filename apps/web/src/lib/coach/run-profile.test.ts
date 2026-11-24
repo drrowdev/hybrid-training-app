@@ -22,6 +22,11 @@ describe("runner profile", () => {
     expect(profile.notes.join(" ")).toContain("calibration");
   });
 
+  it("knows how long the runs on a weekday usually are once there are two of them", () => {
+    const profile = runnerProfileFromExport(exported([run("2027-01-06", 30, 5, 140, 170), run("2027-01-13", 34, 5.5, 140, 170), run("2027-01-09", 60, 9, 140, 170), run("2027-01-16", 70, 10, 140, 170), run("2027-01-11", 45, 7, 140, 170)]));
+    expect(profile.typicalMinutesByDay).toEqual({ Wed: 32, Sat: 65 });
+  });
+
   it("sets tempo and interval paces only when the athlete has run clearly harder than usual", () => {
     const base = [4, 6, 8, 11, 13, 15, 18, 20].map((d) => run(`2027-01-${String(d).padStart(2, "0")}`, 40, 6.5, 140, 170));
     const fast = (day: string, lap: number) => run(day, 30, 6, 168, 185, [{ duration: lap + 5, distance: 1000 }, { duration: lap, distance: 1000 }]);

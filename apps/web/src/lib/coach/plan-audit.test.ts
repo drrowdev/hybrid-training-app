@@ -195,6 +195,9 @@ describe("plan audit", () => {
       expect(failures(missing)).toContain("race_not_scheduled");
       const hardBefore = plan(); put(hardBefore, 4, "Fri", run(45, "hard"));
       expect(codes(hardBefore)).toContain("warn:day_before_race");
+      const runna = plan(); put(runna, 4, "Fri", run(45, "moderate", "Runna long run")); runna.detailedWeeks[4]!.days.Fri![0]!.external = true;
+      expect(codes(runna)).not.toContain("warn:day_before_race");
+      expect(codes(runna)).toContain("info:external_run_day_before_race");
       const heavy = plan(); heavy.detailedWeeks[4] = week("2026-12-21", { Mon: [lift(undefined, 60)], Tue: [swim(60)], Wed: [run(60)], Thu: [lift(undefined, 60)], Fri: [run(50)], Sat: [["hyrox", 100, "hard", "Race day"]] });
       expect(failures(heavy)).toContain("race_week_not_reduced");
     });

@@ -1,3 +1,4 @@
+import type { StatedRun } from "./intake";
 import type { SpecialistBrief } from "./outbound";
 import type { CoachPlan } from "./plan-eval";
 import type { RunnerProfile } from "./run-profile";
@@ -11,16 +12,23 @@ export function withStatedRunDays(profile: RunnerProfile, days: RunnerProfile["u
   return days && days.length > 0 ? { ...profile, usualRunDays: days } : profile;
 }
 
-/** Minutes of running in a week the other coach sets: the days the athlete runs, each as long as their usual run. */
-export function externalRunMinutes(profile: Pick<RunnerProfile, "usualRunDays" | "typicalRunMinutes">): number {
-  return profile.usualRunDays.length * Math.max(0, profile.typicalRunMinutes ?? 0);
+/** The minutes a run on a day takes: what the athlete's runs on that weekday usually take, else their usual run. */
+export function runMinutesOn(profile: Pick<RunnerProfile, "typicalRunMinutes" | "typicalMinutesByDay">, day: RunnerProfile["usualRunDays"][number]): number {
+  return Math.max(0, profile.typicalMinutesByDay[day] ?? profile.typicalRunMinutes ?? 0);
 }
 
-export function externalRunsBrief(profile: RunnerProfile): SpecialistBrief {
+/** Minutes of running in a week the other coach sets: the days the athlete runs, each as long as the runs on that day usually are. */
+export function externalRunMinutes(profile: Pick<RunnerProfile, "usualRunDays" | "typicalRunMinutes" | "typicalMinutesByDay">): number {
+  return profile.usualRunDays.reduce((sum, day) => sum + runMinutesOn(profile, day), 0);
+}
+
+/** `stated` is what the athlete says each run day is: the days and kinds the head coach reserves, not watch data, so they go without Garmin consent. */
+export function externalRunsBrief(profile: RunnerProfile, stated: readonly StatedRun[] = []): SpecialistBrief {
   return {
     kind: "external-runs",
+    ...(stated.length > 0 ? { training: { runs: stated.map((run) => ({ day: run.day, ...(run.kind ? { kind: run.kind } : {}) })) } } : {}),
     garmin: {
-      asOf: profile.asOf, usualRunDays: profile.usualRunDays, typicalRunMinutes: profile.typicalRunMinutes,
+      asOf: profile.asOf, usualRunDays: profile.usualRunDays, typicalRunMinutes: profile.typicalRunMinutes, typicalMinutesByDay: profile.typicalMinutesByDay,
       recentWeeklyMinutes: profile.recentWeeklyMinutes, peakWeeklyMinutes: profile.peakWeeklyMinutes, longestRun: profile.longestRun,
       daysSinceLastRun: profile.daysSinceLastRun, weeklyRunMinutes: profile.weeks.map((week) => ({ weekStart: week.weekStart, runs: week.runs, minutes: week.minutes })),
     },

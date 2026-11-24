@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { CoachContext, CoachQuestion } from "./context";
+import { statedTwoADays, type CoachContext, type CoachQuestion } from "./context";
 import type { GarminSummary } from "./garmin-summary";
 import { isSuperseded, type MemoryEntry, type MemoryLedger } from "./memory";
 import type { BiometricSummary, TrainingSummary } from "./training-summary";
@@ -166,6 +166,12 @@ function shareMemory(entry: MemoryEntry, identity: readonly string[]): MemoryEnt
   return shared;
 }
 
+/** The two-a-days value the coach reads is the athlete's own statement when there is one, as in the context. */
+function withStatedSchedule(training: TrainingSummary, memory: MemoryLedger, today: string): TrainingSummary {
+  const stated = statedTwoADays(memory, today);
+  return stated === null ? training : { ...training, schedule: { ...training.schedule, twoADays: stated } };
+}
+
 function withoutHealth(context: CoachContext): CoachContext {
   const kept = context.questions.filter((question) =>
     question.code !== "confirm_limitations" && question.code !== "limitations_unreadable");
@@ -215,7 +221,7 @@ export function prepareModelPayload(input: ModelInput, consent: OutboundConsent)
     limitations: consent.granted
       ? { shared: true, items: input.limitations.map((trigger) => shareLimitation(trigger, identity)) }
       : { shared: false },
-    training: input.training ? clean(input.training, identity) as TrainingSummary : null,
+    training: input.training ? clean(withStatedSchedule(input.training, input.memory, input.today), identity) as TrainingSummary : null,
     biometrics: consent.granted && input.biometrics ? clean(input.biometrics, identity) as BiometricSummary : null,
     garmin: garminShared ? shareGarmin(input.garmin!, consent, identity) : null,
     ...(input.catalog ? { catalog: [...input.catalog] } : {}),

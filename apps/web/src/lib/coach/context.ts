@@ -29,12 +29,27 @@ export type CoachQuestion = {
   blocks: "safety" | "prescription" | "quality";
 };
 
+/** How long the athlete's own report that nothing restricts them stands as the confirmation of their limitations. */
+export const NO_RESTRICTIONS_REPORT_DAYS = 30;
 const RECENT_DAYS = 28;
 const READINESS_MAX_AGE_DAYS = 14;
 const NEXT_BLOCK_HORIZON_DAYS = 14;
 
 function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+/** The latest dated statement of one kind from the athlete: `restricted` and `allowsTwoADays` are read from these. */
+function latestStated(memory: MemoryLedger, today: string, topic: string): Record<string, unknown> | null {
+  const entries = activeMemory(memory, today, topic).filter((entry) => entry.source === "athlete" && entry.data !== null && typeof entry.data === "object");
+  const dated = entries.map((entry) => entry.data as Record<string, unknown>).sort((a, b) => String(a["reportedOn"] ?? "").localeCompare(String(b["reportedOn"] ?? "")));
+  return dated.at(-1) ?? null;
+}
+
+/** Whether the athlete says two sessions in a day are fine; what they said beats a value left on a program, which is not their choice. */
+export function statedTwoADays(memory: MemoryLedger, today: string): boolean | null {
+  const value = latestStated(memory, today, "schedule")?.["allowsTwoADays"];
+  return typeof value === "boolean" ? value : null;
 }
 
 /**
@@ -53,11 +68,17 @@ export function assembleCoachContext(input: CoachContextInput, memory: MemoryLed
   // An export made before it was paged stopped at exactly the cap; a longer history is complete.
   const possiblyTruncated = input.loggedRows === input.rowCap;
 
+  // Their own recent report that nothing restricts them is the confirmation of an empty record; an older one is asked for again.
+  const report = latestStated(memory, today, "limitation_status");
+  const reportedOn = typeof report?.["reportedOn"] === "string" ? (report["reportedOn"] as string) : null;
+  const confirmedFree = report?.["restricted"] === false && reportedOn !== null && reportedOn <= today && daysBetween(reportedOn, today) <= NO_RESTRICTIONS_REPORT_DAYS;
   const limitations: Fact<{ active: number }> = input.limitations.read === "error"
     ? { status: "missing", why: "read_failed" }
     : input.limitations.active > 0
       ? { status: "known", value: { active: input.limitations.active } }
-      : { status: "unverified", value: { active: 0 }, why: "none_recorded_not_confirmed" };
+      : confirmedFree
+        ? { status: "known", value: { active: 0 } }
+        : { status: "unverified", value: { active: 0 }, why: "none_recorded_not_confirmed" };
 
   const hasStructuredGoal = input.goals.priorityEvents + input.goals.seasons > 0;
   const goals: Fact<{ events: number; seasons: number }> = hasStructuredGoal
@@ -76,7 +97,7 @@ export function assembleCoachContext(input: CoachContextInput, memory: MemoryLed
   }> = input.profile.trainingDaysPerWeek === null
     ? { status: "missing", why: "training_days_not_set" }
     : { status: "known", value: {
-      daysPerWeek: input.profile.trainingDaysPerWeek, twoADays: input.profile.allowsTwoADays,
+      daysPerWeek: input.profile.trainingDaysPerWeek, twoADays: statedTwoADays(memory, today) ?? input.profile.allowsTwoADays,
       daysUntilProgramEnds: daysUntilEnd,
       upcomingWorkouts: input.upcoming.filter((entry) =>
         !entry.completed && !entry.skipped && entry.date >= today && entry.date <= horizon).length,

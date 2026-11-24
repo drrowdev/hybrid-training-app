@@ -9,11 +9,30 @@ const reported = (item: Row) => item["provenance"] === "reported";
 /** Keeps the body region and drops a parenthesised label, which is where diagnoses tend to sit. */
 const region = (area: unknown): string => String(area).replace(/\s*\([^)]*\)/g, "").trim();
 
-/** The days the athlete says their runs are on, as `runSchedule.days`; these beat the days the watch history suggests. */
-export function runDaysFromIntake(intake: Row): Day[] | undefined {
+/** What a run another coach programs is: a quality run (easy, tempo or intervals) or the long run of the week. */
+export type RunKind = "quality" | "long";
+export type StatedRun = { day: Day; kind: RunKind | null };
+
+/**
+ * The days the athlete says their runs are on, and what each is, as `runSchedule.days`: a day name, or `{ day, kind }`. These beat the
+ * days the watch history suggests. Only a reported schedule counts.
+ */
+export function runScheduleFromIntake(intake: Row): StatedRun[] {
   const schedule = (intake["runSchedule"] ?? {}) as Row;
-  const days = Array.isArray(schedule["days"]) ? (schedule["days"] as unknown[]).filter((day): day is Day => WATCH_WEEKDAYS.includes(day as string)) : [];
-  return reported(schedule) && days.length > 0 ? days : undefined;
+  if (!reported(schedule) || !Array.isArray(schedule["days"])) return [];
+  const out: StatedRun[] = [];
+  for (const entry of schedule["days"] as unknown[]) {
+    const day = typeof entry === "string" ? entry : entry !== null && typeof entry === "object" ? (entry as Row)["day"] : undefined;
+    if (!WATCH_WEEKDAYS.includes(day as string) || out.some((run) => run.day === day)) continue;
+    const kind = entry !== null && typeof entry === "object" ? (entry as Row)["kind"] : undefined;
+    out.push({ day: day as Day, kind: kind === "quality" || kind === "long" ? kind : null });
+  }
+  return out;
+}
+
+export function runDaysFromIntake(intake: Row): Day[] | undefined {
+  const days = runScheduleFromIntake(intake).map((run) => run.day);
+  return days.length > 0 ? days : undefined;
 }
 
 /**
@@ -71,6 +90,11 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   for (const limitation of (intake["limitations"] as Row[] | undefined ?? []).filter(reported)) {
     add("limitation", { ...pick(limitation, ["status", "aggravators", "tolerated", "mustKeep"]), area: region(limitation["area"]) });
   }
+  // The athlete's own report of whether anything restricts them now, with its date: it is what confirms the limitations are none.
+  const restrictions = (intake["restrictions"] ?? {}) as Row;
+  if (reported(restrictions) && typeof restrictions["none"] === "boolean" && typeof restrictions["reportedOn"] === "string") {
+    add("limitation_status", { restricted: !restrictions["none"], reportedOn: restrictions["reportedOn"] });
+  }
   const goals = (intake["goals"] ?? {}) as Row;
   add("goal", pick(goals, ["main", "alsoWants"]));
   for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) add("race", pick(event, ["name", "date", "target"]));
@@ -85,6 +109,6 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   add("swim", swim);
 
   const same = (intake["sameDayTraining"] ?? {}) as Row;
-  if (reported(same)) add("schedule", pick(same, ["swimWithHybridWorkout", "allowsTwoADays", "athleteStatement"]));
+  if (reported(same)) add("schedule", pick(same, ["swimWithHybridWorkout", "allowsTwoADays", "athleteStatement", "reportedOn"]));
   return ledger;
 }

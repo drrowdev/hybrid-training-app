@@ -190,6 +190,14 @@ describe("coach outbound policy", () => {
     expect(prepareModelPayload(base, { granted: true }).payload).toMatchObject({ training: null, biometrics: null });
   });
 
+  it("gives the coach the two-a-days the athlete said, over the value the export holds", () => {
+    const training = trainingSummaryFromExport({ exported_at: "2026-11-21T10:00:00Z", profile: { training_days_per_week: 5, allows_two_a_days: false } });
+    expect(training.schedule.twoADays).toBe(false);
+    const said = entry({ id: "same", topic: "schedule", standing: true, data: { allowsTwoADays: true } });
+    expect(prepareModelPayload({ ...base, training, memory: [...base.memory, said] }, { granted: false }).payload.training?.schedule.twoADays).toBe(true);
+    expect(prepareModelPayload({ ...base, training }, { granted: false }).payload.training?.schedule.twoADays).toBe(false);
+  });
+
   it("sends neither corrected nor expired entries", () => {
     const input: ModelInput = {
       ...base,

@@ -5,7 +5,7 @@ import { coachSystemPrompt, planTask } from "../src/lib/coach/coach-prompts";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
-import { commitmentsFromIntake, intakeToLedger, runDaysFromIntake, watchRulesFromIntake } from "../src/lib/coach/intake";
+import { commitmentsFromIntake, intakeToLedger, runDaysFromIntake, runScheduleFromIntake, watchRulesFromIntake } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
 import { parsePlan, type CoachPlan } from "../src/lib/coach/plan-eval";
@@ -74,7 +74,7 @@ async function main(): Promise<void> {
   const skeleton = withSkeletonFlag
     ? buildSkeleton({ start: from, races: events.map((event) => event.date), recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, today), commitments, held, startFactor: readiness.loadFactor })
     : null;
-  const baseBrief = externalRuns ? externalRunsBrief(runner) : undefined;
+  const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake)) : undefined;
   const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness) : baseBrief;
 
   const prepared = prepareModelPayload({

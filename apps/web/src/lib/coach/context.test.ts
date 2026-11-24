@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assembleCoachContext, type CoachContextInput } from "./context";
+import { assembleCoachContext, statedTwoADays, type CoachContextInput } from "./context";
 
 function input(overrides: Partial<CoachContextInput> = {}): CoachContextInput {
   return {
@@ -34,6 +34,27 @@ describe("coach context", () => {
     expect(failed.limitations.status).toBe("missing");
     expect(failed.questions).toContainEqual({ code: "limitations_unreadable", blocks: "safety" });
     expect(codes(failed)).not.toContain("confirm_limitations");
+  });
+
+  it("DC-V1 takes the athlete's dated report that nothing restricts them as the confirmation, for a month, and never over a recorded limitation", () => {
+    const report = (reportedOn: string, restricted = false) => [{ id: "s", kind: "statement" as const, topic: "limitation_status", source: "athlete" as const, recordedAt: "2026-11-21", standing: true, data: { restricted, reportedOn } }];
+    const empty = input({ limitations: { read: "ok", active: 0 } });
+    const confirmed = assembleCoachContext(empty, report("2026-11-20"));
+    expect(confirmed.limitations).toEqual({ status: "known", value: { active: 0 } });
+    expect(codes(confirmed)).not.toContain("confirm_limitations");
+    expect(assembleCoachContext(empty, report("2026-10-01")).limitations.status).toBe("unverified");
+    expect(assembleCoachContext(empty, report("2026-11-20", true)).limitations.status).toBe("unverified");
+    expect(assembleCoachContext(input({ limitations: { read: "ok", active: 2 } }), report("2026-11-20")).limitations).toEqual({ status: "known", value: { active: 2 } });
+    expect(assembleCoachContext(input({ limitations: { read: "error", active: 0 } }), report("2026-11-20")).limitations.status).toBe("missing");
+  });
+
+  it("reads two-a-days from what the athlete said, not from the value left on a program", () => {
+    const said = (allowsTwoADays: boolean) => [{ id: "t", kind: "statement" as const, topic: "schedule", source: "athlete" as const, recordedAt: "2026-11-21", standing: true, data: { allowsTwoADays } }];
+    const schedule = (memory: Parameters<typeof assembleCoachContext>[1]) => (assembleCoachContext(input(), memory).schedule as { value: { twoADays: boolean | null } }).value.twoADays;
+    expect(schedule([])).toBe(false);
+    expect(schedule(said(true))).toBe(true);
+    expect(statedTwoADays(said(true), "2026-11-21")).toBe(true);
+    expect(statedTwoADays([], "2026-11-21")).toBeNull();
   });
 
   it("does not count free-text notes as a structured goal", () => {

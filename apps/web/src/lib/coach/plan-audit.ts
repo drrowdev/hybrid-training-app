@@ -189,7 +189,10 @@ function micro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
       if (!raceSessions.some((session) => session.modality === "hyrox" && session.intensity === "hard")) add("fail", "race_not_scheduled", `${raced.name} on ${raced.date} (${day}) is not a hard hyrox session.`);
       const dayIndex = DAYS.indexOf(day);
       const before = dayIndex === 0 ? weeks[index - 1]?.days.Sun : week.days[DAYS[dayIndex - 1]!];
-      if ((before ?? []).some((session) => session.minutes > 30 || session.intensity !== "easy")) add("warn", "day_before_race", `The day before ${raced.name} is not rest or a short easy session.`);
+      const heavy = (before ?? []).filter((session) => session.minutes > 30 || session.intensity !== "easy");
+      // A run another coach programs is not the head coach's to move, so it is noted and not held against the plan.
+      if (heavy.some((session) => !session.external)) add("warn", "day_before_race", `The day before ${raced.name} is not rest or a short easy session.`);
+      else if (heavy.length > 0) add("info", "external_run_day_before_race", `A run the athlete's other coach programs falls the day before ${raced.name}.`);
       const previousWeek = weeks[index - 1];
       if (previousWeek) {
         const trainingMinutes = minutesOf(week) - raceSessions.reduce((sum, session) => sum + session.minutes, 0);

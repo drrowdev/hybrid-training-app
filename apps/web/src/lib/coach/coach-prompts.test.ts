@@ -29,6 +29,14 @@ describe("coach task prompts", () => {
     expect(coachSystemPrompt(false)).not.toContain("Runna");
   });
 
+  it("tells the head coach that what the athlete said is current, and that a run reserved for another coach is neither asked for nor prescribed", () => {
+    const prompt = coachSystemPrompt(false, undefined, true);
+    expect(prompt).toContain("never ask the athlete to change a setting or a record in the app");
+    expect(prompt).toContain("an earlier injury is history");
+    expect(prompt).toContain("you never ask the athlete for the Runna plan or calendar");
+    expect(prompt).toContain("brief.training.runs");
+  });
+
   it("tells the head coach the application sets the volume, and where to list a week that differs, only when it does", () => {
     for (const rule of SKELETON_RULES) expect(coachSystemPrompt(false, undefined, false, true)).toContain(rule);
     expect(coachSystemPrompt(false, ["review format"], false, true)).toContain(SKELETON_RULES[0]);

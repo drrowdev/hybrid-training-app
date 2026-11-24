@@ -108,6 +108,21 @@ coach had never been given the athlete's sex, age, height or years of training.
   week at its length, however light the week, and the rest of the week gives way for
   it in minutes. Without it the second plan put the class back after the skeleton had
   eased it, and its detailed weeks ran 23% over their phases.
+- **What the athlete said is current, and the coach does not ask for it again.** The
+  fourth real plan still asked the athlete to update a two-a-days setting that no
+  screen shows (the value came from the active program), to share the Runna calendar
+  (Runna has no data feed), whether an old injury had changed, and about activity the
+  athlete had already called occasional. Now: the athlete's statement of two-a-days
+  replaces the program's value wherever the coach reads it; a dated report that nothing
+  restricts them (`restrictions` in the intake) confirms an empty limitation record for
+  30 days, after which it is asked for again, and never overrides a recorded
+  limitation; the intake keeps resolved injuries as history, out of what is sent; the
+  rules say that memory is current, that the athlete is never asked to change an app
+  setting or record, and that an old injury is not mentioned. The runs another coach
+  programs carry their kind from the athlete (`runSchedule.days` as `{ day, kind }`,
+  quality or long) and their length from the runs on that weekday; the coach reviews
+  each run on the watch afterwards instead of asking for the plan. A reserved run the
+  day before a race is noted in the audit, not counted against the plan.
 - **With a skeleton the task no longer asks the plan for a taper 20% below the
   build.** The application sizes every taper; the clause made the model report a
   conflict.

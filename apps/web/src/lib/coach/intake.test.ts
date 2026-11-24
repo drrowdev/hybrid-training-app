@@ -75,6 +75,14 @@ describe("intake to memory", () => {
     expect(commitmentsFromIntake({ commitments: [{ ...entry, held: true }, { ...entry, modality: "swim", minutesPerWeek: 80 }] }, { held: true })).toEqual({ mobility: 75 });
   });
 
+  it("records the athlete's dated report that nothing restricts them, and only when it is reported and dated", () => {
+    const status = (restrictions: object) => intakeToLedger({ restrictions }, "2026-11-24").filter((entry) => entry.topic === "limitation_status").map((entry) => entry.data);
+    expect(status({ none: true, reportedOn: "2026-11-24", provenance: "reported" })).toEqual([{ restricted: false, reportedOn: "2026-11-24" }]);
+    expect(status({ none: false, reportedOn: "2026-11-24", provenance: "reported" })).toEqual([{ restricted: true, reportedOn: "2026-11-24" }]);
+    expect(status({ none: true, provenance: "reported" })).toEqual([]);
+    expect(status({ none: true, reportedOn: "2026-11-24", provenance: "suggested" })).toEqual([]);
+  });
+
   it("DC-K4 keeps the findings out of the request even when the athlete has consented to health data", () => {
     const { body } = prepareModelPayload({ today: "2026-11-22", context, memory: intakeToLedger(intake, "2026-11-22"), limitations: [] }, { granted: true });
     expect(body).not.toMatch(/SECRET|tendinopathy|imaging/);

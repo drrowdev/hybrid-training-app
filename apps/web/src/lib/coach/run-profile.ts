@@ -43,6 +43,8 @@ export type RunnerProfile = {
   usualRunDays: ("Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun")[];
   /** The middle of the runs' lengths in minutes. */
   typicalRunMinutes: number | null;
+  /** The middle of the runs' lengths in minutes on a weekday, for a weekday with at least two runs in these weeks. */
+  typicalMinutesByDay: Partial<Record<"Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun", number>>;
   runsLast28Days: number;
   typicalPaceSecPerKm: number | null;
   fastestPaceSecPerKm: number | null;
@@ -143,7 +145,7 @@ export function runnerProfileFromExport(raw: Record<string, unknown>, asOfOverri
     peakWeeklyMinutes: Math.max(0, ...weeks.map((week) => week.minutes)),
     longestRun: longest ? { minutes: longest.minutes, km: longest.km !== null ? round(longest.km, 1) : null, date: longest.date } : null,
     daysSinceLastRun: daysSince,
-    usualRunDays: usualDays(runs), typicalRunMinutes: median(runs.map((run) => run.minutes)) !== null ? Math.round(median(runs.map((run) => run.minutes))!) : null,
+    usualRunDays: usualDays(runs), typicalMinutesByDay: minutesByDay(runs), typicalRunMinutes: median(runs.map((run) => run.minutes)) !== null ? Math.round(median(runs.map((run) => run.minutes))!) : null,
     runsLast28Days: runs.filter((run) => run.date > addDaysToYmd(asOf, -28)).length,
     typicalPaceSecPerKm: typical !== null ? round(typical) : null,
     fastestPaceSecPerKm: fastest !== null ? round(fastest) : null,
@@ -156,6 +158,17 @@ export function runnerProfileFromExport(raw: Record<string, unknown>, asOfOverri
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const USUAL_DAY_RUNS = 2;
+
+function minutesByDay(runs: readonly Run[]): RunnerProfile["typicalMinutesByDay"] {
+  const byDay = new Map<number, number[]>();
+  for (const run of runs) {
+    const day = (new Date(`${run.date}T00:00:00Z`).getUTCDay() + 6) % 7;
+    byDay.set(day, [...(byDay.get(day) ?? []), run.minutes]);
+  }
+  const out: RunnerProfile["typicalMinutesByDay"] = {};
+  for (const [day, minutes] of byDay) if (minutes.length >= USUAL_DAY_RUNS) out[DAY_NAMES[day]!] = Math.round(median(minutes)!);
+  return out;
+}
 
 function usualDays(runs: readonly Run[]): RunnerProfile["usualRunDays"] {
   const counts = new Map<number, number>();
