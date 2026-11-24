@@ -14,7 +14,7 @@ import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, withRoadmapPlan } fr
 import { SKELETON_RULES } from "./coach-prompts";
 import { checkSkeleton, withSkeleton } from "./skeleton-plan";
 import { describeAccount, seasonAccount } from "./season-account";
-import { checkCandidate, fitTo, reconcileCandidate, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { checkCandidate, fitTo, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { planFromSkeleton, skeletonFindings } from "./skeleton-contract";
 
 /**
@@ -165,6 +165,67 @@ describe("what the season reaches against what the coach asked and what the even
     expect(ride).toContain("pace of your own long rides");
     const longest = Math.max(...headOf(accepted(acceptCandidate(candidate(), context())).roadmap).skeleton.weeks.map((week) => week.longRide ?? 0));
     expect(ride).toContain(`${Math.round((longest / 814) * 100)}%`);
+  });
+});
+describe("what the coach says each event asks of the athlete, measured against the weeks", () => {
+  const RIDE = "2027-07-09";
+  const dose = (extra: Partial<EventDose> = {}): EventDose => ({
+    event: RIDE, modality: "bike", basis: "derived", why: "A ride this long is done on tired legs.",
+    minimum: { longestSessionMinutes: 120, peakWeekMinutes: 200, sessionsPerWeek: 2 }, recommended: { longestSessionMinutes: 400, peakWeekMinutes: 900, sessionsPerWeek: 3 }, ...extra,
+  });
+  const withDoses = (doses: unknown) => ({ ...candidate(), doses: doses as EventDose[] });
+  const kept = (doses: unknown, facts: RoadmapFacts = FACTS) => headOf(accepted(acceptCandidate(withDoses(doses), context({}, facts))).roadmap);
+
+  it("sets each figure against the plan's weeks before the event, and leaves the ones the plan does not set to the athlete", () => {
+    const own = seasonAccount(kept(undefined));
+    const longest = own.longestRide!;
+    const biggest = Math.max(...kept(undefined).skeleton.weeks.filter((week) => week.weekStart < "2027-07-05").map((week) => week.minutes.bike));
+    const account = seasonAccount(kept([dose({ minimum: { longestSessionMinutes: longest - 10, peakWeekMinutes: biggest + 10, sessionsPerWeek: 2 }, recommended: { longestSessionMinutes: longest + 10, peakWeekMinutes: biggest + 50, sessionsPerWeek: 3 } })]));
+    const measures = Object.fromEntries(account.doses[0]!.measures.map((entry) => [entry.measure, entry]));
+    expect(measures["longestSessionMinutes"]).toMatchObject({ plan: longest, status: "meets minimum" });
+    expect(measures["peakWeekMinutes"]).toMatchObject({ plan: biggest, status: "below minimum" });
+    expect(measures["sessionsPerWeek"]).toMatchObject({ minimum: 2, recommended: 3, plan: null, status: "not set by the plan" });
+    const text = describeAccount(account).join("\n");
+    expect(text).toContain("A ride this long is done on tired legs.");
+    expect(text).toContain("worked out from your record");
+    expect(text).toContain(`the plan reaches ${longest} min`);
+  });
+
+  it("says below the least when the athlete's own limit keeps the weeks under it, and at what is recommended when the plan reaches it", () => {
+    const longest = seasonAccount(kept(undefined)).longestRide!;
+    const status = (facts: RoadmapFacts, minimum: number, recommended: number) => seasonAccount(kept([dose({ minimum: { longestSessionMinutes: minimum }, recommended: { longestSessionMinutes: recommended } })], facts)).doses[0]!.measures[0]!.status;
+    expect(status(FACTS, longest - 5, longest + 40)).toBe("meets minimum");
+    expect(status(FACTS, longest - 5, longest)).toBe("meets recommended");
+    expect(status(FACTS, longest + 5, longest + 40)).toBe("below minimum");
+    expect(status({ ...FACTS, maxLongRideMinutes: 30 }, longest - 5, longest + 40)).toBe("below minimum");
+  });
+  it("sets the time a dose comes to, with what is fixed in the rest of the week, against the time the athlete has, and says whether they said it", () => {
+    const heavy = [dose({ minimum: { peakWeekMinutes: 400 }, recommended: { peakWeekMinutes: 600 } })];
+    const time = (facts: RoadmapFacts, extra: Partial<AcceptContext> = {}) => seasonAccount(headOf(accepted(acceptCandidate(withDoses(heavy), context(extra, facts))).roadmap)).doses[0]!.time;
+    expect(time(FACTS)).toEqual({ minimum: 475, recommended: 675, allowed: 480, basis: "assumed" });
+    expect(time({ ...FACTS, held: { mobility: 75, strength: 40 } })).toMatchObject({ minimum: 515, recommended: 715 });
+    expect(time(FACTS, { statedWeeklyMinutes: 480 })).toMatchObject({ basis: "stated" });
+    expect(time({ ...FACTS, maxWeeklyMinutes: 720 })).toMatchObject({ allowed: 720 });
+    expect(describeAccount(seasonAccount(headOf(accepted(acceptCandidate(withDoses(heavy), context())).roadmap))).join("\n")).toContain("assumed from your best weeks");
+  });
+  it("leaves out a dose that cannot be read and says so, and never lets one refuse the plan or repairs it", () => {
+    const revision = kept([dose(), dose({ event: "2027-08-01" }), dose({ modality: "golf" as never }), dose({ minimum: { longestSessionMinutes: 500 } }), dose({ recommended: { peakWeekMinutes: -5 } }), dose({ why: " " }), dose({ basis: "guess" as never }), "nonsense"]);
+    expect(revision.doses).toHaveLength(1);
+    expect(revision.warnings.filter((warning) => warning.startsWith("dose left out")).length).toBe(7);
+    expect(kept("not a list").doses).toEqual([]);
+    expect(kept(undefined).doses).toEqual([]);
+    expect(seasonAccount(kept(undefined)).doses).toEqual([]);
+  });
+
+  it("is read from the coach's reply as written, and is not what the weeks are worked out from", () => {
+    const reply = JSON.stringify({ id: "c9", phases: candidate().phases, doses: [dose()] });
+    const read = parseCandidateReply(reply);
+    if (!("candidate" in read)) throw new Error(read.errors.join("; "));
+    expect(read.candidate.doses).toEqual([dose()]);
+    const bare = parseCandidateReply(JSON.stringify({ id: "c9", phases: candidate().phases }));
+    expect("candidate" in bare && bare.candidate).not.toHaveProperty("doses");
+    const [without, high] = [kept(undefined).skeleton, kept([dose({ minimum: { peakWeekMinutes: 100 }, recommended: { peakWeekMinutes: 2000 } })]).skeleton];
+    expect(high).toEqual(without);
   });
 });
 describe("a candidate that is not a plan is refused whole, and what it says of itself is not read", () => {
@@ -632,6 +693,19 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(patchRoadmap(again, { id: "back", base: "r3", at: "2027-01-10", facts: after(original, 4), unavailable: [] })).toMatchObject({ committed: false, reason: "needs-candidate" });
   });
 
+  it("keeps the coach's doses through a rebase and reports only those for events still to come", () => {
+    const one = (event: string, modality: EventDose["modality"]): EventDose => ({ event, modality, basis: "assumed", why: `What ${event} asks.`, minimum: { peakWeekMinutes: 60 }, recommended: { peakWeekMinutes: 120 } });
+    const original = accepted(acceptCandidate({ ...candidate(), doses: [one("2026-12-20", "hyrox"), one("2027-07-09", "bike")] }, context())).roadmap;
+    expect(seasonAccount(headOf(original)).doses.map((entry) => entry.event.date)).toEqual(["2026-12-20", "2027-07-09"]);
+    // Only the weeks before an event count towards what it asks: the busiest HYROX week before the December event is not the busiest of the plan.
+    const hyrox = headOf(original).skeleton.weeks.map((week) => [week.weekStart, week.minutes.hyrox] as const);
+    const before = Math.max(...hyrox.filter(([week]) => week < "2026-12-14").map(([, minutes]) => minutes));
+    expect(before).toBeLessThan(Math.max(...hyrox.map(([, minutes]) => minutes)));
+    expect(seasonAccount(headOf(original)).doses[0]!.measures[0]).toMatchObject({ measure: "peakWeekMinutes", plan: before });
+    const later = headOf(taken(rebase(original, after(original, 8))));
+    expect(later.doses).toEqual(headOf(original).doses);
+    expect(seasonAccount(later).doses.map((entry) => entry.event.date)).toEqual(["2027-07-09"]);
+  });
   it("eases the first week for how the athlete is recovering, in what is not held, and the weeks after climb back from it without a jump", () => {
     const original = first();
     const facts = after(original, 8);

@@ -1,7 +1,8 @@
 import type { Revision } from "./accepted-roadmap";
 import type { EventKind, TrainingEvent } from "./events";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import type { Reconciliation } from "./roadmap-candidate";
+import { mondayOf } from "./progression-skeleton";
+import type { DoseLevel, EventDose, Reconciliation } from "./roadmap-candidate";
 
 /** How far a plan has to fall short of what was asked before it is said: the same ten minutes the reconciliation itself records. */
 const SHORT_BY = 10;
@@ -16,12 +17,20 @@ export type EventTakes = { name?: string; date: string; kind: EventKind; minutes
  * ride, and the time each event is estimated to take. Counted from the revision, never from what the coach said about it, so that the athlete is
  * told what the plan is and not what it was meant to be.
  */
+/** One figure of a dose against the weeks: null where the plan does not set it (it sets minutes a week and the longest ride, not sessions). */
+export type DoseMeasure = { measure: keyof DoseLevel; minimum?: number; recommended?: number; plan: number | null; status: "below minimum" | "meets minimum" | "meets recommended" | "not set by the plan" };
+/** The minutes a week a dose comes to with what is fixed in the athlete's week as well, against the time they have; the basis of that time is whether they said it. */
+export type DoseTime = { minimum?: number; recommended?: number; allowed: number; basis: "stated" | "assumed" };
+export type DoseAccount = { event: { date: string; name?: string; kind: EventKind }; modality: keyof ModalityMinutes; basis: "stated" | "measured" | "derived" | "assumed" | "unknown"; why: string; measures: DoseMeasure[]; time?: DoseTime };
+
 export type SeasonAccount = {
   weeks: ({ modality: keyof ModalityMinutes } & Shortfall)[];
   longRide?: Shortfall;
   /** The longest ride the plan has in it, in minutes, when it has one. */
   longestRide: number | null;
   events: EventTakes[];
+  /** What the coach said each event asks, against the weeks of the plan before the event. */
+  doses: DoseAccount[];
 };
 
 const LABEL: Record<keyof ModalityMinutes, string> = { strength: "Strength", run: "Running", hyrox: "HYROX", swim: "Swimming", mobility: "Mobility", bike: "Riding" };
@@ -34,6 +43,9 @@ const BECAUSE: Record<Cause, string> = {
   easier: "an easier week stays lighter than the one before it.",
   readiness: "of how recovered you are.",
 };
+const DOSE_BASIS = { stated: "as you said", measured: "from your record", derived: "worked out from your record", assumed: "assumed", unknown: "with no basis given" } as const;
+const MEASURE_LABEL = (modality: keyof ModalityMinutes): Record<keyof DoseLevel, string> => ({ longestSessionMinutes: modality === "bike" ? "Longest ride" : "Longest session", peakWeekMinutes: "Busiest week", sessionsPerWeek: "Sessions in the busiest week" });
+const STATUS: Record<DoseMeasure["status"], string> = { "below minimum": "below the least", "meets minimum": "at the least or more", "meets recommended": "at what is recommended or more", "not set by the plan": "the plan does not set this: tell the coach whether you can" };
 const BASIS = { stated: "as you said", rides: "at the pace of your own long rides", assumed: "at an assumed pace", unknown: "with no basis for it" } as const;
 
 /**
@@ -49,7 +61,23 @@ function holdBack(reconciled: readonly Reconciliation[], pick: (entry: Reconcili
   const largest = cuts.reduce((best, entry) => (entry.proposed - entry.used > best.proposed - best.used ? entry : best));
   return largest.because;
 }
-export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | "reconciled" | "facts">): SeasonAccount {
+
+/** The figures of a dose set against the weeks before its event. The plan sets minutes a week and, for riding, the longest ride; it does not set the sessions in a week. */
+function measuresOf(dose: EventDose, skeleton: Revision["skeleton"]): DoseMeasure[] {
+  const before = skeleton.weeks.filter((week) => week.weekStart < mondayOf(dose.event));
+  const plan: Record<keyof DoseLevel, number | null> = {
+    longestSessionMinutes: dose.modality === "bike" ? Math.max(0, ...before.map((week) => week.longRide ?? 0)) : null,
+    peakWeekMinutes: Math.max(0, ...before.map((week) => week.minutes[dose.modality])),
+    sessionsPerWeek: null,
+  };
+  return (Object.keys(plan) as (keyof DoseLevel)[]).filter((key) => dose.minimum[key] !== undefined || dose.recommended[key] !== undefined).map((measure) => {
+    const [minimum, recommended, reaches] = [dose.minimum[measure], dose.recommended[measure], plan[measure]];
+    const status: DoseMeasure["status"] = reaches === null ? "not set by the plan" : minimum !== undefined && reaches < minimum ? "below minimum" : recommended !== undefined && reaches >= recommended ? "meets recommended" : "meets minimum";
+    return { measure, ...(minimum !== undefined ? { minimum } : {}), ...(recommended !== undefined ? { recommended } : {}), plan: reaches, status };
+  });
+}
+
+export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | "reconciled" | "facts"> & { doses?: Revision["doses"]; statedWeeklyMinutes?: number }): SeasonAccount {
   const { intents, skeleton, reconciled, facts } = revision;
   const weeks: SeasonAccount["weeks"] = [];
   for (const modality of MODALITIES) {
@@ -70,7 +98,16 @@ export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | 
   const events = facts.events.filter((event) => event.priority !== "C" && event.date >= skeleton.weeks[0]!.weekStart).map((event) => ({
     ...(event.name !== undefined ? { name: event.name } : {}), date: event.date, kind: event.kind, minutes: event.minutes ?? 0, basis: event.minutesBasis ?? ("unknown" as const),
   })).filter((event) => event.minutes > 0);
-  return { weeks, ...(held ? { longRide: { asked, reaches, week: longest?.week ?? "", because: held } } : {}), longestRide: longest?.minutes ?? null, events };
+  const doses = (revision.doses ?? []).filter((dose) => skeleton.weeks.some((week) => week.weekStart < mondayOf(dose.event))).map((dose): DoseAccount => {
+    const event = facts.events.find((entry) => entry.date === dose.event);
+    // The busiest week of a dose and what is fixed in the rest of the week: the time it takes, whatever else the plan puts in it.
+    const fixed = MODALITIES.filter((key) => key !== dose.modality).reduce((sum, key) => sum + (facts.held?.[key] ?? 0), 0);
+    const needs = (level: DoseLevel) => (level.peakWeekMinutes !== undefined ? level.peakWeekMinutes + fixed : undefined);
+    const [least, best] = [needs(dose.minimum), needs(dose.recommended)];
+    const time: DoseTime | undefined = facts.maxWeeklyMinutes !== undefined && (least !== undefined || best !== undefined) ? { ...(least !== undefined ? { minimum: least } : {}), ...(best !== undefined ? { recommended: best } : {}), allowed: facts.maxWeeklyMinutes, basis: revision.statedWeeklyMinutes !== undefined ? "stated" : "assumed" } : undefined;
+    return { event: { date: dose.event, ...(event?.name !== undefined ? { name: event.name } : {}), kind: event?.kind ?? "general" }, modality: dose.modality, basis: dose.basis, why: dose.why, measures: measuresOf(dose, skeleton), ...(time ? { time } : {}) };
+  });
+  return { weeks, ...(held ? { longRide: { asked, reaches, week: longest?.week ?? "", because: held } } : {}), longestRide: longest?.minutes ?? null, events, doses };
 }
 
 /** The account in the athlete's words, one line each: what the plan peaks at against what was asked, and the length of the events against its longest ride. */
@@ -81,6 +118,19 @@ export function describeAccount(account: SeasonAccount): string[] {
     const label = event.name ?? "The ride";
     const against = account.longestRide === null ? "The plan has no long ride in it." : `The plan's longest ride is ${account.longestRide} min, ${Math.round((account.longestRide / event.minutes) * 100)}% of that.`;
     lines.push(`${label} on ${event.date} is estimated at ${event.minutes} min, ${BASIS[event.basis]}. ${against}`);
+  }
+  for (const dose of account.doses) {
+    const labels = MEASURE_LABEL(dose.modality);
+    lines.push(`${dose.event.name ?? dose.event.kind} on ${dose.event.date}, what the coach says it asks in ${LABEL[dose.modality].toLowerCase()} (${DOSE_BASIS[dose.basis]}): ${dose.why}`);
+    for (const measure of dose.measures) {
+      const unit = measure.measure === "sessionsPerWeek" ? "" : " min";
+      const levels = [measure.minimum !== undefined ? `the least ${measure.minimum}${unit}` : undefined, measure.recommended !== undefined ? `recommended ${measure.recommended}${unit}` : undefined].filter(Boolean).join(", ");
+      lines.push(`  ${labels[measure.measure]}: ${levels}${measure.plan === null ? "" : `; the plan reaches ${measure.plan}${unit}`} (${STATUS[measure.status]}).`);
+    }
+    if (dose.time) {
+      const needs = [dose.time.minimum !== undefined ? `the least ${dose.time.minimum}` : undefined, dose.time.recommended !== undefined ? `recommended ${dose.time.recommended}` : undefined].filter(Boolean).join(", ");
+      lines.push(`  Time in a week with what is already fixed in it: ${needs} min; the plan allows ${dose.time.allowed} min (${dose.time.basis === "stated" ? "as you said" : "assumed from your best weeks"}).`);
+    }
   }
   return lines;
 }

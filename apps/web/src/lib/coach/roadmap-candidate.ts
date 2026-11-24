@@ -30,9 +30,34 @@ export type PhaseIntent = {
   basis: Basis;
 };
 
+/** What an event asks of the athlete before it, at one level. A figure left out is one the coach did not give. */
+export type DoseLevel = {
+  /** The longest single session of the event's own kind, in minutes. */
+  longestSessionMinutes?: number;
+  /** Minutes a week of the modality in the weeks before the event, in the busiest of them. */
+  peakWeekMinutes?: number;
+  /** Sessions of the modality in the busiest week. */
+  sessionsPerWeek?: number;
+};
+
+/**
+ * What the coach says an event asks of this athlete: the least that is reasonable to arrive prepared and what it recommends, with where the numbers
+ * come from. The weeks are not worked out from it: it is measured against the weeks, and the athlete is told where they fall short.
+ */
+export type EventDose = {
+  /** The date of the event it is for. */
+  event: string;
+  modality: keyof ModalityMinutes;
+  minimum: DoseLevel;
+  recommended: DoseLevel;
+  basis: Basis;
+  /** In the coach's words, for the athlete. Code never reads it. */
+  why: string;
+};
+
 /** What the coach proposes for the whole plan: phases in order, from the start to the last event. */
 /** `assumptions` and `tradeoffs` are the coach's words for the athlete. Code never reads them. */
-export type RoadmapCandidate = { id: string; phases: PhaseIntent[]; assumptions?: string[]; tradeoffs?: string[] };
+export type RoadmapCandidate = { id: string; phases: PhaseIntent[]; doses?: EventDose[]; assumptions?: string[]; tradeoffs?: string[] };
 
 /** What the athlete's own record and statements require of any plan, whoever wrote it. */
 export type RoadmapFacts = {
@@ -107,6 +132,46 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[
   return errors;
 }
 
+const LEVEL_KEYS = ["longestSessionMinutes", "peakWeekMinutes", "sessionsPerWeek"] as const;
+const MAX_SESSIONS_PER_WEEK = 14;
+
+/**
+ * The doses of a candidate that are what a dose is, and why any other was left out. A dose is advice and never refuses a candidate, but one that
+ * cannot be read is said to be dropped and is never repaired: it is for an event that is still to come, in a modality, with figures in range and a
+ * minimum no higher than what is recommended.
+ */
+export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDose[]; dropped: string[] } {
+  if (doses === undefined) return { doses: [], dropped: [] };
+  if (!Array.isArray(doses)) return { doses: [], dropped: ["doses are not a list"] };
+  const events = new Set(facts.events.filter((event) => event.priority !== "C").map((event) => event.date));
+  const kept: EventDose[] = [];
+  const dropped: string[] = [];
+  doses.forEach((raw, index) => {
+    const at = `dose ${index + 1}`;
+    const dose = raw as Partial<EventDose> | null;
+    if (typeof dose !== "object" || dose === null) { dropped.push(`${at} is not a dose`); return; }
+    const problem = ((): string | undefined => {
+      if (typeof dose.event !== "string" || !events.has(dose.event)) return "is not for an event that is still to come";
+      if (typeof dose.modality !== "string" || !MODALITIES.includes(dose.modality as never)) return `has no modality of ${MODALITIES.join(", ")}`;
+      if (!BASES.includes(dose.basis as never)) return "does not say where its numbers come from";
+      if (typeof dose.why !== "string" || dose.why.trim() === "") return "does not say why";
+      for (const level of ["minimum", "recommended"] as const) {
+        const given = dose[level];
+        if (typeof given !== "object" || given === null) return `has no ${level}`;
+        for (const key of LEVEL_KEYS) {
+          const value = given[key];
+          const most = key === "sessionsPerWeek" ? MAX_SESSIONS_PER_WEEK : MAX_TARGET_MINUTES;
+          if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > most)) return `has a ${key} in its ${level} that is not between 0 and ${most}`;
+        }
+      }
+      for (const key of LEVEL_KEYS) if (dose.minimum![key] !== undefined && dose.recommended![key] !== undefined && dose.minimum![key]! > dose.recommended![key]!) return `has a minimum ${key} above what it recommends`;
+      return undefined;
+    })();
+    if (problem) dropped.push(`${at} ${problem}`);
+    else kept.push({ event: dose.event!, modality: dose.modality!, minimum: dose.minimum!, recommended: dose.recommended!, basis: dose.basis!, why: dose.why! });
+  });
+  return { doses: kept, dropped };
+}
 /**
  * The weeks a candidate comes to for an athlete: each phase's weeks step from where the athlete is towards its targets, never faster than the
  * athlete's recent weeks allow, never over the time they have, never under what is held, never past their longest ride. What the proposal asked

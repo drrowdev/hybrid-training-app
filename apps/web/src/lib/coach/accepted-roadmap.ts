@@ -2,7 +2,7 @@ import type { Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
 import { withAbsences } from "./absences";
-import { checkCandidate, reconcileCandidate, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { checkCandidate, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { skeletonFindings, type ContractFinding } from "./skeleton-contract";
 
 /**
@@ -24,6 +24,8 @@ export type Revision = {
   intents: PhaseIntent[];
   /** What code changed of the proposal, and why. */
   reconciled: Reconciliation[];
+  /** What the coach said each event asks of the athlete, as it said it. Revisions kept before it was asked for have none. */
+  doses?: EventDose[];
   /** Findings that did not refuse the revision, so that they are not lost. */
   warnings: string[];
   /** Minutes by modality, over the plan, that this revision is away from the first one: counted by code, so a series of small changes cannot add up unseen. */
@@ -77,10 +79,11 @@ export function acceptCandidate(candidate: RoadmapCandidate, context: AcceptCont
   const findings = judge(skeleton, unavailable, context.facts, context.statedWeeklyMinutes);
   const failing = findings.filter((finding) => finding.level === "fail");
   if (failing.length > 0) return { accepted: false, reasons: failing.map(describe) };
-  const warnings = findings.map(describe);
+  const { doses, dropped } = readDoses(candidate.doses, context.facts);
+  const warnings = [...findings.map(describe), ...dropped.map((reason) => `dose left out: ${reason}`)];
   const first: Revision = {
     id: "r1", parent: null, at: context.at, cause: { kind: "candidate", ref: candidate.id }, facts: context.facts, ...(context.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: context.statedWeeklyMinutes } : {}),
-    plain, unavailable, skeleton, intents: candidate.phases, reconciled, warnings, drift: zero(),
+    plain, unavailable, skeleton, intents: candidate.phases, reconciled, doses, warnings, drift: zero(),
   };
   return { accepted: true, roadmap: { revisions: [first] }, warnings };
 }
@@ -178,7 +181,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   const next: Revision = {
     id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: change.at, cause: { kind: factsChanged ? "facts" : "absence", ref: change.id }, facts,
     ...(change.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: change.statedWeeklyMinutes } : {}),
-    plain, unavailable, skeleton, intents: head.intents, reconciled, warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
+    plain, unavailable, skeleton, intents: head.intents, reconciled, ...(head.doses ? { doses: head.doses } : {}), warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
   };
   return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
 }
@@ -196,6 +199,7 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
   const errors = checkCandidate(revising.candidate, revising.facts);
   if (errors.length > 0) return { committed: false, reason: "failed", detail: errors };
   const { skeleton: plain, reconciled } = reconcileCandidate(revising.candidate, revising.facts);
+  const { doses, dropped } = readDoses(revising.candidate.doses, revising.facts);
   const unavailable = byDate(revising.unavailable);
   const skeleton = withAbsences(plain, unavailable, revising.facts.recent, revising.facts.held);
   const findings = judge(skeleton, unavailable, revising.facts, revising.statedWeeklyMinutes);
@@ -204,7 +208,7 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
   const next: Revision = {
     id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: revising.at, cause: { kind: "candidate", ref: revising.id }, facts: revising.facts,
     ...(revising.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: revising.statedWeeklyMinutes } : {}),
-    plain, unavailable, skeleton, intents: revising.candidate.phases, reconciled, warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
+    plain, unavailable, skeleton, intents: revising.candidate.phases, reconciled, doses, warnings: [...findings.map(describe), ...dropped.map((reason) => `dose left out: ${reason}`)], drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
   };
   return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
 }
@@ -243,7 +247,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const next: Revision = {
     id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: change.at, cause: { kind: "rebase", ref: change.id }, facts,
     ...(change.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: change.statedWeeklyMinutes } : {}),
-    plain, unavailable, skeleton, intents: phases, reconciled, warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
+    plain, unavailable, skeleton, intents: phases, reconciled, ...(head.doses ? { doses: head.doses } : {}), warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
   };
   return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
 }

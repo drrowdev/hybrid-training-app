@@ -633,7 +633,30 @@ with hand-written candidates, before any model is paid to write one.
   have been, and nothing here says whether it suits a build for a 13-hour ride; it is for the
   owner to say (a limit on riding days or a minimum of rides a week is not something the coach can
   be told yet). The longest ride is 34 percent of the estimated 814 minutes, and the judge again
-  called both seasons short of that event.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  called both seasons short of that event.- **The coach states what each event asks, as a minimum and a recommendation** (`EventDose`,
+  `readDoses`, the account). The owner asked to be told the minimum and recommended doses for the
+  300 km ride rather than asked how many days he can ride. Code holds none: the coach gives, for each
+  event of priority A or B and the modality it is done in, a least and a recommended level of the
+  longest session, the busiest week and the sessions in it, with a basis and its reason in plain
+  words. A dose is advice: it never refuses a proposal, the weeks are not worked out from it (a
+  test fails if they are), and one that cannot be read (a past or unknown event, a bad modality or
+  basis, a figure out of range, a minimum above the recommendation, no reason) is left out with the
+  fact on the revision's warnings and is not repaired. The account counts, from the weeks before
+  each event, what the plan reaches against the two levels (below the least, at the least, at what
+  is recommended), leaves what the plan does not set (sessions in a week, session lengths other
+  than rides) to the athlete, and adds the minutes a week the dose comes to with what is fixed in
+  the rest of the week, against the time the plan allows and whether the athlete said it. On the
+  owner's record the sixth real roadmap ($0.96) had the coach say, for the 300 km ride, a least of a
+  360-minute ride and 480 minutes of riding in the busiest week, and a recommendation of 540 and 720,
+  from the athlete's own 814-minute estimate and 271-minute longest ride; the season it wrote reaches
+  210 and 210, below its own least, and a week with the least comes to 613 minutes against the 535 the
+  plan allows (assumed from his best weeks; his best four weeks in a row are 428). The doses are
+  the model's reading, labelled derived: nothing here has validated them as a coach would, and the
+  sessions a week cannot yet be told to the coach (no way yet to say how many days a week can be
+  ridden). Ten mutations (the doses never read, one repaired, a past event kept, a minimum above its
+  recommendation allowed, the weeks after the event counted, the least ignored, sessions treated as
+  set, doses lost in a rebase, doses of past events reported, doses not read from the reply) and
+  three of the time line fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
 ## Not done
