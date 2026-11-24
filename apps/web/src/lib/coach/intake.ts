@@ -18,6 +18,13 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
     const entry: MemoryEntry = { id: `intake-${ledger.length + 1}`, kind: "statement", topic, source: "athlete", recordedAt: today, standing: true, data };
     ledger = appendMemory(ledger, entry);
   };
+  const athlete = (intake["athlete"] ?? {}) as Row;
+  if (reported(athlete)) {
+    const birthYear = typeof athlete["birthYear"] === "number" ? athlete["birthYear"] : null;
+    const year = Number(today.slice(0, 4));
+    // Only an age leaves, never the birth year; without the birthday it is one of two ages, so it is given as both.
+    add("athlete", { ...pick(athlete, ["sex", "heightCm", "trainingYears", "trainingBackground"]), ...(birthYear !== null ? { age: `${year - birthYear - 1} to ${year - birthYear}` } : {}) });
+  }
   for (const limitation of (intake["limitations"] as Row[] | undefined ?? []).filter(reported)) {
     add("limitation", { ...pick(limitation, ["status", "aggravators", "tolerated", "mustKeep"]), area: region(limitation["area"]) });
   }

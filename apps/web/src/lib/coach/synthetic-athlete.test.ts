@@ -6,7 +6,7 @@ import { baselineWeekMinutes, fusedWeeklyLoad } from "./load-fusion";
 import { intakeToLedger } from "./intake";
 import { SYNTHETIC_WEEKLY_MINUTES, syntheticExport, syntheticIntake } from "./synthetic-athlete";
 import { seedCatalog } from "./seed-catalog";
-import { trainingSummaryFromExport } from "./training-summary";
+import { biometricsFromExport, trainingSummaryFromExport } from "./training-summary";
 
 const HEALTHY = "2027-01-17";
 const ILL_WEEK = "2027-01-25";
@@ -16,6 +16,13 @@ describe("synthetic athlete", () => {
   it("is deterministic and made of nothing from a real person", () => {
     expect(syntheticExport({ asOf: HEALTHY })).toEqual(syntheticExport({ asOf: HEALTHY }));
     expect(JSON.stringify(syntheticExport({ asOf: HEALTHY }))).not.toMatch(/@|http/);
+  });
+
+  it("is a man born in 1988, 185 cm and 85 kg, with 20 years of weight lifting and CrossFit, and the coach is told so", () => {
+    const raw = syntheticExport({ asOf: HEALTHY });
+    expect(biometricsFromExport(raw)).toMatchObject({ bodyweightKg: 85, sex: "male", declaredExperience: "highly_advanced_10y_plus" });
+    const athlete = intakeToLedger(syntheticIntake(), HEALTHY).find((entry) => entry.topic === "athlete");
+    expect(athlete?.data).toEqual({ sex: "male", heightCm: 185, trainingYears: 20, trainingBackground: "weight lifting and CrossFit", age: "38 to 39" });
   });
 
   it("logs only movements the app's catalog has, so the coach can prescribe what the athlete has done", () => {

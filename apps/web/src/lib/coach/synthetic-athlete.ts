@@ -3,7 +3,8 @@ import type { CoachPlan, PlanSession } from "./plan-eval";
 
 /**
  * A fictional athlete as a personal-export-shaped object, for testing the coach on a case with a
- * known answer. Deterministic and entirely invented: nothing here comes from a real person.
+ * known answer. Deterministic and invented: nothing here comes from a real person's records. Alex is a
+ * man born in 1988, 185 cm and 85 kg, with 20 years of weight lifting and CrossFit behind him.
  *
  * The athlete trains about five hours a week: strength Monday and Thursday (logged in the app and
  * on the watch), runs Wednesday and Friday, swims Tuesday and Saturday (watch only), Sunday off,
@@ -148,10 +149,10 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
   return {
     exported_at: iso(asOf, 18),
     profile: {
-      display_name: "Alex Example", gender: "x", bodyweight_kg: 82, training_days_per_week: 6, allows_two_a_days: false,
+      display_name: "Alex Example", gender: "male", training_experience: "highly_advanced_10y_plus", bodyweight_kg: 85, training_days_per_week: 6, allows_two_a_days: false,
       am_window_start: "06:00:00", am_window_end: "08:00:00", pm_window_start: "17:00:00", pm_window_end: "19:00:00",
     },
-    wellness: [{ date: addDaysToYmd(asOf, -14), bodyweight_kg: 82.3 }, { date: addDaysToYmd(asOf, -2), bodyweight_kg: 82 }],
+    wellness: [{ date: addDaysToYmd(asOf, -14), bodyweight_kg: 85.3 }, { date: addDaysToYmd(asOf, -2), bodyweight_kg: 85 }],
     training_maxes: [{ movement: { slug: "bench-press-flat" }, one_rm_kg: 100 }],
     sessions, set_logs: sets, cardio_logs: [],
     garmin_activities: activities, garmin_daily_health: days,
@@ -164,6 +165,7 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
 export function syntheticIntake(extra: { constraints?: string[]; limitations?: Row[] } = {}): Record<string, unknown> {
   const reported = (value: Row): Row => ({ ...value, provenance: "reported" });
   return {
+    athlete: reported({ sex: "male", birthYear: 1988, heightCm: 185, trainingYears: 20, trainingBackground: "weight lifting and CrossFit" }),
     limitations: [
       reported({
         area: "left hip", status: "ongoing; cleared for full workouts", aggravators: ["deep squats", "wide-stance squats"],

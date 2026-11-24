@@ -41,6 +41,10 @@ export type TrainingSummary = {
 /** Body measurements; sent only with health consent. */
 export type BiometricSummary = {
   bodyweightKg: number | null;
+  /** From the profile, when set. */
+  sex?: "male" | "female";
+  /** The profile's declared experience tier, for example highly_advanced_10y_plus, when set. */
+  declaredExperience?: string;
   avgHeartRateBpm: { modality: Modality; bpm: number }[];
 };
 
@@ -233,6 +237,8 @@ export function biometricsFromExport(raw: Record<string, unknown>): BiometricSum
   }
   return {
     bodyweightKg: num(weights.at(-1) ?? {}, "bodyweight_kg") ?? num(context.profile, "bodyweight_kg"),
+    ...(text(context.profile, "gender") === "male" || text(context.profile, "gender") === "female" ? { sex: text(context.profile, "gender") as "male" | "female" } : {}),
+    ...(text(context.profile, "training_experience") !== null ? { declaredExperience: text(context.profile, "training_experience") as string } : {}),
     avgHeartRateBpm: [...byModality].map(([modality, list]) => ({ modality, bpm: Math.round(list.reduce((sum, value) => sum + value, 0) / list.length) })),
   };
 }

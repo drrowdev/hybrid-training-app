@@ -85,6 +85,13 @@ describe("training summary", () => {
     expect(biometricsFromExport(exported())).toEqual({ bodyweightKg: 83.5, avgHeartRateBpm: [{ modality: "run", bpm: 150 }] });
   });
 
+  it("reads sex and declared experience from the profile when they are set", () => {
+    const raw = exported();
+    const profile = { ...(raw["profile"] as Record<string, unknown>), gender: "female", training_experience: "advanced_5y_10y" };
+    expect(biometricsFromExport({ ...raw, profile })).toMatchObject({ sex: "female", declaredExperience: "advanced_5y_10y" });
+    expect(biometricsFromExport({ ...raw, profile: { ...profile, gender: "x" } })).not.toHaveProperty("sex");
+  });
+
   it("DC-K4 leaves out everything that came from Strava, because its policy bars feeding that data to an AI", () => {
     const base = exported();
     const withStrava = {
