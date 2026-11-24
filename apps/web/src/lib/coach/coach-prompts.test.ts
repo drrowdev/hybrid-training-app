@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXTERNAL_RUN_RULES, PARTS_RULE, PARTS_RULE_WITH_SPECIALISTS, coachSystemPrompt, planTask, reviewTask } from "./coach-prompts";
+import { EXTERNAL_RUN_RULES, PARTS_RULE, PARTS_RULE_WITH_SPECIALISTS, SKELETON_RULES, coachSystemPrompt, planTask, reviewTask } from "./coach-prompts";
 import { MAX_TASK_CHARS } from "./provider";
 
 const task = { today: "2027-01-17", from: "2027-01-18", to: "2027-05-08", detailedWeekStarts: ["2027-01-18", "2027-01-25"] };
@@ -27,6 +27,14 @@ describe("coach task prompts", () => {
     expect(coachSystemPrompt(true, undefined, true)).not.toContain("A running specialist writes each run");
     expect(coachSystemPrompt(true, ["review format"], true)).toContain("You never prescribe or change a run");
     expect(coachSystemPrompt(false)).not.toContain("Runna");
+  });
+
+  it("tells the head coach the application sets the volume, and where to list a week that differs, only when it does", () => {
+    for (const rule of SKELETON_RULES) expect(coachSystemPrompt(false, undefined, false, true)).toContain(rule);
+    expect(coachSystemPrompt(false, ["review format"], false, true)).toContain(SKELETON_RULES[0]);
+    expect(coachSystemPrompt(false)).not.toContain("brief.training.skeleton");
+    expect(coachSystemPrompt(true, undefined, true, true)).toContain("under the other coach");
+    expect(coachSystemPrompt(true, undefined, false, true)).not.toContain("under the other coach");
   });
 
   it("keeps every task short enough for the provider to send whole, so no instruction is cut off", () => {

@@ -22,6 +22,8 @@ export type CoachPlan = {
   lifestyle: string[];
   monitoring: string[];
   decision?: { race1: "race" | "test" | "skip"; reason: string };
+  /** Weeks that differ from the volume the application set, each with its reason. */
+  adjustments?: { weekStart: string; why: string }[];
 };
 
 export const RACE_1 = "2027-01-16";
@@ -160,7 +162,7 @@ export function parsePlan(text: string): { plan: CoachPlan } | { errors: string[
   if (!isRecord(raw)) return { errors: ["schema:not_object"] };
 
   const errors: string[] = [];
-  const { goalAssessment, assumptions, questions, lifestyle, monitoring, phases, detailedWeeks, decision } = raw;
+  const { goalAssessment, assumptions, questions, lifestyle, monitoring, phases, detailedWeeks, decision, adjustments } = raw;
   if (typeof goalAssessment !== "string" || goalAssessment.trim() === "") errors.push("schema:goalAssessment");
   for (const [key, value] of [["assumptions", assumptions], ["questions", questions], ["lifestyle", lifestyle], ["monitoring", monitoring]] as const) {
     if (!isStrings(value)) errors.push(`schema:${key}`);
@@ -182,6 +184,9 @@ export function parsePlan(text: string): { plan: CoachPlan } | { errors: string[
   }
   if (decision !== undefined && !(isRecord(decision) && ["race", "test", "skip"].includes(decision["race1"] as string) && typeof decision["reason"] === "string")) {
     errors.push("schema:decision");
+  }
+  if (adjustments !== undefined && !(Array.isArray(adjustments) && adjustments.every((entry) => isRecord(entry) && isDate(entry["weekStart"]) && typeof entry["why"] === "string"))) {
+    errors.push("schema:adjustments");
   }
   return errors.length > 0 ? { errors } : { plan: raw as unknown as CoachPlan };
 }

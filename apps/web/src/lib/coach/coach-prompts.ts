@@ -43,11 +43,22 @@ export const EXTERNAL_RUN_RULES = [
   "The athlete's runs are programmed by another coach, the Runna app, whose plan you cannot see. You never prescribe or change a run. Reserve them: put one run session titled \"Runna run\" with \"external\": true on each day in brief.garmin.usualRunDays, with brief.garmin.typicalRunMinutes (or 40 when it is null) and intensity moderate, no parts, and plan strength, HYROX and swimming around them: no heavy legs or hard station work the day before a run day, and no hard session the day before the longest run. When recent weekly running rises sharply (brief.training.running or the run minutes in garmin.weeks), lighten the lower-body and HYROX work around the run days instead of the runs, and say so in goalAssessment.",
 ];
 
+/** Added when the application sets the plan's volume, so the head coach writes inside it and does not compute it. */
+export const SKELETON_RULES = [
+  "The volume of the plan is set by the application from the athlete's own recent weeks, in brief.training.skeleton: for every week to the last race the minutes of each modality (strength, run, hyrox, swim, mobility), and the phases. You never set or change it. HYROX minutes are station work, rowing and cycling; mobility is classes and walks.",
+  "Write exactly the skeleton's phases, in order, with its dates and weeklyHours. Name a phase by what it is, so a lighter phase is called Deload, Taper or Recovery, and give each emphasis and a rationale of one or two sentences on why that volume suits the athlete now.",
+  "In each detailed week the sessions of a modality add up to that week's minutes for it, within 10%; a race day is a session on top. A week the skeleton does not suit, because of illness, symptoms, travel, a limitation or something in memory, may differ. List each such week under adjustments as {\"weekStart\": \"YYYY-MM-DD\", \"why\": string}, and add adjustments to the reply only then.",
+];
+
+/** With another coach programming the runs, the run minutes of the skeleton are what that coach will have the athlete run. */
+const SKELETON_EXTERNAL_RUNS = "The skeleton's run minutes are what the athlete will run under the other coach: plan around them and do not add them up from the runs you reserve.";
+
 /** `reviewRules` replace the plan format with the format of a review. */
-export function coachSystemPrompt(withSpecialists: boolean, reviewRules?: readonly string[], externalRuns = false): string {
+export function coachSystemPrompt(withSpecialists: boolean, reviewRules?: readonly string[], externalRuns = false, skeleton = false): string {
   const owner = externalRuns ? EXTERNAL_RUN_RULES : withSpecialists ? SPECIALIST_RULES : [];
-  if (reviewRules) return [...COACH_RULES, ...owner, ...reviewRules].join("\n");
-  return owner.length > 0 ? [COACH_SYSTEM_PROMPT, ...owner].join("\n") : COACH_SYSTEM_PROMPT;
+  const fixed = skeleton ? [...SKELETON_RULES, ...(externalRuns ? [SKELETON_EXTERNAL_RUNS] : [])] : [];
+  if (reviewRules) return [...COACH_RULES, ...owner, ...fixed, ...reviewRules].join("\n");
+  return owner.length + fixed.length > 0 ? [COACH_SYSTEM_PROMPT, ...owner, ...fixed].join("\n") : COACH_SYSTEM_PROMPT;
 }
 
 export type PlanTask = { today: string; from: string; to: string; detailedWeekStarts: readonly string[]; withParts?: boolean; /** Run sessions are left unwritten: a running specialist writes them, or another coach programs them. */ withSpecialists?: boolean };

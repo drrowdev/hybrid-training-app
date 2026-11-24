@@ -1,0 +1,90 @@
+import { addDaysISO } from "@hta/domain";
+import type { LoadWeek } from "./load-fusion";
+import type { SpecialistBrief } from "./outbound";
+import type { CoachPlan, PlanPhase } from "./plan-eval";
+import { MODALITIES, weekProfiles, type ModalityMinutes } from "./progression-eval";
+import type { Skeleton, SkeletonKind } from "./progression-skeleton";
+
+/** Between a plan and the skeleton it was written inside: what the model is shown, what code fixes, and how far the sessions follow it. */
+
+/** A week's minutes of a modality may differ from its budget by this share, and by at least this many minutes, before it is a finding. */
+export const BUDGET_TOLERANCE = 0.1;
+export const BUDGET_FLOOR_MINUTES = 10;
+/** Beyond this share, and this many minutes, a deviation is a failure. */
+export const BUDGET_FAIL = 0.25;
+export const BUDGET_FAIL_FLOOR_MINUTES = 20;
+
+const KIND_WORD: Record<SkeletonKind, RegExp | null> = { build: null, deload: /deload/i, taper: /taper/i, recovery: /recover/i };
+const KIND_LABEL: Record<SkeletonKind, string> = { build: "Build", deload: "Deload", taper: "Taper", recovery: "Recovery" };
+
+export type SkeletonFinding = { level: "fail" | "warn" | "info"; code: string; where: string; detail: string };
+
+/**
+ * The athlete's complete weeks by modality, oldest first. Station work, rowing and cycling count as HYROX work,
+ * and walks and classes as mobility.
+ */
+export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): ModalityMinutes[] {
+  const by = (week: LoadWeek, ...keys: (keyof LoadWeek["byModality"])[]) => Math.round(keys.reduce((sum, key) => sum + (week.byModality[key] ?? 0), 0));
+  return [...load].filter((week) => addDaysISO(week.weekStart, 6) <= asOf).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((week) => ({
+    strength: by(week, "strength"), run: by(week, "run"), swim: by(week, "swim"), hyrox: by(week, "hyrox", "row", "bike"), mobility: by(week, "other", "walk"),
+  }));
+}
+
+/** The skeleton as the model reads it, added to whatever brief the plan already has. It is a plan, so it goes with the training tier. */
+export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skeleton): SpecialistBrief {
+  const training = {
+    ...(brief?.training !== null && typeof brief?.training === "object" ? brief.training : {}),
+    skeleton: {
+      phases: skeleton.phases.map((phase) => ({ index: phase.index, kind: phase.kind, startDate: phase.startDate, endDate: phase.endDate, weeklyHours: phase.weeklyHours })),
+      weeks: skeleton.weeks.map((week) => ({ weekStart: week.weekStart, phase: week.phase, kind: week.kind, ...(week.race ? { raceWeek: true } : {}), minutes: week.minutes, total: week.total })),
+    },
+  };
+  return { ...(brief ?? { kind: "plan-skeleton" }), training };
+}
+
+const isKind = (phase: PlanPhase, kind: SkeletonKind) => KIND_WORD[kind]?.test(phase.name) ?? false;
+
+/**
+ * Puts the skeleton's dates and weekly hours on the plan's phases, so they cannot drift, and keeps the model's names, emphasis and
+ * reasons. A phase the model left out is added with its kind as its name; an easier phase's name always says what it is.
+ */
+export function applySkeleton(plan: CoachPlan, skeleton: Skeleton): { plan: CoachPlan; findings: SkeletonFinding[] } {
+  const findings: SkeletonFinding[] = [];
+  const written = [...plan.phases].sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const phases: PlanPhase[] = skeleton.phases.map((own) => {
+    const match = written.find((phase) => phase.startDate === own.startDate) ?? written.find((phase) => phase.startDate <= own.startDate && own.startDate <= phase.endDate);
+    if (match?.startDate !== own.startDate) findings.push({ level: "warn", code: "phase_boundary", where: own.startDate, detail: `The plan has no phase starting ${own.startDate} (${KIND_LABEL[own.kind]}, to ${own.endDate}).` });
+    const base = match ?? { name: KIND_LABEL[own.kind], emphasis: [], rationale: "" };
+    const named = KIND_WORD[own.kind] === null || isKind(base as PlanPhase, own.kind) ? base.name : `${KIND_LABEL[own.kind]}: ${base.name}`;
+    return { name: named, startDate: own.startDate, endDate: own.endDate, emphasis: base.emphasis, weeklyHours: own.weeklyHours, rationale: base.rationale };
+  });
+  return { plan: { ...plan, phases }, findings };
+}
+
+/**
+ * How closely a plan's detailed weeks follow the skeleton's minutes by modality, race sessions left out. A week the plan lists
+ * under adjustments is allowed to differ, and is reported as information. `skip` leaves out a modality that someone else programs.
+ */
+export function checkSkeleton(plan: CoachPlan, skeleton: Skeleton, options: { skip?: readonly (keyof ModalityMinutes)[]; weekStarts?: readonly string[] } = {}): SkeletonFinding[] {
+  const findings: SkeletonFinding[] = [];
+  const budget = new Map(skeleton.weeks.map((week) => [week.weekStart, week]));
+  const explained = new Map((plan.adjustments ?? []).map((entry) => [entry.weekStart, entry.why]));
+  for (const week of weekProfiles(plan)) {
+    if (options.weekStarts && !options.weekStarts.includes(week.weekStart)) continue;
+    const planned = budget.get(week.weekStart);
+    if (!planned) { findings.push({ level: "warn", code: "week_outside_skeleton", where: week.weekStart, detail: "The skeleton has no week starting here." }); continue; }
+    if (planned.race) continue;
+    for (const modality of MODALITIES) {
+      if (options.skip?.includes(modality)) continue;
+      const wanted = planned.minutes[modality];
+      const actual = week.minutes[modality];
+      const gap = Math.abs(actual - wanted);
+      if (gap <= BUDGET_FLOOR_MINUTES || gap <= wanted * BUDGET_TOLERANCE) continue;
+      const failing = gap > BUDGET_FAIL_FLOOR_MINUTES && gap > wanted * BUDGET_FAIL;
+      const detail = `${modality} ${actual} min against a budget of ${wanted}.`;
+      const why = explained.get(week.weekStart);
+      findings.push(why !== undefined ? { level: "info", code: "budget_adjusted", where: week.weekStart, detail: `${detail} Adjusted: ${why}` } : { level: failing ? "fail" : "warn", code: "budget_deviation", where: week.weekStart, detail });
+    }
+  }
+  return findings;
+}

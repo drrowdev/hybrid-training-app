@@ -12,6 +12,7 @@ import type { Trigger } from "../src/lib/coach/triggers";
 import { parsePlan, type CoachPlan, type Modality } from "../src/lib/coach/plan-eval";
 import { MODALITIES, comparePlans, evaluateProgression, weekProfiles } from "../src/lib/coach/progression-eval";
 import { SYNTHETIC_RACE, syntheticExport } from "../src/lib/coach/synthetic-athlete";
+import { recentWeeksByModality } from "../src/lib/coach/skeleton-plan";
 import { RUN_SETUP, type RunScenario } from "./coach-scenarios";
 
 // Measures saved plans, locally and for free: how their volume progresses over weeks and phases in total and by modality,
@@ -30,14 +31,11 @@ if (files.length === 0 || (!scenario && !exportPath)) {
 const raw = scenario ? syntheticExport(RUN_SETUP[scenario].options) : (JSON.parse(readFileSync(exportPath!, "utf8")) as Record<string, unknown>);
 const asOf = scenario ? RUN_SETUP[scenario].asOf : (option("asof") ?? String(raw["exported_at"]).slice(0, 10));
 const races = (scenario ? [SYNTHETIC_RACE.date] : (option("races") ?? "").split(",").filter(Boolean)).map((date) => ({ date }));
-const thisWeek = new Date(`${asOf}T00:00:00Z`);
-const load = fusedWeeklyLoad(raw).filter((week) => Date.parse(`${week.weekStart}T00:00:00Z`) < thisWeek.getTime() - ((thisWeek.getUTCDay() + 6) % 7) * 86_400_000);
+// The weeks the plan continues from: the complete weeks before it, by modality the way the skeleton counts them.
+const recent = recentWeeksByModality(fusedWeeklyLoad(raw), asOf);
 const context = {
-  priorWeeklyMinutes: load.map((week) => Math.round(week.minutes)),
-  priorByModality: load.map((week) => ({
-    strength: Math.round((week.byModality.strength ?? 0)), run: Math.round(week.byModality.run ?? 0), swim: Math.round(week.byModality.swim ?? 0),
-    hyrox: Math.round(week.byModality.hyrox ?? 0), mobility: 0,
-  } as Partial<Record<Modality, number>>)),
+  priorWeeklyMinutes: recent.map((week) => Object.values(week).reduce((sum, value) => sum + value, 0)),
+  priorByModality: recent as Partial<Record<Modality, number>>[],
   races,
 };
 

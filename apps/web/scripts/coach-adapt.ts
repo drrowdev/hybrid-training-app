@@ -17,7 +17,10 @@ import { evaluateProgram, summariseQuality } from "../src/lib/coach/program-qual
 import { JUDGE_SYSTEM, judgeTask, parseJudge } from "../src/lib/coach/plan-judge";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
 import { checkExternalRuns, externalRunsBrief } from "../src/lib/coach/external-runs";
+import { evaluateProgression } from "../src/lib/coach/progression-eval";
+import { buildSkeleton } from "../src/lib/coach/progression-skeleton";
 import { fillRuns } from "../src/lib/coach/run-orchestrate";
+import { applySkeleton, checkSkeleton, recentWeeksByModality, withSkeleton } from "../src/lib/coach/skeleton-plan";
 import { runnerProfileFromExport } from "../src/lib/coach/run-profile";
 import { SCENARIOS, SETUP, TRIP, type Scenario } from "./coach-scenarios";
 import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
@@ -32,6 +35,7 @@ import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coac
 // --judge has a second, cheaper model review the plan against a rubric (with --send).
 // --specialists leaves the runs to the running specialist, which writes them after the head coach (with --parts and --send).
 // --external-runs plans as if another coach (the Runna app) programs the runs: the head coach reserves them and does not prescribe them.
+// --skeleton has the application set the plan's volume (week by week, per modality) and the head coach write inside it.
 // --replay re-checks saved replies without calling the model.
 const args = process.argv.slice(2);
 const scenario = args.find((arg) => !arg.startsWith("--"));
@@ -41,10 +45,15 @@ const withParts = args.includes("--parts");
 const judge = args.includes("--judge");
 const specialists = args.includes("--specialists");
 const externalRuns = args.includes("--external-runs");
+const withSkeletonFlag = args.includes("--skeleton");
 const runsIndex = args.indexOf("--runs");
 const runs = runsIndex >= 0 ? Number(args[runsIndex + 1]) : 1;
 if (!scenario || !(SCENARIOS as readonly string[]).includes(scenario) || !Number.isInteger(runs) || runs < 1) {
-  console.error("Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom|stall|progress> [--runs N] [--parts] [--specialists | --external-runs] [--judge] [--send | --replay]");
+  console.error("Usage: pnpm --filter @hta/web coach:adapt <base|illness|symptom|stall|progress> [--runs N] [--parts] [--specialists | --external-runs] [--skeleton] [--judge] [--send | --replay]");
+  process.exit(1);
+}
+if (withSkeletonFlag && (scenario === "illness" || scenario === "symptom")) {
+  console.error("--skeleton plans a whole build; the illness and symptom cases review one.");
   process.exit(1);
 }
 /** The bench weight each trend scenario ends on, from the synthetic athlete. */
@@ -77,19 +86,23 @@ async function main(): Promise<void> {
     if (!("plan" in base)) { console.error("The saved base plan does not parse."); process.exit(1); }
     currentPlan = { phases: base.plan.phases, detailedWeeks: base.plan.detailedWeeks };
   }
+  const from = addDaysToYmd(mondayOfYmd(today), 7);
+  const load = fusedWeeklyLoad(raw);
+  const recent = recentWeeksByModality(load, today);
+  const skeleton = withSkeletonFlag ? buildSkeleton({ start: from, races: [SYNTHETIC_RACE.date], recent }) : null;
+  const baseBrief = externalRuns ? externalRunsBrief(runnerProfileFromExport(raw, today)) : undefined;
+  const brief = skeleton ? withSkeleton(baseBrief, skeleton) : baseBrief;
   const prepare = (plan: unknown) => prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: SYNTHETIC_TRIGGERS,
     training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw), garmin: garminSummaryFromExport(raw) ?? undefined,
-    identity: ["Alex Example"], ...(withParts ? { catalog: catalogLines(catalog) } : {}), ...(plan ? { currentPlan: plan } : {}), ...(externalRuns ? { brief: externalRunsBrief(runnerProfileFromExport(raw, today)) } : {}),
+    identity: ["Alex Example"], ...(withParts ? { catalog: catalogLines(catalog) } : {}), ...(plan ? { currentPlan: plan } : {}), ...(brief ? { brief } : {}),
   }, { granted: true, garmin: true });
   const prepared = prepare(currentPlan);
 
-  const from = addDaysToYmd(mondayOfYmd(today), 7);
   const weekStarts = [0, 1, 2, 3].map((index) => addDaysToYmd(from, index * 7));
   const planning = { today, from, to: SYNTHETIC_RACE.date, detailedWeekStarts: weekStarts, withParts, withSpecialists: specialists || externalRuns };
   const task = scenario === "illness" || scenario === "symptom" ? reviewTask(planning) : planTask(planning);
 
-  const load = fusedWeeklyLoad(raw);
   const history = liftHistoryFromExport(raw);
   const seen = baselineWeekMinutes(load, today);
   const facts: AuditFacts = {
@@ -106,10 +119,10 @@ async function main(): Promise<void> {
 
   const config = send ? coachConfigFromEnv(process.env, "plan") : null;
   for (let run = 1; run <= runs; run++) {
-    const file = join(folder, `${scenario}${withParts ? "-parts" : ""}${specialists ? "-spec" : ""}${externalRuns ? "-ext" : ""}-${run}.json`);
+    const file = join(folder, `${scenario}${withParts ? "-parts" : ""}${specialists ? "-spec" : ""}${externalRuns ? "-ext" : ""}${skeleton ? "-sk" : ""}-${run}.json`);
     let result: { text: string; outputTokens: number; costUsd: number };
     if (config) {
-      result = await askCoach(config, { system: coachSystemPrompt(specialists, undefined, externalRuns), task, prepared, day: today }, { ledger: memoryLedger() });
+      result = await askCoach(config, { system: coachSystemPrompt(specialists, undefined, externalRuns, skeleton !== null), task, prepared, day: today }, { ledger: memoryLedger() });
       writeFileSync(file, result.text);
     } else {
       if (!existsSync(file)) { console.log(`no saved reply at ${file}`); continue; }
@@ -119,6 +132,14 @@ async function main(): Promise<void> {
     console.log(`\n=== ${scenario} run ${run}: ${result.outputTokens} tokens out, $${result.costUsd.toFixed(2)}`);
     if (!("plan" in parsed)) { console.log(`schema errors: ${parsed.errors.join(", ")}`); continue; }
     let plan: CoachPlan = parsed.plan;
+    if (skeleton) {
+      const applied = applySkeleton(plan, skeleton);
+      plan = applied.plan;
+      const budget = checkSkeleton(plan, skeleton, { ...(externalRuns ? { skip: ["run" as const] } : {}), weekStarts });
+      const count = (level: string) => [...applied.findings, ...budget].filter((finding) => finding.level === level).length;
+      console.log(`skeleton: ${count("fail")} fail, ${count("warn")} warn, ${count("info")} adjusted weeks; adjustments listed ${plan.adjustments?.length ?? 0}`);
+      for (const finding of [...applied.findings, ...budget]) console.log(`  [${finding.level}] ${finding.code} ${finding.where}: ${finding.detail}`);
+    }
     if (externalRuns) {
       const found = checkExternalRuns(plan, runnerProfileFromExport(raw, today), weekStarts);
       const runSessions = plan.detailedWeeks.filter((week) => weekStarts.includes(week.weekStart)).flatMap((week) => Object.entries(week.days).flatMap(([day, sessions]) => (sessions ?? []).filter((session) => session.modality === "run" && !session.race).map((session) => `${week.weekStart.slice(5)} ${day} ${session.minutes} min "${session.title}"`)));
@@ -143,6 +164,12 @@ async function main(): Promise<void> {
     const audited: CoachPlan = { ...plan, detailedWeeks: plan.detailedWeeks.filter((week) => requested.has(week.weekStart)) };
     const minutes = plan.detailedWeeks.map((week) => `${week.weekStart.slice(5)}=${Object.values(week.days).flat().reduce((sum, session) => sum + (session?.minutes ?? 0), 0)}`);
     console.log(`phases ${plan.phases.length}, hours ${plan.phases.map((phase) => phase.weeklyHours).join(" ")}; detailed weeks ${minutes.join(" ")}`);
+    if (scenario === "base") {
+      const prior = recent.map((week) => Object.values(week).reduce((sum, value) => sum + value, 0));
+      const progression = evaluateProgression(plan, { priorWeeklyMinutes: prior, priorByModality: recent, races: [SYNTHETIC_RACE] });
+      console.log(`progression: ${progression.filter((finding) => finding.level === "fail").length} fail, ${progression.filter((finding) => finding.level === "warn").length} warn`);
+      for (const finding of progression.filter((entry) => entry.level !== "info")) console.log(`  [${finding.level}] ${finding.scope}/${finding.code}: ${finding.detail}`);
+    }
     // A deliberate hold pending assessment has no training weeks to audit.
     const findings = scenario === "symptom" ? [] : auditPlan(audited, facts);
     const counts = summariseFindings(findings);
