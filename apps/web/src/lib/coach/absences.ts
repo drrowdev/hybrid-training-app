@@ -16,6 +16,20 @@ function reduced(week: SkeletonWeek, unavailable: readonly Unavailable[]): Skele
   return out;
 }
 
+/** The minutes of a week with what is held back in it, the rest giving way five minutes at a time from the biggest so that the week is no bigger than it was. */
+function holdingFloors(minutes: ModalityMinutes, held: Partial<ModalityMinutes>): ModalityMinutes {
+  const floor = (key: keyof ModalityMinutes) => round5(Math.max(0, held[key] ?? 0));
+  const before = total(minutes);
+  const out = { ...minutes };
+  for (const key of MODALITIES) out[key] = Math.max(out[key], floor(key));
+  while (total(out) > before) {
+    const giver = MODALITIES.reduce((a, b) => (out[b] - floor(b) > out[a] - floor(a) ? b : a));
+    if (out[giver] - floor(giver) < 5) break;
+    out[giver] -= 5;
+  }
+  return out;
+}
+
 /**
  * The skeleton for an athlete who has said they cannot do some kind of training on some dates. The weeks the dates fall in have what falls in
  * them taken out, and are not made up. The weeks after are the skeleton again from the weeks the athlete could train in, as the weekly review
@@ -23,7 +37,7 @@ function reduced(week: SkeletonWeek, unavailable: readonly Unavailable[]): Skele
  * the stop. The evaluator and the audit read the weeks the dates fall in apart from the others, and phase hours are those of the weeks the
  * athlete could train in. The same dates and the same skeleton always give the same weeks.
  */
-export function withAbsences(skeleton: Skeleton, unavailable: readonly Unavailable[], history: readonly Partial<ModalityMinutes>[]): Skeleton {
+export function withAbsences(skeleton: Skeleton, unavailable: readonly Unavailable[], history: readonly Partial<ModalityMinutes>[], held: Partial<ModalityMinutes> = {}): Skeleton {
   if (unavailable.length === 0) return skeleton;
   const absent = (week: SkeletonWeek) => absentWeek(unavailable, week.weekStart);
   let current = skeleton;
@@ -40,7 +54,9 @@ export function withAbsences(skeleton: Skeleton, unavailable: readonly Unavailab
     }
     at = last + 1;
   }
-  const weeks = current.weeks.map((week) => (absent(week) ? reduced(week, unavailable) : { ...week }));
+  // What is held is in every week the athlete can train in: a ramp that trimmed it is made good by the rest of the week giving way.
+  const weeks = current.weeks.map((week) => (absent(week) ? reduced(week, unavailable) : { ...week, minutes: holdingFloors(week.minutes, held) }));
+  for (const week of weeks) week.total = total(week.minutes);
   const phases = phasesOf(weeks, skeleton.phases.at(-1)!.endDate);
   for (const phase of phases) {
     const trained = weeks.filter((week) => week.phase === phase.index && !absent(week));

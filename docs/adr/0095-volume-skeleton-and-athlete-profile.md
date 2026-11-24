@@ -487,15 +487,31 @@ with hand-written candidates, before any model is paid to write one.
   with revision one untouched; a patch told twice is one revision and one against an old revision
   is refused; and a candidate for an athlete it was not written for. Removing the fail gate, the
   stale or duplicate check, the time cap, the easier-week rule or the ramp fails them.
-- **What it does not show.** That a model writes good candidates (none has been asked to); that the
-  reconciled weeks are better coaching than the skeleton's (the hand-written ride block reaches
-  only a 45-minute long ride, because over the ramps it is the biggest modality that gives way and
-  not the one the athlete is training for); and that a plan written inside it is better. It is
-  not yet wired into `coach:plan`, the review or the in-app flow.
-- **Next, in order.** A prompt and a parser for a model-written candidate, tested by replay;
-  `coach:plan --roadmap` writing sessions inside the accepted revision; the other changes as
-  patches (an event added or removed, a limit, the weekly hours); a rebase as its own operation;
-  and a trimming that gives way in the modalities the event does not ask for first.
+- **A real model wrote two candidates** on the owner's record (`coach:roadmap`, $0.82 and $0.87;
+  the prompt names no sport or event and says what is measured, stated and assumed). The first was
+  refused with three failures that were defects in how code reconciled a proposal, not in the
+  coaching: the week after a light first week climbed 31% because held minutes (a class, the runs
+  another coach sets) lifted the athlete's weeks above what the ramp allowed, and a two-week taper
+  written as one phase left the event week no lighter than the week before. Held minutes are now
+  folded into the athlete's typical week with the rest giving way, and a phase's weeks step the way
+  to its targets, down as well as up. The same reply was then accepted, with six warnings, four of
+  them shallow deloads: the prompt had not said how deep the checks want an easier phase, so it now
+  says, in the numbers the checks use. The second candidate was accepted with four warnings.
+- **The two differ, and the skeleton does not.** Peak riding was 280 minutes a week with a
+  195-minute long ride in the first and 215 and 150 in the second; the skeleton has 210 and 145,
+  against an event estimated at 814 minutes and a longest recorded ride of 271. A roadmap is
+  therefore chosen once and then patched, not written again each time, and which of several
+  candidates to keep is not decided.
+- **What it does not show.** That the reconciled weeks are better coaching than the skeleton's
+  (not measured; the ride is still held back by the ramps, and when they bind the biggest modality
+  gives way, not the one the athlete is training for); that the objectives are accurate (the first
+  candidate's quoted minutes the application had since changed, so the prompt now says to state
+  none, which has not been run again); and that a plan written inside it is better. It is not
+  wired into `coach:plan`, the review or the in-app flow.
+- **Next, in order.** `coach:plan --roadmap` writing sessions inside the accepted revision; the
+  other changes as patches (an event added or removed, a limit, the weekly hours); a rebase as its
+  own operation; a trimming that gives way in the modalities the event does not ask for first; and
+  a way to choose between candidates.
 ## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete

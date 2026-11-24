@@ -64,7 +64,7 @@ export function acceptCandidate(candidate: RoadmapCandidate, context: AcceptCont
   if (errors.length > 0) return { accepted: false, reasons: errors };
   const { skeleton: plain, reconciled } = reconcileCandidate(candidate, context.facts);
   const unavailable = [...(context.unavailable ?? [])];
-  const skeleton = withAbsences(plain, unavailable, context.facts.recent);
+  const skeleton = withAbsences(plain, unavailable, context.facts.recent, context.facts.held);
   const findings = judge(skeleton, unavailable, context);
   const failing = findings.filter((finding) => finding.level === "fail");
   if (failing.length > 0) return { accepted: false, reasons: failing.map(describe) };
@@ -78,7 +78,7 @@ export function startFromCandidateOrBaseline(candidate: RoadmapCandidate | undef
   const taken = candidate ? acceptCandidate(candidate, context) : undefined;
   if (taken?.accepted) return { roadmap: taken.roadmap, refused: [] };
   const unavailable = [...(context.unavailable ?? [])];
-  const skeleton = withAbsences(context.baseline, unavailable, context.facts.recent);
+  const skeleton = withAbsences(context.baseline, unavailable, context.facts.recent, context.facts.held);
   const refused = taken ? taken.reasons : [];
   const first: Revision = { id: "r1", parent: null, at: context.at, cause: { kind: "baseline", ref: "baseline" }, plain: context.baseline, unavailable, skeleton, intents: [], reconciled: [], warnings: refused.map((reason) => `candidate refused: ${reason}`), drift: zero() };
   return { roadmap: { revisions: [first] }, refused };
@@ -100,7 +100,7 @@ export function patchAbsence(roadmap: AcceptedRoadmap, patch: { id: string; base
   if (patch.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${patch.base}, the roadmap is at ${head.id}`] };
   const seen = new Set(head.unavailable.map((entry) => JSON.stringify(entry)));
   const unavailable = [...head.unavailable, ...patch.unavailable.filter((entry) => !seen.has(JSON.stringify(entry)))];
-  const skeleton = withAbsences(head.plain, unavailable, context.facts.recent);
+  const skeleton = withAbsences(head.plain, unavailable, context.facts.recent, context.facts.held);
   const failing = judge(skeleton, unavailable, context).filter((finding) => finding.level === "fail");
   if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };
   const warnings = judge(skeleton, unavailable, context).filter((finding) => finding.level === "warn").map(describe);

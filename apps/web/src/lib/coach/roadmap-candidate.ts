@@ -1,7 +1,7 @@
 import { addDaysISO } from "@hta/domain";
 import type { TrainingEvent } from "./events";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { baselineFrom, heldToRamp, mondayOf, phasesOf, RIDE_LONG_OF_WEEK, weeksBetween, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
+import { baselineFrom, heldToRamp, mondayOf, phasesOf, RIDE_LONG_OF_WEEK, weeksBetween, withCommitments, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
 
 export const BASES = ["stated", "measured", "derived", "assumed", "unknown"] as const;
 /** Where a number a phase rests on comes from, so that an assumption is never taken for a fact. */
@@ -29,7 +29,8 @@ export type PhaseIntent = {
 };
 
 /** What the coach proposes for the whole plan: phases in order, from the start to the last event. */
-export type RoadmapCandidate = { id: string; phases: PhaseIntent[] };
+/** `assumptions` and `tradeoffs` are the coach's words for the athlete. Code never reads them. */
+export type RoadmapCandidate = { id: string; phases: PhaseIntent[]; assumptions?: string[]; tradeoffs?: string[] };
 
 /** What the athlete's own record and statements require of any plan, whoever wrote it. */
 export type RoadmapFacts = {
@@ -115,38 +116,39 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   const sequence: ModalityMinutes[] = facts.recent.map(filled);
   const reconciled: Reconciliation[] = [];
   const weeks: SkeletonWeek[] = [];
-  let level: ModalityMinutes = filled(baseline);
+  // The athlete's typical week with what is held in it, as big as their weeks show and only mixed differently.
+  let level: ModalityMinutes = filled(withCommitments(baseline, held));
   let previousLong: number | undefined;
 
   for (const phase of candidate.phases) {
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
     const from = { ...level };
     const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
+    const easier = phase.role === "deload" || phase.role === "taper" || phase.role === "recovery";
     inPhase.forEach((weekStart, step) => {
-      const proposed = zero();
       const note = (key: keyof ModalityMinutes, wanted: number, used: number, because: Reconciliation["because"]) => { if (Math.abs(wanted - used) >= 10) reconciled.push({ weekStart, modality: key, proposed: wanted, used, because }); };
+      // Each week of a phase is a step of the way from where the athlete was to where the phase ends, up or down.
+      const proposed = zero();
       for (const key of MODALITIES) {
-        if (phase.role === "build" || phase.role === "return") { proposed[key] = round5(from[key] + ((target[key] - from[key]) * (step + 1)) / inPhase.length); continue; }
-        // An easier week is lighter than the week it eases from, in every modality, whatever level was proposed for it.
-        proposed[key] = Math.min(target[key], level[key]);
-        note(key, target[key], proposed[key], "easier");
+        const stepped = round5(from[key] + ((target[key] - from[key]) * (step + 1)) / inPhase.length);
+        // An easier week is lighter than the week it eases from, in every modality, whatever was proposed for it.
+        proposed[key] = easier ? Math.min(stepped, level[key]) : stepped;
+        if (easier) note(key, stepped, proposed[key], "easier");
+        if (held[key] > proposed[key]) { note(key, proposed[key], held[key], "held"); proposed[key] = held[key]; }
       }
-      // What is held is someone else's to set, so the ramp is read on the rest of the week, with the held minutes a constant under it.
-      const free = (week: ModalityMinutes): ModalityMinutes => ({ ...week, ...Object.fromEntries(heldKeys.map((key) => [key, 0])) }) as ModalityMinutes;
-      const ramped = { ...heldToRamp(free(proposed), sequence.map(free)) };
-      for (const key of MODALITIES) {
-        if (heldKeys.includes(key)) ramped[key] = Math.max(held[key], proposed[key]);
-        else note(key, proposed[key], ramped[key], "ramp");
-      }
-      for (const key of heldKeys) if (proposed[key] < held[key]) note(key, proposed[key], held[key], "held");
+      // A step is taken from the last two weeks of the plan, as the audit reads it, and from the athlete's own weeks only for the first.
+      const ramped = { ...heldToRamp(proposed, sequence, weeks.length > 0 ? weeks.slice(-2).map((week) => week.minutes) : sequence.slice(-2)) };
+      for (const key of MODALITIES) note(key, proposed[key], ramped[key], "ramp");
       const minutes = { ...ramped };
-      // Over the time they have, what is not held gives way, five minutes at a time from the biggest.
-      while (total(minutes) > cap) {
+      for (const key of heldKeys) minutes[key] = Math.max(minutes[key], held[key]);
+      // The week is no bigger than the ramp allowed or than the time they have; what is not held gives way, five minutes at a time from the biggest.
+      const room = Math.min(cap, total(ramped));
+      while (total(minutes) > room) {
         const giver = MODALITIES.reduce((a, b) => (minutes[b] - held[b] > minutes[a] - held[a] ? b : a));
         if (minutes[giver] - held[giver] < 5) break;
         minutes[giver] -= 5;
       }
-      for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], held[key])) note(key, Math.max(ramped[key], held[key]), minutes[key], "weekly time");
+      for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], held[key])) note(key, Math.max(ramped[key], held[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");
       let longRide: number | undefined;
       if (phase.longRide !== undefined && minutes.bike > 0) {
         const start = previousLong ?? round5(minutes.bike * RIDE_LONG_OF_WEEK);
@@ -160,7 +162,6 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       sequence.push(minutes);
       level = minutes;
     });
-  }
-  const phases = phasesOf(weeks, lastRace);
+  }  const phases = phasesOf(weeks, lastRace);
   return { skeleton: { weeks, phases, baseline: { ...filled(baseline), total: baseline.total, effort: baseline.total } }, reconciled };
 }

@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { acceptCandidate, headOf, patchAbsence, startFromCandidateOrBaseline, type AcceptContext } from "./accepted-roadmap";
 import type { TrainingEvent } from "./events";
 import type { Unavailable } from "./limits";
-import { MODALITIES } from "./progression-eval";
+import { RECOVERY_MAX_SHARE, TAPER_MAX_SHARE } from "./plan-audit";
+import { DELOAD_MAX_SHARE, MODALITIES } from "./progression-eval";
 import { buildSkeleton } from "./progression-skeleton";
+import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief } from "./roadmap-ask";
 import { checkCandidate, reconcileCandidate, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { skeletonFindings } from "./skeleton-contract";
 
@@ -227,5 +229,47 @@ describe("a candidate for an athlete it was not written for", () => {
     expect(Math.max(...skeleton.weeks.map((week) => week.total))).toBeLessThanOrEqual(330);
     expect(skeletonFindings(skeleton, events, recent, start, { statedWeeklyMinutes: 330 }).filter((finding) => finding.level === "fail")).toEqual([]);
     expect(checkCandidate({ ...plan, phases: plan.phases.slice(0, -1) }, facts).join(" ")).toMatch(/The plan ends/);
+  });
+});
+
+describe("asking the coach for a roadmap, and reading what it answers", () => {
+  const brief = (extra: Partial<Parameters<typeof roadmapBrief>[0]> = {}) => roadmapBrief({ today: "2026-11-24", facts: FACTS, weeklyTime: { minutes: 480, stated: false, bestFourWeeksInARowMinutes: 428 }, sessionLimits: [], unavailable: [], athleteLongestRideMinutes: 271, ...extra });
+  const roadmapOf = (value: ReturnType<typeof roadmapBrief>) => (value.training as { roadmap: Record<string, unknown> }).roadmap;
+
+  it("names no sport, event or program in what it asks, and says what is measured, stated and assumed", () => {
+    expect(ROADMAP_SYSTEM).not.toMatch(/marathon|triathlon|runna|strava|crossfit|ironman/i);
+    // What it says an easier phase has to be is what the checks hold it to, read from them.
+    for (const share of [DELOAD_MAX_SHARE, TAPER_MAX_SHARE, RECOVERY_MAX_SHARE]) expect(ROADMAP_SYSTEM).toContain(`${Math.round(share * 100)}%`);
+    const asked = roadmapOf(brief());
+    expect(asked).toMatchObject({ start: "2026-11-30", lastEvent: "2027-07-09", weeks: 32, weeklyTime: { minutes: 480, basis: "assumed", bestFourWeeksInARowMinutes: 428 }, held: { basis: "stated" }, longestSessionMinutes: { bike: 240, basis: "stated" }, athleteLongestRideMinutes: { minutes: 271, basis: "measured" } });
+    expect(asked["recentWeeksMinutes"]).toMatchObject({ basis: "measured" });
+    expect(roadmapOf(brief({ weeklyTime: { minutes: 360, stated: true } }))["weeklyTime"]).toEqual({ minutes: 360, basis: "stated" });
+    expect(Object.keys(roadmapOf(brief({ facts: { ...FACTS, held: undefined, maxLongRideMinutes: undefined }, athleteLongestRideMinutes: null })))).not.toEqual(expect.arrayContaining(["held", "longestSessionMinutes", "athleteLongestRideMinutes", "unavailable"]));
+    expect(roadmapOf(brief({ unavailable: [{ modality: "swim", from: "2027-02-08", until: "2027-02-21" }] }))["unavailable"]).toHaveLength(1);
+  });
+
+  it("reads a reply the way it was written, a fenced one with words around it included, and the plan it makes is the one it would be as data", () => {
+    const written = candidate();
+    const reply = `Here is the roadmap.\n\n\`\`\`json\n${JSON.stringify({ ...written, phases: written.phases.map((entry) => ({ ...entry, longRide: entry.longRide ?? null })), assumptions: ["Weekly time is assumed."], tradeoffs: ["Riding waits until the second event is done."] }, null, 2)}\n\`\`\`\nGood luck.`;
+    const read = parseCandidateReply(reply);
+    if (!("candidate" in read)) throw new Error(read.errors.join("; "));
+    expect(read.candidate.assumptions).toEqual(["Weekly time is assumed."]);
+    expect(read.candidate.tradeoffs).toEqual(["Riding waits until the second event is done."]);
+    expect(read.candidate.phases).toEqual(written.phases);
+    expect(acceptCandidate(read.candidate, context())).toEqual(acceptCandidate(written, context()));
+  });
+
+  it("repairs nothing: an answer with no phases, not JSON, or a phase that is not one is reported, and a phase that is wrong is refused with why", () => {
+    expect(parseCandidateReply("I cannot say.")).toEqual({ errors: ["The reply holds no answer."] });
+    expect(parseCandidateReply("{ not json }")).toEqual({ errors: ["The reply is not valid JSON."] });
+    expect(parseCandidateReply('{"phases": 3}')).toEqual({ errors: ["The reply has no list of phases."] });
+    const odd = parseCandidateReply(JSON.stringify({ phases: [{ id: "p1", role: "sprint", from: "soon", until: "later", objective: "go", targets: { strength: "lots" }, basis: "hope" }, "not a phase"] }));
+    if (!("candidate" in odd)) throw new Error("not read");
+    expect(odd.candidate.id).toBe("model");
+    const found = checkCandidate(odd.candidate, FACTS).join(" ");
+    expect(found).toMatch(/no role of/);
+    expect(found).toMatch(/does not say where its numbers come from/);
+    expect(found).toMatch(/no dates as YYYY-MM-DD/);
+    expect(acceptCandidate(odd.candidate, context()).accepted).toBe(false);
   });
 });

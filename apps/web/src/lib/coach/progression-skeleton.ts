@@ -194,7 +194,7 @@ function trimTo(minutes: ModalityMinutes, limit: number): ModalityMinutes {
  * Raises each modality the athlete commits to up to the commitment, paid for by the modalities that are above their own, so that the
  * typical week is as big as the athlete has shown it to be, only mixed differently. Short of room, the commitments are met in proportion.
  */
-function withCommitments(baseline: ModalityMinutes & { total: number }, committed: ModalityMinutes): ModalityMinutes & { total: number } {
+export function withCommitments(baseline: ModalityMinutes & { total: number }, committed: ModalityMinutes): ModalityMinutes & { total: number } {
   const need = MODALITIES.reduce((sum, key) => sum + Math.max(0, committed[key] - baseline[key]), 0);
   const spare = MODALITIES.reduce((sum, key) => sum + Math.max(0, baseline[key] - committed[key]), 0);
   if (need <= 0 || spare <= 0) return baseline;

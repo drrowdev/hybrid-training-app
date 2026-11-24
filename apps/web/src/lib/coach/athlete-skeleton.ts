@@ -69,7 +69,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
     startFactor: readiness.loadFactor, ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}),
   });
   // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were.
-  const skeleton = withAbsences(planned, unavailable, recent);
+  const skeleton = withAbsences(planned, unavailable, recent, held);
   return {
     skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },

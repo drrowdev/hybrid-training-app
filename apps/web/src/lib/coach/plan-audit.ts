@@ -55,7 +55,9 @@ const RACE_WEEK_WARN = 0.8;
 const STATED_TIME_SLACK = 0.1;
 const STATED_TIME_SLACK_MINUTES = 30;
 /** A taper phase should sit clearly below the build before it, in training time: an event is not training load, however long it takes. */
-const TAPER_MAX_SHARE = 0.8;
+export const TAPER_MAX_SHARE = 0.8;
+/** The phase after an event is at most this share of the weekly hours of the phase before it. */
+export const RECOVERY_MAX_SHARE = 0.75;
 const MAX_SESSION_MINUTES = 120;
 const MIN_SESSION_MINUTES = 10;
 const NEGATION = /\b(no|not|never|avoid|without|omit|skip|don't|do not|hold|held)\b[^.;:]{0,30}$/i;
@@ -96,7 +98,7 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     }
     const previous = phases[index - 1];
     const after = phases[index + 1];
-    if (raceIndex < facts.races.length - 1 && after && previous && after.weeklyHours > previous.weeklyHours * 0.75) {
+    if (raceIndex < facts.races.length - 1 && after && previous && after.weeklyHours > previous.weeklyHours * RECOVERY_MAX_SHARE) {
       add("warn", "shallow_recovery", `After ${race.name} the next phase is ${after.weeklyHours} h against ${previous.weeklyHours} h before it.`);
     }
   });

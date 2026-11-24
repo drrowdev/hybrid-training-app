@@ -55,7 +55,7 @@ const FLAT_PHASE_SPREAD = 0.1;
 const FLAT_MIN_WEEKS = 12;
 const PEAK_EARLY_PHASES = 3;
 /** A deload phase should be clearly lighter than the build before it; a taper has its own rule in the audit. */
-const DELOAD_MAX_SHARE = 0.85;
+export const DELOAD_MAX_SHARE = 0.85;
 /** A build of this many weeks or more should leave the athlete clearly above where it started. */
 const WEAK_BUILD_MIN_WEEKS = 12;
 const WEAK_BUILD_SHARE = 1.1;
