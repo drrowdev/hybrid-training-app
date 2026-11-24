@@ -1,10 +1,11 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addDaysToYmd } from "../src/lib/dates";
 import { coachSystemPrompt, planTask } from "../src/lib/coach/coach-prompts";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
-import { athleteSkeleton } from "../src/lib/coach/athlete-skeleton";
+import { acceptCandidate, headOf } from "../src/lib/coach/accepted-roadmap";
+import { athleteSkeleton, roadmapFactsOf } from "../src/lib/coach/athlete-skeleton";
 import { EVENT_MODALITY } from "../src/lib/coach/events";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake } from "../src/lib/coach/intake";
@@ -15,6 +16,8 @@ import { evaluateProgression } from "../src/lib/coach/progression-eval";
 import { checkExternalRuns, externalRunsBrief } from "../src/lib/coach/external-runs";
 import { applySkeleton, auditPeakAllowance, checkSkeleton, rideCapacity, withSkeleton } from "../src/lib/coach/skeleton-plan";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
+import type { RoadmapCandidate } from "../src/lib/coach/roadmap-candidate";
+import { parseCandidateReply, withRoadmapPlan } from "../src/lib/coach/roadmap-ask";
 import { ridingFromExport, withRiding } from "../src/lib/coach/riding";
 import { seedCatalog } from "../src/lib/coach/seed-catalog";
 import { catalogLines, checkSessionParts } from "../src/lib/coach/session-parts";
@@ -27,6 +30,7 @@ import type { Trigger } from "../src/lib/coach/triggers";
 // --parts asks for each session's exercises from the app's movement catalog, so the plan can be applied.
 // --today=YYYY-MM-DD plans as of that date instead of the day of the export.
 // --skeleton has the application set the volume of every week to the last race and the head coach write inside it (ADR 0095).
+// --roadmap takes the weeks from the roadmap `coach:roadmap` saved, if the application accepts it, and the coach writes the sessions inside it.
 // --external-runs reserves the runs another coach programs (an app or coach the athlete names) instead of prescribing them.
 const args = process.argv.slice(2);
 const files = args.filter((arg) => !arg.startsWith("--"));
@@ -57,13 +61,29 @@ async function main(): Promise<void> {
   const withSkeletonFlag = flags.has("--skeleton");
   const catalog = seedCatalog();
 
-  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner, sessionLimits, avoid, availability, longestRideMinutes, unavailable } = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
+  const athlete = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
+  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner, sessionLimits, avoid, availability, longestRideMinutes, unavailable } = athlete;
   // What the athlete said they cannot do is a limitation like any other the coach and the checks respect.
   const triggers = [...recordedTriggers, ...avoid];
   const lastRace = events.at(-1)!.date;
-  const skeleton = withSkeletonFlag ? built : null;
+
+  // With --roadmap the weeks are the accepted roadmap's, from the reply `coach:roadmap` saved, and the coach writes sessions inside them for the reasons it gave.
+  // A roadmap that is not accepted leaves the skeleton as it is, and says why.
+  let roadmapCandidate: RoadmapCandidate | null = null;
+  let weeksFrom = built;
+  if (flags.has("--roadmap")) {
+    const saved = join(process.cwd(), ".cache", "coach-run", "roadmap-reply.json");
+    const read = existsSync(saved) ? parseCandidateReply(readFileSync(saved, "utf8")) : { errors: [`no roadmap saved at ${saved}; run coach:roadmap --send first`] };
+    if (!("candidate" in read)) throw new Error(`The roadmap was not read: ${read.errors.join("; ")}`);
+    const facts = roadmapFactsOf(athlete, { externalRuns });
+    const taken = acceptCandidate(read.candidate, { at: today, facts, baseline: built, unavailable, ...(availability.stated ? { statedWeeklyMinutes: availability.weeklyMinutes } : {}) });
+    if (!taken.accepted) console.error(`The roadmap is not accepted, so the plan keeps the skeleton:\n  ${taken.reasons.join("\n  ")}`);
+    else { roadmapCandidate = read.candidate; weeksFrom = headOf(taken.roadmap).skeleton; console.error(`Roadmap accepted with ${taken.warnings.length} warnings.`); }
+  }
+  const skeleton = withSkeletonFlag || roadmapCandidate ? weeksFrom : null;
   const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake), runSourceFromIntake(intake)) : undefined;
-  const planned = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events, { ...availability, sessionLimits, unavailable }, longestRideMinutes) : baseBrief;
+  const withWeeks = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events, { ...availability, sessionLimits, unavailable }, longestRideMinutes) : baseBrief;
+  const planned = roadmapCandidate ? withRoadmapPlan(withWeeks, roadmapCandidate) : withWeeks;
   const brief = events.some((event) => event.kind === "ride") ? withRiding(planned, ridingFromExport(raw, today)) : planned;
 
   const prepared = prepareModelPayload({
@@ -81,7 +101,7 @@ async function main(): Promise<void> {
 
   const folder = join(process.cwd(), ".cache", "coach-run");
   mkdirSync(folder, { recursive: true });
-  const suffix = `${consent ? "-with-health" : "-training-only"}${garmin ? "-garmin" : ""}${withParts ? "-parts" : ""}${externalRuns ? "-ext" : ""}${skeleton ? "-sk" : ""}`;
+  const suffix = `${consent ? "-with-health" : "-training-only"}${garmin ? "-garmin" : ""}${withParts ? "-parts" : ""}${externalRuns ? "-ext" : ""}${skeleton ? "-sk" : ""}${roadmapCandidate ? "-rm" : ""}`;
   const payloadFile = join(folder, `payload${suffix}.json`);
   writeFileSync(payloadFile, JSON.stringify(prepared.payload, null, 2));
 
@@ -99,7 +119,7 @@ async function main(): Promise<void> {
   if (!flags.has("--send")) return;
 
   const result = await askCoach(coachConfigFromEnv(process.env, "plan"), { system, task, prepared, day: today }, { ledger: memoryLedger() });
-  const replyFile = join(folder, `plan-reply${withParts ? "-parts" : ""}${externalRuns ? "-ext" : ""}${skeleton ? "-sk" : ""}.json`);
+  const replyFile = join(folder, `plan-reply${withParts ? "-parts" : ""}${externalRuns ? "-ext" : ""}${skeleton ? "-sk" : ""}${roadmapCandidate ? "-rm" : ""}.json`);
   writeFileSync(replyFile, result.text);
   const parsed = parsePlan(result.text);
   const partFindings = withParts && "plan" in parsed ? checkSessionParts(parsed.plan, catalog, triggers, weekStarts) : [];

@@ -508,11 +508,17 @@ with hand-written candidates, before any model is paid to write one.
   candidate's quoted minutes the application had since changed, so the prompt now says to state
   none, which has not been run again); and that a plan written inside it is better. It is not
   wired into `coach:plan`, the review or the in-app flow.
-- **Next, in order.** `coach:plan --roadmap` writing sessions inside the accepted revision; the
-  other changes as patches (an event added or removed, a limit, the weekly hours); a rebase as its
-  own operation; a trimming that gives way in the modalities the event does not ask for first; and
-  a way to choose between candidates.
-## Not done
+- **Sessions are written inside it** (`coach:plan --roadmap`). The weeks are the accepted revision's,
+  the coach is given each phase's reason in the words the roadmap was written in (and no minutes),
+  and the existing plan checks run unchanged. A roadmap that is not accepted leaves the skeleton and
+  says why. A third roadmap, asked for with the prompt that says to state no minutes, was accepted
+  with four warnings ($1.02); its phase objectives quote none. The sessions for the first four weeks
+  ($1.05) had no audit failure and no deviation from the accepted weeks, no riding in December as the
+  roadmap decided (the skeleton had some), and phase text that follows the roadmap's reasons.
+  Still not measured: whether this plan is better than the skeleton-only plan, which also had no failures.
+- **Next, in order.** The other changes as patches (an event added or removed, a limit, the weekly
+  hours); a rebase as its own operation; a trimming that gives way in the modalities the event does
+  not ask for first; a way to choose between candidates; and putting it in the weekly review.## Not done
 
 - **The modality mix still follows the athlete's history, not the goal.** An athlete
   who runs and does station work little gets a skeleton that keeps them small.

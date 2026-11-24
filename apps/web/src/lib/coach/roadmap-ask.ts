@@ -86,3 +86,19 @@ export function parseCandidateReply(reply: string): { candidate: RoadmapCandidat
   const phases = raw["phases"].map((phase) => (isRow(phase) && phase["longRide"] === null ? Object.fromEntries(Object.entries(phase).filter(([key]) => key !== "longRide")) : phase));
   return { candidate: { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"], assumptions: strings(raw["assumptions"]), tradeoffs: strings(raw["tradeoffs"]) } };
 }
+
+/**
+ * The accepted roadmap's reasons, for the coach that writes the sessions inside it: what each phase is for, in the words the roadmap was written in,
+ * and the assumptions and tradeoffs behind it. The weeks themselves are the skeleton, so no minutes are given here.
+ */
+export function withRoadmapPlan(brief: SpecialistBrief | undefined, candidate: RoadmapCandidate): SpecialistBrief {
+  const training = {
+    ...(brief?.training !== null && typeof brief?.training === "object" ? brief.training : {}),
+    roadmap: {
+      phases: candidate.phases.map((phase) => ({ from: phase.from, until: phase.until, role: phase.role, objective: phase.objective })),
+      ...(candidate.assumptions && candidate.assumptions.length > 0 ? { assumptions: candidate.assumptions } : {}),
+      ...(candidate.tradeoffs && candidate.tradeoffs.length > 0 ? { tradeoffs: candidate.tradeoffs } : {}),
+    },
+  };
+  return { ...(brief ?? { kind: "plan-skeleton" }), training };
+}

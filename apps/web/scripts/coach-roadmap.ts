@@ -1,16 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptCandidate, headOf } from "../src/lib/coach/accepted-roadmap";
-import { athleteSkeleton } from "../src/lib/coach/athlete-skeleton";
+import { athleteSkeleton, roadmapFactsOf } from "../src/lib/coach/athlete-skeleton";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { intakeToLedger } from "../src/lib/coach/intake";
-import { longRideCap } from "../src/lib/coach/limits";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
-import { checkCandidate, type RoadmapFacts } from "../src/lib/coach/roadmap-candidate";
+import { checkCandidate } from "../src/lib/coach/roadmap-candidate";
 import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "../src/lib/coach/roadmap-ask";
 import { biometricsFromExport, trainingSummaryFromExport } from "../src/lib/coach/training-summary";
 
@@ -40,12 +39,7 @@ async function main(): Promise<void> {
   const consent = flags.has("--consent");
   const built = athleteSkeleton(raw, intake, { asOf: today, externalRuns: flags.has("--external-runs") });
   const lastRace = built.events.filter((event) => event.priority !== "C").at(-1)!.date;
-  const limit = longRideCap(built.sessionLimits);
-  const facts: RoadmapFacts = {
-    // The runs another coach programs are in every week whatever the roadmap says.
-    start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(flags.has("--external-runs") && (built.commitments.run ?? 0) > 0 ? { run: built.commitments.run } : {}) },
-    maxWeeklyMinutes: built.availability.weeklyMinutes, ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
-  };
+  const facts = roadmapFactsOf(built, { externalRuns: flags.has("--external-runs") });
   const brief = roadmapBrief({
     today, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: built.unavailable, readiness: built.readiness, athleteLongestRideMinutes: built.longestRideMinutes,

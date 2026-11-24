@@ -6,6 +6,7 @@ import { commitmentsFromIntake, runDaysFromIntake, watchRulesFromIntake } from "
 import { fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
 import type { ModalityMinutes } from "./progression-eval";
 import { withAbsences } from "./absences";
+import type { RoadmapFacts } from "./roadmap-candidate";
 import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, unavailableFromIntake, type SessionLimit, type Unavailable } from "./limits";
 import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
 import { ridingFromExport } from "./riding";
@@ -74,5 +75,20 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
     skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null,
+  };
+}
+
+/**
+ * What a roadmap is written from and held to for this athlete: where they start, what they train for, their recent weeks, what is in every week
+ * because someone else sets it, the time they have and the longest ride they can fit in. One place, so that asking for a roadmap and accepting
+ * one use the same facts.
+ */
+export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?: boolean } = {}): RoadmapFacts {
+  const limit = longRideCap(built.sessionLimits);
+  // The runs another coach programs are in every week whatever the roadmap says.
+  const run = options.externalRuns ? built.commitments.run ?? 0 : 0;
+  return {
+    start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(run > 0 ? { run } : {}) },
+    maxWeeklyMinutes: built.availability.weeklyMinutes, ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
   };
 }

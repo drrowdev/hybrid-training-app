@@ -6,9 +6,11 @@ import type { Unavailable } from "./limits";
 import { RECOVERY_MAX_SHARE, TAPER_MAX_SHARE } from "./plan-audit";
 import { DELOAD_MAX_SHARE, MODALITIES } from "./progression-eval";
 import { buildSkeleton } from "./progression-skeleton";
-import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief } from "./roadmap-ask";
+import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, withRoadmapPlan } from "./roadmap-ask";
+import { SKELETON_RULES } from "./coach-prompts";
+import { checkSkeleton, withSkeleton } from "./skeleton-plan";
 import { checkCandidate, reconcileCandidate, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
-import { skeletonFindings } from "./skeleton-contract";
+import { planFromSkeleton, skeletonFindings } from "./skeleton-contract";
 
 /**
  * A roadmap the coach proposes and code accepts, one revision at a time. The candidates here are written by hand, standing for what a model
@@ -271,5 +273,32 @@ describe("asking the coach for a roadmap, and reading what it answers", () => {
     expect(found).toMatch(/does not say where its numbers come from/);
     expect(found).toMatch(/no dates as YYYY-MM-DD/);
     expect(acceptCandidate(odd.candidate, context()).accepted).toBe(false);
+  });
+});
+
+describe("writing sessions inside an accepted roadmap", () => {
+  const written = (): RoadmapCandidate => ({ ...candidate(), assumptions: ["Weekly time is assumed."], tradeoffs: ["Riding waits until April."] });
+
+  it("gives the coach the reasons for each phase and the weeks as they were worked out, and states no minutes of its own", () => {
+    const taken = accepted(acceptCandidate(written(), context()));
+    const weeks = headOf(taken.roadmap).skeleton;
+    const brief = withRoadmapPlan(withSkeleton(undefined, weeks), written());
+    const training = brief.training as { roadmap: { phases: Record<string, unknown>[]; assumptions: string[]; tradeoffs: string[] }; skeleton: { weeks: unknown[] } };
+    expect(training.skeleton.weeks).toHaveLength(32);
+    expect(training.roadmap.phases).toHaveLength(19);
+    expect(Object.keys(training.roadmap.phases[0]!).sort()).toEqual(["from", "objective", "role", "until"]);
+    expect(training.roadmap).toMatchObject({ assumptions: ["Weekly time is assumed."], tradeoffs: ["Riding waits until April."] });
+    expect(JSON.stringify(training.roadmap)).not.toMatch(/"targets"|"longRide"|"basis"/);
+    expect(Object.keys(withRoadmapPlan(undefined, candidate()).training as object)).toEqual(["roadmap"]);
+    expect(SKELETON_RULES.join("\n")).toMatch(/brief\.training\.roadmap/);
+  });
+
+  it("is the same weeks the roadmap was accepted with, so a plan written inside them is judged against what was accepted", () => {
+    const weeks = headOf(accepted(acceptCandidate(written(), context())).roadmap).skeleton;
+    const brief = withSkeleton(undefined, weeks).training as { skeleton: { weeks: { weekStart: string; total: number; minutes: Record<string, number> }[] } };
+    expect(brief.skeleton.weeks.map((week) => [week.weekStart, week.total])).toEqual(weeks.weeks.map((week) => [week.weekStart, week.total]));
+    const plan = planFromSkeleton(weeks, EVENTS);
+    expect(checkSkeleton(plan, weeks).filter((finding) => finding.level === "fail" && !finding.code.startsWith("long_ride"))).toEqual([]);
+    expect(checkSkeleton(planFromSkeleton(baseline(), EVENTS), weeks).filter((finding) => finding.level === "fail").length).toBeGreaterThan(0);
   });
 });
