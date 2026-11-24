@@ -62,10 +62,26 @@ describe("Garmin history backfill", () => {
     const store = memoryStore();
     let asked = 0;
     const { client } = fakeClient({ sleep: async (range) => { if (++asked === 3) throw new GarminError("rate_limited", 429); return [{ calendarDate: range.startDate, sleepTimeSeconds: 27000 }]; } });
-    const result = await runGarminBackfill({ client, store: store.api, ...RANGE });
+    const result = await runGarminBackfill({ client, store: store.api, ...RANGE, retries: 0 });
     expect(result).toMatchObject({ status: "rate_limited", windows: 2, resumeFrom: "2026-02-26", activities: 2 });
     expect([...store.days.keys()]).toEqual(["2026-01-01", "2026-01-29"]);
     expect(store.activities.size).toBe(2);
+  });
+
+  it("waits out a rate limit with a doubling wait, fetches the window again without counting it twice, and gives up after the retries", async () => {
+    let limited = 2;
+    const waits: number[] = [];
+    const { client } = fakeClient({ sleep: async (range) => { if (range.startDate === "2026-01-29" && limited-- > 0) throw new GarminError("rate_limited", 429); return [{ calendarDate: range.startDate, sleepTimeSeconds: 27000 }]; } });
+    const store = memoryStore();
+    const result = await runGarminBackfill({ client, store: store.api, ...RANGE, backoffMs: 1000, sleep: async (ms) => { waits.push(ms); } });
+    expect(result).toMatchObject({ status: "ok", windows: 4, activities: 4, healthDays: 4, resumeFrom: null });
+    expect(waits).toEqual([1000, 2000]);
+    expect(store.days.size).toBe(4);
+
+    const always = fakeClient({ sleep: async () => { throw new GarminError("rate_limited", 429); } }).client;
+    const gaveUp: number[] = [];
+    expect(await runGarminBackfill({ client: always, store: null, ...RANGE, retries: 2, backoffMs: 10, sleep: async (ms) => { gaveUp.push(ms); } })).toMatchObject({ status: "rate_limited", windows: 0, resumeFrom: "2026-01-01" });
+    expect(gaveUp).toEqual([10, 20]);
   });
 
   it("carries on past a part Garmin refuses and names it, and stops on a key or outage failure", async () => {

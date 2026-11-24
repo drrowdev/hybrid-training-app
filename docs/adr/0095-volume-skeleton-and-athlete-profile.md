@@ -2,8 +2,8 @@
 
 Date: 2026-11-24
 Status: Built and measured offline on a fictional athlete. Run on real data
-only locally (the skeleton printed, nothing sent). The Garmin backfill has not
-been run against Garmin or the database. Nothing here is reachable from the app.
+only locally (the skeleton printed, nothing sent). A Garmin backfill dry
+run has been made by the owner; nothing has been written to the database. Nothing here is reachable from the app.
 
 ## Why
 
@@ -71,8 +71,13 @@ coach had never been given the athlete's sex, age, height or years of training.
   effort, and the result is turned back into minutes the coach can prescribe,
   then held to the evaluator's rules in minutes. A cheap class no longer
   inflates the typical week or uses up room that hard work needs.
-- **A history backfill, written and tested, not run** (`garmin/backfill.ts`,
-  `garmin:backfill`). The routine sync reaches 90 days of activities and 27 days
+- **A history backfill, written and tested** (`garmin/backfill.ts`,
+  `garmin:backfill`). A first dry run by the owner (nothing written) found that
+  Garmin returns nothing before 30 December 2024: 13 empty windows, then 106
+  activities and 131 health days by 10 May 2025, when it hit a rate limit. About
+  23 months of history exist, not three years, against the three months the
+  database holds. The routine now waits out a rate limit (30, 60, 120 s) and
+  fetches the window again. The routine sync reaches 90 days of activities and 27 days
   of health on its first run; those are our settings, not Garmin's limit. The
   backfill walks 28-day windows oldest first with the sync's own idempotent
   upserts, never touches the sync state, saves each window whole, and on a rate
