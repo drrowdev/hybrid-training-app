@@ -22,7 +22,7 @@ export type AuditFacts = {
   unavailable?: readonly Unavailable[];
   /** What the first week is read against when the plan does not start from the athlete's typical week: the larger of the last two weeks they lived, for a plan carried on from weeks gone by. */
   startFromMinutes?: number;
-  /** From this rise on a week or phase fails, in place of the fixed ones below; those then only warn. A first week above the recent weeks fails from here too. */
+  /** From this rise on a week fails, in place of the fixed ones below; those then only warn, and so does the average of a phase. A first week above the recent weeks fails from here too. */
   riseFail?: number;
   /** The most minutes a week the athlete said they can train, when they said it. An assumed amount is not held against the plan. */
   statedWeeklyMinutes?: number;
@@ -117,7 +117,8 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     const reference = Math.max(previous.weeklyHours, phases[index - 2]?.weeklyHours ?? 0);
     const ratio = phase.weeklyHours / reference;
     if (ratio > RAMP_WARN) {
-      const level = ratio > (facts.riseFail ?? RAMP_FAIL) ? "fail" : "warn";
+      // Weekly rises that are each within the bound can average more than it across a phase, so under a cited weekly bound the average of a phase only warns.
+      const level = facts.riseFail === undefined && ratio > RAMP_FAIL ? "fail" : "warn";
       add(level, "phase_ramp", `${phase.name} is ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two phases before it${guideline(level)}.`);
     }
   });

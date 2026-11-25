@@ -842,6 +842,24 @@ with hand-written candidates, before any model is paid to write one.
   said Doubles asks for; the figures check against the record and the plan. Not tested: that his answer
   to such a question moves the weeks (the `tell` path exists but was not exercised for this question), and
   the note is one model reading, not judged against another.
+- **A told stop is followed, not refused months later (2026-11-25).** Telling the coach on the backtest
+  that he would not ride until the new year (`coach:tell --asof`, $0.02) was understood correctly
+  (cannot ride 22 November to 31 December, with a note of why) but the roadmap refused to follow it: the
+  weeks after a stop are worked out again by the code-built season's own climb back, and that left a
+  riding week in April 32% above the weeks before it, past the 30% bound. A roadmap's weeks after a stop
+  are now held to the same bound week by week, from his own weeks and then from the plan's, as they are
+  when first worked out (`withStops`, one place for every roadmap flow); the codes for the code-built
+  season are unchanged. A held-out athlete showed a second cause: the phase average (a convention at 30%)
+  refused weeks that were each within the bound, since weekly rises each under 30% can average more across
+  a phase, so under the cited weekly bound a phase average only warns. After the fix the roadmap carries
+  on (r4 to r5): the busiest week 825 to 620 minutes, since riding restarts from nothing in January and
+  the bounds apply. Tests: 126 stops (three modalities, fourteen starts, three lengths) on his kind of
+  athlete, some of which gave a week past the bound without the hold and none with it; the same on an
+  athlete it was not written for; a rebase over stops; a told stop in a kept roadmap. Mutations (the hold
+  removed, the steps read from the wrong weeks, the phase average failing again, the helper not passing
+  the bound) fail a test. Not covered: the four-week bound after a stop never binds in these cases, so
+  removing it is not caught, and the absence-only patch of a roadmap is not exercised by a case that
+  breaks the bound without the hold.
 - **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
