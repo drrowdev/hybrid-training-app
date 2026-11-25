@@ -70,8 +70,8 @@ if (args.includes("--replay")) {
   const weeks = skeleton.weeks.length;
   const scenarios: [string, (index: number) => WeekBehaviour][] = [
     ["followed", () => ({ adherence: 1 })],
-    ["ill weeks 4-5", (index) => (index === 3 ? { adherence: 0.5, readiness: 0.7 } : index === 4 ? { adherence: 0.3, readiness: 0.85 } : { adherence: 1 })],
-    ["trip wk 8, slump wk 11", (index) => (index === 7 ? { adherence: 0.4 } : index === 10 ? { adherence: 1, readiness: 0.7 } : { adherence: 1 })],
+    ["ill weeks 4-5", (index) => (index === 3 ? { adherence: 0.5, easeTo: 0.7 } : index === 4 ? { adherence: 0.3, easeTo: 0.85 } : { adherence: 1 })],
+    ["trip wk 8, slump wk 11", (index) => (index === 7 ? { adherence: 0.4 } : index === 10 ? { adherence: 1, easeTo: 0.7 } : { adherence: 1 })],
     ["4 weeks at half, 6-9", (index) => (index >= 5 && index < 9 ? { adherence: 0.5 } : { adherence: 1 })],
     ["85% every week", () => ({ adherence: 0.85 })],
   ];

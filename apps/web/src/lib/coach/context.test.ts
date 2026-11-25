@@ -14,7 +14,6 @@ function input(overrides: Partial<CoachContextInput> = {}): CoachContextInput {
     loggedRows: 40,
     rowCap: 1000,
     swim: { plans: 1 },
-    readiness: { latestDate: "2026-11-20" },
     ...overrides,
   };
 }
@@ -114,11 +113,5 @@ describe("coach context", () => {
     const context = assembleCoachContext(input({ swim: { plans: 0 } }));
     expect(context.swim.status).toBe("missing");
     expect(context.questions).toContainEqual({ code: "swim_setup", blocks: "prescription" });
-  });
-
-  it("ages out readiness after two weeks", () => {
-    expect(assembleCoachContext(input({ readiness: { latestDate: "2026-11-07" } })).readiness.status).toBe("known");
-    expect(assembleCoachContext(input({ readiness: { latestDate: "2026-11-06" } })).readiness.status).toBe("unverified");
-    expect(assembleCoachContext(input({ readiness: { latestDate: null } })).readiness.status).toBe("missing");
   });
 });

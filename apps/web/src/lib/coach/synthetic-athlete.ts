@@ -32,13 +32,12 @@ export type SyntheticOptions = {
   noRunsFrom?: string;
   /**
    * The athlete follows a coach's plan from a Monday on: each planned session is done unless `performed` says it was
-   * missed, at the session's own length, with `rpe` as its felt effort, and recovery is steady, slipping or good.
+   * missed, at the session's own length, with `rpe` as its felt effort.
    */
   follow?: {
     plan: Pick<CoachPlan, "detailedWeeks">;
     from: string;
     performed?: (where: string, session: PlanSession) => boolean;
-    recovery?: "steady" | "slipping" | "good";
     rpe?: number;
   };
 };
@@ -59,7 +58,6 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
   const sessions: Row[] = [];
   const sets: Row[] = [];
   const activities: Row[] = [];
-  const days: Row[] = [];
   let activityId = 9000;
   let sessionId = 0;
 
@@ -97,8 +95,6 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
           : 75 + 2.5 * Math.floor(week / 2);
     const benchReps = date === benchPbOn ? 3 : strained ? 4 : 5;
     const sessionRpe = following ? follow.rpe ?? 7.5 : strained ? 9 : trend === "progress" ? 6.5 : 7.5;
-    const slipping = following && follow.recovery === "slipping";
-    const rested = following && follow.recovery === "good";
 
     if (following) {
       const dayName = DAY_NAMES[weekday]!;
@@ -127,23 +123,6 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
     if (date === hardRunOn) {
       watch(date, 6, "running", 30, { km: 6, hr: 162, maxHr: 178, laps: [{ duration: 295, distance: 1000 }, { duration: 290, distance: 1000 }, { duration: 288, distance: 1000 }, { duration: 300, distance: 1000 }] });
     }
-
-    const unwell = ill || (recovering && weekday === 5);
-    const wobble = (offset % 3) - 1;
-    const low = strained || slipping;
-    const high = trend === "progress" || rested;
-    days.push({
-      day: date,
-      summary: {
-        sleep: { sleepTimeSeconds: Math.round((unwell ? 8.6 : low ? 6.2 + wobble * 0.15 : rested ? 7.6 + wobble * 0.15 : 7.2 + wobble * 0.15) * 3600), avgHeartRate: unwell ? 58 : low ? 56 : 50 },
-        hrv: {
-          lastNightAvg: unwell ? 49 : recovering ? 56 : low ? 52 + wobble : high ? 72 + wobble : 66 + wobble, weeklyAvg: 65,
-          status: unwell ? "LOW" : low ? "UNBALANCED" : "BALANCED",
-        },
-        stress: { values_overallStressLevel: unwell ? 41 : low ? 38 : 28 + wobble },
-        daily: { heartRate_restingValue: unwell ? 61 : recovering ? 57 : low ? 58 + wobble : 52 + wobble },
-      },
-    });
   }
 
   return {
@@ -155,7 +134,7 @@ export function syntheticExport(options: SyntheticOptions): Record<string, unkno
     wellness: [{ date: addDaysToYmd(asOf, -14), bodyweight_kg: 85.3 }, { date: addDaysToYmd(asOf, -2), bodyweight_kg: 85 }],
     training_maxes: [{ movement: { slug: "bench-press-flat" }, one_rm_kg: 100 }],
     sessions, set_logs: sets, cardio_logs: [],
-    garmin_activities: activities, garmin_daily_health: days,
+    garmin_activities: activities,
     training_blocks: [{ id: "b1", status: "active", deleted_at: null, started_on: addDaysToYmd(mondayOfYmd(asOf), -14), weeks: 8, allows_two_a_days: true }],
     planned_sessions: [], limitations: [{ resolved_at: null }], priority_events: [{}], training_seasons: [], swim_plans: [{}],
   };

@@ -766,7 +766,21 @@ with hand-written candidates, before any model is paid to write one.
   of events, and finds the same plan, facts and change name. The older weekly review flow still
   eases from the watch and fails a review that does not (`reviewLoadFactor`, `isSlipping`,
   `review_does_not_ease`, its prompt); it is not used against his record and is next to change.
-  Two mutations (the verdict easing the season again, the verdict in a change's name) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  Two mutations (the verdict easing the season again, the verdict in a change's name) fail a test.- **Watch health removed (2026-11-25).** The owner asked for sleep, HRV, resting heart rate and
+  stress not to be ingested at all and approved deleting what was stored. Migration 0173 drops
+  `garmin_daily_health` and `garmin_sync_state.last_health_day`; the sync, backfill and cron
+  route pull activities only, and the client cannot ask for more. The coach side lost everything
+  that read them: `readiness.ts`, the roadmap brief's watch tier, the `readiness_stale` question,
+  the weekly review's watch signals and automatic easing (`reviewLoadFactor`, `isSlipping`,
+  `review_does_not_ease`, `review_hard_while_slipping`) and the replay's readiness input, now
+  `easeTo`, the share the athlete asks a week to be eased to. A review reads only the athlete's
+  own session ratings (`rpe_up`) and what was done and missed; easing a week is the athlete's
+  say. This supersedes the previous bullet's remark that the older review still eased from the
+  watch. Tests: a client with no way to ask for health, a sync that throws if it asks for
+  anything but activities, a summary and a review given stored readings that come out the same
+  as without them, and an export that holds no such section. Mutations (the client asking again,
+  the summary or the review reading them, the plan's start moving with them) fail a test.
+- **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
 ## Not done

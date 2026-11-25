@@ -838,21 +838,20 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     const later = headOf(taken(rebase(original, facts)));
     expect(later.warnings.filter((warning) => warning.startsWith("taper/shallow_taper") && warning.includes("on 2027-04-16"))).toHaveLength(1);
   });
-  it("does not move a week for how the watch says they slept or recovered: the same plan and the same change however sleep, variability and resting heart rate read", () => {
+  it("does not move a week for how the watch says they slept or recovered: the same plan and the same change from an export that still holds sleep, variability and resting heart rate as from one that does not", () => {
     const asOf = "2027-01-17";
     const raw = syntheticExport({ asOf });
-    const days = raw["garmin_daily_health"] as { day: string; summary: Record<string, Record<string, unknown>> }[];
-    // The same athlete and the same training, with the last week of watch recovery readings made as poor as they can be.
-    const worn = { ...raw, garmin_daily_health: days.map((entry, index) => (index < days.length - 7 ? entry : { ...entry, summary: { ...entry.summary, sleep: { ...entry.summary["sleep"], sleepTimeSeconds: 4.5 * 3600 }, hrv: { lastNightAvg: 30, weeklyAvg: 30, status: "UNBALANCED" }, daily: { heartRate_restingValue: 70 } } })) };
+    expect(raw).not.toHaveProperty("garmin_daily_health");
+    // The same athlete and the same training, with a week of watch recovery readings as poor as they can be.
+    const poor = (index: number) => ({ day: addDaysISO(asOf, -index), summary: { sleep: { sleepTimeSeconds: 4.5 * 3600 }, hrv: { lastNightAvg: 30, weeklyAvg: 30, status: "UNBALANCED" }, daily: { heartRate_restingValue: 70 } } });
+    const worn = { ...raw, garmin_daily_health: Array.from({ length: 28 }, (_, index) => poor(index)) };
     for (const events of [
       [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }],
       [{ name: "300 km", date: "2027-06-19", kind: "ride", distanceKm: 300, provenance: "reported" }, { name: "Local race", date: "2027-03-06", kind: "general", provenance: "reported" }],
     ]) {
       const intake = { goals: { main: "keep fit", events } };
       const [rested, tired] = [athleteSkeleton(raw, intake, { asOf }), athleteSkeleton(worn, intake, { asOf })];
-      // The readings are read and differ; nothing the plan is made of does.
-      expect(tired.readiness.state).not.toBe("ready");
-      expect(rested.readiness.state).toBe("ready");
+      expect(tired).not.toHaveProperty("readiness");
       expect(tired.skeleton).toEqual(rested.skeleton);
       expect(roadmapFactsOf(tired)).toEqual(roadmapFactsOf(rested));
       expect(roadmapChangeOf(tired, "r1", asOf).id).toBe(roadmapChangeOf(rested, "r1", asOf).id);

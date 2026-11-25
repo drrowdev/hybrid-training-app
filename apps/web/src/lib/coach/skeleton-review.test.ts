@@ -5,7 +5,7 @@ import type { PlanVsActual } from "./plan-vs-actual";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { buildSkeleton } from "./progression-skeleton";
 import { reviewSkeleton, skeletonAhead, withReviewSkeleton } from "./skeleton-review";
-import { applyReviewReply, isSlipping, parseReviewReply, reviewLoadFactor } from "./weekly-review";
+import { applyReviewReply, parseReviewReply } from "./weekly-review";
 import { recordReview, startRoadmap } from "./roadmap-state";
 import type { CoachPlan } from "./plan-eval";
 import { coachSystemPrompt, REVIEW_SKELETON_RULES, SKELETON_RULES } from "./coach-prompts";
@@ -18,10 +18,9 @@ const loadWeek = (weekStart: string, minutes: ModalityMinutes): LoadWeek => ({
   weekStart, sessions: 5, minutes: MODALITIES.reduce((sum, key) => sum + minutes[key], 0),
   byModality: { strength: minutes.strength, run: minutes.run, swim: minutes.swim, hyrox: minutes.hyrox, class: minutes.mobility }, load: {},
 });
-const READY: PlanVsActual["readiness"] = { asOf: "2027-02-14", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], flags: [], basis: "defaults", figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
 const review = (overrides: Partial<PlanVsActual> = {}): PlanVsActual => ({
-  asOf: "2027-02-14", flags: [], readiness: READY, running: { weeklyMinutes: [], lastWeekVsBeforePct: null }, weeks: [],
-  signals: { hrv: { last7: 60, baseline: 60, changePct: 0 }, restingHr: { last7: 50, baseline: 50, change: 0 }, sleepHours: { last7: 7, baseline: 7 }, sessionRpe: { recent: 7, before: 7, change: 0 } },
+  asOf: "2027-02-14", flags: [], running: { weeklyMinutes: [], lastWeekVsBeforePct: null }, weeks: [],
+  signals: { sessionRpe: { recent: 7, before: 7, change: 0 } },
   ...overrides,
 });
 /** The athlete's weeks as the skeleton planned them, up to the week before `from`, then a review on the Sunday that ends the week before it. */
@@ -37,27 +36,22 @@ describe("a review inside the skeleton", () => {
     expect(reviewSkeleton(original, { review: review(), load: midweek, today: addDaysISO(original.weeks[3]!.weekStart, 3), from: FROM })).toEqual(original);
   });
 
-  it("eases the next week by what the review says of recovery, a tenth at least, and takes the weeks missed in the week under way off it", () => {
-    const slipping = review({ flags: ["hrv_down", "resting_hr_up"], readiness: { ...READY, state: "caution", loadFactor: 0.95 } });
-    expect(isSlipping(slipping)).toBe(true);
-    expect(reviewLoadFactor(slipping)).toBe(0.9);
-    expect(reviewLoadFactor(review({ readiness: { ...READY, state: "caution", loadFactor: 0.85 } }))).toBe(0.85);
-    const eased = reviewSkeleton(original, { review: slipping, load: followed(4), today: SUNDAY, from: FROM });
-    expect(eased.weeks[4]!.total).toBeLessThanOrEqual(original.weeks[4]!.total * 0.92);
-    expect(eased.weeks.slice(0, 4)).toEqual(original.weeks.slice(0, 4));
+  it("does not ease the next week because sessions felt harder, and takes the sessions missed in the week under way off it", () => {
+    const harder = review({ flags: ["rpe_up", "low_adherence"], signals: { sessionRpe: { recent: 9, before: 7, change: 2 } } });
+    expect(reviewSkeleton(original, { review: harder, load: followed(4), today: SUNDAY, from: FROM })).toEqual(original);
     const missed = review({ weeks: [{ weekStart: original.weeks[3]!.weekStart, planned: { sessions: 5, minutes: 200 }, actual: { sessions: 1, minutes: 60 }, missed: [{ where: "x", title: "x", modality: "strength", minutes: 120 }, { where: "y", title: "y", modality: "swim", minutes: 60 }], extra: [], adherence: 0.3 }] });
     const resumed = reviewSkeleton(original, { review: missed, load: followed(3), today: addDaysISO(original.weeks[3]!.weekStart, 4), from: FROM });
     expect(resumed.weeks.every((week, index) => week.total <= original.weeks[index]!.total)).toBe(true);
   });
 
-  it("shows a review the weeks it may change and the signals that eased them, and nothing before", () => {
+  it("shows a review the weeks it may change, and nothing before", () => {
     const ahead = skeletonAhead(original, FROM);
     expect(ahead.weeks[0]!.weekStart).toBe(FROM);
     expect(ahead.phases.every((phase) => phase.endDate >= FROM)).toBe(true);
-    const brief = withReviewSkeleton({ kind: "review", training: { asOf: SUNDAY } }, original, FROM, { state: "caution", loadFactor: 0.85, reasons: ["load spike"] }) as { training: { asOf: string; skeleton: { weeks: { weekStart: string }[] } }; health?: { readiness: { loadFactor: number } } };
+    const brief = withReviewSkeleton({ kind: "review", training: { asOf: SUNDAY } }, original, FROM) as { training: { asOf: string; skeleton: { weeks: { weekStart: string }[] } }; health?: unknown };
     expect(brief.training.asOf).toBe(SUNDAY);
     expect(brief.training.skeleton.weeks[0]!.weekStart).toBe(FROM);
-    expect(brief.health?.readiness.loadFactor).toBe(0.85);
+    expect(brief.health).toBeUndefined();
   });
 
   it("tells the review the skeleton governs, in place of the plan's own, and reads and applies the weeks a review adjusts", () => {

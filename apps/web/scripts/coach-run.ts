@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   const setup = RUN_SETUP[scenario!];
   const raw = syntheticExport(setup.options);
   const intake = syntheticIntake(setup.intake);
-  const input = contextInputFromExport(raw, { garmin: true });
+  const input = contextInputFromExport(raw);
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const folder = join(process.cwd(), ".cache", "coach-run-synthetic");

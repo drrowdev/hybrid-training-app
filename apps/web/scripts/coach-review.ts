@@ -50,11 +50,11 @@ if (!scenario || !(CASES as readonly string[]).includes(scenario)) {
 
 const ASOF = "2027-01-31";
 const FOLLOW_FROM = "2027-01-18";
-const BEHAVIOUR: Record<Case, { performed?: (where: string) => boolean; recovery: "steady" | "slipping" | "good"; rpe: number }> = {
-  followed: { recovery: "steady", rpe: 7.5 },
-  missed: { performed: (where) => !(where.startsWith("2027-01-25") && /(Tue|Wed|Thu|Fri)/.test(where)), recovery: "steady", rpe: 7.5 },
-  overreached: { recovery: "slipping", rpe: 9 },
-  ahead: { recovery: "good", rpe: 6.5 },
+const BEHAVIOUR: Record<Case, { performed?: (where: string) => boolean; rpe: number }> = {
+  followed: { rpe: 7.5 },
+  missed: { performed: (where) => !(where.startsWith("2027-01-25") && /(Tue|Wed|Thu|Fri)/.test(where)), rpe: 7.5 },
+  overreached: { rpe: 9 },
+  ahead: { rpe: 6.5 },
 };
 
 function numbersIn(value: unknown, out: number[] = []): number[] {
@@ -73,9 +73,9 @@ async function main(): Promise<void> {
   const before: CoachPlan = base.plan;
 
   const behaviour = BEHAVIOUR[scenario!];
-  const raw = syntheticExport({ asOf: ASOF, follow: { plan: before, from: FOLLOW_FROM, ...(behaviour.performed ? { performed: behaviour.performed } : {}), recovery: behaviour.recovery, rpe: behaviour.rpe } });
+  const raw = syntheticExport({ asOf: ASOF, follow: { plan: before, from: FOLLOW_FROM, ...(behaviour.performed ? { performed: behaviour.performed } : {}), rpe: behaviour.rpe } });
   const intake = syntheticIntake({});
-  const input = contextInputFromExport(raw, { garmin: true });
+  const input = contextInputFromExport(raw);
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const catalog = seedCatalog();
@@ -96,7 +96,7 @@ async function main(): Promise<void> {
   const resumed = original ? reviewSkeleton(original, { review, load: fusedWeeklyLoad(raw), today, from }) : null;
   const reviewed = reviewBrief(review, recentDecisions(roadmap));
   const withRuns = externalRuns ? (() => { const runs = externalRunsBrief(runnerProfileFromExport(raw, today)); return { ...reviewed, garmin: runs.garmin, training: { ...(reviewed.training as object), ...(runs.training as object | undefined) } }; })() : reviewed;
-  const brief = resumed ? withReviewSkeleton(withRuns, resumed, from, review.readiness) : withRuns;
+  const brief = resumed ? withReviewSkeleton(withRuns, resumed, from) : withRuns;
   const prepared = prepareModelPayload({
     ...context, catalog: catalogLines(catalog), currentPlan: { phases: before.phases, detailedWeeks: before.detailedWeeks }, brief,
   }, consent);
@@ -110,7 +110,7 @@ async function main(): Promise<void> {
 
   const missedCount = review.weeks.reduce((sum, week) => sum + week.missed.length, 0);
   console.log(`case ${scenario}: today ${today}, review weeks ${weekStarts.join(" ")}, payload ${prepared.manifest.bytes} bytes`);
-  console.log(`  what happened: readiness ${review.readiness.state} (load ${review.readiness.loadFactor}), flags [${review.flags.join(", ")}], missed ${missedCount}, adherence ${review.weeks.map((week) => week.adherence).join("/")}, hrv ${review.signals.hrv.changePct}%, resting hr ${review.signals.restingHr.change}, rpe ${review.signals.sessionRpe.change}`);
+  console.log(`  what happened: flags [${review.flags.join(", ")}], missed ${missedCount}, adherence ${review.weeks.map((week) => week.adherence).join("/")}, rpe ${review.signals.sessionRpe.change}`);
   if (!send && !replay) { console.log("dry run, nothing sent"); return; }
 
   const folder = join(root, ".cache", "coach-review");

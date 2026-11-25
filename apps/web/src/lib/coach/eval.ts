@@ -50,7 +50,6 @@ const baseContext: CoachContextInput = {
   loggedRows: 40,
   rowCap: 1000,
   swim: { plans: 1 },
-  readiness: { latestDate: "2026-11-20" },
 };
 
 const DEEP_SQUAT: Trigger = {

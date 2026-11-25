@@ -4,6 +4,8 @@ Date: 2026-11-22
 Status: Accepted by the owner on 2026-11-22. Migration 0172, the sync client, the
 cron route, the export sections, the coach summary and the `garmin-ai` consent are
 built and tested offline. The migration is unapplied and no live pull has run.
+Amended on 2026-11-25: daily health (sleep, resting heart rate, HRV, stress) is no
+longer pulled or kept; see "Amendment" at the end.
 
 ## Why
 
@@ -149,3 +151,23 @@ rests on the template agreement.
 - The key expires and needs renewing at least once a year.
 - Outbound calls stay governed by the manifest and daily cap of ADR 0089.
 - Moving to more than one athlete needs a new ADR.
+
+## Amendment (2026-11-25): daily health is not pulled or kept
+
+The owner decided that sleep, overnight HRV, resting heart rate and stress are not
+needed by the coach: he judges his own recovery and has those figures on his
+watch, and a reading the plan was not meant to follow is only a risk of it being
+followed. The app therefore asks Garmin for activities and their laps only.
+
+- The sync, the backfill and the cron route no longer request or store daily
+  health, and the client has no way to ask for it.
+- Migration 0173 drops `garmin_daily_health` and `garmin_sync_state.last_health_day`,
+  which deletes every stored row (approved by the owner). Its rollback recreates
+  the table and column empty, with the same row-level security; the rows are not
+  recoverable.
+- The data export no longer has a `garmin_daily_health` section, and the coach
+  reads nothing of sleep, HRV, resting heart rate or stress. What the watch
+  recorded of an activity (average and maximum heart rate, training effect,
+  the athlete's own effort rating) stays, with the consent it already needed.
+- The `readiness_stale` question and the weekly review's watch-based easing are
+  gone with it. Recovery reaches the coach only through what the athlete tells it.

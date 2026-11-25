@@ -3,7 +3,7 @@ import { backfillFrom, DEFAULT_BACKFILL_DAYS, runGarminBackfill } from "../src/l
 import { createGarminClient } from "../src/lib/garmin/client";
 import { garminStore } from "../src/lib/garmin/store";
 
-// Pulls older Garmin activities and daily health, oldest window first (ADR 0095). A dry run, which writes nothing and
+// Pulls older Garmin activities, oldest window first (ADR 0095). A dry run, which writes nothing and
 // needs only the Garmin key, shows how far back Garmin serves and how much there is. --write saves it with the sync's own
 // idempotent upserts and leaves the sync state alone; it also needs GARMIN_PERSONAL_USER_ID, NEXT_PUBLIC_SUPABASE_URL and
 // SUPABASE_SERVICE_ROLE_KEY of the target project. A rate limit is waited out (30 s, then 60 s, then 120 s) and the window fetched\n// again; a stop that outlasts that prints the date to resume from with --from.
@@ -40,10 +40,9 @@ async function main(): Promise<void> {
   console.log(`${write ? "backfill" : "dry run, nothing written"}: ${from} to ${to}`);
   const result = await runGarminBackfill({
     client: createGarminClient({ apiKey }), store, from, to, pauseMs, retries, backoffMs,
-    onWindow: (window) => console.log(`${window.startDate}..${window.endDate}  activities ${String(window.activities).padStart(3)}  health days ${String(window.healthDays).padStart(2)}`),
+    onWindow: (window) => console.log(`${window.startDate}..${window.endDate}  activities ${String(window.activities).padStart(3)}`),
   });
-  console.log(`\nstatus ${result.status}: ${result.windows} windows, ${result.activities} activities, ${result.healthDays} health days; oldest activity ${result.oldestActivity ?? "none"}, oldest health day ${result.oldestHealthDay ?? "none"}`);
-  if (result.skipped.length > 0) console.log(`refused parts: ${result.skipped.join(", ")}`);
+  console.log(`\nstatus ${result.status}: ${result.windows} windows, ${result.activities} activities; oldest activity ${result.oldestActivity ?? "none"}`);
   if (result.resumeFrom) { console.log(`stopped; resume with --from=${result.resumeFrom}`); process.exitCode = 1; }
 }
 

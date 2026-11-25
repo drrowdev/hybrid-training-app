@@ -38,7 +38,7 @@ function main(): void {
   const triggers = readJson(triggersPath!);
   const payload = readJson(payloadPath!);
 
-  const input = { ...contextInputFromExport(raw, { garmin: true }), ...(todayFlag ? { today: todayFlag } : {}) };
+  const input = { ...contextInputFromExport(raw), ...(todayFlag ? { today: todayFlag } : {}) };
   const load = fusedWeeklyLoad(raw);
   const events = ((intake["goals"] as Row)["events"] as { name: string; date: string }[]).map((event) => ({ name: event.name, date: event.date }));
   const aggravators = ((intake["limitations"] as Row[]).flatMap((limitation) => (limitation["aggravators"] as string[] | undefined) ?? []));

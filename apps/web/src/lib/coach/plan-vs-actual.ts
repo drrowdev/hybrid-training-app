@@ -1,7 +1,6 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import type { GarminModality } from "./garmin-modality";
 import type { GarminSummary } from "./garmin-summary";
-import { readinessFromGarmin, type Readiness } from "./readiness";
 import { DAYS, type CoachPlan, type Modality, type PlanSession } from "./plan-eval";
 import type { TrainingSummary } from "./training-summary";
 
@@ -32,18 +31,15 @@ export type WeekReview = {
 };
 
 export type Signals = {
-  hrv: { last7: number | null; baseline: number | null; changePct: number | null };
-  restingHr: { last7: number | null; baseline: number | null; change: number | null };
-  sleepHours: { last7: number | null; baseline: number | null };
   sessionRpe: { recent: number | null; before: number | null; change: number | null };
 };
 
-export type ReviewFlag = "hrv_down" | "resting_hr_up" | "sleep_short" | "rpe_up" | "low_adherence" | "ahead_of_plan" | "run_ramp_high";
+export type ReviewFlag = "rpe_up" | "low_adherence" | "ahead_of_plan" | "run_ramp_high";
 
 /** The athlete's recorded running by week, whoever programs it, and how the last complete week compares with the larger of the two before it. */
 export type Running = { weeklyMinutes: { weekStart: string; minutes: number }[]; lastWeekVsBeforePct: number | null };
 
-export type PlanVsActual = { asOf: string; weeks: WeekReview[]; signals: Signals; flags: ReviewFlag[]; readiness: Readiness; running: Running };
+export type PlanVsActual = { asOf: string; weeks: WeekReview[]; signals: Signals; flags: ReviewFlag[]; running: Running };
 
 const round = (value: number, places = 1) => Math.round(value * 10 ** places) / 10 ** places;
 const mean = (values: number[]) => (values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length);
@@ -54,7 +50,6 @@ const LOW_ADHERENCE = 0.7;
 const AHEAD_ADHERENCE = 0.95;
 const RUN_RAMP_HIGH = 1.15;
 const RUN_RAMP_FROM_MINUTES = 30;
-const AHEAD_HRV_PCT = 3;
 const AHEAD_RPE = -0.5;
 
 function weekReview(weekStart: string, sessions: { day: number; session: PlanSession; index: number; day3: string }[], actual: GarminSummary["activities"], asOf: string): WeekReview {
@@ -83,8 +78,8 @@ function weekReview(weekStart: string, sessions: { day: number; session: PlanSes
 
 /**
  * What happened against a plan since it was written: which planned sessions were done, missed or
- * replaced, how hard they felt, and what recovery did. Pure; the signals are numbers with fixed
- * thresholds, and the judgement about what to change is the coach's.
+ * replaced and how hard they felt. Pure; the signals are numbers with fixed thresholds, and the judgement
+ * about what to change is the coach's. Recovery is the athlete's to say, so nothing from the watch's sleep, variability or resting heart rate is read.
  */
 export function planVsActual(plan: Pick<CoachPlan, "detailedWeeks">, garmin: GarminSummary | null, training: TrainingSummary | null, asOf: string): PlanVsActual {
   const weeks = plan.detailedWeeks
@@ -94,35 +89,26 @@ export function planVsActual(plan: Pick<CoachPlan, "detailedWeeks">, garmin: Gar
       return weekReview(week.weekStart, sessions, garmin!.activities, asOf);
     });
 
-  const health = garmin?.health ?? null;
-  const change = (now: number | null | undefined, base: number | null | undefined) => (now == null || base == null ? null : round(now - base));
-  const hrvChange = health?.avg7.hrvMs != null && health.avg28.hrvMs ? round((health.avg7.hrvMs - health.avg28.hrvMs) / health.avg28.hrvMs * 100) : null;
   const thisWeek = mondayOfYmd(asOf);
   const rpeWeeks = (training?.weeks ?? []).filter((week) => week.avgSessionRpe !== null && week.weekStart < thisWeek);
   const recentRpe = rpeWeeks.at(-1)?.avgSessionRpe ?? null;
   const before = mean(rpeWeeks.slice(-7, -1).map((week) => week.avgSessionRpe!));
   const signals: Signals = {
-    hrv: { last7: health?.avg7.hrvMs ?? null, baseline: health?.avg28.hrvMs ?? null, changePct: hrvChange },
-    restingHr: { last7: health?.avg7.restingBpm ?? null, baseline: health?.avg28.restingBpm ?? null, change: change(health?.avg7.restingBpm, health?.avg28.restingBpm) },
-    sleepHours: { last7: health?.avg7.sleepHours ?? null, baseline: health?.avg28.sleepHours ?? null },
     sessionRpe: { recent: recentRpe, before: before === null ? null : round(before), change: recentRpe === null || before === null ? null : round(recentRpe - before) },
   };
 
-  // The recovery readings are judged once, in readiness, against the athlete's own usual variation or the defaults; what is flagged here is what it flagged.
-  const readiness = readinessFromGarmin(garmin, asOf);
-  const flags: ReviewFlag[] = readiness.flags.filter((flag): flag is "hrv_down" | "resting_hr_up" | "sleep_short" => flag === "hrv_down" || flag === "resting_hr_up" || flag === "sleep_short");
+  const flags: ReviewFlag[] = [];
   if (signals.sessionRpe.change !== null && signals.sessionRpe.change >= RPE_UP) flags.push("rpe_up");
   const planned = weeks.reduce((sum, week) => sum + week.planned.minutes, 0);
   const done = weeks.reduce((sum, week) => sum + week.actual.minutes, 0);
   const overall = planned >= MIN_PLANNED_FOR_ADHERENCE ? done / planned : null;
   const lowestWeek = weeks.flatMap((week) => (week.adherence === null ? [] : [week.adherence])).sort((a, b) => a - b)[0];
   if ((overall !== null && overall < LOW_ADHERENCE) || (lowestWeek !== undefined && lowestWeek < LOW_ADHERENCE)) flags.push("low_adherence");
-  const recovering = !flags.some((flag) => flag === "hrv_down" || flag === "resting_hr_up" || flag === "sleep_short" || flag === "rpe_up");
-  if (overall !== null && overall >= AHEAD_ADHERENCE && recovering && signals.hrv.changePct !== null && signals.hrv.changePct >= AHEAD_HRV_PCT && signals.sessionRpe.change !== null && signals.sessionRpe.change <= AHEAD_RPE) flags.push("ahead_of_plan");
+  if (overall !== null && overall >= AHEAD_ADHERENCE && !flags.includes("rpe_up") && signals.sessionRpe.change !== null && signals.sessionRpe.change <= AHEAD_RPE) flags.push("ahead_of_plan");
   const runWeeks = (garmin?.weeks ?? []).filter((week) => week.weekStart < thisWeek).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((week) => ({ weekStart: week.weekStart, minutes: week.minutes.run }));
   const lastRun = runWeeks.at(-1);
   const before2 = Math.max(0, ...runWeeks.slice(-3, -1).map((week) => week.minutes));
   const running: Running = { weeklyMinutes: runWeeks.slice(-6), lastWeekVsBeforePct: lastRun && before2 > 0 ? round((lastRun.minutes - before2) / before2 * 100) : null };
   if (lastRun && lastRun.minutes >= RUN_RAMP_FROM_MINUTES && before2 > 0 && lastRun.minutes > before2 * RUN_RAMP_HIGH) flags.push("run_ramp_high");
-  return { asOf, weeks, signals, flags, readiness, running };
+  return { asOf, weeks, signals, flags, running };
 }

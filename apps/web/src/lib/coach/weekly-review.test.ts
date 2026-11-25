@@ -14,18 +14,17 @@ const plan = (weeks: CoachPlan["detailedWeeks"]): CoachPlan => ({
   phases: [{ name: "Base", startDate: "2027-01-18", endDate: "2027-03-14", emphasis: ["base"], weeklyHours: 5, rationale: "Build." }], detailedWeeks: weeks,
 });
 const before = plan([week("2027-01-25", [60, 40, 60]), week("2027-02-01", [60, 40, 60]), week("2027-02-08", [60, 40, 60])]);
-const READY: PlanVsActual["readiness"] = { asOf: "2027-01-31", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], flags: [], basis: "defaults", figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
-const review = (flags: PlanVsActual["flags"], missed = 0, readiness: PlanVsActual["readiness"] = READY): PlanVsActual => ({
-  asOf: "2027-01-31", flags, readiness, running: { weeklyMinutes: [], lastWeekVsBeforePct: null },
+const review = (flags: PlanVsActual["flags"], missed = 0): PlanVsActual => ({
+  asOf: "2027-01-31", flags, running: { weeklyMinutes: [], lastWeekVsBeforePct: null },
   weeks: [{ weekStart: "2027-01-25", planned: { sessions: 3, minutes: 160 }, actual: { sessions: 3 - missed, minutes: 160 }, missed: Array.from({ length: missed }, (_, index) => ({ where: `2027-01-25 Mon #${index}`, title: "x", modality: "strength" as const, minutes: 60 })), extra: [], adherence: 1 }],
-  signals: { hrv: { last7: 60, baseline: 60, changePct: 0 }, restingHr: { last7: 50, baseline: 50, change: 0 }, sleepHours: { last7: 7, baseline: 7 }, sessionRpe: { recent: 7, before: 7, change: 0 } },
+  signals: { sessionRpe: { recent: 7, before: 7, change: 0 } },
 });
 const FIRST = "2027-02-01";
 const codes = (after: CoachPlan, r: PlanVsActual, changes = [{ where: "week of 2027-02-01", what: "lighter", why: "HRV down and resting heart rate up" }]) =>
   checkReview({ before, after, review: r, changes, firstWeek: FIRST }).filter((finding) => finding.level === "fail").map((finding) => finding.code);
 
 describe("weekly review", () => {
-  it("passes a plan left unchanged when it is being followed and recovery is steady", () => {
+  it("passes a plan left unchanged when it is being followed and sessions feel no harder", () => {
     expect(checkReview({ before, after: before, review: review([]), changes: [], firstWeek: FIRST })).toEqual([]);
   });
 
@@ -36,24 +35,24 @@ describe("weekly review", () => {
     expect(explained).not.toContain("review_unexplained");
   });
 
-  it("wants a lighter week with no hard session when recovery slips on two signals, and no make-up work after missed sessions", () => {
-    const sameWeek = plan([week("2027-02-01", [60, 40, 60])]);
-    expect(codes(sameWeek, review(["hrv_down", "resting_hr_up"]))).toEqual(expect.arrayContaining(["review_does_not_ease", "review_hard_while_slipping"]));
-    const lighter = plan([{ weekStart: "2027-02-01", days: { Mon: [s("strength", 45, "moderate")], Wed: [s("run", 30, "easy")], Sat: [s("run", 45, "easy")] } }]);
-    expect(codes(lighter, review(["hrv_down", "resting_hr_up"]))).toEqual([]);
+  it("allows no make-up work after missed sessions", () => {
     const added = plan([week("2027-02-01", [75, 55, 75])]);
     expect(codes(added, review([], 2))).toContain("review_makes_up");
+    expect(codes(added, review(["rpe_up"], 2))).not.toContain("review_makes_up");
   });
 
-  it("does not cut a week by more than 20% when recovery is steady, even after missed sessions", () => {
+  it("does not cut a week by more than 20% when sessions felt no harder, even after missed sessions", () => {
     const halved = plan([week("2027-02-01", [30, 20, 30])]);
     expect(codes(halved, review([], 3))).toContain("review_overcut");
+    expect(codes(halved, review(["rpe_up"], 3))).not.toContain("review_overcut");
     expect(codes(plan([week("2027-02-01", [55, 35, 55])]), review([], 3))).not.toContain("review_overcut");
   });
 
-  it("treats a readiness of recover as slipping on its own", () => {
-    const recover = { ...READY, state: "recover" as const, loadFactor: 0.5, illnessSuspected: true };
-    expect(codes(plan([week("2027-02-01", [60, 40, 60])]), review([], 0, recover))).toEqual(expect.arrayContaining(["review_does_not_ease", "review_hard_while_slipping"]));
+  it("never fails a week for not easing, and is not excused a cut by a recovery reading left in the review: the athlete decides that", () => {
+    const unchanged = plan([week("2027-02-01", [60, 40, 60])]);
+    const stale = { ...review([]), readiness: { state: "recover", loadFactor: 0.5 } } as unknown as PlanVsActual;
+    expect(codes(unchanged, stale)).toEqual([]);
+    expect(codes(plan([week("2027-02-01", [30, 20, 30])]), stale)).toContain("review_overcut");
   });
 
   it("allows one small step when the athlete is ahead, and never changes a week that has started or a race", () => {
@@ -70,10 +69,10 @@ describe("weekly review", () => {
     expect(readChanges({ changes: [{ where: "week of 2027-02-01", what: "lighter", why: "HRV down" }, { where: 1 }] })).toEqual([{ where: "week of 2027-02-01", what: "lighter", why: "HRV down" }]);
     expect(readChanges({})).toEqual([]);
     const road = startRoadmap(before, "2027-01-17");
-    const brief = reviewBrief(review(["hrv_down", "low_adherence"]), recentDecisions(road));
+    const brief = reviewBrief(review(["rpe_up", "low_adherence"]), recentDecisions(road));
     expect(brief.kind).toBe("review");
     expect(JSON.stringify(brief.training)).toContain("Keep the base");
-    expect(brief.health).toMatchObject({ flags: ["hrv_down"] });
+    expect(brief.health).toEqual({ signals: expect.any(Object), flags: ["rpe_up"] });
   });
 });
 

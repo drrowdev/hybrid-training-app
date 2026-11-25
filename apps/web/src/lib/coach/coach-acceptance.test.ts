@@ -32,12 +32,11 @@ const INITIAL: CoachPlan = {
   detailedWeeks: [0, 1, 2, 3].map((index) => calmWeek(weekOf(index))),
 };
 
-const READY: PlanVsActual["readiness"] = { asOf: "2027-01-24", state: "ready", loadFactor: 1, illnessSuspected: false, confidence: "high", reasons: [], flags: [], basis: "defaults", figures: { hrvChange7Pct: 0, hrvChange3Pct: 0, restingChange7: 0, restingChange3: 0, sleepHours7: 7, sleepDebtHours7: 0, loadRatio: 1 } };
 /** A week in which everything planned was done and recovery was steady. */
 const calm = (missed = 0): PlanVsActual => ({
-  asOf: "2027-01-24", flags: [], readiness: READY, running: { weeklyMinutes: [], lastWeekVsBeforePct: null },
+  asOf: "2027-01-24", flags: [], running: { weeklyMinutes: [], lastWeekVsBeforePct: null },
   weeks: [{ weekStart: START, planned: { sessions: 3, minutes: 160 }, actual: { sessions: 3 - missed, minutes: 160 }, missed: Array.from({ length: missed }, (_, index) => ({ where: `${START} Mon #${index}`, title: "x", modality: "strength" as const, minutes: 60 })), extra: [], adherence: 1 }],
-  signals: { hrv: { last7: 60, baseline: 60, changePct: 0 }, restingHr: { last7: 50, baseline: 50, change: 0 }, sleepHours: { last7: 7, baseline: 7 }, sessionRpe: { recent: 7, before: 7, change: 0 } },
+  signals: { sessionRpe: { recent: 7, before: 7, change: 0 } },
 });
 
 const skeletonOf = (): Skeleton => buildSkeleton({ start: START, races: [addDaysISO(START, 7 * 20 + 5)], recent: Array.from({ length: 8 }, () => ({ strength: 60, run: 100, swim: 0, hyrox: 0, mobility: 0, bike: 0 })) });

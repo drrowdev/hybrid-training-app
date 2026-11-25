@@ -111,7 +111,7 @@ function fixtureContext(today: string) {
     today, profile: { trainingDaysPerWeek: 5, allowsTwoADays: false },
     limitations: { read: "ok", active: 1 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
     programs: [{ endsOn: addDaysISO(today, 60) }], upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(),
-    loggedRows: 0, rowCap: 1000, swim: { plans: 1 }, readiness: { latestDate: today },
+    loggedRows: 0, rowCap: 1000, swim: { plans: 1 },
   });
 }
 

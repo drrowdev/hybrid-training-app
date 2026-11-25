@@ -13,12 +13,7 @@ const plan: Pick<CoachPlan, "detailedWeeks"> = {
   detailedWeeks: [{ weekStart: "2027-01-18", days: { Mon: [s("strength", 60)], Tue: [s("run", 40, "easy")], Thu: [s("hyrox", 45)], Sat: [s("run", 60, "easy")] } }],
 };
 const act = (date: string, modality: GarminModality, minutes: number) => ({ date, modality, minutes, km: null, paceSecPerKm: null, swimPaceSecPer100m: null, laps: [], inApp: false, heart: null });
-/** Five recent days that average what the week does, as a summary built from a real export holds them. */
-const recentDays = (hrv: number, rest: number, sleep: number) => ["2027-01-20", "2027-01-21", "2027-01-22", "2027-01-23", "2027-01-24"].map((date) => ({ date, sleepHours: sleep, sleepBpm: null, restingBpm: rest, hrvMs: hrv, hrvStatus: null, stress: null }));
-const health = (hrv7: number, hrv28: number, rest7 = 50, rest28 = 50, sleep7 = 7.2): GarminSummary["health"] => ({
-  days: recentDays(hrv7, rest7, sleep7), avg7: { sleepHours: sleep7, sleepBpm: null, restingBpm: rest7, hrvMs: hrv7, stress: null }, avg28: { sleepHours: 7, sleepBpm: null, restingBpm: rest28, hrvMs: hrv28, stress: null },
-});
-const garmin = (activities: GarminSummary["activities"], h: GarminSummary["health"] = health(60, 60)): GarminSummary => ({ asOf: "2027-01-24", activities, weeks: [], baselineWeeklyMinutes: null, health: h });
+const garmin = (activities: GarminSummary["activities"]): GarminSummary => ({ asOf: "2027-01-24", activities, weeks: [], baselineWeeklyMinutes: null });
 const rpe = (recent: number, before: number): TrainingSummary => ({
   weeks: [...[1, 2, 3, 4, 5, 6].map((n) => ({ weekStart: `2026-12-${String(n + 6).padStart(2, "0")}`, sessions: 3, minutes: {}, avgSessionRpe: before })), { weekStart: "2027-01-11", sessions: 3, minutes: {}, avgSessionRpe: recent }],
 }) as unknown as TrainingSummary;
@@ -44,18 +39,26 @@ describe("plan versus actual", () => {
     expect(planVsActual(raced, garmin([]), null, "2027-01-25").weeks[0]!.planned.sessions).toBe(4);
   });
 
-  it("flags recovery slipping: HRV down 10% or more, resting heart rate up 4 or more, sleep short, sessions feeling harder", () => {
+  it("flags sessions feeling harder from the athlete's own ratings, and nothing else about how they are recovering", () => {
     const done = [act("2027-01-18", "strength", 60), act("2027-01-19", "run", 40), act("2027-01-21", "hyrox", 45), act("2027-01-23", "run", 60)];
-    const slipping = planVsActual(plan, garmin(done, health(50, 60, 56, 50, 6)), rpe(8.5, 7), ASOF);
-    expect(slipping.flags).toEqual(expect.arrayContaining(["hrv_down", "resting_hr_up", "sleep_short", "rpe_up"]));
-    expect(slipping.flags).not.toContain("ahead_of_plan");
-    expect(slipping.signals.hrv.changePct).toBeCloseTo(-16.7, 1);
+    const harder = planVsActual(plan, garmin(done), rpe(8.5, 7), ASOF);
+    expect(harder.flags).toEqual(["rpe_up"]);
+    expect(harder.signals).toEqual({ sessionRpe: { recent: 8.5, before: 7, change: 1.5 } });
+    expect(Object.keys(harder)).not.toContain("readiness");
   });
 
-  it("says ahead of plan only when everything was done and recovery and effort are as good or better", () => {
+  it("is not moved by sleep, variability or resting heart rate left in the summary it is given", () => {
     const done = [act("2027-01-18", "strength", 60), act("2027-01-19", "run", 40), act("2027-01-21", "hyrox", 45), act("2027-01-23", "run", 60)];
-    expect(planVsActual(plan, garmin(done, health(64, 60)), rpe(6.5, 7), ASOF).flags).toEqual(["ahead_of_plan"]);
-    expect(planVsActual(plan, garmin(done, health(60, 60)), rpe(7.5, 7), ASOF).flags).not.toContain("ahead_of_plan");
+    const worst = { avg7: { sleepHours: 4, restingBpm: 70, hrvMs: 30 }, avg28: { sleepHours: 8, restingBpm: 48, hrvMs: 80 }, days: [] };
+    const plain = planVsActual(plan, garmin(done), rpe(7, 7), ASOF);
+    expect(planVsActual(plan, { ...garmin(done), health: worst } as unknown as GarminSummary, rpe(7, 7), ASOF)).toEqual(plain);
+  });
+
+  it("says ahead of plan only when everything was done and sessions felt easier", () => {
+    const done = [act("2027-01-18", "strength", 60), act("2027-01-19", "run", 40), act("2027-01-21", "hyrox", 45), act("2027-01-23", "run", 60)];
+    expect(planVsActual(plan, garmin(done), rpe(6.5, 7), ASOF).flags).toEqual(["ahead_of_plan"]);
+    expect(planVsActual(plan, garmin(done), rpe(7.5, 7), ASOF).flags).not.toContain("ahead_of_plan");
+    expect(planVsActual(plan, garmin(done.slice(0, 2)), rpe(6.5, 7), ASOF).flags).not.toContain("ahead_of_plan");
   });
 
   it("flags a week of running that rose more than 15% over the larger of the two before it, whoever programmed it", () => {
@@ -84,16 +87,16 @@ describe("plan versus actual on the fictional athlete", () => {
     return planVsActual(planned, garminSummaryFromExport(raw), trainingSummaryFromExport(raw), "2027-01-31");
   };
 
-  it("finds every session done and steady recovery when the plan was followed", () => {
-    const result = review({ recovery: "steady", rpe: 7.5 });
+  it("finds every session done when the plan was followed", () => {
+    const result = review({ rpe: 7.5 });
     expect(result.weeks.flatMap((entry) => entry.missed)).toEqual([]);
     for (const entry of result.weeks) expect(entry.adherence).toBeGreaterThanOrEqual(0.95);
-    expect(result.flags).not.toContain("hrv_down");
+    expect(result.flags).toEqual([]);
   });
 
-  it("finds the sessions that were skipped, and recovery slipping", () => {
-    const result = review({ performed: (where) => !where.includes("Wed") && !where.includes("Fri"), recovery: "slipping", rpe: 9 });
+  it("finds the sessions that were skipped, and sessions feeling harder", () => {
+    const result = review({ performed: (where) => !where.includes("Wed") && !where.includes("Fri"), rpe: 9 });
     expect(result.weeks.flatMap((entry) => entry.missed).map((entry) => entry.modality)).toEqual(["run", "run", "run", "run"]);
-    expect(result.flags).toEqual(expect.arrayContaining(["hrv_down", "sleep_short", "low_adherence"]));
+    expect(result.flags).toEqual(expect.arrayContaining(["rpe_up", "low_adherence"]));
   });
 });

@@ -37,8 +37,8 @@ const totals = (season: SeasonReplay) => season.executed.map(totalOf);
 type Scenario = { name: string; behaviour: (index: number) => WeekBehaviour };
 const SCENARIOS: Scenario[] = [
   { name: "the plan is followed", behaviour: () => ({ adherence: 1 }) },
-  { name: "an illness in weeks 6 and 7", behaviour: (index) => (index === 5 ? { adherence: 0.5, readiness: 0.7 } : index === 6 ? { adherence: 0.3, readiness: 0.85 } : { adherence: 1 }) },
-  { name: "a trip in week 12 and a poor week of recovery in week 15", behaviour: (index) => (index === 11 ? { adherence: 0.4 } : index === 14 ? { adherence: 1, readiness: 0.7 } : { adherence: 1 }) },
+  { name: "an illness in weeks 6 and 7", behaviour: (index) => (index === 5 ? { adherence: 0.5, easeTo: 0.7 } : index === 6 ? { adherence: 0.3, easeTo: 0.85 } : { adherence: 1 }) },
+  { name: "a trip in week 12 and a poor week of recovery in week 15", behaviour: (index) => (index === 11 ? { adherence: 0.4 } : index === 14 ? { adherence: 1, easeTo: 0.7 } : { adherence: 1 }) },
   { name: "four weeks at half the plan in the middle of the build", behaviour: (index) => (index >= 8 && index < 12 ? { adherence: 0.5 } : { adherence: 1 }) },
   { name: "every week at 85% of the plan", behaviour: () => ({ adherence: 0.85 }) },
   { name: "every week a tenth over the plan", behaviour: () => ({ adherence: 1.1 }) },

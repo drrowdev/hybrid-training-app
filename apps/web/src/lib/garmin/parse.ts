@@ -3,8 +3,8 @@
  *
  * A row is kept when it carries the few fields the app filters on, and the rest of what Garmin sent
  * is kept only as numbers and short upper-case status words; flags, names, notes, places, device and
- * account identifiers and tracks are never kept, whatever the response contains. Sleep is further
- * limited to the figures the coach reads, because Garmin's sleep response carries account fields.
+ * account identifiers and tracks are never kept, whatever the response contains. Daily health (sleep, HRV,
+ * resting heart rate, stress) is not stored: the sync does not ask Garmin for it.
  */
 
 export type SummaryValue = number | string;
@@ -19,14 +19,8 @@ export interface ActivityRow {
   summary: Summary;
 }
 
-export type DailyKind = "sleep" | "hrv" | "stress" | "daily";
-export interface DailyEntry { day: string; values: Summary }
-export interface DailyRow { day: string; summary: Summary }
-
 export const ACTIVITY_SUMMARY_BYTES = 60_000;
-export const DAILY_SUMMARY_BYTES = 15_000;
 const ACTIVITY_KEYS = 160;
-const DAILY_KEYS = 80;
 const MAX_LAPS = 120;
 
 const KEY = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
@@ -35,17 +29,6 @@ const WITHHELD = /(name|note|description|comment|latitude|longitude|location|own
 /** Keys that end in an identifier suffix, such as `sportTypeId` or `parentPK`. */
 const ID_SUFFIX = /(Id|ID|Pk|PK)$/;
 const IDENTIFIERS = new Set(["activityId", "id"]);
-/** The sleep figures kept; everything else Garmin sends in its sleep response is dropped. */
-export const SLEEP_KEYS: ReadonlySet<string> = new Set([
-  "sleepTimeSeconds", "deepSleepSeconds", "lightSleepSeconds", "remSleepSeconds", "awakeSleepSeconds", "napTimeSeconds",
-  "awakeCount", "avgHeartRate", "restingHeartRate", "avgSleepStress", "averageSpO2Value", "lowestSpO2Value",
-  "averageRespirationValue", "lowestRespirationValue", "highestRespirationValue", "breathingDisruptionSeverity",
-  "sleepScoreFeedback", "sleepScoreInsight",
-]);
-/** The figures kept from the V2 daily summary, which Garmin is the only source of resting heart rate in. */
-export const DAILY_SUMMARY_KEYS: ReadonlySet<string> = new Set([
-  "heartRate_restingValue", "heartRate_minValue", "heartRate_maxValue", "respiration_avgValue",
-]);
 /** The extra figures kept from an activity's detail: the watch's own effort and feel ratings and a few others. */
 export const DETAIL_KEYS: ReadonlySet<string> = new Set([
   "directWorkoutRpe", "directWorkoutFeel", "perceivedWorkoutEffort", "minHR", "trainingEffect", "recoveryHeartRate",
@@ -158,40 +141,4 @@ export function parseActivityDetail(raw: unknown): ActivityDetail {
 export function withDetail(row: ActivityRow, detail: ActivityDetail): ActivityRow {
   const summary: Summary = { ...row.summary, ...detail.extra, ...(detail.laps.length > 0 ? { laps: detail.laps } : {}) };
   return size(summary) <= ACTIVITY_SUMMARY_BYTES ? { ...row, summary } : row;
-}
-
-function entriesOf(body: unknown): Record<string, unknown>[] {
-  const list = Array.isArray(body)
-    ? body
-    : isRecord(body) ? Object.values(body).find((value) => Array.isArray(value) && value.some(isRecord)) : undefined;
-  return Array.isArray(list) ? list.filter(isRecord) : [];
-}
-
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-/** One value set per calendar day from a sleep, HRV or stress response; `allow` limits which fields are kept. */
-export function parseDailyEntries(body: unknown, allow?: ReadonlySet<string>): DailyEntry[] {
-  const options = { statusWords: true, nested: true, maxKeys: DAILY_KEYS, allow };
-  const out: DailyEntry[] = [];
-  for (const entry of entriesOf(body)) {
-    const inner = isRecord(entry.dailySleepDTO) ? entry.dailySleepDTO : entry;
-    const day = [inner.calendarDate, entry.calendarDate].find((value) => typeof value === "string" && DAY.test(value));
-    if (typeof day !== "string") continue;
-    const outer = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "dailySleepDTO"));
-    const values = { ...summarise(outer, options), ...(inner === entry ? {} : summarise(inner, options)) };
-    if (Object.keys(values).length > 0) out.push({ day, values });
-  }
-  return out;
-}
-
-/** Joins the per-source entries into one summary per day, leaving out a source that would overflow it. */
-export function mergeDaily(parts: ReadonlyArray<{ kind: DailyKind; entries: DailyEntry[] }>): DailyRow[] {
-  const days = new Map<string, Summary>();
-  for (const { kind, entries } of parts) {
-    for (const { day, values } of entries) {
-      const next = { ...days.get(day), [kind]: values };
-      if (size(next) <= DAILY_SUMMARY_BYTES) days.set(day, next);
-    }
-  }
-  return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, summary]) => ({ day, summary }));
 }

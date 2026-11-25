@@ -48,14 +48,11 @@ describe("synthetic athlete", () => {
     expect(trainingSummaryFromExport(raw).weeks.at(-1)!.sessions).toBe(2);
   });
 
-  it("shows an illness week as missed training and worse recovery, then a recovering weekend", () => {
+  it("shows an illness week as missed training and a recovering weekend, and holds no sleep, variability or resting heart rate", () => {
     const raw = syntheticExport({ asOf: ILL_SUNDAY, illWeek: ILL_WEEK });
     const week = fusedWeeklyLoad(raw).find((entry) => entry.weekStart === ILL_WEEK)!;
     expect(week.minutes).toBe(65 + 30);
-    const health = garminSummaryFromExport(raw)!.health!;
-    expect(health.days.find((day) => day.date === "2027-01-27")).toMatchObject({ restingBpm: 61, hrvMs: 49, hrvStatus: "LOW" });
-    expect(health.days.find((day) => day.date === "2027-01-31")).toMatchObject({ restingBpm: 57, hrvMs: 56 });
-    expect(health.avg7.restingBpm!).toBeGreaterThan(health.avg28.restingBpm!);
+    expect(raw).not.toHaveProperty("garmin_daily_health");
   });
 
   it("puts a personal best on the day asked for and nowhere else", () => {
@@ -69,9 +66,8 @@ describe("synthetic athlete", () => {
 
   it("reaches the coach as a known history with its stated limits, goal and schedule", () => {
     const raw = syntheticExport({ asOf: HEALTHY });
-    const context = assembleCoachContext(contextInputFromExport(raw, { garmin: true }), intakeToLedger(syntheticIntake(), HEALTHY));
+    const context = assembleCoachContext(contextInputFromExport(raw), intakeToLedger(syntheticIntake(), HEALTHY));
     expect(context.questions.map((question) => question.code)).toEqual([]);
     expect(context.history.status).toBe("known");
-    expect(context.readiness.status).toBe("known");
   });
 });

@@ -200,7 +200,6 @@ const REQUIRED_TABLES = [
   "coach_memory",
   "coach_proposals",
   "garmin_activities",
-  "garmin_daily_health",
   "garmin_sync_state",
 ];
 
@@ -241,12 +240,13 @@ const REQUIRED_SECTIONS = [
   "coach_memory",
   "coach_proposals",
   "garmin_activities",
-  "garmin_daily_health",
   "garmin_sync_state",
 ];
 
 /** These must NEVER be queried or appear as a payload section. */
 const FORBIDDEN_TABLES = [
+  // Daily health (sleep, HRV, resting heart rate, stress) is not kept at all (migration 0173).
+  "garmin_daily_health",
   "ai_call_logs",
   "byoai_key_events",
   "byoai_key_secrets",
@@ -268,9 +268,8 @@ describe("GET /api/me/export", () => {
   it("GDPR Art. 15: exports the coach's memory and the Garmin history in full, owner-scoped, and fails rather than omit them", async () => {
     const memory = Array.from({ length: 1100 }, (_, index) => ({ id: `m${index}`, kind: "statement" }));
     const activities = Array.from({ length: 1100 }, (_, index) => ({ id: `a${index}`, garmin_activity_id: index }));
-    const days = Array.from({ length: 1050 }, (_, index) => ({ day: `d${index}` }));
     programRows = {
-      coach_memory: memory, garmin_activities: activities, garmin_daily_health: days,
+      coach_memory: memory, garmin_activities: activities,
       garmin_sync_state: [{ last_status: "ok" }],
     };
     const response = await GET();
@@ -279,12 +278,11 @@ describe("GET /api/me/export", () => {
     expect(body.coach_memory).toEqual(memory);
     expect(body.coach_proposals).toEqual([]);
     expect(body.garmin_activities).toEqual(activities);
-    expect(body.garmin_daily_health).toEqual(days);
     expect(body.garmin_sync_state).toEqual([{ last_status: "ok" }]);
-    for (const table of ["coach_memory", "coach_proposals", "garmin_activities", "garmin_daily_health", "garmin_sync_state"]) {
+    for (const table of ["coach_memory", "coach_proposals", "garmin_activities", "garmin_sync_state"]) {
       expect(filters, table).toContainEqual({ table, column: "user_id", value: currentUser!.id });
     }
-    for (const table of ["coach_memory", "coach_proposals", "garmin_activities", "garmin_daily_health", "garmin_sync_state"]) {
+    for (const table of ["coach_memory", "coach_proposals", "garmin_activities", "garmin_sync_state"]) {
       programReadFailure = table;
       expect((await GET()).status, table).toBe(503);
     }

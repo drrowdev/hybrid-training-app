@@ -48,11 +48,6 @@ export interface GarminClient {
   activities(range: DateRange): Promise<unknown[]>;
   /** One activity's detail, which carries its splits; the Personal API has no separate splits endpoint. */
   activityDetail(activityId: number): Promise<unknown>;
-  sleep(range: DateRange): Promise<unknown>;
-  hrv(range: DateRange): Promise<unknown>;
-  stress(range: DateRange): Promise<unknown>;
-  /** The V2 daily summary, the source of resting heart rate. */
-  daily(range: DateRange): Promise<unknown>;
 }
 
 function tokenExpiry(token: string, now: number): number {
@@ -140,7 +135,6 @@ export function createGarminClient(options: GarminClientOptions): GarminClient {
   }
 
   const span = (range: DateRange) => ({ startDate: range.startDate, endDate: range.endDate });
-  const pathSpan = (range: DateRange) => `${range.startDate}/${range.endDate}`;
 
   return {
     async activities(range) {
@@ -156,9 +150,5 @@ export function createGarminClient(options: GarminClientOptions): GarminClient {
       return out;
     },
     activityDetail: (activityId) => get(`/activity-service/activity/${encodeURIComponent(String(activityId))}`, {}),
-    sleep: (range) => get("/sleep-service/sleep/dailySleepSummariesByDate", span(range)),
-    hrv: (range) => get(`/hrv-service/hrv/daily/${pathSpan(range)}`, {}),
-    stress: (range) => get(`/usersummary-service/stats/stress/daily/${pathSpan(range)}`, {}),
-    daily: (range) => get("/usersummary-service/v2/dailysummaries", span(range)),
   };
 }

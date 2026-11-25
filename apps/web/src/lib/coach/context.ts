@@ -18,21 +18,19 @@ export type CoachContextInput = {
   loggedRows: number;
   rowCap: number;
   swim: { plans: number };
-  readiness: { latestDate: string | null };
 };
 
 /** What the question blocks: a safety-dependent change, a real prescription, or only plan quality. */
 export type CoachQuestion = {
   code:
     | "limitations_unreadable" | "confirm_limitations" | "set_goal" | "next_block"
-    | "swim_setup" | "history_incomplete" | "readiness_stale";
+    | "swim_setup" | "history_incomplete";
   blocks: "safety" | "prescription" | "quality";
 };
 
 /** How long the athlete's own report that nothing restricts them stands as the confirmation of their limitations. */
 export const NO_RESTRICTIONS_REPORT_DAYS = 30;
 const RECENT_DAYS = 28;
-const READINESS_MAX_AGE_DAYS = 14;
 const NEXT_BLOCK_HORIZON_DAYS = 14;
 
 function daysBetween(from: string, to: string): number {
@@ -114,13 +112,6 @@ export function assembleCoachContext(input: CoachContextInput, memory: MemoryLed
       ? { status: "unverified", value: { plans: 0 }, why: "stated_not_recorded" }
       : { status: "missing", why: "no_setup_or_history" };
 
-  const latest = input.readiness.latestDate;
-  const readiness: Fact<{ daysSinceLatest: number }> = latest === null
-    ? { status: "missing", why: "none_recorded" }
-    : daysBetween(latest, today) > READINESS_MAX_AGE_DAYS
-      ? { status: "unverified", value: { daysSinceLatest: daysBetween(latest, today) }, why: "stale" }
-      : { status: "known", value: { daysSinceLatest: daysBetween(latest, today) } };
-
   const questions: CoachQuestion[] = [];
   if (limitations.status === "missing") questions.push({ code: "limitations_unreadable", blocks: "safety" });
   if (limitations.status === "unverified") questions.push({ code: "confirm_limitations", blocks: "safety" });
@@ -131,9 +122,8 @@ export function assembleCoachContext(input: CoachContextInput, memory: MemoryLed
   }
   if (swim.status === "missing") questions.push({ code: "swim_setup", blocks: "prescription" });
   if (history.status === "unverified") questions.push({ code: "history_incomplete", blocks: "quality" });
-  if (readiness.status !== "known") questions.push({ code: "readiness_stale", blocks: "quality" });
 
-  return { limitations, goals, schedule, history, swim, readiness, questions };
+  return { limitations, goals, schedule, history, swim, questions };
 }
 
 export type CoachContext = ReturnType<typeof assembleCoachContext>;

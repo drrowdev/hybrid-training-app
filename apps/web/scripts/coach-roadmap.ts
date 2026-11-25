@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   const intake = readJson(intakePath!);
   const profile = (raw["profile"] ?? {}) as Row;
   const garmin = flags.has("--garmin");
-  const input = contextInputFromExport(raw, { garmin });
+  const input = contextInputFromExport(raw);
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const consent = flags.has("--consent");

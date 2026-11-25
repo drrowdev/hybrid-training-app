@@ -12,7 +12,7 @@ const context = assembleCoachContext({
   goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
   programs: [{ endsOn: "2027-01-10" }],
   upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000,
-  swim: { plans: 1 }, readiness: { latestDate: "2026-11-21" },
+  swim: { plans: 1 },
 });
 
 async function main(): Promise<void> {

@@ -429,16 +429,15 @@ await test("a decision needs a time and a pending proposal has none", async () =
   assert.notEqual(badDigest.error, null, "a malformed digest should be refused");
 });
 
-console.log("\ngarmin_activities + garmin_daily_health + garmin_sync_state (ADR 0090)");
+console.log("\ngarmin_activities + garmin_sync_state (ADR 0090)");
 
 const garminActivity = (userId, garminId, overrides = {}) => ({
   user_id: userId, garmin_activity_id: garminId, started_at: "2026-11-20T06:30:00Z", sport: "running",
   duration_s: 3000, distance_m: 10000, summary: { averageHR: 148 }, ...overrides,
 });
-const GARMIN_TABLES = ["garmin_activities", "garmin_daily_health", "garmin_sync_state"];
+const GARMIN_TABLES = ["garmin_activities", "garmin_sync_state"];
 const garminSeed = {
   garmin_activities: (userId) => garminActivity(userId, 9001),
-  garmin_daily_health: (userId) => ({ user_id: userId, day: "2026-11-20", summary: { restingHR: 48 } }),
   garmin_sync_state: (userId) => ({ user_id: userId, last_status: "ok" }),
 };
 
@@ -501,7 +500,6 @@ await test("the database refuses malformed Garmin rows", async () => {
     admin.from("garmin_activities").insert(garminActivity(userA2.id, 9004, { sport: "" })),
     admin.from("garmin_activities").insert(garminActivity(userA2.id, 9005, { summary: [1] })),
     admin.from("garmin_activities").insert(garminActivity(userA2.id, 9006, { summary: { blob: "x".repeat(70000) } })),
-    admin.from("garmin_daily_health").insert({ user_id: userA2.id, day: "2026-11-19", summary: { blob: "x".repeat(20000) } }),
     admin.from("garmin_sync_state").update({ last_status: "whatever" }).eq("user_id", userA2.id),
   ];
   for (const [index, pending] of cases.entries()) {
@@ -519,11 +517,11 @@ await test("deleting userA2 cascades through sessions / sets / cardio / wellness
   // Use the admin client because RLS is now meaningless (user gone).
   const tables = [
     "sessions", "set_logs", "cardio_logs", "wellness", "region_state", "limitations",
-    "coach_memory", "coach_proposals", "garmin_activities", "garmin_daily_health", "garmin_sync_state",
+    "coach_memory", "coach_proposals", "garmin_activities", "garmin_sync_state",
   ];
   for (const t of tables) {
     const col = t === "set_logs" || t === "cardio_logs" ? "session_id" : "user_id";
-    const keyless = t === "garmin_daily_health" || t === "garmin_sync_state";
+    const keyless = t === "garmin_sync_state";
     let q = admin.from(t).select(keyless ? col : "id, " + col);
     if (col === "user_id") q = q.eq("user_id", userA2.id);
     else q = q.eq("session_id", sessionAId);

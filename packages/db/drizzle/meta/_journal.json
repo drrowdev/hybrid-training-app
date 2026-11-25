@@ -1212,6 +1212,13 @@
       "when": 1792080000000,
       "tag": "0172_garmin_sync",
       "breakpoints": false
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1792166400000,
+      "tag": "0173_drop_garmin_daily_health",
+      "breakpoints": false
     }
   ]
 }

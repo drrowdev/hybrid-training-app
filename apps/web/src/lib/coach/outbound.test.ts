@@ -18,7 +18,6 @@ const context = assembleCoachContext({
   loggedRows: 40,
   rowCap: 1000,
   swim: { plans: 1 },
-  readiness: { latestDate: "2026-11-20" },
 });
 
 function entry(overrides: Partial<MemoryEntry> & { id: string }): MemoryEntry {
@@ -129,10 +128,6 @@ describe("coach outbound policy", () => {
       }],
       weeks: [{ weekStart: "2026-11-16", sessions: 1, minutes: { run: 50, bike: 0, swim: 0, row: 0, strength: 0, walk: 0, hyrox: 0, class: 0, other: 0 } }],
       baselineWeeklyMinutes: 300,
-      health: {
-        days: [{ date: "2026-11-20", sleepHours: 7.2, sleepBpm: 52, restingBpm: 47, hrvMs: 62, hrvStatus: "BALANCED", stress: 28 }],
-        avg7: { sleepHours: 7.1, sleepBpm: 52, restingBpm: 47, hrvMs: 60, stress: 30 }, avg28: { sleepHours: 7, sleepBpm: 53, restingBpm: 48, hrvMs: 58, stress: 31 },
-      },
     };
     const input: ModelInput = { ...base, garmin };
 
@@ -140,24 +135,23 @@ describe("coach outbound policy", () => {
       for (const granted of [false, true]) {
         const { payload, body, manifest } = prepareModelPayload(input, { granted });
         expect(payload.garmin).toBeNull();
-        expect(body).not.toMatch(/paceSecPerKm":300|BALANCED|hrvMs|171/);
+        expect(body).not.toMatch(/paceSecPerKm":300|171/);
         expect(manifest.tiers).not.toContain("garmin");
         expect(manifest.withheld.garmin).toBe(true);
       }
     });
 
-    it("sends training figures with Garmin consent alone and keeps heart, sleep, HRV and stress back", () => {
+    it("sends training figures with Garmin consent alone and keeps heart figures back", () => {
       const { payload, body, manifest } = prepareModelPayload(input, { granted: false, garmin: true });
       expect(payload.garmin?.activities[0]).toMatchObject({ modality: "run", minutes: 50, km: 10, paceSecPerKm: 300, heart: null });
       expect(payload.garmin?.activities[0]?.laps).toEqual([{ durationS: 300, distanceM: 1000 }]);
       expect(payload.garmin?.weeks[0]?.minutes.run).toBe(50);
-      expect(payload.garmin?.health).toBeNull();
-      expect(body).not.toMatch(/avgBpm":148|171|BALANCED|sleepHours|hrvMs|aerobicEffect":3/);
+      expect(body).not.toMatch(/avgBpm":148|171|aerobicEffect":3/);
       expect(manifest.tiers).toEqual(["training", "garmin"]);
       expect(manifest.withheld.garmin).toBe(false);
     });
 
-    it("sends heart, sleep, HRV and stress only when both consents are given", () => {
+    it("sends heart figures only when both consents are given", () => {
       const { payload, manifest } = prepareModelPayload(input, { granted: true, garmin: true });
       expect(payload.garmin).toEqual(garmin);
       expect(manifest.tiers).toEqual(["training", "health", "garmin"]);
@@ -170,7 +164,7 @@ describe("coach outbound policy", () => {
     });
 
     it("scrubs typed-looking text in the Garmin section like any other", () => {
-      const odd = { ...garmin, health: { ...garmin.health!, days: [{ ...garmin.health!.days[0]!, hrvStatus: "sam@example.com" }] } };
+      const odd = { ...garmin, activities: [{ ...garmin.activities[0]!, modality: "sam@example.com" as never }] };
       expect(prepareModelPayload({ ...base, garmin: odd }, { granted: true, garmin: true }).body).not.toContain("sam@example.com");
     });
   });

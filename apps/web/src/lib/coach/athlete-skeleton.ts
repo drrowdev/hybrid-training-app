@@ -12,7 +12,6 @@ import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, unavailableFromI
 import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
 import { longRideShareFromExport, ridingFromExport, type LongRideShare } from "./riding";
 import type { Trigger } from "./triggers";
-import { readinessFromGarmin, type Readiness } from "./readiness";
 import { runnerProfileFromExport, type RunnerProfile } from "./run-profile";
 import { demonstratedPeaks, effortWeights, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
 
@@ -24,7 +23,6 @@ export type AthleteSkeleton = {
   start: string;
   recent: ModalityMinutes[];
   history: LoadWeek[];
-  readiness: Readiness;
   garminSummary: ReturnType<typeof garminSummaryFromExport>;
   runner: RunnerProfile;
   commitments: Partial<ModalityMinutes>;
@@ -57,7 +55,6 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const history = fusedWeeklyLoad(raw, 110, rules);
   const recent = recentWeeksByModality(history.slice(-12), options.asOf);
   const garminSummary = garminSummaryFromExport(raw, rules);
-  const readiness = readinessFromGarmin(garminSummary, options.asOf);
   const runner = withStatedRunDays(runnerProfileFromExport(raw, options.asOf), runDaysFromIntake(intake));
   // The runs another coach sets are part of the athlete's typical week and ease with it; a booked class stays as it is.
   const commitments = { ...commitmentsFromIntake(intake), ...(options.externalRuns ? { run: externalRunMinutes(runner) } : {}) };
@@ -77,7 +74,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were.
   const skeleton = withAbsences(planned, unavailable, recent, held);
   return {
-    skeleton, events, start, recent, history, readiness, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
+    skeleton, events, start, recent, history, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare,
   };

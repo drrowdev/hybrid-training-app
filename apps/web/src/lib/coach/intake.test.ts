@@ -31,7 +31,7 @@ const intake = {
 const context = assembleCoachContext({
   today: "2026-11-22", profile: { trainingDaysPerWeek: 5, allowsTwoADays: true }, limitations: { read: "ok", active: 0 },
   goals: { priorityEvents: 0, seasons: 0, unstructuredNotes: false }, programs: [], upcoming: [], sessions: [],
-  sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 }, readiness: { latestDate: null },
+  sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 },
 });
 
 describe("intake to memory", () => {

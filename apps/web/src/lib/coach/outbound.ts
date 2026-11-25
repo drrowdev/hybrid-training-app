@@ -34,7 +34,7 @@ export type ModelInput = {
   training?: TrainingSummary;
   /** Body measurements. Sent only with health consent. */
   biometrics?: BiometricSummary;
-  /** What the athlete's watch recorded. Sent only with Garmin consent; its heart, sleep and HRV figures also need health consent. */
+  /** What the athlete's watch recorded. Sent only with Garmin consent; its heart-rate figures also need health consent. */
   garmin?: GarminSummary;
   /** Names and addresses that must not leave, such as the display name and email. */
   identity?: readonly string[];
@@ -188,13 +188,12 @@ export function isPrepared(value: object): boolean {
   return PREPARED.has(value);
 }
 
-/** Heart rate, training effect, sleep, resting heart rate, HRV and stress are health information; the rest is training. */
+/** Heart rate and training effect are health information; the rest is training. */
 function shareGarmin(garmin: GarminSummary, consent: OutboundConsent, identity: readonly string[]): GarminSummary {
   const health = consent.granted;
   const shared: GarminSummary = {
     ...garmin,
     activities: garmin.activities.map((activity) => (health ? activity : { ...activity, heart: null })),
-    health: health ? garmin.health : null,
   };
   return clean(shared, identity) as GarminSummary;
 }

@@ -44,7 +44,7 @@ async function main(): Promise<void> {
   const garmin = flags.has("--garmin");
   const consent = flags.has("--consent");
   const todayFlag = option("today");
-  const input = { ...contextInputFromExport(raw, { garmin }), ...(todayFlag ? { today: todayFlag } : {}) };
+  const input = { ...contextInputFromExport(raw), ...(todayFlag ? { today: todayFlag } : {}) };
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const head = parsePlan(readFileSync(headPath!, "utf8"));

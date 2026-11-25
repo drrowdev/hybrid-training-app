@@ -299,8 +299,8 @@ describe("the plan for an athlete who has told the coach what they can fit in", 
     expect(longest(limited)).toBeLessThan(longest(plain));
     expect(Math.max(...limited.skeleton.weeks.map((entry) => entry.total))).toBeLessThanOrEqual(540 + 30);
     expect(rideCapacity(limited.skeleton, limited.events)[0]!.peakLongRideMinutes).toBeLessThanOrEqual(45);
-    const brief = withSkeleton(undefined, limited.skeleton, undefined, limited.events, { ...limited.availability, sessionLimits: limited.sessionLimits }).training as { skeleton: { availability: Record<string, unknown> } };
+    const brief = withSkeleton(undefined, limited.skeleton, limited.events, { ...limited.availability, sessionLimits: limited.sessionLimits }).training as { skeleton: { availability: Record<string, unknown> } };
     expect(brief.skeleton.availability).toEqual({ weeklyMinutes: 540, weeklyMinutesStatedByAthlete: true, bestFourWeeksInARowMinutes: sustained, sessionLimits: [{ modality: "bike", maxMinutes: 45 }] });
-    expect((withSkeleton(undefined, plain.skeleton, undefined, plain.events, { ...plain.availability, sessionLimits: [] }).training as { skeleton: { availability: Record<string, unknown> } }).skeleton.availability).toEqual({ weeklyMinutes: plain.availability.weeklyMinutes, weeklyMinutesStatedByAthlete: false, bestFourWeeksInARowMinutes: sustained });
+    expect((withSkeleton(undefined, plain.skeleton, plain.events, { ...plain.availability, sessionLimits: [] }).training as { skeleton: { availability: Record<string, unknown> } }).skeleton.availability).toEqual({ weeklyMinutes: plain.availability.weeklyMinutes, weeklyMinutesStatedByAthlete: false, bestFourWeeksInARowMinutes: sustained });
   });
 });

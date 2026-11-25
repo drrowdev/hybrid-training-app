@@ -86,7 +86,7 @@ async function main(): Promise<void> {
     }
     const memory = intakeToLedger(intake, asOf);
     const prepared = prepareModelPayload({
-      today: asOf, context: assembleCoachContext(contextInputFromExport(raw, { garmin: false }), memory), memory, limitations: [], catalog: catalogLines(catalog),
+      today: asOf, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: [], catalog: catalogLines(catalog),
       brief: tellBrief(said, asOf, { events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable, commitments, weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined }),
     }, { granted: false });
     const config = { ...coachConfigFromEnv(process.env, "routine"), maxOutputTokens: 6000, reasoningEffort: "medium" as const };

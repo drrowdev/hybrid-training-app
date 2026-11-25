@@ -73,7 +73,7 @@ async function main(): Promise<void> {
   const setup = SETUP[scenario as Scenario];
   const raw = syntheticExport(setup.options);
   const intake = syntheticIntake(setup.intake);
-  const input = contextInputFromExport(raw, { garmin: true });
+  const input = contextInputFromExport(raw);
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const catalog = seedCatalog();

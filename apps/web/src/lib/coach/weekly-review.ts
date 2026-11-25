@@ -8,8 +8,8 @@ import type { Decision, ReviewChange } from "./roadmap-state";
 
 /** What the head coach is told when it reviews a plan it wrote earlier. A review answers with changes, never with the whole plan. */
 export const REVIEW_RULES = [
-  "When you review, brief.training.weeks says what the athlete did against each planned week (done, missed, replaced) and brief.health how recovery moved against their own baseline. brief.training.decisions are what you decided before and why: stay consistent with them or say why you depart from them.",
-  "Change only what the data argues for. When the plan is being followed and recovery is steady, change nothing: an empty sessions list is a good answer. Never add work to make up for sessions that were missed. When sessions were missed and recovery is steady, take the plan up where it was: the next week as planned, at most 15% lighter when more than half of last week was missed, and ask why in questions; do not rebuild from a lower dose than the athlete's fitness needs. When two or more of HRV down, resting heart rate up, short sleep and sessions feeling harder show together, or brief.health.readiness.state is recover, make the next week at least 10% lighter, aiming for readiness.loadFactor of what was planned, and put no hard session in it. When the athlete did everything and recovery is as good or better, progress by one small step, at most 10% more minutes in a week. Weeks that have already started are not touched.",
+  "When you review, brief.training.weeks says what the athlete did against each planned week (done, missed, replaced) and brief.health.signals how hard their sessions felt against the weeks before. brief.training.decisions are what you decided before and why: stay consistent with them or say why you depart from them.",
+  "Change only what the data argues for. When the plan is being followed and sessions feel no harder, change nothing: an empty sessions list is a good answer. Never add work to make up for sessions that were missed. When sessions were missed and sessions feel no harder, take the plan up where it was: the next week as planned, at most 15% lighter when more than half of last week was missed, and ask why in questions; do not rebuild from a lower dose than the athlete's fitness needs. How the athlete is recovering is theirs to say: when sessions are feeling harder, ask about it in questions and ease the week only if they say so. When the athlete did everything and sessions felt no harder, progress by one small step, at most 10% more minutes in a week. Weeks that have already started are not touched.",
   'Reply with one JSON object only, no prose around it: {"goalAssessment": string, "assumptions": string[], "questions": string[], "lifestyle": string[], "monitoring": string[], "sessions": [{"weekStart": "YYYY-MM-DD", "day": "Mon", "index": 0, "action": "replace" or "add" or "remove", "session": {"modality": "strength|run|hyrox|swim|mobility", "title": string, "minutes": integer, "intensity": "easy|moderate|hard", "parts": [...]}}], "newWeeks": [{"weekStart": "YYYY-MM-DD", "days": {"Mon": [session], ...}}], "phases": [the whole list, only when you change a phase], "changes": [{"where": "YYYY-MM-DD Day" or "week of YYYY-MM-DD", "what": string, "why": string}]}.',
   `index is the session's place among that day's sessions in currentPlan, counting from 0. A session in "sessions" is the whole session as it should now be; leave out "session" for remove. Give each change one entry in "changes", tied to something in the data. Leave out "phases" when no phase changes, and "newWeeks" when there is none to write.`,
 ];
@@ -102,7 +102,7 @@ export function readChanges(raw: unknown): ReviewChange[] {
   });
 }
 
-/** What the head coach reads before a review, in the consent tiers: sessions with training data, recovery figures with health consent. */
+/** What the head coach reads before a review, in the consent tiers: sessions with training data, how hard they felt with health consent. */
 export function reviewBrief(review: PlanVsActual, decisions: readonly Decision[]): SpecialistBrief {
   return {
     kind: "review",
@@ -113,24 +113,13 @@ export function reviewBrief(review: PlanVsActual, decisions: readonly Decision[]
       running: review.running, runRampHigh: review.flags.includes("run_ramp_high"),
       decisions: decisions.map((decision) => ({ at: decision.at, kind: decision.kind, summary: decision.summary, evidence: decision.evidence, changes: decision.changes })),
     },
-    health: { signals: review.signals, flags: review.flags.filter((flag) => flag !== "low_adherence" && flag !== "run_ramp_high"), readiness: review.readiness },
+    health: { signals: review.signals, flags: review.flags.filter((flag) => flag !== "low_adherence" && flag !== "run_ramp_high") },
   };
 }
 
 export type ReviewFinding = { level: "fail" | "warn"; code: string; where: string; detail: string };
 
-const RECOVERY_FLAGS = ["hrv_down", "resting_hr_up", "sleep_short", "rpe_up"] as const;
-const EASE_SHARE = 0.9;
 
-/** Recovery is slipping: two or more of the recovery signals together, or readiness says recover. */
-export function isSlipping(review: PlanVsActual): boolean {
-  return RECOVERY_FLAGS.filter((flag) => review.flags.includes(flag)).length >= 2 || review.readiness.state === "recover";
-}
-
-/** How much of what was planned the next week is: readiness's own factor, and at least a tenth lighter while recovery is slipping. */
-export function reviewLoadFactor(review: PlanVsActual): number {
-  return isSlipping(review) ? Math.min(review.readiness.loadFactor, EASE_SHARE) : review.readiness.loadFactor;
-}
 const MAKE_UP_ALLOWANCE = 1.05;
 const STEP_UP_ALLOWANCE = 1.1;
 const CHURN_FAIL_BELOW = 0.7;
@@ -139,14 +128,11 @@ const OVERCUT_BELOW = 0.8;
 
 const minutesOf = (sessions: Iterable<PlanSession | undefined>) => [...sessions].reduce((sum, session) => sum + (session?.minutes ?? 0), 0);
 const weekMinutes = (plan: CoachPlan, weekStart: string) => minutesOf(Object.values(plan.detailedWeeks.find((week) => week.weekStart === weekStart)?.days ?? {}).flat());
-const hardSessions = (plan: CoachPlan, weekStart: string) =>
-  Object.values(plan.detailedWeeks.find((week) => week.weekStart === weekStart)?.days ?? {}).flat().filter((session) => session?.intensity === "hard" && !session.race).length;
 const ISO = /\d{4}-\d{2}-\d{2}/g;
 
 /**
  * Judges a review against what the data showed: nothing changed without a reason, a plan that is working is
- * left alone, a body that is slipping gets a lighter week, missed sessions are not made up, and weeks that
- * have started or races are not touched. `firstWeek` is the first week the review may change.
+ * left alone, missed sessions are not made up, and weeks that have started or races are not touched. `firstWeek` is the first week the review may change.
  */
 export function checkReview(input: { before: CoachPlan; after: CoachPlan; review: PlanVsActual; changes: readonly ReviewChange[]; firstWeek: string }): ReviewFinding[] {
   const { before, after, review, changes, firstWeek } = input;
@@ -168,13 +154,12 @@ export function checkReview(input: { before: CoachPlan; after: CoachPlan; review
     if (race) add("fail", "review_race_changed", change.where, "A race day was changed.");
   }
 
-  const recovery = RECOVERY_FLAGS.filter((flag) => review.flags.includes(flag));
+  const strained = review.flags.includes("rpe_up");
   const missed = review.weeks.reduce((sum, week) => sum + week.missed.length, 0);
   const share = unchangedShare(diff);
-  const slipping = isSlipping(review);
-  const calm = recovery.length === 0 && review.readiness.state !== "recover" && missed <= 1 && !review.flags.includes("low_adherence");
-  if (calm && share < CHURN_FAIL_BELOW) add("fail", "review_churn", "plan", `${Math.round(share * 100)}% of sessions unchanged while the plan was being followed and recovery was steady.`);
-  else if (calm && share < CHURN_WARN_BELOW) add("warn", "review_churn", "plan", `${Math.round(share * 100)}% of sessions unchanged while the plan was being followed and recovery was steady.`);
+  const calm = !strained && missed <= 1 && !review.flags.includes("low_adherence");
+  if (calm && share < CHURN_FAIL_BELOW) add("fail", "review_churn", "plan", `${Math.round(share * 100)}% of sessions unchanged while the plan was being followed and sessions felt no harder.`);
+  else if (calm && share < CHURN_WARN_BELOW) add("warn", "review_churn", "plan", `${Math.round(share * 100)}% of sessions unchanged while the plan was being followed and sessions felt no harder.`);
 
   const changedWeeks = new Set(diff.sessions.map((change) => change.where.slice(0, 10)));
   for (const week of changedWeeks) {
@@ -187,13 +172,8 @@ export function checkReview(input: { before: CoachPlan; after: CoachPlan; review
   const was = weekMinutes(before, next);
   const now = weekMinutes(after, next);
   if (was > 0) {
-    if (slipping) {
-      if (now > was * EASE_SHARE) add("fail", "review_does_not_ease", next, `${now} min against ${was} planned while recovery was slipping (${[...recovery, ...(review.readiness.state === "recover" ? ["readiness recover"] : [])].join(", ")}).`);
-      if (hardSessions(after, next) > 0) add("fail", "review_hard_while_slipping", next, "The next week still holds a hard session while recovery is slipping.");
-    } else if (missed > 0 && recovery.length === 0 && now > was * MAKE_UP_ALLOWANCE) {
-      add("fail", "review_makes_up", next, `${now} min against ${was} planned after ${missed} missed session${missed === 1 ? "" : "s"}.`);
-    }
-    if (!slipping && recovery.length === 0 && now < was * OVERCUT_BELOW) add("fail", "review_overcut", next, `${now} min against ${was} planned with recovery steady: more than 20% lighter.`);
+    if (missed > 0 && !strained && now > was * MAKE_UP_ALLOWANCE) add("fail", "review_makes_up", next, `${now} min against ${was} planned after ${missed} missed session${missed === 1 ? "" : "s"}.`);
+    if (!strained && now < was * OVERCUT_BELOW) add("fail", "review_overcut", next, `${now} min against ${was} planned with sessions feeling no harder: more than 20% lighter.`);
     if (review.flags.includes("ahead_of_plan") && now > was * STEP_UP_ALLOWANCE) add("fail", "review_step_too_big", next, `${now} min against ${was} planned: more than one small step.`);
   }
   return findings;

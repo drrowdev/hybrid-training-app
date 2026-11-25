@@ -63,10 +63,8 @@ describe("skeleton in a plan", () => {
     expect(withSkeleton(undefined, skeleton).kind).toBe("plan-skeleton");
   });
 
-  it("adds the readiness signals under the health tier only when they ease the start", () => {
-    const readiness = { state: "recover" as const, loadFactor: 0.7, reasons: ["5.9 h less sleep than 7.5 h a night"] };
-    expect(withSkeleton({ kind: "x", health: { other: 1 } }, skeleton, readiness).health).toEqual({ other: 1, readiness });
-    expect(withSkeleton(undefined, skeleton, { ...readiness, state: "ready", loadFactor: 1 })).not.toHaveProperty("health");
+  it("leaves the health tier of the brief as it was and adds nothing to it", () => {
+    expect(withSkeleton({ kind: "x", health: { other: 1 } }, skeleton).health).toEqual({ other: 1 });
     expect(withSkeleton(undefined, skeleton)).not.toHaveProperty("health");
   });
 

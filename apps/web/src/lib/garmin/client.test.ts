@@ -35,11 +35,11 @@ describe("Garmin client", () => {
   it("exchanges the key once for a token and sends it as a bearer on every call", async () => {
     const { impl, seen } = fakeGarmin({
       [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400))],
-      "/hrv-service/hrv/daily/2026-11-01/2026-11-21": [json({ hrvSummaries: [] }), json({ hrvSummaries: [] })],
+      "/activity-service/activity/42": [json({ splitSummaries: [] }), json({ splitSummaries: [] })],
     });
     const client = createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW });
-    await client.hrv(range);
-    await client.hrv(range);
+    await client.activityDetail(42);
+    await client.activityDetail(42);
     const token = seen.filter((call) => call.url.pathname === TOKEN_PATH);
     expect(token).toHaveLength(1);
     expect(token[0]).toMatchObject({ method: "POST", authorization: `ApiKey ${KEY}` });
@@ -49,30 +49,30 @@ describe("Garmin client", () => {
   it("accepts a token wrapped in JSON and asks for a new one when it is about to lapse", async () => {
     const { impl, seen } = fakeGarmin({
       [TOKEN_PATH]: [json({ token: jwt(NOW / 1000 + 30) }), text(jwt(NOW / 1000 + 86400))],
-      "/sleep-service/sleep/dailySleepSummariesByDate": [json([]), json([])],
+      "/activity-service/activity/43": [json({}), json({})],
     });
     const client = createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW });
-    await client.sleep(range);
-    await client.sleep(range);
+    await client.activityDetail(43);
+    await client.activityDetail(43);
     expect(seen.filter((call) => call.url.pathname === TOKEN_PATH)).toHaveLength(2);
   });
 
   it("gets a fresh token and retries once when Garmin answers 401 mid-run", async () => {
     const { impl, seen } = fakeGarmin({
       [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400)), text(jwt(NOW / 1000 + 90000))],
-      "/hrv-service/hrv/daily/2026-11-01/2026-11-21": [text("", 401), json({ hrvSummaries: [{}] })],
+      "/activity-service/activity/42": [text("", 401), json({ splitSummaries: [{}] })],
     });
     const client = createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW });
-    await expect(client.hrv(range)).resolves.toEqual({ hrvSummaries: [{}] });
+    await expect(client.activityDetail(42)).resolves.toEqual({ splitSummaries: [{}] });
     expect(seen.filter((call) => call.url.pathname === TOKEN_PATH)).toHaveLength(2);
   });
 
   it("reports a key Garmin keeps rejecting, with no key or token in the error", async () => {
     const { impl } = fakeGarmin({
       [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400)), text(jwt(NOW / 1000 + 90000))],
-      "/hrv-service/hrv/daily/2026-11-01/2026-11-21": [text("", 401), text("", 401)],
+      "/activity-service/activity/42": [text("", 401), text("", 401)],
     });
-    const error = await failure(createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).hrv(range));
+    const error = await failure(createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).activityDetail(42));
     expect(error.kind).toBe("key_rejected");
     expect(`${error.message}${error.stack}`).not.toContain(KEY);
   });
@@ -85,7 +85,7 @@ describe("Garmin client", () => {
     ["something else", 418, "error"],
   ])("classifies %s at the token endpoint", async (_name, status, kind) => {
     const { impl } = fakeGarmin({ [TOKEN_PATH]: [text("body with sentinel-api-key-value", status)] });
-    const error = await failure(createGarminClient({ apiKey: KEY, fetch: impl }).hrv(range));
+    const error = await failure(createGarminClient({ apiKey: KEY, fetch: impl }).activityDetail(42));
     expect(error.kind).toBe(kind);
     expect(error.message).not.toContain("sentinel");
   });
@@ -94,9 +94,9 @@ describe("Garmin client", () => {
     "classifies a %i from a data call", async (status, kind) => {
       const { impl } = fakeGarmin({
         [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400))],
-        "/hrv-service/hrv/daily/2026-11-01/2026-11-21": [text("secret detail", status)],
+        "/activity-service/activity/42": [text("secret detail", status)],
       });
-      const error = await failure(createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).hrv(range));
+      const error = await failure(createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).activityDetail(42));
       expect(error.kind).toBe(kind);
       expect(error.status).toBe(status);
       expect(error.message).not.toContain("secret");
@@ -104,15 +104,15 @@ describe("Garmin client", () => {
 
   it("treats a network failure or an unreadable body as a fixed-category error", async () => {
     const down = (async () => { throw new Error(`connect failed for ${KEY}`); }) as typeof fetch;
-    const unreachable = await failure(createGarminClient({ apiKey: KEY, fetch: down }).hrv(range));
+    const unreachable = await failure(createGarminClient({ apiKey: KEY, fetch: down }).activityDetail(42));
     expect(unreachable.kind).toBe("unavailable");
     expect(unreachable.message).not.toContain(KEY);
 
     const { impl } = fakeGarmin({
       [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400))],
-      "/hrv-service/hrv/daily/2026-11-01/2026-11-21": [text("<html>")],
+      "/activity-service/activity/42": [text("<html>")],
     });
-    expect((await failure(createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).hrv(range))).kind).toBe("error");
+    expect((await failure(createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).activityDetail(42))).kind).toBe("error");
   });
 
   it("pages through activities until a short page and sends the date range", async () => {
@@ -139,27 +139,16 @@ describe("Garmin client", () => {
     expect(await createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).activities(range)).toHaveLength(1000);
   });
 
-  it("requests an activity's detail, sleep, stress and the V2 daily summary from their endpoints", async () => {
+  it("requests an activity's detail from its endpoint, and has no way to ask for sleep, variability, stress or a daily summary", async () => {
     const { impl, seen } = fakeGarmin({
       [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400))],
       "/activity-service/activity/42": [json({ splitSummaries: [] })],
-      "/sleep-service/sleep/dailySleepSummariesByDate": [json([])],
-      "/usersummary-service/stats/stress/daily/2026-11-01/2026-11-21": [json([])],
-      "/usersummary-service/v2/dailysummaries": [json({ data: [] })],
     });
     const client = createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW });
     await client.activityDetail(42);
-    await client.sleep(range);
-    await client.stress(range);
-    await client.daily(range);
-    expect(seen.map((call) => call.url.pathname)).toEqual([
-      TOKEN_PATH, "/activity-service/activity/42", "/sleep-service/sleep/dailySleepSummariesByDate",
-      "/usersummary-service/stats/stress/daily/2026-11-01/2026-11-21", "/usersummary-service/v2/dailysummaries",
-    ]);
-    expect(seen.at(-1)!.url.searchParams.get("startDate")).toBe("2026-11-01");
-    expect(seen.at(-1)!.url.searchParams.get("endDate")).toBe("2026-11-21");
+    expect(seen.map((call) => call.url.pathname)).toEqual([TOKEN_PATH, "/activity-service/activity/42"]);
+    expect(Object.keys(client).sort()).toEqual(["activities", "activityDetail"]);
   });
-
   it("refuses a plain-http base URL and a missing key", () => {
     expect(() => createGarminClient({ apiKey: KEY, baseUrl: "http://garmin.test" })).toThrow(/https/);
     expect(() => createGarminClient({ apiKey: "" })).toThrow(GarminError);

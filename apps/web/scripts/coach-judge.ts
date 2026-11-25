@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   const garmin = flags.has("--garmin");
   const consent = flags.has("--consent");
   const externalRuns = flags.has("--external-runs");
-  const input = contextInputFromExport(raw, { garmin });
+  const input = contextInputFromExport(raw);
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const built = athleteSkeleton(raw, intake, { asOf: today, externalRuns });

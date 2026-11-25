@@ -77,7 +77,7 @@ function numbersIn(value: unknown, out: number[] = []): number[] {
 // Figures the plan's narrative cites that match nothing in the payload the model saw: sums and ratios are legitimate, the rest are invented.
 const intakePath = option("intake");
 const triggersPath = option("triggers");
-const input = { ...contextInputFromExport(raw, { garmin: true }), today: asOf };
+const input = { ...contextInputFromExport(raw), today: asOf };
 const intake = scenario ? syntheticIntake(RUN_SETUP[scenario].intake) : intakePath ? (JSON.parse(readFileSync(intakePath, "utf8")) as Record<string, unknown>) : null;
 if (intake) {
   const triggers = scenario ? SYNTHETIC_TRIGGERS : ((JSON.parse(readFileSync(triggersPath ?? "", "utf8")) as { triggers?: Trigger[] }).triggers ?? []);

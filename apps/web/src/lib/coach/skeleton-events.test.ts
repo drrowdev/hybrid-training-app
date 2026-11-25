@@ -155,7 +155,7 @@ describe("a long event in the brief and in the check of a plan", () => {
     expect(capacity).not.toHaveProperty("enough");
     expect(rideCapacity(skeleton, EVENTS, 271)[0]).toMatchObject({ peakLongRideMinutes: peak, athleteLongestRideMinutes: 271 });
     expect(rideCapacity(skeleton, EVENTS.filter((event) => event.kind !== "ride"))).toEqual([]);
-    const brief = withSkeleton(undefined, skeleton, undefined, EVENTS, undefined, 271).training as { skeleton: { events: Record<string, unknown>[]; weeks: { longRide?: number }[] } };
+    const brief = withSkeleton(undefined, skeleton, EVENTS, undefined, 271).training as { skeleton: { events: Record<string, unknown>[]; weeks: { longRide?: number }[] } };
     expect(brief.skeleton.events.map((event) => event["kind"])).toEqual(["hyrox", "hyrox", "ride"]);
     expect(brief.skeleton.events[2]).toMatchObject({ expectedMinutes: 818, peakLongRideMinutes: peak, athleteLongestRideMinutes: 271 });
     expect(JSON.stringify(brief)).not.toMatch(/enough|cannot prepare|not prepared/i);
@@ -191,7 +191,7 @@ describe("a long event in the brief and in the check of a plan", () => {
 describe("a season of two kinds of event lived against the skeleton, reviewed every week", () => {
   const SCENARIOS: [string, (index: number) => WeekBehaviour][] = [
     ["followed", () => ({ adherence: 1 })],
-    ["an illness in weeks 4 and 5", (index) => (index === 3 ? { adherence: 0.5, readiness: 0.7 } : index === 4 ? { adherence: 0.3, readiness: 0.85 } : { adherence: 1 })],
+    ["an illness in weeks 4 and 5", (index) => (index === 3 ? { adherence: 0.5, easeTo: 0.7 } : index === 4 ? { adherence: 0.3, easeTo: 0.85 } : { adherence: 1 })],
     ["four weeks at half the plan after the first event", (index) => (index >= 8 && index < 12 ? { adherence: 0.5 } : { adherence: 1 })],
     ["every week at 85%", () => ({ adherence: 0.85 })],
   ];

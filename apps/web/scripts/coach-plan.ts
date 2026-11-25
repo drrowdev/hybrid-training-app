@@ -53,7 +53,7 @@ async function main(): Promise<void> {
   const garmin = flags.has("--garmin");
   const todayFlag = args.find((arg) => arg.startsWith("--today="))?.slice("--today=".length);
   if (todayFlag !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(todayFlag)) throw new Error("--today takes a date, such as --today=2026-11-23.");
-  const input = { ...contextInputFromExport(raw, { garmin }), ...(todayFlag ? { today: todayFlag } : {}) };
+  const input = { ...contextInputFromExport(raw), ...(todayFlag ? { today: todayFlag } : {}) };
   const today = input.today;
   const memory = intakeToLedger(intake, today);
   const consent = flags.has("--consent");
@@ -97,7 +97,7 @@ async function main(): Promise<void> {
     }
   }
   const skeleton = withSkeletonFlag || roadmapWeeks ? weeksFrom : null;  const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake), runSourceFromIntake(intake)) : undefined;
-  const withWeeks = skeleton ? withSkeleton(baseBrief, skeleton, undefined, events, { ...availability, sessionLimits, unavailable }, longestRideMinutes) : baseBrief;
+  const withWeeks = skeleton ? withSkeleton(baseBrief, skeleton, events, { ...availability, sessionLimits, unavailable }, longestRideMinutes) : baseBrief;
   const planned = roadmapCandidate ? withRoadmapPlan(withWeeks, roadmapCandidate) : withWeeks;
   const brief = events.some((event) => event.kind === "ride") ? withRiding(planned, ridingFromExport(raw, today)) : planned;
 
