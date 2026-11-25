@@ -1,3 +1,4 @@
+import { addDaysISO } from "@hta/domain";
 import type { Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
@@ -40,6 +41,36 @@ export type Because = { athleteSaid?: string; coachSuggested?: string };
 /** The phases of a proposal that are still to come from `start`: the ones that are over are dropped and the one under way continues from `start`. */
 export const phasesFrom = (phases: readonly PhaseIntent[], start: string): PhaseIntent[] =>
   phases.filter((phase) => phase.until >= start).map((phase) => (phase.from < start ? { ...phase, from: start } : phase));
+/**
+ * The phases a revision comes to when the coach writes only the ones it changes. The changes stand in for whole phases: they start where a phase of the roadmap starts and
+ * end where one ends, and may be more or fewer than the phases they stand in for. Every other phase is the same phase, so the numbers the coach did not decide to change
+ * cannot drift in the copying, and a phase is never cut short, which would make its weeks climb faster to the same target. What results is read like any candidate: a gap, an
+ * overlap or a plan that does not end at the last event is refused by `checkCandidate`.
+ */
+export function overwritePhases(current: readonly PhaseIntent[], changes: readonly PhaseIntent[]): { phases: PhaseIntent[] } | { errors: string[] } {
+  const runs: { from: string; until: string }[] = [];
+  for (const change of [...changes].sort((a, b) => a.from.localeCompare(b.from))) {
+    const last = runs.at(-1);
+    if (last && change.from <= addDaysISO(last.until, 1)) last.until = change.until > last.until ? change.until : last.until;
+    else runs.push({ from: change.from, until: change.until });
+  }
+  const errors = runs.flatMap((run) => [
+    ...(current.some((phase) => phase.from === run.from) ? [] : [`The change from ${run.from} to ${run.until} does not start where a phase starts: write the whole phase.`]),
+    ...(current.some((phase) => phase.until === run.until) ? [] : [`The change from ${run.from} to ${run.until} does not end where a phase ends: write the whole phase.`]),
+  ]);
+  if (errors.length > 0) return { errors };
+  const taken = new Set<string>();
+  const kept = current.filter((phase) => !runs.some((run) => run.from <= phase.from && phase.until <= run.until));
+  for (const phase of kept) taken.add(phase.id);
+  const added = changes.map((phase): PhaseIntent => {
+    let id = phase.id;
+    for (let suffix = 2; taken.has(id); suffix++) id = `${phase.id}.${suffix}`;
+    taken.add(id);
+    return id === phase.id ? phase : { ...phase, id };
+  });
+  return { phases: [...kept, ...added].sort((a, b) => a.from.localeCompare(b.from)) };
+}
+
 export type AcceptedRoadmap = { revisions: Revision[] };
 
 export type AcceptContext = {
@@ -205,6 +236,15 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
 }
 
+/**
+ * The facts for weeks ahead of a later start: worked out from where the athlete is now, the last week they lived, and without the events that are over. A rebase
+ * and a revision made at a later start are worked out the same way, so that a revision that changes nothing gives the weeks the rebase gives.
+ */
+const carriedFacts = (facts: RoadmapFacts): RoadmapFacts => {
+  const last = facts.recent.at(-1);
+  return { ...facts, events: facts.events.filter((event) => event.date >= facts.start), ...(last ? { level: last } : {}) };
+};
+
 export type Revising = RoadmapChange & { candidate: RoadmapCandidate; because?: Because };
 
 /**
@@ -215,17 +255,19 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
   if (roadmap.revisions.some((revision) => revision.cause.ref === revising.id)) return { committed: true, duplicate: true, roadmap };
   const head = headOf(roadmap);
   if (revising.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${revising.base}, the roadmap is at ${head.id}`] };
-  const errors = checkCandidate(revising.candidate, revising.facts);
+  // A revision made weeks into the plan carries on from the week the athlete last lived, as a rebase does.
+  const facts = revising.facts.start > head.facts.start ? carriedFacts(revising.facts) : revising.facts;
+  const errors = checkCandidate(revising.candidate, facts);
   if (errors.length > 0) return { committed: false, reason: "failed", detail: errors };
-  const { skeleton: plain, reconciled } = reconcileCandidate(revising.candidate, revising.facts);
-  const { doses, dropped } = readDoses(revising.candidate.doses, revising.facts);
+  const { skeleton: plain, reconciled } = reconcileCandidate(revising.candidate, facts);
+  const { doses, dropped } = readDoses(revising.candidate.doses, facts);
   const unavailable = byDate(revising.unavailable);
-  const skeleton = withStops(plain, unavailable, revising.facts);
-  const findings = judge(skeleton, unavailable, revising.facts, revising.statedWeeklyMinutes);
+  const skeleton = withStops(plain, unavailable, facts);
+  const findings = judge(skeleton, unavailable, facts, revising.statedWeeklyMinutes);
   const failing = findings.filter((finding) => finding.level === "fail");
   if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };
   const next: Revision = {
-    id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: revising.at, cause: { kind: "candidate", ref: revising.id }, facts: revising.facts,
+    id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: revising.at, cause: { kind: "candidate", ref: revising.id }, facts,
     ...(revising.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: revising.statedWeeklyMinutes } : {}),
     plain, unavailable, skeleton, intents: revising.candidate.phases, reconciled, doses, warnings: [...findings.map(describe), ...dropped.map((reason) => `dose left out: ${reason}`)], drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
     ...(revising.because && (revising.because.athleteSaid || revising.because.coachSuggested) ? { because: revising.because } : {}),
@@ -251,9 +293,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
 
   const phases = phasesFrom(head.intents, change.facts.start);
   if (phases.length === 0) return { committed: false, reason: "failed", detail: [`every phase of the proposal is over by ${change.facts.start}`] };
-  const last = change.facts.recent.at(-1);
-  // Events that are over are not what the plan is for any more.
-  const facts: RoadmapFacts = { ...change.facts, events: change.facts.events.filter((event) => event.date >= change.facts.start), ...(last ? { level: last } : {}) };
+  const facts = carriedFacts(change.facts);
   const candidate: RoadmapCandidate = { id: head.cause.ref, phases };
   const errors = checkCandidate(candidate, facts);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };

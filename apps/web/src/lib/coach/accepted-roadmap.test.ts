@@ -1,12 +1,13 @@
 import { addDaysISO } from "@hta/domain";
 import { describe, expect, it } from "vitest";
 import { withAbsences } from "./absences";
-import { acceptCandidate, headOf, patchRoadmap, phasesFrom, reviseRoadmap, startFromCandidateOrBaseline, withStops, type AcceptContext, type AcceptedRoadmap, type RoadmapChange } from "./accepted-roadmap";
+import { acceptCandidate, headOf, overwritePhases, patchRoadmap, phasesFrom, reviseRoadmap, startFromCandidateOrBaseline, withStops, type AcceptContext, type AcceptedRoadmap, type RoadmapChange } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
 import type { TrainingEvent } from "./events";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
 import type { Unavailable } from "./limits";
+import { weekChanges } from "./revision-reader";
 import { RECOVERY_MAX_SHARE } from "./plan-audit";
 import { DELOAD_MAX_SHARE, MODALITIES } from "./progression-eval";
 import { buildSkeleton } from "./progression-skeleton";
@@ -73,6 +74,12 @@ const accepted = (value: ReturnType<typeof acceptCandidate>) => {
 /** A skeleton judged as the roadmap is: weeks may rise to the highest rise a source supports before they fail. */
 const judged = (skeleton: Parameters<typeof skeletonFindings>[0], events: TrainingEvent[] = EVENTS, history: typeof RECENT = RECENT, options: Parameters<typeof skeletonFindings>[4] = {}) =>
   skeletonFindings(skeleton, events, history, FACTS.start, { ...options, riseFail: RAIL_RISE.fail });
+/** The phases a revision comes to when the coach writes only its changes; changes that are not whole phases fail the test that wrote them. */
+const written = (current: PhaseIntent[], changes: PhaseIntent[]): PhaseIntent[] => {
+  const result = overwritePhases(current, changes);
+  if ("errors" in result) throw new Error(result.errors.join("; "));
+  return result.phases;
+};
 const deloadWeeks = (weeks: { kind: string; weekStart: string }[]) => weeks.filter((week) => week.kind === "deload").map((week) => week.weekStart);
 
 describe("a roadmap the coach proposes and code accepts", () => {
@@ -835,6 +842,39 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     }
   });
 
+  it("is what a revision that changes nothing gives too: the same weeks, whether the athlete lived the plan or fell short of it, and a change to one phase moves only the weeks it touches", () => {
+    const original = first();
+    const light = (index: number) => (index >= 5 && index <= 6 ? 0.5 : 1);
+    for (const [count, lived] of [[3, () => 1], [7, light], [12, light]] as [number, (index: number) => number][]) {
+      const facts = after(original, count, lived);
+      const carried = headOf(taken(rebase(original, facts)));
+      const phases = phasesFrom(headOf(original).intents, facts.start);
+      const revise = (changes: PhaseIntent[], id: string) => reviseRoadmap(original, { id, base: "r1", at: facts.start, facts, unavailable: [], candidate: { id, phases: written(phases, changes) } });
+      const unchanged = revise([], "nothing");
+      if (!unchanged.committed) throw new Error(unchanged.detail.join("; "));
+      expect(headOf(unchanged.roadmap).skeleton.weeks, `after ${count} weeks`).toEqual(carried.skeleton.weeks);
+      // A change to the last two phases before the final event leaves the weeks before it the weeks of the roadmap carried on.
+      const last = phases.at(-1)!;
+      const tweaked = revise([{ ...last, id: "tweak", targets: { ...last.targets, bike: (last.targets.bike ?? 0) + 15 } }], "tweak");
+      if (!tweaked.committed) throw new Error(tweaked.detail.join("; "));
+      const found = weekChanges(carried.skeleton, headOf(tweaked.roadmap).skeleton, facts.start);
+      expect(found.length, `after ${count} weeks`).toBeGreaterThan(0);
+      expect(found.every((week) => week.weekStart >= last.from), `after ${count} weeks`).toBe(true);
+    }
+  });
+
+  it("works the weeks ahead of a revision from the week the athlete last lived, and not from their typical week", () => {
+    const original = first();
+    const facts = after(original, 7, (index) => (index === 6 ? 0.2 : 1));
+    const phases = phasesFrom(headOf(original).intents, facts.start);
+    const totals = (level: boolean) => reconcileCandidate({ id: "x", phases }, level ? { ...facts, level: facts.recent.at(-1)! } : facts).skeleton.weeks.map((week) => week.total);
+    // The two starting points give different weeks for this athlete, or the check below says nothing.
+    expect(totals(true)).not.toEqual(totals(false));
+    const revised = reviseRoadmap(original, { id: "level", base: "r1", at: facts.start, facts, unavailable: [], candidate: { id: "level", phases } });
+    if (!revised.committed) throw new Error(revised.detail.join("; "));
+    expect(headOf(revised.roadmap).skeleton.weeks.map((week) => week.total)).toEqual(totals(true));
+  });
+
   it("climbs back from where the athlete was after weeks lived light, and never above what the plan was going to ask", () => {
     const original = first();
     const light = (index: number) => (index >= 5 && index <= 6 ? 0.5 : 1);
@@ -1028,6 +1068,40 @@ describe("changing a roadmap the coach proposed, for a reason the athlete gave",
   const head = () => headOf(accepted(acceptCandidate(candidate(), context())).roadmap);
   const lived = { asOf: "2026-12-06", plannedTotal: 100, livedTotal: 60, weeks: [{ weekStart: "2026-11-30", kind: "build", planned: { strength: 50, bike: 50, run: 0, hyrox: 0, swim: 0, mobility: 0 }, lived: { strength: 60, bike: 0, run: 0, hyrox: 0, swim: 0, mobility: 0 }, plannedTotal: 100, livedTotal: 60 }] };
 
+  it("writes a revision as the phases it changes: the rest stay as they were, the changes stand in for whole phases, and what does not tile is refused", () => {
+    const current = candidate().phases;
+    const target = { strength: 70, run: 30, hyrox: 30, swim: 40, bike: 20 };
+    const change = (id: string, from: string, until: string, role: PhaseIntent["role"] = "build"): PhaseIntent => ({ id, role, from, until, objective: "changed", targets: target, basis: "derived" });
+    const errors = (changes: PhaseIntent[]) => { const result = overwritePhases(current, changes); return "errors" in result ? result.errors.join(" ") : ""; };
+    // One phase replaced: every other phase is the phase it was, number for number.
+    const one = written(current, [change("n1", "2026-12-14", "2026-12-20")]);
+    expect(one).toHaveLength(current.length);
+    expect(one.filter((entry) => entry.id !== "n1")).toEqual(current.filter((entry) => entry.id !== "p2"));
+    expect(one.find((entry) => entry.id === "n1")).toMatchObject({ role: "build", objective: "changed" });
+    expect(checkCandidate({ id: "x", phases: one }, FACTS)).toEqual([]);
+    // A phase of three weeks written as two phases, and several phases written as one, stand in for the phases they cover; an id the coach reused is made unique.
+    const split = current.find((entry) => entry.from === "2027-01-11")!;
+    const two = written(current, [change("n2", "2027-01-11", "2027-01-17", "build"), change("n3", "2027-01-18", "2027-01-31", "deload")]);
+    expect(two.filter((entry) => entry.from >= "2027-01-11" && entry.until <= "2027-01-31").map((entry) => [entry.from, entry.until])).toEqual([["2027-01-11", "2027-01-17"], ["2027-01-18", "2027-01-31"]]);
+    expect(checkCandidate({ id: "x", phases: two }, FACTS)).toEqual([]);
+    expect(split.until).toBe("2027-01-31");
+    const several = written(current, [change("p1", "2026-12-21", "2027-01-31")]);
+    expect(several.map((entry) => entry.from)).toEqual(current.filter((entry) => entry.until < "2026-12-21" || entry.from > "2027-01-31").map((entry) => entry.from).concat("2026-12-21").sort());
+    expect(several.find((entry) => entry.id === "p1")).toEqual(current[0]);
+    expect(new Set(several.map((entry) => entry.id)).size).toBe(several.length);
+    expect(checkCandidate({ id: "x", phases: several }, FACTS)).toEqual([]);
+    // No change is the roadmap as it is.
+    expect(written(current, [])).toEqual(current);
+    // A change that starts or ends inside a phase would cut it short and make its weeks climb faster to the same target: it is refused, and says to write the whole phase.
+    expect(errors([change("n4", "2027-01-18", "2027-01-24")])).toMatch(/does not start where a phase starts.*does not end where a phase ends/);
+    expect(errors([change("n5", "2027-01-11", "2027-01-24")])).toMatch(/does not end where a phase ends/);
+    // One that runs past the last event, or overlaps another, is a plan that does not tile and is refused by the check every candidate passes.
+    expect(errors([change("n6", "2027-06-28", "2027-07-18")])).toMatch(/does not end where a phase ends/);
+    expect(checkCandidate({ id: "x", phases: written(current, [change("n7", "2026-12-14", "2026-12-27"), change("n8", "2026-12-21", "2027-01-10")]) }, FACTS).join(" ")).toMatch(/does not follow/);
+    // A change inside another is judged by the dates the two cover together, and the overlap is what the check refuses.
+    expect(errors([change("n9", "2026-12-21", "2027-01-10"), change("n10", "2026-12-28", "2027-01-03")])).toBe("");
+    expect(checkCandidate({ id: "x", phases: written(current, [change("n9", "2026-12-21", "2027-01-10"), change("n10", "2026-12-28", "2027-01-03")]) }, FACTS).join(" ")).toMatch(/does not follow/);
+  });
   it("keeps only the phases still to come from the start, the one under way continuing from it", () => {
     const phases = head().intents;
     const ahead = phasesFrom(phases, "2026-12-21");

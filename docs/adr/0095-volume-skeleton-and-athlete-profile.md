@@ -899,6 +899,34 @@ with hand-written candidates, before any model is paid to write one.
   A side effect of the change: a weekly limit so low that only a taper fails (120 minutes against
   a 5-hour history) is now accepted with warnings rather than refused; a limit under the held
   sessions still is.
+- **A second reader for a revision, and what it found (2026-11-25).** `coach:roadmap --revise --read --send` has a different model
+  from the one that wrote the revision (the routine deployment, not the plan one) read it: it is shown his words, what he did against
+  the weeks that have gone, every week the revision changed (measured by code, before and after) and the coach's trade-offs, and says
+  for each change whether his words, what he did or neither argue for it, and whether the coach's account matches the weeks. Code counts
+  the unargued changes and the mismatches itself and calls a reading that lists nothing for changed weeks unread; the reading is shown
+  with the revision and changes nothing. Tested: the weeks that differ, the brief (keys the prompt names, nothing shown empty), the
+  reading as written and as refused, the count. Six real runs of the no-taper request and the in-line request on the four-week backtest
+  ($0.04 to $0.09 a reading) found three things, and a change to how a revision is written followed from them:
+  - **A revision cut riding by about half from December to March on one lived week** (the January return from 125 to 48 bike minutes,
+    the February build from 185 to 100), for a request about April, and the checks accepted it. The reader named the changes as not argued
+    for and resting on one lived week. The coach was asked again with what the reader found, four times; the second answer was never
+    better in what it changed (4 weeks differing became 7, 7 became 11, 0 became 4, and once it changed nothing; the first two with the next fault still in the weeks),
+    so that loop was not kept.
+  - **A revision that changed nothing already differed from the roadmap carried on in 7 weeks** (HYROX 40 to 75 minutes in the week of
+    2026-11-30). A revision worked the weeks out from the athlete's typical week and a rebase from the week he last lived; every
+    "what this changed" line, and the reader, blamed the coach for the code's own difference. A revision made at a later start is now
+    worked out as a rebase is (`carriedFacts`), and a test pins that an unchanged revision gives the weeks the rebase gives, and that the
+    weeks start from the last lived week.
+  - **Written as the phases it changes.** A revision asked for the whole season again to change a little of it. It is now written as the phases it changes
+    (`overwritePhases`), standing in for whole phases, so every other phase is the same phase by construction and not by the model's
+    copying, and the reply is shorter (about 10,000 tokens out against 12,000 to 17,000). No copying drift was seen in these runs; this
+    makes the guarantee structural. A change that starts or ends inside a phase is refused with why, since cutting a phase short makes its
+    weeks climb faster to the same target: the first version allowed it, and a real run showed weeks changed that the coach had not changed.
+  - **The coach's account overstated what it did.** Asked to trade lifting and pool time for station work, it said it cut five minutes
+    from each and added ten to stations; the weeks show a single five-minute swim cut. And a change to one phase's end target moves every
+    week in that phase (a long ride 100, 125, 145, 150 to 105, 145, 170, 180 for a change said to be of one week), which its account did not
+    say. Nothing yet makes the account exact; the reader names it.
+  Not yet done: the reader is one model, run on one athlete's record, and nothing reads the reader; a reading does not stop a revision.
 - **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
