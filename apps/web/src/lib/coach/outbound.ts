@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { CoachContext, CoachQuestion } from "./context";
+import { statedTwoADays, type CoachContext, type CoachQuestion } from "./context";
 import type { GarminSummary } from "./garmin-summary";
 import { isSuperseded, type MemoryEntry, type MemoryLedger } from "./memory";
 import type { BiometricSummary, TrainingSummary } from "./training-summary";
@@ -34,7 +34,7 @@ export type ModelInput = {
   training?: TrainingSummary;
   /** Body measurements. Sent only with health consent. */
   biometrics?: BiometricSummary;
-  /** What the athlete's watch recorded. Sent only with Garmin consent; its heart, sleep and HRV figures also need health consent. */
+  /** What the athlete's watch recorded. Sent only with Garmin consent; its heart-rate figures also need health consent. */
   garmin?: GarminSummary;
   /** Names and addresses that must not leave, such as the display name and email. */
   identity?: readonly string[];
@@ -42,7 +42,12 @@ export type ModelInput = {
   catalog?: readonly string[];
   /** The plan the coach wrote earlier, for it to review. Its own words, kept whole and scrubbed. */
   currentPlan?: unknown;
+  /** What a specialist is asked to work from, computed by the application. Each tier goes only with the consent it needs. */
+  brief?: SpecialistBrief;
 };
+
+/** A specialist's working data in tiers: training numbers always, watch data with Garmin consent, heart figures with Garmin and health consent. */
+export type SpecialistBrief = { kind: string; training?: unknown; garmin?: unknown; health?: unknown };
 
 export type HealthConsent = { granted: boolean };
 /** Garmin-derived data has its own consent, on top of health consent for the figures that are health information. */
@@ -58,6 +63,7 @@ export type ModelPayload = {
   garmin: GarminSummary | null;
   catalog?: string[];
   currentPlan?: unknown;
+  brief?: SpecialistBrief;
 };
 
 /** What was sent, without the content itself. */
@@ -112,7 +118,7 @@ function clean(value: unknown, identity: readonly string[], depth = 0): unknown 
  */
 const PLAN_DEPTH = 12;
 const PLAN_ITEMS = 200;
-const PLAN_TEXT = 1000;
+const PLAN_TEXT = 3000;
 function sharePlan(value: unknown, identity: readonly string[], depth = 0): unknown {
   if (typeof value === "string") return scrub(value, identity, PLAN_TEXT);
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -129,6 +135,14 @@ function sharePlan(value: unknown, identity: readonly string[], depth = 0): unkn
 
 function strings(values: readonly string[] | undefined, identity: readonly string[]): string[] | undefined {
   return values?.slice(0, MAX_ITEMS).map((entry) => scrub(entry, identity));
+}
+
+function shareBrief(brief: SpecialistBrief, consent: OutboundConsent, identity: readonly string[]): SpecialistBrief {
+  const shared: SpecialistBrief = { kind: scrub(brief.kind, identity) };
+  if (brief.training !== undefined) shared.training = sharePlan(brief.training, identity);
+  if (brief.garmin !== undefined && consent.garmin === true) shared.garmin = sharePlan(brief.garmin, identity);
+  if (brief.health !== undefined && consent.garmin === true && consent.granted) shared.health = sharePlan(brief.health, identity);
+  return shared;
 }
 
 function shareLimitation(trigger: Trigger, identity: readonly string[]): Trigger {
@@ -152,6 +166,12 @@ function shareMemory(entry: MemoryEntry, identity: readonly string[]): MemoryEnt
   return shared;
 }
 
+/** The two-a-days value the coach reads is the athlete's own statement when there is one, as in the context. */
+function withStatedSchedule(training: TrainingSummary, memory: MemoryLedger, today: string): TrainingSummary {
+  const stated = statedTwoADays(memory, today);
+  return stated === null ? training : { ...training, schedule: { ...training.schedule, twoADays: stated } };
+}
+
 function withoutHealth(context: CoachContext): CoachContext {
   const kept = context.questions.filter((question) =>
     question.code !== "confirm_limitations" && question.code !== "limitations_unreadable");
@@ -168,13 +188,12 @@ export function isPrepared(value: object): boolean {
   return PREPARED.has(value);
 }
 
-/** Heart rate, training effect, sleep, resting heart rate, HRV and stress are health information; the rest is training. */
+/** Heart rate and training effect are health information; the rest is training. */
 function shareGarmin(garmin: GarminSummary, consent: OutboundConsent, identity: readonly string[]): GarminSummary {
   const health = consent.granted;
   const shared: GarminSummary = {
     ...garmin,
     activities: garmin.activities.map((activity) => (health ? activity : { ...activity, heart: null })),
-    health: health ? garmin.health : null,
   };
   return clean(shared, identity) as GarminSummary;
 }
@@ -201,11 +220,12 @@ export function prepareModelPayload(input: ModelInput, consent: OutboundConsent)
     limitations: consent.granted
       ? { shared: true, items: input.limitations.map((trigger) => shareLimitation(trigger, identity)) }
       : { shared: false },
-    training: input.training ? clean(input.training, identity) as TrainingSummary : null,
+    training: input.training ? clean(withStatedSchedule(input.training, input.memory, input.today), identity) as TrainingSummary : null,
     biometrics: consent.granted && input.biometrics ? clean(input.biometrics, identity) as BiometricSummary : null,
     garmin: garminShared ? shareGarmin(input.garmin!, consent, identity) : null,
     ...(input.catalog ? { catalog: [...input.catalog] } : {}),
     ...(input.currentPlan !== undefined ? { currentPlan: sharePlan(input.currentPlan, identity) } : {}),
+    ...(input.brief ? { brief: shareBrief(input.brief, consent, identity) } : {}),
   };
   const body = JSON.stringify(payload);
 

@@ -22,6 +22,13 @@ describe("coach configuration", () => {
     expect(config).toMatchObject({ deployment: "other", reasoningEffort: "high", timeoutMs: 60000, dailyCapUsd: 12.5 });
   });
 
+  it("prices a deployment chosen in the environment from the environment, and the default one by its own price", () => {
+    const chosen = coachConfigFromEnv({ ...base, COACH_PLAN_DEPLOYMENT: "another-model", COACH_PLAN_PRICE_IN_PER_MTOK: "3", COACH_PLAN_PRICE_OUT_PER_MTOK: "15" }, "plan");
+    expect(chosen).toMatchObject({ deployment: "another-model", price: { inputPerMTok: 3, outputPerMTok: 15 } });
+    expect(coachConfigFromEnv({ ...base, COACH_PLAN_PRICE_IN_PER_MTOK: "4" }, "plan").price).toEqual({ inputPerMTok: 4, outputPerMTok: 48 });
+    expect(coachConfigFromEnv(base, "plan").price).toEqual({ inputPerMTok: 9.6, outputPerMTok: 48 });
+  });
+
   it("names what is missing or invalid without repeating any value", () => {
     const thrown = (env: Record<string, string>, tier: "plan" | "routine" = "plan") => {
       try { coachConfigFromEnv(env, tier); } catch (error) { if (error instanceof CoachConfigError) return error; throw error; }

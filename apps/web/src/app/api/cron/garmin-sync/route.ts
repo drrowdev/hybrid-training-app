@@ -1,6 +1,6 @@
 /**
- * GET /api/cron/garmin-sync — pulls the owner's Garmin Connect activities and daily health into
- * `garmin_activities` and `garmin_daily_health` (ADR 0090). Triggered by Vercel Cron (see
+ * GET /api/cron/garmin-sync — pulls the owner's Garmin Connect activities into `garmin_activities`
+ * (ADR 0090). Daily health is not pulled. Triggered by Vercel Cron (see
  * `vercel.json`) with `Authorization: Bearer $CRON_SECRET`, like the other cron routes, and writes
  * with the service role, the only role those tables accept writes from.
  *
@@ -40,14 +40,13 @@ export async function GET(req: Request): Promise<Response> {
     now,
   });
   console.info(JSON.stringify({
-    event: "garmin_sync", status: result.status, activities: result.activities, healthDays: result.healthDays,
+    event: "garmin_sync", status: result.status, activities: result.activities,
     lapsFetched: result.lapsFetched, skipped: result.skipped,
   }));
   return NextResponse.json({
     ok: result.status === "ok",
     status: result.status,
     activities: result.activities,
-    health_days: result.healthDays,
     laps_fetched: result.lapsFetched,
     skipped: result.skipped,
     key_days_left: config.daysLeft,

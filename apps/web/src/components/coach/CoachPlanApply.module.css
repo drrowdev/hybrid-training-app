@@ -4,7 +4,16 @@
 .review { display: grid; gap: 16px; }
 .list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
 .list small { display: block; color: var(--cp-text-muted); font-size: 12px; }
-.workouts { display: grid; gap: 6px; text-align: right; min-width: 0; overflow-wrap: anywhere; }
-.workouts small { display: block; color: var(--cp-text-muted); font-size: 12px; }
 .slot { margin-right: 8px; color: var(--cp-text-muted); text-transform: uppercase; font-size: 10px; font-weight: 600; letter-spacing: .06em; font-style: normal; }
+.toolbar { display: flex; justify-content: flex-end; }
+.day { display: grid; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--cp-border); font-size: 14px; }
+.day time { color: var(--cp-text-muted); font-size: 12px; }
+.workout summary { cursor: pointer; min-height: 44px; display: flex; gap: 12px; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
+.workout summary small { color: var(--cp-text-muted); font-size: 12px; white-space: nowrap; }
+.lines { margin: 0 0 8px; padding: 0; list-style: none; display: grid; gap: 10px; }
+.line { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.line strong { font-weight: 500; }
+.line span { color: var(--cp-text-soft); font-size: 13px; }
+.line small { color: var(--cp-text-muted); font-size: 12px; }
+.line .group { color: var(--cp-text-muted); text-transform: uppercase; font-size: 10px; font-weight: 600; letter-spacing: .06em; margin-top: 4px; }
 .actions { display: flex; gap: 12px; justify-content: flex-end; flex-wrap: wrap; }

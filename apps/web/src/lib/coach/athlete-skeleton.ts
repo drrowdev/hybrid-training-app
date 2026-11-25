@@ -1,0 +1,109 @@
+import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { eventsFromIntake, maxWeeklyMinutesFromIntake, type TrainingEvent } from "./events";
+import { externalRunMinutes, withStatedRunDays } from "./external-runs";
+import { garminSummaryFromExport } from "./garmin-summary";
+import { commitmentsFromIntake, runDaysFromIntake, watchRulesFromIntake } from "./intake";
+import { fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
+import type { ModalityMinutes } from "./progression-eval";
+import { withAbsences } from "./absences";
+import type { RoadmapChange } from "./accepted-roadmap";
+import { stableId, type RoadmapFacts } from "./roadmap-candidate";
+import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, unavailableFromIntake, type SessionLimit, type Unavailable } from "./limits";
+import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
+import { longRideShareFromExport, ridingFromExport, type LongRideShare } from "./riding";
+import type { Trigger } from "./triggers";
+import { runnerProfileFromExport, type RunnerProfile } from "./run-profile";
+import { demonstratedPeaks, effortWeights, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
+
+type Row = Record<string, unknown>;
+
+export type AthleteSkeleton = {
+  skeleton: Skeleton;
+  events: TrainingEvent[];
+  start: string;
+  recent: ModalityMinutes[];
+  history: LoadWeek[];
+  garminSummary: ReturnType<typeof garminSummaryFromExport>;
+  runner: RunnerProfile;
+  commitments: Partial<ModalityMinutes>;
+  held: Partial<ModalityMinutes>;
+  /** What the athlete has told the coach they cannot do or fit in, still in force. */
+  sessionLimits: SessionLimit[];
+  avoid: Trigger[];
+  unavailable: Unavailable[];
+  /** The minutes a week the plan was built to, and whether the athlete said so or it is an assumption. */
+  availability: { weeklyMinutes: number; stated: boolean; sustainedMinutes?: number };
+  /** The longest ride they have recorded in the last year, in minutes. */
+  longestRideMinutes: number | null;
+  /** The most of a week's riding a long ride may be for this athlete, from their own long-ride weeks, or the default. */
+  longRideShare: LongRideShare;
+};
+
+/**
+ * The volume skeleton for an athlete from their export and what they have told the coach: their recent weeks and watch load, the events they train
+ * for, the classes and runs that are fixed in their week, how ready they are and the hours they have. Plans, checks and changes of plan all start
+ * from here, so that a number is worked out in one place.
+ */
+export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; start?: string; externalRuns?: boolean }): AthleteSkeleton {
+  // What a ride takes is judged at the pace of the athlete's own long rides when they have them.
+  const riding = ridingFromExport(raw, options.asOf);
+  const longRideShare = longRideShareFromExport(raw, options.asOf);
+  const events = eventsFromIntake(intake, riding.longRidePaceKmh !== null ? { rideKmh: riding.longRidePaceKmh } : {});
+  if (events.length === 0) throw new Error("The athlete has no reported event to plan towards.");
+  const rules = watchRulesFromIntake(intake);
+  const start = options.start ?? addDaysToYmd(mondayOfYmd(options.asOf), 7);
+  const history = fusedWeeklyLoad(raw, 110, rules);
+  const recent = recentWeeksByModality(history.slice(-12), options.asOf);
+  const garminSummary = garminSummaryFromExport(raw, rules);
+  const runner = withStatedRunDays(runnerProfileFromExport(raw, options.asOf), runDaysFromIntake(intake));
+  // The runs another coach sets are part of the athlete's typical week and ease with it; a booked class stays as it is.
+  const commitments = { ...commitmentsFromIntake(intake), ...(options.externalRuns ? { run: externalRunMinutes(runner) } : {}) };
+  // What is in every week because someone else sets it: a class the athlete is booked into, and the runs another coach programs, whatever the week is.
+  const held = { ...commitmentsFromIntake(intake, { held: true }), ...(options.externalRuns && (commitments.run ?? 0) > 0 ? { run: commitments.run } : {}) };
+  // The time a week is what the athlete said; failing that, what their own best stretch shows they sustain, with the growth a plan may add to a usual week.
+  const sustained = sustainedWeeklyMinutes(recentWeeksByModality(history, options.asOf));
+  const stated = maxWeeklyMinutesFromIntake(intake);
+  const maxWeeklyMinutes = stated ?? (sustained !== null ? Math.round((sustained * PEAK_TOTAL) / 5) * 5 : undefined);
+  const sessionLimits = sessionLimitsFromIntake(intake, options.asOf);
+  const maxLongRideMinutes = longRideCap(sessionLimits);
+  const unavailable = unavailableFromIntake(intake, options.asOf);
+  const planned = buildSkeleton({
+    start, events, recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
+    ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}), ...(longRideShare.basis === "measured" ? { longRideShare: longRideShare.share } : {}),
+  });
+  // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were.
+  const skeleton = withAbsences(planned, unavailable, recent, held);
+  return {
+    skeleton, events, start, recent, history, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
+    availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
+    longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare,
+  };
+}
+
+/**
+ * What a roadmap is written from and held to for this athlete: where they start, what they train for, their recent weeks, what is in every week
+ * because someone else sets it, the time they have and the longest ride they can fit in. One place, so that asking for a roadmap and accepting
+ * one use the same facts.
+ */
+export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?: boolean } = {}): RoadmapFacts {
+  const limit = longRideCap(built.sessionLimits);
+  // The runs another coach programs are in every week whatever the roadmap says.
+  const run = options.externalRuns ? built.commitments.run ?? 0 : 0;
+  return {
+    start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(run > 0 ? { run } : {}) },
+    // Only a time the athlete gave is a limit. What their own best weeks show is for the coach to read, not a ceiling for the plan.
+    ...(built.availability.stated ? { maxWeeklyMinutes: built.availability.weeklyMinutes } : {}), ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
+    ...(built.longRideShare.basis === "measured" ? { longRideShare: built.longRideShare.share } : {}),
+  };
+}
+
+/**
+ * What the athlete's facts are now, as a change to the roadmap's head: named by the head and the facts, so that the same facts sent again to the same
+ * head are the same change.
+ */
+export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean } = {}): RoadmapChange {
+  const facts = roadmapFactsOf(built, options);
+  const stated = built.availability.stated ? built.availability.weeklyMinutes : undefined;
+  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, stated ?? null, built.unavailable])}`;
+  return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton };
+}

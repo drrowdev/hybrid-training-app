@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  ACTIVITY_SUMMARY_BYTES, DAILY_SUMMARY_BYTES, DAILY_SUMMARY_KEYS, mergeDaily, parseActivity, parseActivityDetail, parseDailyEntries,
-  SLEEP_KEYS, withDetail,
-} from "./parse";
+import { ACTIVITY_SUMMARY_BYTES, parseActivity, parseActivityDetail, withDetail } from "./parse";
 
 const run = {
   activityId: 20250101001,
@@ -116,65 +113,9 @@ describe("activity detail", () => {
   });
 });
 
-describe("daily health", () => {
-  it("reads the days out of a response whatever array holds them", () => {
-    const hrv = { hrvSummaries: [{ calendarDate: "2026-11-20", weeklyAvg: 62, lastNightAvg: 58, status: "BALANCED", baseline: { balancedLow: 50, markerValue: 0.5 }, userProfilePk: 9 }] };
-    expect(parseDailyEntries(hrv)).toEqual([{ day: "2026-11-20", values: {
-      weeklyAvg: 62, lastNightAvg: 58, status: "BALANCED", baseline_balancedLow: 50, baseline_markerValue: 0.5,
-    } }]);
-    expect(parseDailyEntries([{ calendarDate: "2026-11-20", values: { overallStressLevel: 31 } }])[0]!.values)
-      .toEqual({ values_overallStressLevel: 31 });
-  });
-
-  it("merges a sleep summary's inner record with the entry around it", () => {
-    const sleep = { dailySleepSummaries: [{ dailySleepDTO: { calendarDate: "2026-11-20", sleepTimeSeconds: 27000, deepSleepSeconds: 5400, sleepNotes: "bad" }, restingHeartRate: 47 }] };
-    expect(parseDailyEntries(sleep)[0]).toEqual({ day: "2026-11-20", values: { restingHeartRate: 47, sleepTimeSeconds: 27000, deepSleepSeconds: 5400 } });
-  });
-
-  it("keeps status words short and upper-case and drops other text", () => {
-    const [entry] = parseDailyEntries([{ calendarDate: "2026-11-20", status: "LOW", feedback: "Slept badly after the party", mood: "tired" }]);
-    expect(entry!.values).toEqual({ status: "LOW" });
-  });
-
-  it("keeps only the sleep figures the coach reads, so Garmin's account and advice fields never reach the table", () => {
-    const sleep = { dailySleepSummaries: [{ dailySleepDTO: {
-      calendarDate: "2026-11-20", sleepTimeSeconds: 27000, deepSleepSeconds: 5400, avgHeartRate: 52.4, sleepScoreFeedback: "POSITIVE_LONGER",
-      sleepVersion: 2, sleepAlignment_userId: 99, nextSleepNeed_actual: 480, sleepNeed_baseline: 480, retro: false,
-    } }] };
-    const [entry] = parseDailyEntries(sleep, SLEEP_KEYS);
-    expect(entry!.values).toEqual({ sleepTimeSeconds: 27000, deepSleepSeconds: 5400, avgHeartRate: 52.4, sleepScoreFeedback: "POSITIVE_LONGER" });
-    expect(JSON.stringify(parseDailyEntries({ x: [{ calendarDate: "2026-11-20", userId: 5, sleepAlignment: { userId: 9, status: "OK" } }] }))).not.toMatch(/userId|9\b/);
-  });
-
-  it("reads resting heart rate out of the V2 daily summary and keeps no account fields from it", () => {
-    const v2 = { data: [{ calendarDate: "2026-11-20", userProfilePk: 9, uuid: "abc", heartRate: { minValue: 44, maxValue: 171, restingValue: 47, alertCount: 0 },
-      stress: { avgLevel: 31 }, respiration: { avgValue: 14.2, maxValue: 20 }, movement: { steps: { value: 9000 } } }] };
-    expect(parseDailyEntries(v2, DAILY_SUMMARY_KEYS)).toEqual([{ day: "2026-11-20", values: {
-      heartRate_minValue: 44, heartRate_maxValue: 171, heartRate_restingValue: 47, respiration_avgValue: 14.2,
-    } }]);
-  });
-
-  it("skips entries without a calendar day or any numbers", () => {
-    expect(parseDailyEntries([{ weeklyAvg: 1 }, { calendarDate: "2026-11-20" }, { calendarDate: "20-11-2026", a: 1 }, null])).toEqual([]);
-    expect(parseDailyEntries("x")).toEqual([]);
-    expect(parseDailyEntries({ a: 1 })).toEqual([]);
-  });
-
-  it("joins the sources by day in date order and leaves out a source that would overflow the day", () => {
-    const rows = mergeDaily([
-      { kind: "sleep", entries: [{ day: "2026-11-21", values: { a: 1 } }, { day: "2026-11-20", values: { a: 2 } }] },
-      { kind: "hrv", entries: [{ day: "2026-11-20", values: { b: 3 } }] },
-    ]);
-    expect(rows).toEqual([
-      { day: "2026-11-20", summary: { sleep: { a: 2 }, hrv: { b: 3 } } },
-      { day: "2026-11-21", summary: { sleep: { a: 1 } } },
-    ]);
-    const big = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`k${i}`, 1.2345]));
-    const capped = mergeDaily([
-      { kind: "sleep", entries: [{ day: "2026-11-20", values: { a: 1 } }] },
-      { kind: "stress", entries: [{ day: "2026-11-20", values: big }] },
-    ]);
-    expect(capped).toEqual([{ day: "2026-11-20", summary: { sleep: { a: 1 } } }]);
-    expect(JSON.stringify(capped[0]!.summary).length).toBeLessThanOrEqual(DAILY_SUMMARY_BYTES);
+describe("what is not kept", () => {
+  it("has no reader for sleep, variability, stress or a daily summary: the health of the athlete is not parsed or stored", async () => {
+    const parse = await import("./parse");
+    expect(Object.keys(parse).filter((name) => /daily|sleep|hrv|stress|health/i.test(name))).toEqual([]);
   });
 });

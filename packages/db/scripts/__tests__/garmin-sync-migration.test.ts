@@ -55,3 +55,40 @@ describe("ADR 0090: Garmin storage (no database)", () => {
     expect([...down.matchAll(/DROP TABLE IF EXISTS public\.(\w+)/g)].map((match) => match[1])).toEqual([...TABLES].reverse());
   });
 });
+
+describe("ADR 0090 amended: the Garmin daily health store is dropped (no database)", () => {
+  const drop = read("../../drizzle/0173_drop_garmin_daily_health.sql");
+  const back = read("../../rollbacks/0173_drop_garmin_daily_health.down.sql");
+  const statements = drop.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n").split(";").map((statement) => statement.trim()).filter(Boolean);
+
+  it("drops the health table and the column that tracked it, and nothing else", () => {
+    expect(statements).toEqual([
+      "DROP TABLE IF EXISTS public.garmin_daily_health",
+      "ALTER TABLE public.garmin_sync_state DROP COLUMN IF EXISTS last_health_day",
+    ]);
+    expect(statements.join(";")).not.toMatch(/garmin_activities|TRUNCATE|DELETE FROM|CREATE /);
+  });
+
+  it("is journalled as the next migration", () => {
+    const journal = JSON.parse(read("../../drizzle/meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
+    expect(journal.entries.at(-1)).toMatchObject({ idx: 173, tag: "0173_drop_garmin_daily_health" });
+  });
+
+  it("rolls back to the same table, constraints, RLS and grants 0172 made, empty, and adds back only the column", () => {
+    expect(back).toContain("CREATE TABLE IF NOT EXISTS public.garmin_daily_health");
+    expect(back).toContain("PRIMARY KEY (user_id, day)");
+    expect(back).toContain("pg_column_size(summary) <= 16384");
+    expect(back).toContain("ALTER TABLE public.garmin_daily_health ENABLE ROW LEVEL SECURITY;");
+    expect(back).toContain("REVOKE ALL ON public.garmin_daily_health FROM PUBLIC, anon, authenticated;");
+    expect(back).toContain("GRANT SELECT, DELETE ON public.garmin_daily_health TO authenticated;");
+    expect(back).not.toMatch(/GRANT [^;]*(INSERT|UPDATE)/);
+    expect([...back.matchAll(/CREATE POLICY (\w+)\s+ON public\.garmin_daily_health FOR (\w+) USING \(user_id = auth\.uid\(\)\)/g)].map((match) => match[2]).sort()).toEqual(["DELETE", "SELECT"]);
+    expect(back).toContain("ALTER TABLE public.garmin_sync_state ADD COLUMN IF NOT EXISTS last_health_day date;");
+    expect(back).not.toMatch(/INSERT INTO/);
+  });
+
+  it("leaves the schema in TypeScript without the table or the column", () => {
+    const schema = read("../../src/schema/garmin.ts");
+    expect(schema).not.toMatch(/garmin_daily_health|garminDailyHealth|last_health_day|lastHealthDay/);
+  });
+});

@@ -86,7 +86,6 @@ covered table is dropped or an excluded (secret/derived) table leaks in.
   "coach_memory": [],
   "coach_proposals": [],
   "garmin_activities": [],
-  "garmin_daily_health": [],
   "garmin_sync_state": [],
 
   "excluded": {
@@ -148,7 +147,6 @@ instead of a partial file.
 | `coach_memory`               | `coach_memory`               | The coach's append-only memory: what you said or chose, what the app recorded and what the coach proposed (ADR 0088). |
 | `coach_proposals`            | `coach_proposals`            | Each coach proposal with its digest, basis, items and decision (ADR 0088). |
 | `garmin_activities`          | `garmin_activities`          | Activity summaries pulled from Garmin Connect: sport, start, duration, distance and numeric detail (ADR 0090). |
-| `garmin_daily_health`        | `garmin_daily_health`        | Daily sleep, heart-rate variability and stress numbers from Garmin Connect (ADR 0090). |
 | `garmin_sync_state`          | `garmin_sync_state`          | Where the last Garmin pull stopped and its status (ADR 0090). |
 
 ### Independent programs and shared rehab (ADR 0087)

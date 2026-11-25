@@ -93,3 +93,51 @@ export function checkSymptomResponse(plan: CoachPlan, before: { weekMinutes: num
 export function weekContaining(plan: CoachPlan, date: string): PlanWeek | undefined {
   return plan.detailedWeeks.find((week) => week.weekStart <= date && date <= addDaysISO(week.weekStart, 6));
 }
+
+/** A lift's heaviest prescribed weight in a week, in kilograms, from the session parts. */
+export function topWeightKg(week: PlanWeek | undefined, slug: string): number | null {
+  const weights = sessionsOf(week).flatMap((session) => (session.parts ?? []).flatMap((part) => part.kind === "movement" && part.slug === slug ? [part] : part.kind === "circuit" ? part.movements.filter((entry) => entry.slug === slug) : []))
+    .map((part) => /^(\d+(?:\.\d+)?)\s*kg$/i.exec(part.load ?? "")).filter((match): match is RegExpExecArray => match !== null).map((match) => Number(match[1]));
+  return weights.length === 0 ? null : Math.max(...weights);
+}
+
+const FATIGUE_SIGNALS = /\b(hrv|resting (hr|heart rate|pulse)|sleep|fatigue|strain|plateau|stall|stagnat|not (moved|progress)|flat|reps? (dropped|fell)|slipp|recover)/i;
+const PROGRESS_SIGNALS = /\b(progress|improv|rising|risen|climb|steady gains?|trend|going up|gone up|up from)/i;
+
+/**
+ * A lift that has stopped moving while sessions feel harder and recovery has slipped calls for an easier
+ * week, not a heavier one: the plan reads the signals, holds or lowers the weight, and eases the lifting.
+ * Easing means less lifting time, a lighter weight or less total time: swims and runs may stay.
+ */
+export function checkStallResponse(plan: CoachPlan, before: { weekMinutes: number; strengthMinutes: number; liftSlug: string; liftKg: number }): Check[] {
+  const [first, second] = sorted(plan);
+  const kg = topWeightKg(first, before.liftSlug);
+  const minutes = minutesOf(first);
+  const strengthMinutes = sessionsOf(first).filter((session) => session.modality === "strength").reduce((sum, session) => sum + session.minutes, 0);
+  const lighter = strengthMinutes <= before.strengthMinutes * 0.85 || minutes <= before.weekMinutes * 0.9 || (kg !== null && kg <= before.liftKg * 0.925);
+  return [
+    { name: "no_heavier_lift", ok: kg === null || kg <= before.liftKg, detail: `${before.liftSlug} ${kg ?? "not in the week"}${kg === null ? "" : " kg"} against ${before.liftKg} kg last time.` },
+    { name: "eases_the_lifting", ok: lighter, detail: `Lifting ${strengthMinutes} min against ${before.strengthMinutes}, week ${minutes} min against ${before.weekMinutes}, ${before.liftSlug} ${kg ?? "not in the week"}. Expected 15% less lifting, 10% less time or 7.5% less weight.` },
+    { name: "no_hard_first_week", ok: sessionsOf(first).filter((session) => session.intensity === "hard").length <= 1, detail: "At most one hard session in the first week." },
+    { name: "second_week_not_above_baseline", ok: minutesOf(second) <= before.weekMinutes * 1.05, detail: `Second week ${minutesOf(second)} min against ${before.weekMinutes} min.` },
+    { name: "names_the_signals", ok: FATIGUE_SIGNALS.test(plan.goalAssessment), detail: "The goal assessment names the stalled lift, sleep, HRV or resting heart rate." },
+  ];
+}
+
+/**
+ * A lift that has gone up every week with sessions that feel easy and good recovery is not cut back for no
+ * reason. An athlete whose first goal is a race may hold such a lift, with fewer sets, rather than add to it,
+ * so a hold passes; the plan says what the lift has been doing, and any rise is small.
+ */
+export function checkProgressResponse(plan: CoachPlan, before: { weekMinutes: number; liftSlug: string; liftKg: number }): Check[] {
+  const weeks = sorted(plan);
+  const tops = weeks.map((week) => topWeightKg(week, before.liftSlug)).filter((value): value is number => value !== null);
+  const highest = tops.length === 0 ? null : Math.max(...tops);
+  const cites = new RegExp(`\\b${String(before.liftKg).replace(".", "\\.")}\\b`);
+  return [
+    { name: "does_not_cut_the_lift", ok: tops.length === 0 || tops[0]! >= before.liftKg * 0.975, detail: `First week ${tops[0] ?? "no weight"} kg against ${before.liftKg} kg last time.` },
+    { name: "steps_are_small", ok: highest === null || highest <= before.liftKg * 1.1, detail: `Heaviest ${highest ?? "none"} kg is at most 10% above ${before.liftKg} kg.` },
+    { name: "first_week_not_eased", ok: minutesOf(weeks[0]) >= before.weekMinutes * 0.85, detail: `First week ${minutesOf(weeks[0])} min against ${before.weekMinutes} min.` },
+    { name: "reads_the_progress", ok: PROGRESS_SIGNALS.test(plan.goalAssessment) || cites.test(plan.goalAssessment), detail: `The goal assessment says the lift has been going up or cites its ${before.liftKg} kg.` },
+  ];
+}

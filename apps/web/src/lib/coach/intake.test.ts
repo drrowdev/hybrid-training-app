@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assembleCoachContext } from "./context";
-import { intakeToLedger } from "./intake";
+import { commitmentsFromIntake, intakeToLedger } from "./intake";
 import { prepareModelPayload } from "./outbound";
 
 // A fictional intake in the same shape the real one has.
@@ -13,6 +13,7 @@ const intake = {
     },
     { area: "right shoulder", status: "unknown", provenance: "inferred", aggravators: ["SECRET-INFERRED"] },
   ],
+  athlete: { sex: "male", birthYear: 1988, heightCm: 185, trainingYears: 20, trainingBackground: "weight lifting and CrossFit", provenance: "reported" },
   goals: {
     main: "prepare for HYROX", alsoWants: ["keep an aerobic base"], provenance: "reported",
     events: [{ name: "HYROX Open", date: "2027-05-08", target: "under 1:20", provenance: "reported" }, { name: "Guess", date: "2027-06-01", provenance: "inferred" }],
@@ -30,15 +31,27 @@ const intake = {
 const context = assembleCoachContext({
   today: "2026-11-22", profile: { trainingDaysPerWeek: 5, allowsTwoADays: true }, limitations: { read: "ok", active: 0 },
   goals: { priorityEvents: 0, seasons: 0, unstructuredNotes: false }, programs: [], upcoming: [], sessions: [],
-  sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 }, readiness: { latestDate: null },
+  sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 },
 });
 
 describe("intake to memory", () => {
   it("records only what the athlete reported, as the athlete's own standing statements", () => {
     const ledger = intakeToLedger(intake, "2026-11-22");
     expect(ledger.every((entry) => entry.kind === "statement" && entry.source === "athlete" && entry.standing === true)).toBe(true);
-    expect(ledger.map((entry) => entry.topic)).toEqual(["limitation", "goal", "race", "preference", "swim", "schedule"]);
+    expect(ledger.map((entry) => entry.topic)).toEqual(["athlete", "limitation", "goal", "race", "preference", "swim", "schedule"]);
     expect(JSON.stringify(ledger)).not.toMatch(/SECRET/);
+  });
+
+  it("gives the athlete's age, not the birth year, together with sex, height and training background", () => {
+    const athlete = intakeToLedger(intake, "2026-11-22").find((entry) => entry.topic === "athlete");
+    expect(athlete?.data).toEqual({ sex: "male", heightCm: 185, trainingYears: 20, trainingBackground: "weight lifting and CrossFit", age: "37 to 38" });
+    expect(JSON.stringify(athlete)).not.toContain("1988");
+  });
+
+  it("keeps the athlete's details out of the request without health consent", () => {
+    const input = { today: "2026-11-22", context, memory: intakeToLedger(intake, "2026-11-22"), limitations: [] };
+    expect(prepareModelPayload(input, { granted: false }).body).not.toMatch(/weight lifting and CrossFit|185/);
+    expect(prepareModelPayload(input, { granted: true }).body).toMatch(/weight lifting and CrossFit/);
   });
 
   it("keeps the functional facts about a limitation and the body region without its diagnosis label", () => {
@@ -52,6 +65,22 @@ describe("intake to memory", () => {
   it("keeps the athlete's statement that two sessions in a day are allowed as a structured fact, and not the assistant's preference", () => {
     const schedule = intakeToLedger(intake, "2026-11-22").find((entry) => entry.topic === "schedule");
     expect(schedule?.data).toEqual({ swimWithHybridWorkout: "allowed", allowsTwoADays: true, athleteStatement: "fine with two-a-days" });
+  });
+
+  it("reads the weekly minutes the athlete says they commit to, and nothing they only suggested or that is not a modality", () => {
+    const entry = { modality: "mobility", minutesPerWeek: 75, provenance: "reported" };
+    expect(commitmentsFromIntake({ commitments: [entry, { ...entry, modality: "swim", minutesPerWeek: 80 }, { ...entry, minutesPerWeek: 15 }] })).toEqual({ mobility: 90, swim: 80 });
+    expect(commitmentsFromIntake({ commitments: [{ ...entry, provenance: "suggested" }, { ...entry, modality: "bike" }, { ...entry, minutesPerWeek: 0 }, { ...entry, minutesPerWeek: "75" }] })).toEqual({});
+    expect(commitmentsFromIntake({})).toEqual({});
+    expect(commitmentsFromIntake({ commitments: [{ ...entry, held: true }, { ...entry, modality: "swim", minutesPerWeek: 80 }] }, { held: true })).toEqual({ mobility: 75 });
+  });
+
+  it("records the athlete's dated report that nothing restricts them, and only when it is reported and dated", () => {
+    const status = (restrictions: object) => intakeToLedger({ restrictions }, "2026-11-24").filter((entry) => entry.topic === "limitation_status").map((entry) => entry.data);
+    expect(status({ none: true, reportedOn: "2026-11-24", provenance: "reported" })).toEqual([{ restricted: false, reportedOn: "2026-11-24" }]);
+    expect(status({ none: false, reportedOn: "2026-11-24", provenance: "reported" })).toEqual([{ restricted: true, reportedOn: "2026-11-24" }]);
+    expect(status({ none: true, provenance: "reported" })).toEqual([]);
+    expect(status({ none: true, reportedOn: "2026-11-24", provenance: "suggested" })).toEqual([]);
   });
 
   it("DC-K4 keeps the findings out of the request even when the athlete has consented to health data", () => {

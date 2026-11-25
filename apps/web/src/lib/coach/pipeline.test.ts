@@ -12,7 +12,7 @@ function contextInput(overrides: Partial<CoachContextInput> = {}): CoachContextI
     today: "2026-11-21", profile: { trainingDaysPerWeek: 5, allowsTwoADays: false },
     limitations: { read: "ok", active: 1 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
     programs: [{ endsOn: "2027-02-01" }], upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(),
-    loggedRows: 0, rowCap: 1000, swim: { plans: 1 }, readiness: { latestDate: "2026-11-20" }, ...overrides,
+    loggedRows: 0, rowCap: 1000, swim: { plans: 1 }, ...overrides,
   };
 }
 

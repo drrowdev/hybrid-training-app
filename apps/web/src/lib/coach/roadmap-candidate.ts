@@ -1,0 +1,269 @@
+import { addDaysISO } from "@hta/domain";
+import type { TrainingEvent } from "./events";
+import { MODALITIES, type ModalityMinutes } from "./progression-eval";
+import { RAIL_RISE, type RisePolicy } from "./rise";
+import { baselineFrom, heldToRamp, mondayOf, phasesOf, longRideRoom, weeksBetween, withCommitments, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
+
+export const BASES = ["stated", "measured", "derived", "assumed", "unknown"] as const;
+/** Where a number a phase rests on comes from, so that an assumption is never taken for a fact. */
+export type Basis = (typeof BASES)[number];
+export const ROLES: readonly SkeletonKind[] = ["build", "deload", "taper", "recovery", "return"];
+
+/**
+ * One stretch of the plan as the coach proposes it: what it is for, and where the athlete's typical week is to be by its end. The numbers are a
+ * proposal. How a week gets there, and what the athlete's own limits allow of it, is for code to work out and say.
+ */
+export type PhaseIntent = {
+  id: string;
+  role: SkeletonKind;
+  /** A Monday. */
+  from: string;
+  /** A Sunday, or the day of the last event for the last phase. */
+  until: string;
+  /** In the coach's words, for the athlete. Code never reads it, so it cannot argue a phase past a check. */
+  objective: string;
+  /** The typical week at the end of the phase, in minutes by modality. A modality left out stays where it was. */
+  targets: Partial<ModalityMinutes>;
+  /** The longest ride at the end of the phase, in minutes. */
+  longRide?: number;
+  /** What the phase must not give up first when the athlete's time is short: the application takes minutes from the other modalities, in proportion, and only then from these. */
+  protect?: (keyof ModalityMinutes)[];
+  basis: Basis;
+};
+
+/** What an event asks of the athlete before it, at one level. A figure left out is one the coach did not give. */
+export type DoseLevel = {
+  /** The longest single session of the event's own kind, in minutes. */
+  longestSessionMinutes?: number;
+  /** Minutes a week of the modality in the weeks before the event, in the busiest of them. */
+  peakWeekMinutes?: number;
+  /** Sessions of the modality in the busiest week. */
+  sessionsPerWeek?: number;
+};
+
+/**
+ * What the coach says an event asks of this athlete: the least that is reasonable to arrive prepared and what it recommends, with where the numbers
+ * come from. The weeks are not worked out from it: it is measured against the weeks, and the athlete is told where they fall short.
+ */
+export type EventDose = {
+  /** The date of the event it is for. */
+  event: string;
+  modality: keyof ModalityMinutes;
+  minimum: DoseLevel;
+  recommended: DoseLevel;
+  basis: Basis;
+  /** In the coach's words, for the athlete. Code never reads it. */
+  why: string;
+};
+
+/** What the coach proposes for the whole plan: phases in order, from the start to the last event. */
+/** `assumptions` and `tradeoffs` are the coach's words for the athlete. Code never reads them. */
+export type RoadmapCandidate = { id: string; phases: PhaseIntent[]; doses?: EventDose[]; assumptions?: string[]; tradeoffs?: string[] };
+
+/** What the athlete's own record and statements require of any plan, whoever wrote it. */
+export type RoadmapFacts = {
+  /** A Monday. */
+  start: string;
+  events: readonly TrainingEvent[];
+  /** The athlete's recent complete weeks by modality, oldest first. */
+  recent: readonly Partial<ModalityMinutes>[];
+  /** Minutes a week of a modality that is in every week because someone else sets it. */
+  held?: Partial<ModalityMinutes>;
+  /** The most minutes a week the athlete can train, on the clock. */
+  maxWeeklyMinutes?: number;
+  /** The longest single ride they can fit in. */
+  maxLongRideMinutes?: number;
+  /** The most of a week's riding its longest ride may be, from the athlete's own long-ride weeks; the default when not given. */
+  longRideShare?: number;
+  /** Where the athlete is now when that is not their typical week: the last week they lived, for a plan that carries on from weeks already gone. */
+  level?: Partial<ModalityMinutes>;
+};
+
+/** What code did to a proposed week and why: the proposal is never silently changed. */
+/** `of` says the entry is the week's longest ride rather than its minutes. */
+export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; of?: "long ride"; because: "ramp" | "weekly time" | "held" | "session limit" | "riding share" | "easier" };
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
+const round5 = (value: number) => Math.round(value / 5) * 5;
+const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum + minutes[key], 0);
+const zero = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
+const filled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(Math.max(0, minutes[key] ?? 0))])) as ModalityMinutes;
+const MAX_TARGET_MINUTES = 3000;
+
+const racedDates = (events: readonly TrainingEvent[]) => [...new Set(events.filter((event) => event.priority !== "C").map((event) => event.date))].sort();
+
+/** What is wrong with a candidate as a plan from the start to the last event, in words. Empty when it is one. Never depends on what it says of itself. */
+export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[] {
+  const errors: string[] = [];
+  const races = racedDates(facts.events);
+  const lastRace = races.at(-1);
+  if (!lastRace) return ["There is no event to plan towards."];
+  if (typeof candidate !== "object" || candidate === null || !Array.isArray((candidate as RoadmapCandidate).phases) || (candidate as RoadmapCandidate).phases.length === 0) return ["The candidate has no phases."];
+  const phases = (candidate as RoadmapCandidate).phases;
+  const ids = new Set<string>();
+  phases.forEach((phase, index) => {
+    const at = `Phase ${index + 1}`;
+    if (typeof phase !== "object" || phase === null) { errors.push(`${at} is not a phase.`); return; }
+    if (typeof phase.id !== "string" || phase.id === "" || ids.has(phase.id)) errors.push(`${at} has no unique id.`);
+    ids.add(String(phase.id));
+    if (!ROLES.includes(phase.role)) errors.push(`${at} has no role of ${ROLES.join(", ")}.`);
+    if (!BASES.includes(phase.basis)) errors.push(`${at} does not say where its numbers come from (${BASES.join(", ")}).`);
+    if (typeof phase.objective !== "string" || phase.objective.trim() === "") errors.push(`${at} does not say what it is for.`);
+    if (!isDate(phase.from) || !isDate(phase.until)) { errors.push(`${at} has no dates as YYYY-MM-DD.`); return; }
+    if (phase.until < phase.from) errors.push(`${at} ends before it starts.`);
+    if (weekday(phase.from) !== 1) errors.push(`${at} does not start on a Monday.`);
+    if (index < phases.length - 1 && weekday(phase.until) !== 0) errors.push(`${at} does not end on a Sunday.`);
+    for (const [key, value] of Object.entries(phase.targets ?? {})) {
+      if (!MODALITIES.includes(key as never) || typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_TARGET_MINUTES) errors.push(`${at} has a target for ${key} that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
+    }
+    if (phase.protect !== undefined && (!Array.isArray(phase.protect) || phase.protect.some((key) => !MODALITIES.includes(key)))) errors.push(`${at} protects something that is not one of ${MODALITIES.join(", ")}.`);
+    if (phase.longRide !== undefined && (typeof phase.longRide !== "number" || !Number.isFinite(phase.longRide) || phase.longRide < 0 || phase.longRide > MAX_TARGET_MINUTES)) errors.push(`${at} has a long ride that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
+  });
+  if (errors.length > 0) return errors;
+  if (phases[0]!.from !== facts.start) errors.push(`The plan starts ${facts.start}, the first phase ${phases[0]!.from}.`);
+  phases.forEach((phase, index) => { if (index > 0 && phase.from !== addDaysISO(phases[index - 1]!.until, 1)) errors.push(`${phase.id} does not follow ${phases[index - 1]!.id} directly.`); });
+  if (phases.at(-1)!.until !== lastRace) errors.push(`The plan ends ${lastRace}, the last phase ${phases.at(-1)!.until}.`);
+  for (const race of races) {
+    const holding = phases.find((phase) => phase.from <= mondayOf(race) && mondayOf(race) <= phase.until);
+    if (!holding) errors.push(`The event on ${race} falls in no phase.`);
+    else if (holding.role !== "taper") errors.push(`The week of the event on ${race} is in ${holding.id}, which is not a taper.`);
+  }
+  return errors;
+}
+
+const LEVEL_KEYS = ["longestSessionMinutes", "peakWeekMinutes", "sessionsPerWeek"] as const;
+const MAX_SESSIONS_PER_WEEK = 14;
+
+/**
+ * The doses of a candidate that are what a dose is, and why any other was left out. A dose is advice and never refuses a candidate, but one that
+ * cannot be read is said to be dropped and is never repaired: it is for an event that is still to come, in a modality, with figures in range and a
+ * minimum no higher than what is recommended.
+ */
+export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDose[]; dropped: string[] } {
+  if (doses === undefined) return { doses: [], dropped: [] };
+  if (!Array.isArray(doses)) return { doses: [], dropped: ["doses are not a list"] };
+  const events = new Set(facts.events.filter((event) => event.priority !== "C").map((event) => event.date));
+  const kept: EventDose[] = [];
+  const dropped: string[] = [];
+  doses.forEach((raw, index) => {
+    const at = `dose ${index + 1}`;
+    const dose = raw as Partial<EventDose> | null;
+    if (typeof dose !== "object" || dose === null) { dropped.push(`${at} is not a dose`); return; }
+    const problem = ((): string | undefined => {
+      if (typeof dose.event !== "string" || !events.has(dose.event)) return "is not for an event that is still to come";
+      if (typeof dose.modality !== "string" || !MODALITIES.includes(dose.modality as never)) return `has no modality of ${MODALITIES.join(", ")}`;
+      if (!BASES.includes(dose.basis as never)) return "does not say where its numbers come from";
+      if (typeof dose.why !== "string" || dose.why.trim() === "") return "does not say why";
+      for (const level of ["minimum", "recommended"] as const) {
+        const given = dose[level];
+        if (typeof given !== "object" || given === null) return `has no ${level}`;
+        for (const key of LEVEL_KEYS) {
+          const value = given[key];
+          const most = key === "sessionsPerWeek" ? MAX_SESSIONS_PER_WEEK : MAX_TARGET_MINUTES;
+          if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > most)) return `has a ${key} in its ${level} that is not between 0 and ${most}`;
+        }
+      }
+      for (const key of LEVEL_KEYS) if (dose.minimum![key] !== undefined && dose.recommended![key] !== undefined && dose.minimum![key]! > dose.recommended![key]!) return `has a minimum ${key} above what it recommends`;
+      return undefined;
+    })();
+    if (problem) dropped.push(`${at} ${problem}`);
+    else kept.push({ event: dose.event!, modality: dose.modality!, minimum: dose.minimum!, recommended: dose.recommended!, basis: dose.basis!, why: dose.why! });
+  });
+  return { doses: kept, dropped };
+}
+/**
+ * The weeks a candidate comes to for an athlete: each phase's weeks step from where the athlete is towards its targets, never faster than the
+ * athlete's recent weeks allow, never over the time they have, never under what is held, never past their longest ride. What the proposal asked
+ * for and what the week became are both kept. Pure and deterministic; assumes `checkCandidate` passes.
+ */
+export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise: RisePolicy = RAIL_RISE): { skeleton: Skeleton; reconciled: Reconciliation[] } {
+  const races = racedDates(facts.events);
+  const lastRace = races.at(-1)!;
+  const weekCount = weeksBetween(facts.start, mondayOf(lastRace)) + 1;
+  const held = filled(facts.held ?? {});
+  const heldKeys = MODALITIES.filter((key) => held[key] > 0);
+  const cap = facts.maxWeeklyMinutes ?? Infinity;
+  const limit = facts.maxLongRideMinutes ?? Infinity;
+  const baseline = baselineFrom(facts.recent);
+  const sequence: ModalityMinutes[] = facts.recent.map(filled);
+  const reconciled: Reconciliation[] = [];
+  const weeks: SkeletonWeek[] = [];
+  // The athlete's typical week with what is held in it, as big as their weeks show and only mixed differently.
+  let level: ModalityMinutes = facts.level ? filled(facts.level) : filled(withCommitments(baseline, held));
+  let previousLong: number | undefined;
+
+  for (const phase of candidate.phases) {
+    const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
+    const from = { ...level };
+    const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
+    const easier = phase.role === "deload" || phase.role === "taper" || phase.role === "recovery";
+    inPhase.forEach((weekStart, step) => {
+      const note = (key: keyof ModalityMinutes, wanted: number, used: number, because: Reconciliation["because"]) => { if (Math.abs(wanted - used) >= 10) reconciled.push({ weekStart, modality: key, proposed: wanted, used, because }); };
+      // Each week of a phase is a step of the way from where the athlete was to where the phase ends, up or down.
+      const proposed = zero();
+      for (const key of MODALITIES) {
+        const stepped = round5(from[key] + ((target[key] - from[key]) * (step + 1)) / inPhase.length);
+        // An easier week is lighter than the week it eases from, in every modality, whatever was proposed for it.
+        proposed[key] = easier ? Math.min(stepped, level[key]) : stepped;
+        if (easier) note(key, stepped, proposed[key], "easier");
+        if (held[key] > proposed[key]) { note(key, proposed[key], held[key], "held"); proposed[key] = held[key]; }
+      }
+      // A step is taken from the last two weeks of the plan, as the audit reads it, and from the athlete's own weeks only for the first.
+      const ramped = { ...heldToRamp(proposed, sequence, weeks.length > 0 ? weeks.slice(-2).map((week) => week.minutes) : sequence.slice(-2), rise) };
+      for (const key of MODALITIES) note(key, proposed[key], ramped[key], "ramp");
+      const minutes = { ...ramped };
+      for (const key of heldKeys) minutes[key] = Math.max(minutes[key], held[key]);
+      // The week is no bigger than the ramp allowed or than the time they have; what is not held gives way, what the phase protects last.
+      const fitted = fitTo(minutes, held, phase.protect ?? [], Math.min(cap, total(ramped)));
+      for (const key of MODALITIES) minutes[key] = fitted[key];
+      for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], held[key])) note(key, Math.max(ramped[key], held[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");
+      let longRide: number | undefined;
+      if (phase.longRide !== undefined && minutes.bike > 0) {
+        const start = previousLong ?? longRideRoom(minutes.bike, facts.longRideShare);
+        const wanted = round5(start + ((phase.longRide - start) * (step + 1)) / inPhase.length);
+        longRide = Math.max(0, Math.min(wanted, limit, longRideRoom(minutes.bike, facts.longRideShare)));
+        if (longRide < wanted - 9) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride", because: wanted > limit ? "session limit" : "riding share" });
+        previousLong = longRide;
+      }
+      const race = races.some((date) => date >= weekStart && date <= addDaysISO(weekStart, 6));
+      weeks.push({ weekStart, kind: phase.role, race, phase: 0, minutes, total: total(minutes), effort: total(minutes), ...(longRide !== undefined ? { longRide } : {}) });
+      sequence.push(minutes);
+      level = minutes;
+    });
+  }  const phases = phasesOf(weeks, lastRace);
+  return { skeleton: { weeks, phases, baseline: { ...filled(baseline), total: baseline.total, effort: baseline.total }, ...(facts.longRideShare !== undefined ? { longRideShare: facts.longRideShare } : {}) }, reconciled };
+}
+
+/** A short name for a value that is the same whenever the value is the same, so that the same change sent twice is recognised without anyone keeping a counter. */
+export function stableId(value: unknown): string {
+  const text = JSON.stringify(value);
+  let hash = 5381;
+  for (let index = 0; index < text.length; index++) hash = ((hash * 33) ^ text.charCodeAt(index)) >>> 0;
+  return hash.toString(16).padStart(8, "0");
+}
+
+/**
+ * A week brought down to `room` minutes: what is above each modality's floor (what is held) gives way in proportion, in fives, first in the modalities
+ * the phase does not protect and only then in those it does. Nothing goes below a floor, and a week already within `room` is left as it is.
+ */
+export function fitTo(minutes: ModalityMinutes, floors: ModalityMinutes, protect: readonly (keyof ModalityMinutes)[], room: number): ModalityMinutes {
+  const out = { ...minutes };
+  const free = (key: keyof ModalityMinutes) => Math.max(0, out[key] - floors[key]);
+  for (const keys of [MODALITIES.filter((key) => !protect.includes(key)), MODALITIES.filter((key) => protect.includes(key))]) {
+    const over = total(out) - room;
+    const available = keys.reduce((sum, key) => sum + free(key), 0);
+    if (over <= 0) break;
+    if (available <= 0) continue;
+    const share = Math.max(0, available - over) / available;
+    for (const key of keys) out[key] = floors[key] + round5(free(key) * share);
+    // Rounding can leave the week a few minutes over: take them five at a time from the biggest still above its floor.
+    while (total(out) > room) {
+      const giver = keys.reduce((a, b) => (free(b) > free(a) ? b : a));
+      if (free(giver) < 5) break;
+      out[giver] -= 5;
+    }
+  }
+  return out;
+}

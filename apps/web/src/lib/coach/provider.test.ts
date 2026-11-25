@@ -12,7 +12,7 @@ const context = assembleCoachContext({
   goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
   programs: [{ endsOn: "2027-01-10" }],
   upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000,
-  swim: { plans: 1 }, readiness: { latestDate: "2026-11-21" },
+  swim: { plans: 1 },
 });
 const input: ModelInput = {
   today: "2026-11-22", context, memory: [], limitations: [{ label: "deep squat", patterns: ["squat"] }],
@@ -147,6 +147,16 @@ describe("coach provider", () => {
     const late = await failure(askCoach(config, callWith(), { send: slow.send, sleep: noSleep, ledger: memoryLedger() }));
     expect(late.code).toBe("timeout");
     for (const message of [error.message, late.message]) expect(message).not.toMatch(/secret-key|squat|2026-11-22/);
+  });
+
+  it("retries a dropped connection and names its code, never the content", async () => {
+    const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+    const recovered = fakeSend(reset, ok());
+    expect((await askCoach(config, callWith(), { send: recovered.send, sleep: noSleep, ledger: memoryLedger() })).text).toBe('{"ok":true}');
+    expect(recovered.seen).toHaveLength(2);
+    const gone = fakeSend(reset, reset, reset);
+    const error = await failure(askCoach(config, callWith(), { send: gone.send, sleep: noSleep, ledger: memoryLedger() }));
+    expect([error.code, error.message]).toEqual(["http", "The model could not be reached (ECONNRESET)."]);
   });
 
   it("treats an empty or cut-off reply as a failure but still counts its cost", async () => {

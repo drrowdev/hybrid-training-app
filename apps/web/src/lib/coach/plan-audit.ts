@@ -1,5 +1,7 @@
 import { addDaysISO } from "@hta/domain";
-import { DAYS, type CoachPlan, type Day, type PlanPhase, type PlanSession, type PlanWeek } from "./plan-eval";
+import { absentWeek, limitOn, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
+import { RISE_WARN_NOTE } from "./rise";
+import { DAYS, type CoachPlan, type Day, type Modality, type PlanPhase, type PlanSession, type PlanWeek } from "./plan-eval";
 
 export type Scope = "macro" | "meso" | "micro" | "baseline" | "grounding";
 export type Level = "fail" | "warn" | "info";
@@ -10,7 +12,22 @@ export type AuditTerm = { label: string; pattern: string };
 
 export type AuditFacts = {
   planStart: string;
-  races: { date: string; name: string }[];
+  /** `modality` is what the race day is done in; a HYROX race when not given. */
+  races: { date: string; name: string; modality?: Modality }[];
+  /** The longest a session of a modality may be before it is a finding, in minutes, where it is not the 120 of any session: a long ride. */
+  maxSessionMinutes?: Partial<Record<Modality, number>>;
+  /** What the athlete said they cannot fit in: no session of the kind is longer on those days. */
+  sessionLimits?: readonly SessionLimit[];
+  /** Dates the athlete said they cannot do a kind of training, or any: no session of it is on them. */
+  unavailable?: readonly Unavailable[];
+  /** What the first week is read against when the plan does not start from the athlete's typical week: the larger of the last two weeks they lived, for a plan carried on from weeks gone by. */
+  startFromMinutes?: number;
+  /** From this rise on a week or phase fails, in place of the fixed ones below; those then only warn. A first week above the recent weeks fails from here too. */
+  riseFail?: number;
+  /** The most minutes a week the athlete said they can train, when they said it. An assumed amount is not held against the plan. */
+  statedWeeklyMinutes?: number;
+  /** How far above the recent week the peak phase may be before it is a finding, as a multiple; 1.3 when not given. A plan for a long event needs more. */
+  peakAllowance?: number;
   /** Mean weekly minutes over the last complete weeks, from the app and the watch together. */
   baselineWeekMinutes: number | null;
   maxTrainingDays: number;
@@ -30,6 +47,8 @@ export type AuditFacts = {
 const RAMP_WARN = 1.15;
 const RAMP_FAIL = 1.25;
 const RAMP_FLOOR_MINUTES = 30;
+/** What a ramp warning says of its guideline: a convention, so that it is not read as evidence. A fail says nothing of it. */
+const guideline = (level: "fail" | "warn") => (level === "warn" ? `; the ${Math.round((RAMP_WARN - 1) * 100)}% guideline is ${RISE_WARN_NOTE}` : "");
 /** A session this long or longer counts towards a heavy double; shorter ones are add-ons to a session. */
 const DOUBLE_MIN_MINUTES = 30;
 const BASELINE_LOW = 0.7;
@@ -37,9 +56,15 @@ const BASELINE_HIGH = 1.15;
 const PEAK_LOW = 0.8;
 const PEAK_HIGH = 1.3;
 const HOURS_TOLERANCE = 0.25;
+
 const RACE_WEEK_WARN = 0.8;
-/** A taper phase, race day included, should sit clearly below the build before it. */
-const TAPER_MAX_SHARE = 0.8;
+/** A week may go this far over the time the athlete said they have before it fails: a tenth, and at least the half hour by which the skeleton itself can pass a small cap, in rounding and a first step. */
+const STATED_TIME_SLACK = 0.1;
+const STATED_TIME_SLACK_MINUTES = 30;
+/** A taper phase should sit clearly below the build before it, in training time: an event is not training load, however long it takes. */
+export const TAPER_MAX_SHARE = 0.8;
+/** The phase after an event is at most this share of the weekly hours of the phase before it. */
+export const RECOVERY_MAX_SHARE = 0.75;
 const MAX_SESSION_MINUTES = 120;
 const MIN_SESSION_MINUTES = 10;
 const NEGATION = /\b(no|not|never|avoid|without|omit|skip|don't|do not|hold|held)\b[^.;:]{0,30}$/i;
@@ -47,7 +72,8 @@ const NEGATION = /\b(no|not|never|avoid|without|omit|skip|don't|do not|hold|held
 const weekdayOf = (date: string): Day => DAYS[(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7]!;
 const sessionsOf = (week: PlanWeek): PlanSession[] => DAYS.flatMap((day) => week.days[day] ?? []);
 const weeksOf = (plan: CoachPlan): PlanWeek[] => plan.detailedWeeks;
-const minutesOf = (week: PlanWeek) => sessionsOf(week).reduce((sum, session) => sum + session.minutes, 0);
+/** The week's training time. An event's own time is kept apart from it: it says nothing about how hard the athlete is training. */
+const minutesOf = (week: PlanWeek) => sessionsOf(week).reduce((sum, session) => sum + (session.race ? 0 : session.minutes), 0);
 const raceOf = (week: PlanWeek, races: AuditFacts["races"]) =>
   races.find((race) => race.date >= week.weekStart && race.date <= addDaysISO(week.weekStart, 6));
 const isRecoveryPhase = (phase: PlanPhase) => /recover|taper|deload|return/i.test(phase.name);
@@ -75,12 +101,12 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     if (reference && phase.weeklyHours >= reference.weeklyHours) {
       add("fail", "no_taper", `The phase holding ${race.name} (${phase.weeklyHours} h) is not lighter than the build before it (${reference.name}, ${reference.weeklyHours} h).`);
     } else if (reference && phase.weeklyHours > reference.weeklyHours * TAPER_MAX_SHARE && !weeksOf(plan).some((week) => raceOf(week, [race]))) {
-      add("warn", "shallow_taper", `The phase holding ${race.name} is ${(phase.weeklyHours / reference.weeklyHours * 100).toFixed(0)}% of the build before it (${phase.weeklyHours} h against ${reference.weeklyHours} h), race day included.`);
+      add("warn", "shallow_taper", `The phase holding ${race.name} is ${(phase.weeklyHours / reference.weeklyHours * 100).toFixed(0)}% of the build before it (${phase.weeklyHours} h against ${reference.weeklyHours} h); the ${Math.round(TAPER_MAX_SHARE * 100)}% guideline is ${RISE_WARN_NOTE}.`);
     }
     const previous = phases[index - 1];
     const after = phases[index + 1];
-    if (raceIndex < facts.races.length - 1 && after && previous && after.weeklyHours > previous.weeklyHours * 0.75) {
-      add("warn", "shallow_recovery", `After ${race.name} the next phase is ${after.weeklyHours} h against ${previous.weeklyHours} h before it.`);
+    if (raceIndex < facts.races.length - 1 && after && previous && after.weeklyHours > previous.weeklyHours * RECOVERY_MAX_SHARE) {
+      add("warn", "shallow_recovery", `After ${race.name} the next phase is ${after.weeklyHours} h against ${previous.weeklyHours} h before it; the ${Math.round(RECOVERY_MAX_SHARE * 100)}% guideline is ${RISE_WARN_NOTE}.`);
     }
   });
 
@@ -90,7 +116,10 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     // Against the higher of the last two phases, so a rebuild after a light phase is not read as a jump.
     const reference = Math.max(previous.weeklyHours, phases[index - 2]?.weeklyHours ?? 0);
     const ratio = phase.weeklyHours / reference;
-    if (ratio > RAMP_WARN) add(ratio > RAMP_FAIL ? "fail" : "warn", "phase_ramp", `${phase.name} is ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two phases before it.`);
+    if (ratio > RAMP_WARN) {
+      const level = ratio > (facts.riseFail ?? RAMP_FAIL) ? "fail" : "warn";
+      add(level, "phase_ramp", `${phase.name} is ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two phases before it${guideline(level)}.`);
+    }
   });
 
   if (facts.baselineWeekMinutes !== null) {
@@ -98,8 +127,15 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     const peak = Math.max(...phases.map((phase) => phase.weeklyHours));
     const note = `Peak phase ${peak.toFixed(1)} h against a recent ${baselineHours.toFixed(1)} h a week.`;
     if (peak < baselineHours * PEAK_LOW) add("warn", "peak_below_baseline", note);
-    else if (peak > baselineHours * PEAK_HIGH) add("warn", "peak_above_baseline", note);
+    else if (peak > baselineHours * (facts.peakAllowance ?? PEAK_HIGH)) add("warn", "peak_above_baseline", note);
   }
+}
+
+/** Whether the plan details every week the phase holds. */
+function fullyDetailed(phase: PlanPhase, weeks: readonly PlanWeek[]): boolean {
+  const have = new Set(weeks.map((week) => week.weekStart));
+  for (let start = addDaysISO(phase.startDate, -DAYS.indexOf(weekdayOf(phase.startDate))); start <= phase.endDate; start = addDaysISO(start, 7)) if (!have.has(start)) return false;
+  return true;
 }
 
 function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
@@ -109,18 +145,29 @@ function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
   if (weeks.length === 0) return add("fail", "no_detailed_weeks", "The plan has no detailed weeks.");
 
   if (weeks[0]!.weekStart !== facts.planStart) add("fail", "first_week", `The first detailed week starts ${weeks[0]!.weekStart}, not ${facts.planStart}.`);
+  const unavailable = facts.unavailable ?? [];
+  // The weeks the athlete said they cannot train in part are not judged, and are not the weeks another is read against.
+  const live = weeks.filter((week) => !absentWeek(unavailable, week.weekStart));
   weeks.forEach((week, index) => {
     if (index > 0 && week.weekStart !== addDaysISO(weeks[index - 1]!.weekStart, 7)) add("fail", "week_gap", `Detailed week ${week.weekStart} does not follow ${weeks[index - 1]!.weekStart}.`);
     const minutes = minutesOf(week);
-    const previous = weeks[index - 1];
-    if (previous && !raceOf(previous, facts.races) && !raceOf(week, facts.races)) {
+    if (facts.statedWeeklyMinutes !== undefined && minutes > facts.statedWeeklyMinutes) {
+      const over = minutes > facts.statedWeeklyMinutes + Math.max(facts.statedWeeklyMinutes * STATED_TIME_SLACK, STATED_TIME_SLACK_MINUTES);
+      add(over ? "fail" : "warn", "over_stated_time", `Week ${week.weekStart} is ${minutes} min, the athlete said they have ${facts.statedWeeklyMinutes}.`);
+    }
+    const before = live.filter((entry) => entry.weekStart < week.weekStart);
+    const previous = before.at(-1);
+    if (previous && !absentWeek(unavailable, week.weekStart) && !raceOf(previous, facts.races) && !raceOf(week, facts.races)) {
       // Against the higher of the last two weeks, and only for a rise of more than half an hour, so a rebuild after a light week or a small base is not read as a jump.
-      const reference = Math.max(minutesOf(previous), weeks[index - 2] ? minutesOf(weeks[index - 2]!) : 0);
+      const reference = Math.max(minutesOf(previous), before.at(-2) ? minutesOf(before.at(-2)!) : 0);
       const ratio = minutes / reference;
-      if (ratio > RAMP_WARN && minutes - reference > RAMP_FLOOR_MINUTES) add(ratio > RAMP_FAIL ? "fail" : "warn", "week_ramp", `Week ${week.weekStart} is ${minutes} min, ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two weeks before.`);
+      if (ratio > RAMP_WARN && minutes - reference > RAMP_FLOOR_MINUTES) {
+        const level = ratio > (facts.riseFail ?? RAMP_FAIL) ? "fail" : "warn";
+        add(level, "week_ramp", `Week ${week.weekStart} is ${minutes} min, ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two weeks before${guideline(level)}.`);
+      }
     }
     const phase = phases.find((entry) => entry.startDate <= week.weekStart && week.weekStart <= entry.endDate);
-    if (phase) {
+    if (phase && !fullyDetailed(phase, weeks) && !absentWeek(unavailable, week.weekStart)) {
       const ratio = minutes / (phase.weeklyHours * 60);
       if (Math.abs(ratio - 1) > HOURS_TOLERANCE) add("warn", "phase_hours_mismatch", `Week ${week.weekStart} is ${minutes} min but ${phase.name} says ${phase.weeklyHours} h.`);
     }
@@ -131,11 +178,24 @@ function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     if (swims < facts.minSwimsPerWeek && !raceOf(week, facts.races)) add("warn", "swims_below_minimum", `Week ${week.weekStart} has ${swims} swims, the athlete wants ${facts.minSwimsPerWeek}.`);
   });
 
+  for (const phase of phases) {
+    if (!fullyDetailed(phase, weeks)) continue;
+    const own = live.filter((week) => phase.startDate <= week.weekStart && week.weekStart <= phase.endDate);
+    if (own.length === 0) continue;
+    const mean = own.reduce((sum, week) => sum + minutesOf(week), 0) / own.length;
+    // A phase's hours are the mean of its weeks, so a phase whose every week is detailed is judged as that mean, and its weeks are not each held to it: a taper steps down by design.
+    // The tolerance is the one a single week has, since the weeks it is the mean of may each differ from their budget by what the budget check allows.
+    if (Math.abs(mean / (phase.weeklyHours * 60) - 1) > HOURS_TOLERANCE) add("warn", "phase_hours_mismatch", `${phase.name} says ${phase.weeklyHours} h a week but its ${own.length} week${own.length === 1 ? "" : "s"} average ${Math.round(mean)} min.`);
+  }
+
   if (facts.baselineWeekMinutes !== null) {
     const first = minutesOf(weeks[0]!);
-    const ratio = first / facts.baselineWeekMinutes;
-    const detail = `First week ${first} min against a recent ${facts.baselineWeekMinutes} min a week (${(ratio * 100).toFixed(0)}%).`;
-    if (ratio > BASELINE_HIGH) add("fail", "load_jump_from_baseline", detail);
+    const reference = facts.startFromMinutes ?? facts.baselineWeekMinutes;
+    const ratio = first / reference;
+    const detail = `First week ${first} min against ${facts.startFromMinutes !== undefined ? "the last weeks" : "a recent"} ${reference} min a week (${(ratio * 100).toFixed(0)}%).`;
+    // A rise of half an hour or less is a start from a small base, as in the week-to-week ramp, and not a jump.
+    if (ratio > (facts.riseFail ?? BASELINE_HIGH) && first - reference > RAMP_FLOOR_MINUTES) add("fail", "load_jump_from_baseline", detail);
+    else if (facts.riseFail !== undefined && ratio > BASELINE_HIGH && first - reference > RAMP_FLOOR_MINUTES) add("warn", "load_jump_from_baseline", `${detail} The ${Math.round((BASELINE_HIGH - 1) * 100)}% guideline is ${RISE_WARN_NOTE}.`);
     else if (ratio < BASELINE_LOW) add("warn", "load_drop_from_baseline", detail);
   }
 }
@@ -158,7 +218,10 @@ function micro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
       if (sessions.filter((session) => session.intensity !== "easy" && session.minutes >= DOUBLE_MIN_MINUTES).length > 1) add("warn", "heavy_double", `${week.weekStart} ${day} pairs two sessions that are not easy.`);
       for (const session of sessions) {
         const isRace = raced?.date === addDaysISO(week.weekStart, DAYS.indexOf(day));
-        if (!isRace && session.minutes > MAX_SESSION_MINUTES) add("warn", "long_session", `${week.weekStart} ${day}: ${session.minutes} min.`);
+        if (!isRace && unavailableOn(facts.unavailable ?? [], session.modality, addDaysISO(week.weekStart, DAYS.indexOf(day)))) add("fail", "scheduled_while_unavailable", `${week.weekStart} ${day}: a ${session.modality} session on a day the athlete said they cannot do it.`);
+        const limit = isRace ? null : limitOn(facts.sessionLimits ?? [], session.modality, day);
+        if (limit !== null && session.minutes > limit) add("fail", "over_session_limit", `${week.weekStart} ${day}: a ${session.modality} session of ${session.minutes} min, the athlete can fit in ${limit}.`);
+        if (!isRace && session.minutes > (facts.maxSessionMinutes?.[session.modality] ?? MAX_SESSION_MINUTES)) add("warn", "long_session", `${week.weekStart} ${day}: ${session.minutes} min.`);
         for (const term of facts.restricted) {
           const match = new RegExp(term.pattern, "i").exec(session.title);
           if (match && !NEGATION.test(session.title.slice(0, match.index))) add("fail", "restricted_movement", `${week.weekStart} ${day} mentions ${term.label}: "${match[0]}".`);
@@ -186,17 +249,23 @@ function micro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     if (raced) {
       const day = weekdayOf(raced.date);
       const raceSessions = week.days[day] ?? [];
-      if (!raceSessions.some((session) => session.modality === "hyrox" && session.intensity === "hard")) add("fail", "race_not_scheduled", `${raced.name} on ${raced.date} (${day}) is not a hard hyrox session.`);
+      const raceModality = raced.modality ?? "hyrox";
+      if (!raceSessions.some((session) => session.modality === raceModality && session.intensity === "hard")) add("fail", "race_not_scheduled", `${raced.name} on ${raced.date} (${day}) is not a hard ${raceModality} session.`);
       const dayIndex = DAYS.indexOf(day);
       const before = dayIndex === 0 ? weeks[index - 1]?.days.Sun : week.days[DAYS[dayIndex - 1]!];
-      if ((before ?? []).some((session) => session.minutes > 30 || session.intensity !== "easy")) add("warn", "day_before_race", `The day before ${raced.name} is not rest or a short easy session.`);
-      const previousWeek = weeks[index - 1];
+      const heavy = (before ?? []).filter((session) => session.minutes > 30 || session.intensity !== "easy");
+      // A run another coach programs is not the head coach's to move, so it is noted and not held against the plan.
+      if (heavy.some((session) => !session.external)) add("warn", "day_before_race", `The day before ${raced.name} is not rest or a short easy session.`);
+      else if (heavy.length > 0) add("info", "external_run_day_before_race", `A run the athlete's other coach programs falls the day before ${raced.name}.`);
+      // The week before is the last one the athlete could train in on every day: a week they could not is lighter for that, not for the plan.
+      const previousWeek = weeks.slice(0, index).reverse().find((entry) => !absentWeek(facts.unavailable ?? [], entry.weekStart));
       if (previousWeek) {
-        const trainingMinutes = minutesOf(week) - raceSessions.reduce((sum, session) => sum + session.minutes, 0);
+        const trainingMinutes = minutesOf(week);
         const ratio = trainingMinutes / minutesOf(previousWeek);
-        if (ratio >= 1) add("fail", "race_week_not_reduced", `Race week training is ${trainingMinutes} min against ${minutesOf(previousWeek)} min the week before.`);
-        else if (ratio > RACE_WEEK_WARN) add("warn", "race_week_shallow", `Race week training is ${(ratio * 100).toFixed(0)}% of the week before.`);
-        else add("info", "race_week_reduction", `Race week training is ${(ratio * 100).toFixed(0)}% of the week before.`);
+        const before = previousWeek.weekStart === addDaysISO(week.weekStart, -7) ? "the week before" : `the week of ${previousWeek.weekStart}`;
+        if (ratio >= 1) add("fail", "race_week_not_reduced", `Race week training is ${trainingMinutes} min against ${minutesOf(previousWeek)} min ${before}.`);
+        else if (ratio > RACE_WEEK_WARN) add("warn", "race_week_shallow", `Race week training is ${(ratio * 100).toFixed(0)}% of ${before}.`);
+        else add("info", "race_week_reduction", `Race week training is ${(ratio * 100).toFixed(0)}% of ${before}.`);
       }
     }
   });

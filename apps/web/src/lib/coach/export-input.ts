@@ -31,10 +31,9 @@ export function twoADaysSetting(raw: Record<string, unknown>): boolean | null {
 
 /**
  * Turns a parsed personal export into the coach's context input. Pure: it reads only what the
- * export holds and never invents a missing section as empty-and-fine. With `garmin`, the athlete's
- * Garmin days count towards how recent their readiness data is.
+ * export holds and never invents a missing section as empty-and-fine.
  */
-export function contextInputFromExport(raw: Record<string, unknown>, options: { garmin?: boolean } = {}): CoachContextInput {
+export function contextInputFromExport(raw: Record<string, unknown>): CoachContextInput {
   const table = (name: string) => rows.parse(raw[name] ?? []);
   const profile = z.record(z.string(), z.unknown()).parse(raw.profile ?? {});
   const today = day(z.string().parse(raw.exported_at));
@@ -59,11 +58,6 @@ export function contextInputFromExport(raw: Record<string, unknown>, options: { 
   }));
   const setLogs = table("set_logs");
   const withWork = new Set([...setLogs, ...table("cardio_logs")].map((row) => text(row, "session_id")!));
-  const wellness = table("wellness").map((row) => text(row, "date")).filter((value): value is string => value !== null).sort();
-  const garminDays = options.garmin
-    ? table("garmin_daily_health").map((row) => text(row, "day")).filter((value): value is string => value !== null && value <= today).sort()
-    : [];
-  const readinessDates = [...wellness, ...garminDays].sort();
   const intake = profile.intake;
 
   return {
@@ -86,6 +80,5 @@ export function contextInputFromExport(raw: Record<string, unknown>, options: { 
     loggedRows: setLogs.length,
     rowCap: EXPORT_ROW_CAP,
     swim: { plans: table("swim_plans").length },
-    readiness: { latestDate: readinessDates.at(-1) ?? null },
   };
 }

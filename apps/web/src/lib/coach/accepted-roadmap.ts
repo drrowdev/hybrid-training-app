@@ -1,0 +1,259 @@
+import type { Unavailable } from "./limits";
+import { MODALITIES, type ModalityMinutes } from "./progression-eval";
+import type { Skeleton } from "./progression-skeleton";
+import { withAbsences } from "./absences";
+import { checkCandidate, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { skeletonFindings, type ContractFinding } from "./skeleton-contract";
+import { RAIL_RISE } from "./rise";
+import { taperFindings } from "./taper";
+
+/**
+ * One accepted version of the plan's macro and meso structure. A revision is never changed: a change to the plan is a new revision that names its
+ * parent and what caused it, and the roadmap is the list of them. `plain` is the weeks before any dates the athlete cannot train; `skeleton` is
+ * the weeks with those taken out. `facts` and `statedWeeklyMinutes` are what it was worked out and held to, so that a later change is read against them.
+ */
+export type Revision = {
+  id: string;
+  parent: string | null;
+  at: string;
+  cause: { kind: "candidate" | "baseline" | "absence" | "facts" | "rebase"; ref: string };
+  facts: RoadmapFacts;
+  statedWeeklyMinutes?: number;
+  plain: Skeleton;
+  unavailable: Unavailable[];
+  skeleton: Skeleton;
+  /** The phases as the coach proposed them, empty when the revision is the baseline. */
+  intents: PhaseIntent[];
+  /** What code changed of the proposal, and why. */
+  reconciled: Reconciliation[];
+  /** What the coach said each event asks of the athlete, as it said it. Revisions kept before it was asked for have none. */
+  doses?: EventDose[];
+  /** Findings that did not refuse the revision, so that they are not lost. */
+  warnings: string[];
+  /** Minutes by modality, over the plan, that this revision is away from the first one: counted by code, so a series of small changes cannot add up unseen. */
+  drift: ModalityMinutes;
+};
+export type AcceptedRoadmap = { revisions: Revision[] };
+
+export type AcceptContext = {
+  at: string;
+  /** What the athlete is held to whoever wrote the plan. */
+  facts: RoadmapFacts;
+  unavailable?: readonly Unavailable[];
+  /** Only when the athlete said it: an assumed time is not held against a plan. */
+  statedWeeklyMinutes?: number;
+  /** The skeleton code builds on its own, which the roadmap falls back to when a candidate is refused. */
+  baseline: Skeleton;
+};
+
+const zero = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
+const describe = (finding: { source: string; code: string; detail: string }) => `${finding.source}/${finding.code}: ${finding.detail}`;
+
+/** Minutes by modality that `now` is away from `first`, week by week by date, so that a plan that gains or loses weeks is still counted. */
+const driftFrom = (first: Skeleton, now: Skeleton): ModalityMinutes => {
+  const out = zero();
+  const was = new Map(first.weeks.map((week) => [week.weekStart, week]));
+  for (const week of now.weeks) for (const key of MODALITIES) out[key] += week.minutes[key] - (was.get(week.weekStart)?.minutes[key] ?? 0);
+  return out;
+};
+
+/** What the first week is read against for a plan carried on from weeks gone by: the larger of the last two weeks, as the ramp checks read it. */
+const startFrom = (facts: RoadmapFacts): number | undefined => (facts.level ? Math.max(0, ...facts.recent.slice(-2).map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0))) : undefined);
+
+/** The skeleton's own findings, and for each event of priority A a warning when the taper before it is shallower than the evidence supports. The coach's roadmap is judged against it; the season code builds on its own is not. */
+const judge = (skeleton: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts, statedWeeklyMinutes: number | undefined): ContractFinding[] => {
+  const from = startFrom(facts);
+  const own = skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}), riseFail: RAIL_RISE.fail });
+  return [...own, ...taperFindings(skeleton, facts.events).map((finding): ContractFinding => ({ level: "warn", source: "taper", ...finding }))];
+};
+
+export type Accepted = { accepted: true; roadmap: AcceptedRoadmap; warnings: string[] };
+export type Refused = { accepted: false; reasons: string[] };
+
+/**
+ * Takes a candidate as the first revision if it is a plan from the start to the last event that passes every check the planner's own weeks do,
+ * with the athlete's dates and limits worked in. What it says of itself is not read. A candidate that fails any check is refused whole, with why.
+ */
+export function acceptCandidate(candidate: RoadmapCandidate, context: AcceptContext): Accepted | Refused {
+  const errors = checkCandidate(candidate, context.facts);
+  if (errors.length > 0) return { accepted: false, reasons: errors };
+  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, context.facts);
+  const unavailable = [...(context.unavailable ?? [])];
+  const skeleton = withAbsences(plain, unavailable, context.facts.recent, context.facts.held);
+  const findings = judge(skeleton, unavailable, context.facts, context.statedWeeklyMinutes);
+  const failing = findings.filter((finding) => finding.level === "fail");
+  if (failing.length > 0) return { accepted: false, reasons: failing.map(describe) };
+  const { doses, dropped } = readDoses(candidate.doses, context.facts);
+  const warnings = [...findings.map(describe), ...dropped.map((reason) => `dose left out: ${reason}`)];
+  const first: Revision = {
+    id: "r1", parent: null, at: context.at, cause: { kind: "candidate", ref: candidate.id }, facts: context.facts, ...(context.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: context.statedWeeklyMinutes } : {}),
+    plain, unavailable, skeleton, intents: candidate.phases, reconciled, doses, warnings, drift: zero(),
+  };
+  return { accepted: true, roadmap: { revisions: [first] }, warnings };
+}
+
+/** The roadmap to work from: the candidate when it is accepted, and otherwise the skeleton code builds, with why the candidate was not. */
+export function startFromCandidateOrBaseline(candidate: RoadmapCandidate | undefined, context: AcceptContext): { roadmap: AcceptedRoadmap; refused: string[] } {
+  const taken = candidate ? acceptCandidate(candidate, context) : undefined;
+  if (taken?.accepted) return { roadmap: taken.roadmap, refused: [] };
+  const unavailable = [...(context.unavailable ?? [])];
+  const skeleton = withAbsences(context.baseline, unavailable, context.facts.recent, context.facts.held);
+  const refused = taken ? taken.reasons : [];
+  const first: Revision = {
+    id: "r1", parent: null, at: context.at, cause: { kind: "baseline", ref: "baseline" }, facts: context.facts, ...(context.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: context.statedWeeklyMinutes } : {}),
+    plain: context.baseline, unavailable, skeleton, intents: [], reconciled: [], warnings: refused.map((reason) => `candidate refused: ${reason}`), drift: zero(),
+  };
+  return { roadmap: { revisions: [first] }, refused };
+}
+
+export const headOf = (roadmap: AcceptedRoadmap): Revision => roadmap.revisions.at(-1)!;
+
+/** Why a change did not become a revision: it was made against an older one, it fails a check, it needs the coach to propose the season again, or it changes nothing. */
+export type Patched =
+  | { committed: true; duplicate: boolean; roadmap: AcceptedRoadmap }
+  | { committed: false; reason: "stale" | "failed" | "needs-candidate" | "unchanged"; detail: string[] };
+
+export type RoadmapChange = {
+  /** Names the change, so that the same one sent again is recognised and commits once. */
+  id: string;
+  /** The revision it was made against. */
+  base: string;
+  at: string;
+  /** What the athlete's facts are now. */
+  facts: RoadmapFacts;
+  unavailable: readonly Unavailable[];
+  statedWeeklyMinutes?: number;
+  /** The skeleton code builds from `facts`, for a roadmap that is that skeleton and has no proposal to work out again. */
+  baseline?: Skeleton;
+};
+
+const eventKey = (event: RoadmapFacts["events"][number]) => `${event.date} ${event.kind} ${event.priority}`;
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** What changed in the events that are still to come from `from` on, as sentences: an event added or moved, or removed or moved. Events ridden through (priority C) are not what a plan is for. */
+const eventChanges = (earlier: RoadmapFacts, later: RoadmapFacts, from: string): string[] => {
+  const keys = (facts: RoadmapFacts) => new Set(facts.events.filter((event) => event.priority !== "C" && event.date >= from).map(eventKey));
+  const before = keys(earlier);
+  const after = keys(later);
+  // The level of what the coach says an event asks that the athlete wants to be built towards is what the plan is for, as the event is.
+  const chosen = (facts: RoadmapFacts) => new Map(facts.events.filter((event) => event.priority !== "C" && event.date >= from).map((event) => [event.date, event.buildTo ?? "none"]));
+  const [levelThen, levelNow] = [chosen(earlier), chosen(later)];
+  return [
+    ...[...after].filter((key) => !before.has(key)).map((key) => `an event is added or moved: ${key}`),
+    ...[...before].filter((key) => !after.has(key)).map((key) => `an event is removed or moved: ${key}`),
+    ...[...levelNow].filter(([date, level]) => levelThen.has(date) && levelThen.get(date) !== level).map(([date, level]) => `the level to build towards for the event on ${date} is now ${level === "none" ? "none" : level === "minimum" ? "the least" : "what is recommended"}`),
+  ];
+};
+const byDate = (entries: readonly Unavailable[]) => [...entries].sort((a, b) => a.from.localeCompare(b.from) || (a.modality ?? "").localeCompare(b.modality ?? "") || a.until.localeCompare(b.until));
+
+/**
+ * A change in what the athlete has told the coach as the next revision: the time they have, the longest ride they can fit in, what is held,
+ * or the dates they cannot train. The proposal stays as the coach made it and is worked out again, so the same change always gives the same weeks.
+ * It is committed once however often it arrives, refused if it was made against an older revision or if its weeks fail a check, and the earlier
+ * revisions stay exactly as they were. A change of the events or of the start is not a change of weeks but of what the plan is for, so it needs the
+ * coach to propose the season again (`reviseRoadmap`), and says what changed.
+ */
+export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): Patched {
+  if (roadmap.revisions.some((revision) => revision.cause.ref === change.id)) return { committed: true, duplicate: true, roadmap };
+  const head = headOf(roadmap);
+  if (change.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${change.base}, the roadmap is at ${head.id}`] };
+
+  // A plan that starts on a later day carries on from the weeks that have gone: that is a rebase, which also takes in whatever else changed.
+  if (change.facts.start > head.facts.start) return rebaseRoadmap(roadmap, change);
+  const needs = eventChanges(head.facts, change.facts, head.facts.start);
+  if (change.facts.start < head.facts.start) needs.push(`the plan now starts ${change.facts.start}, before ${head.facts.start}`);
+  if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
+
+  // What the athlete can change is taken from the change; everything else the revision was worked out from stays as it was.
+  const facts: RoadmapFacts = {
+    start: head.facts.start, events: head.facts.events, recent: head.facts.recent, held: change.facts.held ?? {},
+    ...(change.facts.maxWeeklyMinutes !== undefined ? { maxWeeklyMinutes: change.facts.maxWeeklyMinutes } : {}),
+    ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}), ...(change.facts.longRideShare !== undefined ? { longRideShare: change.facts.longRideShare } : {}),
+  };
+  const factsChanged = !same(facts.maxWeeklyMinutes, head.facts.maxWeeklyMinutes) || !same(facts.maxLongRideMinutes, head.facts.maxLongRideMinutes) || !same(facts.longRideShare, head.facts.longRideShare) || !same(facts.held ?? {}, head.facts.held ?? {}) || !same(change.statedWeeklyMinutes, head.statedWeeklyMinutes);
+  const unavailable = byDate(change.unavailable);
+  const absencesChanged = !same(unavailable, byDate(head.unavailable));
+  if (!factsChanged && !absencesChanged) return { committed: false, reason: "unchanged", detail: ["nothing the plan is worked out from has changed"] };
+
+  let plain = head.plain;
+  let reconciled = head.reconciled;
+  if (factsChanged) {
+    if (head.intents.length > 0) ({ skeleton: plain, reconciled } = reconcileCandidate({ id: head.cause.ref, phases: head.intents }, facts));
+    else if (change.baseline) { plain = change.baseline; reconciled = []; } else return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to work out again"] };
+  }
+  const skeleton = withAbsences(plain, unavailable, facts.recent, facts.held);
+  const findings = judge(skeleton, unavailable, facts, change.statedWeeklyMinutes);
+  const failing = findings.filter((finding) => finding.level === "fail");
+  if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };
+  const next: Revision = {
+    id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: change.at, cause: { kind: factsChanged ? "facts" : "absence", ref: change.id }, facts,
+    ...(change.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: change.statedWeeklyMinutes } : {}),
+    plain, unavailable, skeleton, intents: head.intents, reconciled, ...(head.doses ? { doses: head.doses } : {}), warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
+  };
+  return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
+}
+
+export type Revising = RoadmapChange & { candidate: RoadmapCandidate };
+
+/**
+ * A new proposal from the coach as the next revision, for a change patching cannot make: an event added, moved or removed, or the plan starting
+ * on another day. It passes the same gate as the first, against the facts as they are now, and a refused proposal leaves the roadmap as it was.
+ */
+export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Patched {
+  if (roadmap.revisions.some((revision) => revision.cause.ref === revising.id)) return { committed: true, duplicate: true, roadmap };
+  const head = headOf(roadmap);
+  if (revising.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${revising.base}, the roadmap is at ${head.id}`] };
+  const errors = checkCandidate(revising.candidate, revising.facts);
+  if (errors.length > 0) return { committed: false, reason: "failed", detail: errors };
+  const { skeleton: plain, reconciled } = reconcileCandidate(revising.candidate, revising.facts);
+  const { doses, dropped } = readDoses(revising.candidate.doses, revising.facts);
+  const unavailable = byDate(revising.unavailable);
+  const skeleton = withAbsences(plain, unavailable, revising.facts.recent, revising.facts.held);
+  const findings = judge(skeleton, unavailable, revising.facts, revising.statedWeeklyMinutes);
+  const failing = findings.filter((finding) => finding.level === "fail");
+  if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };
+  const next: Revision = {
+    id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: revising.at, cause: { kind: "candidate", ref: revising.id }, facts: revising.facts,
+    ...(revising.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: revising.statedWeeklyMinutes } : {}),
+    plain, unavailable, skeleton, intents: revising.candidate.phases, reconciled, doses, warnings: [...findings.map(describe), ...dropped.map((reason) => `dose left out: ${reason}`)], drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
+  };
+  return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
+}
+
+/**
+ * The roadmap carried forward to a later start, from what the athlete did in the weeks that have gone. The coach's phases stay as it proposed them,
+ * the ones that are over are dropped and the one that is under way continues from the next week; the weeks ahead are worked out from where the athlete
+ * is now (the last week they lived), so a plan that was followed gives the same weeks back, and one that was not climbs back from where they were, no
+ * higher than it was going to be. Anything else that changed comes in with it. It passes the same gate as any revision. An event that came or went in the
+ * weeks ahead is a change of what the plan is for and needs the coach to propose the season again.
+ */
+export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): Patched {
+  if (roadmap.revisions.some((revision) => revision.cause.ref === change.id)) return { committed: true, duplicate: true, roadmap };
+  const head = headOf(roadmap);
+  if (change.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${change.base}, the roadmap is at ${head.id}`] };
+  if (change.facts.start <= head.facts.start) return { committed: false, reason: "unchanged", detail: [`the plan does not start later than ${head.facts.start}`] };
+  const needs = eventChanges(head.facts, change.facts, change.facts.start);
+  if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
+  if (head.intents.length === 0) return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to carry forward"] };
+
+  const phases = head.intents.filter((phase) => phase.until >= change.facts.start).map((phase) => (phase.from < change.facts.start ? { ...phase, from: change.facts.start } : phase));
+  if (phases.length === 0) return { committed: false, reason: "failed", detail: [`every phase of the proposal is over by ${change.facts.start}`] };
+  const last = change.facts.recent.at(-1);
+  // Events that are over are not what the plan is for any more.
+  const facts: RoadmapFacts = { ...change.facts, events: change.facts.events.filter((event) => event.date >= change.facts.start), ...(last ? { level: last } : {}) };
+  const candidate: RoadmapCandidate = { id: head.cause.ref, phases };
+  const errors = checkCandidate(candidate, facts);
+  if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
+  // The weeks are the proposal worked out from where the athlete is, which is the last week they lived.
+  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts);
+  const unavailable = byDate(change.unavailable);
+  const skeleton = withAbsences(plain, unavailable, facts.recent, facts.held);
+  const findings = judge(skeleton, unavailable, facts, change.statedWeeklyMinutes);
+  const failing = findings.filter((finding) => finding.level === "fail");
+  if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };
+  const next: Revision = {
+    id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: change.at, cause: { kind: "rebase", ref: change.id }, facts,
+    ...(change.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: change.statedWeeklyMinutes } : {}),
+    plain, unavailable, skeleton, intents: phases, reconciled, ...(head.doses ? { doses: head.doses } : {}), warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
+  };
+  return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
+}

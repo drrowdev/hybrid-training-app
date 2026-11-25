@@ -1,0 +1,226 @@
+import type { EventKind, EventPriority } from "./events";
+import { DAYS, type Day, type Modality } from "./plan-eval";
+import { MODALITIES } from "./progression-eval";
+import type { Skeleton } from "./progression-skeleton";
+import type { CatalogMovement } from "./session-parts";
+
+type Row = Record<string, unknown>;
+const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Something the athlete tells the coach that changes what it plans for. */
+export type Tell =
+  | { kind: "add-event"; name: string; date: string; eventKind?: EventKind; priority?: EventPriority; distanceKm?: number; expectedHours?: number; target?: string }
+  | { kind: "remove-event"; date: string }
+  | { kind: "weekly-hours"; hours: number }
+  /** They have no limit on the time they can train in a week, or want the one they gave taken away. */
+  | { kind: "clear-weekly-hours" }
+  /** The level of what the coach says an event asks that the athlete wants to be built towards: the least, what is recommended, or none. */
+  | { kind: "build-to"; date: string; level: "minimum" | "recommended" | "none" }
+  /** A movement or kind of work the athlete cannot or will not do, named by catalog slug parts and movement patterns, until a date if they gave one. */
+  | { kind: "avoid"; label: string; slugs?: string[]; patterns?: string[]; from?: string; until?: string }
+  | { kind: "clear-avoid"; label: string }
+  /** The longest a session of a kind can be, on the days named or on every day. */
+  | { kind: "session-limit"; modality: Modality; maxMinutes: number; days?: Day[] }
+  | { kind: "clear-limit"; modality: Modality; days?: Day[] }
+  /** Dates on which a kind of training, or any, cannot be done. What falls in them is not made up. */
+  | { kind: "unavailable"; modality?: Modality; from: string; until: string }
+  | { kind: "clear-unavailable"; modality?: Modality; from: string; until: string }
+  | { kind: "note"; text: string };
+
+/** What a tell says, in plain words, for the athlete to check before it is kept. */
+export function describeTell(tell: Tell): string {
+  const days = (list?: readonly Day[]) => (list && list.length > 0 && list.length < 7 ? ` on ${list.join(", ")}` : "");
+  switch (tell.kind) {
+    case "add-event": return `event: ${tell.name} on ${tell.date}${tell.eventKind ? `, ${tell.eventKind}` : ""}${tell.priority ? `, priority ${tell.priority}` : ""}${tell.distanceKm ? `, ${tell.distanceKm} km` : ""}${tell.expectedHours ? `, ${tell.expectedHours} h` : ""}`;
+    case "remove-event": return `no event on ${tell.date}`;
+    case "weekly-hours": return `at most ${tell.hours} hours a week`;
+    case "clear-weekly-hours": return "no limit on the hours a week";
+    case "build-to": return tell.level === "none" ? `no level chosen to build towards for the event on ${tell.date}` : `build towards ${tell.level === "minimum" ? "the least" : "what is recommended"} for the event on ${tell.date}`;
+    case "session-limit": return `a ${tell.modality} session is at most ${tell.maxMinutes} minutes${days(tell.days)}`;
+    case "unavailable": return `cannot do ${tell.modality ?? "any training"} from ${tell.from} until ${tell.until}`;
+    case "clear-unavailable": return `can do ${tell.modality ?? "any training"} again from ${tell.from} until ${tell.until}`;
+    case "clear-limit": return `no limit on ${tell.modality} sessions${days(tell.days)}`;
+    case "avoid": return `cannot do ${tell.label}${tell.from ? ` from ${tell.from}` : ""}${tell.until ? ` until ${tell.until}` : ""} (${[...(tell.slugs ?? []), ...(tell.patterns ?? [])].join(", ")})`;
+    case "clear-avoid": return `can do ${tell.label} again`;
+    case "note": return `note: ${tell.text}`;
+  }
+}
+
+/** A tell the coach cannot take, with what to say to the athlete. */
+export class TellError extends Error {}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const WEEKLY_HOURS_RANGE = { min: 3, max: 40 } as const;
+const EVENT_KINDS: readonly EventKind[] = ["general", "hyrox", "ride"];
+const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
+const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
+
+export const SESSION_MINUTES_RANGE = { min: 10, max: 720 } as const;
+/** The longest a single absence is taken to be: beyond it the athlete's plan or events are what has changed. */
+export const MAX_ABSENCE_DAYS = 180;
+/** A stop of all training longer than this is the four weeks the plan reads a week against, and changes where it starts from: what the athlete can do now is what to say. */
+export const MAX_TOTAL_STOP_DAYS = 28;
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const MODALITY_LIST: readonly Modality[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
+
+const positive = (value: number | undefined, what: string): number | undefined => {
+  if (value === undefined) return undefined;
+  if (!Number.isFinite(value) || value <= 0) throw new TellError(`${what} must be more than zero.`);
+  return value;
+};
+
+/**
+ * What the athlete's record says once they have told the coach this. A new thing is reported, dated, and replaces what it contradicts: an event
+ * on the same date, the hours a week, a session limit for the same kind and days. Pure: the intake given is not changed. With the movement catalog, what the athlete
+ * cannot do is checked against it: a movement that matches nothing is refused, not recorded as something that would never apply.
+ */
+export function applyTell(intake: Row, tell: Tell, today: string, catalog?: readonly Pick<CatalogMovement, "slug" | "pattern">[]): Row {
+  const next = structuredClone(intake) as Row;
+  const goals: Row = isRow(next["goals"]) ? next["goals"] : {};
+  next["goals"] = goals;
+  const events: Row[] = (Array.isArray(goals["events"]) ? goals["events"] : []).filter(isRow);
+  const stamp = { provenance: "reported", reportedOn: today };
+
+  if (tell.kind === "add-event") {
+    const name = tell.name.trim();
+    if (name === "") throw new TellError("The event needs a name.");
+    if (!DATE.test(tell.date)) throw new TellError("The event needs a date, as YYYY-MM-DD.");
+    if (tell.date < today) throw new TellError(`${tell.date} has passed.`);
+    if (tell.eventKind !== undefined && !EVENT_KINDS.includes(tell.eventKind)) throw new TellError(`An event is one of ${EVENT_KINDS.join(", ")}.`);
+    if (tell.priority !== undefined && !PRIORITIES.includes(tell.priority)) throw new TellError(`A priority is one of ${PRIORITIES.join(", ")}.`);
+    const distanceKm = positive(tell.distanceKm, "The distance");
+    const expectedHours = positive(tell.expectedHours, "The time");
+    const entry: Row = {
+      name, date: tell.date,
+      ...(tell.eventKind ? { kind: tell.eventKind } : {}), ...(tell.priority ? { priority: tell.priority } : {}),
+      ...(distanceKm ? { distanceKm } : {}), ...(expectedHours ? { expectedHours } : {}), ...(tell.target?.trim() ? { target: tell.target.trim() } : {}),
+      ...stamp,
+    };
+    goals["events"] = [...events.filter((event) => event["date"] !== tell.date), entry].sort((a, b) => String(a["date"]).localeCompare(String(b["date"])));
+  } else if (tell.kind === "remove-event") {
+    if (!events.some((event) => event["date"] === tell.date)) throw new TellError(`There is no event on ${tell.date}.`);
+    goals["events"] = events.filter((event) => event["date"] !== tell.date);
+  } else if (tell.kind === "build-to") {
+    if (!events.some((event) => event["date"] === tell.date)) throw new TellError(`There is no event on ${tell.date}.`);
+    if (!BUILD_LEVELS.includes(tell.level)) throw new TellError(`A level is one of ${BUILD_LEVELS.join(", ")}.`);
+    goals["events"] = events.map((event) => {
+      if (event["date"] !== tell.date) return event;
+      const rest = Object.fromEntries(Object.entries(event).filter(([key]) => key !== "buildTo" && key !== "buildToOn"));
+      return tell.level === "none" ? rest : { ...rest, buildTo: tell.level, buildToOn: today };
+    });
+  } else if (tell.kind === "weekly-hours") {
+    if (!Number.isFinite(tell.hours) || tell.hours < WEEKLY_HOURS_RANGE.min || tell.hours > WEEKLY_HOURS_RANGE.max) throw new TellError(`Hours a week are between ${WEEKLY_HOURS_RANGE.min} and ${WEEKLY_HOURS_RANGE.max}.`);
+    next["availability"] = { ...(isRow(next["availability"]) ? next["availability"] : {}), maxWeeklyMinutes: Math.round(tell.hours * 60), ...stamp };
+  } else if (tell.kind === "clear-weekly-hours") {
+    const availability = isRow(next["availability"]) ? next["availability"] : {};
+    if (availability["maxWeeklyMinutes"] === undefined) throw new TellError("There is no weekly time limit to remove.");
+    const rest = Object.fromEntries(Object.entries(availability).filter(([key]) => key !== "maxWeeklyMinutes" && key !== "provenance" && key !== "reportedOn"));
+    if (Object.keys(rest).length === 0) delete next["availability"];
+    else next["availability"] = rest;
+  } else if (tell.kind === "avoid") {
+    const label = tell.label.trim();
+    if (label === "") throw new TellError("Say what you cannot do.");
+    const slugs = [...new Set((tell.slugs ?? []).map((slug) => slug.trim().toLowerCase()).filter(Boolean))];
+    const patterns = [...new Set((tell.patterns ?? []).map((pattern) => pattern.trim().toLowerCase()).filter(Boolean))];
+    if (slugs.length + patterns.length === 0) throw new TellError(`${label} does not name a movement the coach can avoid.`);
+    if (tell.until !== undefined && (!DATE.test(tell.until) || tell.until < today)) throw new TellError("The date it lasts until must be a day to come, as YYYY-MM-DD.");
+    if (tell.from !== undefined && (!DATE.test(tell.from) || (tell.until !== undefined && tell.from > tell.until))) throw new TellError("The date it starts from must be a day, as YYYY-MM-DD, and not after the day it ends.");
+    if (catalog) {
+      const lost = [...slugs.filter((slug) => !catalog.some((entry) => entry.slug.includes(slug))), ...patterns.filter((pattern) => !catalog.some((entry) => entry.pattern === pattern))];
+      if (lost.length > 0) throw new TellError(`Nothing in the movement catalog matches ${lost.join(", ")}.`);
+    }
+    const entry: Row = { label, ...(slugs.length > 0 ? { slugs } : {}), ...(patterns.length > 0 ? { patterns } : {}), ...(tell.from ? { from: tell.from } : {}), ...(tell.until ? { until: tell.until } : {}), ...stamp };
+    next["avoid"] = [...(Array.isArray(next["avoid"]) ? next["avoid"] : []).filter((existing) => !isRow(existing) || String(existing["label"]).toLowerCase() !== label.toLowerCase()), entry];
+  } else if (tell.kind === "clear-avoid") {
+    const before = Array.isArray(next["avoid"]) ? next["avoid"] : [];
+    const kept = before.filter((existing) => !isRow(existing) || String(existing["label"]).toLowerCase() !== tell.label.trim().toLowerCase());
+    if (kept.length === before.length) throw new TellError(`${tell.label} is not something you have said you cannot do.`);
+    next["avoid"] = kept;
+  } else if (tell.kind === "unavailable" || tell.kind === "clear-unavailable") {
+    if (tell.modality !== undefined && !MODALITY_LIST.includes(tell.modality)) throw new TellError(`A kind of training is one of ${MODALITY_LIST.join(", ")}.`);
+    if (!DATE.test(tell.from) || !DATE.test(tell.until)) throw new TellError("The dates are given as YYYY-MM-DD.");
+    if (tell.from > tell.until) throw new TellError("The first day is after the last.");
+    const held = Array.isArray(next["unavailable"]) ? next["unavailable"] : [];
+    const overlaps = (entry: unknown) => isRow(entry) && entry["modality"] === tell.modality && String(entry["from"]) <= tell.until && String(entry["until"]) >= tell.from;
+    if (tell.kind === "clear-unavailable") {
+      if (!held.some(overlaps)) throw new TellError("There is nothing you said you cannot do in those dates.");
+      next["unavailable"] = held.filter((entry) => !overlaps(entry));
+    } else {
+      if (tell.until < today) throw new TellError(`${tell.until} has passed.`);
+      if (addDays(tell.from, MAX_ABSENCE_DAYS) < tell.until) throw new TellError(`An absence is at most ${MAX_ABSENCE_DAYS} days.`);
+      if (tell.modality === undefined && addDays(tell.from, MAX_TOTAL_STOP_DAYS) < tell.until) throw new TellError(`A stop of all training is at most ${MAX_TOTAL_STOP_DAYS} days. For longer, say what you can do.`);
+      next["unavailable"] = [...held.filter((entry) => !overlaps(entry)), { ...(tell.modality !== undefined ? { modality: tell.modality } : {}), from: tell.from, until: tell.until, ...stamp }];
+    }
+  } else if (tell.kind === "session-limit" || tell.kind === "clear-limit") {
+    if (!MODALITY_LIST.includes(tell.modality)) throw new TellError(`A session is one of ${MODALITY_LIST.join(", ")}.`);
+    const days = tell.days === undefined ? [] : DAYS.filter((day) => tell.days!.includes(day));
+    if (tell.days !== undefined && days.length === 0) throw new TellError(`A day is one of ${DAYS.join(", ")}.`);
+    const sameDays = (existing: Row) => JSON.stringify(Array.isArray(existing["days"]) ? DAYS.filter((day) => (existing["days"] as unknown[]).includes(day)) : []) === JSON.stringify(days.length === 7 ? [] : days);
+    const before = Array.isArray(next["sessionLimits"]) ? next["sessionLimits"] : [];
+    const kept = before.filter((existing) => !isRow(existing) || existing["modality"] !== tell.modality || !sameDays(existing));
+    if (tell.kind === "clear-limit") {
+      if (kept.length === before.length) throw new TellError(`There is no ${tell.modality} limit${days.length > 0 ? ` for ${days.join(", ")}` : ""} to remove.`);
+      next["sessionLimits"] = kept;
+    } else {
+      if (!Number.isFinite(tell.maxMinutes) || tell.maxMinutes < SESSION_MINUTES_RANGE.min || tell.maxMinutes > SESSION_MINUTES_RANGE.max) throw new TellError(`A session limit is between ${SESSION_MINUTES_RANGE.min} and ${SESSION_MINUTES_RANGE.max} minutes.`);
+      next["sessionLimits"] = [...kept, { modality: tell.modality, maxMinutes: Math.round(tell.maxMinutes), ...(days.length > 0 && days.length < 7 ? { days } : {}), ...stamp }];
+    }
+  } else {
+    const text = tell.text.trim();
+    if (text === "") throw new TellError("The note is empty.");
+    const held = Array.isArray(goals["constraints"]) ? goals["constraints"] : [];
+    // The same note told again is the same note.
+    goals["constraints"] = held.some((entry) => isRow(entry) && entry["text"] === text) ? held : [...held, { text, ...stamp }];
+  }
+  return next;
+}
+
+export type WeekShift = { weekStart: string; before: number; after: number };
+export type WeekTotal = { weekStart: string; total: number };
+export type SkeletonChange = {
+  lastDay: { before: string; after: string };
+  peak: { before: WeekTotal; after: WeekTotal };
+  /** The weeks that start a plan again from here, as they are now and as they would be. */
+  firstWeeks: WeekShift[];
+  /** The share the first week changes by, rounded to a whole percent: how much of what the athlete is about to do is different. */
+  firstWeekShare: number;
+  modalityPeaks: Record<string, { before: number; after: number }>;
+  longestLongRide: { before: number; after: number };
+  /** Weeks that exist in both and differ by at least this many minutes. */
+  changedWeeks: number;
+};
+
+/** Weeks of a total at least this different are changed. */
+export const CHANGED_WEEK_MINUTES = 15;
+const FIRST_WEEKS = 4;
+
+const peakOf = (skeleton: Skeleton): WeekTotal => {
+  const week = skeleton.weeks.reduce((best, entry) => (entry.total > best.total ? entry : best), skeleton.weeks[0]!);
+  return { weekStart: week.weekStart, total: week.total };
+};
+
+/** What changes in a skeleton when the athlete tells the coach something: the numbers, not the story. */
+export function compareSkeletons(before: Skeleton, after: Skeleton): SkeletonChange {
+  const prior = new Map(before.weeks.map((week) => [week.weekStart, week]));
+  const firstWeeks = after.weeks.slice(0, FIRST_WEEKS).map((week) => ({ weekStart: week.weekStart, before: prior.get(week.weekStart)?.total ?? 0, after: week.total }));
+  const first = firstWeeks[0];
+  return {
+    lastDay: { before: before.phases.at(-1)?.endDate ?? "", after: after.phases.at(-1)?.endDate ?? "" },
+    peak: { before: peakOf(before), after: peakOf(after) },
+    firstWeeks,
+    firstWeekShare: first && first.before > 0 ? Math.round(((first.after - first.before) / first.before) * 100) : 0,
+    modalityPeaks: Object.fromEntries(MODALITIES.map((key) => [key, { before: Math.max(0, ...before.weeks.map((week) => week.minutes[key])), after: Math.max(0, ...after.weeks.map((week) => week.minutes[key])) }])),
+    longestLongRide: { before: Math.max(0, ...before.weeks.map((week) => week.longRide ?? 0)), after: Math.max(0, ...after.weeks.map((week) => week.longRide ?? 0)) },
+    changedWeeks: after.weeks.filter((week) => { const was = prior.get(week.weekStart); return was !== undefined && (Math.abs(was.total - week.total) >= CHANGED_WEEK_MINUTES || was.kind !== week.kind); }).length,
+  };
+}
+
+/** The first week shifting by more than this share is said aloud before a change of plan is accepted. */
+export const FIRST_WEEK_WARN_SHARE = 10;
+
+/** What the athlete should be told before accepting a change: the part of it that reaches the week they are in. */
+export function warningsOf(change: SkeletonChange): string[] {
+  const warnings: string[] = [];
+  if (Math.abs(change.firstWeekShare) > FIRST_WEEK_WARN_SHARE) warnings.push(`The first week changes by ${change.firstWeekShare > 0 ? "+" : ""}${change.firstWeekShare}%.`);
+  return warnings;
+}

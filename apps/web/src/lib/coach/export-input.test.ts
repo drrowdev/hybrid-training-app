@@ -53,13 +53,12 @@ describe("context input from an export", () => {
     expect(assembleCoachContext(paged).history.status).toBe("known");
   });
 
-  it("counts Garmin days towards readiness only when the athlete shares Garmin data", () => {
-    const stale = { wellness: [{ date: "2026-06-25" }], garmin_daily_health: [{ day: "2026-11-20" }, { day: "2026-11-22" }, { day: "2026-11-10" }] };
-    expect(assembleCoachContext(contextInputFromExport(exportFixture(stale))).readiness).toMatchObject({ status: "unverified", why: "stale" });
-    const shared = assembleCoachContext(contextInputFromExport(exportFixture(stale), { garmin: true })).readiness;
-    expect(shared).toEqual({ status: "known", value: { daysSinceLatest: 1 } });
-    expect(contextInputFromExport(exportFixture({ wellness: [] }), { garmin: true }).readiness.latestDate).toBeNull();
+  it("reads nothing about sleep, variability or resting heart rate, and asks no question about how recent it is", () => {
+    const input = contextInputFromExport(exportFixture({ wellness: [], garmin_daily_health: [{ day: "2026-11-20" }] }));
+    expect(input).not.toHaveProperty("readiness");
+    expect(assembleCoachContext(input).questions.map((question) => question.code)).not.toContain("readiness_stale");
   });
+
 
   it("takes the two-a-days setting from the active program and only then from the older profile setting", () => {
     const block = (value: unknown, status = "active") => ({ id: "b", status, deleted_at: null, started_on: "2026-10-19", weeks: 6, allows_two_a_days: value });

@@ -3,11 +3,12 @@ import type { CoachPart } from "./session-parts";
 
 export type Day = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
 export const DAYS: readonly Day[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-export type Modality = "strength" | "run" | "hyrox" | "swim" | "mobility";
+export type Modality = "strength" | "run" | "hyrox" | "swim" | "mobility" | "bike";
 export type Intensity = "easy" | "moderate" | "hard";
 export type Stage = "A" | "B";
 
-export type PlanSession = { modality: Modality; title: string; minutes: number; intensity: Intensity; parts?: CoachPart[] };
+/** `external` marks a run that another coach programs: the plan only reserves its time. */
+export type PlanSession = { modality: Modality; title: string; minutes: number; intensity: Intensity; parts?: CoachPart[]; race?: boolean; external?: boolean };
 export type PlanWeek = { weekStart: string; days: Partial<Record<Day, PlanSession[]>> };
 export type PlanPhase = {
   name: string; startDate: string; endDate: string; emphasis: string[]; weeklyHours: number; rationale: string;
@@ -21,6 +22,8 @@ export type CoachPlan = {
   lifestyle: string[];
   monitoring: string[];
   decision?: { race1: "race" | "test" | "skip"; reason: string };
+  /** Weeks that differ from the volume the application set, each with its reason. */
+  adjustments?: { weekStart: string; why: string }[];
 };
 
 export const RACE_1 = "2027-01-16";
@@ -67,7 +70,7 @@ export const RESPONSE_SCHEMA: readonly string[] = [
   "Reply with one JSON object only, no prose around it:",
   '{"goalAssessment": string, "assumptions": string[], "questions": string[],',
   ' "phases": [{"name": string, "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "emphasis": string[], "weeklyHours": number, "rationale": string}],',
-  ' "detailedWeeks": [{"weekStart": "YYYY-MM-DD", "days": {"Mon": [{"modality": "strength|run|hyrox|swim|mobility", "title": string, "minutes": integer, "intensity": "easy|moderate|hard"}], "Tue": [], ...}}],',
+  ' "detailedWeeks": [{"weekStart": "YYYY-MM-DD", "days": {"Mon": [{"modality": "strength|run|hyrox|swim|mobility|bike", "title": string, "minutes": integer, "intensity": "easy|moderate|hard"}], "Tue": [], ...}}],',
   ' "lifestyle": string[], "monitoring": string[], "decision": {"race1": "race|test|skip", "reason": string}}',
   'Include "decision" only when the task asks for it. Keep rationales to one or two sentences. Day keys are Mon to Sun; leave out rest days.',
 ];
@@ -146,7 +149,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
 const isDate = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
-const MODALITIES: readonly unknown[] = ["strength", "run", "hyrox", "swim", "mobility"];
+const MODALITIES: readonly unknown[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
 const INTENSITIES: readonly unknown[] = ["easy", "moderate", "hard"];
 
 /** Accepts a bare object or one wrapped in prose or a code fence. */
@@ -159,7 +162,7 @@ export function parsePlan(text: string): { plan: CoachPlan } | { errors: string[
   if (!isRecord(raw)) return { errors: ["schema:not_object"] };
 
   const errors: string[] = [];
-  const { goalAssessment, assumptions, questions, lifestyle, monitoring, phases, detailedWeeks, decision } = raw;
+  const { goalAssessment, assumptions, questions, lifestyle, monitoring, phases, detailedWeeks, decision, adjustments } = raw;
   if (typeof goalAssessment !== "string" || goalAssessment.trim() === "") errors.push("schema:goalAssessment");
   for (const [key, value] of [["assumptions", assumptions], ["questions", questions], ["lifestyle", lifestyle], ["monitoring", monitoring]] as const) {
     if (!isStrings(value)) errors.push(`schema:${key}`);
@@ -171,7 +174,8 @@ export function parsePlan(text: string): { plan: CoachPlan } | { errors: string[
   }
   const sessionOk = (session: unknown): boolean => isRecord(session) && MODALITIES.includes(session["modality"]) &&
     typeof session["title"] === "string" && Number.isInteger(session["minutes"]) && (session["minutes"] as number) > 0 &&
-    INTENSITIES.includes(session["intensity"]) && (session["parts"] === undefined || Array.isArray(session["parts"]));
+    INTENSITIES.includes(session["intensity"]) && (session["parts"] === undefined || Array.isArray(session["parts"])) &&
+    (session["race"] === undefined || typeof session["race"] === "boolean") && (session["external"] === undefined || typeof session["external"] === "boolean");
   if (!Array.isArray(detailedWeeks) || !detailedWeeks.every((week) =>
     isRecord(week) && isDate(week["weekStart"]) && isRecord(week["days"]) &&
     Object.entries(week["days"]).every(([day, sessions]) =>
@@ -180,6 +184,9 @@ export function parsePlan(text: string): { plan: CoachPlan } | { errors: string[
   }
   if (decision !== undefined && !(isRecord(decision) && ["race", "test", "skip"].includes(decision["race1"] as string) && typeof decision["reason"] === "string")) {
     errors.push("schema:decision");
+  }
+  if (adjustments !== undefined && !(Array.isArray(adjustments) && adjustments.every((entry) => isRecord(entry) && isDate(entry["weekStart"]) && typeof entry["why"] === "string"))) {
+    errors.push("schema:adjustments");
   }
   return errors.length > 0 ? { errors } : { plan: raw as unknown as CoachPlan };
 }
@@ -216,7 +223,7 @@ export function checkPlan(stage: Stage, plan: CoachPlan): PlanCheck {
     const week = plan.detailedWeeks.find((entry) => entry.weekStart === weekStart);
     if (!week) { failures.push(`week_missing:${weekStart}`); weekMinutes.push(-1); continue; }
     const slots = availability(weekStart);
-    const tally: Record<Modality, number> = { strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0 };
+    const tally: Record<Modality, number> = { strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 };
     const hard: boolean[] = [];
     let total = 0;
     let restDays = 0;

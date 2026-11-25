@@ -11,6 +11,7 @@ import { loadOwnedActivePrograms, requireIndependentPrograms, selectProgramTarge
 import { commitTrainingSchedule, loadTrainingSchedule, scheduleInputHash, scheduleReviewSchema, type ScheduleReview } from "@/lib/schedule/storage";
 import { COACH_PROGRAM_ID, coachProgramInstance, planToProgram, type CoachProgramIssue, type SkippedSession } from "./coach-program";
 import { parsePlan } from "./plan-eval";
+import { movementsNeedingMax, sessionLines, type SessionLine, type SessionLoads } from "./session-lines";
 import { readParts, type CatalogMovement } from "./session-parts";
 
 const MAX_PLAN_BYTES = 200_000;
@@ -25,7 +26,9 @@ export interface CoachPlanPreview {
   revision: string;
   startedOn: string;
   weeks: number;
-  dates: { date: string; title: string; slot: "single" | "am" | "pm"; itemCount: number }[];
+  dates: { date: string; title: string; slot: "single" | "am" | "pm"; lines: SessionLine[] }[];
+  /** Exercises with a percentage load and no saved one-rep max, so no weight can be shown. */
+  needsMax: string[];
   skipped: SkippedSession[];
   /** Anything here means the plan cannot be applied as written. */
   issues: CoachProgramIssue[];
@@ -55,14 +58,19 @@ async function prepare(raw: unknown) {
   const slugs = [...new Set(plan.detailedWeeks.flatMap((week) => Object.values(week.days).flatMap((sessions) =>
     (sessions ?? []).flatMap((session) => readParts(session.parts).parts.flatMap((part) =>
       part.kind === "movement" ? [part.slug] : part.kind === "circuit" ? part.movements.map((entry) => entry.slug) : [part.slug])))))];
-  const [catalogResult, limitationsResult, profileResult, active] = await Promise.all([
+  const [catalogResult, limitationsResult, profileResult, active, maxesResult] = await Promise.all([
     slugs.length > 0 ? client.from("movements").select(`${CATALOG_SELECT},metadata`).in("slug", slugs) : Promise.resolve({ data: [], error: null }),
     client.from("limitations").select("region,kind,resolved_at,affected_muscles,affected_movement_ids,allowed_movement_ids")
       .eq("user_id", user.id).is("resolved_at", null),
-    client.from("profiles").select("timezone").eq("id", user.id).maybeSingle(),
+    client.from("profiles").select("timezone,bodyweight_kg").eq("id", user.id).maybeSingle(),
     loadOwnedActivePrograms(client, user.id),
+    client.from("training_maxes").select("movement_id,one_rm_kg").eq("user_id", user.id),
   ]);
-  if (catalogResult.error || limitationsResult.error || profileResult.error) throw new Error("Could not check the plan and your exercises. Try again.");
+  if (catalogResult.error || limitationsResult.error || profileResult.error || maxesResult.error) throw new Error("Could not check the plan and your exercises. Try again.");
+  const loads: SessionLoads = {
+    oneRmByMovementId: Object.fromEntries((maxesResult.data ?? []).map((row) => [String(row.movement_id), Number(row.one_rm_kg)])),
+    ...(profileResult.data?.bodyweight_kg == null ? {} : { bodyweightKg: Number(profileResult.data.bodyweight_kg) }),
+  };
 
   const rows = z.array(catalogRowSchema).parse(catalogResult.data);
   const catalog: CatalogMovement[] = rows.map((row) => ({
@@ -81,10 +89,12 @@ async function prepare(raw: unknown) {
   const target = selectProgramTarget(active, "hybrid");
   const advice = trainingScheduleAdvice(snapshot.entries, program.rows.map((row) => row.date),
     target ? { source: "primary", programId: target.id, retainExistingOverlaps: false } : undefined);
+  const lines = program.rows.map((row) => sessionLines(row.prescription, loads));
   const preview: CoachPlanPreview = {
     id: scheduleInputHash({ plan, revision: snapshot.revision }), revision: snapshot.revision,
     startedOn: program.startedOn, weeks: program.weeks,
-    dates: program.rows.map((row) => ({ date: row.date, title: row.title, slot: row.slot, itemCount: row.prescription.items.length })),
+    dates: program.rows.map((row, index) => ({ date: row.date, title: row.title, slot: row.slot, lines: lines[index]! })),
+    needsMax: movementsNeedingMax(lines.flat()),
     skipped: program.skipped, issues, overlaps: advice.overlaps, plannedRest: advice.plannedRest,
     replaces: target ? target.notes ?? "Current program" : null, replacesBlockId: target?.id ?? null,
   };

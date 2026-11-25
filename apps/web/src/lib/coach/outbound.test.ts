@@ -18,7 +18,6 @@ const context = assembleCoachContext({
   loggedRows: 40,
   rowCap: 1000,
   swim: { plans: 1 },
-  readiness: { latestDate: "2026-11-20" },
 });
 
 function entry(overrides: Partial<MemoryEntry> & { id: string }): MemoryEntry {
@@ -101,6 +100,16 @@ describe("coach outbound policy", () => {
     expect(prepareModelPayload(base, { granted: false }).payload).not.toHaveProperty("currentPlan");
   });
 
+  it("sends each tier of a specialist brief only with the consent it needs, and scrubs its text", () => {
+    const brief = { kind: "run", training: { note: "mail sam@example.com" }, garmin: { weeklyMinutes: 60 }, health: { maxBpm: 189 } };
+    const shared = (consent: Parameters<typeof prepareModelPayload>[1]) => prepareModelPayload({ ...base, brief }, consent).payload.brief;
+    expect(shared({ granted: false })).toEqual({ kind: "run", training: { note: "mail [removed]" } });
+    expect(shared({ granted: true })).toEqual({ kind: "run", training: { note: "mail [removed]" } });
+    expect(shared({ granted: false, garmin: true })).toEqual({ kind: "run", training: { note: "mail [removed]" }, garmin: { weeklyMinutes: 60 } });
+    expect(shared({ granted: true, garmin: true })).toMatchObject({ garmin: { weeklyMinutes: 60 }, health: { maxBpm: 189 } });
+    expect(prepareModelPayload(base, { granted: true, garmin: true }).payload).not.toHaveProperty("brief");
+  });
+
   it("carries the movement catalog only when the task needs it, as reference data without consent", () => {
     const lines = ["run-easy-z2|cardio|shoes|run", "leg-press-45|squat|machine-leg-press|"];
     const withCatalog = prepareModelPayload({ ...base, catalog: lines }, { granted: false });
@@ -117,12 +126,8 @@ describe("coach outbound policy", () => {
         laps: [{ durationS: 300, distanceM: 1000 }], inApp: false,
         heart: { avgBpm: 148, maxBpm: 171, aerobicEffect: 3.2, anaerobicEffect: 0.4 },
       }],
-      weeks: [{ weekStart: "2026-11-16", sessions: 1, minutes: { run: 50, bike: 0, swim: 0, row: 0, strength: 0, walk: 0, hyrox: 0, other: 0 } }],
+      weeks: [{ weekStart: "2026-11-16", sessions: 1, minutes: { run: 50, bike: 0, swim: 0, row: 0, strength: 0, walk: 0, hyrox: 0, class: 0, other: 0 } }],
       baselineWeeklyMinutes: 300,
-      health: {
-        days: [{ date: "2026-11-20", sleepHours: 7.2, sleepBpm: 52, restingBpm: 47, hrvMs: 62, hrvStatus: "BALANCED", stress: 28 }],
-        avg7: { sleepHours: 7.1, sleepBpm: 52, restingBpm: 47, hrvMs: 60, stress: 30 }, avg28: { sleepHours: 7, sleepBpm: 53, restingBpm: 48, hrvMs: 58, stress: 31 },
-      },
     };
     const input: ModelInput = { ...base, garmin };
 
@@ -130,24 +135,23 @@ describe("coach outbound policy", () => {
       for (const granted of [false, true]) {
         const { payload, body, manifest } = prepareModelPayload(input, { granted });
         expect(payload.garmin).toBeNull();
-        expect(body).not.toMatch(/paceSecPerKm":300|BALANCED|hrvMs|171/);
+        expect(body).not.toMatch(/paceSecPerKm":300|171/);
         expect(manifest.tiers).not.toContain("garmin");
         expect(manifest.withheld.garmin).toBe(true);
       }
     });
 
-    it("sends training figures with Garmin consent alone and keeps heart, sleep, HRV and stress back", () => {
+    it("sends training figures with Garmin consent alone and keeps heart figures back", () => {
       const { payload, body, manifest } = prepareModelPayload(input, { granted: false, garmin: true });
       expect(payload.garmin?.activities[0]).toMatchObject({ modality: "run", minutes: 50, km: 10, paceSecPerKm: 300, heart: null });
       expect(payload.garmin?.activities[0]?.laps).toEqual([{ durationS: 300, distanceM: 1000 }]);
       expect(payload.garmin?.weeks[0]?.minutes.run).toBe(50);
-      expect(payload.garmin?.health).toBeNull();
-      expect(body).not.toMatch(/avgBpm":148|171|BALANCED|sleepHours|hrvMs|aerobicEffect":3/);
+      expect(body).not.toMatch(/avgBpm":148|171|aerobicEffect":3/);
       expect(manifest.tiers).toEqual(["training", "garmin"]);
       expect(manifest.withheld.garmin).toBe(false);
     });
 
-    it("sends heart, sleep, HRV and stress only when both consents are given", () => {
+    it("sends heart figures only when both consents are given", () => {
       const { payload, manifest } = prepareModelPayload(input, { granted: true, garmin: true });
       expect(payload.garmin).toEqual(garmin);
       expect(manifest.tiers).toEqual(["training", "health", "garmin"]);
@@ -160,7 +164,7 @@ describe("coach outbound policy", () => {
     });
 
     it("scrubs typed-looking text in the Garmin section like any other", () => {
-      const odd = { ...garmin, health: { ...garmin.health!, days: [{ ...garmin.health!.days[0]!, hrvStatus: "sam@example.com" }] } };
+      const odd = { ...garmin, activities: [{ ...garmin.activities[0]!, modality: "sam@example.com" as never }] };
       expect(prepareModelPayload({ ...base, garmin: odd }, { granted: true, garmin: true }).body).not.toContain("sam@example.com");
     });
   });
@@ -178,6 +182,14 @@ describe("coach outbound policy", () => {
     expect(withConsent.payload.biometrics).toEqual(biometrics);
     expect(withConsent.manifest.withheld.biometrics).toBe(false);
     expect(prepareModelPayload(base, { granted: true }).payload).toMatchObject({ training: null, biometrics: null });
+  });
+
+  it("gives the coach the two-a-days the athlete said, over the value the export holds", () => {
+    const training = trainingSummaryFromExport({ exported_at: "2026-11-21T10:00:00Z", profile: { training_days_per_week: 5, allows_two_a_days: false } });
+    expect(training.schedule.twoADays).toBe(false);
+    const said = entry({ id: "same", topic: "schedule", standing: true, data: { allowsTwoADays: true } });
+    expect(prepareModelPayload({ ...base, training, memory: [...base.memory, said] }, { granted: false }).payload.training?.schedule.twoADays).toBe(true);
+    expect(prepareModelPayload({ ...base, training }, { granted: false }).payload.training?.schedule.twoADays).toBe(false);
   });
 
   it("sends neither corrected nor expired entries", () => {
