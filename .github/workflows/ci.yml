@@ -258,6 +258,9 @@ jobs:
     # specs themselves also self-skip when env isn't wired, but
     # gating the job here avoids wasted browser-install minutes.
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    env:
+      # The web build needs about 2.4 GB, over the default heap of about 2 GB.
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v5
 
