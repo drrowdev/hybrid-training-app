@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { CoachPlan, Day, PlanPhase, PlanSession } from "./plan-eval";
-import { comparePlans, evaluateProgression, weekProfiles } from "./progression-eval";
+import { comparePlans, evaluateProgression, weekProfiles, type ProgressionContext } from "./progression-eval";
 
 const s = (modality: PlanSession["modality"], minutes: number, intensity: PlanSession["intensity"] = "moderate", race = false): PlanSession => ({ modality, title: `${modality} ${minutes}`, minutes, intensity, ...(race ? { race } : {}) });
 const week = (weekStart: string, days: Partial<Record<Day, PlanSession[]>>) => ({ weekStart, days });
 const phase = (name: string, startDate: string, endDate: string, weeklyHours: number): PlanPhase => ({ name, startDate, endDate, weeklyHours, emphasis: ["base"], rationale: "" });
 const plan = (detailedWeeks: CoachPlan["detailedWeeks"], phases: PlanPhase[] = []): CoachPlan => ({ goalAssessment: "", assumptions: [], questions: [], lifestyle: [], monitoring: [], phases, detailedWeeks });
-const context = { priorWeeklyMinutes: [300, 300, 300, 300], priorByModality: Array.from({ length: 4 }, () => ({ run: 90, strength: 120, swim: 60, hyrox: 30 })), races: [] };
+const context: ProgressionContext = { priorWeeklyMinutes: [300, 300, 300, 300], priorByModality: Array.from({ length: 4 }, () => ({ run: 90, strength: 120, swim: 60, hyrox: 30 })), races: [] };
 const codes = (p: CoachPlan, c = context) => evaluateProgression(p, c).filter((finding) => finding.level !== "info").map((finding) => finding.code);
 
 describe("progression", () => {
@@ -23,6 +23,19 @@ describe("progression", () => {
     const swim = week("2027-01-18", { Mon: [s("strength", 120)], Tue: [s("run", 90)], Thu: [s("swim", 75)], Sat: [s("hyrox", 30)] });
     expect(codes(plan([swim]))).not.toContain("swim_ramp");
     expect(codes(plan([week("2027-01-18", { Mon: [s("strength", 120)], Tue: [s("run", 90)], Thu: [s("swim", 90)], Sat: [s("hyrox", 30)] })]))).toContain("swim_ramp");
+  });
+
+  it("reads a rise from what is held when the athlete did less the week before: the runs another coach sets are in the week whatever they ran last week", () => {
+    const skipped = { ...context, priorWeeklyMinutes: [300, 300, 300, 300], priorByModality: Array.from({ length: 4 }, () => ({ run: 25, strength: 120, swim: 60, hyrox: 30 })) };
+    const week45 = plan([week("2027-01-18", { Mon: [s("strength", 120)], Tue: [s("run", 45)], Thu: [s("swim", 60)], Sat: [s("hyrox", 30)] })]);
+    expect(codes(week45, skipped)).toContain("run_ramp");
+    expect(codes(week45, { ...skipped, held: { run: 45 } })).not.toContain("run_ramp");
+    // Only what is held: a week that rises beyond it is the plan's own rise and is read from the held level.
+    const week60 = plan([week("2027-01-18", { Mon: [s("strength", 120)], Tue: [s("run", 60)], Thu: [s("swim", 60)], Sat: [s("hyrox", 30)] })]);
+    expect(codes(week60, { ...skipped, held: { run: 45 } })).toContain("run_ramp");
+    // A modality that is not held is read as before, whatever else is.
+    const swim = plan([week("2027-01-18", { Mon: [s("strength", 120)], Tue: [s("run", 25)], Thu: [s("swim", 90)], Sat: [s("hyrox", 30)] })]);
+    expect(codes(swim, { ...skipped, held: { run: 45 } })).toContain("swim_ramp");
   });
 
   it("measures a week against the four before it, the athlete's own history first, and wants an easier week within four", () => {

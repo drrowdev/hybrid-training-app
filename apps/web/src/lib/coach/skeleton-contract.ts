@@ -41,11 +41,11 @@ const SHAPE_CHECKS: readonly string[] = ["race_week_not_reduced"];
  */
 export function skeletonFindings(
   skeleton: Skeleton, events: readonly TrainingEvent[], history: readonly Partial<ModalityMinutes>[], start: string,
-  options: { lived?: readonly Partial<ModalityMinutes>[]; unavailable?: readonly Unavailable[]; statedWeeklyMinutes?: number; startFromMinutes?: number; riseFail?: number } = {},
+  options: { lived?: readonly Partial<ModalityMinutes>[]; unavailable?: readonly Unavailable[]; statedWeeklyMinutes?: number; startFromMinutes?: number; riseFail?: number; held?: Partial<ModalityMinutes> } = {},
 ): ContractFinding[] {
   const unavailable = options.unavailable ?? [];
   const plan = planFromSkeleton(skeleton, events, options.lived);
-  const evaluated = evaluateProgression(plan, { priorWeeklyMinutes: history.map(totalOf), priorByModality: history, races: events.filter((event) => event.priority !== "C").map(({ date }) => ({ date })), unavailable, ...(options.riseFail !== undefined ? { riseFail: options.riseFail } : {}) })
+  const evaluated = evaluateProgression(plan, { priorWeeklyMinutes: history.map(totalOf), priorByModality: history, races: events.filter((event) => event.priority !== "C").map(({ date }) => ({ date })), unavailable, ...(options.riseFail !== undefined ? { riseFail: options.riseFail } : {}), ...(options.held ? { held: options.held } : {}) })
     .flatMap((finding): ContractFinding[] => (finding.level === "info" ? [] : [{ level: finding.level, source: "progression", code: finding.code, detail: finding.detail }]));
   const audited = auditPlan(plan, {
     planStart: start, races: events.filter((event) => event.priority !== "C").map((event) => ({ date: event.date, name: event.name ?? "event", modality: EVENT_MODALITY[event.kind] })),

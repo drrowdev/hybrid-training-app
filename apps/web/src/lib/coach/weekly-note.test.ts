@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import type { Revision } from "./accepted-roadmap";
+import type { LivedAccount } from "./lived-vs-roadmap";
+import type { ModalityMinutes } from "./progression-eval";
+import { parseWeeklyNote, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief } from "./weekly-note";
+
+const mins = (values: Partial<ModalityMinutes>): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0, ...values });
+const week = (weekStart: string, minutes: Partial<ModalityMinutes>, kind = "build") => {
+  const full = mins(minutes);
+  return { weekStart, kind, race: false, phase: 0, minutes: full, total: Object.values(full).reduce((sum, value) => sum + value, 0), effort: 0 };
+};
+const revision = (weeks: ReturnType<typeof week>[], start: string, extra: Partial<Revision> = {}) => ({
+  id: "r2", facts: { start, events: [{ date: "2027-04-16", kind: "hyrox", priority: "A", name: "Open" }], recent: [], held: { mobility: 75 } }, skeleton: { weeks }, intents: [], unavailable: [], ...extra,
+}) as unknown as Revision;
+const lived: LivedAccount = {
+  asOf: "2026-11-22", plannedTotal: 340, livedTotal: 484,
+  weeks: [{ weekStart: "2026-11-16", kind: "return", planned: mins({ strength: 55, bike: 60 }), lived: mins({ strength: 197, swim: 117 }), plannedTotal: 115, livedTotal: 314 }],
+};
+
+describe("the weekly note", () => {
+  const before = revision([week("2026-11-23", { strength: 70, bike: 60 }), week("2026-11-30", { strength: 80, bike: 70 })], "2026-11-16");
+  const head = revision([week("2026-11-23", { strength: 70, bike: 0 }), week("2026-11-30", { strength: 65, bike: 45 }, "build"), week("2026-12-07", { strength: 90 }), week("2026-12-14", { strength: 95 }), week("2026-12-21", { strength: 50 })], "2026-11-23", {
+    intents: [{ id: "p1", role: "build", from: "2026-11-23", until: "2026-12-13", objective: "Build.", targets: { strength: 90 }, basis: "assumed" }, { id: "p0", role: "return", from: "2026-11-09", until: "2026-11-22", objective: "Over.", targets: {}, basis: "assumed" }],
+    doses: [{ event: "2027-04-16", modality: "hyrox", minimum: { peakWeekMinutes: 80 }, recommended: { peakWeekMinutes: 120 }, basis: "derived", why: "Why." }, { event: "2026-10-01", modality: "hyrox", minimum: {}, recommended: {}, basis: "assumed", why: "Gone." }],
+  });
+  type Weekly = { lived: unknown[]; ahead: Record<string, unknown>[]; season: { phases: { from: string }[]; eventAsks: { event: string }[] }; held?: unknown };
+  const brief = () => (weeklyNoteBrief({ before, head, lived }).training as { weekly: Weekly }).weekly;
+
+  it("shows the weeks that went by with what was planned and done, and the weeks ahead with what the same week held before, only what is more than nothing", () => {
+    expect(brief().lived).toEqual([{ weekStart: "2026-11-16", kind: "return", planned: { strength: 55, bike: 60 }, did: { strength: 197, swim: 117 }, plannedTotal: 115, didTotal: 314 }]);
+    expect(brief().ahead).toHaveLength(4);
+    expect(brief().ahead[0]).toMatchObject({ weekStart: "2026-11-23", total: 70, minutes: { strength: 70 }, before: { total: 130, minutes: { strength: 70, bike: 60 } } });
+    expect(brief().ahead[2]).not.toHaveProperty("before");
+    expect(weeklyNoteBrief({ before, head, lived, weeks: 2 }).training).toMatchObject({ weekly: { ahead: [{}, {}] } });
+  });
+
+  it("shows the season from the weeks ahead on: the phases still to come, and what an event asks only while it is still to come", () => {
+    expect(brief().season.phases.map((phase) => phase.from)).toEqual(["2026-11-23"]);
+    expect(brief().season.eventAsks.map((dose) => dose.event)).toEqual(["2027-04-16"]);
+    expect(brief().held).toEqual({ mobility: 75 });
+    expect(brief()).not.toHaveProperty("unavailable");
+  });
+
+  it("holds nothing of sleep, variability, resting heart rate or stress, and the instructions leave how the athlete is to the athlete", () => {
+    expect(JSON.stringify(weeklyNoteBrief({ before, head, lived }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/theirs to say/);
+  });
+
+  it("names in the instructions every part of the brief it tells the coach to read", () => {
+    const everything = (weeklyNoteBrief({ before, head: { ...head, unavailable: [{ modality: "bike", from: "2026-12-01", until: "2026-12-14" }] }, lived }).training as { weekly: Record<string, unknown> }).weekly;
+    for (const key of Object.keys(everything).filter((name) => name !== "today")) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);
+  });
+
+  it("reads a note as written and reports one that is not, without repairing it", () => {
+    expect(parseWeeklyNote(JSON.stringify({ summary: " Did more. ", questions: ["Why no riding?"], suggestion: null }))).toEqual({ note: { summary: "Did more.", questions: ["Why no riding?"], suggestion: null } });
+    expect(parseWeeklyNote(`Here: ${JSON.stringify({ summary: "x", questions: [], suggestion: "Swap riding for swimming." })}`)).toEqual({ note: { summary: "x", questions: [], suggestion: "Swap riding for swimming." } });
+    expect(parseWeeklyNote("no")).toEqual({ errors: ["The reply holds no note."] });
+    expect(parseWeeklyNote(JSON.stringify({ summary: "", questions: [], suggestion: null }))).toEqual({ errors: ["The note has no summary."] });
+    expect(parseWeeklyNote(JSON.stringify({ summary: "x", questions: ["", 3], suggestion: null }))).toEqual({ errors: ["The questions are not a list of questions."] });
+    expect(parseWeeklyNote(JSON.stringify({ summary: "x", questions: [], suggestion: 4 }))).toEqual({ errors: ["The suggestion is neither text nor null."] });
+  });
+});

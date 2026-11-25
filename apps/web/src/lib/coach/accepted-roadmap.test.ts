@@ -1,7 +1,7 @@
 import { addDaysISO } from "@hta/domain";
 import { describe, expect, it } from "vitest";
 import { withAbsences } from "./absences";
-import { acceptCandidate, headOf, patchRoadmap, reviseRoadmap, startFromCandidateOrBaseline, type AcceptContext, type AcceptedRoadmap, type RoadmapChange } from "./accepted-roadmap";
+import { acceptCandidate, headOf, patchRoadmap, reviseRoadmap, startFromCandidateOrBaseline, withStops, type AcceptContext, type AcceptedRoadmap, type RoadmapChange } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
 import type { TrainingEvent } from "./events";
 import { syntheticExport } from "./synthetic-athlete";
@@ -856,6 +856,32 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(later.doses).toEqual(headOf(original).doses);
     expect(seasonAccount(later).doses.map((entry) => entry.event.date)).toEqual(["2027-07-09"]);
   });
+  it("carries on when the runs another coach sets are held above what the athlete ran the weeks before, in place of refusing a rise the plan did not choose", () => {
+    const original = first();
+    const facts = after(original, 3);
+    const skipped = { ...facts, recent: facts.recent.map((entry, index, all) => (index >= all.length - 2 ? { ...entry, run: 20 } : entry)), held: { mobility: 75, run: 58 } };
+    const head = headOf(taken(rebase(original, skipped)));
+    expect(head.cause.kind).toBe("rebase");
+    expect(head.skeleton.weeks.slice(0, 4).map((week) => week.minutes.run >= 58)).toEqual([true, true, true, true]);
+    // The same weeks with nothing held are the plan's own run and climb from what was run.
+    const free = headOf(taken(rebase(original, { ...skipped, held: { mobility: 75 } })));
+    expect(free.skeleton.weeks[0]!.minutes.run).toBeLessThan(58);
+  });
+  it("carries on over a stop the athlete told as it carries on without one: a rebase is held to the same bound, whatever the stop and wherever it falls", () => {
+    const original = first();
+    const facts = after(original, 4, (index) => (index === 3 ? 0.4 : 1));
+    const refused: string[] = [];
+    for (const modality of ["bike", "strength", "swim"] as const) {
+      for (let from = 0; from < 8; from++) {
+        for (const length of [3, 5, 7]) {
+          const unavailable = [{ modality, from: addDaysISO(facts.start, from * 7), until: addDaysISO(facts.start, from * 7 + length * 7 - 1) }];
+          const result = rebase(original, facts, { unavailable });
+          if (!result.committed) refused.push(`${modality} ${from}/${length}: ${result.reason}`);
+        }
+      }
+    }
+    expect(refused).toEqual([]);
+  });
   it("judges a plan carried on after time has passed by the same taper standard, for the events still to come", () => {
     const original = accepted(acceptCandidate(thinTaper(candidate()), context())).roadmap;
     const facts = after(original, 8);
@@ -923,5 +949,56 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
       expect(Math.max(...head.skeleton.weeks.map((entry) => entry.total))).toBeLessThanOrEqual(330);
       expect(head.skeleton.phases.at(-1)!.endDate).toBe("2027-06-12");
     }
+  });
+});
+
+describe("a stop in the middle of a roadmap", () => {
+  type Written = { candidate: RoadmapCandidate; facts: RoadmapFacts };
+  /** The weeks of a candidate with the athlete unable to do one kind of training for a stretch, over every start and a few lengths, and how many of those are refused for a rise past the bound. */
+  const refused = ({ candidate: written, facts }: Written, held: boolean): number => {
+    const plain = reconcileCandidate(written, facts).skeleton;
+    let failing = 0;
+    for (const modality of ["bike", "strength", "swim"] as const) {
+      for (let from = 0; from < 14; from++) {
+        for (const length of [3, 5, 7]) {
+          const unavailable = [{ modality, from: addDaysISO(facts.start, from * 7), until: addDaysISO(facts.start, from * 7 + length * 7 - 1) }];
+          const skeleton = held ? withStops(plain, unavailable, facts) : withAbsences(plain, unavailable, facts.recent, facts.held ?? {});
+          if (skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, riseFail: RAIL_RISE.fail, held: facts.held ?? {} }).some((finding) => finding.level === "fail")) failing++;
+        }
+      }
+    }
+    return failing;
+  };
+  const heldOut = (): Written => {
+    count = 0;
+    const start = "2027-01-18";
+    const weekOf = (index: number) => addDaysISO(start, index * 7);
+    const phases: PhaseIntent[] = [];
+    for (let block = 0; block < 4; block++) {
+      phases.push(phase("build", weekOf(block * 4), addDaysISO(weekOf(block * 4 + 2), 6), { strength: 60 + block * 5, run: 30 + block * 3, bike: 40 + block * 20 }, 60 + block * 25));
+      phases.push(phase("deload", weekOf(block * 4 + 3), addDaysISO(weekOf(block * 4 + 3), 6), { strength: 40, run: 20, bike: 30 }, 50));
+    }
+    phases.push(phase("build", weekOf(16), addDaysISO(weekOf(17), 6), { strength: 80, run: 40, bike: 120 }, 160));
+    phases.push(phase("taper", weekOf(18), addDaysISO(weekOf(18), 6), { strength: 55, run: 28, bike: 80 }, 110));
+    phases.push(phase("taper", weekOf(19), addDaysISO(weekOf(19), 6), { strength: 40, run: 20, bike: 50 }, 70));
+    phases.push(phase("taper", weekOf(20), "2027-06-12", { strength: 25, run: 12, bike: 15 }, 30));
+    return { candidate: { id: "held-out-stop", phases }, facts: { start, events: [{ date: "2027-06-12", kind: "ride", priority: "A", name: "100 km", minutes: 330 }], recent: Array.from({ length: 12 }, () => ({ strength: 60, run: 30, bike: 30 })) } };
+  };
+
+  it("holds the weeks after it to the highest rise a source supports, whatever the stop and wherever it falls, as the weeks before it are", () => {
+    const main: Written = { candidate: candidate(), facts: FACTS };
+    // Left as the season code climbs back, some of these stops give a week past the bound; held to it, none does.
+    expect(refused(main, false)).toBeGreaterThan(0);
+    expect(refused(main, true)).toBe(0);
+    expect(refused(heldOut(), true)).toBe(0);
+  });
+
+  it("follows a told stop in a kept roadmap instead of refusing it for a rise months after it", () => {
+    const original = accepted(acceptCandidate(candidate(), context())).roadmap;
+    const head = headOf(original);
+    const told = patchRoadmap(original, { id: "told-stop", base: head.id, at: "2026-11-24", facts: FACTS, unavailable: [{ modality: "bike", from: "2026-12-14", until: "2027-01-17" }] });
+    expect(told).toMatchObject({ committed: true });
+    if (!told.committed) return;
+    expect(headOf(told.roadmap).skeleton.weeks.filter((week) => week.weekStart >= "2026-12-14" && week.weekStart <= "2027-01-11").every((week) => week.minutes.bike === 0)).toBe(true);
   });
 });

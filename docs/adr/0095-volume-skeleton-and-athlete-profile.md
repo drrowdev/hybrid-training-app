@@ -810,6 +810,56 @@ with hand-written candidates, before any model is paid to write one.
   growth, peak and ride numbers and its 1.25, the plan coach's own 15% / 10% / 2.5% to 5% / 20%
   figures, and the 85%, 75% and 80% shares and the 3 to 4 week block, which now warn as
   conventions.
+- **Carrying the roadmap forward from what was done (2026-11-25).** `coach:week` (`scripts/coach-week.ts`)
+  says what the athlete did against the weeks the kept roadmap had for them (`lived-vs-roadmap.ts`, measured
+  from the record, the app and the watch together, with no reading of why), carries the roadmap to the next
+  week with the rebase that already existed and, with `--keep`, keeps the result as the next revision;
+  `--asof` reads the export as it stood on a day, so weeks that have since gone by can be walked one at a
+  time. A real-data backtest: a roadmap built from the export as it stood on 25 October ($0.73), then carried
+  through the four weeks he trained after it (14%, 143%, 61% and 142% of what was planned: an ill week, then
+  swings), kept as four rebases. It found a defect: when the runs another coach sets are held above what he
+  ran the week before (he ran 25 of the 45 held), the plan's forced 45 read as an 80% rise, failed the
+  judge and the roadmap stayed on its old revision, which would have sent the plan back to the skeleton. A
+  held minimum is now where a rise is read from at the least (`held` on the evaluator and the judge), so only
+  a rise the plan chose is judged. Tests: the evaluator with and without the held level, a rise beyond it
+  still found, a modality not held still read as before, and a rebase over skipped runs that now commits;
+  four mutations (the floor removed, doubled, not passed by the judge or the contract) each fail a test.
+  What the walk shows and nothing yet acts on: he did no riding in any of the four weeks the roadmap asked
+  for some (25 to 60 minutes) and overshot strength and swimming; the coach is not shown this and is not
+  asked, so the weeks ahead keep asking for the riding. The baseline warning now says its 70% is a
+  convention.
+- **The coach's weekly note (2026-11-25).** With `coach:week --send` the coach is shown what he did against
+  the roadmap (`lived`), the weeks the application has now worked out (`ahead`, with what the same week
+  held before), the season (events, what each coming phase is for, what it said each event asks), what is
+  held and the dates he cannot train (`weekly-note.ts`), and writes him a note: what happened, what it
+  would like to know, and a suggestion that is not applied. It is told the record says what happened and
+  never why, that recovery is his to say, to ask about a pattern that needs explaining and say what it
+  would do with each answer, and to give no number that is not in the payload. It does not change the
+  plan; a change to the season still goes through the roadmap's gate. Real run on the four-week backtest
+  ($0.24): it reported 484 against 340 planned, lifting 197 against 55 and swimming 117 against 40, HYROX 20
+  of 65 and no riding of 60, asked what led to it and said it would not lower December on one week, and
+  suggested trading some lifting or pool time for station practice towards the 90-minute HYROX week it had
+  said Doubles asks for; the figures check against the record and the plan. Not tested: that his answer
+  to such a question moves the weeks (the `tell` path exists but was not exercised for this question), and
+  the note is one model reading, not judged against another.
+- **A told stop is followed, not refused months later (2026-11-25).** Telling the coach on the backtest
+  that he would not ride until the new year (`coach:tell --asof`, $0.02) was understood correctly
+  (cannot ride 22 November to 31 December, with a note of why) but the roadmap refused to follow it: the
+  weeks after a stop are worked out again by the code-built season's own climb back, and that left a
+  riding week in April 32% above the weeks before it, past the 30% bound. A roadmap's weeks after a stop
+  are now held to the same bound week by week, from his own weeks and then from the plan's, as they are
+  when first worked out (`withStops`, one place for every roadmap flow); the codes for the code-built
+  season are unchanged. A held-out athlete showed a second cause: the phase average (a convention at 30%)
+  refused weeks that were each within the bound, since weekly rises each under 30% can average more across
+  a phase, so under the cited weekly bound a phase average only warns. After the fix the roadmap carries
+  on (r4 to r5): the busiest week 825 to 620 minutes, since riding restarts from nothing in January and
+  the bounds apply. Tests: 126 stops (three modalities, fourteen starts, three lengths) on his kind of
+  athlete, some of which gave a week past the bound without the hold and none with it; the same on an
+  athlete it was not written for; a rebase over stops; a told stop in a kept roadmap. Mutations (the hold
+  removed, the steps read from the wrong weeks, the phase average failing again, the helper not passing
+  the bound) fail a test. Not covered: the four-week bound after a stop never binds in these cases, so
+  removing it is not caught, and the absence-only patch of a roadmap is not exercised by a case that
+  breaks the bound without the hold.
 - **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
