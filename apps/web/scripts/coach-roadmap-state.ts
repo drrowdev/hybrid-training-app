@@ -8,7 +8,7 @@ import type { AcceptedRoadmap } from "../src/lib/coach/accepted-roadmap";
  */
 export type RoadmapState = { roadmap: AcceptedRoadmap; assumptions: string[]; tradeoffs: string[] };
 
-export const roadmapStatePath = (): string => join(process.cwd(), ".cache", "coach-run", "roadmap-state.json");
+export const roadmapStatePath = (): string => join(process.env["COACH_RUN_DIR"] ?? join(process.cwd(), ".cache", "coach-run"), "roadmap-state.json");
 
 export function readRoadmapState(): RoadmapState | null {
   const path = roadmapStatePath();

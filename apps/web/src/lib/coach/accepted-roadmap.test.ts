@@ -856,6 +856,17 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(later.doses).toEqual(headOf(original).doses);
     expect(seasonAccount(later).doses.map((entry) => entry.event.date)).toEqual(["2027-07-09"]);
   });
+  it("carries on when the runs another coach sets are held above what the athlete ran the weeks before, in place of refusing a rise the plan did not choose", () => {
+    const original = first();
+    const facts = after(original, 3);
+    const skipped = { ...facts, recent: facts.recent.map((entry, index, all) => (index >= all.length - 2 ? { ...entry, run: 20 } : entry)), held: { mobility: 75, run: 58 } };
+    const head = headOf(taken(rebase(original, skipped)));
+    expect(head.cause.kind).toBe("rebase");
+    expect(head.skeleton.weeks.slice(0, 4).map((week) => week.minutes.run >= 58)).toEqual([true, true, true, true]);
+    // The same weeks with nothing held are the plan's own run and climb from what was run.
+    const free = headOf(taken(rebase(original, { ...skipped, held: { mobility: 75 } })));
+    expect(free.skeleton.weeks[0]!.minutes.run).toBeLessThan(58);
+  });
   it("judges a plan carried on after time has passed by the same taper standard, for the events still to come", () => {
     const original = accepted(acceptCandidate(thinTaper(candidate()), context())).roadmap;
     const facts = after(original, 8);

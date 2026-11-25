@@ -196,7 +196,7 @@ function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     // A rise of half an hour or less is a start from a small base, as in the week-to-week ramp, and not a jump.
     if (ratio > (facts.riseFail ?? BASELINE_HIGH) && first - reference > RAMP_FLOOR_MINUTES) add("fail", "load_jump_from_baseline", detail);
     else if (facts.riseFail !== undefined && ratio > BASELINE_HIGH && first - reference > RAMP_FLOOR_MINUTES) add("warn", "load_jump_from_baseline", `${detail} The ${Math.round((BASELINE_HIGH - 1) * 100)}% guideline is ${RISE_WARN_NOTE}.`);
-    else if (ratio < BASELINE_LOW) add("warn", "load_drop_from_baseline", detail);
+    else if (ratio < BASELINE_LOW) add("warn", "load_drop_from_baseline", `${detail} The ${Math.round(BASELINE_LOW * 100)}% guideline is ${RISE_WARN_NOTE}.`);
   }
 }
 

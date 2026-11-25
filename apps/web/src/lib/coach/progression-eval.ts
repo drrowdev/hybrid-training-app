@@ -41,6 +41,8 @@ export type ProgressionContext = {
   unavailable?: readonly Unavailable[];
   /** From this rise on a week fails, in place of the fixed rises below; those then only warn. */
   riseFail?: number;
+  /** Minutes a week of a modality that someone else sets, such as a class or the runs another coach programs: the plan cannot go below them, so a rise is read from at least that. */
+  held?: Partial<Record<Modality, number>>;
 };
 
 const RAMP = { run: { warn: 1.1, fail: 1.25, floor: 10 }, other: { warn: 1.15, fail: 1.3, floor: 20 } };
@@ -98,7 +100,8 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
         ...all.filter((entry) => entry.weekStart < week.weekStart && unavailableShare(unavailable, modality, entry.weekStart) === 0).map((entry) => entry.minutes[modality]),
       ].slice(-2);
       if (earlier.length === 0) continue;
-      const base = Math.max(...earlier);
+      // What is held is in every week whatever the athlete did the week before, so it is where a rise starts from at the least.
+      const base = Math.max(...earlier, context.held?.[modality] ?? 0);
       const limits = modality === "run" ? RAMP.run : RAMP.other;
       const now = week.minutes[modality];
       // From nothing, any amount is a start and not a ramp; the athlete's own history decides whether a start is sensible.
