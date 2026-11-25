@@ -28,11 +28,17 @@ export type SkeletonFinding = { level: "fail" | "warn" | "info"; code: string; w
  * the athlete named as mobility; cycling of every kind, indoors and out, is bike. Hiking, skiing, racket sports and the like are not the coach's
  * to plan and are left out.
  */
-export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): ModalityMinutes[] {
+/** The athlete's complete weeks by modality with the Monday each began, oldest first. */
+export function datedWeeksByModality(load: readonly LoadWeek[], asOf: string): { weekStart: string; minutes: ModalityMinutes }[] {
   const by = (week: LoadWeek, ...keys: (keyof LoadWeek["byModality"])[]) => Math.round(keys.reduce((sum, key) => sum + (week.byModality[key] ?? 0), 0));
   return [...load].filter((week) => addDaysISO(week.weekStart, 6) <= asOf).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((week) => ({
-    strength: by(week, "strength"), run: by(week, "run"), swim: by(week, "swim"), hyrox: by(week, "hyrox", "row"), mobility: by(week, "class"), bike: by(week, "bike"),
+    weekStart: week.weekStart,
+    minutes: { strength: by(week, "strength"), run: by(week, "run"), swim: by(week, "swim"), hyrox: by(week, "hyrox", "row"), mobility: by(week, "class"), bike: by(week, "bike") },
   }));
+}
+
+export function recentWeeksByModality(load: readonly LoadWeek[], asOf: string): ModalityMinutes[] {
+  return datedWeeksByModality(load, asOf).map((week) => week.minutes);
 }
 
 /** Weeks in a row the athlete's best stretch is judged over. */

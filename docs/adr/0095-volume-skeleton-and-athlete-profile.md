@@ -677,7 +677,28 @@ with hand-written candidates, before any model is paid to write one.
   (the level not read, not cleared, any level or an unknown event accepted, the interpreter taking
   any level, a level change not a change or not in the change's name, the brief leaving out the
   level or the earlier doses, the account leaving out the level or counting every figure as
-  reached) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  reached) fail a test.- **The coach is given the athlete's last year by modality and their best weeks, because twelve
+  weeks made a rider of him who was only resting** (`longHistory`, `roadmap.history`). The owner
+  said the winter riding the coach offered (43 to 73 minutes a week through January, in three
+  successive roadmaps) was far too low, and asked why instead of having it raised. Code had cut no
+  winter riding week: the numbers were the coach's own targets. What it was shown was twelve weeks of
+  riding (27, 89, six zeros, 41, then zeros); his record has weeks of 215 to 233 minutes in January
+  and February 2026 and of 465 and 512 in July 2026 and 2025, which the coach never saw. The brief
+  now carries, per modality, the last 52 complete weeks week by week, the best week and the best
+  four weeks in a row over the whole record, and the number of weeks with any (all measured), and the
+  prompt says a recent gap is not the same as never having done it. With that the only change
+  between the eighth and ninth real roadmaps (the coach's note about winter riding was in both,
+  $0.96 each), the coach's winter riding went from 50 to 65 minutes in December and January to 55 to
+  90, 100 to 145 in February and March and 155 to 220 in March and April; the longest ride reaches
+  360 minutes (the least), the busiest riding week 380 against a least of 480, and code lowered
+  riding in four weeks by at most 10 minutes. The coach's own reading, in its assumptions, is that
+  the record is reason to rebuild a base and not evidence that peak riding is sustainable now. One
+  run, so this says what the longer record changed and not that the new numbers are right. The 15
+  percent a week that riding may climb (the same as strength and swimming; running is stricter) is a
+  written default, not fitted to him, and in this run it cost four weeks at most 10 minutes. Six
+  mutations (the best week taken from the series only, the whole record as the series, newest first,
+  zero instead of nothing for a modality never done, the brief leaving it out, an incomplete week
+  counted) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
 ## Not done

@@ -5,6 +5,7 @@ import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "../src/lib/coa
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
+import { longHistory } from "../src/lib/coach/history-brief";
 import { intakeToLedger } from "../src/lib/coach/intake";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
@@ -48,6 +49,7 @@ async function main(): Promise<void> {
   const brief = roadmapBrief({
     today, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: built.unavailable, readiness: built.readiness, athleteLongestRideMinutes: built.longestRideMinutes,
+    history: longHistory(built.history, today),
     ...(state ? { earlierDoses: headOf(state.roadmap).doses ?? [] } : {}),
   });
   const prepared = prepareModelPayload({

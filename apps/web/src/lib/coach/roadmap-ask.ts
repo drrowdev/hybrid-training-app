@@ -1,3 +1,4 @@
+import type { LongHistory } from "./history-brief";
 import type { Unavailable, SessionLimit } from "./limits";
 import type { SpecialistBrief } from "./outbound";
 import type { Readiness } from "./readiness";
@@ -23,6 +24,7 @@ export const ROADMAP_SYSTEM = [
   "protect names the modalities a phase must not give up first when the athlete's time turns out to be shorter than roadmap.weeklyTime, as it may when they say so later: the application then takes minutes from the other modalities, in proportion, before it touches these. Name what the phase is for and not everything; leave it out when the phase has no priority.",
   "doses: for each event with priority A or B, say what it asks of this athlete in the modality it is done in, as a minimum (the least it is reasonable to arrive prepared with) and a recommended level, each as longestSessionMinutes (the longest single session), peakWeekMinutes (the busiest week before the event) and sessionsPerWeek (in that week), whichever of these apply, with basis and a sentence or two of why in plain words for the athlete. Give no verdict on whether the athlete can do the event. The application measures the weeks against your doses and tells the athlete where they fall short; the weeks are not worked out from them, so set the phases by what you judge this athlete can fit and not to make the doses come out.",
   "An event with buildTo in roadmap.events is one the athlete has chosen to be built towards your minimum or your recommended dose for it: set the weeks before it so that they reach that level as far as the athlete's time and what they have told you allow, and say in the tradeoffs where they cannot and why. roadmap.earlierDoses are the doses you gave before: keep each unless the athlete's record or words have changed, and when you change one say why in it.",
+  "roadmap.history is what they have done in each modality over the last year, week by week, and their best week and best four weeks in a row in their whole record (measured). roadmap.recentWeeksMinutes says where they are now; history says what they have done before and let go, which is not the same as never having done it. Read each modality's recent weeks against its history, and say in the objectives and assumptions what you took from it.",
   "basis says where the numbers of a phase come from: stated (the athlete said it), measured (their own record), derived (worked out from those), assumed or unknown. List each assumption under assumptions. Never present a guess as a measurement.",
   "objective is what the phase is for, in one or two plain sentences the athlete will read: what changes and why. State no minutes or hours in it: the application changes any number it cannot reach, and the athlete reads the weeks it works out. No encouragement, no promise of results, no marketing words.",
   'Reply {"id":string,"phases":[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":number,"run":number,"hyrox":number,"swim":number,"mobility":number,"bike":number},"longRide":number,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Leave out longRide in a phase that does not ride and protect in a phase with no priority.',
@@ -40,6 +42,8 @@ export type RoadmapBriefInput = {
   unavailable: readonly Unavailable[];
   readiness?: Pick<Readiness, "state" | "loadFactor" | "reasons" | "basis">;
   athleteLongestRideMinutes: number | null;
+  /** What the athlete has done by modality over the last year and at their best, so that a recent gap is not read as never having done it. */
+  history?: LongHistory | null;
   /** The doses the coach gave the last time, so that a new proposal does not move them to suit itself. */
   earlierDoses?: readonly EventDose[];
 };
@@ -65,6 +69,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(facts.held && Object.values(facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: { basis: "stated", minutesPerWeek: facts.held } } : {}),
         ...(facts.maxLongRideMinutes !== undefined ? { longestSessionMinutes: { bike: facts.maxLongRideMinutes, basis: "stated" } } : {}),
         longestRideShareOfWeek: { share: facts.longRideShare ?? RIDE_LONG_OF_WEEK, basis: facts.longRideShare !== undefined ? "measured" : "assumed" },
+        ...(input.history ? { history: input.history } : {}),
         ...(input.earlierDoses && input.earlierDoses.length > 0 ? { earlierDoses: input.earlierDoses } : {}),
         ...(input.athleteLongestRideMinutes !== null ? { athleteLongestRideMinutes: { minutes: input.athleteLongestRideMinutes, basis: "measured" } } : {}),
         ...(input.sessionLimits.length > 0 ? { sessionLimits: input.sessionLimits } : {}),
