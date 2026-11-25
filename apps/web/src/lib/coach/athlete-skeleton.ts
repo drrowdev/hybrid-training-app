@@ -14,7 +14,7 @@ import { longRideShareFromExport, ridingFromExport, type LongRideShare } from ".
 import type { Trigger } from "./triggers";
 import { runnerProfileFromExport, type RunnerProfile } from "./run-profile";
 import { modalityProgressFromExport, type ModalityProgress } from "./modality-progress";
-import { demonstratedPeaks, effortWeights, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
+import { demonstratedPeaks, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
 
 type Row = Record<string, unknown>;
 
@@ -71,7 +71,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const maxLongRideMinutes = longRideCap(sessionLimits);
   const unavailable = unavailableFromIntake(intake, options.asOf);
   const planned = buildSkeleton({
-    start, events, recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
+    start, events, recent, demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
     ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}), ...(longRideShare.basis === "measured" ? { longRideShare: longRideShare.share } : {}),
   });
   // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were.

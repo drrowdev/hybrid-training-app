@@ -10,8 +10,6 @@ const num = (row: Row, key: string) => (typeof row[key] === "number" && Number.i
 
 export type LoadWeek = {
   weekStart: string; sessions: number; minutes: number; byModality: Partial<Record<GarminModality, number>>;
-  /** Garmin's training load for the watch activities that carry one, with the minutes of those same activities: the effort behind the minutes. */
-  load: Partial<Record<GarminModality, { points: number; minutes: number }>>;
 };
 
 /**
@@ -28,19 +26,15 @@ export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?
   const table = new Map<string, LoadWeek>();
   for (let index = 0; index < weeks; index++) {
     const weekStart = addDaysToYmd(from, index * 7);
-    table.set(weekStart, { weekStart, sessions: 0, minutes: 0, byModality: {}, load: {} });
+    table.set(weekStart, { weekStart, sessions: 0, minutes: 0, byModality: {} });
   }
   const timeZone = isRecord(raw["profile"]) && typeof raw["profile"]["timezone"] === "string" ? (raw["profile"]["timezone"] as string) : "UTC";
-  const add = (date: string, modality: GarminModality, minutes: number, points: number | null = null) => {
+  const add = (date: string, modality: GarminModality, minutes: number) => {
     const week = table.get(mondayOfYmd(date));
     if (!week || date > asOf || minutes <= 0) return;
     week.sessions++;
     week.minutes += minutes;
     week.byModality[modality] = (week.byModality[modality] ?? 0) + minutes;
-    if (points !== null) {
-      const so = week.load[modality] ?? { points: 0, minutes: 0 };
-      week.load[modality] = { points: so.points + points, minutes: so.minutes + minutes };
-    }
   };
 
   const watchStarts: number[] = [];
@@ -49,9 +43,7 @@ export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?
     const seconds = num(activity, "duration_s");
     if (!startedAt || seconds === null) continue;
     watchStarts.push(Date.parse(startedAt));
-    const summary = isRecord(activity["summary"]) ? activity["summary"] : {};
-    const points = num(summary, "activityTrainingLoad");
-    add(startedAt.slice(0, 10), classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone), seconds / 60, points !== null && points >= 0 ? points : null);
+    add(startedAt.slice(0, 10), classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone), seconds / 60);
   }
 
   const window = SAME_SESSION_MINUTES * 60_000;

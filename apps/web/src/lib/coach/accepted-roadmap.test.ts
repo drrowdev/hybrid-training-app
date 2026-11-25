@@ -353,6 +353,16 @@ describe("a weekly time nobody gave is not a ceiling", () => {
     });
   });
 
+  it("plans by minutes: what the watch scored each activity does not change a week of the plan the application builds", () => {
+    const asOf = "2027-01-17";
+    const raw = syntheticExport({ asOf });
+    const intake = { goals: { main: "keep fit", events: [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }] } };
+    // Running scored high and everything else low: a plan weighted by the watch would put the minutes somewhere else.
+    const scored = structuredClone(raw) as { garmin_activities: { sport: string; summary: Record<string, number> }[] };
+    for (const activity of scored.garmin_activities) activity.summary["activityTrainingLoad"] = /run/.test(activity.sport) ? 300 : 5;
+    expect(athleteSkeleton(scored, intake, { asOf }).skeleton).toEqual(athleteSkeleton(raw, intake, { asOf }).skeleton);
+  });
+
   it("is read from what the athlete said and not from their best weeks, for an athlete the plan was not tuned on, and goes when they take it back", () => {
     const asOf = "2027-01-17";
     const raw = syntheticExport({ asOf });

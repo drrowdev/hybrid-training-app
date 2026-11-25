@@ -44,11 +44,11 @@ describe("fused weekly load", () => {
     expect(fusedWeeklyLoad({})).toEqual([]);
   });
 
-  it("keeps what the watch says each activity cost, with the minutes it covers, and leaves out an activity with no load", () => {
+  it("counts the minutes of an activity whether or not the watch gave it a load: the plan is by minutes", () => {
     const withLoad = (startedAt: string, sport: string, minutes: number, points: number) => ({ ...watch(startedAt, sport, minutes), summary: { activityTrainingLoad: points } });
     const load = fusedWeeklyLoad(exportOf({ garmin_activities: [withLoad("2026-11-17T15:00:00Z", "running", 20, 91), withLoad("2026-11-19T15:00:00Z", "running", 40, 40), watch("2026-11-20T15:00:00Z", "running", 30)] }));
-    expect(week(load, "2026-11-16").load).toEqual({ run: { points: 131, minutes: 60 } });
     expect(week(load, "2026-11-16").byModality).toEqual({ run: 90 });
+    expect(week(load, "2026-11-16")).not.toHaveProperty("load");
   });
 
   it("counts indoor cardio as a class only in the slot the athlete named, in their own time zone, and as HYROX-style work otherwise", () => {

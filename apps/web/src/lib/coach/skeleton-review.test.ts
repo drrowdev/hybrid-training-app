@@ -16,7 +16,7 @@ const original = buildSkeleton({ start: START, races: ["2027-05-08"], recent });
 
 const loadWeek = (weekStart: string, minutes: ModalityMinutes): LoadWeek => ({
   weekStart, sessions: 5, minutes: MODALITIES.reduce((sum, key) => sum + minutes[key], 0),
-  byModality: { strength: minutes.strength, run: minutes.run, swim: minutes.swim, hyrox: minutes.hyrox, class: minutes.mobility }, load: {},
+  byModality: { strength: minutes.strength, run: minutes.run, swim: minutes.swim, hyrox: minutes.hyrox, class: minutes.mobility },
 });
 const review = (overrides: Partial<PlanVsActual> = {}): PlanVsActual => ({
   asOf: "2027-02-14", flags: [], running: { weeklyMinutes: [], lastWeekVsBeforePct: null }, weeks: [],
