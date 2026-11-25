@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { twoADaysSetting } from "./export-input";
+import { liftFrame } from "./lift-progress";
 
 const rows = z.array(z.record(z.string(), z.unknown()));
 type Row = Record<string, unknown>;
@@ -132,13 +133,16 @@ function weeklyLoad(context: Context): WeekLoad[] {
 
 function lifts(context: Context): LiftTrend[] {
   const maxes = new Map<string, number>();
+  // What the program prescribes from: the stored max times its training-max percent.
+  const working = new Map<string, number>();
   for (const row of rows.parse(context.raw["training_maxes"] ?? [])) {
     const slug = (row["movement"] as Row | null)?.["slug"];
     const kg = num(row, "one_rm_kg");
-    if (typeof slug === "string" && kg !== null) maxes.set(slug, kg);
+    if (typeof slug === "string" && kg !== null) { maxes.set(slug, kg); working.set(slug, (kg * (num(row, "tm_percent") ?? 100)) / 100); }
   }
   const recentFrom = addDaysToYmd(context.asOf, -RECENT_DAYS);
-  const bySlug = new Map<string, { weightKg: number; reps: number; e1rm: number; recent: boolean; date: string }[]>();
+  const bodyweightKg = num(context.profile, "bodyweight_kg");
+  const bySlug = new Map<string, { weightKg: number; reps: number; e1rm: number; recent: boolean; date: string; prescribedPct: number | null }[]>();
   for (const set of context.sets) {
     const slug = (set["movement"] as Row | null)?.["slug"];
     const weightKg = num(set, "weight_kg");
@@ -146,10 +150,13 @@ function lifts(context: Context): LiftTrend[] {
     if (typeof slug !== "string" || weightKg === null || reps === null || weightKg <= 0 || reps < 1 || reps > 12) continue;
     if (set["set_kind"] === "warmup" || set["skipped"] === true) continue;
     const list = bySlug.get(slug) ?? [];
-    list.push({ weightKg, reps, e1rm: weightKg * (1 + reps / 30), recent: set.date > recentFrom, date: set.date });
+    list.push({ weightKg, reps, e1rm: weightKg * (1 + reps / 30), recent: set.date > recentFrom, date: set.date, prescribedPct: set["prescribed"] && typeof set["prescribed"] === "object" ? num(set["prescribed"] as Row, "percentTm") : null });
     bySlug.set(slug, list);
   }
-  return [...bySlug].sort((a, b) => b[1].length - a[1].length).slice(0, MAX_LIFTS).map(([movement, list]) => {
+  return [...bySlug].sort((a, b) => b[1].length - a[1].length).slice(0, MAX_LIFTS).map(([movement, entries]) => {
+    // A lift whose training max counts the body is estimated from the body and the load added: the logged weight alone would read as a collapse. The weight shown as the best and last set stays as logged.
+    const frame = liftFrame(entries.map((entry) => ({ date: entry.date, weightKg: entry.weightKg, reps: entry.reps, rpe: null, prescribedPct: entry.prescribedPct })), working.get(movement) ?? null, bodyweightKg);
+    const list = frame === "bodyweight-plus" ? entries.map((entry) => ({ ...entry, e1rm: (entry.weightKg + bodyweightKg!) * (1 + entry.reps / 30) })) : entries;
     const best = list.reduce((top, entry) => (entry.e1rm > top.e1rm ? entry : top));
     const lastDate = list.reduce((latest, entry) => (entry.date > latest ? entry.date : latest), "");
     const last = list.filter((entry) => entry.date === lastDate).reduce((top, entry) => (entry.weightKg > top.weightKg ? entry : top));

@@ -927,6 +927,35 @@ with hand-written candidates, before any model is paid to write one.
     week in that phase (a long ride 100, 125, 145, 150 to 105, 145, 170, 180 for a change said to be of one week), which its account did not
     say. Nothing yet makes the account exact; the reader names it.
   Not yet done: the reader is one model, run on one athlete's record, and nothing reads the reader; a reading does not stop a revision.
+- **Modality-aware progress (2026-11-25).** The coach saw minutes by modality and nothing of how each lift or sport was moving. It now also sees, in `roadmap.progress` and the
+  weekly note: for each main lift (`lift-progress.ts`) the weekly best estimated maximum from the logged main and back-off sets (the app's own `conservativeEstimate`, to ten reps:
+  Reynolds 2006, PMID 16937972), the change between the earlier and later half of the weeks read against the lift's own week to week scatter and against what a one-rep-max test
+  repeats to (median CV 4.2% over 32 studies: Grgic 2020, PMID 32681399), and the stored max beside the best estimate from sets logged near failure only (RPE 8.5 or more, a guess,
+  labelled), since an estimate from a set stopped short is a floor and says nothing of how far the max is. The weight of a bodyweight lift is read as body plus added load, which the
+  program's own prescription shows (the share prescribed times the working max, which is the stored max times its training-max percent, against what was logged); a lift whose
+  weight cannot be matched is named and not shown. For running and riding (`effort-facts.ts`) it sees the watch's own training load by week and per minute, with how many sessions had
+  one, in the tier that needs the Garmin and health consents. Each behaviour was mutated and every mutation fails a test, but for one date pattern whose removal changes nothing the tests can see.
+  What was measured on his record first: the watch's load for a lifting session has rank correlation 0.04 with the kilos moved and 0.06 with the sets (0.34 with the session's own
+  RPE times its minutes), against 0.80 with the minutes for a ride; no independent validation of the load was found and wrist heart rate in the water is 13 to 56 beats off a strap (Sensors 2022, PMID
+  35808223), so the watch's effort is shown for running and riding only, never added across sports, and the sets are the strength measure. His RPE is logged on every main set
+  but in five values; no set is an AMRAP, so the app's AMRAP-based max suggestion never fires for him; four of 27 Garmin strength sessions in 12 weeks are not in the app log, so Garmin
+  exercise sets are not fetched. His bench: the stored max is 112% of the best near-failure estimate and the weekly estimate is flat within its scatter over 16 weeks; his weighted
+  pull-up reads +60% in the older lift summary because only the added load was counted, which is fixed. Real runs: a weekly note ($0.27 to $0.57) and a revision about stalled lifts
+  ($0.66) used the figures with their limits (within scatter is not no progress, the max is for him to change in the app, a harder set would tell), and the note's numbers were all in
+  what it was given (`numbersNotGiven`, dates left out). An independent critique found six blocking faults in the first version; five are fixed: the watch figures went with the training
+  tier and now need both consents; the training-max percent was ignored; a lift was matched to the max now held with no room for it to have moved, and one that did not match vanished (it is
+  now named); the adjacent-step scatter read a step down as a fall (what a test repeats to is now the least a change must beat); and an estimate from a set stopped short was read as a gap
+  to the max (only near-failure sets are). The sixth, below, is left for the owner. It also found the older lift summary contradicting the new block, fixed. Limits left: a deload week inside
+  the window can pull the later half down, and sets of zero added load are dropped. Not done, in order of value: (1) the strength program itself (what was prescribed against what was done, the program's stage, a slot where a test
+  costs least) is not given to the coach, so a test is suggested from the sets alone; (2) weekly sets and tonnage per lift, swimming metres and pace, HYROX progression;
+  (3) the fallback builder still weights a minute of each modality by the watch's load, which is unvalidated across sports and for lifting and swimming (his weights: run 3.0, the cap,
+  swim 2.2, bike 2.2, strength 1.18) and moves every one of its 32 weeks against planning by minutes (owner's decision); (4) a single run longer than the longest in the last 30 days went
+  with more injuries (HRR 1.5 to 2.3, observational, 5,205 runners: Frandsen 2025, PMID 40623829) where weekly ratios did not, so the run specialist's unsourced 10% and 15% limits
+  should be replaced by it; (5) `--asof` replays read today's max and body mass; (6) Garmin activity rows stored before the allowlist still hold body battery, stamina and respiration
+  figures (a migration to strip them needs approval); (7) the unofficial Garmin login broke on 2026-03-17 (garth deprecated) and a free official personal API opened in October 2026.
+- **Garmin kept by name (2026-11-25).** `parse.ts` kept every numeric field Garmin sent bar a denylist of names; it now keeps a list of effort fields and drops the rest, so a figure Garmin
+  adds later is not kept until it has been decided to be effort. Body battery, stamina, respiration, recovery and resting heart rate, hydration and metabolic estimates are no longer
+  kept for new activities, and the detail no longer asks for stamina or recovery heart rate.
 - **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 

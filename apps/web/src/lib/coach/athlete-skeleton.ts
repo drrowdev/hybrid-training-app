@@ -13,6 +13,7 @@ import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progressi
 import { longRideShareFromExport, ridingFromExport, type LongRideShare } from "./riding";
 import type { Trigger } from "./triggers";
 import { runnerProfileFromExport, type RunnerProfile } from "./run-profile";
+import { modalityProgressFromExport, type ModalityProgress } from "./modality-progress";
 import { demonstratedPeaks, effortWeights, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
 
 type Row = Record<string, unknown>;
@@ -24,6 +25,8 @@ export type AthleteSkeleton = {
   recent: ModalityMinutes[];
   history: LoadWeek[];
   garminSummary: ReturnType<typeof garminSummaryFromExport>;
+  /** How each main lift is moving and how hard the watch found the running and riding weeks: what the record shows beyond minutes. */
+  progress: ModalityProgress | null;
   runner: RunnerProfile;
   commitments: Partial<ModalityMinutes>;
   held: Partial<ModalityMinutes>;
@@ -74,7 +77,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were.
   const skeleton = withAbsences(planned, unavailable, recent, held);
   return {
-    skeleton, events, start, recent, history, garminSummary, runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
+    skeleton, events, start, recent, history, garminSummary, progress: modalityProgressFromExport(raw, rules), runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare,
   };

@@ -1,5 +1,6 @@
 import type { Revision } from "./accepted-roadmap";
 import type { LivedAccount } from "./lived-vs-roadmap";
+import { PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
 import type { SpecialistBrief } from "./outbound";
 import { MODALITIES } from "./progression-eval";
 
@@ -10,6 +11,7 @@ import { MODALITIES } from "./progression-eval";
 export const WEEKLY_NOTE_SYSTEM = [
   "You are the athlete's coach, writing them a short note now that a week has gone by. You do not write or change the plan. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.weekly.lived is each complete week since the roadmap was last carried forward: what the roadmap had in it and what the athlete did, in minutes by modality, from their record (the app and the watch together). brief.training.weekly.ahead is the weeks the application has now worked out from where they are, by modality, with what the same week held before. brief.training.weekly.season is their events with dates and priorities, what you proposed each coming phase is for, and what you said each event asks. brief.training.weekly.held is what is in every week because someone else sets it, and unavailable the dates they said they cannot train. Memory and context hold what they told you.",
+  `brief.training.weekly.${PROGRESS_PROMPT} ${WATCH_EFFORT_PROMPT} In the note say where a lift or a sport is moving and where the record cannot tell, in plain words with the weeks and kilos the point rests on; a suggestion about a training max or a test goes in suggestion, which is not applied.`,
   "The record says what happened and never why. Do not read illness, tiredness, motivation, stress, sleep or recovery into minutes: how they are is theirs to say. When a pattern needs an explanation, such as a modality they did not do in weeks it was planned, or weeks far above or below the plan, ask them, and say what you would do with each answer. Do not ask what the record already shows.",
   "Write to the athlete in plain words, in the second person, with the weeks and minutes your points rest on. No jargon, no encouragement for its own sake, no number that is not in the payload. Say how the weeks ahead differ from before and why in terms of what they did. Say what you do not know.",
   'Reply {"summary": string, "questions": string[], "suggestion": string | null}. "summary" is what happened and what the weeks ahead look like, in a few sentences. "questions" are only those whose answer would change the plan, and is empty when none would. "suggestion" is a change to the season you would propose if they agree, or null; it is not applied.',
@@ -24,6 +26,8 @@ export type WeeklyNoteInput = {
   lived: LivedAccount;
   /** How many of the weeks ahead are shown. */
   weeks?: number;
+  /** What the record shows beyond minutes, as of the same day. */
+  progress?: ModalityProgress | null;
 };
 
 const minutesOf = (minutes: Record<string, number>) => Object.fromEntries(MODALITIES.filter((key) => minutes[key] > 0).map((key) => [key, minutes[key]]));
@@ -34,6 +38,7 @@ export const livedForBrief = (lived: LivedAccount) =>
 
 export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const { before, head, lived } = input;
+  const shownProgress = input.progress ? progressForBrief(input.progress) : {};
   const start = head.facts.start;
   const ahead = head.skeleton.weeks.slice(0, input.weeks ?? 4);
   return {
@@ -53,14 +58,31 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         },
         ...(head.facts.held && Object.values(head.facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: head.facts.held } : {}),
         ...(head.unavailable.length > 0 ? { unavailable: head.unavailable } : {}),
+        ...(shownProgress.training ? { progress: shownProgress.training } : {}),
       },
     },
+    ...(shownProgress.health ? { health: { progress: shownProgress.health } } : {}),
   };
 }
 
 export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null };
 
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec";
+/** Dates are left out of a count of numbers: the day of a date is not a measure, and a payload full of dates would match any day a note cites as a kilo. */
+const withoutDates = (text: string) =>
+  text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ").replace(/\b\d{2}-\d{2}\b/g, " ").replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})[a-z]*\\b|\\b(?:${MONTHS})[a-z]*\\s+\\d{1,2}\\b`, "gi"), " ");
+
+/**
+ * The numbers a note states that are nowhere in what the coach was given, dates aside. A figure the coach worked out from two it was given shows here too, so this is a list to look at
+ * and not a verdict: a number that is in the payload cannot have been invented by the note, though it may be the wrong one, and one that is not has to be explained by a sum.
+ */
+export function numbersNotGiven(note: WeeklyNote, payload: string): string[] {
+  const numbers = (text: string) => withoutDates(text).match(/\d+(?:[.,]\d+)?/g)?.map((value) => String(Number(value.replace(",", ".")))) ?? [];
+  const given = new Set(numbers(payload));
+  return [...new Set([note.summary, ...note.questions, note.suggestion ?? ""].flatMap(numbers).filter((value) => !given.has(value)))];
+}
 
 /** The note as written; one that is not what was asked for is reported and not repaired. */
 export function parseWeeklyNote(reply: string): { note: WeeklyNote } | { errors: string[] } {

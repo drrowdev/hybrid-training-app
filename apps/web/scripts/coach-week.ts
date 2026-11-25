@@ -11,7 +11,7 @@ import { describeLived, livedAgainstRoadmap } from "../src/lib/coach/lived-vs-ro
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
-import { parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "../src/lib/coach/weekly-note";
+import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "../src/lib/coach/weekly-note";
 import { readRoadmapState, roadmapStatePath, writeRoadmapState } from "./coach-roadmap-state";
 
 // Carries the roadmap the coach keeps forward by a week or more, from what the athlete did: says what they did against the weeks it had for them, works the weeks ahead
@@ -76,7 +76,7 @@ async function note(): Promise<void> {
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress }),
   }, { granted: args.includes("--consent"), garmin: args.includes("--garmin") });
   const result = await askCoach(coachConfigFromEnv(process.env, "plan"), { system: WEEKLY_NOTE_SYSTEM, task: WEEKLY_NOTE_TASK, prepared, day: today }, { ledger: memoryLedger() });
   const folder = join(process.cwd(), ".cache", "coach-run");
@@ -88,5 +88,7 @@ async function note(): Promise<void> {
   console.log(`  ${read.note.summary}`);
   for (const question of read.note.questions) console.log(`  ? ${question}`);
   if (read.note.suggestion) console.log(`  suggestion (not applied): ${read.note.suggestion}`);
+  const strange = numbersNotGiven(read.note, prepared.body);
+  console.log(strange.length === 0 ? "  every number in the note is in what the coach was given" : `  numbers in the note that are not in what the coach was given (a sum of two that were is one): ${strange.join(", ")}`);
 }
 if (args.includes("--send")) note().catch((error: unknown) => { console.error(error instanceof Error ? error.message : "Unexpected failure."); process.exit(1); });

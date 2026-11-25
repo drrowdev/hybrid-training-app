@@ -2,6 +2,7 @@ import type { Because } from "./accepted-roadmap";
 import type { LongHistory } from "./history-brief";
 import type { Unavailable, SessionLimit } from "./limits";
 import type { LivedAccount } from "./lived-vs-roadmap";
+import { PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
 import type { SpecialistBrief } from "./outbound";
 import { RECOVERY_MAX_SHARE } from "./plan-audit";
 import { DELOAD_MAX_SHARE, MODALITIES } from "./progression-eval";
@@ -30,6 +31,7 @@ export const ROADMAP_SYSTEM = [
   "doses: for each event with priority A or B, say what it asks of this athlete in the modality it is done in, as a minimum (the least it is reasonable to arrive prepared with) and a recommended level, each as longestSessionMinutes (the longest single session), peakWeekMinutes (the busiest week before the event) and sessionsPerWeek (in that week), whichever of these apply, with basis and a sentence or two of why in plain words for the athlete. Give no verdict on whether the athlete can do the event. The application measures the weeks against your doses and tells the athlete where they fall short; the weeks are not worked out from them, so set the phases by what you judge this athlete can fit and not to make the doses come out.",
   "An event with buildTo in roadmap.events is one the athlete has chosen to be built towards your minimum or your recommended dose for it: set the weeks before it so that they reach that level as far as the athlete's time and what they have told you allow, and say in the tradeoffs where they cannot and why. roadmap.earlierDoses are the doses you gave before: keep each unless the athlete's record or words have changed, and when you change one say why in it.",
   "roadmap.history is what they have done in each modality over the last year, week by week, and their best week and best four weeks in a row in their whole record (measured). roadmap.recentWeeksMinutes says where they are now; history says what they have done before and let go, which is not the same as never having done it. Read each modality's recent weeks against its history, and say in the objectives and assumptions what you took from it.",
+  `roadmap.${PROGRESS_PROMPT} ${WATCH_EFFORT_PROMPT}`,
   "basis says where the numbers of a phase come from: stated (the athlete said it), measured (their own record), derived (worked out from those), assumed or unknown. List each assumption under assumptions. Never present a guess as a measurement.",
   "objective is what the phase is for, in one or two plain sentences the athlete will read: what changes and why. State no minutes or hours in it: the application changes any number it cannot reach, and the athlete reads the weeks it works out. No encouragement, no promise of results, no marketing words.",
   "When brief.training.roadmap.revising is present you are changing the roadmap you proposed before, not writing a new one. revising.current is the phases of it that are still to come, revising.lived is what the athlete did against the weeks it had, by modality, revising.athleteSaid is what they told you, revising.coachSuggested what you had suggested to them and revising.yourEarlierTradeoffs what you said the last time you proposed. Change only what these argue for, and write only the phases you change: in this reply the list of phases holds just those. Write whole phases: yours together stand in for one or more whole phases of revising.current, starting on the date the first of them starts and ending on the date the last of them ends, and may be more or fewer than the phases they stand in for. Every phase of revising.current that yours do not stand in for stays exactly as it is, so do not write a phase out again to keep it. Change the phases that the reason or what they did argues for, and say in tradeoffs each thing you changed and why, how many of the weeks they did it rests on, and what you left alone. What they did says what happened and never why, and how they are is theirs to say. Do not move the doses in earlierDoses to suit the change.",
@@ -51,6 +53,8 @@ export type RoadmapBriefInput = {
   history?: LongHistory | null;
   /** The doses the coach gave the last time, so that a new proposal does not move them to suit itself. */
   earlierDoses?: readonly EventDose[];
+  /** What his record shows beyond minutes: how each main lift is moving, and how hard the watch found the running and riding weeks. */
+  progress?: ModalityProgress | null;
   /**
    * Present when the coach is asked to change a roadmap it proposed before: the phases of it that are still to come, what the athlete did against it, and why it is asked,
    * in the words it was given.
@@ -61,6 +65,7 @@ export type RoadmapBriefInput = {
 /** The facts the roadmap is written from, each with where it comes from. */
 export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
   const { facts } = input;
+  const shownProgress = input.progress ? progressForBrief(input.progress) : {};
   const last = [...facts.events].filter((event) => event.priority !== "C").sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const baseline = baselineFrom(facts.recent);
   return {
@@ -81,6 +86,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         longestRideShareOfWeek: { share: facts.longRideShare ?? RIDE_LONG_OF_WEEK, basis: facts.longRideShare !== undefined ? "measured" : "assumed" },
         ...(input.history ? { history: input.history } : {}),
         ...(input.earlierDoses && input.earlierDoses.length > 0 ? { earlierDoses: input.earlierDoses } : {}),
+        ...(shownProgress.training ? { progress: shownProgress.training } : {}),
         ...(input.revising ? {
           revising: {
             current: input.revising.current.map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}), ...(phase.protect ? { protect: phase.protect } : {}), basis: phase.basis })),
@@ -95,6 +101,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.unavailable.length > 0 ? { unavailable: input.unavailable } : {}),
       },
     },
+    ...(shownProgress.health ? { health: { progress: shownProgress.health } } : {}),
   };
 }
 
