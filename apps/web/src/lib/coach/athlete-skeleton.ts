@@ -94,7 +94,8 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
   const run = options.externalRuns ? built.commitments.run ?? 0 : 0;
   return {
     start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(run > 0 ? { run } : {}) },
-    maxWeeklyMinutes: built.availability.weeklyMinutes, ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
+    // Only a time the athlete gave is a limit. What their own best weeks show is for the coach to read, not a ceiling for the plan.
+    ...(built.availability.stated ? { maxWeeklyMinutes: built.availability.weeklyMinutes } : {}), ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
     ...(built.longRideShare.basis === "measured" ? { longRideShare: built.longRideShare.share } : {}),
   };
 }

@@ -23,6 +23,7 @@ import { readRoadmapState, writeRoadmapState, type RoadmapState } from "./coach-
 //   --say="I can't ride more than two hours on weekdays, and my wrist rules out burpees for a month" --send
 //   --add-event="300 km bike event" --date=2027-07-09 [--kind=ride|hyrox|general] [--priority=A|B|C] [--distance-km=300] [--hours=13] [--target="..."]
 //   --remove-event=2027-07-09 | --weekly-hours=12 | --note="long rides are on Sundays"
+//   --clear-weekly-hours -- you have no limit on the hours a week
 //   --build-to=2027-07-09:minimum (or :recommended, :none) -- the level of what the coach says an event asks that you want to be built towards
 // With --say the words are sent to the model to be read into changes (the plan model is not used; nothing else about you leaves except what a plan
 // send holds without health or watch data), and each change is checked in code before it counts. With --apply the intake is rewritten, with a
@@ -54,6 +55,7 @@ function tellFromFlags(): Tell | null {
   if (remove !== undefined) return { kind: "remove-event", date: remove };
   const hours = number("weekly-hours");
   if (hours !== undefined) return { kind: "weekly-hours", hours };
+  if (args.includes("--clear-weekly-hours")) return { kind: "clear-weekly-hours" };
   const buildTo = option("build-to");
   if (buildTo !== undefined) {
     const [date, level] = buildTo.split(":");

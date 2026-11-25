@@ -12,6 +12,8 @@ export type Tell =
   | { kind: "add-event"; name: string; date: string; eventKind?: EventKind; priority?: EventPriority; distanceKm?: number; expectedHours?: number; target?: string }
   | { kind: "remove-event"; date: string }
   | { kind: "weekly-hours"; hours: number }
+  /** They have no limit on the time they can train in a week, or want the one they gave taken away. */
+  | { kind: "clear-weekly-hours" }
   /** The level of what the coach says an event asks that the athlete wants to be built towards: the least, what is recommended, or none. */
   | { kind: "build-to"; date: string; level: "minimum" | "recommended" | "none" }
   /** A movement or kind of work the athlete cannot or will not do, named by catalog slug parts and movement patterns, until a date if they gave one. */
@@ -32,6 +34,7 @@ export function describeTell(tell: Tell): string {
     case "add-event": return `event: ${tell.name} on ${tell.date}${tell.eventKind ? `, ${tell.eventKind}` : ""}${tell.priority ? `, priority ${tell.priority}` : ""}${tell.distanceKm ? `, ${tell.distanceKm} km` : ""}${tell.expectedHours ? `, ${tell.expectedHours} h` : ""}`;
     case "remove-event": return `no event on ${tell.date}`;
     case "weekly-hours": return `at most ${tell.hours} hours a week`;
+    case "clear-weekly-hours": return "no limit on the hours a week";
     case "build-to": return tell.level === "none" ? `no level chosen to build towards for the event on ${tell.date}` : `build towards ${tell.level === "minimum" ? "the least" : "what is recommended"} for the event on ${tell.date}`;
     case "session-limit": return `a ${tell.modality} session is at most ${tell.maxMinutes} minutes${days(tell.days)}`;
     case "unavailable": return `cannot do ${tell.modality ?? "any training"} from ${tell.from} until ${tell.until}`;
@@ -108,6 +111,12 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
   } else if (tell.kind === "weekly-hours") {
     if (!Number.isFinite(tell.hours) || tell.hours < WEEKLY_HOURS_RANGE.min || tell.hours > WEEKLY_HOURS_RANGE.max) throw new TellError(`Hours a week are between ${WEEKLY_HOURS_RANGE.min} and ${WEEKLY_HOURS_RANGE.max}.`);
     next["availability"] = { ...(isRow(next["availability"]) ? next["availability"] : {}), maxWeeklyMinutes: Math.round(tell.hours * 60), ...stamp };
+  } else if (tell.kind === "clear-weekly-hours") {
+    const availability = isRow(next["availability"]) ? next["availability"] : {};
+    if (availability["maxWeeklyMinutes"] === undefined) throw new TellError("There is no weekly time limit to remove.");
+    const rest = Object.fromEntries(Object.entries(availability).filter(([key]) => key !== "maxWeeklyMinutes" && key !== "provenance" && key !== "reportedOn"));
+    if (Object.keys(rest).length === 0) delete next["availability"];
+    else next["availability"] = rest;
   } else if (tell.kind === "avoid") {
     const label = tell.label.trim();
     if (label === "") throw new TellError("Say what you cannot do.");

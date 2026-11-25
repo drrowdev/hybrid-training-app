@@ -40,6 +40,17 @@ describe("what the athlete tells the coach", () => {
     expect((told["goals"] as { constraints: { text: string; provenance: string }[] }).constraints).toEqual([{ text: "long rides are on Sundays", provenance: "reported", reportedOn: TODAY }]);
   });
 
+  it("takes a time limit away when they say they have none, and refuses when there is none to take", () => {
+    const limited = applyTell(INTAKE, { kind: "weekly-hours", hours: 10 }, TODAY);
+    expect(maxWeeklyMinutesFromIntake(limited)).toBe(600);
+    const cleared = applyTell(limited, { kind: "clear-weekly-hours" }, TODAY);
+    expect(maxWeeklyMinutesFromIntake(cleared)).toBeUndefined();
+    expect(JSON.stringify(cleared)).not.toContain("maxWeeklyMinutes");
+    expect(cleared["availability"]).toBeUndefined();
+    expect(() => applyTell(INTAKE, { kind: "clear-weekly-hours" }, TODAY)).toThrow("no weekly time limit");
+    expect(describeTell({ kind: "clear-weekly-hours" })).toContain("no limit");
+    expect(parseTells(JSON.stringify({ changes: [{ kind: "clear-weekly-hours" }], unclear: [] }))).toEqual({ tells: [{ kind: "clear-weekly-hours" }], unclear: [] });
+  });
   it("takes the level of what the coach says an event asks that they want to be built towards, replaces it, takes it back, and refuses an event that is not there", () => {
     const withRide = applyTell(INTAKE, RIDE, TODAY);
     const least = applyTell(withRide, { kind: "build-to", date: "2027-07-09", level: "minimum" }, TODAY);

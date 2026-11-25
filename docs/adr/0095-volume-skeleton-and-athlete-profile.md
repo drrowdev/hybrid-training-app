@@ -698,7 +698,30 @@ with hand-written candidates, before any model is paid to write one.
   written default, not fitted to him, and in this run it cost four weeks at most 10 minutes. Six
   mutations (the best week taken from the series only, the whole record as the series, newest first,
   zero instead of nothing for a modality never done, the brief leaving it out, an incomplete week
-  counted) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  counted) fail a test.- **A weekly time nobody gave is no longer a ceiling.** The owner asked why he had a hard cap of 615
+  minutes a week all year, and said capacity should rise with the training. There were two
+  causes, and both were mine. His record had no time limit at all; the 615 was written when I turned
+  his choice of a level to be built towards (the least for the 300 km ride, which needs about 10
+  hours) into "at most 10.25 hours a week, as you said", which he had not said. Before that the
+  roadmap was held to 535, which was his best four weeks in a row (428) times a written 1.25. Now the
+  roadmap's facts carry a weekly limit only when the athlete gave one; their best four weeks in a row
+  go to the coach as what they have sustained so far, not a ceiling, and the prompt says so and asks
+  the coach to say how much time a week it planned for and why. The judge's brief and the account
+  follow (the account says "you have not set a weekly limit" and no longer compares against an
+  assumed one). A new tell, `clear-weekly-hours` (`coach:tell --clear-weekly-hours`, or in words),
+  takes a limit away; the one I had written was removed from his record. On the tenth real roadmap
+  ($0.95) the coach said it planned about 6 to 7 hours in the opening weeks, about 10 at the April
+  peak and about 12 in the June peak week, and called those proposed availability and not a load he
+  has sustained; the weeks reach 700 minutes in the week of 21 June (before, 610), riding 460 against
+  a least of 480 (before, 380), and code cut four numbers, all by the climb steps. Six of the 32
+  weeks are over the old 535. This does not show that 700 minutes a week is sustainable: his best four
+  weeks in a row are 428 in total, and what now holds a season back is the steps a week can climb,
+  which are written numbers. The code-built season (the fallback when a proposal is refused, and the
+  other season the blind judge reads) still has its ceiling of 1.25 times his best weeks, and the
+  weekly review's flow still reads the time it was built with. Eight mutations (a derived time
+  becoming a limit again, a default cap in the reconciliation, the brief or the judge being told a
+  limit that was not given, clearing leaving the limit or allowed with none, the interpreter
+  dropping it, the account inventing one) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
 ## Not done

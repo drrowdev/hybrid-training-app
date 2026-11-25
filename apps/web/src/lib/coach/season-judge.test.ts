@@ -19,7 +19,9 @@ describe("judging two seasons without knowing whose they are", () => {
     const training = brief.training as { athlete: Record<string, unknown>; seasons: { A: Record<string, unknown>[]; B: Record<string, unknown>[] } };
     expect(Object.keys(training.seasons)).toEqual(["A", "B"]);
     expect(Object.keys(training.seasons.A[0]!).sort()).toEqual(Object.keys(training.seasons.B[0]!).sort());
-    expect(training.athlete).toMatchObject({ weeklyTime: { minutes: 480, basis: "assumed" }, held: { mobility: 75 } });
+    // A time nobody gave is not a limit the judge is told to hold a season to.
+    expect(training.athlete).toMatchObject({ weeklyTime: { limit: "none set" }, held: { mobility: 75 } });
+    expect((training.athlete as { weeklyTime: object }).weeklyTime).not.toHaveProperty("limitMinutes");
     expect(Object.keys(training.athlete)).not.toContain("unavailable");
     const text = JSON.stringify(brief) + SEASON_JUDGE_SYSTEM;
     expect(text).not.toMatch(/roadmap|skeleton|candidate|revision|baseline|objective|rationale/i);

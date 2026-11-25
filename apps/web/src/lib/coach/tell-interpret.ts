@@ -12,7 +12,8 @@ export const TELL_SYSTEM = [
   'Reply {"changes":[...],"unclear":[string]}. Each change has a "kind" and only these fields:',
   '- add-event: name, date (YYYY-MM-DD), eventKind (general, hyrox or ride), priority (A the one they are building to, B and C ones they train through), and when they said them distanceKm, expectedHours, target.',
   "- remove-event: date.",
-  "- weekly-hours: hours, the most they can train in a week.",
+  "- weekly-hours: hours, the most they can train in a week. Only when they said it as a limit: a level they want to be built towards is not a limit.",
+  "- clear-weekly-hours: no fields, when they have no limit on the time they can train in a week or want the one they gave taken away.",
   '- build-to: date (YYYY-MM-DD) of an event in brief.training.state.events and level (minimum, recommended or none): which level of what the coach says that event asks they want to be built towards. "Build me to the minimum for the ride" is minimum.',
   '- session-limit: modality (strength, run, hyrox, swim, mobility or bike), maxMinutes, and days (a list of Mon, Tue, Wed, Thu, Fri, Sat, Sun) when it holds only on some days: the longest a single session of that kind can be. "I can\'t spend more than 90 minutes on the bike midweek" is bike, 90, Mon to Fri.',
   "- clear-limit: modality and days as in session-limit, when they can now do what they could not.",
@@ -74,6 +75,7 @@ function readChange(row: Row): Tell | string {
     }
     case "remove-event": { const date = text(row["date"]); return date ? { kind, date } : "an event to remove needs its date"; }
     case "weekly-hours": { const hours = number(row["hours"]); return hours !== undefined ? { kind, hours } : "the hours a week need a number"; }
+    case "clear-weekly-hours": return { kind };
     case "build-to": {
       const date = text(row["date"]);
       const level = row["level"];

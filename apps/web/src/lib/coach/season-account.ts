@@ -19,8 +19,8 @@ export type EventTakes = { name?: string; date: string; kind: EventKind; minutes
  */
 /** One figure of a dose against the weeks: null where the plan does not set it (it sets minutes a week and the longest ride, not sessions). */
 export type DoseMeasure = { measure: keyof DoseLevel; minimum?: number; recommended?: number; plan: number | null; status: "below minimum" | "meets minimum" | "meets recommended" | "not set by the plan" };
-/** The minutes a week a dose comes to with what is fixed in the athlete's week as well, against the time they have; the basis of that time is whether they said it. */
-export type DoseTime = { minimum?: number; recommended?: number; allowed: number; basis: "stated" | "assumed" };
+/** The minutes a week a dose comes to with what is fixed in the athlete's week as well, and the limit the athlete gave on their time when they gave one. */
+export type DoseTime = { minimum?: number; recommended?: number; limit?: number };
 export type DoseAccount = { event: { date: string; name?: string; kind: EventKind }; modality: keyof ModalityMinutes; basis: "stated" | "measured" | "derived" | "assumed" | "unknown"; why: string; measures: DoseMeasure[]; time?: DoseTime; chosen?: "minimum" | "recommended" };
 
 export type SeasonAccount = {
@@ -104,7 +104,7 @@ export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | 
     const fixed = MODALITIES.filter((key) => key !== dose.modality).reduce((sum, key) => sum + (facts.held?.[key] ?? 0), 0);
     const needs = (level: DoseLevel) => (level.peakWeekMinutes !== undefined ? level.peakWeekMinutes + fixed : undefined);
     const [least, best] = [needs(dose.minimum), needs(dose.recommended)];
-    const time: DoseTime | undefined = facts.maxWeeklyMinutes !== undefined && (least !== undefined || best !== undefined) ? { ...(least !== undefined ? { minimum: least } : {}), ...(best !== undefined ? { recommended: best } : {}), allowed: facts.maxWeeklyMinutes, basis: revision.statedWeeklyMinutes !== undefined ? "stated" : "assumed" } : undefined;
+    const time: DoseTime | undefined = least !== undefined || best !== undefined ? { ...(least !== undefined ? { minimum: least } : {}), ...(best !== undefined ? { recommended: best } : {}), ...(facts.maxWeeklyMinutes !== undefined ? { limit: facts.maxWeeklyMinutes } : {}) } : undefined;
     return { event: { date: dose.event, ...(event?.name !== undefined ? { name: event.name } : {}), kind: event?.kind ?? "general" }, modality: dose.modality, basis: dose.basis, why: dose.why, measures: measuresOf(dose, skeleton), ...(time ? { time } : {}), ...(event?.buildTo ? { chosen: event.buildTo } : {}) };
   });
   return { weeks, ...(held ? { longRide: { asked, reaches, week: longest?.week ?? "", because: held } } : {}), longestRide: longest?.minutes ?? null, events, doses };
@@ -133,12 +133,12 @@ export function describeAccount(account: SeasonAccount): string[] {
       const reached = set.filter((measure) => measure.plan! >= measure[level]!);
       const short = set.filter((measure) => measure.plan! < measure[level]!).map((measure) => `${labels[measure.measure].toLowerCase()} ${measure.plan} against ${measure[level]}`);
       const needs = dose.time?.[level];
-      const room = needs !== undefined && dose.time !== undefined && needs > dose.time.allowed ? ` It needs ${needs} min a week and the plan allows ${dose.time.allowed}.` : "";
+      const room = needs !== undefined && dose.time?.limit !== undefined && needs > dose.time.limit ? ` It needs ${needs} min a week and your limit is ${dose.time.limit}.` : "";
       lines.push(`  You chose to build towards ${level === "minimum" ? "the least" : "what is recommended"}: the plan reaches it on ${reached.length} of ${set.length} figures it sets${short.length > 0 ? ` (short: ${short.join("; ")})` : ""}.${room}`);
     }
     if (dose.time) {
       const needs = [dose.time.minimum !== undefined ? `the least ${dose.time.minimum}` : undefined, dose.time.recommended !== undefined ? `recommended ${dose.time.recommended}` : undefined].filter(Boolean).join(", ");
-      lines.push(`  Time in a week with what is already fixed in it: ${needs} min; the plan allows ${dose.time.allowed} min (${dose.time.basis === "stated" ? "as you said" : "assumed from your best weeks"}).`);
+      lines.push(`  Time in a week with what is already fixed in it: ${needs} min; ${dose.time.limit !== undefined ? `the limit you gave is ${dose.time.limit} min` : "you have not set a weekly limit"}.`);
     }
   }
   return lines;

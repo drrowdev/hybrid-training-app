@@ -199,14 +199,16 @@ describe("what the coach says each event asks of the athlete, measured against t
     expect(status(FACTS, longest + 5, longest + 40)).toBe("below minimum");
     expect(status({ ...FACTS, maxLongRideMinutes: 30 }, longest - 5, longest + 40)).toBe("below minimum");
   });
-  it("sets the time a dose comes to, with what is fixed in the rest of the week, against the time the athlete has, and says whether they said it", () => {
+  it("sets the time a dose comes to, with what is fixed in the rest of the week, against the limit the athlete gave, and says when they gave none", () => {
     const heavy = [dose({ minimum: { peakWeekMinutes: 400 }, recommended: { peakWeekMinutes: 600 } })];
-    const time = (facts: RoadmapFacts, extra: Partial<AcceptContext> = {}) => seasonAccount(headOf(accepted(acceptCandidate(withDoses(heavy), context(extra, facts))).roadmap)).doses[0]!.time;
-    expect(time(FACTS)).toEqual({ minimum: 475, recommended: 675, allowed: 480, basis: "assumed" });
-    expect(time({ ...FACTS, held: { mobility: 75, strength: 40 } })).toMatchObject({ minimum: 515, recommended: 715 });
-    expect(time(FACTS, { statedWeeklyMinutes: 480 })).toMatchObject({ basis: "stated" });
-    expect(time({ ...FACTS, maxWeeklyMinutes: 720 })).toMatchObject({ allowed: 720 });
-    expect(describeAccount(seasonAccount(headOf(accepted(acceptCandidate(withDoses(heavy), context())).roadmap))).join("\n")).toContain("assumed from your best weeks");
+    const open = Object.fromEntries(Object.entries(FACTS).filter(([key]) => key !== "maxWeeklyMinutes")) as RoadmapFacts;
+    const account = (facts: RoadmapFacts) => seasonAccount(headOf(accepted(acceptCandidate(withDoses(heavy), context({}, facts))).roadmap));
+    expect(account(FACTS).doses[0]!.time).toEqual({ minimum: 475, recommended: 675, limit: 480 });
+    expect(account({ ...FACTS, held: { mobility: 75, strength: 40 } }).doses[0]!.time).toMatchObject({ minimum: 515, recommended: 715 });
+    expect(account({ ...FACTS, maxWeeklyMinutes: 720 }).doses[0]!.time).toMatchObject({ limit: 720 });
+    expect(account(open).doses[0]!.time).toEqual({ minimum: 475, recommended: 675 });
+    expect(describeAccount(account(FACTS)).join("\n")).toContain("the limit you gave is 480 min");
+    expect(describeAccount(account(open)).join("\n")).toContain("you have not set a weekly limit");
   });
   it("says which level the athlete chose to be built towards and how much of it the weeks reach, with the time it needs against the time there is", () => {
     const plan = (buildTo?: "minimum" | "recommended"): RoadmapFacts => ({ ...FACTS, events: EVENTS.map((event) => (event.kind === "ride" && buildTo ? { ...event, buildTo } : event)) });
@@ -218,7 +220,7 @@ describe("what the coach says each event asks of the athlete, measured against t
     const recommended = lines("recommended")[0]!;
     expect(recommended).toContain("the plan reaches it on 0 of 2 figures it sets");
     expect(recommended).toContain(`longest ride ${longest} against ${longest + 100}`);
-    expect(recommended).toContain("It needs 975 min a week and the plan allows 480.");
+    expect(recommended).toContain("It needs 975 min a week and your limit is 480.");
     expect(seasonAccount(kept([asked], plan("minimum"))).doses[0]!.chosen).toBe("minimum");
   });
 
@@ -247,6 +249,48 @@ describe("what the coach says each event asks of the athlete, measured against t
     expect("candidate" in bare && bare.candidate).not.toHaveProperty("doses");
     const [without, high] = [kept(undefined).skeleton, kept([dose({ minimum: { peakWeekMinutes: 100 }, recommended: { peakWeekMinutes: 2000 } })]).skeleton];
     expect(high).toEqual(without);
+  });
+});
+describe("a weekly time nobody gave is not a ceiling", () => {
+  const heavy = (): RoadmapCandidate => {
+    const eager = candidate();
+    eager.phases = eager.phases.map((entry) => (entry.role === "build" ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, value! * 3])) } : entry));
+    return eager;
+  };
+  const peak = (facts: RoadmapFacts) => Math.max(...headOf(accepted(acceptCandidate(heavy(), context({}, facts))).roadmap).skeleton.weeks.map((week) => week.total));
+  const open = Object.fromEntries(Object.entries(FACTS).filter(([key]) => key !== "maxWeeklyMinutes")) as RoadmapFacts;
+
+  it("holds a season to the time the athlete gave and to nothing else but the steps a week can climb: the same proposal reaches further with none given", () => {
+    expect(peak(FACTS)).toBeLessThanOrEqual(480);
+    expect(peak(open)).toBeGreaterThan(480);
+    expect(peak({ ...FACTS, maxWeeklyMinutes: 600 })).toBeLessThanOrEqual(600);
+    expect(peak({ ...FACTS, maxWeeklyMinutes: 600 })).toBeGreaterThan(peak(FACTS));
+    // The steps still hold: no week climbs faster than the weeks before it allow, with or without a limit.
+    const weeks = headOf(accepted(acceptCandidate(heavy(), context({}, open))).roadmap).skeleton.weeks;
+    expect(skeletonFindings(headOf(accepted(acceptCandidate(heavy(), context({}, open))).roadmap).skeleton, EVENTS, RECENT, FACTS.start).filter((finding) => finding.level === "fail")).toEqual([]);
+    weeks.slice(1).forEach((week, index) => {
+      const reference = Math.max(weeks[index]!.total, weeks[index - 1]?.total ?? 0);
+      expect(week.total, week.weekStart).toBeLessThanOrEqual(Math.max(reference * 1.3, reference + 30));
+    });
+  });
+
+  it("is read from what the athlete said and not from their best weeks, for an athlete the plan was not tuned on, and goes when they take it back", () => {
+    const asOf = "2027-01-17";
+    const raw = syntheticExport({ asOf });
+    const intake = { goals: { main: "keep fit", events: [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }] } };
+    const built = (said?: Tell[]) => athleteSkeleton(raw, (said ?? []).reduce((now, one) => applyTell(now, one, asOf), intake as Record<string, unknown>), { asOf });
+    expect(built().availability.sustainedMinutes).toBeGreaterThan(0);
+    expect(built().availability.stated).toBe(false);
+    expect(roadmapFactsOf(built())).not.toHaveProperty("maxWeeklyMinutes");
+    expect(roadmapFactsOf(built([{ kind: "weekly-hours", hours: 7 }]))).toMatchObject({ maxWeeklyMinutes: 420 });
+    expect(roadmapFactsOf(built([{ kind: "weekly-hours", hours: 7 }, { kind: "clear-weekly-hours" }]))).not.toHaveProperty("maxWeeklyMinutes");
+    expect(roadmapChangeOf(built(), "r1", asOf).id).not.toBe(roadmapChangeOf(built([{ kind: "weekly-hours", hours: 7 }]), "r1", asOf).id);
+  });
+
+  it("is told to the roadmap prompt as no limit when none was given, with their best weeks as what they have sustained so far", () => {
+    const brief = (stated: boolean) => (roadmapBrief({ today: "2026-11-24", facts: FACTS, weeklyTime: { minutes: 480, stated, bestFourWeeksInARowMinutes: 428 }, sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null }).training as { roadmap: { weeklyTime: Record<string, unknown> } }).roadmap.weeklyTime;
+    expect(brief(false)).toEqual({ limit: "none set", bestFourWeeksInARowMinutes: 428, bestFourWeeksInARowBasis: "measured" });
+    expect(brief(true)).toMatchObject({ limitMinutes: 480, basis: "stated" });
   });
 });
 describe("a candidate that is not a plan is refused whole, and what it says of itself is not read", () => {
@@ -477,9 +521,9 @@ describe("asking the coach for a roadmap, and reading what it answers", () => {
     // What it says an easier phase has to be is what the checks hold it to, read from them.
     for (const share of [DELOAD_MAX_SHARE, TAPER_MAX_SHARE, RECOVERY_MAX_SHARE]) expect(ROADMAP_SYSTEM).toContain(`${Math.round(share * 100)}%`);
     const asked = roadmapOf(brief());
-    expect(asked).toMatchObject({ start: "2026-11-30", lastEvent: "2027-07-09", weeks: 32, weeklyTime: { minutes: 480, basis: "assumed", bestFourWeeksInARowMinutes: 428 }, held: { basis: "stated" }, longestSessionMinutes: { bike: 240, basis: "stated" }, athleteLongestRideMinutes: { minutes: 271, basis: "measured" } });
+    expect(asked).toMatchObject({ start: "2026-11-30", lastEvent: "2027-07-09", weeks: 32, weeklyTime: { limit: "none set", bestFourWeeksInARowMinutes: 428, bestFourWeeksInARowBasis: "measured" }, held: { basis: "stated" }, longestSessionMinutes: { bike: 240, basis: "stated" }, athleteLongestRideMinutes: { minutes: 271, basis: "measured" } });
     expect(asked["recentWeeksMinutes"]).toMatchObject({ basis: "measured" });
-    expect(roadmapOf(brief({ weeklyTime: { minutes: 360, stated: true } }))["weeklyTime"]).toEqual({ minutes: 360, basis: "stated" });
+    expect(roadmapOf(brief({ weeklyTime: { minutes: 360, stated: true } }))["weeklyTime"]).toEqual({ limitMinutes: 360, basis: "stated" });
     expect(Object.keys(roadmapOf(brief({ facts: { ...FACTS, held: undefined, maxLongRideMinutes: undefined }, athleteLongestRideMinutes: null })))).not.toEqual(expect.arrayContaining(["held", "longestSessionMinutes", "athleteLongestRideMinutes", "unavailable"]));
     expect(roadmapOf(brief({ unavailable: [{ modality: "swim", from: "2027-02-08", until: "2027-02-21" }] }))["unavailable"]).toHaveLength(1);
   });
