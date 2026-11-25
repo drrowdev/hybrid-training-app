@@ -14,6 +14,7 @@ import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, withRoadmapPlan } fr
 import { SKELETON_RULES } from "./coach-prompts";
 import { checkSkeleton, withSkeleton } from "./skeleton-plan";
 import { describeAccount, seasonAccount } from "./season-account";
+import { CONVENTIONAL_RISE, RAIL_RISE } from "./rise";
 import { TAPER_EVIDENCE, taperDepth, taperFindings } from "./taper";
 import { checkCandidate, fitTo, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { planFromSkeleton, skeletonFindings } from "./skeleton-contract";
@@ -69,6 +70,9 @@ const accepted = (value: ReturnType<typeof acceptCandidate>) => {
   if (!value.accepted) throw new Error(`refused: ${value.reasons.join("; ")}`);
   return value;
 };
+/** A skeleton judged as the roadmap is: weeks may rise to the highest rise a source supports before they fail. */
+const judged = (skeleton: Parameters<typeof skeletonFindings>[0], events: TrainingEvent[] = EVENTS, history: typeof RECENT = RECENT, options: Parameters<typeof skeletonFindings>[4] = {}) =>
+  skeletonFindings(skeleton, events, history, FACTS.start, { ...options, riseFail: RAIL_RISE.fail });
 const deloadWeeks = (weeks: { kind: string; weekStart: string }[]) => weeks.filter((week) => week.kind === "deload").map((week) => week.weekStart);
 
 describe("a roadmap the coach proposes and code accepts", () => {
@@ -80,7 +84,7 @@ describe("a roadmap the coach proposes and code accepts", () => {
     expect(deloadWeeks(baseline().weeks)).not.toEqual(deloadWeeks(first.skeleton.weeks));
     expect(first.skeleton.weeks).toHaveLength(32);
     expect(first.skeleton.phases.at(-1)!.endDate).toBe("2027-07-09");
-    expect(first.warnings).toEqual([...skeletonFindings(first.skeleton, EVENTS, RECENT, FACTS.start), ...taperFindings(first.skeleton, EVENTS).map((finding) => ({ source: "taper", ...finding }))].map((finding) => `${finding.source}/${finding.code}: ${finding.detail}`));
+    expect(first.warnings).toEqual([...judged(first.skeleton), ...taperFindings(first.skeleton, EVENTS).map((finding) => ({ source: "taper", ...finding }))].map((finding) => `${finding.source}/${finding.code}: ${finding.detail}`));
   });
 
   it("works every week out inside what the athlete has: the time they have, the longest ride they can fit in, what is held", () => {
@@ -102,13 +106,30 @@ describe("a roadmap the coach proposes and code accepts", () => {
     expect(reconciled.map((entry) => entry.because)).toEqual(expect.arrayContaining(["weekly time"]));
   });
 
-  it("does not let a proposal climb faster than the athlete's weeks allow, however high it asks", () => {
+  it("does not let a proposal climb faster than the highest rise a source supports, however high it asks", () => {
     const eager = candidate();
     eager.phases = eager.phases.map((entry) => (entry.role === "build" ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, value! * 4])) } : entry));
     const { roadmap } = accepted(acceptCandidate(eager, context()));
     const { skeleton, reconciled } = headOf(roadmap);
-    expect(skeletonFindings(skeleton, EVENTS, RECENT, FACTS.start).filter((finding) => finding.source === "progression" && /ramp|acute/.test(finding.code))).toEqual([]);
-    expect(reconciled.filter((entry) => entry.because === "ramp").length).toBeGreaterThan(5);
+    expect(judged(skeleton).filter((finding) => finding.level === "fail" && finding.source === "progression" && /ramp/.test(finding.code))).toEqual([]);
+    skeleton.weeks.slice(2).forEach((week, index) => {
+      const reference = Math.max(skeleton.weeks[index]!.total, skeleton.weeks[index + 1]!.total);
+      expect(week.total, week.weekStart).toBeLessThanOrEqual(Math.max(reference * RAIL_RISE.hold.total, reference + 30));
+    });
+    expect(reconciled.filter((entry) => entry.because === "ramp").length).toBeGreaterThan(0);
+  });
+
+  it("takes a rise the old convention cut when it is within what a source supports, and says the convention is one: the same proposal, held to the convention, is cut more", () => {
+    const steep = candidate();
+    steep.phases = steep.phases.map((entry) => (entry.role === "build" ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, Math.round(value! * 1.6)])) } : entry));
+    const { skeleton: railed, reconciled } = headOf(accepted(acceptCandidate(steep, context())).roadmap);
+    const conventional = reconcileCandidate(steep, FACTS, CONVENTIONAL_RISE);
+    const peakOf = (weeks: { total: number }[]) => Math.max(...weeks.map((week) => week.total));
+    expect(peakOf(conventional.skeleton.weeks)).toBeLessThan(peakOf(railed.weeks));
+    expect(conventional.reconciled.filter((entry) => entry.because === "ramp").length).toBeGreaterThan(reconciled.filter((entry) => entry.because === "ramp").length);
+    const warnings = headOf(accepted(acceptCandidate(steep, context())).roadmap).warnings.filter((warning) => /ramp/.test(warning));
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(warnings.every((warning) => warning.includes("a convention with no source"))).toBe(true);
   });
 });
 
@@ -252,9 +273,12 @@ describe("what the coach says each event asks of the athlete, measured against t
     expect(high).toEqual(without);
   });
 });
+const scaled = (candidateIn: RoadmapCandidate, from: string, share: number): RoadmapCandidate => ({ ...candidateIn, phases: candidateIn.phases.map((entry) => (entry.from === from ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, Math.round(value! * share)])) } : entry)) });
+
+/** The two weeks before the April event written as barely lighter than the building before them. */
+const thinTaper = (candidateIn: RoadmapCandidate): RoadmapCandidate => scaled(scaled(candidateIn, "2027-04-05", 1.2), "2027-04-12", 1.5);
 describe("the taper before an event the athlete peaks for is held to the evidence", () => {
   const weeksOf = (totals: number[]) => ({ weeks: totals.map((total, index) => ({ weekStart: addDaysISO("2027-01-04", index * 7), total })) }) as unknown as Parameters<typeof taperDepth>[0];
-  const scaled = (candidateIn: RoadmapCandidate, from: string, share: number): RoadmapCandidate => ({ ...candidateIn, phases: candidateIn.phases.map((entry) => (entry.from === from ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, Math.round(value! * share)])) } : entry)) });
   const warned = (revision: ReturnType<typeof headOf>, date: string) => revision.warnings.filter((warning) => warning.startsWith("taper/shallow_taper") && warning.includes(`on ${date}`));
 
   it("reads the cut of the two weeks up to the event against the larger of the two weeks before them, and nothing when there are none to read it against", () => {
@@ -283,7 +307,7 @@ describe("the taper before an event the athlete peaks for is held to the evidenc
   });
 
   it("is held against the weeks the coach's proposal comes to: a taper that is two weeks and deep enough is accepted without the warning, a shallow one is accepted with it", () => {
-    const shallow = headOf(accepted(acceptCandidate(candidate(), context())).roadmap);
+    const shallow = headOf(accepted(acceptCandidate(thinTaper(candidate()), context())).roadmap);
     expect(warned(shallow, "2027-04-16")).toHaveLength(1);
     expect(taperDepth(shallow.skeleton, { date: "2027-04-16" })!.cut).toBeLessThan(TAPER_EVIDENCE.minCut);
     const deeper = headOf(accepted(acceptCandidate(scaled(scaled(candidate(), "2027-04-05", 0.55), "2027-04-12", 0.5), context())).roadmap);
@@ -295,7 +319,7 @@ describe("the taper before an event the athlete peaks for is held to the evidenc
 
   it("leaves an event of priority B to the coach: the same shallow taper before it is not warned about", () => {
     const asB = { ...FACTS, events: EVENTS.map((event) => (event.date === "2027-04-16" ? { ...event, priority: "B" as const } : event)) };
-    expect(warned(headOf(accepted(acceptCandidate(candidate(), context({}, asB))).roadmap), "2027-04-16")).toEqual([]);
+    expect(warned(headOf(accepted(acceptCandidate(thinTaper(candidate()), context({}, asB))).roadmap), "2027-04-16")).toEqual([]);
   });
 });
 
@@ -315,7 +339,7 @@ describe("a weekly time nobody gave is not a ceiling", () => {
     expect(peak({ ...FACTS, maxWeeklyMinutes: 600 })).toBeGreaterThan(peak(FACTS));
     // The steps still hold: no week climbs faster than the weeks before it allow, with or without a limit.
     const weeks = headOf(accepted(acceptCandidate(heavy(), context({}, open))).roadmap).skeleton.weeks;
-    expect(skeletonFindings(headOf(accepted(acceptCandidate(heavy(), context({}, open))).roadmap).skeleton, EVENTS, RECENT, FACTS.start).filter((finding) => finding.level === "fail")).toEqual([]);
+    expect(judged(headOf(accepted(acceptCandidate(heavy(), context({}, open))).roadmap).skeleton).filter((finding) => finding.level === "fail")).toEqual([]);
     weeks.slice(1).forEach((week, index) => {
       const reference = Math.max(weeks[index]!.total, weeks[index - 1]?.total ?? 0);
       expect(week.total, week.weekStart).toBeLessThanOrEqual(Math.max(reference * 1.3, reference + 30));
@@ -555,7 +579,7 @@ describe("a candidate for an athlete it was not written for", () => {
     const taken = accepted(acceptCandidate(plan, { at: "2027-01-10", facts, baseline: buildSkeleton({ start, events, recent, maxWeeklyMinutes: 330 }), statedWeeklyMinutes: 330 }));
     const { skeleton } = headOf(taken.roadmap);
     expect(Math.max(...skeleton.weeks.map((week) => week.total))).toBeLessThanOrEqual(330);
-    expect(skeletonFindings(skeleton, events, recent, start, { statedWeeklyMinutes: 330 }).filter((finding) => finding.level === "fail")).toEqual([]);
+    expect(skeletonFindings(skeleton, events, recent, start, { statedWeeklyMinutes: 330, riseFail: RAIL_RISE.fail }).filter((finding) => finding.level === "fail")).toEqual([]);
     expect(checkCandidate({ ...plan, phases: plan.phases.slice(0, -1) }, facts).join(" ")).toMatch(/The plan ends/);
   });
 });
@@ -833,7 +857,7 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(seasonAccount(later).doses.map((entry) => entry.event.date)).toEqual(["2027-07-09"]);
   });
   it("judges a plan carried on after time has passed by the same taper standard, for the events still to come", () => {
-    const original = first();
+    const original = accepted(acceptCandidate(thinTaper(candidate()), context())).roadmap;
     const facts = after(original, 8);
     const later = headOf(taken(rebase(original, facts)));
     expect(later.warnings.filter((warning) => warning.startsWith("taper/shallow_taper") && warning.includes("on 2027-04-16"))).toHaveLength(1);

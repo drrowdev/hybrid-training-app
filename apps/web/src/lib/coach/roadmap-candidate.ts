@@ -1,6 +1,7 @@
 import { addDaysISO } from "@hta/domain";
 import type { TrainingEvent } from "./events";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
+import { RAIL_RISE, type RisePolicy } from "./rise";
 import { baselineFrom, heldToRamp, mondayOf, phasesOf, longRideRoom, weeksBetween, withCommitments, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
 
 export const BASES = ["stated", "measured", "derived", "assumed", "unknown"] as const;
@@ -177,7 +178,7 @@ export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDo
  * athlete's recent weeks allow, never over the time they have, never under what is held, never past their longest ride. What the proposal asked
  * for and what the week became are both kept. Pure and deterministic; assumes `checkCandidate` passes.
  */
-export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts): { skeleton: Skeleton; reconciled: Reconciliation[] } {
+export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise: RisePolicy = RAIL_RISE): { skeleton: Skeleton; reconciled: Reconciliation[] } {
   const races = racedDates(facts.events);
   const lastRace = races.at(-1)!;
   const weekCount = weeksBetween(facts.start, mondayOf(lastRace)) + 1;
@@ -210,7 +211,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         if (held[key] > proposed[key]) { note(key, proposed[key], held[key], "held"); proposed[key] = held[key]; }
       }
       // A step is taken from the last two weeks of the plan, as the audit reads it, and from the athlete's own weeks only for the first.
-      const ramped = { ...heldToRamp(proposed, sequence, weeks.length > 0 ? weeks.slice(-2).map((week) => week.minutes) : sequence.slice(-2)) };
+      const ramped = { ...heldToRamp(proposed, sequence, weeks.length > 0 ? weeks.slice(-2).map((week) => week.minutes) : sequence.slice(-2), rise) };
       for (const key of MODALITIES) note(key, proposed[key], ramped[key], "ramp");
       const minutes = { ...ramped };
       for (const key of heldKeys) minutes[key] = Math.max(minutes[key], held[key]);

@@ -4,6 +4,7 @@ import type { Skeleton } from "./progression-skeleton";
 import { withAbsences } from "./absences";
 import { checkCandidate, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { skeletonFindings, type ContractFinding } from "./skeleton-contract";
+import { RAIL_RISE } from "./rise";
 import { taperFindings } from "./taper";
 
 /**
@@ -62,7 +63,7 @@ const startFrom = (facts: RoadmapFacts): number | undefined => (facts.level ? Ma
 /** The skeleton's own findings, and for each event of priority A a warning when the taper before it is shallower than the evidence supports. The coach's roadmap is judged against it; the season code builds on its own is not. */
 const judge = (skeleton: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts, statedWeeklyMinutes: number | undefined): ContractFinding[] => {
   const from = startFrom(facts);
-  const own = skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}) });
+  const own = skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}), riseFail: RAIL_RISE.fail });
   return [...own, ...taperFindings(skeleton, facts.events).map((finding): ContractFinding => ({ level: "warn", source: "taper", ...finding }))];
 };
 

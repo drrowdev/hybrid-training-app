@@ -1,6 +1,7 @@
 import { addDaysISO } from "@hta/domain";
 import type { EventKind, TrainingEvent } from "./events";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
+import { CONVENTIONAL_RISE, type RisePolicy } from "./rise";
 
 /**
  * The volume skeleton of a plan: how many minutes of each modality every week to the last race, built by fixed rules from the
@@ -64,7 +65,7 @@ const RETURN_SHARE = 0.85;
 /** The least of itself the rest of a week keeps when held sessions take more than the week has room for. */
 const HELD_GIVE_MIN = 0.4;
 const CLIMB = 1.13;
-const RUN_CLIMB = 1.09;
+const RUN_CLIMB = CONVENTIONAL_RISE.hold.run;
 const RUN_CLIMB_MINUTES = 10;
 const CLIMB_TOTAL_FLOOR = 29;
 /** Minutes are kept in fives, so a small modality climbs by at least five. */
@@ -73,7 +74,7 @@ const CLIMB_MIN_MINUTES = 5;
 const EASE_IN = 1.2;
 const START_BASELINE = 1.1;
 /** A building week is at most this multiple of the mean of the four weeks before it; the evaluator warns at 1.3. */
-const ACUTE_CHRONIC = 1.25;
+const ACUTE_CHRONIC = CONVENTIONAL_RISE.hold.chronic!;
 /** A climbing week is a return week while it is below this share of the level it climbs to. */
 const RETURN_PHASE_SHARE = 0.95;
 export const DEFAULT_MAX_WEEKLY_MINUTES = 480;
@@ -231,22 +232,26 @@ export function withCommitments(baseline: ModalityMinutes & { total: number }, c
  * Holds a week to what the evaluator allows after the weeks before it: no modality more than a step above the larger of its last two
  * weeks, the whole week no more than a step above the larger of its last two and ACUTE_CHRONIC times the mean of its last four.
  * `prior` is the weeks before it, oldest first, the athlete's own first. `step` is the two weeks a step is taken from, the last two of `prior`
- * unless the week climbs back from an easier one.
+ * unless the week climbs back from an easier one. `rise` is how much a week may rise: the planner's convention unless a policy is given.
  */
-export function heldToRamp(week: ModalityMinutes, prior: readonly ModalityMinutes[], step: readonly ModalityMinutes[] = prior.slice(-2)): ModalityMinutes {
+export function heldToRamp(week: ModalityMinutes, prior: readonly ModalityMinutes[], step: readonly ModalityMinutes[] = prior.slice(-2), rise: RisePolicy = CONVENTIONAL_RISE): ModalityMinutes {
+  const over = (ratio: number) => Math.round((ratio - 1) * 1000) / 1000;
   const out = { ...week };
   for (const key of MODALITIES) {
     const reference = Math.max(...step.map((entry) => entry[key]), 0);
     if (reference <= 0) continue;
-    const reach = reference + (key === "run" ? Math.max(RUN_CLIMB_MINUTES, Math.floor((reference * (RUN_CLIMB - 1)) / 5) * 5) : Math.max(20, Math.floor((reference * 0.15) / 5) * 5));
+    const reach = reference + (key === "run" ? Math.max(RUN_CLIMB_MINUTES, Math.floor((reference * over(rise.hold.run)) / 5) * 5) : Math.max(20, Math.floor((reference * over(rise.hold.other)) / 5) * 5));
     out[key] = Math.min(out[key], reach);
   }
   const totals = prior.map(total);
   const reference = Math.max(...step.map(total), 0);
   const chronic = totals.slice(-4).reduce((sum, value) => sum + value, 0) / Math.max(1, totals.slice(-4).length);
-  const limits = [chronic * ACUTE_CHRONIC];
-  if (reference > 0) limits.push(reference + Math.max(CLIMB_TOTAL_FLOOR, Math.floor((reference * 0.15) / 5) * 5));
-  return trimTo(out, Math.min(...limits));
+  const limits: number[] = [];
+  if (rise.hold.chronic !== null && !rise.hold.chronicCoupled) limits.push(chronic * rise.hold.chronic);
+  // With the week in the four, a ratio of r is a week of r/4 of the four taken together: at most (r/4 of the last three) over what is left.
+  if (rise.hold.chronic !== null && rise.hold.chronicCoupled && totals.length >= 3) limits.push(((rise.hold.chronic / 4) * totals.slice(-3).reduce((sum, value) => sum + value, 0)) / (1 - rise.hold.chronic / 4));
+  if (reference > 0) limits.push(reference + Math.max(CLIMB_TOTAL_FLOOR, Math.floor((reference * over(rise.hold.total)) / 5) * 5));
+  return limits.length === 0 ? out : trimTo(out, Math.min(...limits));
 }
 
 /** One week's step up from `before` towards `target`, in fives: no modality, and not the whole week, rises faster than the evaluator allows. */

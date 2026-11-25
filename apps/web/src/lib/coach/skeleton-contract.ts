@@ -41,11 +41,11 @@ const SHAPE_CHECKS: readonly string[] = ["race_week_not_reduced"];
  */
 export function skeletonFindings(
   skeleton: Skeleton, events: readonly TrainingEvent[], history: readonly Partial<ModalityMinutes>[], start: string,
-  options: { lived?: readonly Partial<ModalityMinutes>[]; unavailable?: readonly Unavailable[]; statedWeeklyMinutes?: number; startFromMinutes?: number } = {},
+  options: { lived?: readonly Partial<ModalityMinutes>[]; unavailable?: readonly Unavailable[]; statedWeeklyMinutes?: number; startFromMinutes?: number; riseFail?: number } = {},
 ): ContractFinding[] {
   const unavailable = options.unavailable ?? [];
   const plan = planFromSkeleton(skeleton, events, options.lived);
-  const evaluated = evaluateProgression(plan, { priorWeeklyMinutes: history.map(totalOf), priorByModality: history, races: events.filter((event) => event.priority !== "C").map(({ date }) => ({ date })), unavailable })
+  const evaluated = evaluateProgression(plan, { priorWeeklyMinutes: history.map(totalOf), priorByModality: history, races: events.filter((event) => event.priority !== "C").map(({ date }) => ({ date })), unavailable, ...(options.riseFail !== undefined ? { riseFail: options.riseFail } : {}) })
     .flatMap((finding): ContractFinding[] => (finding.level === "info" ? [] : [{ level: finding.level, source: "progression", code: finding.code, detail: finding.detail }]));
   const audited = auditPlan(plan, {
     planStart: start, races: events.filter((event) => event.priority !== "C").map((event) => ({ date: event.date, name: event.name ?? "event", modality: EVENT_MODALITY[event.kind] })),
@@ -53,6 +53,7 @@ export function skeletonFindings(
     maxTrainingDays: 7, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [], unavailable,
     ...(options.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: options.statedWeeklyMinutes } : {}),
     ...(options.startFromMinutes !== undefined ? { startFromMinutes: options.startFromMinutes } : {}),
+    ...(options.riseFail !== undefined ? { riseFail: options.riseFail } : {}),
   }).flatMap((finding): ContractFinding[] => (finding.level === "info" || (finding.scope !== "macro" && finding.scope !== "meso" && !SHAPE_CHECKS.includes(finding.code)) ? [] : [{ level: finding.level, source: "audit", code: finding.code, detail: finding.detail }]));
   return [...evaluated, ...audited];
 }

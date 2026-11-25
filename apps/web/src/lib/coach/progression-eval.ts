@@ -1,6 +1,7 @@
 import { addDaysISO } from "@hta/domain";
 import { absentWeek, unavailableShare, type Unavailable } from "./limits";
 import { DAYS, type CoachPlan, type Modality, type PlanPhase, type PlanSession } from "./plan-eval";
+import { RISE_WARN_NOTE } from "./rise";
 
 /**
  * Whether a plan builds the athlete's load progressively and sustainably, and whether two plans for the same athlete say
@@ -38,6 +39,8 @@ export type ProgressionContext = {
   races: readonly { date: string }[];
   /** Dates the athlete said they cannot do a kind of training, or any. A week they fall in is not judged and is not taken as one of the weeks before another: what falls in them says nothing of how the plan ramps. */
   unavailable?: readonly Unavailable[];
+  /** From this rise on a week fails, in place of the fixed rises below; those then only warn. */
+  riseFail?: number;
 };
 
 const RAMP = { run: { warn: 1.1, fail: 1.25, floor: 10 }, other: { warn: 1.15, fail: 1.3, floor: 20 } };
@@ -63,6 +66,8 @@ const recovery = (phase: PlanPhase) => /recover|taper|deload|return|race week/i.
 const weeksIn = (phase: PlanPhase) => Math.max(1, Math.round((Date.parse(`${addDaysISO(phase.endDate, 1)}T00:00:00Z`) - Date.parse(`${phase.startDate}T00:00:00Z`)) / (7 * 86_400_000)));
 const mean = (values: readonly number[]) => (values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length);
 const pct = (ratio: number) => `${Math.round((ratio - 1) * 100)}%`;
+/** What a ramp finding says of the guideline it warned at: a convention, so that it is not read as evidence. Nothing is said of a fail. */
+const guideline = (level: "fail" | "warn", warnAt: number) => (level === "warn" ? `; the ${pct(warnAt)} guideline is ${RISE_WARN_NOTE}` : "");
 
 /** The plan's volume over time, per modality and in total, against what the athlete was doing and what a sensible build looks like. */
 export function evaluateProgression(plan: CoachPlan, context: ProgressionContext): ProgressionFinding[] {
@@ -82,7 +87,10 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
     const reference = before.length === 0 ? null : Math.max(...before);
     if (reference && reference > 0) {
       const ratio = week.total / reference;
-      if (ratio > TOTAL_RAMP.warn && week.total - reference > TOTAL_RAMP.floor) add(ratio > TOTAL_RAMP.fail ? "fail" : "warn", "meso", "total_ramp", `${week.weekStart}: ${week.total} min, ${pct(ratio)} above the larger of the two weeks before (${reference}).`);
+      if (ratio > TOTAL_RAMP.warn && week.total - reference > TOTAL_RAMP.floor) {
+        const level = ratio > (context.riseFail ?? TOTAL_RAMP.fail) ? "fail" : "warn";
+        add(level, "meso", "total_ramp", `${week.weekStart}: ${week.total} min, ${pct(ratio)} above the larger of the two weeks before (${reference})${guideline(level, TOTAL_RAMP.warn)}.`);
+      }
     }
     for (const modality of ["strength", "run", "hyrox", "swim", "bike"] as const) {
       const earlier = [
@@ -96,7 +104,10 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
       // From nothing, any amount is a start and not a ramp; the athlete's own history decides whether a start is sensible.
       if (base <= 0) continue;
       const ratio = now / base;
-      if (ratio > limits.warn && now - base > limits.floor) add(ratio > limits.fail ? "fail" : "warn", "modality", `${modality}_ramp`, `${week.weekStart}: ${modality} ${now} min, ${pct(ratio)} above the larger of the two weeks before (${base}).`);
+      if (ratio > limits.warn && now - base > limits.floor) {
+        const level = ratio > (context.riseFail ?? limits.fail) ? "fail" : "warn";
+        add(level, "modality", `${modality}_ramp`, `${week.weekStart}: ${modality} ${now} min, ${pct(ratio)} above the larger of the two weeks before (${base})${guideline(level, limits.warn)}.`);
+      }
     }
     const priorHard = weeks[index - 1]?.hardMinutes;
     if (priorHard !== undefined && !weeks[index - 1]!.race && week.hardMinutes > priorHard * HARD_MINUTES_WARN && week.hardMinutes - priorHard > HARD_MINUTES_FLOOR) {
@@ -108,7 +119,7 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
   weeks.forEach((week, index) => {
     if (raced(week)) return;
     const chronic = mean([...context.priorWeeklyMinutes, ...weeks.slice(0, index).map((entry) => entry.total)].slice(-4));
-    if (chronic && week.total / chronic > ACUTE_CHRONIC_WARN) add("warn", "meso", "acute_chronic", `${week.weekStart}: ${week.total} min is ${(week.total / chronic).toFixed(2)} times the mean of the four weeks before (${Math.round(chronic)}).`);
+    if (chronic && week.total / chronic > ACUTE_CHRONIC_WARN) add("warn", "meso", "acute_chronic", `${week.weekStart}: ${week.total} min is ${(week.total / chronic).toFixed(2)} times the mean of the four weeks before (${Math.round(chronic)}); the ${ACUTE_CHRONIC_WARN} guideline reads the four weeks before it, more strictly than the team-sport studies it comes from, which put the week in the four.`);
   });
 
   // An easier week: not more than four building weeks in a row among the detailed weeks. It is judged against the larger of the two weeks
@@ -124,7 +135,7 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
     if (absentWeek(unavailable, week.weekStart)) { if (dipped) run = 0; continue; }
     const rebuilding = usual !== null && week.total < usual * REBUILDING_SHARE;
     run = dipped || rebuilding || raced(week) ? 0 : run + 1;
-    if (run > MAX_BUILD_WEEKS) { add("warn", "meso", "no_easier_week", `${run} weeks in a row without a week at least 10% lighter, ending ${week.weekStart}.`); break; }
+    if (run > MAX_BUILD_WEEKS) { add("warn", "meso", "no_easier_week", `${run} weeks in a row without a week at least 10% lighter, ending ${week.weekStart}; the limit of ${MAX_BUILD_WEEKS} is ${RISE_WARN_NOTE}.`); break; }
     earlier.push(week.total);
     if (earlier.length > 2) earlier.shift();
   }
@@ -155,7 +166,7 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
     let at = index - 1;
     while (at >= 0 && recovery(phases[at]!)) at--;
     const reference = phases[at];
-    if (reference && phase.weeklyHours > reference.weeklyHours * DELOAD_MAX_SHARE) add("warn", "macro", "shallow_deload", `${phase.name} is ${phase.weeklyHours} h against ${reference.weeklyHours} h before it, only ${Math.round((1 - phase.weeklyHours / reference.weeklyHours) * 100)}% lighter.`);
+    if (reference && phase.weeklyHours > reference.weeklyHours * DELOAD_MAX_SHARE) add("warn", "macro", "shallow_deload", `${phase.name} is ${phase.weeklyHours} h against ${reference.weeklyHours} h before it, only ${Math.round((1 - phase.weeklyHours / reference.weeklyHours) * 100)}% lighter; the ${Math.round((1 - DELOAD_MAX_SHARE) * 100)}% guideline is ${RISE_WARN_NOTE}.`);
   });
   if (building.length >= 2) {
     const buildWeeks = building.reduce((sum, phase) => sum + weeksIn(phase), 0);

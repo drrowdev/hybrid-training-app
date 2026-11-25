@@ -2,6 +2,7 @@ import type { Revision } from "./accepted-roadmap";
 import type { EventKind, TrainingEvent } from "./events";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { mondayOf } from "./progression-skeleton";
+import { RISE_EVIDENCE } from "./rise";
 import type { DoseLevel, EventDose, Reconciliation } from "./roadmap-candidate";
 
 /** How far a plan has to fall short of what was asked before it is said: the same ten minutes the reconciliation itself records. */
@@ -35,7 +36,7 @@ export type SeasonAccount = {
 
 const LABEL: Record<keyof ModalityMinutes, string> = { strength: "Strength", run: "Running", hyrox: "HYROX", swim: "Swimming", mobility: "Mobility", bike: "Riding" };
 const BECAUSE: Record<Cause, string> = {
-  ramp: "a week can only build so much on the weeks before it.",
+  ramp: `a week can rise at most ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% on the weeks before it.`,
   "weekly time": "there is not that much time in a week.",
   held: "what is fixed in the week already takes the room.",
   "session limit": "it is longer than the longest ride that fits.",

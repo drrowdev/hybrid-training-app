@@ -780,6 +780,36 @@ with hand-written candidates, before any model is paid to write one.
   anything but activities, a summary and a review given stored readings that come out the same
   as without them, and an export that holds no such section. Mutations (the client asking again,
   the summary or the review reading them, the plan's start moving with them) fail a test.
+- **How fast a week may rise (2026-11-25).** `rise.ts` is the one place the numbers live. A
+  roadmap's weeks are now held only to what a source supports: a week no more than 30% on the
+  larger of the two weeks before it (Nielsen et al. 2014, 874 novice runners: more than 30%
+  went with more distance-related injuries than under 10%, hazard ratio 1.59, 95% CI 0.96 to
+  2.66, p = .07, exploratory, running only; 10% to 30% was no worse than under 10%) and no more
+  than 1.3 times the mean of the last four weeks with itself in them (a pooled 22 cohorts, BMC
+  Sports Sci Med Rehabil 2025, and Gabbett 2016: team sports, wide uncertainty, contested). The
+  old 15% a modality, 10% for running and 15% for the whole week had no source and were the thing
+  cutting his season; they remain as warnings, and the evaluator, the audit, the taper, deload,
+  recovery and build-length findings now each say the figure is "a convention with no source".
+  The coach is told this and proposes how fast to build below the bounds from his record, the
+  doses and the modality. The roadmap is judged with the same bound (`riseFail`), so what code
+  allows is not then refused. What the code-built fallback season holds a week to is unchanged,
+  and is the conventional policy. I tried to measure his own sustained rise and could not: over
+  109 weeks his totals include breaks to zero and rebounds, and only nine rises were followed by
+  two weeks at the same level (median 1.23, largest 3.56), which is too erratic to read a rate
+  from, so none is claimed. Real runs ($0.74 and $0.85): the first, held to the 30% step alone,
+  rose his riding 29%, 29% and 20% in three weeks running (240, 310, 400, 480 minutes); adding the four-week
+  bound gave 275, 345, 410, 480 and a busiest week of 780 minutes in all against 700 before,
+  riding at the 480 minutes he chose to build towards, a longest ride of 360, tapers of 42% and
+  45% (above the 41% the evidence gives). Tests: a week is held to the policy it is given and
+  to the convention when given none, the four-week bound is read with the week in it, a 27% rise
+  in running fails by default and warns under the roadmap's bound while 45% fails under both, a
+  swimmer who runs (not written for) is held to the same bounds, and the labels are pinned.
+  Seven mutations (the policy ignored, the roadmap not passing it, the judge not using it, the
+  bound moved, the audit or the evaluator keeping their fixed fail, the four-week bound removed
+  or mis-written) each fail a test. Still written with no source: the code-built fallback's
+  growth, peak and ride numbers and its 1.25, the plan coach's own 15% / 10% / 2.5% to 5% / 20%
+  figures, and the 85%, 75% and 80% shares and the 3 to 4 week block, which now warn as
+  conventions.
 - **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 

@@ -1,5 +1,6 @@
 import { addDaysISO } from "@hta/domain";
 import { absentWeek, limitOn, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
+import { RISE_WARN_NOTE } from "./rise";
 import { DAYS, type CoachPlan, type Day, type Modality, type PlanPhase, type PlanSession, type PlanWeek } from "./plan-eval";
 
 export type Scope = "macro" | "meso" | "micro" | "baseline" | "grounding";
@@ -21,6 +22,8 @@ export type AuditFacts = {
   unavailable?: readonly Unavailable[];
   /** What the first week is read against when the plan does not start from the athlete's typical week: the larger of the last two weeks they lived, for a plan carried on from weeks gone by. */
   startFromMinutes?: number;
+  /** From this rise on a week or phase fails, in place of the fixed ones below; those then only warn. A first week above the recent weeks fails from here too. */
+  riseFail?: number;
   /** The most minutes a week the athlete said they can train, when they said it. An assumed amount is not held against the plan. */
   statedWeeklyMinutes?: number;
   /** How far above the recent week the peak phase may be before it is a finding, as a multiple; 1.3 when not given. A plan for a long event needs more. */
@@ -44,6 +47,8 @@ export type AuditFacts = {
 const RAMP_WARN = 1.15;
 const RAMP_FAIL = 1.25;
 const RAMP_FLOOR_MINUTES = 30;
+/** What a ramp warning says of its guideline: a convention, so that it is not read as evidence. A fail says nothing of it. */
+const guideline = (level: "fail" | "warn") => (level === "warn" ? `; the ${Math.round((RAMP_WARN - 1) * 100)}% guideline is ${RISE_WARN_NOTE}` : "");
 /** A session this long or longer counts towards a heavy double; shorter ones are add-ons to a session. */
 const DOUBLE_MIN_MINUTES = 30;
 const BASELINE_LOW = 0.7;
@@ -96,12 +101,12 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     if (reference && phase.weeklyHours >= reference.weeklyHours) {
       add("fail", "no_taper", `The phase holding ${race.name} (${phase.weeklyHours} h) is not lighter than the build before it (${reference.name}, ${reference.weeklyHours} h).`);
     } else if (reference && phase.weeklyHours > reference.weeklyHours * TAPER_MAX_SHARE && !weeksOf(plan).some((week) => raceOf(week, [race]))) {
-      add("warn", "shallow_taper", `The phase holding ${race.name} is ${(phase.weeklyHours / reference.weeklyHours * 100).toFixed(0)}% of the build before it (${phase.weeklyHours} h against ${reference.weeklyHours} h).`);
+      add("warn", "shallow_taper", `The phase holding ${race.name} is ${(phase.weeklyHours / reference.weeklyHours * 100).toFixed(0)}% of the build before it (${phase.weeklyHours} h against ${reference.weeklyHours} h); the ${Math.round(TAPER_MAX_SHARE * 100)}% guideline is ${RISE_WARN_NOTE}.`);
     }
     const previous = phases[index - 1];
     const after = phases[index + 1];
     if (raceIndex < facts.races.length - 1 && after && previous && after.weeklyHours > previous.weeklyHours * RECOVERY_MAX_SHARE) {
-      add("warn", "shallow_recovery", `After ${race.name} the next phase is ${after.weeklyHours} h against ${previous.weeklyHours} h before it.`);
+      add("warn", "shallow_recovery", `After ${race.name} the next phase is ${after.weeklyHours} h against ${previous.weeklyHours} h before it; the ${Math.round(RECOVERY_MAX_SHARE * 100)}% guideline is ${RISE_WARN_NOTE}.`);
     }
   });
 
@@ -111,7 +116,10 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     // Against the higher of the last two phases, so a rebuild after a light phase is not read as a jump.
     const reference = Math.max(previous.weeklyHours, phases[index - 2]?.weeklyHours ?? 0);
     const ratio = phase.weeklyHours / reference;
-    if (ratio > RAMP_WARN) add(ratio > RAMP_FAIL ? "fail" : "warn", "phase_ramp", `${phase.name} is ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two phases before it.`);
+    if (ratio > RAMP_WARN) {
+      const level = ratio > (facts.riseFail ?? RAMP_FAIL) ? "fail" : "warn";
+      add(level, "phase_ramp", `${phase.name} is ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two phases before it${guideline(level)}.`);
+    }
   });
 
   if (facts.baselineWeekMinutes !== null) {
@@ -153,7 +161,10 @@ function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
       // Against the higher of the last two weeks, and only for a rise of more than half an hour, so a rebuild after a light week or a small base is not read as a jump.
       const reference = Math.max(minutesOf(previous), before.at(-2) ? minutesOf(before.at(-2)!) : 0);
       const ratio = minutes / reference;
-      if (ratio > RAMP_WARN && minutes - reference > RAMP_FLOOR_MINUTES) add(ratio > RAMP_FAIL ? "fail" : "warn", "week_ramp", `Week ${week.weekStart} is ${minutes} min, ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two weeks before.`);
+      if (ratio > RAMP_WARN && minutes - reference > RAMP_FLOOR_MINUTES) {
+        const level = ratio > (facts.riseFail ?? RAMP_FAIL) ? "fail" : "warn";
+        add(level, "week_ramp", `Week ${week.weekStart} is ${minutes} min, ${(ratio * 100 - 100).toFixed(0)}% above the higher of the two weeks before${guideline(level)}.`);
+      }
     }
     const phase = phases.find((entry) => entry.startDate <= week.weekStart && week.weekStart <= entry.endDate);
     if (phase && !fullyDetailed(phase, weeks) && !absentWeek(unavailable, week.weekStart)) {
@@ -183,7 +194,8 @@ function meso(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     const ratio = first / reference;
     const detail = `First week ${first} min against ${facts.startFromMinutes !== undefined ? "the last weeks" : "a recent"} ${reference} min a week (${(ratio * 100).toFixed(0)}%).`;
     // A rise of half an hour or less is a start from a small base, as in the week-to-week ramp, and not a jump.
-    if (ratio > BASELINE_HIGH && first - reference > RAMP_FLOOR_MINUTES) add("fail", "load_jump_from_baseline", detail);
+    if (ratio > (facts.riseFail ?? BASELINE_HIGH) && first - reference > RAMP_FLOOR_MINUTES) add("fail", "load_jump_from_baseline", detail);
+    else if (facts.riseFail !== undefined && ratio > BASELINE_HIGH && first - reference > RAMP_FLOOR_MINUTES) add("warn", "load_jump_from_baseline", `${detail} The ${Math.round((BASELINE_HIGH - 1) * 100)}% guideline is ${RISE_WARN_NOTE}.`);
     else if (ratio < BASELINE_LOW) add("warn", "load_drop_from_baseline", detail);
   }
 }
