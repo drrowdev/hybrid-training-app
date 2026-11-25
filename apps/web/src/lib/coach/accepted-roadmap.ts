@@ -71,10 +71,13 @@ export const withStops = (plain: Skeleton, unavailable: readonly Unavailable[], 
 const startFrom = (facts: RoadmapFacts): number | undefined => (facts.level ? Math.max(0, ...facts.recent.slice(-2).map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0))) : undefined);
 
 /** The skeleton's own findings, and for each event of priority A a warning when the taper before it is shallower than the evidence supports. The coach's roadmap is judged against it; the season code builds on its own is not. */
+/** What the code-built season fails for and a roadmap only warns of: how much to taper is the athlete's call, and a hard block is for safety (DC-K4). */
+const THE_ATHLETES_CALL: readonly string[] = ["no_taper", "race_week_not_reduced"];
+
 const judge = (skeleton: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts, statedWeeklyMinutes: number | undefined): ContractFinding[] => {
   const from = startFrom(facts);
   const own = skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}), riseFail: RAIL_RISE.fail, ...(facts.held ? { held: facts.held } : {}) });
-  return [...own, ...taperFindings(skeleton, facts.events).map((finding): ContractFinding => ({ level: "warn", source: "taper", ...finding }))];
+  return [...own.map((finding): ContractFinding => (finding.source === "audit" && finding.level === "fail" && THE_ATHLETES_CALL.includes(finding.code) ? { ...finding, level: "warn" } : finding)), ...taperFindings(skeleton, facts.events).map((finding): ContractFinding => ({ level: "warn", source: "taper", ...finding }))];
 };
 
 export type Accepted = { accepted: true; roadmap: AcceptedRoadmap; warnings: string[] };

@@ -461,8 +461,8 @@ with hand-written candidates, before any model is paid to write one.
   a role (build, deload, taper, recovery, return), dates, an objective in the coach's words, the
   typical week by modality at the phase end, an optional long ride, and where its numbers come
   from (stated, measured, derived, assumed or unknown). Code never reads the objective, so it
-  cannot argue a phase past a check. A candidate that leaves a gap, ends before the last event,
-  has no taper in an event's week or does not say what its numbers rest on is refused with why.
+  cannot argue a phase past a check. A candidate that leaves a gap, ends before the last event
+  or does not say what its numbers rest on is refused with why.
 - **Code reconciles it** into weeks and keeps what it changed: a week steps from where the athlete
   is towards the targets, no faster than the ramps the evaluator allows (read on the part of the
   week that is not held, since a booked class is someone else's to set), never over the time they
@@ -470,10 +470,11 @@ with hand-written candidates, before any model is paid to write one.
   week before it. Each change is recorded as proposed, used and why, so the proposal is never
   silently rewritten. The phases are derived from the weeks, not copied.
 - **It is accepted** (`accepted-roadmap.ts`) only if the weeks pass the evaluator and the audit's
-  macro and meso checks and the race week is lighter than the week before it; any failure refuses
-  it whole, and warnings are kept with the revision. When it is refused, the skeleton code builds
-  is the roadmap, with the reasons kept. A proposal for a taper as heavy as the building is
-  refused for having no taper, not quietly rewritten.
+  macro and meso checks; any failure refuses it whole, and warnings are kept with the revision.
+  When it is refused, the skeleton code builds is the roadmap, with the reasons kept. A season
+  with no taper, or an event week not lighter than the week before it, is the athlete's call: it
+  is accepted and warned of (`audit/no_taper`, `audit/race_week_not_reduced`, and
+  `taper/shallow_taper` where the evidence applies), never quietly rewritten.
 - **A change is a new revision.** Revisions are never changed: each names its parent and its
   cause, and the roadmap is the list. Dates the athlete cannot train arrive as a patch against
   the head: committed once however often it is sent, refused if made against an older revision
@@ -878,10 +879,26 @@ with hand-written candidates, before any model is paid to write one.
   the April race, a very long ride in race week and no taper", $0.72) was met with the part it could do
   (the biggest HYROX weeks in March and April, the longer ride before the taper) and both taper weeks
   kept, with its reasons in the trade-offs (a 44% cut, and the ride would add saddle time when the
-  priority is running well). Open for the owner (DC-K4: override and warn, hard blocks for safety): the
-  audit also refuses any season with no taper (`no_taper`) and a race week not lighter than the one
-  before, so an athlete who insists cannot have it with a warning. The model's words have not been read
-  by a second reader.
+  priority is running well). Decided by the owner (DC-K4: override and warn, hard blocks for safety):
+  "warn but allow it if I insist". The code used to refuse any season with no taper (`no_taper`)
+  and a race week not lighter than the one before, and the candidate check required the event's
+  week to be in a taper phase; those findings are now warnings (`THE_ATHLETES_CALL`) and the
+  phase role is not checked, so a refusal is left only for a plan that fails a rise bound, a stated
+  time or a session limit. The coach's part is two steps: asked for less taper than the evidence
+  supports, it keeps the taper, does what the evidence supports and says in its trade-offs that it
+  will plan it their way if they confirm (it is shown what it said before, as
+  `yourEarlierTradeoffs`); when they confirm or repeat, it does it as asked and says what it costs.
+  Real runs on the four-week backtest: the request above ($0.97) kept both taper weeks and said so;
+  "No, I still want it without a taper" ($0.70) was accepted as r6 with `no_taper`,
+  `race_week_not_reduced` and a 7% rise where the evidence supports a 41 to 60% cut, and the coach
+  stated the cost (six building weeks in a row, leg fatigue in the later runs); only the two April
+  weeks differ from the revision before. The first of the two runs also lowered the December build
+  and the January return from what he had lived the week before, which is more than he asked for;
+  the model's words have not been read by a second reader. A stray colon in the reply format
+  (`"phases"::[`) that shipped with the previous change is fixed and a test guards the prompt for it.
+  A side effect of the change: a weekly limit so low that only a taper fails (120 minutes against
+  a 5-hour history) is now accepted with warnings rather than refused; a limit under the held
+  sessions still is.
 - **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 

@@ -65,7 +65,7 @@ async function main(): Promise<void> {
     sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
     history: longHistory(built.history, today),
     ...(state ? { earlierDoses: headOf(state.roadmap).doses ?? [] } : {}),
-    ...(revisingHead ? { revising: { current: phasesFrom(revisingHead.intents, built.start), lived: livedAgainstRoadmap(revisingHead, built.history, today), because } } : {}),
+    ...(revisingHead ? { revising: { current: phasesFrom(revisingHead.intents, built.start), lived: livedAgainstRoadmap(revisingHead, built.history, today), because, earlierTradeoffs: state?.tradeoffs ?? [] } } : {}),
   });
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: built.avoid,
