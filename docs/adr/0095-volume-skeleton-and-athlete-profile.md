@@ -71,6 +71,14 @@ coach had never been given the athlete's sex, age, height or years of training.
   effort, and the result is turned back into minutes the coach can prescribe,
   then held to the evaluator's rules in minutes. A cheap class no longer
   inflates the typical week or uses up room that hard work needs.
+  **Reversed 2026-11-25 (owner's decision): the plan is by minutes again.** The
+  watch's load is not validated across sports, does not follow lifting (rank
+  correlation 0.04 with the kilos lifted) and moved all 32 weeks of the fallback
+  plan (bike peak 220 against 185 minutes). `effortWeights` and the per-modality
+  load series (`LoadWeek.load`) are removed; the held class is fixed time, so
+  weights bought little. What the activity was is still read from what the
+  athlete said; the watch's effort is shown to the coach for running and riding
+  only, as a fact, never as a weight.
 - **What the coach plans, and what the year shows.** With 23 months of
   history in hand, a named class is its own modality (`class`) and is the skeleton's
   mobility; what the coach does not plan (cycling, hiking, skiing, racket sports,
@@ -948,8 +956,8 @@ with hand-written candidates, before any model is paid to write one.
   to the max (only near-failure sets are). The sixth, below, is left for the owner. It also found the older lift summary contradicting the new block, fixed. Limits left: a deload week inside
   the window can pull the later half down, and sets of zero added load are dropped. Not done, in order of value: (1) the strength program itself (what was prescribed against what was done, the program's stage, a slot where a test
   costs least) is not given to the coach, so a test is suggested from the sets alone; (2) weekly sets and tonnage per lift, swimming metres and pace, HYROX progression;
-  (3) the fallback builder still weights a minute of each modality by the watch's load, which is unvalidated across sports and for lifting and swimming (his weights: run 3.0, the cap,
-  swim 2.2, bike 2.2, strength 1.18) and moves every one of its 32 weeks against planning by minutes (owner's decision); (4) a single run longer than the longest in the last 30 days went
+  (3) decided and done: the fallback builder weighted a minute of each modality by the watch's load, unvalidated across sports and for lifting and swimming; it now plans by minutes
+  (his peaks: strength 120, run 60, hyrox 55, swim 80, mobility 75, bike 185, total 545); (4) a single run longer than the longest in the last 30 days went
   with more injuries (HRR 1.5 to 2.3, observational, 5,205 runners: Frandsen 2025, PMID 40623829) where weekly ratios did not, so the run specialist's unsourced 10% and 15% limits
   should be replaced by it; (5) `--asof` replays read today's max and body mass; (6) Garmin activity rows stored before the allowlist still hold body battery, stamina and respiration
   figures (a migration to strip them needs approval); (7) the unofficial Garmin login broke on 2026-03-17 (garth deprecated) and a free official personal API opened in October 2026.

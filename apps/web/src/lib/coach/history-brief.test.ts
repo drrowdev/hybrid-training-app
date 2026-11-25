@@ -4,7 +4,7 @@ import { HISTORY_WEEKS, longHistory } from "./history-brief";
 import type { LoadWeek } from "./load-fusion";
 import { roadmapBrief } from "./roadmap-ask";
 
-const week = (weekStart: string, byModality: LoadWeek["byModality"]): LoadWeek => ({ weekStart, sessions: 1, minutes: Object.values(byModality).reduce((sum, value) => sum + (value ?? 0), 0), byModality, load: {} });
+const week = (weekStart: string, byModality: LoadWeek["byModality"]): LoadWeek => ({ weekStart, sessions: 1, minutes: Object.values(byModality).reduce((sum, value) => sum + (value ?? 0), 0), byModality });
 const MONDAY = "2026-11-16";
 /** `count` complete weeks ending the week before `MONDAY`, riding as given by week index from the oldest. */
 const weeks = (count: number, riding: (index: number) => number): LoadWeek[] => Array.from({ length: count }, (_, index) => week(addDaysISO(MONDAY, -7 * (count - index)), { bike: riding(index), run: 40 }));

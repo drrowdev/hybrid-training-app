@@ -9,7 +9,7 @@ import { MODALITIES } from "../src/lib/coach/progression-eval";
 import { buildSkeleton } from "../src/lib/coach/progression-skeleton";
 import type { Goal } from "../src/lib/coach/progression-skeleton";
 import { replaySeason, type WeekBehaviour } from "../src/lib/coach/season-replay";
-import { demonstratedPeaks, effortWeights, rideCapacity, recentWeeksByModality } from "../src/lib/coach/skeleton-plan";
+import { demonstratedPeaks, rideCapacity, recentWeeksByModality } from "../src/lib/coach/skeleton-plan";
 import { RUN_SETUP, type RunScenario } from "./coach-scenarios";
 import { SYNTHETIC_RACE, syntheticExport } from "../src/lib/coach/synthetic-athlete";
 import { addDaysToYmd, mondayOfYmd } from "../src/lib/dates";
@@ -17,7 +17,7 @@ import { addDaysToYmd, mondayOfYmd } from "../src/lib/dates";
 // Prints the volume skeleton the head coach would be given: the athlete's recent weeks by modality and every planned week to the last race.
 // Local and free; nothing is sent. --scenario=<case> (fictional athlete) | --export=<export.json> --asof=YYYY-MM-DD --start=YYYY-MM-DD --races=YYYY-MM-DD,...
 // --replay lives the season against the skeleton under some disturbances, reviewing every week (see season-replay.ts), and prints the weeks as lived.
-// --intake=<intake.json> applies what the athlete said about watch sports (indoor cardio as a class, for example). Effort weights come from the watch's training load.
+// --intake=<intake.json> applies what the athlete said about watch sports (indoor cardio as a class, for example). The plan is by minutes.
 const args = process.argv.slice(2);
 const option = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const scenario = option("scenario") as RunScenario | undefined;
@@ -49,10 +49,9 @@ if (heldRun > 0) commitments = { ...commitments, run: heldRun };
 // The typical week is the last weeks; what a minute costs and what the athlete has sustained come from the whole history.
 const history = fusedWeeklyLoad(raw, 110, rules);
 const recent = recentWeeksByModality(history.slice(-12), asOf);
-const weights = effortWeights(history);
 const demonstrated = demonstratedPeaks(history, asOf);
 console.log("best four weeks in a row over the last year (min/week): " + MODALITIES.map((key) => `${key} ${demonstrated[key]}`).join(", "));
-console.log(`watch rules: ${rules?.length ?? 0}; effort per minute against an ordinary moderate minute: ` + MODALITIES.map((key) => `${key} ${weights[key]}`).join(", "));
+console.log(`watch rules: ${rules?.length ?? 0}`);
 const row = (label: string, minutes: Record<string, number>, total: number, note = "") => console.log(`${label}  ` + MODALITIES.map((key) => String(minutes[key]).padStart(8)).join("") + `${String(total).padStart(8)}  ${note}`);
 console.log("week        " + MODALITIES.map((key) => key.padStart(8)).join("") + "   total");
 for (const week of recent.slice(-6)) row("recent    ", week, Object.values(week).reduce((sum, value) => sum + value, 0));
@@ -60,7 +59,7 @@ for (const week of recent.slice(-6)) row("recent    ", week, Object.values(week)
 const planned = events && intake ? athleteSkeleton(raw, intake, { asOf, start, externalRuns: args.includes("--external-runs") }) : null;
 for (const shown of [planned?.events ?? events ?? []]) if (shown.length > 0) console.log("events: " + shown.map((event) => `${event.date} ${event.kind} ${event.priority}${event.minutes ? ` ${event.minutes} min (${event.minutesBasis})` : ""}`).join(" | "));
 if (planned) console.log(`time a week: ${planned.availability.weeklyMinutes} min (${planned.availability.stated ? "as the athlete said" : `from their best four weeks in a row, ${planned.availability.sustainedMinutes} min`}); limits: ` + (planned.sessionLimits.length ? planned.sessionLimits.map((limit) => `${limit.modality} ${limit.maxMinutes}${limit.days ? ` ${limit.days.join("/")}` : ""}`).join(", ") : "none"));
-const skeleton = planned ? planned.skeleton : buildSkeleton({ start, races, recent, weights, demonstrated, ...(commitments ? { commitments } : {}), held, ...(events ? { events } : { goal: (option("goal") ?? "general") as Goal }), ...(maxArg ? { maxWeeklyMinutes: Number(maxArg) } : availability ? { maxWeeklyMinutes: availability } : {}) });
+const skeleton = planned ? planned.skeleton : buildSkeleton({ start, races, recent, demonstrated, ...(commitments ? { commitments } : {}), held, ...(events ? { events } : { goal: (option("goal") ?? "general") as Goal }), ...(maxArg ? { maxWeeklyMinutes: Number(maxArg) } : availability ? { maxWeeklyMinutes: availability } : {}) });
 row("baseline  ", skeleton.baseline, skeleton.baseline.total, `effort ${skeleton.baseline.effort}`);
 for (const week of skeleton.weeks) row(week.weekStart.slice(5) + (week.race ? "*" : " ") + "     ", week.minutes, week.total, `${week.kind}, effort ${week.effort}${week.longRide ? `, long ride ${week.longRide}` : ""}`);
 if (events) for (const entry of rideCapacity(skeleton, events, planned?.longestRideMinutes)) console.log(`${entry.date} ride, expected ${entry.expectedMinutes} min (${entry.expectedMinutesFrom}): this draft reaches a ${entry.peakLongRideMinutes} min long ride; longest recorded in the last year ${entry.athleteLongestRideMinutes ?? "none"} min`);
