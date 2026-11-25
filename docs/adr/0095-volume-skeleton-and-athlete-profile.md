@@ -959,8 +959,8 @@ with hand-written candidates, before any model is paid to write one.
   (3) decided and done: the fallback builder weighted a minute of each modality by the watch's load, unvalidated across sports and for lifting and swimming; it now plans by minutes
   (his peaks: strength 120, run 60, hyrox 55, swim 80, mobility 75, bike 185, total 545); (4) a single run longer than the longest in the last 30 days went
   with more injuries (HRR 1.5 to 2.3, observational, 5,205 runners: Frandsen 2025, PMID 40623829) where weekly ratios did not, so the run specialist's unsourced 10% and 15% limits
-  should be replaced by it; (5) `--asof` replays read today's max and body mass; (6) Garmin activity rows stored before the allowlist still hold body battery, stamina and respiration
-  figures (a migration to strip them needs approval); (7) the unofficial Garmin login broke on 2026-03-17 (garth deprecated) and a free official personal API opened in October 2026.
+  should be replaced by it; (5) `--asof` replays read today's max and body mass; (6) decided and built, not yet applied: migration 0174 strips the body battery, respiration, sweat-loss and metabolic keys from `garmin_activities.summary` for rows stored before the
+  allowlist (it matches key names, keeps `trainingStressScore`, and its rollback is a no-op because the values are gone); it is applied to production only with the owner's approval; (7) the unofficial Garmin login broke on 2026-03-17 (garth deprecated) and a free official personal API opened in October 2026.
 - **Garmin kept by name (2026-11-25).** `parse.ts` kept every numeric field Garmin sent bar a denylist of names; it now keeps a list of effort fields and drops the rest, so a figure Garmin
   adds later is not kept until it has been decided to be effort. Body battery, stamina, respiration, recovery and resting heart rate, hydration and metabolic estimates are no longer
   kept for new activities, and the detail no longer asks for stamina or recovery heart rate.
