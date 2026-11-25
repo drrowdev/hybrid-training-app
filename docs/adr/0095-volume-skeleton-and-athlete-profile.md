@@ -860,6 +860,28 @@ with hand-written candidates, before any model is paid to write one.
   the bound) fail a test. Not covered: the four-week bound after a stop never binds in these cases, so
   removing it is not caught, and the absence-only patch of a roadmap is not exercised by a case that
   breaks the bound without the hold.
+- **Answering the coach's suggestion (2026-11-25).** A revision used to ask the coach for a whole new
+  season without telling it the one it wrote. `coach:roadmap --revise` now shows it the phases it
+  proposed that are still to come, what he did against them, and why it is asked in the words it was
+  given (`--because="..."` for what he said, `--suggestion` for what it suggested in its latest weekly
+  note); it is told to keep a phase that has no reason to change exactly as it is, to say in its
+  trade-offs what it changed and what it left alone, and not to move its doses. The words are kept on the
+  revision (`because`), so what changed the season is not lost. What a revision changed is stated against
+  the roadmap carried on to the same week, so that the week having gone by is not counted as the
+  coach's change. Real run on the four-week backtest ($0.75): his words were "Yes. Trade some lifting
+  and pool time for HYROX station work in the build, and keep a short easy ride in the lighter
+  weeks"; the coach's phases answer them, nine of 33 weeks differ from the carried-on roadmap, the
+  busiest week of every modality is the same, and the doses are identical to the revision before. Tests:
+  the phases still ahead (dropped, clipped, kept), what the coach is shown with and without a change
+  asked for and with no week gone by, the reason kept only when there is one, the account of what
+  changed; seven mutations fail a test. A request against the evidence ("the biggest weeks right before
+  the April race, a very long ride in race week and no taper", $0.72) was met with the part it could do
+  (the biggest HYROX weeks in March and April, the longer ride before the taper) and both taper weeks
+  kept, with its reasons in the trade-offs (a 44% cut, and the ride would add saddle time when the
+  priority is running well). Open for the owner (DC-K4: override and warn, hard blocks for safety): the
+  audit also refuses any season with no taper (`no_taper`) and a race week not lighter than the one
+  before, so an athlete who insists cannot have it with a warning. The model's words have not been read
+  by a second reader.
 - **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 

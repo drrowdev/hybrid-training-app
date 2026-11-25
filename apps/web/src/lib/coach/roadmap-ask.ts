@@ -1,12 +1,15 @@
+import type { Because } from "./accepted-roadmap";
 import type { LongHistory } from "./history-brief";
 import type { Unavailable, SessionLimit } from "./limits";
+import type { LivedAccount } from "./lived-vs-roadmap";
 import type { SpecialistBrief } from "./outbound";
 import { RECOVERY_MAX_SHARE } from "./plan-audit";
 import { DELOAD_MAX_SHARE, MODALITIES } from "./progression-eval";
 import { baselineFrom, mondayOf, RIDE_LONG_OF_WEEK, weeksBetween } from "./progression-skeleton";
 import { RISE_EVIDENCE } from "./rise";
-import type { EventDose, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
+import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
+import { livedForBrief } from "./weekly-note";
 
 /**
  * What the head coach is asked when it writes the roadmap: the phases from today to the athlete's last event, what each is for and where the typical
@@ -29,7 +32,8 @@ export const ROADMAP_SYSTEM = [
   "roadmap.history is what they have done in each modality over the last year, week by week, and their best week and best four weeks in a row in their whole record (measured). roadmap.recentWeeksMinutes says where they are now; history says what they have done before and let go, which is not the same as never having done it. Read each modality's recent weeks against its history, and say in the objectives and assumptions what you took from it.",
   "basis says where the numbers of a phase come from: stated (the athlete said it), measured (their own record), derived (worked out from those), assumed or unknown. List each assumption under assumptions. Never present a guess as a measurement.",
   "objective is what the phase is for, in one or two plain sentences the athlete will read: what changes and why. State no minutes or hours in it: the application changes any number it cannot reach, and the athlete reads the weeks it works out. No encouragement, no promise of results, no marketing words.",
-  'Reply {"id":string,"phases":[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":number,"run":number,"hyrox":number,"swim":number,"mobility":number,"bike":number},"longRide":number,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Leave out longRide in a phase that does not ride and protect in a phase with no priority.',
+  "When brief.training.roadmap.revising is present you are changing the roadmap you proposed before, not writing a new one. revising.current is the phases of it that are still to come, revising.lived is what the athlete did against the weeks it had, by modality, revising.athleteSaid is what they told you and revising.coachSuggested what you had suggested to them. Change only what these argue for: keep a phase that has no reason to change exactly as it is (same role, dates, objective and targets), change the phases that the reason or what they did argues for, and say in tradeoffs each thing you changed and why, and what you left alone. What they did says what happened and never why, and how they are is theirs to say. Do not move the doses in earlierDoses to suit the change.",
+  'Reply {"id":string,"phases"::[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":number,"run":number,"hyrox":number,"swim":number,"mobility":number,"bike":number},"longRide":number,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Leave out longRide in a phase that does not ride and protect in a phase with no priority.',
 ].join("\n");
 
 export const roadmapTask = (task: { today: string; start: string; to: string }): string =>
@@ -47,6 +51,11 @@ export type RoadmapBriefInput = {
   history?: LongHistory | null;
   /** The doses the coach gave the last time, so that a new proposal does not move them to suit itself. */
   earlierDoses?: readonly EventDose[];
+  /**
+   * Present when the coach is asked to change a roadmap it proposed before: the phases of it that are still to come, what the athlete did against it, and why it is asked,
+   * in the words it was given.
+   */
+  revising?: { current: readonly PhaseIntent[]; lived: LivedAccount | null; because?: Because };
 };
 
 /** The facts the roadmap is written from, each with where it comes from. */
@@ -72,6 +81,14 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         longestRideShareOfWeek: { share: facts.longRideShare ?? RIDE_LONG_OF_WEEK, basis: facts.longRideShare !== undefined ? "measured" : "assumed" },
         ...(input.history ? { history: input.history } : {}),
         ...(input.earlierDoses && input.earlierDoses.length > 0 ? { earlierDoses: input.earlierDoses } : {}),
+        ...(input.revising ? {
+          revising: {
+            current: input.revising.current.map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}), ...(phase.protect ? { protect: phase.protect } : {}), basis: phase.basis })),
+            ...(input.revising.lived && input.revising.lived.weeks.length > 0 ? { lived: livedForBrief(input.revising.lived) } : {}),
+            ...(input.revising.because?.athleteSaid ? { athleteSaid: input.revising.because.athleteSaid } : {}),
+            ...(input.revising.because?.coachSuggested ? { coachSuggested: input.revising.because.coachSuggested } : {}),
+          },
+        } : {}),
         ...(input.athleteLongestRideMinutes !== null ? { athleteLongestRideMinutes: { minutes: input.athleteLongestRideMinutes, basis: "measured" } } : {}),
         ...(input.sessionLimits.length > 0 ? { sessionLimits: input.sessionLimits } : {}),
         ...(input.unavailable.length > 0 ? { unavailable: input.unavailable } : {}),

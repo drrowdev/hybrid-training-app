@@ -32,7 +32,14 @@ export type Revision = {
   warnings: string[];
   /** Minutes by modality, over the plan, that this revision is away from the first one: counted by code, so a series of small changes cannot add up unseen. */
   drift: ModalityMinutes;
+  /** Why the coach was asked for this proposal, in the words it was given: what the athlete said and what the coach had suggested to them. Kept so that what changed the season is not lost. */
+  because?: Because;
 };
+export type Because = { athleteSaid?: string; coachSuggested?: string };
+
+/** The phases of a proposal that are still to come from `start`: the ones that are over are dropped and the one under way continues from `start`. */
+export const phasesFrom = (phases: readonly PhaseIntent[], start: string): PhaseIntent[] =>
+  phases.filter((phase) => phase.until >= start).map((phase) => (phase.from < start ? { ...phase, from: start } : phase));
 export type AcceptedRoadmap = { revisions: Revision[] };
 
 export type AcceptContext = {
@@ -195,7 +202,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
 }
 
-export type Revising = RoadmapChange & { candidate: RoadmapCandidate };
+export type Revising = RoadmapChange & { candidate: RoadmapCandidate; because?: Because };
 
 /**
  * A new proposal from the coach as the next revision, for a change patching cannot make: an event added, moved or removed, or the plan starting
@@ -218,6 +225,7 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
     id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: revising.at, cause: { kind: "candidate", ref: revising.id }, facts: revising.facts,
     ...(revising.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: revising.statedWeeklyMinutes } : {}),
     plain, unavailable, skeleton, intents: revising.candidate.phases, reconciled, doses, warnings: [...findings.map(describe), ...dropped.map((reason) => `dose left out: ${reason}`)], drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
+    ...(revising.because && (revising.because.athleteSaid || revising.because.coachSuggested) ? { because: revising.because } : {}),
   };
   return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
 }
@@ -238,7 +246,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
   if (head.intents.length === 0) return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to carry forward"] };
 
-  const phases = head.intents.filter((phase) => phase.until >= change.facts.start).map((phase) => (phase.from < change.facts.start ? { ...phase, from: change.facts.start } : phase));
+  const phases = phasesFrom(head.intents, change.facts.start);
   if (phases.length === 0) return { committed: false, reason: "failed", detail: [`every phase of the proposal is over by ${change.facts.start}`] };
   const last = change.facts.recent.at(-1);
   // Events that are over are not what the plan is for any more.
