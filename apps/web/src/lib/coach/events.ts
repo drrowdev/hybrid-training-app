@@ -16,6 +16,8 @@ export type TrainingEvent = {
   minutes?: number;
   /** Where `minutes` comes from: what the athlete said, their own riding pace, or the pace assumed for want of either. */
   minutesBasis?: "stated" | "rides" | "assumed";
+  /** The level of what the coach says the event asks that the athlete has chosen to be built towards. */
+  buildTo?: "minimum" | "recommended";
 };
 
 /** The training type an event itself is done in, which is what its race day is in the plan. */
@@ -60,6 +62,6 @@ export function eventsFromIntake(intake: Row, options: { rideKmh?: number } = {}
     const kmh = options.rideKmh !== undefined && options.rideKmh > 0 ? options.rideKmh : DEFAULT_RIDE_KMH;
     const minutes = stated ? Math.round(hours * 60) : kind === "ride" && typeof distance === "number" && distance > 0 ? Math.round((distance / kmh) * 60) : undefined;
     const minutesBasis = minutes === undefined ? undefined : stated ? "stated" : options.rideKmh !== undefined && options.rideKmh > 0 ? "rides" : "assumed";
-    return { date: String(entry["date"]), ...(typeof entry["name"] === "string" ? { name: entry["name"] } : {}), kind, priority, ...(minutes ? { minutes, minutesBasis } : {}) };
+    return { date: String(entry["date"]), ...(typeof entry["name"] === "string" ? { name: entry["name"] } : {}), kind, priority, ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}) };
   });
 }

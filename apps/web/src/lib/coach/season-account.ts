@@ -21,7 +21,7 @@ export type EventTakes = { name?: string; date: string; kind: EventKind; minutes
 export type DoseMeasure = { measure: keyof DoseLevel; minimum?: number; recommended?: number; plan: number | null; status: "below minimum" | "meets minimum" | "meets recommended" | "not set by the plan" };
 /** The minutes a week a dose comes to with what is fixed in the athlete's week as well, against the time they have; the basis of that time is whether they said it. */
 export type DoseTime = { minimum?: number; recommended?: number; allowed: number; basis: "stated" | "assumed" };
-export type DoseAccount = { event: { date: string; name?: string; kind: EventKind }; modality: keyof ModalityMinutes; basis: "stated" | "measured" | "derived" | "assumed" | "unknown"; why: string; measures: DoseMeasure[]; time?: DoseTime };
+export type DoseAccount = { event: { date: string; name?: string; kind: EventKind }; modality: keyof ModalityMinutes; basis: "stated" | "measured" | "derived" | "assumed" | "unknown"; why: string; measures: DoseMeasure[]; time?: DoseTime; chosen?: "minimum" | "recommended" };
 
 export type SeasonAccount = {
   weeks: ({ modality: keyof ModalityMinutes } & Shortfall)[];
@@ -105,7 +105,7 @@ export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | 
     const needs = (level: DoseLevel) => (level.peakWeekMinutes !== undefined ? level.peakWeekMinutes + fixed : undefined);
     const [least, best] = [needs(dose.minimum), needs(dose.recommended)];
     const time: DoseTime | undefined = facts.maxWeeklyMinutes !== undefined && (least !== undefined || best !== undefined) ? { ...(least !== undefined ? { minimum: least } : {}), ...(best !== undefined ? { recommended: best } : {}), allowed: facts.maxWeeklyMinutes, basis: revision.statedWeeklyMinutes !== undefined ? "stated" : "assumed" } : undefined;
-    return { event: { date: dose.event, ...(event?.name !== undefined ? { name: event.name } : {}), kind: event?.kind ?? "general" }, modality: dose.modality, basis: dose.basis, why: dose.why, measures: measuresOf(dose, skeleton), ...(time ? { time } : {}) };
+    return { event: { date: dose.event, ...(event?.name !== undefined ? { name: event.name } : {}), kind: event?.kind ?? "general" }, modality: dose.modality, basis: dose.basis, why: dose.why, measures: measuresOf(dose, skeleton), ...(time ? { time } : {}), ...(event?.buildTo ? { chosen: event.buildTo } : {}) };
   });
   return { weeks, ...(held ? { longRide: { asked, reaches, week: longest?.week ?? "", because: held } } : {}), longestRide: longest?.minutes ?? null, events, doses };
 }
@@ -126,6 +126,15 @@ export function describeAccount(account: SeasonAccount): string[] {
       const unit = measure.measure === "sessionsPerWeek" ? "" : " min";
       const levels = [measure.minimum !== undefined ? `the least ${measure.minimum}${unit}` : undefined, measure.recommended !== undefined ? `recommended ${measure.recommended}${unit}` : undefined].filter(Boolean).join(", ");
       lines.push(`  ${labels[measure.measure]}: ${levels}${measure.plan === null ? "" : `; the plan reaches ${measure.plan}${unit}`} (${STATUS[measure.status]}).`);
+    }
+    if (dose.chosen) {
+      const level = dose.chosen;
+      const set = dose.measures.filter((measure) => measure.plan !== null && measure[level] !== undefined);
+      const reached = set.filter((measure) => measure.plan! >= measure[level]!);
+      const short = set.filter((measure) => measure.plan! < measure[level]!).map((measure) => `${labels[measure.measure].toLowerCase()} ${measure.plan} against ${measure[level]}`);
+      const needs = dose.time?.[level];
+      const room = needs !== undefined && dose.time !== undefined && needs > dose.time.allowed ? ` It needs ${needs} min a week and the plan allows ${dose.time.allowed}.` : "";
+      lines.push(`  You chose to build towards ${level === "minimum" ? "the least" : "what is recommended"}: the plan reaches it on ${reached.length} of ${set.length} figures it sets${short.length > 0 ? ` (short: ${short.join("; ")})` : ""}.${room}`);
     }
     if (dose.time) {
       const needs = [dose.time.minimum !== undefined ? `the least ${dose.time.minimum}` : undefined, dose.time.recommended !== undefined ? `recommended ${dose.time.recommended}` : undefined].filter(Boolean).join(", ");

@@ -656,7 +656,28 @@ with hand-written candidates, before any model is paid to write one.
   ridden). Ten mutations (the doses never read, one repaired, a past event kept, a minimum above its
   recommendation allowed, the weeks after the event counted, the least ignored, sessions treated as
   set, doses lost in a rebase, doses of past events reported, doses not read from the reply) and
-  three of the time line fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  three of the time line fail a test.- **The athlete picks the level to be built towards, and the coach is held to its own doses.**
+  A new tell, `build-to` (the least, what is recommended, or none, for an event by its date;
+  `coach:tell --build-to=<date>:<level>` or in words), is kept on the event in the record, passed to
+  the roadmap prompt, and treated like a change of the event itself: a season proposed before it is
+  not carried over, the change says what the new level is, and each level is its own named change.
+  When the coach proposes again it is shown the doses it gave before and told to keep them unless
+  the athlete's record or words changed and to say why, so that a proposal cannot meet a chosen level
+  by lowering it. The account reports how many of the figures the plan sets reach the chosen level,
+  which fall short and by how much, and when the time the level needs with what is fixed in the week
+  exceeds the time there is. The owner chose the least for the 300 km ride and about 10 hours a week;
+  that was told to the coach as 10.25 hours (615 minutes), the least needing 613. The seventh real
+  roadmap ($0.96) asked for 420 minutes of riding and a 360-minute ride in the busiest week and
+  said so in its tradeoffs (480 minutes of riding, the class and the runs would leave 2 of 615 minutes
+  for everything else); the weeks code worked out reach 260 and 260 (ramps and the share of the week's
+  riding cut 36 of its numbers), so the least is reached on none of its two figures. What stops it
+  is not the athlete's time: the coach builds riding from about 45 minutes a week up to April for
+  the singles race and rides at the steps a week allows afterwards. Choosing between the April
+  race and the ride for the winter's riding is the owner's call and is put to him. Eleven mutations
+  (the level not read, not cleared, any level or an unknown event accepted, the interpreter taking
+  any level, a level change not a change or not in the change's name, the brief leaving out the
+  level or the earlier doses, the account leaving out the level or counting every figure as
+  reached) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
 ## Not done

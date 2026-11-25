@@ -128,13 +128,17 @@ export type RoadmapChange = {
 const eventKey = (event: RoadmapFacts["events"][number]) => `${event.date} ${event.kind} ${event.priority}`;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 /** What changed in the events that are still to come from `from` on, as sentences: an event added or moved, or removed or moved. Events ridden through (priority C) are not what a plan is for. */
-const eventChanges = (was: RoadmapFacts, now: RoadmapFacts, from: string): string[] => {
+const eventChanges = (earlier: RoadmapFacts, later: RoadmapFacts, from: string): string[] => {
   const keys = (facts: RoadmapFacts) => new Set(facts.events.filter((event) => event.priority !== "C" && event.date >= from).map(eventKey));
-  const before = keys(was);
-  const after = keys(now);
+  const before = keys(earlier);
+  const after = keys(later);
+  // The level of what the coach says an event asks that the athlete wants to be built towards is what the plan is for, as the event is.
+  const chosen = (facts: RoadmapFacts) => new Map(facts.events.filter((event) => event.priority !== "C" && event.date >= from).map((event) => [event.date, event.buildTo ?? "none"]));
+  const [levelThen, levelNow] = [chosen(earlier), chosen(later)];
   return [
     ...[...after].filter((key) => !before.has(key)).map((key) => `an event is added or moved: ${key}`),
     ...[...before].filter((key) => !after.has(key)).map((key) => `an event is removed or moved: ${key}`),
+    ...[...levelNow].filter(([date, level]) => levelThen.has(date) && levelThen.get(date) !== level).map(([date, level]) => `the level to build towards for the event on ${date} is now ${level === "none" ? "none" : level === "minimum" ? "the least" : "what is recommended"}`),
   ];
 };
 const byDate = (entries: readonly Unavailable[]) => [...entries].sort((a, b) => a.from.localeCompare(b.from) || (a.modality ?? "").localeCompare(b.modality ?? "") || a.until.localeCompare(b.until));

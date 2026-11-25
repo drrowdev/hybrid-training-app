@@ -12,6 +12,8 @@ export type Tell =
   | { kind: "add-event"; name: string; date: string; eventKind?: EventKind; priority?: EventPriority; distanceKm?: number; expectedHours?: number; target?: string }
   | { kind: "remove-event"; date: string }
   | { kind: "weekly-hours"; hours: number }
+  /** The level of what the coach says an event asks that the athlete wants to be built towards: the least, what is recommended, or none. */
+  | { kind: "build-to"; date: string; level: "minimum" | "recommended" | "none" }
   /** A movement or kind of work the athlete cannot or will not do, named by catalog slug parts and movement patterns, until a date if they gave one. */
   | { kind: "avoid"; label: string; slugs?: string[]; patterns?: string[]; from?: string; until?: string }
   | { kind: "clear-avoid"; label: string }
@@ -30,6 +32,7 @@ export function describeTell(tell: Tell): string {
     case "add-event": return `event: ${tell.name} on ${tell.date}${tell.eventKind ? `, ${tell.eventKind}` : ""}${tell.priority ? `, priority ${tell.priority}` : ""}${tell.distanceKm ? `, ${tell.distanceKm} km` : ""}${tell.expectedHours ? `, ${tell.expectedHours} h` : ""}`;
     case "remove-event": return `no event on ${tell.date}`;
     case "weekly-hours": return `at most ${tell.hours} hours a week`;
+    case "build-to": return tell.level === "none" ? `no level chosen to build towards for the event on ${tell.date}` : `build towards ${tell.level === "minimum" ? "the least" : "what is recommended"} for the event on ${tell.date}`;
     case "session-limit": return `a ${tell.modality} session is at most ${tell.maxMinutes} minutes${days(tell.days)}`;
     case "unavailable": return `cannot do ${tell.modality ?? "any training"} from ${tell.from} until ${tell.until}`;
     case "clear-unavailable": return `can do ${tell.modality ?? "any training"} again from ${tell.from} until ${tell.until}`;
@@ -47,6 +50,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const WEEKLY_HOURS_RANGE = { min: 3, max: 40 } as const;
 const EVENT_KINDS: readonly EventKind[] = ["general", "hyrox", "ride"];
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
+const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
 
 export const SESSION_MINUTES_RANGE = { min: 10, max: 720 } as const;
 /** The longest a single absence is taken to be: beyond it the athlete's plan or events are what has changed. */
@@ -93,6 +97,14 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
   } else if (tell.kind === "remove-event") {
     if (!events.some((event) => event["date"] === tell.date)) throw new TellError(`There is no event on ${tell.date}.`);
     goals["events"] = events.filter((event) => event["date"] !== tell.date);
+  } else if (tell.kind === "build-to") {
+    if (!events.some((event) => event["date"] === tell.date)) throw new TellError(`There is no event on ${tell.date}.`);
+    if (!BUILD_LEVELS.includes(tell.level)) throw new TellError(`A level is one of ${BUILD_LEVELS.join(", ")}.`);
+    goals["events"] = events.map((event) => {
+      if (event["date"] !== tell.date) return event;
+      const rest = Object.fromEntries(Object.entries(event).filter(([key]) => key !== "buildTo" && key !== "buildToOn"));
+      return tell.level === "none" ? rest : { ...rest, buildTo: tell.level, buildToOn: today };
+    });
   } else if (tell.kind === "weekly-hours") {
     if (!Number.isFinite(tell.hours) || tell.hours < WEEKLY_HOURS_RANGE.min || tell.hours > WEEKLY_HOURS_RANGE.max) throw new TellError(`Hours a week are between ${WEEKLY_HOURS_RANGE.min} and ${WEEKLY_HOURS_RANGE.max}.`);
     next["availability"] = { ...(isRow(next["availability"]) ? next["availability"] : {}), maxWeeklyMinutes: Math.round(tell.hours * 60), ...stamp };

@@ -208,6 +208,27 @@ describe("what the coach says each event asks of the athlete, measured against t
     expect(time({ ...FACTS, maxWeeklyMinutes: 720 })).toMatchObject({ allowed: 720 });
     expect(describeAccount(seasonAccount(headOf(accepted(acceptCandidate(withDoses(heavy), context())).roadmap))).join("\n")).toContain("assumed from your best weeks");
   });
+  it("says which level the athlete chose to be built towards and how much of it the weeks reach, with the time it needs against the time there is", () => {
+    const plan = (buildTo?: "minimum" | "recommended"): RoadmapFacts => ({ ...FACTS, events: EVENTS.map((event) => (event.kind === "ride" && buildTo ? { ...event, buildTo } : event)) });
+    const longest = seasonAccount(kept(undefined)).longestRide!;
+    const asked = dose({ minimum: { longestSessionMinutes: longest - 10, peakWeekMinutes: 30 }, recommended: { longestSessionMinutes: longest + 100, peakWeekMinutes: 900 } });
+    const lines = (buildTo?: "minimum" | "recommended") => describeAccount(seasonAccount(kept([asked], plan(buildTo)))).filter((line) => line.includes("You chose"));
+    expect(lines()).toEqual([]);
+    expect(lines("minimum")).toEqual(["  You chose to build towards the least: the plan reaches it on 2 of 2 figures it sets."]);
+    const recommended = lines("recommended")[0]!;
+    expect(recommended).toContain("the plan reaches it on 0 of 2 figures it sets");
+    expect(recommended).toContain(`longest ride ${longest} against ${longest + 100}`);
+    expect(recommended).toContain("It needs 975 min a week and the plan allows 480.");
+    expect(seasonAccount(kept([asked], plan("minimum"))).doses[0]!.chosen).toBe("minimum");
+  });
+
+  it("gives the roadmap prompt the level chosen for an event and the doses the coach gave before, only when there are some", () => {
+    const facts: RoadmapFacts = { ...FACTS, events: EVENTS.map((event) => (event.kind === "ride" ? { ...event, buildTo: "minimum" as const } : event)) };
+    const brief = (earlierDoses?: EventDose[]) => (roadmapBrief({ today: "2026-11-24", facts, weeklyTime: { minutes: 480, stated: false }, sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null, ...(earlierDoses ? { earlierDoses } : {}) }).training as { roadmap: { events: { kind: string; buildTo?: string }[]; earlierDoses?: unknown } }).roadmap;
+    expect(brief().events.map((event) => [event.kind, event.buildTo])).toEqual([["hyrox", undefined], ["hyrox", undefined], ["ride", "minimum"]]);
+    expect(brief()).not.toHaveProperty("earlierDoses");
+    expect(brief([dose()]).earlierDoses).toEqual([dose()]);
+  });
   it("leaves out a dose that cannot be read and says so, and never lets one refuse the plan or repairs it", () => {
     const revision = kept([dose(), dose({ event: "2027-08-01" }), dose({ modality: "golf" as never }), dose({ minimum: { longestSessionMinutes: 500 } }), dose({ recommended: { peakWeekMinutes: -5 } }), dose({ why: " " }), dose({ basis: "guess" as never }), "nonsense"]);
     expect(revision.doses).toHaveLength(1);
@@ -545,6 +566,15 @@ describe("what the athlete tells the coach reaches the roadmap as the next revis
     const learned = patchRoadmap(roadmapFrom().roadmap, roadmapChangeOf(built, "r1", asOf));
     if (!learned.committed) throw new Error(learned.detail.join("; "));
     expect(headOf(learned.roadmap)).toMatchObject({ id: "r2", cause: { kind: "facts" }, facts: { longRideShare: 1 } });
+  });
+  it("takes the level to build towards as what the plan is for: the season has to be proposed again, and each level is its own change", () => {
+    const { roadmap } = roadmapFrom();
+    const chosen = (level: "minimum" | "recommended" | "none"): Tell => ({ kind: "build-to", date: "2027-09-04", level });
+    const least = apply(roadmap, chosen("minimum"));
+    expect(least).toMatchObject({ committed: false, reason: "needs-candidate" });
+    expect(!least.committed && least.detail.join(" ")).toContain("the level to build towards for the event on 2027-09-04 is now the least");
+    const id = (level: "minimum" | "recommended" | "none") => roadmapChangeOf(athleteSkeleton(raw, told(chosen(level)), { asOf }), "r1", asOf).id;
+    expect(new Set([id("minimum"), id("recommended"), id("none")]).size).toBe(3);
   });
   it("makes fewer hours, a shorter longest ride and a closed pool each a revision, the same words once, and a changed event a call for a new season", () => {
     const { roadmap } = roadmapFrom();

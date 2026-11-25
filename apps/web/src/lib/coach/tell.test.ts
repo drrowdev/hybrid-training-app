@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { eventsFromIntake, maxWeeklyMinutesFromIntake } from "./events";
 import { buildSkeleton } from "./progression-skeleton";
-import { applyTell, compareSkeletons, TellError, warningsOf, type Tell } from "./tell";
+import { applyTell, compareSkeletons, describeTell, TellError, warningsOf, type Tell } from "./tell";
+import { parseTells } from "./tell-interpret";
 
 const TODAY = "2026-11-24";
 const HISTORY = Array.from({ length: 12 }, () => ({ strength: 105, run: 60, swim: 80, hyrox: 45, mobility: 75, bike: 20 }));
@@ -39,6 +40,28 @@ describe("what the athlete tells the coach", () => {
     expect((told["goals"] as { constraints: { text: string; provenance: string }[] }).constraints).toEqual([{ text: "long rides are on Sundays", provenance: "reported", reportedOn: TODAY }]);
   });
 
+  it("takes the level of what the coach says an event asks that they want to be built towards, replaces it, takes it back, and refuses an event that is not there", () => {
+    const withRide = applyTell(INTAKE, RIDE, TODAY);
+    const least = applyTell(withRide, { kind: "build-to", date: "2027-07-09", level: "minimum" }, TODAY);
+    expect(eventsFromIntake(least).map((event) => [event.date, event.buildTo])).toEqual([["2027-04-16", undefined], ["2027-07-09", "minimum"]]);
+    expect(eventsFromIntake(applyTell(least, { kind: "build-to", date: "2027-07-09", level: "recommended" }, TODAY)).at(-1)!.buildTo).toBe("recommended");
+    const cleared = applyTell(least, { kind: "build-to", date: "2027-07-09", level: "none" }, TODAY);
+    expect(eventsFromIntake(cleared).at(-1)).not.toHaveProperty("buildTo");
+    expect(JSON.stringify(cleared)).not.toContain("buildTo");
+    expect(() => applyTell(withRide, { kind: "build-to", date: "2027-01-01", level: "minimum" }, TODAY)).toThrow("no event");
+    expect(() => applyTell(withRide, { kind: "build-to", date: "2027-07-09", level: "most" as never }, TODAY)).toThrow(TellError);
+    expect(describeTell({ kind: "build-to", date: "2027-07-09", level: "minimum" })).toContain("the least");
+    // Moving the event to another date takes the level away with the old entry: it was chosen for that event.
+    expect(eventsFromIntake(applyTell(least, { ...RIDE, date: "2027-07-10" }, TODAY)).at(-1)).not.toHaveProperty("buildTo");
+  });
+
+  it("is read from the athlete's words, and a level that is not one of the three is reported and not taken", () => {
+    const reply = (change: unknown) => JSON.stringify({ changes: [change], unclear: [] });
+    expect(parseTells(reply({ kind: "build-to", date: "2027-07-09", level: "minimum" }))).toEqual({ tells: [{ kind: "build-to", date: "2027-07-09", level: "minimum" }], unclear: [] });
+    const refused = parseTells(reply({ kind: "build-to", date: "2027-07-09", level: "most" }));
+    expect("tells" in refused && refused.tells).toEqual([]);
+    expect("unclear" in refused && refused.unclear[0]).toContain("a level to build towards");
+  });
   it("changes the plan at every level when an event is added: how long it runs, the hours of the weeks, the first weeks and the long rides", () => {
     const before = skeletonOf(INTAKE);
     const after = skeletonOf(applyTell(INTAKE, RIDE, TODAY));

@@ -23,6 +23,7 @@ import { readRoadmapState, writeRoadmapState, type RoadmapState } from "./coach-
 //   --say="I can't ride more than two hours on weekdays, and my wrist rules out burpees for a month" --send
 //   --add-event="300 km bike event" --date=2027-07-09 [--kind=ride|hyrox|general] [--priority=A|B|C] [--distance-km=300] [--hours=13] [--target="..."]
 //   --remove-event=2027-07-09 | --weekly-hours=12 | --note="long rides are on Sundays"
+//   --build-to=2027-07-09:minimum (or :recommended, :none) -- the level of what the coach says an event asks that you want to be built towards
 // With --say the words are sent to the model to be read into changes (the plan model is not used; nothing else about you leaves except what a plan
 // send holds without health or watch data), and each change is checked in code before it counts. With --apply the intake is rewritten, with a
 // copy next to it; without it nothing is written.
@@ -53,6 +54,12 @@ function tellFromFlags(): Tell | null {
   if (remove !== undefined) return { kind: "remove-event", date: remove };
   const hours = number("weekly-hours");
   if (hours !== undefined) return { kind: "weekly-hours", hours };
+  const buildTo = option("build-to");
+  if (buildTo !== undefined) {
+    const [date, level] = buildTo.split(":");
+    if (!date || (level !== "minimum" && level !== "recommended" && level !== "none")) throw new TellError("--build-to needs YYYY-MM-DD:minimum, YYYY-MM-DD:recommended or YYYY-MM-DD:none.");
+    return { kind: "build-to", date, level };
+  }
   const note = option("note");
   if (note !== undefined) return { kind: "note", text: note };
   return null;
@@ -89,7 +96,7 @@ async function main(): Promise<void> {
     console.log(`read by the model for $${result.costUsd.toFixed(4)} (${result.inputTokens} in, ${result.outputTokens} out)`);
   } else {
     const flagged = tellFromFlags();
-    if (!flagged) throw new TellError('Nothing to tell: give --say="...", --add-event, --remove-event, --weekly-hours or --note.');
+    if (!flagged) throw new TellError('Nothing to tell: give --say="...", --add-event, --remove-event, --weekly-hours, --build-to or --note.');
     tells = [flagged];
   }
 

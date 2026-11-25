@@ -43,9 +43,12 @@ async function main(): Promise<void> {
   const built = athleteSkeleton(raw, intake, { asOf: today, externalRuns: flags.has("--external-runs") });
   const lastRace = built.events.filter((event) => event.priority !== "C").at(-1)!.date;
   const facts = roadmapFactsOf(built, { externalRuns: flags.has("--external-runs") });
+  // What the coach said before it is told again, so that a new proposal does not move its doses to suit itself.
+  const state = readRoadmapState();
   const brief = roadmapBrief({
     today, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: built.unavailable, readiness: built.readiness, athleteLongestRideMinutes: built.longestRideMinutes,
+    ...(state ? { earlierDoses: headOf(state.roadmap).doses ?? [] } : {}),
   });
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: built.avoid,
@@ -74,7 +77,6 @@ async function main(): Promise<void> {
   const errors = checkCandidate(candidate, facts);
   if (errors.length > 0) console.log(`not a plan from the start to the last event:\n  ${errors.join("\n  ")}`);
   // A roadmap already kept is the one to change: --revise puts this proposal in as its next revision, --fresh starts over, and without either it is left as it is.
-  const state = readRoadmapState();
   let roadmap: AcceptedRoadmap;
   if (state && flags.has("--revise")) {
     const head = headOf(state.roadmap);

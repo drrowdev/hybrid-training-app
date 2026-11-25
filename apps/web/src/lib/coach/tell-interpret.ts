@@ -13,6 +13,7 @@ export const TELL_SYSTEM = [
   '- add-event: name, date (YYYY-MM-DD), eventKind (general, hyrox or ride), priority (A the one they are building to, B and C ones they train through), and when they said them distanceKm, expectedHours, target.',
   "- remove-event: date.",
   "- weekly-hours: hours, the most they can train in a week.",
+  '- build-to: date (YYYY-MM-DD) of an event in brief.training.state.events and level (minimum, recommended or none): which level of what the coach says that event asks they want to be built towards. "Build me to the minimum for the ride" is minimum.',
   '- session-limit: modality (strength, run, hyrox, swim, mobility or bike), maxMinutes, and days (a list of Mon, Tue, Wed, Thu, Fri, Sat, Sun) when it holds only on some days: the longest a single session of that kind can be. "I can\'t spend more than 90 minutes on the bike midweek" is bike, 90, Mon to Fri.',
   "- clear-limit: modality and days as in session-limit, when they can now do what they could not.",
   "- avoid: label (the movement or work itself in their words, such as burpees, never a negation like no burpees), slugs and patterns, and from and until (YYYY-MM-DD) when they gave the period: a month named runs from its first day to its last, and a stretch such as three weeks runs from today. When they gave no end, leave until out, since it holds until they say otherwise. Never leave an avoid out because the period is open. A movement or kind of work they cannot or will not do. Name it with catalog entries only: a slug is a part of a catalog slug that picks the movement out (for example burpee), a pattern is a catalog pattern. Choose the narrowest set that covers what they said and nothing they did not say. When nothing in the catalog is what they mean, leave it out and say so under unclear.",
@@ -34,7 +35,7 @@ export function tellBrief(said: string, today: string, state: TellState): Specia
     training: {
       said, today,
       state: {
-        events: state.events.map((event) => ({ date: event.date, ...(event.name ? { name: event.name } : {}), kind: event.kind, priority: event.priority })),
+        events: state.events.map((event) => ({ date: event.date, ...(event.name ? { name: event.name } : {}), kind: event.kind, priority: event.priority, ...(event.buildTo ? { buildTo: event.buildTo } : {}) })),
         sessionLimits: state.sessionLimits,
         avoid: state.avoid.map((trigger) => trigger.label),
         ...(state.unavailable && state.unavailable.length > 0 ? { unavailable: state.unavailable } : {}),
@@ -73,6 +74,11 @@ function readChange(row: Row): Tell | string {
     }
     case "remove-event": { const date = text(row["date"]); return date ? { kind, date } : "an event to remove needs its date"; }
     case "weekly-hours": { const hours = number(row["hours"]); return hours !== undefined ? { kind, hours } : "the hours a week need a number"; }
+    case "build-to": {
+      const date = text(row["date"]);
+      const level = row["level"];
+      return date && (level === "minimum" || level === "recommended" || level === "none") ? { kind, date, level } : "a level to build towards needs an event date and minimum, recommended or none";
+    }
     case "session-limit": {
       const minutes = number(row["maxMinutes"]);
       if (!MODALITIES.includes(row["modality"] as string) || minutes === undefined) return "a session limit needs a kind of session and the minutes";
