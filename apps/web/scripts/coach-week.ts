@@ -1,15 +1,24 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { addDaysToYmd } from "../src/lib/dates";
 import { headOf, patchRoadmap } from "../src/lib/coach/accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf } from "../src/lib/coach/athlete-skeleton";
+import { coachConfigFromEnv } from "../src/lib/coach/config";
+import { assembleCoachContext } from "../src/lib/coach/context";
+import { contextInputFromExport } from "../src/lib/coach/export-input";
+import { intakeToLedger } from "../src/lib/coach/intake";
 import { describeLived, livedAgainstRoadmap } from "../src/lib/coach/lived-vs-roadmap";
+import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
+import { askCoach, memoryLedger } from "../src/lib/coach/provider";
+import { parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "../src/lib/coach/weekly-note";
 import { readRoadmapState, roadmapStatePath, writeRoadmapState } from "./coach-roadmap-state";
 
 // Carries the roadmap the coach keeps forward by a week or more, from what the athlete did: says what they did against the weeks it had for them, works the weeks ahead
-// out again from where they are (the coach's phases stay as proposed), and with --keep keeps the result as the next revision. Nothing is sent anywhere.
+// out again from where they are (the coach's phases stay as proposed), and with --keep keeps the result as the next revision. With --send the coach writes the athlete
+// a note on it (--consent shares health information; --garmin shares data from the athlete's Garmin account). Otherwise nothing is sent anywhere.
 // --asof=YYYY-MM-DD reads the export as it stood on that day, so a run of weeks that have since gone by can be carried forward one at a time.
-// Usage: pnpm --filter @hta/web exec tsx scripts/coach-week.ts <export.json> <intake.json> [--asof=YYYY-MM-DD] [--external-runs] [--keep]
+// Usage: pnpm --filter @hta/web exec tsx scripts/coach-week.ts <export.json> <intake.json> [--asof=YYYY-MM-DD] [--external-runs] [--keep] [--send [--consent] [--garmin]]
 const args = process.argv.slice(2);
 const files = args.filter((arg) => !arg.startsWith("--"));
 const option = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -35,7 +44,8 @@ const head = headOf(state.roadmap);
 console.log(`as of ${today}: roadmap ${head.id} (${head.cause.kind}, from ${head.facts.start}), the next week is ${athlete.start}`);
 
 console.log("\nwhat you did against the roadmap:");
-for (const line of describeLived(livedAgainstRoadmap(head, athlete.history, today))) console.log(`  ${line}`);
+const account = livedAgainstRoadmap(head, athlete.history, today);
+for (const line of describeLived(account)) console.log(`  ${line}`);
 
 const patched = patchRoadmap(state.roadmap, roadmapChangeOf(athlete, head.id, today, { externalRuns }));
 if (!patched.committed) {
@@ -59,3 +69,24 @@ for (const warning of now.warnings.filter((entry) => !entry.startsWith("progress
 
 if (args.includes("--keep") && !patched.duplicate) console.log(`\nkept in ${writeRoadmapState({ ...state, roadmap: patched.roadmap })}`);
 else console.log(patched.duplicate ? "" : "\nnot kept (add --keep)");
+
+async function note(): Promise<void> {
+  const memory = intakeToLedger(intake, today);
+  const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
+  const prepared = prepareModelPayload({
+    today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
+    identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account }),
+  }, { granted: args.includes("--consent"), garmin: args.includes("--garmin") });
+  const result = await askCoach(coachConfigFromEnv(process.env, "plan"), { system: WEEKLY_NOTE_SYSTEM, task: WEEKLY_NOTE_TASK, prepared, day: today }, { ledger: memoryLedger() });
+  const folder = join(process.cwd(), ".cache", "coach-run");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, `week-note-${today}.json`), result.text);
+  console.log(`\nthe coach's note ($${result.costUsd.toFixed(2)}):`);
+  const read = parseWeeklyNote(result.text);
+  if (!("note" in read)) { console.log(`  not read: ${read.errors.join("; ")}`); return; }
+  console.log(`  ${read.note.summary}`);
+  for (const question of read.note.questions) console.log(`  ? ${question}`);
+  if (read.note.suggestion) console.log(`  suggestion (not applied): ${read.note.suggestion}`);
+}
+if (args.includes("--send")) note().catch((error: unknown) => { console.error(error instanceof Error ? error.message : "Unexpected failure."); process.exit(1); });

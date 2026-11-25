@@ -828,6 +828,20 @@ with hand-written candidates, before any model is paid to write one.
   for some (25 to 60 minutes) and overshot strength and swimming; the coach is not shown this and is not
   asked, so the weeks ahead keep asking for the riding. The baseline warning now says its 70% is a
   convention.
+- **The coach's weekly note (2026-11-25).** With `coach:week --send` the coach is shown what he did against
+  the roadmap (`lived`), the weeks the application has now worked out (`ahead`, with what the same week
+  held before), the season (events, what each coming phase is for, what it said each event asks), what is
+  held and the dates he cannot train (`weekly-note.ts`), and writes him a note: what happened, what it
+  would like to know, and a suggestion that is not applied. It is told the record says what happened and
+  never why, that recovery is his to say, to ask about a pattern that needs explaining and say what it
+  would do with each answer, and to give no number that is not in the payload. It does not change the
+  plan; a change to the season still goes through the roadmap's gate. Real run on the four-week backtest
+  ($0.24): it reported 484 against 340 planned, lifting 197 against 55 and swimming 117 against 40, HYROX 20
+  of 65 and no riding of 60, asked what led to it and said it would not lower December on one week, and
+  suggested trading some lifting or pool time for station practice towards the 90-minute HYROX week it had
+  said Doubles asks for; the figures check against the record and the plan. Not tested: that his answer
+  to such a question moves the weeks (the `tell` path exists but was not exercised for this question), and
+  the note is one model reading, not judged against another.
 - **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
