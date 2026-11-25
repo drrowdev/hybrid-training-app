@@ -128,7 +128,6 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[
   for (const race of races) {
     const holding = phases.find((phase) => phase.from <= mondayOf(race) && mondayOf(race) <= phase.until);
     if (!holding) errors.push(`The event on ${race} falls in no phase.`);
-    else if (holding.role !== "taper") errors.push(`The week of the event on ${race} is in ${holding.id}, which is not a taper.`);
   }
   return errors;
 }

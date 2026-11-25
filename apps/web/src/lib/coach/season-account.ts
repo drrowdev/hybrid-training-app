@@ -143,3 +143,25 @@ export function describeAccount(account: SeasonAccount): string[] {
   }
   return lines;
 }
+
+/**
+ * What a revision changed against the one it replaces, from its start on: the busiest week of each modality and the longest ride where they moved, how many of the
+ * weeks differ at all, and the weeks that come next. Measured from the two skeletons; it says nothing of why.
+ */
+export function describeRevision(before: Pick<Revision, "skeleton">, after: Pick<Revision, "skeleton" | "facts">, weeksAhead = 4): string[] {
+  const from = after.facts.start;
+  const [was, now] = [before, after].map((revision) => revision.skeleton.weeks.filter((week) => week.weekStart >= from));
+  const peak = (weeks: typeof was, key: keyof ModalityMinutes) => Math.max(0, ...weeks.map((week) => week.minutes[key]));
+  const moved = MODALITIES.filter((key) => peak(was!, key) !== peak(now!, key)).map((key) => `${LABEL[key]} ${peak(was!, key)} to ${peak(now!, key)}`);
+  const lines = [moved.length > 0 ? `The busiest week, by modality, before and after: ${moved.join(", ")}.` : "The busiest week of every modality is the same."];
+  const [rideWas, rideNow] = [Math.max(0, ...was!.map((week) => week.longRide ?? 0)), Math.max(0, ...now!.map((week) => week.longRide ?? 0))];
+  if (rideWas !== rideNow) lines.push(`The longest ride goes from ${rideWas} to ${rideNow} min.`);
+  const earlier = new Map(was!.map((week) => [week.weekStart, week]));
+  const differing = now!.filter((week) => { const old = earlier.get(week.weekStart); return !old || MODALITIES.some((key) => old.minutes[key] !== week.minutes[key]); });
+  lines.push(`${differing.length} of ${now!.length} weeks differ in some modality.`);
+  for (const week of now!.slice(0, weeksAhead)) {
+    const old = earlier.get(week.weekStart);
+    lines.push(`Week of ${week.weekStart} (${week.kind}): ${old ? `${old.total} min before, ${week.total} now` : `${week.total} min`}.`);
+  }
+  return lines;
+}

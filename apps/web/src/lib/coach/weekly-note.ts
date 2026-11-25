@@ -28,6 +28,10 @@ export type WeeklyNoteInput = {
 
 const minutesOf = (minutes: Record<string, number>) => Object.fromEntries(MODALITIES.filter((key) => minutes[key] > 0).map((key) => [key, minutes[key]]));
 
+/** The weeks that went by as the coach reads them: what the roadmap had in each and what the athlete did, by modality, without what is nothing. */
+export const livedForBrief = (lived: LivedAccount) =>
+  lived.weeks.map((week) => ({ weekStart: week.weekStart, kind: week.kind, planned: minutesOf(week.planned), did: minutesOf(week.lived), plannedTotal: week.plannedTotal, didTotal: week.livedTotal }));
+
 export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const { before, head, lived } = input;
   const start = head.facts.start;
@@ -37,7 +41,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
     training: {
       weekly: {
         today: lived.asOf,
-        lived: lived.weeks.map((week) => ({ weekStart: week.weekStart, kind: week.kind, planned: minutesOf(week.planned), did: minutesOf(week.lived), plannedTotal: week.plannedTotal, didTotal: week.livedTotal })),
+        lived: livedForBrief(lived),
         ahead: ahead.map((week) => {
           const earlier = before.skeleton.weeks.find((entry) => entry.weekStart === week.weekStart);
           return { weekStart: week.weekStart, kind: week.kind, ...(week.race ? { event: true } : {}), minutes: minutesOf(week.minutes), total: week.total, ...(earlier ? { before: { total: earlier.total, minutes: minutesOf(earlier.minutes) } } : {}) };
