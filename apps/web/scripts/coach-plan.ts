@@ -63,7 +63,7 @@ async function main(): Promise<void> {
   const catalog = seedCatalog();
 
   const athlete = athleteSkeleton(raw, intake, { asOf: today, externalRuns });
-  const { skeleton: built, events, start: from, recent, readiness, garminSummary, runner, sessionLimits, avoid, availability, longestRideMinutes, unavailable } = athlete;
+  const { skeleton: built, events, start: from, recent, garminSummary, runner, sessionLimits, avoid, availability, longestRideMinutes, unavailable } = athlete;
   // What the athlete said they cannot do is a limitation like any other the coach and the checks respect.
   const triggers = [...recordedTriggers, ...avoid];
   const lastRace = events.at(-1)!.date;
@@ -97,7 +97,7 @@ async function main(): Promise<void> {
     }
   }
   const skeleton = withSkeletonFlag || roadmapWeeks ? weeksFrom : null;  const baseBrief = externalRuns ? externalRunsBrief(runner, runScheduleFromIntake(intake), runSourceFromIntake(intake)) : undefined;
-  const withWeeks = skeleton ? withSkeleton(baseBrief, skeleton, readiness, events, { ...availability, sessionLimits, unavailable }, longestRideMinutes) : baseBrief;
+  const withWeeks = skeleton ? withSkeleton(baseBrief, skeleton, undefined, events, { ...availability, sessionLimits, unavailable }, longestRideMinutes) : baseBrief;
   const planned = roadmapCandidate ? withRoadmapPlan(withWeeks, roadmapCandidate) : withWeeks;
   const brief = events.some((event) => event.kind === "ride") ? withRiding(planned, ridingFromExport(raw, today)) : planned;
 

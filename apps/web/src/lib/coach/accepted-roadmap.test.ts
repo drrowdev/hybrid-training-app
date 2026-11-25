@@ -7,13 +7,14 @@ import type { TrainingEvent } from "./events";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
 import type { Unavailable } from "./limits";
-import { RECOVERY_MAX_SHARE, TAPER_MAX_SHARE } from "./plan-audit";
+import { RECOVERY_MAX_SHARE } from "./plan-audit";
 import { DELOAD_MAX_SHARE, MODALITIES } from "./progression-eval";
 import { buildSkeleton } from "./progression-skeleton";
 import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, withRoadmapPlan } from "./roadmap-ask";
 import { SKELETON_RULES } from "./coach-prompts";
 import { checkSkeleton, withSkeleton } from "./skeleton-plan";
 import { describeAccount, seasonAccount } from "./season-account";
+import { TAPER_EVIDENCE, taperDepth, taperFindings } from "./taper";
 import { checkCandidate, fitTo, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { planFromSkeleton, skeletonFindings } from "./skeleton-contract";
 
@@ -79,7 +80,7 @@ describe("a roadmap the coach proposes and code accepts", () => {
     expect(deloadWeeks(baseline().weeks)).not.toEqual(deloadWeeks(first.skeleton.weeks));
     expect(first.skeleton.weeks).toHaveLength(32);
     expect(first.skeleton.phases.at(-1)!.endDate).toBe("2027-07-09");
-    expect(first.warnings).toEqual(skeletonFindings(first.skeleton, EVENTS, RECENT, FACTS.start).map((finding) => `${finding.source}/${finding.code}: ${finding.detail}`));
+    expect(first.warnings).toEqual([...skeletonFindings(first.skeleton, EVENTS, RECENT, FACTS.start), ...taperFindings(first.skeleton, EVENTS).map((finding) => ({ source: "taper", ...finding }))].map((finding) => `${finding.source}/${finding.code}: ${finding.detail}`));
   });
 
   it("works every week out inside what the athlete has: the time they have, the longest ride they can fit in, what is held", () => {
@@ -251,6 +252,53 @@ describe("what the coach says each event asks of the athlete, measured against t
     expect(high).toEqual(without);
   });
 });
+describe("the taper before an event the athlete peaks for is held to the evidence", () => {
+  const weeksOf = (totals: number[]) => ({ weeks: totals.map((total, index) => ({ weekStart: addDaysISO("2027-01-04", index * 7), total })) }) as unknown as Parameters<typeof taperDepth>[0];
+  const scaled = (candidateIn: RoadmapCandidate, from: string, share: number): RoadmapCandidate => ({ ...candidateIn, phases: candidateIn.phases.map((entry) => (entry.from === from ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, Math.round(value! * share)])) } : entry)) });
+  const warned = (revision: ReturnType<typeof headOf>, date: string) => revision.warnings.filter((warning) => warning.startsWith("taper/shallow_taper") && warning.includes(`on ${date}`));
+
+  it("reads the cut of the two weeks up to the event against the larger of the two weeks before them, and nothing when there are none to read it against", () => {
+    // Event in the 6th week: the weeks 4 and 5 are 330 and 270 against 600 and 560: a mean of 300 against 600.
+    expect(taperDepth(weeksOf([500, 520, 600, 560, 330, 270]), { date: "2027-02-10" })).toMatchObject({ meanMinutes: 300, referenceMinutes: 600, cut: 0.5 });
+    // The reference is the larger of the two, not the smaller or the mean, and the event week is part of the window.
+    expect(taperDepth(weeksOf([300, 600, 400, 330, 270]), { date: "2027-02-03" })).toMatchObject({ referenceMinutes: 600 });
+    expect(taperDepth(weeksOf([600, 330, 270]), { date: "2027-01-20" })!.cut).toBeCloseTo(0.5, 5);
+    expect(taperDepth(weeksOf([300, 270]), { date: "2027-01-11" })).toBeUndefined();
+    expect(taperDepth(weeksOf([600, 560, 330, 270]), { date: "2027-06-01" })).toBeUndefined();
+  });
+
+  it("warns for an event of priority A cut by less than the evidence and not at it, and never for one of lower priority", () => {
+    const [shallow, enough] = [weeksOf([500, 520, 600, 560, 400, 350]), weeksOf([500, 520, 600, 560, 330, 270])];
+    const event = (priority: "A" | "B" | "C") => [{ date: "2027-02-10", kind: "hyrox" as const, priority, name: "race" }];
+    expect(taperFindings(shallow, event("A")).map((finding) => finding.code)).toEqual(["shallow_taper"]);
+    expect(taperFindings(shallow, event("A"))[0]!.detail).toContain("38%");
+    expect(taperFindings(shallow, event("A"))[0]!.detail).toContain(TAPER_EVIDENCE.source);
+    expect(taperFindings(enough, event("A"))).toEqual([]);
+    expect(taperFindings(shallow, event("B"))).toEqual([]);
+    expect(taperFindings(shallow, event("C"))).toEqual([]);
+    // Exactly the least the evidence gives is enough.
+    expect(taperFindings(weeksOf([500, 520, 1000, 1000, 590, 590]), event("A"))).toEqual([]);
+    expect(taperFindings(weeksOf([500, 520, 1000, 1000, 590, 591]), event("A"))).toHaveLength(1);
+    expect(taperFindings(weeksOf([500, 520, 1000, 1000, 595, 595]), event("A"))).toHaveLength(1);
+  });
+
+  it("is held against the weeks the coach's proposal comes to: a taper that is two weeks and deep enough is accepted without the warning, a shallow one is accepted with it", () => {
+    const shallow = headOf(accepted(acceptCandidate(candidate(), context())).roadmap);
+    expect(warned(shallow, "2027-04-16")).toHaveLength(1);
+    expect(taperDepth(shallow.skeleton, { date: "2027-04-16" })!.cut).toBeLessThan(TAPER_EVIDENCE.minCut);
+    const deeper = headOf(accepted(acceptCandidate(scaled(scaled(candidate(), "2027-04-05", 0.55), "2027-04-12", 0.5), context())).roadmap);
+    expect(taperDepth(deeper.skeleton, { date: "2027-04-16" })!.cut).toBeGreaterThanOrEqual(TAPER_EVIDENCE.minCut);
+    expect(warned(deeper, "2027-04-16")).toEqual([]);
+    // Only the weeks up to that event were changed: the other A event and the B event are as they were.
+    expect(deeper.skeleton.weeks.filter((week) => week.weekStart < "2027-04-05")).toEqual(shallow.skeleton.weeks.filter((week) => week.weekStart < "2027-04-05"));
+  });
+
+  it("leaves an event of priority B to the coach: the same shallow taper before it is not warned about", () => {
+    const asB = { ...FACTS, events: EVENTS.map((event) => (event.date === "2027-04-16" ? { ...event, priority: "B" as const } : event)) };
+    expect(warned(headOf(accepted(acceptCandidate(candidate(), context({}, asB))).roadmap), "2027-04-16")).toEqual([]);
+  });
+});
+
 describe("a weekly time nobody gave is not a ceiling", () => {
   const heavy = (): RoadmapCandidate => {
     const eager = candidate();
@@ -519,7 +567,11 @@ describe("asking the coach for a roadmap, and reading what it answers", () => {
   it("names no sport, event or program in what it asks, and says what is measured, stated and assumed", () => {
     expect(ROADMAP_SYSTEM).not.toMatch(/marathon|triathlon|runna|strava|crossfit|ironman/i);
     // What it says an easier phase has to be is what the checks hold it to, read from them.
-    for (const share of [DELOAD_MAX_SHARE, TAPER_MAX_SHARE, RECOVERY_MAX_SHARE]) expect(ROADMAP_SYSTEM).toContain(`${Math.round(share * 100)}%`);
+    for (const share of [DELOAD_MAX_SHARE, RECOVERY_MAX_SHARE]) expect(ROADMAP_SYSTEM).toContain(`${Math.round(share * 100)}%`);
+    // What it says of tapering is the evidence with its source, and the check that holds it to it; no written share of the build.
+    expect(ROADMAP_SYSTEM).toContain(TAPER_EVIDENCE.source);
+    expect(ROADMAP_SYSTEM).toContain(`${Math.round(TAPER_EVIDENCE.minCut * 100)} to ${Math.round(TAPER_EVIDENCE.maxCut * 100)}%`);
+    expect(ROADMAP_SYSTEM).not.toContain("holds an event at most");
     const asked = roadmapOf(brief());
     expect(asked).toMatchObject({ start: "2026-11-30", lastEvent: "2027-07-09", weeks: 32, weeklyTime: { limit: "none set", bestFourWeeksInARowMinutes: 428, bestFourWeeksInARowBasis: "measured" }, held: { basis: "stated" }, longestSessionMinutes: { bike: 240, basis: "stated" }, athleteLongestRideMinutes: { minutes: 271, basis: "measured" } });
     expect(asked["recentWeeksMinutes"]).toMatchObject({ basis: "measured" });
@@ -780,37 +832,32 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(later.doses).toEqual(headOf(original).doses);
     expect(seasonAccount(later).doses.map((entry) => entry.event.date)).toEqual(["2027-07-09"]);
   });
-  it("eases the first week for how the athlete is recovering, in what is not held, and the weeks after climb back from it without a jump", () => {
+  it("judges a plan carried on after time has passed by the same taper standard, for the events still to come", () => {
     const original = first();
     const facts = after(original, 8);
-    const plain = headOf(taken(rebase(original, facts))).skeleton;
-    const eased = headOf(taken(patchRoadmap(original, { id: "ready", base: "r1", at: facts.start, facts, unavailable: [], readinessFactor: 0.7 })));
-    const [was, now] = [plain.weeks[0]!, eased.skeleton.weeks[0]!];
-    expect(now.total).toBeLessThan(was.total);
-    expect(now.minutes.mobility).toBeGreaterThanOrEqual(75);
-    for (const key of MODALITIES) expect(now.minutes[key], key).toBeLessThanOrEqual(was.minutes[key]);
-    const free = (week: typeof was) => week.total - week.minutes.mobility;
-    expect(free(now) / free(was)).toBeGreaterThan(0.6);
-    expect(free(now) / free(was)).toBeLessThan(0.8);
-    // The weeks after climb back from the eased one: none is a jump from it, none is heavier than it would have been, and the held minutes stay in every one.
-    for (const [index, week] of eased.skeleton.weeks.slice(1).entries()) {
-      for (const key of MODALITIES) expect(week.minutes[key], `${key} in ${week.weekStart}`).toBeLessThanOrEqual(plain.weeks[index + 1]!.minutes[key]);
-      expect(week.minutes.mobility, week.weekStart).toBeGreaterThanOrEqual(75);
-    }
-    expect(eased.skeleton.weeks.map((week) => week.race)).toEqual(plain.weeks.map((week) => week.race));
-    expect(eased.reconciled.filter((entry) => entry.because === "readiness").length).toBeGreaterThan(0);
-    const phase = eased.skeleton.phases.find((entry) => entry.startDate === facts.start)!;
-    expect(phase.weeklyHours).toBeLessThanOrEqual(plain.phases.find((entry) => entry.startDate === facts.start)!.weeklyHours);
-    // Recovering well, or nothing known, changes nothing; recovering very badly is eased to a floor and no further.
-    expect(headOf(taken(patchRoadmap(original, { id: "ready-1", base: "r1", at: facts.start, facts, unavailable: [], readinessFactor: 1 }))).skeleton).toEqual(plain);
-    const floor = headOf(taken(patchRoadmap(original, { id: "ready-0", base: "r1", at: facts.start, facts, unavailable: [], readinessFactor: 0 }))).skeleton.weeks[0]!;
-    expect(free(floor) / free(was)).toBeGreaterThanOrEqual(0.25);
-    expect(floor.total).toBeLessThan(now.total);
-    // A change that is not a later start does not ease anything: the roadmap's own first week was written with how the athlete was.
-    const same = taken(patchRoadmap(original, { id: "hours", base: "r1", at: "2026-11-25", facts: { ...FACTS, maxWeeklyMinutes: 420 }, unavailable: [], statedWeeklyMinutes: 420, readinessFactor: 0.5 }));
-    expect(headOf(same).skeleton.weeks[0]).toEqual(headOf(taken(patchRoadmap(original, { id: "hours2", base: "r1", at: "2026-11-25", facts: { ...FACTS, maxWeeklyMinutes: 420 }, unavailable: [], statedWeeklyMinutes: 420 }))).skeleton.weeks[0]);
+    const later = headOf(taken(rebase(original, facts)));
+    expect(later.warnings.filter((warning) => warning.startsWith("taper/shallow_taper") && warning.includes("on 2027-04-16"))).toHaveLength(1);
   });
-
+  it("does not move a week for how the watch says they slept or recovered: the same plan and the same change however sleep, variability and resting heart rate read", () => {
+    const asOf = "2027-01-17";
+    const raw = syntheticExport({ asOf });
+    const days = raw["garmin_daily_health"] as { day: string; summary: Record<string, Record<string, unknown>> }[];
+    // The same athlete and the same training, with the last week of watch recovery readings made as poor as they can be.
+    const worn = { ...raw, garmin_daily_health: days.map((entry, index) => (index < days.length - 7 ? entry : { ...entry, summary: { ...entry.summary, sleep: { ...entry.summary["sleep"], sleepTimeSeconds: 4.5 * 3600 }, hrv: { lastNightAvg: 30, weeklyAvg: 30, status: "UNBALANCED" }, daily: { heartRate_restingValue: 70 } } })) };
+    for (const events of [
+      [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }],
+      [{ name: "300 km", date: "2027-06-19", kind: "ride", distanceKm: 300, provenance: "reported" }, { name: "Local race", date: "2027-03-06", kind: "general", provenance: "reported" }],
+    ]) {
+      const intake = { goals: { main: "keep fit", events } };
+      const [rested, tired] = [athleteSkeleton(raw, intake, { asOf }), athleteSkeleton(worn, intake, { asOf })];
+      // The readings are read and differ; nothing the plan is made of does.
+      expect(tired.readiness.state).not.toBe("ready");
+      expect(rested.readiness.state).toBe("ready");
+      expect(tired.skeleton).toEqual(rested.skeleton);
+      expect(roadmapFactsOf(tired)).toEqual(roadmapFactsOf(rested));
+      expect(roadmapChangeOf(tired, "r1", asOf).id).toBe(roadmapChangeOf(rested, "r1", asOf).id);
+    }
+  });
   it("takes in what else changed with it, and refuses what a later start cannot carry: an event that came or went ahead, or none left", () => {
     const original = first();
     const facts = after(original, 4);

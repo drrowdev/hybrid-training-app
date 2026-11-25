@@ -9,7 +9,6 @@ import { contextInputFromExport } from "../src/lib/coach/export-input";
 import { garminSummaryFromExport } from "../src/lib/coach/garmin-summary";
 import { intakeToLedger } from "../src/lib/coach/intake";
 import { baselineWeekMinutes, fusedWeeklyLoad } from "../src/lib/coach/load-fusion";
-import { readinessFromGarmin } from "../src/lib/coach/readiness";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { liftHistoryFromExport } from "../src/lib/coach/lift-history";
 import { auditPlan, summariseFindings, type AuditFacts } from "../src/lib/coach/plan-audit";
@@ -90,11 +89,10 @@ async function main(): Promise<void> {
   const from = addDaysToYmd(mondayOfYmd(today), 7);
   const load = fusedWeeklyLoad(raw);
   const recent = recentWeeksByModality(load, today);
-  const readiness = readinessFromGarmin(garminSummaryFromExport(raw), today);
-  const goalArg = args.find((arg) => arg.startsWith("--goal="))?.slice(7);
-  const skeleton = withSkeletonFlag ? buildSkeleton({ start: from, races: [SYNTHETIC_RACE.date], recent, weights: effortWeights(load), startFactor: readiness.loadFactor, ...(goalArg === "hyrox" ? { goal: "hyrox" as const } : {}) }) : null;
+    const goalArg = args.find((arg) => arg.startsWith("--goal="))?.slice(7);
+  const skeleton = withSkeletonFlag ? buildSkeleton({ start: from, races: [SYNTHETIC_RACE.date], recent, weights: effortWeights(load), ...(goalArg === "hyrox" ? { goal: "hyrox" as const } : {}) }) : null;
   const baseBrief = externalRuns ? externalRunsBrief(runnerProfileFromExport(raw, today)) : undefined;
-  const brief = skeleton ? withSkeleton(baseBrief, skeleton, readiness) : baseBrief;
+  const brief = skeleton ? withSkeleton(baseBrief, skeleton) : baseBrief;
   const prepare = (plan: unknown) => prepareModelPayload({
     today, context: assembleCoachContext(input, memory), memory, limitations: SYNTHETIC_TRIGGERS,
     training: trainingSummaryFromExport(raw), biometrics: biometricsFromExport(raw), garmin: garminSummaryFromExport(raw) ?? undefined,

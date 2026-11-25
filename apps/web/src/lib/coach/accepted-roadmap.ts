@@ -4,6 +4,7 @@ import type { Skeleton } from "./progression-skeleton";
 import { withAbsences } from "./absences";
 import { checkCandidate, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { skeletonFindings, type ContractFinding } from "./skeleton-contract";
+import { taperFindings } from "./taper";
 
 /**
  * One accepted version of the plan's macro and meso structure. A revision is never changed: a change to the plan is a new revision that names its
@@ -45,7 +46,7 @@ export type AcceptContext = {
 };
 
 const zero = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
-const describe = (finding: ContractFinding) => `${finding.source}/${finding.code}: ${finding.detail}`;
+const describe = (finding: { source: string; code: string; detail: string }) => `${finding.source}/${finding.code}: ${finding.detail}`;
 
 /** Minutes by modality that `now` is away from `first`, week by week by date, so that a plan that gains or loses weeks is still counted. */
 const driftFrom = (first: Skeleton, now: Skeleton): ModalityMinutes => {
@@ -58,9 +59,11 @@ const driftFrom = (first: Skeleton, now: Skeleton): ModalityMinutes => {
 /** What the first week is read against for a plan carried on from weeks gone by: the larger of the last two weeks, as the ramp checks read it. */
 const startFrom = (facts: RoadmapFacts): number | undefined => (facts.level ? Math.max(0, ...facts.recent.slice(-2).map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0))) : undefined);
 
+/** The skeleton's own findings, and for each event of priority A a warning when the taper before it is shallower than the evidence supports. The coach's roadmap is judged against it; the season code builds on its own is not. */
 const judge = (skeleton: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts, statedWeeklyMinutes: number | undefined): ContractFinding[] => {
   const from = startFrom(facts);
-  return skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}) });
+  const own = skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}) });
+  return [...own, ...taperFindings(skeleton, facts.events).map((finding): ContractFinding => ({ level: "warn", source: "taper", ...finding }))];
 };
 
 export type Accepted = { accepted: true; roadmap: AcceptedRoadmap; warnings: string[] };
@@ -121,8 +124,6 @@ export type RoadmapChange = {
   statedWeeklyMinutes?: number;
   /** The skeleton code builds from `facts`, for a roadmap that is that skeleton and has no proposal to work out again. */
   baseline?: Skeleton;
-  /** How the athlete is recovering, as the share of the planned load to aim for. Below 1 it eases the first week of a plan carried on from weeks gone by. */
-  readinessFactor?: number;
 };
 
 const eventKey = (event: RoadmapFacts["events"][number]) => `${event.date} ${event.kind} ${event.priority}`;
@@ -241,8 +242,8 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const candidate: RoadmapCandidate = { id: head.cause.ref, phases };
   const errors = checkCandidate(candidate, facts);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
-  // The weeks are the proposal worked out from where the athlete is; how they are recovering eases the first of them, as the weekly review eases it.
-  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, { firstWeekFactor: change.readinessFactor ?? 1 });
+  // The weeks are the proposal worked out from where the athlete is, which is the last week they lived.
+  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts);
   const unavailable = byDate(change.unavailable);
   const skeleton = withAbsences(plain, unavailable, facts.recent, facts.held);
   const findings = judge(skeleton, unavailable, facts, change.statedWeeklyMinutes);

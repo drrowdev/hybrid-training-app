@@ -72,7 +72,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const unavailable = unavailableFromIntake(intake, options.asOf);
   const planned = buildSkeleton({
     start, events, recent, weights: effortWeights(history), demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
-    startFactor: readiness.loadFactor, ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}), ...(longRideShare.basis === "measured" ? { longRideShare: longRideShare.share } : {}),
+    ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}), ...(longRideShare.basis === "measured" ? { longRideShare: longRideShare.share } : {}),
   });
   // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were.
   const skeleton = withAbsences(planned, unavailable, recent, held);
@@ -107,6 +107,6 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
 export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean } = {}): RoadmapChange {
   const facts = roadmapFactsOf(built, options);
   const stated = built.availability.stated ? built.availability.weeklyMinutes : undefined;
-  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, stated ?? null, built.unavailable, built.readiness.loadFactor])}`;
-  return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton, readinessFactor: built.readiness.loadFactor };
+  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, stated ?? null, built.unavailable])}`;
+  return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton };
 }

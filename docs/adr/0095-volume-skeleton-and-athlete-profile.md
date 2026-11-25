@@ -721,7 +721,52 @@ with hand-written candidates, before any model is paid to write one.
   weekly review's flow still reads the time it was built with. Eight mutations (a derived time
   becoming a limit again, a default cap in the reconciliation, the brief or the judge being told a
   limit that was not given, clearing leaving the limit or allowed with none, the interpreter
-  dropping it, the account inventing one) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
+  dropping it, the account inventing one) fail a test.- **How the athlete tapers for an event is held to the evidence, and what is not evidence is said
+  to be a guess.** The owner asked whether the written numbers (a 15 percent weekly climb, deload,
+  taper and recovery shares, four building weeks, the watch cut-offs) were grounded in anything.
+  They were not: the code's own comment says "heuristic, no calibration data: common practice".
+  Outside evidence, from search summaries and not the full papers: the 10 percent rule did not
+  reduce injuries in a randomised trial of 532 novice runners, and a cohort of 874 novice runners
+  found more injuries after rises of over 30 percent, borderline; a 2025 review found fewest
+  injuries between 0.8 and 1.3 times the recent average load, while critics say that ratio is
+  statistically unsound; deloads have expert agreement and no trial or percentage; sleep of 7 or
+  more hours is a consensus recommendation for adults; HRV-guided training shows a small, not
+  significant, benefit. Only tapering has a quantified answer: a meta-analysis (Bosquet et al. 2007,
+  mostly endurance sport) found the best taper is about two weeks with training volume cut 41 to 60
+  percent across them, intensity and frequency kept. `taper.ts` holds that, with its source. The
+  roadmap's judge now warns when the two weeks up to an event of priority A are cut by less than 41
+  percent against the larger of the two weeks before them; for an event of priority B nothing in the
+  evidence says how much to cut, so the coach judges and says why. The roadmap prompt says what the
+  evidence is and that it is endurance evidence, so applying it to HYROX is an assumption the coach
+  states; it no longer carries the written "taper at most 80 percent" (which, in the roadmap flow,
+  was only ever in the prompt: the audit's own check of it never fires for a plan with a race
+  week). Removing it also removed the coach's only hint of a refusal rule (the phase holding an
+  event must average fewer hours than the build before it), so the first proposal after the change
+  was refused for it; the prompt now states that rule. On the owner's record the coach's season
+  (the twelfth real roadmap, $0.90) tapers April by 41.5 percent and July by 48 percent over two
+  weeks, and says the HYROX application is an assumption. The hand-written test candidate's April
+  taper, two phases cut 38 percent, is warned about. The code-built season is not judged by this
+  check (its taper depends on how it climbs, and the shares it uses for the last event cut the last
+  two weeks by 42.5 percent), and its other taper shares, the deload and recovery shares, the
+  climb rates and four building weeks remain written defaults with no source. Seven of eight
+  mutations (the threshold direction is an equivalent mutant at the exact boundary) fail a test.
+- **Sleep, heart-rate variability and resting heart rate no longer move a plan.** The owner said he
+  can read his own recovery and his watch and asked whether they only add noise. The project's own
+  design constraints already dropped them from the engine (DC-P4, and "the engine must not depend
+  on these"); the coach code had built on them anyway. His record shows why: the readiness verdict
+  that cut his first week to 70 percent came from a resting heart rate 1.1 bpm above his average
+  (1.6 of his own variations, on a resting rate of 42) and last week's training, with his HRV down
+  1 percent and sleep at 7.9 hours. The watch verdict (`state`, `loadFactor`) no longer eases the
+  code-built season's first week, a roadmap carried on after time has passed, or the plan coach's
+  brief, and the roadmap prompt and the plan prompts no longer give sleep, HRV or resting heart
+  rate as a reason to change a week; the roadmap coach is told they may be in the payload as
+  information only and that what the athlete tells it and what he did (minutes trained, how
+  sessions felt) move the plan. The readings are still computed and printed. A test gives one
+  athlete a week of the worst watch readings against the same athlete's normal ones, for two sets
+  of events, and finds the same plan, facts and change name. The older weekly review flow still
+  eases from the watch and fails a review that does not (`reviewLoadFactor`, `isSlipping`,
+  `review_does_not_ease`, its prompt); it is not used against his record and is next to change.
+  Two mutations (the verdict easing the season again, the verdict in a change's name) fail a test.- **Next, in order.** Several candidates judged against each other, to choose between them; and
   putting the roadmap in the weekly review (a rebase each week from what the athlete did).
 
 ## Not done

@@ -48,7 +48,7 @@ async function main(): Promise<void> {
   const state = readRoadmapState();
   const brief = roadmapBrief({
     today, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
-    sessionLimits: built.sessionLimits, unavailable: built.unavailable, readiness: built.readiness, athleteLongestRideMinutes: built.longestRideMinutes,
+    sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
     history: longHistory(built.history, today),
     ...(state ? { earlierDoses: headOf(state.roadmap).doses ?? [] } : {}),
   });

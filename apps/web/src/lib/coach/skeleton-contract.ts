@@ -30,7 +30,7 @@ export function planFromSkeleton(skeleton: Skeleton, events: readonly TrainingEv
   };
 }
 
-export type ContractFinding = { level: "fail" | "warn"; source: "progression" | "audit"; code: string; detail: string };
+export type ContractFinding = { level: "fail" | "warn"; source: "progression" | "audit" | "taper"; code: string; detail: string };
 
 /** The audit's week-level checks that are about the shape of the plan and not the sessions in it, which a skeleton does not have. */
 const SHAPE_CHECKS: readonly string[] = ["race_week_not_reduced"];
