@@ -29,11 +29,27 @@ const WITHHELD = /(name|note|description|comment|latitude|longitude|location|own
 /** Keys that end in an identifier suffix, such as `sportTypeId` or `parentPK`. */
 const ID_SUFFIX = /(Id|ID|Pk|PK)$/;
 const IDENTIFIERS = new Set(["activityId", "id"]);
-/** The extra figures kept from an activity's detail: the watch's own effort and feel ratings and a few others. */
-export const DETAIL_KEYS: ReadonlySet<string> = new Set([
-  "directWorkoutRpe", "directWorkoutFeel", "perceivedWorkoutEffort", "minHR", "trainingEffect", "recoveryHeartRate",
-  "beginPotentialStamina", "endPotentialStamina", "minAvailableStamina",
+/** The extra figures kept from an activity's detail: the athlete's own effort and feel ratings of the session and the lowest heart rate in it. */
+export const DETAIL_KEYS: ReadonlySet<string> = new Set(["directWorkoutRpe", "directWorkoutFeel", "perceivedWorkoutEffort", "minHR", "trainingEffect"]);
+
+/**
+ * What is kept of an activity, by name: how long, how far, how hard the work was and the sets lifted. A list of what is allowed, not of what is not, so that a figure Garmin adds
+ * later is not kept until someone has decided it is effort. The athlete's recovery is not an input to the plan, so body battery, stamina, respiration, resting and recovery heart rate,
+ * hydration and metabolic estimates are not kept, and a vendor's verdict on training status or readiness is not asked for.
+ */
+export const ACTIVITY_FIELDS: ReadonlySet<string> = new Set([
+  "duration", "movingDuration", "elapsedDuration", "distance", "calories", "lapCount", "steps", "averageSpeed", "maxSpeed", "avgGradeAdjustedSpeed",
+  "elevationGain", "elevationLoss",
+  "averageHR", "maxHR", "minHR", "moderateIntensityMinutes", "vigorousIntensityMinutes",
+  "activityTrainingLoad", "aerobicTrainingEffect", "anaerobicTrainingEffect", "trainingEffect", "trainingStressScore", "intensityFactor",
+  "avgPower", "averagePower", "maxPower", "normPower", "normalizedPower", "max20MinPower",
+  "averageRunningCadenceInStepsPerMinute", "maxRunningCadenceInStepsPerMinute", "avgStrideLength", "averageBikingCadenceInRevPerMinute", "maxBikingCadenceInRevPerMinute",
+  "strokes", "avgStrokes", "averageSwolf", "avgStrokeDistance", "averageSwimCadenceInStrokesPerMinute", "maxSwimCadenceInStrokesPerMinute", "activeLengths", "poolLength",
+  "totalSets", "activeSets", "totalReps",
+  "directWorkoutRpe", "directWorkoutFeel", "perceivedWorkoutEffort",
 ]);
+const ACTIVITY_FIELD_PATTERN = /^(hrTimeInZone|powerTimeInZone)_\d$|^maxAvgPower_\d+$|^fastestSplit_\d+$/;
+const kept = (key: string) => ACTIVITY_FIELDS.has(key) || ACTIVITY_FIELD_PATTERN.test(key);
 const LAP_KEYS = [
   "lapIndex", "duration", "movingDuration", "elapsedDuration", "distance", "averageSpeed", "averageHR", "maxHR", "minHR",
   "elevationGain", "elevationLoss", "averagePower", "averageRunCadence", "averageBikeCadence", "averageSwimCadence",
@@ -45,7 +61,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const round = (value: number, places = 4) => Math.round(value * 10 ** places) / 10 ** places;
 const size = (value: unknown) => JSON.stringify(value).length;
 
-interface SummariseOptions { statusWords?: boolean; nested?: boolean; maxKeys: number; allow?: ReadonlySet<string> }
+interface SummariseOptions { statusWords?: boolean; nested?: boolean; maxKeys: number; allow?: ReadonlySet<string> | ((key: string) => boolean) }
 
 function summarise(raw: unknown, options: SummariseOptions): Summary {
   const out: Summary = {};
@@ -53,7 +69,7 @@ function summarise(raw: unknown, options: SummariseOptions): Summary {
   let count = 0;
   const take = (key: string, value: unknown) => {
     if (count >= options.maxKeys || !KEY.test(key) || WITHHELD.test(key) || ID_SUFFIX.test(key) || IDENTIFIERS.has(key)) return;
-    if (options.allow && !options.allow.has(key)) return;
+    if (options.allow && !(typeof options.allow === "function" ? options.allow(key) : options.allow.has(key))) return;
     if (typeof value === "number" && Number.isFinite(value)) out[key] = round(value);
     else if (options.statusWords && typeof value === "string" && STATUS_WORD.test(value)) out[key] = value;
     else return;
@@ -98,7 +114,7 @@ export function parseActivity(raw: unknown): ActivityRow | null {
   if (!startedAt) return null;
   const duration = nonNegative(raw.duration);
   const distance = nonNegative(raw.distance);
-  const options = { maxKeys: ACTIVITY_KEYS };
+  const options = { maxKeys: ACTIVITY_KEYS, allow: kept };
   const summary = summarise(raw, options);
   for (const [key, value] of Object.entries(summarise(raw.summaryDTO, options))) {
     if (Object.keys(summary).length >= ACTIVITY_KEYS) break;

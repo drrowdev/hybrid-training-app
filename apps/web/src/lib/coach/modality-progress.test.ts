@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import { assembleCoachContext } from "./context";
+import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS, effortFromExport } from "./effort-facts";
+import { modalityProgressFromExport, PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT } from "./modality-progress";
+import { prepareModelPayload } from "./outbound";
+import type { RoadmapFacts } from "./roadmap-candidate";
+import { roadmapBrief, ROADMAP_SYSTEM } from "./roadmap-ask";
+import { numbersNotGiven, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief } from "./weekly-note";
+
+// A Tuesday: the week of Monday 2026-11-23 has begun and is not a week yet.
+const EXPORTED_AT = "2026-11-24T10:00:00Z";
+type Activity = { day: string; sport: string; minutes: number; load?: number; at?: string };
+const exportOf = (activities: Activity[], timezone = "UTC") => ({
+  exported_at: EXPORTED_AT, profile: { timezone },
+  garmin_activities: activities.map((activity) => ({ started_at: activity.at ?? `${activity.day}T07:00:00Z`, sport: activity.sport, duration_s: activity.minutes * 60, distance_m: 1000, summary: activity.load !== undefined ? { activityTrainingLoad: activity.load } : {} })),
+});
+
+describe("how hard the watch found the weeks, for running and riding", () => {
+  it("gives the complete weeks only, oldest first, with the weeks nobody trained in", () => {
+    const effort = effortFromExport(exportOf([
+      { day: "2026-11-23", sport: "running", minutes: 60, load: 200 },
+      { day: "2026-11-10", sport: "running", minutes: 40, load: 80 },
+      { day: "2026-11-12", sport: "running", minutes: 20, load: 40 },
+    ]))!;
+    const run = effort.find((entry) => entry.modality === "run")!;
+    expect(run.weeks).toHaveLength(EFFORT_WEEKS);
+    expect(run.weeks.at(-1)!.weekStart).toBe("2026-11-16");
+    expect(run.weeks.map((week) => week.weekStart)).toEqual([...run.weeks.map((week) => week.weekStart)].sort());
+    expect(run.weeks.find((week) => week.weekStart === "2026-11-09")).toEqual({ weekStart: "2026-11-09", sessions: 2, sessionsWithLoad: 2, minutes: 60, loadPoints: 120 });
+    expect(run.weeks.at(-1)).toEqual({ weekStart: "2026-11-16", sessions: 0, sessionsWithLoad: 0, minutes: 0, loadPoints: 0 });
+    // The Monday of the week in progress is in no week given, and its session is not read for how hard a minute was either.
+    expect(run.weeks.reduce((sum, week) => sum + week.minutes, 0)).toBe(60);
+    expect(run.sessionsWithLoad).toBe(2);
+    expect(run.loadPerMinute.recent).toBe(2);
+  });
+
+  it("reads only running and riding, and not lifting, swimming or anything the athlete has not said what it is", () => {
+    const effort = effortFromExport(exportOf([
+      { day: "2026-11-02", sport: "strength_training", minutes: 60, load: 40 }, { day: "2026-11-03", sport: "lap_swimming", minutes: 30, load: 40 },
+      { day: "2026-11-04", sport: "indoor_cardio", minutes: 30, load: 40 }, { day: "2026-11-05", sport: "cycling", minutes: 90, load: 120 },
+    ]))!;
+    expect(effort.map((entry) => entry.modality)).toEqual(["bike"]);
+    expect(effortFromExport(exportOf([{ day: "2026-11-02", sport: "strength_training", minutes: 60, load: 40 }]))).toBeNull();
+    expect(effortFromExport({})).toBeNull();
+  });
+
+  it("gives how hard a minute was in the recent weeks and in the weeks before, from the middle of each session's load per minute", () => {
+    const recent = (day: string, load: number) => ({ day, sport: "running", minutes: 40, load });
+    const effort = effortFromExport(exportOf([
+      recent("2026-10-26", 80), recent("2026-11-02", 120), recent("2026-11-09", 200), { day: "2026-09-14", sport: "running", minutes: 50, load: 100 },
+      { day: "2026-09-21", sport: "running", minutes: 50, load: 50 }, { day: "2026-09-28", sport: "running", minutes: 50, load: 150 }, { day: "2026-10-05", sport: "running", minutes: 50, load: 350 },
+    ]))!.find((entry) => entry.modality === "run")!;
+    expect(EFFORT_RECENT_WEEKS).toBe(4);
+    // Recent: 2, 3 and 5 per minute; earlier: 2, 1, 3 and 7. The middle of each, not the mean of each.
+    expect(effort.loadPerMinute).toEqual({ recent: 3, earlier: 2.5 });
+    expect(effort.sessionsWithLoad).toBe(7);
+  });
+
+  it("counts a session with no load in the minutes and not in the load, and says a week whose sessions had none has no figure and not a figure of nothing", () => {
+    const effort = effortFromExport(exportOf([{ day: "2026-11-10", sport: "running", minutes: 30 }, { day: "2026-11-11", sport: "running", minutes: 30, load: 60 }, { day: "2026-11-12", sport: "running", minutes: 30, load: -5 }, { day: "2026-11-03", sport: "running", minutes: 30 }]))!.find((entry) => entry.modality === "run")!;
+    expect(effort.weeks.find((week) => week.weekStart === "2026-11-09")).toMatchObject({ sessions: 3, sessionsWithLoad: 1, minutes: 90, loadPoints: 60 });
+    expect(effort.weeks.find((week) => week.weekStart === "2026-11-02")).toMatchObject({ sessions: 1, sessionsWithLoad: 0, minutes: 30, loadPoints: null });
+    expect(effort.sessionsWithLoad).toBe(1);
+    const none = effortFromExport(exportOf([{ day: "2026-11-10", sport: "running", minutes: 30 }]))!.find((entry) => entry.modality === "run")!;
+    expect(none.loadPerMinute).toEqual({ recent: null, earlier: null });
+  });
+
+  it("puts a session on the athlete's own day: one after midnight where they live is on that day and not on the day before in UTC", () => {
+    // 20:00 UTC on Sunday 15 November is 09:00 on Monday 16 November in Auckland.
+    const session = { day: "2026-11-15", sport: "running", minutes: 30, load: 60, at: "2026-11-15T20:00:00Z" };
+    const inWeek = (timezone: string, weekStart: string) => effortFromExport(exportOf([session], timezone))!.find((entry) => entry.modality === "run")!.weeks.find((week) => week.weekStart === weekStart)!.sessions;
+    expect(inWeek("Pacific/Auckland", "2026-11-16")).toBe(1);
+    expect(inWeek("Pacific/Auckland", "2026-11-09")).toBe(0);
+    expect(inWeek("UTC", "2026-11-09")).toBe(1);
+    expect(inWeek("Not/AZone", "2026-11-09")).toBe(1);
+  });
+});
+
+describe("what the coach is shown of the record beyond minutes", () => {
+  const lifts = (weeks: number, slug = "bench") => {
+    const monday = Date.parse("2026-08-31T00:00:00Z");
+    const day = (week: number) => new Date(monday + week * 7 * 86_400_000).toISOString().slice(0, 10);
+    return {
+      sessions: Array.from({ length: weeks }, (_, week) => ({ id: `s${week}`, performed_at: `${day(week)}T08:00:00Z`, completed_at: `${day(week)}T09:00:00Z`, deleted_at: null })),
+      set_logs: Array.from({ length: weeks }, (_, week) => ({ id: `l${week}`, session_id: `s${week}`, movement: { slug }, weight_kg: 100, reps: 1, rpe: 9, set_kind: "main", skipped: false, prescribed: { percentTm: 80 } })),
+      training_maxes: [{ movement: { slug }, one_rm_kg: 125, tm_percent: 100, source: "scheduled_progression", updated_at: "2026-11-16T09:00:00Z" }],
+    };
+  };
+  const raw = { ...exportOf([{ day: "2026-11-10", sport: "running", minutes: 40, load: 100 }]), ...lifts(6) };
+
+  it("has the lifts the program holds a max for in one tier and the watch's effort in another, with every figure from the record and a name the prompts give", () => {
+    const progress = modalityProgressFromExport(raw)!;
+    expect(progress.lifts.map((lift) => lift.slug)).toEqual(["bench"]);
+    const shown = progressForBrief(progress) as { training: { lifts: Record<string, unknown>[]; basis: string }; health: { watchEffort: Record<string, unknown>[]; basis: string } };
+    expect(shown.training.basis).toBe("measured");
+    expect(shown.training.lifts[0]).toMatchObject({ lift: "bench", activeWeeks: 6, reading: "within scatter", bestEstimateKg: 100, bestNearFailureKg: 100, storedOneRepMaxKg: 125, oneRepMaxSource: "scheduled_progression", oneRepMaxUpdatedOn: "2026-11-16", storedOverNearFailurePct: 125 });
+    expect(shown.training.lifts[0]).not.toHaveProperty("includesBodyweight");
+    expect(shown.training).not.toHaveProperty("watchEffort");
+    expect(shown.health.watchEffort[0]).toMatchObject({ modality: "run", sessionsWithLoad: 1 });
+    const named = (value: Record<string, unknown>) => Object.keys(value);
+    for (const key of [...named(shown.training), ...named(shown.training.lifts[0]!), ...named((shown.training.lifts[0] as { bestSet: Record<string, unknown> }).bestSet)]) expect(PROGRESS_PROMPT, key).toContain(key);
+    for (const key of [...named(shown.health), ...named(shown.health.watchEffort[0]!), ...named((shown.health.watchEffort[0] as { weeks: Record<string, unknown>[] }).weeks[0]!)]) expect(PROGRESS_PROMPT + WATCH_EFFORT_PROMPT, key).toContain(key);
+    expect(PROGRESS_PROMPT + WATCH_EFFORT_PROMPT).not.toContain("heartRateZones");
+    expect(PROGRESS_PROMPT).toContain("8.5");
+  });
+
+  it("names a lift whose weight cannot be read against its max and shows none of it, leaves out an accessory with no max, and has nothing for an athlete with neither lifts nor runs", () => {
+    const noPrescription = { ...lifts(6), set_logs: lifts(6).set_logs.map((set) => ({ ...set, prescribed: null })) };
+    const named = modalityProgressFromExport({ exported_at: EXPORTED_AT, ...noPrescription })!;
+    expect(named.lifts).toEqual([]);
+    expect(named.notRead).toEqual(["bench"]);
+    expect(progressForBrief(named)).toEqual({ training: { basis: "measured", notRead: ["bench"] } });
+    expect(modalityProgressFromExport({ exported_at: EXPORTED_AT })).toBeNull();
+    expect(modalityProgressFromExport({ exported_at: EXPORTED_AT, ...lifts(6), training_maxes: [] })).toBeNull();
+  });
+
+  it("is what the roadmap and the weekly note are told of, and shown, and the watch's effort goes only with the Garmin and health consents", () => {
+    expect(ROADMAP_SYSTEM).toContain(PROGRESS_PROMPT);
+    expect(ROADMAP_SYSTEM).toContain(WATCH_EFFORT_PROMPT);
+    expect(WEEKLY_NOTE_SYSTEM).toContain(PROGRESS_PROMPT);
+    expect(WEEKLY_NOTE_SYSTEM).toContain(WATCH_EFFORT_PROMPT);
+    const progress = modalityProgressFromExport(raw)!;
+    const context = assembleCoachContext({
+      today: "2026-11-24", profile: { trainingDaysPerWeek: 5, allowsTwoADays: true }, limitations: { read: "ok", active: 0 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
+      programs: [], upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 },
+    });
+    const facts = { start: "2026-11-30", events: [{ date: "2027-04-16", kind: "hyrox", priority: "A", name: "Open" }], recent: [{ strength: 60, run: 30 }] } as unknown as RoadmapFacts;
+    const brief = roadmapBrief({ today: "2026-11-24", facts, weeklyTime: { minutes: 400, stated: false }, sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null, progress });
+    const send = (consent: { granted: boolean; garmin?: boolean }) => prepareModelPayload({ today: "2026-11-24", context, memory: [], limitations: [], brief }, consent).body;
+    // The lifts are the athlete's own log and go with the training numbers; the watch's load is derived from heart rate.
+    expect(send({ granted: false })).toContain("storedOneRepMaxKg");
+    expect(send({ granted: false })).not.toContain("watchEffort");
+    expect(send({ granted: true })).not.toContain("watchEffort");
+    expect(send({ granted: false, garmin: true })).not.toContain("watchEffort");
+    expect(send({ granted: true, garmin: true })).toContain("watchEffort");
+  });
+
+  it("is carried by the weekly note brief in both tiers when there is something for each, and in neither when there is nothing", () => {
+    const brief = (progress: unknown) => (weeklyNoteBrief as unknown as (input: unknown) => { training: { weekly: Record<string, unknown> }; health?: { progress: unknown } })({
+      before: { skeleton: { weeks: [] } }, head: { facts: { start: "2026-11-30", events: [] }, skeleton: { weeks: [] }, intents: [], unavailable: [] }, lived: { asOf: "2026-11-22", weeks: [] }, progress,
+    });
+    const none = brief(null);
+    expect(Object.keys(none.training.weekly)).not.toContain("progress");
+    expect(none.health).toBeUndefined();
+    const some = brief(modalityProgressFromExport(raw));
+    expect(Object.keys(some.training.weekly)).toContain("progress");
+    expect(some.health).toHaveProperty("progress");
+  });
+});
+
+describe("the numbers a note states", () => {
+  const note = (summary: string, extra: { questions?: string[]; suggestion?: string | null } = {}) => ({ summary, questions: extra.questions ?? [], suggestion: extra.suggestion ?? null });
+  it("are listed when they are nowhere in what the coach was given, and not when they are, however they are written", () => {
+    const payload = JSON.stringify({ did: { strength: 197 }, scatter: 4.2, ride: "41 min", weekStart: "2026-11-16" });
+    expect(numbersNotGiven(note("You did 197 minutes of lifting, 4.2 kg is your usual swing and the ride was 41 minutes on 16 Nov."), payload)).toEqual([]);
+    expect(numbersNotGiven(note("You did 197 minutes, 40% more than planned."), payload)).toEqual(["40"]);
+    expect(numbersNotGiven(note("Fine.", { questions: ["Was 250 minutes too much?"], suggestion: "Try 5,5 kg more" }), payload).sort()).toEqual(["250", "5.5"].sort());
+    expect(numbersNotGiven(note("4,20 kg."), payload)).toEqual([]);
+  });
+
+  it("do not match on the day of a date: 24 kg is not given because the payload has the 24th of a month", () => {
+    const payload = JSON.stringify({ weekStart: "2026-11-24", other: "11-24", scatter: 4.2 });
+    expect(numbersNotGiven(note("You lifted 24 kg."), payload)).toEqual(["24"]);
+    expect(numbersNotGiven(note("On 24 Nov and November 24 and 2026-11-24 the scatter was 4.2 kg."), payload)).toEqual([]);
+    expect(numbersNotGiven(note("The 3rd Dec and 1st Jan."), payload)).toEqual([]);
+  });
+});

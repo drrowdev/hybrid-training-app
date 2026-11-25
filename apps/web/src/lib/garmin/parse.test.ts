@@ -64,8 +64,17 @@ describe("parseActivity", () => {
     expect(row).toMatchObject({ garminActivityId: 77, startedAt: "2026-11-20T06:30:00.000Z", sport: "unknown", durationS: null, distanceM: null });
   });
 
+  it("keeps the figures of effort by name, and none of the athlete's recovery or a figure Garmin adds later", () => {
+    const effort = { activityTrainingLoad: 88, aerobicTrainingEffect: 3.1, anaerobicTrainingEffect: 0.4, hrTimeInZone_3: 1200, powerTimeInZone_2: 300, maxAvgPower_20: 250, fastestSplit_5000: 1500, normPower: 210, totalSets: 12, strokes: 900, minHR: 90 };
+    const recovery = { differenceBodyBattery: -18, beginPotentialStamina: 90, endPotentialStamina: 70, minAvailableStamina: 40, avgRespirationRate: 15, maxRespirationRate: 28, recoveryHeartRate: 30, restingHeartRate: 48, waterEstimated: 700, bmrCalories: 90, maxTemperature: 21, hrvStatus: 5, trainingStatus: 7, readiness: 80, unknownMetric: 9 };
+    const { summary } = parseActivity({ ...run, ...effort, ...recovery, summaryDTO: { ...recovery, trainingEffect: 2.9 } })!;
+    expect(summary).toMatchObject(effort);
+    expect(summary.trainingEffect).toBe(2.9);
+    for (const key of Object.keys(recovery)) expect(summary, key).not.toHaveProperty(key);
+  });
+
   it("caps how many fields one activity keeps", () => {
-    const wide = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`metric${i}`, i]));
+    const wide = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`fastestSplit_${i}`, i]));
     const { summary } = parseActivity({ ...run, ...wide })!;
     expect(Object.keys(summary).length).toBeLessThanOrEqual(160);
   });
@@ -74,7 +83,7 @@ describe("parseActivity", () => {
 describe("activity detail", () => {
   const detail = {
     activityName: "Morning run with Anna", locationName: "Djurgården",
-    summaryDTO: { directWorkoutRpe: 70, directWorkoutFeel: 50, minHR: 98, startLatitude: 59.3, userProfilePK: 5, aerobicTrainingEffectMessage: "IMPROVING_TEMPO", unknownMetric: 9 },
+    summaryDTO: { directWorkoutRpe: 70, directWorkoutFeel: 50, minHR: 98, startLatitude: 59.3, userProfilePK: 5, aerobicTrainingEffectMessage: "IMPROVING_TEMPO", unknownMetric: 9, recoveryHeartRate: 30, beginPotentialStamina: 90, endPotentialStamina: 70, minAvailableStamina: 40 },
     splitSummaries: [
       { startLatitude: 59.3, distance: 1000.4, duration: 300.123, averageHR: 150, minHR: 140, calories: 60, intensityType: "ACTIVE", wktPolygon: "x" },
       { duration: 60, distance: 0, intensityType: "REST", note: "n" },
