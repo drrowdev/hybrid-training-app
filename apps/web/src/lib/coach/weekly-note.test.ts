@@ -3,6 +3,7 @@ import type { Revision } from "./accepted-roadmap";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import type { ModalityMinutes } from "./progression-eval";
 import { parseWeeklyNote, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief } from "./weekly-note";
+import type { WeekRead } from "./week-read";
 
 const mins = (values: Partial<ModalityMinutes>): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0, ...values });
 const week = (weekStart: string, minutes: Partial<ModalityMinutes>, kind = "build") => {
@@ -44,6 +45,24 @@ describe("the weekly note", () => {
   it("holds nothing of sleep, variability, resting heart rate or stress, and the instructions leave how the athlete is to the athlete", () => {
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/theirs to say/);
+  });
+
+  it("carries what the application read of the week, and nothing when it read none", () => {
+    const read = { weekStart: "2026-11-16", load: { did: 314, planned: 115, vsPlanPct: 173 }, gaps: [{ modality: "bike", did: 0, planned: 60, direction: "under", forNextEvent: false }] } as unknown as WeekRead;
+    expect(weeklyNoteBrief({ before, head, lived, read }).training).toMatchObject({ weekly: { read } });
+    expect(brief()).not.toHaveProperty("read");
+    expect(weeklyNoteBrief({ before, head, lived, read: null }).training).not.toHaveProperty("weekly.read");
+    expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, read }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
+  });
+
+  it("tells the coach what a verdict rests on and what it may not say: a week is judged only against the range it was given, an event is never called doable or not, questions come only from gaps, and the weeks ahead are said to start from the week they did", () => {
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/never call a week safe or unsafe/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/never say that the athlete can or cannot do the event/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Ask only about gaps: when there are none, ask nothing/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/start from the minutes of the week they did and move toward what each phase aims for/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/When there is no read, no complete week has gone by: give no verdict/);
+    // The six-week typical week is what the plan's checks read against, not what the weeks ahead are built from, and the coach is not told it is.
+    expect(WEEKLY_NOTE_SYSTEM).not.toContain("typicalWeek");
   });
 
   it("names in the instructions every part of the brief it tells the coach to read", () => {

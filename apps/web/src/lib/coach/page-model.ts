@@ -38,6 +38,16 @@ export type CoachLabels = {
   weekday: DayLabel;
 };
 
+/** The most words of what a phase is for that the season shows: the rest is in the roadmap the coach keeps. */
+export const OBJECTIVE_WORDS = 25;
+
+/** What a phase is for as the season card shows it: the first sentence, and no more than OBJECTIVE_WORDS words of it. A sentence ends where a full stop is followed by a capital: "e.g. by" and "vs. last" and "approx. 200" do not end one. */
+export function objectiveLine(objective: string): string {
+  const first = (objective.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+(?=[A-Z"'\u201C\u2018(])/)[0] ?? "").trim();
+  const words = first.split(" ");
+  return words.length > OBJECTIVE_WORDS ? `${words.slice(0, OBJECTIVE_WORDS).join(" ").replace(/[,;:\s]+$/, "")}\u2026` : first;
+}
+
 /** The roadmap's weeks as the season draws them: the weekly total, the phases as runs of weeks of one kind, and the events. */
 export function seasonInputOf(state: RoadmapState | null, today: string): SeasonInput | null {
   if (!state) return null;
@@ -51,7 +61,7 @@ export function seasonInputOf(state: RoadmapState | null, today: string): Season
     const kind = weeks[i]!.kind;
     // What the coach said a phase is for is shown only under a stretch of the same kind: a deload week inside a building phase is not that phase's objective.
     const intent = head.intents.find((entry) => entry.role === kind && entry.from <= weeks[i]!.weekStart && weeks[i]!.weekStart <= entry.until);
-    phases.push({ role: kind, from: weeks[i]!.weekStart, until: weeks[j]!.weekStart, objective: intent?.objective ?? "" });
+    phases.push({ role: kind, from: weeks[i]!.weekStart, until: weeks[j]!.weekStart, objective: objectiveLine(intent?.objective ?? "") });
     i = j + 1;
   }
   const events = head.facts.events.map((event) => ({ name: event.name?.trim() || event.kind.charAt(0).toUpperCase() + event.kind.slice(1), date: event.date }));

@@ -133,10 +133,74 @@ was taken as a date and a refused change holding one crashed the preview, the la
 for and then cut short was not counted, the newest replies dropped off past twenty, and a lost race could mark an applied
 change stale.
 
+## What the weekly note says
+
+The first note in production was accurate and not much use: it had no verdict on a week 42% over its plan, did not say that
+Doubles was 26 days away with a third of the planned HYROX done, and explained the weeks ahead in a clause ("the build
+reflects that mix") with no figure in it. The note is now written from what the application has worked out of the week
+(`week-read.ts`), so the coach reads the figures and does not add them up.
+
+**What is worked out.** For the latest complete week: its minutes against the plan, against the mean of the four weeks
+ending with it, and against the larger of the two weeks before it, for the week and for each modality; the modalities far
+from their plan (the share and minutes the plan's own checks call a failure, `BUDGET_FAIL`), biggest first, with the one the
+nearest event is done in marked; the days to each coming event, whether it is within four weeks of the day the note is
+written, and, when the athlete said what kind it is, what the work it is done in came to; and the first week the plan
+holds against what it held before and against the week gone by. An event of no particular kind has no work of its own: the
+planner treats it as HYROX work, which is an assumption and is not told to the athlete. All are measured or derived from
+minutes. Sleep, variability, resting heart rate and stress are not in it (DC-P4).
+
+**The verdict rests on one cited range.** A week within 0.8 to 1.3 times the mean of the last four weeks, itself included,
+is where a pooled analysis of team-sport cohorts found the fewest injuries (`RISE_EVIDENCE.acuteChronic`, with its
+limits: team sports, wide uncertainty, a contested ratio). The ratio is given to two decimals and the position is read at
+the figure given. The note says where the week sits against the range, in one clause for a week inside it and with the
+edge it is past for a week outside it, and never calls a week safe or unsafe. A rise in a modality is named only when it
+is above the 30% the one study of rises supports, and only running has that study (novice runners, distance); for any
+other modality the rise is stated and nothing is said of risk. What the plan holds for an event is a target and not a
+verdict: the note never says the athlete can or cannot do it.
+
+**Why the weeks ahead are what they are.** A carry-forward starts the weeks ahead from the minutes of the week the athlete
+lived and moves them toward what each phase aims for, no faster than the cited limits allow (`carriedFacts`,
+`reconcileCandidate`). So a week bigger or smaller than planned moves the ones after it: after a 484-minute week the first
+planned week is 495 minutes where it had been 400, and the note says that, with both figures. The six-week typical week
+(`skeleton.baseline`) is what the plan's checks read against and is not given to the coach as a cause. An earlier version of
+this change did say the weeks ahead were built from it; that was wrong, and the independent review caught it.
+
+**Questions and the suggestion.** Questions come only from the gaps, the one that matters to the nearest event first, and
+there are none when there are no gaps. When the week sat above the range and the first planned week is higher than what
+it held before, the suggestion is to hold it to that figure, the plan's own from before the carry-forward. The suggestion
+is not applied; the athlete can say it back to the coach.
+
+**The season card** shows the first sentence of what a phase is for, at most 25 words (a sentence ends at a full stop
+followed by a capital): on the owner's roadmap the build phase went from 41 words to 17, each phase still a whole
+sentence. The roadmap keeps the full text.
+
+**Checked.** Per the coach policy, the behaviour was varied one input at a time on the owner's real week with the routine
+tier and read against the facts, and an athlete the prompt was not written against was written to. On the owner's week,
+three runs with the final prompt all gave the verdict with its basis (42% over plan, 1.62 times the four-week mean), the
+rise in running (25 to 73 minutes), Doubles 26 days away with HYROX 69% below plan, the plan starting from the 484-minute
+week with the first planned week at 495 instead of 400, the suggestion to hold 30 November to 400, and questions about the
+HYROX gap and the extra lifting; the notes were 79 to 88 words and every number was in the payload. With the same week
+made equal to its plan, no gap was asked about and no hold was suggested; made 40% under it, no rise was named and the
+verdict said within the range. The synthetic athlete gave a short note for an ordinary week, a below-range verdict and
+questions about the runs and swims for an ill week (without reading illness into the minutes), and a question about running
+for a week with no runs; an event of no particular kind was not told as HYROX work. Those runs also showed the note naming
+a rise of 8%, asking about a 15-minute miss and mentioning an event 82 days away; the rules were tightened for all three,
+so those cases were seen when that was done and are no longer held out. A negative share said without its sign (79% for
+-79) was listed as a number not given; it no longer is. An independent review of the change found seven defects, all
+fixed: the false cause above, an event of no kind told as HYROX work, no guard against saying the athlete can or cannot do
+an event, a within-range verdict told without its basis, a ratio told at one precision and read at another, tests that
+did not pin which weeks are before the week, and a sentence cut at "e.g.".
+
+**Found, and not changed.** A week above the range lifts the weeks after it: the first planned week (495 minutes) is above
+the week that was 1.62 times the mean, because the weeks ahead start from the week that was lived. Whether the plan should
+step from a week above the range is a planning-policy decision, which the note now makes visible, with the suggestion to
+hold, and does not make. And a note written on a Thursday covers the week before last: the plan starts on the next Monday
+after the day it is written, so the week in progress is in neither; a run on Sunday does not leave one.
+
 ## Not built yet
 
 A scheduled run; the first roadmap written in the application and an event move (the season redrawn in the application);
-trimming old roadmap revisions.
+trimming old roadmap revisions; a decision on whether the plan holds after a week above the range.
 
 ## Evidence
 
