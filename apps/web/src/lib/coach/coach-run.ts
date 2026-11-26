@@ -1,0 +1,59 @@
+import type { CoachRunView, StoredNote } from "./coach-state";
+import type { CoachStore } from "./coach-store";
+import { exportDay } from "./effort-facts";
+import { writeWeekNote, type Ask, type WeekNoteResult } from "./week-run";
+
+export type RunOutcome =
+  /** The note was written and kept with the roadmap it was written with. */
+  | { kind: "written"; note: StoredNote; costUsd: number }
+  /** Another request already has the day's note, running or done; this one asked nothing. */
+  | { kind: "already"; run: CoachRunView }
+  /** Nothing was asked of the model, and nothing is kept or left running. */
+  | { kind: "nothing_new" }
+  | { kind: "stopped"; reason: "no_state" | "no_date" | Extract<WeekNoteResult, { status: "stopped" }>["reason"]; detail: string[] }
+  /** The run is kept as failed, with a code that names the failure and what the call cost. */
+  | { kind: "failed"; code: string; costUsd: number };
+
+/**
+ * Writes this week's note for one athlete from their export, and keeps it. The day is claimed first, so that two requests do not both ask the model, and a claim that comes to nothing is
+ * given up. The note and the roadmap it was written with are kept together, so a week is never carried forward without its note. The export must have been read with the athlete's own client.
+ */
+export async function runWeekNote(input: { store: CoachStore; raw: Record<string, unknown>; ask: Ask; now?: Date }): Promise<RunOutcome> {
+  const { store, raw, ask } = input;
+  const state = await store.state();
+  if (!state) return { kind: "stopped", reason: "no_state", detail: [] };
+  const day = exportDay(raw);
+  if (!day) return { kind: "stopped", reason: "no_date", detail: [] };
+
+  const claim = await store.claim(day, input.now);
+  if (!claim.claimed) return { kind: "already", run: claim.run };
+
+  let result: WeekNoteResult;
+  try {
+    result = await writeWeekNote({ raw, state, ask });
+  } catch {
+    await store.fail(claim.id, "error", 0);
+    return { kind: "failed", code: "error", costUsd: 0 };
+  }
+
+  switch (result.status) {
+    case "nothing_new":
+      await store.release(claim.id);
+      return { kind: "nothing_new" };
+    case "stopped":
+      await store.release(claim.id);
+      return { kind: "stopped", reason: result.reason, detail: result.detail };
+    case "failed":
+      await store.fail(claim.id, result.code, result.costUsd);
+      return { kind: "failed", code: result.code, costUsd: result.costUsd };
+    case "done":
+      try {
+        await store.finish(claim.id, result.note, result.costUsd, result.roadmap);
+      } catch {
+        // What was asked cost what it cost, kept or not; the roadmap was not kept, so the next try carries the same week forward again.
+        await store.fail(claim.id, "not_kept", result.costUsd);
+        return { kind: "failed", code: "not_kept", costUsd: result.costUsd };
+      }
+      return { kind: "written", note: result.note, costUsd: result.costUsd };
+  }
+}

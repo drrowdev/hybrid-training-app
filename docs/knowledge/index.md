@@ -54,6 +54,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
   fictional athlete; nothing here has run on real data.
 - [ADR 0094: Reviewing a plan against what happened, and reading recovery](../adr/0094-reviewing-a-plan-against-what-happened.md)
 - [ADR 0095: A volume skeleton the head coach writes inside, and the athlete it knows](../adr/0095-volume-skeleton-and-athlete-profile.md)
+- [ADR 0096: The coach runs inside the application](../adr/0096-the-coach-inside-the-application.md)
   records a review that answers with changes to the plan rather than a new plan,
   the comparison of planned and recorded sessions, a recovery reading from HRV,
   resting heart rate and sleep, and a versioned roadmap with a decision log. Built

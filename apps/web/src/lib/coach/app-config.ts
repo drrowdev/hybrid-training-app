@@ -1,0 +1,15 @@
+import { coachConfigFromEnv } from "./config";
+import type { AzureConfig } from "./provider";
+
+/** What the coach may spend in a month, in dollars, when the environment names no other. A note costs about thirty cents at the plan tier and a few cents at the routine one. */
+export const DEFAULT_MONTHLY_CAP_USD = 5;
+
+/**
+ * The model configuration for the coach inside the application: the routine tier, which is what a note is, with the spend limit a month's and not a day's, because the application keeps
+ * its spend in the stored runs by the month. The environment names the same variables as the scripts do, bar `COACH_MONTHLY_CAP_USD` for the limit.
+ */
+export function coachConfigForApp(env: Record<string, string | undefined>): AzureConfig {
+  const named = env["COACH_MONTHLY_CAP_USD"]?.trim();
+  const cap = named ? named : String(DEFAULT_MONTHLY_CAP_USD);
+  return coachConfigFromEnv({ ...env, COACH_DAILY_CAP_USD: cap }, "routine");
+}

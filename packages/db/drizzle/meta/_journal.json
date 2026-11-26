@@ -1226,6 +1226,13 @@
       "when": 1792252800000,
       "tag": "0174_strip_garmin_recovery_from_activities",
       "breakpoints": false
+    },
+    {
+      "idx": 175,
+      "version": "7",
+      "when": 1792339200000,
+      "tag": "0175_coach_state",
+      "breakpoints": false
     }
   ]
 }

@@ -1,0 +1,71 @@
+# ADR 0096: The coach runs inside the application
+
+Date: 2026-11-26
+Status: Proposed. Migration 0175 and the server side that uses it are built and tested; the Coach page that
+shows a note is the next change. The migration is unapplied and needs the owner's approval to apply.
+
+## Why
+
+The coach works (ADR 0093 to 0095), but only from scripts: the owner downloads an export, runs a command against
+files on his machine, and reads the result in a terminal. The roadmap the coach keeps, what the athlete has told it
+and what it has spent live in a local folder. A built-in coach needs those in the database, and needs the weekly
+note to be written by the application from the athlete's own record, once a week, within a limit on what it may cost.
+
+## Decision
+
+**Two tables, written only by the server.** `coach_state` holds, for one athlete, what they have told the coach
+(`intake`), the accepted roadmap it carries forward each week (`roadmap`, with what it said of it) and the one choice
+to share their training data with the model provider (`shared`). `coach_runs` holds each time the coach was asked to
+write a note: running, done or failed, the note, and what the call cost. As for the Garmin tables (ADR 0090), the
+athlete can read and erase their own rows and nothing else; a signed-in user cannot change the roadmap, mark a note
+done or hide a cost. `coach_finish_note` writes a finished note and the roadmap revision it was written with in one
+transaction, callable by the service role alone, so that a week is never carried forward without its note or noted
+without being carried forward. Schema discipline (plan 6.8): `intake` and `roadmap` are JSONB because nothing outside
+the engine reads their fields; `shared` is a top-level column because it is a choice the athlete can see and change.
+Rollback refuses while either table holds rows.
+
+**The week is carried forward by code and written up by the coach.** `writeWeekNote` carries the roadmap forward from
+what the athlete did (the same patch the scripts keep with `--keep`), has the model write the note from the weekly
+brief (ADR 0095), and returns the note and the new roadmap. It keeps nothing itself. `runWeekNote` claims the day first,
+so that two requests do not both ask the model (one note a day that is running or done, enforced by a partial unique
+index); a claim that comes to nothing is given up; a failure is kept as a short code with what the call cost; and the
+note and roadmap are kept together or not at all. A run lost with its function is failed after 20 minutes so that the day
+can be tried again. Whether runs are held by someone else (his are Runna's) is read from the intake and not passed as a
+flag.
+
+**One choice to share, for the lot.** The owner is the only user. The consent the scripts take as `--consent --garmin`
+is one setting, `coach_state.shared`: when it is off the coach asks the model nothing and carries nothing forward; when
+it is on, everything the coach is given may go, health and watch alike, as the scripts send it with both flags. This
+settles a finding of ADR 0095, that minutes by modality in the always-sent training tier are fused from the watch and so
+reached the model without the Garmin consent: with one choice there is nothing to recompute per source. The per-source
+consent ledger of ADR 0088 stays in the schema and is not used here. Whoever else uses the application later needs the
+per-source version, which is a new decision.
+
+**A month's cap, kept in the runs.** The provider asks a ledger for the spend of a day against a cap. The ledger is the
+stored runs, answering with the month the day falls in, so the cap is a month's and holds across restarts and across
+functions. A call is refused before it is made when the month's spend plus the call's worst case would pass it. The
+default is $5 and `COACH_MONTHLY_CAP_USD` names another. A note is written at the routine tier (about a quarter of the
+plan tier's price per token); a failed call still costs what it cost and is counted.
+
+**Read with the athlete's own client.** The export the coach reads is the personal export (`buildPersonalExport`, lifted
+unchanged out of `GET /api/me/export` and pinned by its contract test), which relies on row-level security to scope every
+read to the athlete. The coach runs from the athlete's session and not from a scheduled job with an admin client, which
+would have to filter every table by user itself.
+
+## Not built yet
+
+The Coach page (show the note and the weeks ahead; one button to share; one to write this week's note; import of the
+roadmap and intake kept in files today); the athlete's reply and a revision the athlete previews and confirms; a
+scheduled run; the first roadmap written in the application.
+
+## Evidence
+
+Migration 0175 was run in a real Postgres engine (PGlite) with the roles Supabase uses: applied twice, malformed runs
+refused, one running or done note a day per athlete with a failed one not blocking a retry, the finish function writing
+the note and roadmap together and refusing a done run, another athlete's run or a missing state, each athlete reading
+only their own rows, no signed-in user writing a row or calling the function, anon reading nothing, erase limited to
+one's own rows, and the rollback refusing with rows and removing everything when empty. The same checks are in the RLS
+integration suite. The runner is tested on the synthetic athlete with a canned model; the store against an in-memory
+stand-in for the client; every mutant tried was caught. On the owner's record the routine tier wrote the week of 24 November
+in 26 seconds for $0.05 (the plan tier took about $0.30), with every number in the note in what the coach was given, the
+Zercher gap and the swim pace read as before, and no weight written.
