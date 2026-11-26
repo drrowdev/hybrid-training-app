@@ -115,10 +115,13 @@ basis (the head revision plus a hash of the canonical intake; jsonb reorders key
 stale and the page says "The plan has changed since. Send it again." A write that loses to another one (a second tab applying the same change) is not decided, so the other's approval stands. Not now rejects it.
 
 **Held back, with the reason said.** A reply that would move or add an event is stopped ("the season has to be redrawn")
-with no Apply. A reply is not worked out against a season whose head week is behind the current one: a real run showed the
-carry-forward mixing into the preview (400 to 495 minutes), so the reply stops with "A week has gone by since the last note.
-Write this week's note first." before the model is asked, and the words stay in the field. An athlete with too little
-recorded training is told so rather than crashing the skeleton.
+with no Apply. A reply is not worked out against a season that a week has gone by since: a real run showed the
+carry-forward mixing into the preview (400 to 495 minutes), so once a week of the season is over, which is when its note
+can be written, the reply stops with "A week has gone by since the last note. Write this week's note first." before the
+model is asked, and the words stay in the field. Until then, through the first week of the season, a reply is worked out
+against the season's own weeks from where it starts; a first version held replies whenever the next Monday was later than the
+season's start, which was every day of that week. An athlete with too little recorded training is told so rather than
+crashing the skeleton.
 
 **Spend.** A reply's cost is recorded as it is billed, including a reply that was paid for and then refused or cut short, and `spentInMonth` adds it to the notes', so the monthly limit holds for both.
 
@@ -191,11 +194,23 @@ fixed: the false cause above, an event of no kind told as HYROX work, no guard a
 an event, a within-range verdict told without its basis, a ratio told at one precision and read at another, tests that
 did not pin which weeks are before the week, and a sentence cut at "e.g.".
 
+**When a note can be written.** A carry-forward needs a complete week of the plan to write of. A press before the plan's first
+week is over carries nothing forward and asks nothing, and says the day a note is ready ("The week isn't over yet. The next
+note is ready Sun 6 Dec."; the server says the day, so the browser holds none of it). Before this, a press from Monday to
+Saturday of that week wrote a note with no week to judge, moved the plan's start on and dropped its first week, so the week
+was never read. Checked on a plan kept on a Thursday and starting the Monday after: Friday gave nothing new, Monday,
+Wednesday and Saturday gave a note with no read (before) and nothing (after), and Sunday and the Monday after gave a note of
+the week. The run is meant for Sunday evening, when the week is over and the plan starts the next day. A note and a reply
+turn over on the same day: from the day the season's first week is over a note can be written and a reply is held for it;
+before then the note says when it is ready and a reply is worked out against the season's own weeks, reading absences from
+where the season starts, so that a trip that ended since is still in its week and a reply that changes no week changes none.
+(They are two tests that agree because the season's first week starts where the season does.)
+
 **Found, and not changed.** A week above the range lifts the weeks after it: the first planned week (495 minutes) is above
 the week that was 1.62 times the mean, because the weeks ahead start from the week that was lived. Whether the plan should
 step from a week above the range is a planning-policy decision, which the note now makes visible, with the suggestion to
-hold, and does not make. And a note written on a Thursday covers the week before last: the plan starts on the next Monday
-after the day it is written, so the week in progress is in neither; a run on Sunday does not leave one.
+hold, and does not make. And a note written on a Monday leaves the week in progress unplanned: the plan starts on the next
+Monday after the day it is written, so only a note written on the Sunday the week ends starts the plan the next day.
 
 ## Not built yet
 

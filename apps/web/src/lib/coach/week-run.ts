@@ -22,7 +22,7 @@ export type Ask = (call: Pick<CoachCall, "system" | "task" | "prepared" | "day">
 export type WeekNoteResult =
   /** The week was carried forward and the coach wrote its note: both are to be kept together. */
   | { status: "done"; note: StoredNote; roadmap: RoadmapState; costUsd: number }
-  /** There is no week gone by that the roadmap has not already been carried forward for. */
+  /** There is no week gone by that the roadmap has not already been carried forward for, and no complete week of the plan yet to write of. */
   | { status: "nothing_new" }
   /** Nothing was asked of the model: the athlete has not chosen to share, there is no roadmap, or this week cannot be carried forward as it stands. */
   | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "carry_forward"; detail: string[] }
@@ -48,6 +48,8 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const athlete = athleteSkeleton(raw, state.intake, { asOf: today, externalRuns });
   const head = headOf(state.roadmap.roadmap);
   const account = livedAgainstRoadmap(head, athlete.history, today);
+  // No complete week of the plan has gone by: carrying the roadmap forward now would only drop the week the plan holds for them to start with, and there is nothing to say of it.
+  if (account.weeks.length === 0) return { status: "nothing_new" };
   const patched = patchRoadmap(state.roadmap.roadmap, roadmapChangeOf(athlete, head.id, today, { externalRuns }));
   if (!patched.committed) {
     return patched.reason === "unchanged" ? { status: "nothing_new" } : { status: "stopped", reason: "carry_forward", detail: [patched.reason, ...patched.detail] };

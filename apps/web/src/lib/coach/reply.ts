@@ -29,7 +29,7 @@ export const NO_EVENT = "That leaves the season with no event to plan towards.";
 export const NOT_ENOUGH_TRAINING = "There isn't enough training recorded to plan from yet.";
 
 /** The skeleton for what the athlete has told the coach, or null when their record holds too little training to build one from: that is said, and is not an error. */
-function skeletonOf(raw: Row, intake: Row, options: { asOf: string; externalRuns: boolean }): ReturnType<typeof athleteSkeleton> | null {
+function skeletonOf(raw: Row, intake: Row, options: { asOf: string; externalRuns: boolean; start?: string }): ReturnType<typeof athleteSkeleton> | null {
   try {
     return athleteSkeleton(raw, intake, options);
   } catch (error) {
@@ -81,6 +81,12 @@ function aheadOf(head: Revision, now: Revision, start: string): AheadWeekInput[]
 }
 
 /**
+ * A note can be written of the season once its first week is over, and until then the season is as current as it gets: a reply is worked out against its own weeks, from where it starts.
+ * Once a week of it has gone by, the week's note carries the season forward first, and a reply is not worked out against a season that is behind.
+ */
+const noteWritable = (head: Revision, today: string): boolean => addDaysToYmd(head.facts.start, 6) <= today;
+
+/**
  * What it comes to for the season when the athlete has told the coach these things: each one is checked in code and taken or refused with a reason, the plan is worked out again from what
  * is taken, and the roadmap gets its next revision or says why it cannot. Pure: nothing is kept. Reading and applying are the same working, so that what is applied is what was shown.
  */
@@ -106,17 +112,18 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   if (taken.length === 0) return none(taken, refused);
 
   const blocked = (reason: string, warnings: string[] = []): Considered => ({ basis, taken, refused, effect: "blocked", blocked: reason, warnings, told, revised: null, ahead: [] });
-  const before = skeletonOf(raw, intake, { asOf: today, externalRuns });
+  // A season that is a week behind is carried forward by the week's note, not by a reply: what a reply changes is then what the athlete told the coach and nothing else.
+  if (noteWritable(head, today)) return blocked(WEEK_GONE_BY);
+  const options = { asOf: today, externalRuns, start: head.facts.start };
+  const before = skeletonOf(raw, intake, options);
   let after: ReturnType<typeof athleteSkeleton> | null;
   try {
-    after = skeletonOf(raw, told, { asOf: today, externalRuns });
+    after = skeletonOf(raw, told, options);
   } catch (error) {
     if (error instanceof Error && /no reported event/.test(error.message)) return blocked(NO_EVENT);
     throw error;
   }
   if (!before || !after) return blocked(NOT_ENOUGH_TRAINING);
-  // A season that is a week behind is carried forward by the week's note, not by a reply: what a reply changes is then what the athlete told the coach and nothing else.
-  if (before.start > head.facts.start) return blocked(WEEK_GONE_BY);
   const warnings = warningsOf(compareSkeletons(before.skeleton, after.skeleton));
 
   const patched = patchRoadmap(roadmap.roadmap, roadmapChangeOf(after, head.id, today, { externalRuns }));
@@ -151,9 +158,10 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   if (!today) return { status: "stopped", reason: "no_date" };
 
   const externalRuns = runSourceFromIntake(state.intake) !== undefined;
+  const head = headOf(state.roadmap.roadmap);
+  if (noteWritable(head, today)) return { status: "stopped", reason: "week_gone_by" };
   const before = skeletonOf(raw, state.intake, { asOf: today, externalRuns });
   if (!before) return { status: "stopped", reason: "no_history" };
-  if (before.start > headOf(state.roadmap.roadmap).facts.start) return { status: "stopped", reason: "week_gone_by" };
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const prepared = prepareModelPayload({

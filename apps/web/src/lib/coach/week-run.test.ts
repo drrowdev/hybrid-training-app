@@ -95,6 +95,22 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it("waits for the first week of the plan to be over: a press before then asks nothing and carries nothing forward, so that the week is judged when it is over", async () => {
+    // The plan was kept on a Thursday and starts on Monday the 25th.
+    const planned = state({ roadmap: kept("2027-01-21") });
+    expect(headOf(planned.roadmap!.roadmap).facts.start).toBe("2027-01-25");
+    const early = asking();
+    for (const day of ["2027-01-22", "2027-01-25", "2027-01-27", "2027-01-30"]) expect(await week(day, early, planned), day).toEqual({ status: "nothing_new" });
+    expect(early).not.toHaveBeenCalled();
+    // The Sunday the week is over, it is written, from that week.
+    const ask = asking();
+    const over = await week("2027-01-31", ask, planned);
+    if (over.status !== "done") throw new Error(`expected a note, got ${JSON.stringify(over)}`);
+    expect(over.note.last!.weekStart).toBe("2027-01-25");
+    expect(headOf(over.roadmap.roadmap).facts.start).toBe("2027-02-01");
+    expect((JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: { read: { weekStart: string } } } } }).brief.training.weekly.read.weekStart).toBe("2027-01-25");
+  });
+
   it("stops, and says why, when what the athlete has told the coach since needs the season proposed again", async () => {
     const changed = applyTell(intake, { kind: "build-to", date: "2027-09-04", level: "minimum" } satisfies Tell, SECOND);
     const ask = asking();

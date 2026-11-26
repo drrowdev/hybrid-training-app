@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { writeNoteRequest } from "@/lib/coach/write-note-request";
 import { coachStore } from "@/lib/coach/coach-store";
+import { coachLabels } from "@/lib/coach/labels";
 import { buildPersonalExport } from "@/lib/export/personal-export";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
@@ -18,6 +19,7 @@ export async function POST() {
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401 });
 
   const own = await createClient();
+  const { data: profile } = await own.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
   const result = await writeNoteRequest({
     store: coachStore(createAdmin(), user.id),
     readExport: async () => {
@@ -25,6 +27,7 @@ export async function POST() {
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };
     },
     env: process.env,
+    weekday: coachLabels(profile ?? null).weekday,
   });
   return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

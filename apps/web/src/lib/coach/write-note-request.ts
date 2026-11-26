@@ -1,10 +1,14 @@
+import { addDaysToYmd } from "../dates";
+import { headOf } from "./accepted-roadmap";
 import { coachConfigForApp } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachStore } from "./coach-store";
 import { storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
+import { exportDay } from "./effort-facts";
 import { askCoach, type AzureConfig, type ProviderDeps } from "./provider";
 import type { Ask } from "./week-run";
+import type { DayLabel } from "@/components/coach/coach-view";
 
 export type NoteRequest = { status: number; body: { kind: string; [key: string]: unknown } };
 
@@ -15,6 +19,8 @@ export type NoteRequestDeps = {
   env: Record<string, string | undefined>;
   ask?: (config: AzureConfig, call: Parameters<Ask>[0], deps: ProviderDeps) => ReturnType<Ask>;
   now?: Date;
+  /** A day as the athlete reads one, for saying when the next note is ready. */
+  weekday?: DayLabel;
 };
 
 /** What the browser is told of a run: what happened and, for a failure, its code. Never the note, which the page reads from where it is kept, and never what was sent. */
@@ -49,5 +55,12 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
 
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger: storedLedger(deps.store) });
   const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, ...(deps.now ? { now: deps.now } : {}) });
-  return { status: 200, body: describeOutcome(outcome) };
+  const body = describeOutcome(outcome);
+  // Nothing new is that no week of the plan is over yet: the day its first week ends is the day a note can be written of it.
+  if (outcome.kind === "nothing_new" && state.roadmap && deps.weekday) {
+    const today = exportDay(exported.payload);
+    const over = addDaysToYmd(headOf(state.roadmap.roadmap).facts.start, 6);
+    if (today && over > today) return { status: 200, body: { ...body, readyOn: deps.weekday(over) } };
+  }
+  return { status: 200, body };
 }
