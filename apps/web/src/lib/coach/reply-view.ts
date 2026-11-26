@@ -1,0 +1,83 @@
+import { aheadView, type AheadWeekInput, type DayLabel, type PreviewView } from "@/components/coach/coach-view";
+import type { Modality } from "./plan-eval";
+import type { Considered } from "./reply";
+import { isCalendarDay, type Tell } from "./tell";
+
+/** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
+export type PreviewRecord = {
+  title: string;
+  lines: PreviewView["lines"];
+  blocked: string | null;
+  ahead: AheadWeekInput[] | null;
+  fact: { label: string; value: string } | null;
+};
+
+const KIND: Record<Modality, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "mobility", bike: "riding" };
+const kind = (modality: Modality | undefined): string => (modality === undefined ? "training" : KIND[modality]);
+const ISO = /\d{4}-\d{2}-\d{2}/g;
+
+/** A date the athlete's format can be applied to: a refused change holds what the model wrote, which need not be a day, and is shown as it was written. */
+const labelled = (day: DayLabel): DayLabel => (ymd) => (isCalendarDay(ymd) ? day(ymd) : ymd);
+
+/** What a change says, in the athlete's own words and date format, for them to check before it is kept. */
+export function tellLine(tell: Tell, dayLabel: DayLabel): string {
+  const day = labelled(dayLabel);
+  const span = (from: string, until: string) => (from === until ? day(from) : `${day(from)} to ${day(until)}`);
+  const onDays = (days?: readonly string[]) => (days && days.length > 0 && days.length < 7 ? ` on ${days.join(", ")}` : "");
+  switch (tell.kind) {
+    case "add-event": return `Add ${tell.name} on ${day(tell.date)}`;
+    case "remove-event": return `Remove the event on ${day(tell.date)}`;
+    case "weekly-hours": return `At most ${tell.hours} hours a week`;
+    case "clear-weekly-hours": return "No limit on hours a week";
+    case "build-to": return tell.level === "none" ? `No level to build towards for the event on ${day(tell.date)}` : `Build towards ${tell.level === "minimum" ? "the least" : "what is recommended"} for the event on ${day(tell.date)}`;
+    case "session-limit": return `${kind(tell.modality)[0]!.toUpperCase()}${kind(tell.modality).slice(1)} sessions at most ${tell.maxMinutes} min${onDays(tell.days)}`;
+    case "clear-limit": return `No limit on ${kind(tell.modality)} sessions${onDays(tell.days)}`;
+    case "unavailable": return `No ${kind(tell.modality)} ${span(tell.from, tell.until)}`;
+    case "clear-unavailable": return `${kind(tell.modality)[0]!.toUpperCase()}${kind(tell.modality).slice(1)} again ${span(tell.from, tell.until)}`;
+    case "avoid": return `No ${tell.label}${tell.from ? ` from ${day(tell.from)}` : ""}${tell.until ? ` until ${day(tell.until)}` : ""}`;
+    case "clear-avoid": return `${tell.label[0]!.toUpperCase()}${tell.label.slice(1)} again`;
+    case "note": return `Remember: ${tell.text.replace(ISO, (iso) => day(iso))}`;
+  }
+}
+
+/** The one week that changes most of the weeks ahead, as a label and its minutes before and after. */
+function factOf(ahead: readonly AheadWeekInput[], day: DayLabel): PreviewRecord["fact"] {
+  let best: AheadWeekInput | null = null;
+  for (const week of ahead) {
+    if (week.was === null || week.was === week.total) continue;
+    if (!best || Math.abs(week.total - week.was!) > Math.abs(best.total - best.was!)) best = week;
+  }
+  return best ? { label: `Week of ${day(best.weekStart)}`, value: `${best.was} \u2192 ${best.total} min` } : null;
+}
+
+/** The lines of a reading: what was taken, then what was refused and why, what the coach still needs to know, and what to look at before applying. */
+export function readingLines(considered: Considered, unclear: readonly string[], dayLabel: DayLabel): PreviewRecord["lines"] {
+  const day = labelled(dayLabel);
+  const dated = (text: string) => text.replace(ISO, (iso) => day(iso));
+  return [
+    ...considered.taken.map((tell) => ({ tone: "ok" as const, text: tellLine(tell, day) })),
+    ...considered.refused.map(({ tell, reason }) => ({ tone: "warn" as const, text: `${tellLine(tell, day)}: ${dated(reason)}` })),
+    ...unclear.map((text) => ({ tone: "ask" as const, text: dated(text) })),
+    ...considered.warnings.map((text) => ({ tone: "warn" as const, text })),
+  ];
+}
+
+/** What a reading that holds something to apply, or something that cannot be applied, shows. */
+export function previewRecordOf(considered: Considered, unclear: readonly string[], day: DayLabel): PreviewRecord {
+  const onlyNotes = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "note");
+  return {
+    title: considered.effect === "blocked" ? "Can't apply yet" : onlyNotes ? "Note" : "Plan change",
+    lines: readingLines(considered, unclear, day),
+    blocked: considered.blocked,
+    ahead: considered.ahead.length > 0 ? considered.ahead : null,
+    fact: factOf(considered.ahead, day),
+  };
+}
+
+/** A kept reading as the page draws it, with the weeks drawn from their minutes. */
+export function previewViewOf(record: PreviewRecord, status: PreviewView["status"], day: DayLabel): PreviewView {
+  return { title: record.title, lines: record.lines, blocked: record.blocked, ahead: record.ahead ? aheadView([...record.ahead], day) : null, fact: record.fact, status };
+}
+
+/** What is said back when a reply holds nothing to apply: why, when there is a why, and otherwise that nothing changes. */
+export const NOTHING_CHANGES = "That doesn't change the plan.";

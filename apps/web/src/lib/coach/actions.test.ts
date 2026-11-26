@@ -4,15 +4,18 @@ const mock = vi.hoisted(() => ({
   user: { id: "10000000-0000-4000-8000-000000000001" } as { id: string } | null,
   store: { state: vi.fn(), saveState: vi.fn() },
   coachStore: vi.fn(),
+  replyStore: vi.fn(),
+  decide: vi.fn(),
   revalidate: vi.fn(),
   set: vi.fn(),
 }));
-vi.mock("@/lib/supabase/server", () => ({ createAdmin: () => ({ admin: true }), getAuthUser: async () => ({ data: { user: mock.user } }) }));
+vi.mock("@/lib/supabase/server", () => ({ createAdmin: () => ({ admin: true }), createClient: async () => ({ own: true }), getAuthUser: async () => ({ data: { user: mock.user } }) }));
+vi.mock("./reply-store", () => ({ replyStore: mock.replyStore }));
 vi.mock("./coach-store", () => ({ coachStore: mock.coachStore }));
 vi.mock("next/cache", () => ({ revalidatePath: mock.revalidate }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ set: mock.set, get: () => undefined }) }));
 
-import { dismissCoachSuggestion, markCoachSeen, setCoachSharing } from "./actions";
+import { dismissCoachReply, dismissCoachSuggestion, markCoachSeen, setCoachSharing } from "./actions";
 
 const RUN = "20000000-0000-4000-8000-000000000002";
 
@@ -20,6 +23,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mock.user = { id: "10000000-0000-4000-8000-000000000001" };
   mock.coachStore.mockReturnValue(mock.store);
+  mock.replyStore.mockReturnValue({ decide: mock.decide });
+  mock.decide.mockResolvedValue(true);
   mock.store.state.mockResolvedValue({ intake: {}, roadmap: null, shared: false });
   mock.store.saveState.mockResolvedValue(undefined);
 });
@@ -76,6 +81,23 @@ describe("what the athlete has read", () => {
     await markCoachSeen(RUN);
     await dismissCoachSuggestion(RUN);
     expect(mock.set).not.toHaveBeenCalled();
+    expect(mock.revalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("turning a change down", () => {
+  it("decides the athlete's own open proposal as rejected, and refreshes the page", async () => {
+    await dismissCoachReply(RUN);
+    expect(mock.replyStore.mock.calls).toEqual([[{ own: true }, { admin: true }, "10000000-0000-4000-8000-000000000001"]]);
+    expect(mock.decide.mock.calls).toEqual([[RUN, "rejected"]]);
+    expect(mock.revalidate).toHaveBeenCalledWith("/app/coach");
+  });
+
+  it("decides nothing for a signed-out visitor or for anything that is not a proposal's id", async () => {
+    for (const bad of ["", "../x", "a b", "x".repeat(65)]) await dismissCoachReply(bad);
+    mock.user = null;
+    await dismissCoachReply(RUN);
+    expect(mock.decide).not.toHaveBeenCalled();
     expect(mock.revalidate).not.toHaveBeenCalled();
   });
 });

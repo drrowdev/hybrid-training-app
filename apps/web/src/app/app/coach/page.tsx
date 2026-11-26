@@ -6,7 +6,10 @@ import { readCoachCookies } from "@/lib/coach/coach-cookies";
 import { coachSummary } from "@/lib/coach/coach-server";
 import { coachStore } from "@/lib/coach/coach-store";
 import { coachLabels } from "@/lib/coach/labels";
+import { headOf } from "@/lib/coach/accepted-roadmap";
 import { coachPageOf } from "@/lib/coach/page-model";
+import { basisOf } from "@/lib/coach/reply";
+import { replyStore } from "@/lib/coach/reply-store";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 
 export default async function CoachRoute() {
@@ -20,6 +23,13 @@ export default async function CoachRoute() {
   const store = coachStore(supabase, user.id);
   const [state, notes, latest, spentUsd, { seen, dismissed }] = await Promise.all([store.state(), store.notes(8), store.latest(), store.spentInMonth(today), readCoachCookies()]);
 
+  // What the athlete has written since the newest note, and what the coach made of it. Read with their own client; a conversation that cannot be read leaves the notes, and the page, as they are.
+  const since = notes[0]?.createdAt ?? "1970-01-01T00:00:00.000Z";
+  const replies = replyStore(supabase, supabase, user.id);
+  const conversation = await Promise.all([replies.replies(since, 20), replies.proposals(since, 20), replies.nothings(since, 20)])
+    .then(([sayings, proposals, nothings]) => ({ replies: sayings, proposals, nothings }))
+    .catch(() => ({ replies: [], proposals: [], nothings: [] }));
+
   const model = coachPageOf({
     state: { roadmap: state?.roadmap ?? null, shared: state?.shared ?? false },
     notes,
@@ -31,6 +41,8 @@ export default async function CoachRoute() {
     dismissed,
     labels: coachLabels(profile ?? null),
     now: new Date(),
+    conversation,
+    basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
   });
 
   return <CoachLive model={model} />;

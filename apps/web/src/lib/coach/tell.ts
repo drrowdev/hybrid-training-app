@@ -50,6 +50,12 @@ export function describeTell(tell: Tell): string {
 export class TellError extends Error {}
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** A day on the calendar: the pattern alone lets 2027-13-01 through, and a date that is not one cannot be worked from. */
+export const isCalendarDay = (value: string): boolean => {
+  if (!DATE.test(value)) return false;
+  const at = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === value;
+};
 export const WEEKLY_HOURS_RANGE = { min: 3, max: 40 } as const;
 const EVENT_KINDS: readonly EventKind[] = ["general", "hyrox", "ride"];
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
@@ -84,7 +90,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
   if (tell.kind === "add-event") {
     const name = tell.name.trim();
     if (name === "") throw new TellError("The event needs a name.");
-    if (!DATE.test(tell.date)) throw new TellError("The event needs a date, as YYYY-MM-DD.");
+    if (!isCalendarDay(tell.date)) throw new TellError("The event needs a date, as YYYY-MM-DD.");
     if (tell.date < today) throw new TellError(`${tell.date} has passed.`);
     if (tell.eventKind !== undefined && !EVENT_KINDS.includes(tell.eventKind)) throw new TellError(`An event is one of ${EVENT_KINDS.join(", ")}.`);
     if (tell.priority !== undefined && !PRIORITIES.includes(tell.priority)) throw new TellError(`A priority is one of ${PRIORITIES.join(", ")}.`);
@@ -123,8 +129,8 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     const slugs = [...new Set((tell.slugs ?? []).map((slug) => slug.trim().toLowerCase()).filter(Boolean))];
     const patterns = [...new Set((tell.patterns ?? []).map((pattern) => pattern.trim().toLowerCase()).filter(Boolean))];
     if (slugs.length + patterns.length === 0) throw new TellError(`${label} does not name a movement the coach can avoid.`);
-    if (tell.until !== undefined && (!DATE.test(tell.until) || tell.until < today)) throw new TellError("The date it lasts until must be a day to come, as YYYY-MM-DD.");
-    if (tell.from !== undefined && (!DATE.test(tell.from) || (tell.until !== undefined && tell.from > tell.until))) throw new TellError("The date it starts from must be a day, as YYYY-MM-DD, and not after the day it ends.");
+    if (tell.until !== undefined && (!isCalendarDay(tell.until) || tell.until < today)) throw new TellError("The date it lasts until must be a day to come, as YYYY-MM-DD.");
+    if (tell.from !== undefined && (!isCalendarDay(tell.from) || (tell.until !== undefined && tell.from > tell.until))) throw new TellError("The date it starts from must be a day, as YYYY-MM-DD, and not after the day it ends.");
     if (catalog) {
       const lost = [...slugs.filter((slug) => !catalog.some((entry) => entry.slug.includes(slug))), ...patterns.filter((pattern) => !catalog.some((entry) => entry.pattern === pattern))];
       if (lost.length > 0) throw new TellError(`Nothing in the movement catalog matches ${lost.join(", ")}.`);
@@ -138,7 +144,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     next["avoid"] = kept;
   } else if (tell.kind === "unavailable" || tell.kind === "clear-unavailable") {
     if (tell.modality !== undefined && !MODALITY_LIST.includes(tell.modality)) throw new TellError(`A kind of training is one of ${MODALITY_LIST.join(", ")}.`);
-    if (!DATE.test(tell.from) || !DATE.test(tell.until)) throw new TellError("The dates are given as YYYY-MM-DD.");
+    if (!isCalendarDay(tell.from) || !isCalendarDay(tell.until)) throw new TellError("The dates are given as YYYY-MM-DD.");
     if (tell.from > tell.until) throw new TellError("The first day is after the last.");
     const held = Array.isArray(next["unavailable"]) ? next["unavailable"] : [];
     const overlaps = (entry: unknown) => isRow(entry) && entry["modality"] === tell.modality && String(entry["from"]) <= tell.until && String(entry["until"]) >= tell.from;

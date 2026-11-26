@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { isRunId } from "./ids";
 
 /**
  * What the athlete has read of the coach, kept on the device: the note they last opened, and the note whose suggestion they dismissed. It is a cookie and not a table because the owner is the
@@ -8,8 +9,7 @@ export const SEEN_COOKIE = "coach_seen";
 export const DISMISSED_COOKIE = "coach_dismissed";
 const YEAR_SECONDS = 365 * 24 * 60 * 60;
 
-/** A run is named by its id; anything else is not one, and is never stored or trusted. */
-export const isRunId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9-]{1,64}$/.test(value);
+export { isRunId } from "./ids";
 
 export async function readCoachCookies(): Promise<{ seen: string | null; dismissed: string | null }> {
   const jar = await cookies();

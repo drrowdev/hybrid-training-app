@@ -287,7 +287,8 @@
   margin-top: 3px;
   color: var(--cp-accent);
 }
-.line[data-tone="ask"] svg { color: var(--cp-warning); }
+.line[data-tone="ask"] svg,
+.line[data-tone="warn"] svg { color: var(--cp-warning); }
 .blocked {
   display: flex;
   gap: 10px;

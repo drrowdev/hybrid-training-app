@@ -6,7 +6,9 @@ import {
   failureText,
   formatSpend,
   lastWeekView,
+  applyOutcomeOf,
   outcomeOf,
+  replyOutcomeOf,
   questionCount,
   revealMs,
   seasonPath,
@@ -221,5 +223,48 @@ describe("what the page does with the answer to a request for a note", () => {
     expect(out(500, null)).toEqual(warn("Couldn't write the note. Try again."));
     expect(out(200, "garbage")).toEqual(warn("Couldn't write the note. Try again."));
     expect(out(200, { kind: "surprise" })).toEqual(warn("Couldn't write the note. Try again."));
+  });
+});
+
+describe("what the page does with the answer to a reply", () => {
+  const out = (status: number, body: unknown) => replyOutcomeOf(status, body, "1 Dec");
+  const warn = (text: string) => ({ sent: false, notice: { tone: "warn", text } });
+
+  it("shows what the server kept when the reply was read, whether it holds a change or none", () => {
+    for (const kind of ["previewed", "nothing"]) expect(out(200, { kind })).toEqual({ sent: true, notice: null });
+    expect(out(200, { kind: "stopped", reason: "not_shared" })).toEqual({ sent: true, notice: null });
+  });
+
+  it("says in one line why it was not sent, and sends the words back to the field", () => {
+    expect(out(200, { kind: "failed", code: "over_budget" })).toEqual(warn("Monthly limit reached. Replies resume 1 Dec."));
+    expect(out(200, { kind: "failed", code: "timeout" })).toEqual(warn("That took too long. Try again."));
+    expect(out(200, { kind: "failed", code: "not_read" })).toEqual(warn("Couldn't read that. Try again."));
+    expect(out(503, { kind: "failed", code: "not_kept" })).toEqual(warn("Couldn't save that. Try again."));
+    expect(out(503, { kind: "failed", code: "export" })).toEqual(warn("Couldn't read your training. Try again."));
+    expect(out(200, { kind: "stopped", reason: "no_roadmap" })).toEqual(warn("There's no season to reply to yet."));
+    expect(out(200, { kind: "stopped", reason: "no_history" })).toEqual(warn("There isn't enough training recorded to reply from yet."));
+    expect(out(200, { kind: "stopped", reason: "week_gone_by" })).toEqual(warn("A week has gone by since the last note. Write this week's note first."));
+    expect(out(503, { kind: "not_set_up" })).toEqual(warn("The coach isn't connected."));
+    expect(out(404, { kind: "no_coach" })).toEqual(warn("There's no coach here."));
+    expect(out(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
+    for (const answer of [null, "x", { kind: "surprise" }, { kind: "invalid" }]) expect(out(500, answer)).toEqual(warn("Couldn't send that. Try again."));
+  });
+});
+
+describe("what the page does with the answer to applying a change", () => {
+  const apply = (status: number, body: unknown) => applyOutcomeOf(status, body);
+
+  it("says Applied only when it was, and otherwise shows what the server kept", () => {
+    expect(apply(200, { kind: "applied" })).toEqual({ applied: true, notice: null });
+    for (const kind of ["stale", "decided", "gone"]) expect(apply(200, { kind }), kind).toEqual({ applied: false, notice: null });
+    expect(apply(200, { kind: "blocked" })).toEqual({ applied: false, notice: null });
+  });
+
+  it("says in one line when it could not be applied", () => {
+    const warn = (text: string) => ({ applied: false, notice: { tone: "warn", text } });
+    expect(apply(503, { kind: "failed", code: "export" })).toEqual(warn("Couldn't read your training. Try again."));
+    expect(apply(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
+    expect(apply(200, { kind: "blocked", reason: "A week has gone by since the last note. Write this week's note first." })).toEqual(warn("A week has gone by since the last note. Write this week's note first."));
+    for (const answer of [null, "x", { kind: "surprise" }]) expect(apply(500, answer)).toEqual(warn("Couldn't apply that. Try again."));
   });
 });

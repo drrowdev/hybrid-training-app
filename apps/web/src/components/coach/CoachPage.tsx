@@ -12,7 +12,7 @@ import styles from "./CoachPage.module.css";
 export type CoachPageHandlers = {
   onWrite: () => void;
   /** The athlete sent a message; `questionId` is the question it answers, if it answers one. Without it there is no field to write in and no Answer button. */
-  onSend?: (message: { text: string; questionId: string | null }) => void;
+  onSend?: (message: { text: string; questionId: string | null }) => void | Promise<boolean>;
   onDismissSuggestion: ThreadHandlers["onDismissSuggestion"];
   onApply?: ThreadHandlers["onApply"];
   onNotNow?: ThreadHandlers["onNotNow"];
@@ -93,9 +93,12 @@ export function CoachPage({ status, writing, thread, season, enabled, handlers }
               quote={quote?.text ?? null}
               focusKey={focusKey}
               onClearQuote={() => setQuote(null)}
-              onSend={(text) => {
-                handlers.onSend?.({ text, questionId: quote?.questionId ?? null });
+              onSend={async (text) => {
+                const asked = quote;
                 setQuote(null);
+                const sent = await handlers.onSend?.({ text, questionId: asked?.questionId ?? null });
+                if (sent === false) setQuote(asked);
+                return sent !== false;
               }}
             />
           </div>

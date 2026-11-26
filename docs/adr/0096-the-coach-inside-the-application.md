@@ -93,10 +93,50 @@ roadmap or intake unless `--replace`.
 **A limit to watch.** Each weekly note adds a revision to the stored roadmap (about 70 KB on the owner's), and the column is
 capped at 4 MB: at weekly notes that is about a year. Trimming old revisions is not built.
 
+## The reply
+
+**No new table.** A reply reuses `coach_memory` and `coach_proposals` (ADR 0088, migration 0171), written with the athlete's
+own client under the policies that already exist. The words are a `statement` (topic `reply`); a reading that changes
+nothing is an `observation` (`reply-reading`); the cost is an `action` (`model-call`); a change to confirm is a
+`coach_proposals` row holding the tells, what was shown, and the basis it was worked out against. `coach_state` is written
+only by the server, and only if its `updated_at` is still the one that was read.
+
+**The model reads the words; code applies them.** `POST /api/coach/tell` checks the text (at most 1,000 characters) and
+that a quoted question is one in the stored note, reads it with the routine tier into the closed set of tells
+(`tell-interpret.ts`), and applies each in code: the intake changes (`intake`), or the roadmap gets a revision from
+`patchRoadmap` against the skeleton before and after (`revision`), or the reply is `none` or `blocked`. The browser is
+told only that there is a preview, nothing, a stop or a failure, and reads the preview from where it is kept. An answer
+that explains what happened is kept as a note with the weeks it is about; an answer that explains nothing changes nothing.
+Replies are sent without the health tier (`granted: false`).
+
+**Apply re-derives.** `POST /api/coach/apply` takes only the proposal id, re-reads the tells from the stored row, derives
+them again against the current state, and writes intake and roadmap together in one conditional update. A proposal whose
+basis (the head revision plus a hash of the canonical intake; jsonb reorders keys) is no longer the current one is marked
+stale and the page says "The plan has changed since. Send it again." A write that loses to another one (a second tab applying the same change) is not decided, so the other's approval stands. Not now rejects it.
+
+**Held back, with the reason said.** A reply that would move or add an event is stopped ("the season has to be redrawn")
+with no Apply. A reply is not worked out against a season whose head week is behind the current one: a real run showed the
+carry-forward mixing into the preview (400 to 495 minutes), so the reply stops with "A week has gone by since the last note.
+Write this week's note first." before the model is asked, and the words stay in the field. An athlete with too little
+recorded training is told so rather than crashing the skeleton.
+
+**Spend.** A reply's cost is recorded as it is billed, including a reply that was paid for and then refused or cut short, and `spentInMonth` adds it to the notes', so the monthly limit holds for both.
+
+**Checked.** On the owner's record with the routine tier at medium effort a reply costs about $0.02. The prompt was tuned in
+three rounds and checked on phrasings it had not been tuned on: refusals, an injected instruction (no change), Finnish, an
+event move (blocked), several changes in one message, and a non-answer ("Dunno"). In a browser against a local stand-in for
+the database and the model: a preview and its Apply, Not now, a blocked change, a reading with nothing to change, an answer
+to a question, a plan that changed meanwhile, a week behind, the failure and limit lines, the cost counted in Settings,
+and the phone. An independent review of the change found six defects, all fixed with a test that fails without the fix: a
+reply sent before the first note was written was not drawn, a date the model wrote that is not on the calendar (`2027-13-01`)
+was taken as a date and a refused change holding one crashed the preview, the last message was drawn again by every later refresh, a reply paid
+for and then cut short was not counted, the newest replies dropped off past twenty, and a lost race could mark an applied
+change stale.
+
 ## Not built yet
 
-The athlete's reply and a revision the athlete previews and confirms (the composer and the Answer buttons are built and
-not shown until then); a scheduled run; the first roadmap written in the application; trimming old roadmap revisions.
+A scheduled run; the first roadmap written in the application and an event move (the season redrawn in the application);
+trimming old roadmap revisions.
 
 ## Evidence
 

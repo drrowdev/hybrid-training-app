@@ -175,12 +175,20 @@ describe("CoachLive", () => {
   });
   const live = (over: Partial<CoachPageModel> = {}) => renderToStaticMarkup(<CoachLive model={model(over)} />);
 
-  it("shows what the server kept and cannot be written to", () => {
+  it("shows what the server kept, with the field to write in and Answer on a question", () => {
     const html = live();
     expect(html).toContain('data-testid="coach-page"');
     expect(html).toContain('data-testid="coach-season"');
-    expect(html).not.toContain("<textarea");
-    expect(html).not.toContain('data-testid="coach-answer"');
+    expect(html).toContain("<textarea");
+    expect(html).toContain('data-testid="coach-answer"');
+  });
+
+  it("shows a change from what was kept, open to apply, and one that was applied without the choice", () => {
+    const open = live({ thread: [{ kind: "preview", id: "p1", preview: { ...previewView("travel"), status: "open" } }] });
+    expect(open).toContain('data-testid="coach-apply"');
+    const applied = live({ thread: [{ kind: "preview", id: "p1", preview: { ...previewView("travel"), status: "applied" } }] });
+    expect(applied).not.toContain('data-testid="coach-apply"');
+    expect(applied).toContain("Applied");
   });
 
   it("holds the button while the server says a note is being written", () => {

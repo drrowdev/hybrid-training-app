@@ -32,7 +32,7 @@ export function ChangePreview({ preview, onApply, onNotNow }: {
       <ul className={styles.lines}>
         {preview.lines.map((line, i) => (
           <li key={i} className={styles.line} data-tone={line.tone}>
-            {line.tone === "ask" ? <IconAsk /> : <IconCheck />}
+            {line.tone === "ask" ? <IconAsk /> : line.tone === "warn" ? <IconWarn /> : <IconCheck />}
             <span>{line.text}</span>
           </li>
         ))}

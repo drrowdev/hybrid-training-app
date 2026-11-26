@@ -1,0 +1,184 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { MODEL_CALL_TOPIC } from "./coach-store";
+import type { RoadmapState } from "./coach-state";
+import type { PreviewRecord } from "./reply-view";
+import type { Tell } from "./tell";
+import { parseTells } from "./tell-interpret";
+
+type Row = Record<string, unknown>;
+const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** What the athlete wrote to the coach, kept as what they said. */
+export const REPLY_TOPIC = "reply";
+/** What the coach made of it when it holds nothing to apply, kept as what the app recorded. */
+export const READING_TOPIC = "reply-reading";
+
+export type ProposalStatus = "pending" | "approved" | "rejected" | "stale" | "superseded";
+
+export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null };
+export type StoredProposal = {
+  id: string; statementId: string | null; createdAt: string; status: ProposalStatus; basis: string; tells: Tell[]; preview: PreviewRecord;
+};
+export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
+
+/** What a reply is kept as: the words, and either what they come to or why they come to nothing. */
+export type KeptReply = {
+  text: string;
+  noteId: string | null;
+  questionId: string | null;
+  quote: string | null;
+  costUsd: number;
+} & (
+  | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord }
+  | { reading: "nothing"; lines: PreviewRecord["lines"] }
+);
+
+const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
+
+function lineOf(value: unknown): PreviewRecord["lines"][number] | null {
+  return isRow(value) && (value["tone"] === "ok" || value["tone"] === "ask" || value["tone"] === "warn") && typeof value["text"] === "string" ? { tone: value["tone"], text: value["text"] } : null;
+}
+const linesOf = (value: unknown): PreviewRecord["lines"] => (Array.isArray(value) ? value.flatMap((entry) => { const line = lineOf(entry); return line ? [line] : []; }) : []);
+
+function weekOf(value: unknown): NonNullable<PreviewRecord["ahead"]>[number] | null {
+  if (!isRow(value) || typeof value["weekStart"] !== "string" || typeof value["kind"] !== "string" || typeof value["total"] !== "number" || !isRow(value["minutes"])) return null;
+  const kinds = ["build", "deload", "taper", "recovery", "return"];
+  if (!kinds.includes(value["kind"])) return null;
+  const minutes = Object.fromEntries(Object.entries(value["minutes"]).filter(([, amount]) => typeof amount === "number" && Number.isFinite(amount)));
+  return { weekStart: value["weekStart"], kind: value["kind"] as "build", total: value["total"], was: typeof value["was"] === "number" ? value["was"] : null, minutes };
+}
+
+/** A kept preview read back, or null when it is not one: a row that is damaged is left out of the conversation and never drawn. */
+function previewOf(value: unknown): PreviewRecord | null {
+  if (!isRow(value) || typeof value["title"] !== "string") return null;
+  const ahead = Array.isArray(value["ahead"]) ? value["ahead"].flatMap((entry) => { const week = weekOf(entry); return week ? [week] : []; }) : [];
+  const fact = isRow(value["fact"]) && typeof value["fact"]["label"] === "string" && typeof value["fact"]["value"] === "string" ? { label: value["fact"]["label"], value: value["fact"]["value"] } : null;
+  return { title: value["title"], lines: linesOf(value["lines"]), blocked: text(value["blocked"]), ahead: ahead.length > 0 ? ahead : null, fact };
+}
+
+const STATUSES: readonly string[] = ["pending", "approved", "rejected", "stale", "superseded"];
+
+export function parseProposal(row: unknown): StoredProposal | null {
+  if (!isRow(row) || typeof row["id"] !== "string" || typeof row["basis"] !== "string" || typeof row["created_at"] !== "string" || !STATUSES.includes(String(row["status"]))) return null;
+  const item = Array.isArray(row["items"]) ? row["items"][0] : null;
+  if (!isRow(item) || !Array.isArray(item["tells"])) return null;
+  // The changes are read back through the interpreter's own reader, so that what is applied is always a change it would have taken.
+  const read = parseTells(JSON.stringify({ changes: item["tells"] }));
+  const preview = previewOf(item["preview"]);
+  if ("errors" in read || read.unclear.length > 0 || read.tells.length === 0 || !preview) return null;
+  return { id: row["id"], statementId: text(item["statementId"]), createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], tells: read.tells, preview };
+}
+
+const digestOf = (basis: string, tells: readonly Tell[], statementId: string): string => createHash("sha256").update(JSON.stringify({ basis, tells, statementId })).digest("hex");
+
+export type ReplyStore = {
+  /** The latest of what the athlete wrote since the day given, oldest first. */
+  replies(since: string, limit: number): Promise<StoredReply[]>;
+  /** The latest of the changes the coach was ready to make from what they wrote since then, oldest first. */
+  proposals(since: string, limit: number): Promise<StoredProposal[]>;
+  /** The latest of what came of what they wrote when it came to nothing to apply, since then, oldest first. */
+  nothings(since: string, limit: number): Promise<StoredNothing[]>;
+  proposal(id: string): Promise<StoredProposal | null>;
+  /** Keeps the words, what the coach made of them and what it cost, and says which proposal was made, if one was. */
+  keep(reply: KeptReply): Promise<{ statementId: string; proposalId: string | null }>;
+  /** Keeps what a call cost when nothing else is kept of it. */
+  keepCost(costUsd: number): Promise<void>;
+  /** Decides a proposal that is still open; false when it was decided already. */
+  decide(id: string, status: "approved" | "rejected" | "stale"): Promise<boolean>;
+  /** Keeps what the athlete told the coach, and the season with it, together: only if the state is still as it was read. */
+  keepTold(change: { intake: Row; roadmap: RoadmapState | null; expectedUpdatedAt: string }): Promise<boolean>;
+};
+
+function fail(what: string): never {
+  throw new Error(`The coach's ${what} could not be read or kept.`);
+}
+
+/**
+ * What the coach keeps of the conversation: the athlete's words and what the coach made of them, in the athlete's own ledger and proposals (ADR 0088), written with the athlete's own client. The
+ * one thing the athlete's client may not write is the state itself, which is the server's, and which is changed only if it is still as it was read.
+ */
+export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: string): ReplyStore {
+  const entry = (kind: "statement" | "observation" | "action", topic: string, data: Row, id?: string) =>
+    own.from("coach_memory").insert({ ...(id ? { id } : {}), user_id: userId, kind, topic, source: kind === "statement" ? "athlete" : "app", data });
+
+  const keepCost = async (costUsd: number): Promise<void> => {
+    if (!(costUsd > 0)) return;
+    const made = await entry("action", MODEL_CALL_TOPIC, { costUsd: Math.round(costUsd * 10_000) / 10_000, for: "reply" });
+    if (made.error) return fail("spend");
+  };
+
+  return {
+    async replies(since, limit) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "statement")        .eq("topic", REPLY_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+              return [...(data ?? [])].reverse().flatMap((row): StoredReply[] => {
+        const said = isRow(row) && isRow(row["data"]) ? text(row["data"]["text"]) : null;
+        if (!isRow(row) || !said || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string") return [];
+        const kept = row["data"] as Row;
+        return [{ id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]) }];
+      });
+    },
+
+    async proposals(since, limit) {
+      const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at")
+        .eq("user_id", userId).gte("created_at", since)        .order("created_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+              return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseProposal(row); return proposal ? [proposal] : []; });
+    },
+
+    async nothings(since, limit) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation")        .eq("topic", READING_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+              return [...(data ?? [])].reverse().flatMap((row): StoredNothing[] => {
+        if (!isRow(row) || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string" || !isRow(row["data"])) return [];
+        const statementId = text(row["data"]["statementId"]);
+        return statementId ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], lines: linesOf(row["data"]["lines"]) }] : [];
+      });
+    },
+
+    async proposal(id) {
+      const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
+      if (error) return fail("conversation");
+      return data ? parseProposal(data) : null;
+    },
+
+    async keep(reply) {
+      const statementId = randomUUID();
+      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.quote ? { quote: reply.quote } : {}) }, statementId);
+      if (said.error) return fail("conversation");
+      let proposalId: string | null = null;
+      if (reply.reading === "proposal") {
+        const made = await own.from("coach_proposals").insert({
+          user_id: userId, digest: digestOf(reply.basis, reply.tells, statementId), basis: reply.basis,
+          items: [{ statementId, tells: reply.tells, preview: reply.preview }],
+        }).select("id").single();
+        if (made.error || !isRow(made.data)) return fail("conversation");
+        proposalId = String(made.data["id"]);
+      } else {
+        const made = await entry("observation", READING_TOPIC, { statementId, lines: reply.lines });
+        if (made.error) return fail("conversation");
+      }
+      await keepCost(reply.costUsd);
+      return { statementId, proposalId };
+    },
+
+    keepCost,
+
+    async decide(id, status) {
+      const { data, error } = await own.from("coach_proposals").update({ status, decided_at: new Date().toISOString() }).eq("user_id", userId).eq("id", id).eq("status", "pending").select("id");
+      if (error) return fail("conversation");
+      return (data ?? []).length === 1;
+    },
+
+    async keepTold(change) {
+      const { data, error } = await admin.from("coach_state")
+        .update({ intake: change.intake, ...(change.roadmap ? { roadmap: change.roadmap } : {}), updated_at: new Date().toISOString() })
+        .eq("user_id", userId).eq("updated_at", change.expectedUpdatedAt).select("user_id");
+      if (error) return fail("state");
+      return (data ?? []).length === 1;
+    },
+  };
+}
