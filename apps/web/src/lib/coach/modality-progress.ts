@@ -1,11 +1,12 @@
 import { effortFromExport, type ModalityEffort } from "./effort-facts";
 import { liftProgressFromExport, NEAR_FAILURE_RPE, REPEATABILITY, type LiftProgress } from "./lift-progress";
 import type { WatchRule } from "./garmin-modality";
+import { swimFromExport, type SwimProgress } from "./swim-facts";
 
 /** The most lifts shown: the ones that carry the program, by how many weeks they were done in. */
 export const MAX_BRIEF_LIFTS = 8;
 
-export type ModalityProgress = { lifts: LiftProgress[]; /** Lifts the program holds a max for whose logged weight could not be matched to it. */ notRead: string[]; effort: ModalityEffort[] };
+export type ModalityProgress = { lifts: LiftProgress[]; /** Lifts the program holds a max for whose logged weight could not be matched to it. */ notRead: string[]; effort: ModalityEffort[]; /** The watch's swims: metres and pace over the time spent swimming. */ swim: SwimProgress | null };
 
 /**
  * What the athlete's record shows beyond minutes: how each main lift is moving against its own scatter, and how hard the watch found the running and riding weeks. Null with neither.
@@ -17,7 +18,8 @@ export function modalityProgressFromExport(raw: Record<string, unknown>, rules?:
   const lifts = all.filter((lift) => lift.frame !== "unknown").slice(0, MAX_BRIEF_LIFTS);
   const notRead = all.filter((lift) => lift.frame === "unknown" && lift.trainingMax !== null).map((lift) => lift.slug);
   const effort = effortFromExport(raw, rules) ?? [];
-  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 ? null : { lifts, notRead, effort };
+  const swim = swimFromExport(raw, rules);
+  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 && swim === null ? null : { lifts, notRead, effort, swim };
 }
 
 const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
@@ -34,10 +36,10 @@ export const WATCH_EFFORT_PROMPT =
   "brief.health.progress.watchEffort, when present, is the watch's own training load for running and for riding (modality), by week (weekStart, sessions, minutes and loadPoints), and loadPerMinuteRecent and loadPerMinuteEarlier for how hard a minute was by the watch's score in the last four weeks and before: a trend within one sport, never added across sports and never compared between them; sessionsWithLoad is how many of the sessions had a load, and a week with fewer than its sessions is not a week of low load. There is none for lifting or swimming because the watch's figure did not follow the work there.";
 
 /**
- * The progress as the coach is shown it, in the tier each part travels in: the lifts are the athlete's own log and go with the training numbers, and the watch's effort is derived from heart
- * rate and goes only with the Garmin and health consents. Every figure is from the record and none is a verdict.
+ * The progress as the coach is shown it, in the tier each part travels in: the lifts are the athlete's own log and go with the training numbers, the swims are the watch's distance and time and go with
+ * the Garmin consent, and the watch's effort is derived from heart rate and goes only with the Garmin and health consents. Every figure is from the record and none is a verdict.
  */
-export function progressForBrief(progress: ModalityProgress): { training?: Record<string, unknown>; health?: Record<string, unknown> } {
+export function progressForBrief(progress: ModalityProgress): { training?: Record<string, unknown>; garmin?: Record<string, unknown>; health?: Record<string, unknown> } {
   const training = progress.lifts.length > 0 || progress.notRead.length > 0 ? {
     basis: "measured",
     ...(progress.lifts.length > 0 ? {
@@ -63,6 +65,8 @@ export function progressForBrief(progress: ModalityProgress): { training?: Recor
       ...(entry.loadPerMinute.earlier !== null ? { loadPerMinuteEarlier: entry.loadPerMinute.earlier } : {}),
     })),
   } : undefined;
-  return { ...(training ? { training } : {}), ...(health ? { health } : {}) };
+  // Metres and pace come from the watch but are not heart-rate figures: they travel with the Garmin consent alone.
+  const garmin = progress.swim ? { basis: "measured", swim: progress.swim } : undefined;
+  return { ...(training ? { training } : {}), ...(garmin ? { garmin } : {}), ...(health ? { health } : {}) };
 }
 

@@ -1,6 +1,7 @@
 import { isRepMaxMovementSlug, isSystemLoadMovementSlug, readAuthoredTestRule, resolveTargetLoadKg } from "@hta/domain";
-import { addDaysToYmd, currentBlockWeekIndex, mondayOfYmd, ymdInTimezone } from "../dates";
+import { addDaysToYmd, currentBlockWeekIndex, mondayOfYmd } from "../dates";
 import { conservativeEstimate } from "../training-maxes/e1rm";
+import { exportDay } from "./effort-facts";
 import { E1RM_MAX_REPS, liftProgressFromExport, type LiftProgress } from "./lift-progress";
 
 type Row = Record<string, unknown>;
@@ -43,6 +44,16 @@ export type ProgramTestLift = {
   /** What the app proposes from a logged test set, for him to accept or dismiss; absent when a test set proposes nothing. */
   maxSuggestedAfterTest?: "fromLoggedSet" | "fixedIncrease";
 };
+/** One main lift against the program, over the weeks that are over: the sets the program prescribed each week and the sets he logged in the sessions he completed against it. */
+export type LiftSetsAgainstProgram = {
+  lift: string;
+  prescribedSets: number;
+  doneSets: number;
+  weeks: { week: number; prescribed: number; done: number }[];
+};
+/** How many of the latest weeks that are over are shown per lift, and how many lifts: bounds on what is sent, not on what is read. */
+export const PROGRAM_LIFT_WEEKS = 8;
+export const PROGRAM_LIFTS = 8;
 export type ProgramTest = {
   week: number;
   startsOn: string;
@@ -61,6 +72,8 @@ export type ProgramFacts = {
   weeks: ProgramWeekFacts[];
   /** Over the weeks that are over: sessions completed in the app against the program, of those it planned. */
   loggedOfPlanned: { logged: number; planned: number; weeks: number } | null;
+  /** Each main lift the program prescribed in the latest weeks that are over, its main and back-off sets prescribed against logged, most prescribed first. */
+  liftSets: LiftSetsAgainstProgram[];
   test: ProgramTest | null;
 };
 
@@ -69,20 +82,60 @@ const isShape = (value: unknown): value is Shape =>
   isRow(value) && (value["type"] === "Build" || value["type"] === "Deload" || value["type"] === "Test") &&
   typeof value["sets"] === "string" && typeof value["reps"] === "string" && typeof value["pct"] === "number";
 
-/** The day of the export in the athlete's own time zone, which is the day they would call it; the day in UTC when the zone is not held or not valid. */
-function dayOf(exportedAt: string, timezone: string | null): string {
-  const instant = new Date(exportedAt);
-  if (timezone && !Number.isNaN(instant.getTime())) {
-    try { return ymdInTimezone(instant, timezone); } catch { /* an unknown zone falls back to the day in the export */ }
-  }
-  return exportedAt.slice(0, 10);
-}
-
 /** The authored week a planned session belongs to: the one its prescription records, else the week it is stored in. */
 const authoredWeekOf = (row: Row): number => {
   const meta = isRow(row["prescription"]) && isRow(row["prescription"]["meta"]) ? row["prescription"]["meta"] : null;
   return num(meta?.["authoredWeekIndex"]) ?? count(row, "week_index");
 };
+
+/** The kinds of set the program prescribes for a lift and the log records for it: the main sets and the back-off sets, on both sides, so that the one is never set against the other. */
+const LIFT_SET_KINDS: readonly unknown[] = ["main", "back_off"];
+
+/** The main and back-off sets logged in each completed session, by lift. A set counts when it was done: not skipped, and with reps or a duration. */
+function doneSetsBySession(raw: Row, completed: ReadonlySet<string | null>): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  for (const set of rowsOf(raw["set_logs"])) {
+    const sessionId = text(set, "session_id");
+    const slug = isRow(set["movement"]) ? text(set["movement"], "slug") : null;
+    if (!sessionId || !slug || !completed.has(sessionId) || set["skipped"] === true) continue;
+    if (!LIFT_SET_KINDS.includes(set["set_kind"])) continue;
+    if ((num(set["reps"]) ?? 0) < 1 && (num(set["duration_sec"]) ?? 0) <= 0) continue;
+    const lifts = out.get(sessionId) ?? out.set(sessionId, new Map()).get(sessionId)!;
+    lifts.set(slug, (lifts.get(slug) ?? 0) + 1);
+  }
+  return out;
+}
+
+/**
+ * Per main lift and program week: the sets prescribed (the main and back-off items stored on the planned sessions, optional extra sets left out) against the main and back-off sets logged in the
+ * sessions completed against those planned sessions. Weeks are the calendar weeks the sessions are stored in, and a session linked to more than one planned session is counted once, for the
+ * earliest. Sets he did in sessions that were not logged against the program are not here.
+ */
+function liftSetsAgainstProgram(planned: readonly Row[], weeks: readonly number[], done: ReadonlyMap<string, Map<string, number>>): LiftSetsAgainstProgram[] {
+  const cells = new Map<string, Map<number, { prescribed: number; done: number }>>();
+  const cell = (slug: string, week: number) => {
+    const byWeek = cells.get(slug) ?? cells.set(slug, new Map()).get(slug)!;
+    return byWeek.get(week) ?? byWeek.set(week, { prescribed: 0, done: 0 }).get(week)!;
+  };
+  const counted = new Set<string>();
+  for (const row of [...planned].sort((a, b) => count(a, "week_index") - count(b, "week_index") || count(a, "day_index") - count(b, "day_index"))) {
+    const week = count(row, "week_index");
+    if (!weeks.includes(week)) continue;
+    const items = isRow(row["prescription"]) ? rowsOf(row["prescription"]["items"]).filter((item) => LIFT_SET_KINDS.includes(item["kind"]) && item["optional"] !== true) : [];
+    for (const item of items) {
+      const slug = text(item, "movementSlug");
+      if (slug) cell(slug, week).prescribed += Math.max(1, Math.round(num(item["sets"]) ?? 1));
+    }
+    const sessionId = text(row, "completed_session_id");
+    if (!sessionId || counted.has(sessionId)) continue;
+    counted.add(sessionId);
+    for (const [slug, sets] of done.get(sessionId) ?? []) cell(slug, week).done += sets;
+  }
+  return [...cells].map(([lift, byWeek]): LiftSetsAgainstProgram => {
+    const list = [...byWeek].sort(([a], [b]) => a - b).map(([week, sets]) => ({ week, ...sets }));
+    return { lift, prescribedSets: list.reduce((sum, entry) => sum + entry.prescribed, 0), doneSets: list.reduce((sum, entry) => sum + entry.done, 0), weeks: list };
+  }).filter((entry) => entry.prescribedSets > 0).sort((a, b) => b.prescribedSets - a.prescribedSets || a.lift.localeCompare(b.lift)).slice(0, PROGRAM_LIFTS);
+}
 
 type Max = { oneRepMaxKg: number; tmPercent: number };
 
@@ -143,15 +196,15 @@ function testLifts(sessions: readonly Row[], maxes: ReadonlyMap<string, Max>, bo
  * Carries no free text the athlete wrote.
  */
 export function programFactsFromExport(raw: Record<string, unknown>): ProgramFacts[] {
-  const exportedAt = text(raw, "exported_at");
-  if (!exportedAt) return [];
+  const today = exportDay(raw);
+  if (!today) return [];
   const profile = isRow(raw["profile"]) ? raw["profile"] : {};
-  const today = dayOf(exportedAt, text(profile, "timezone"));
   const blocks = rowsOf(raw["training_blocks"]).filter((block) => block["status"] === "active" && block["deleted_at"] == null && text(block, "started_on") && count(block, "weeks") > 0);
   if (blocks.length === 0) return [];
   const planned = rowsOf(raw["planned_sessions"]);
   const completed = new Set(rowsOf(raw["sessions"]).filter((session) => session["deleted_at"] == null && session["completed_at"] != null && session["strava_activity_id"] == null).map((session) => text(session, "id")));
   const instances = rowsOf(raw["program_instances"]).filter((row) => row["status"] === "active" && row["deleted_at"] == null);
+  const doneSets = doneSetsBySession(raw, completed);
   const progress = liftProgressFromExport(raw);
   const bodyweightKg = num(profile["bodyweight_kg"]);
   const maxes = new Map<string, Max>();
@@ -189,13 +242,16 @@ export function programFactsFromExport(raw: Record<string, unknown>): ProgramFac
     const over = weeks.filter((week) => addDaysToYmd(week.startsOn, 7) <= today && week.plannedSessions > 0);
     const loggedOfPlanned = over.length > 0
       ? { logged: over.reduce((sum, week) => sum + week.loggedSessions, 0), planned: over.reduce((sum, week) => sum + week.plannedSessions, 0), weeks: over.length } : null;
+    // The latest weeks of the calendar that are over, whether or not anything was planned in them.
+    const finished = weeks.filter((week) => addDaysToYmd(week.startsOn, 7) <= today);
+    const liftSets = liftSetsAgainstProgram(own, finished.slice(-PROGRAM_LIFT_WEEKS).map((week) => week.week), doneSets);
     const testWeek = shapes.findIndex((shape, week) => shape.type === "Test" && addDaysToYmd(startsOn, week * 7 + 6) >= today);
     const test: ProgramTest | null = testWeek >= 0 ? {
       week: testWeek, startsOn: addDaysToYmd(startsOn, testWeek * 7), state: testWeek === currentWeek ? "now" : "ahead",
       lifts: testLifts(own.filter((row) => authoredWeekOf(row) === testWeek), maxes, bodyweightKg, progress),
     } : null;
     const family = text(block, "program_family");
-    return { ...(family && /^[a-z0-9-]{1,32}$/.test(family) ? { family } : {}), startedOn: startsOn, endsOn, weekCount, state, currentWeek, weeks, loggedOfPlanned, test };
+    return { ...(family && /^[a-z0-9-]{1,32}$/.test(family) ? { family } : {}), startedOn: startsOn, endsOn, weekCount, state, currentWeek, weeks, loggedOfPlanned, liftSets, test };
   });
 }
 
@@ -203,6 +259,7 @@ export function programFactsFromExport(raw: Record<string, unknown>): ProgramFac
 export const PROGRAM_PROMPT = [
   "program, when present, is each program the athlete is running in the app, as the app holds it. currentWeek is the week (0-based) the date falls in; weeks lists every week with startsOn, shape (the week's type, Build, Deload or Test, and the sets, reps and share of the training max the lifts that follow the week are prescribed at) and the sessions the program planned, loggedSessions and skippedSessions.",
   "loggedSessions are sessions he completed in the app against the program: other training reaches you from the watch and is not in it, so fewer logged than planned says what was logged against the program and not that he rested. loggedOfPlanned is over the weeks that are over.",
+  "liftSets, when present, is each main lift the program prescribed in the latest weeks that are over: prescribedSets and doneSets in all (main and back-off sets), and by week the sets the program prescribed and the sets he logged in the sessions he completed against it. Sets he did in sessions he did not log against the program are not in it, so fewer done than prescribed says what was logged against the program. A lift with nothing logged in a week it was prescribed is for him to explain: ask, and do not read illness, tiredness or motivation into it.",
   "test, when present, is the program's Test week, now or ahead, with each main lift it prescribes: sets, reps and loadKg as the app shows him the weight (for a bodyweightLift loadKg is what he adds to his body weight, and storedOneRepMaxKg, impliedOneRepMaxKg and bestNearFailureKg include his body weight). impliedOneRepMaxKg is the one-rep max that load for those reps implies by the lowest equation, to be read beside storedOneRepMaxKg and bestNearFailureKg, what his sets taken near failure show. maxSuggestedAfterTest, when present, says the app proposes a new max from a logged test set for him to accept or dismiss; when absent a test set proposes nothing.",
   "You may say where he is in the program, that a test week is now or ahead, and when a test load asks for more than his sets have shown; a test set and the training max are his to take and to change in the app. You never write a week, a weight or a program.",
 ].join(" ");

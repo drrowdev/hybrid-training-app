@@ -5,6 +5,7 @@ import { modalityProgressFromExport, PROGRESS_PROMPT, progressForBrief, WATCH_EF
 import { prepareModelPayload } from "./outbound";
 import type { RoadmapFacts } from "./roadmap-candidate";
 import { roadmapBrief, ROADMAP_SYSTEM } from "./roadmap-ask";
+import { SWIM_PROMPT } from "./swim-facts";
 import { numbersNotGiven, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief } from "./weekly-note";
 
 // A Tuesday: the week of Monday 2026-11-23 has begun and is not a week yet.
@@ -135,6 +136,31 @@ describe("what the coach is shown of the record beyond minutes", () => {
     expect(send({ granted: true, garmin: true })).toContain("watchEffort");
   });
 
+  it("sends the swims with the Garmin consent alone: they are the watch's metres and time and not a heart-rate figure, and are told to the roadmap and the weekly note", () => {
+    expect(ROADMAP_SYSTEM).toContain(SWIM_PROMPT);
+    expect(WEEKLY_NOTE_SYSTEM).toContain(SWIM_PROMPT);
+    const withSwim = { ...raw, garmin_activities: [...raw.garmin_activities, { started_at: "2026-11-10T07:00:00Z", sport: "lap_swimming", duration_s: 2400, distance_m: 1000, summary: { movingDuration: 1500, poolLength: 2500 } }] };
+    const progress = modalityProgressFromExport(withSwim)!;
+    const shown = progressForBrief(progress);
+    expect(shown.garmin).toMatchObject({ basis: "measured", swim: { pace: { poolLengthM: 25, recent: 150 } } });
+    expect(JSON.stringify(shown.training)).not.toContain("pacePer100m");
+    expect(JSON.stringify(shown.health)).not.toContain("pacePer100m");
+    const named = (value: Record<string, unknown>) => Object.keys(value);
+    const swim = (shown.garmin as { swim: { weeks: Record<string, unknown>[]; pace: Record<string, unknown> } }).swim;
+    for (const key of [...named(swim), ...named(swim.weeks[0]!), ...named(swim.pace)]) expect(SWIM_PROMPT, key).toContain(key);
+    const context = assembleCoachContext({
+      today: "2026-11-24", profile: { trainingDaysPerWeek: 5, allowsTwoADays: true }, limitations: { read: "ok", active: 0 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
+      programs: [], upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 },
+    });
+    const facts = { start: "2026-11-30", events: [{ date: "2027-04-16", kind: "hyrox", priority: "A", name: "Open" }], recent: [{ strength: 60, run: 30 }] } as unknown as RoadmapFacts;
+    const brief = roadmapBrief({ today: "2026-11-24", facts, weeklyTime: { minutes: 400, stated: false }, sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null, progress });
+    const send = (consent: { granted: boolean; garmin?: boolean }) => prepareModelPayload({ today: "2026-11-24", context, memory: [], limitations: [], brief }, consent).body;
+    expect(send({ granted: true })).not.toContain("pacePer100m");
+    expect(send({ granted: false })).not.toContain("pacePer100m");
+    expect(send({ granted: false, garmin: true })).toContain("pacePer100m");
+    expect(send({ granted: false, garmin: true })).not.toContain("watchEffort");
+  });
+
   it("is carried by the weekly note brief in both tiers when there is something for each, and in neither when there is nothing", () => {
     const brief = (progress: unknown) => (weeklyNoteBrief as unknown as (input: unknown) => { training: { weekly: Record<string, unknown> }; health?: { progress: unknown } })({
       before: { skeleton: { weeks: [] } }, head: { facts: { start: "2026-11-30", events: [] }, skeleton: { weeks: [] }, intents: [], unavailable: [] }, lived: { asOf: "2026-11-22", weeks: [] }, progress,
@@ -156,6 +182,15 @@ describe("the numbers a note states", () => {
     expect(numbersNotGiven(note("You did 197 minutes, 40% more than planned."), payload)).toEqual(["40"]);
     expect(numbersNotGiven(note("Fine.", { questions: ["Was 250 minutes too much?"], suggestion: "Try 5,5 kg more" }), payload).sort()).toEqual(["250", "5.5"].sort());
     expect(numbersNotGiven(note("4,20 kg."), payload)).toEqual([]);
+    // A thousands separator is one: 3,600 m is the 3600 the payload holds, and 1,150 is not one and a half.
+    const swum = JSON.stringify({ weeks: [{ metres: 3600 }, { metres: 1150 }], poolLengthsM: [25,50] });
+    expect(numbersNotGiven(note("You swam 3,600 m after 1,150 m and then 12,345,678 m."), swum)).toEqual(["12345678"]);
+    expect(numbersNotGiven(note("Pools of 25 and 50 m."), swum)).toEqual([]);
+    // In JSON a comma only separates: [25,50] holds 25 and 50 and not 25.5, and [1,150] holds 1 and 150 and not 1,150.
+    expect(numbersNotGiven(note("About 25,5 m."), swum)).toEqual(["25.5"]);
+    expect(numbersNotGiven(note("Some 1,150 m."), JSON.stringify({ metres: [1, 150] }))).toEqual(["1150"]);
+    // A payload that is not JSON is read as text.
+    expect(numbersNotGiven(note("You did 197 minutes."), "197 minutes")).toEqual([]);
   });
 
   it("do not match on the day of a date: 24 kg is not given because the payload has the 24th of a month", () => {

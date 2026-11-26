@@ -212,6 +212,9 @@ export function prepareModelPayload(input: ModelInput, consent: OutboundConsent)
     (entry.validUntil === undefined || entry.validUntil >= input.today));
   const allowed = inEffect.filter((entry) => consent.granted || TRAINING_TOPICS.has(entry.topic));
   const garminShared = consent.garmin === true && input.garmin !== undefined;
+  // A brief can carry Garmin-derived facts of its own, which go with the same consent: the manifest counts them as Garmin data sent or withheld.
+  const garminInBrief = input.brief?.garmin !== undefined;
+  const garminSent = consent.garmin === true && (input.garmin !== undefined || garminInBrief);
 
   const payload: ModelPayload = {
     today: input.today,
@@ -233,14 +236,14 @@ export function prepareModelPayload(input: ModelInput, consent: OutboundConsent)
     payload,
     body,
     manifest: {
-      tiers: [...(consent.granted ? ["training", "health"] as const : ["training"] as const), ...(garminShared ? ["garmin" as const] : [])],
+      tiers: [...(consent.granted ? ["training", "health"] as const : ["training"] as const), ...(garminSent ? ["garmin" as const] : [])],
       fields: Object.keys(payload),
       memoryEntries: payload.memory.length,
       withheld: {
         limitations: !consent.granted && input.limitations.length > 0,
         memoryEntries: inEffect.length - allowed.length,
         biometrics: !consent.granted && input.biometrics !== undefined,
-        garmin: !garminShared && input.garmin !== undefined,
+        garmin: !garminSent && (input.garmin !== undefined || garminInBrief),
       },
       sha256: createHash("sha256").update(body).digest("hex"),
       bytes: Buffer.byteLength(body),

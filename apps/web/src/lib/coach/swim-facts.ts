@@ -1,0 +1,132 @@
+import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS, exportDay, localDate, profileTimeZone } from "./effort-facts";
+import { classifyActivity, type WatchRule } from "./garmin-modality";
+
+type Row = Record<string, unknown>;
+const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+const rowsOf = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRow) : []);
+const text = (row: Row, key: string) => (typeof row[key] === "string" ? (row[key] as string) : null);
+const num = (row: Row, key: string) => (typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : null);
+const median = (values: readonly number[]): number | null => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+};
+
+export type SwimWeek = {
+  weekStart: string;
+  swims: number;
+  /** Of the swims, how many were in open water. */
+  openWaterSwims: number;
+  metres: number;
+  /** The time the watch recorded for the swims, rests included. */
+  minutes: number;
+  /** The time spent swimming, rests left out, over the pool swims that recorded it; null when none did. */
+  movingMinutes: number | null;
+  /** The share of the recorded time of those swims that was rest, in percent: how the session was built, not how fit the athlete is. */
+  restPct: number | null;
+  /** Seconds to swim 100 m, over the week's pool swims, from the time spent swimming and not the time recorded; null without a pool swim that recorded both. */
+  pacePer100m: number | null;
+  /** The pool lengths of the week's pool swims, in metres. */
+  poolLengthsM: number[];
+};
+/** Pace of pool swims in one pool length, the length of the latest pool swim: pace in a 25 m pool and in a 50 m pool is not the same thing, so they are not set against each other. */
+export type SwimPace = {
+  poolLengthM: number;
+  recent: number | null;
+  earlier: number | null;
+  recentSwims: number;
+  earlierSwims: number;
+  /** The fastest and slowest pace of any swim in that pool over all the weeks: how far one swim differs from another, to read a change against. */
+  rangePer100m: { fastest: number; slowest: number };
+};
+export type SwimProgress = { weeks: SwimWeek[]; pace: SwimPace | null };
+
+type Swim = { date: string; at: number; open: boolean; metres: number; seconds: number; movingSeconds: number | null; poolLengthM: number | null };
+
+/** Garmin gives the pool length in centimetres; a figure under 100 is already metres. Lengths no pool has are dropped. */
+function poolLengthM(summary: Row): number | null {
+  const value = num(summary, "poolLength");
+  if (value === null || value <= 0) return null;
+  const metres = value >= 100 ? value / 100 : value;
+  return metres >= 10 && metres <= 100 ? Math.round(metres * 10) / 10 : null;
+}
+
+function swims(raw: Record<string, unknown>, rules: readonly WatchRule[] | undefined, from: string, until: string): Swim[] {
+  const timeZone = profileTimeZone(raw);
+  const out: Swim[] = [];
+  for (const row of rowsOf(raw["garmin_activities"])) {
+    const startedAt = text(row, "started_at");
+    const seconds = num(row, "duration_s");
+    if (!startedAt || seconds === null || seconds <= 0) continue;
+    const date = localDate(startedAt, timeZone);
+    if (date < from || date > until) continue;
+    const sport = text(row, "sport") ?? "";
+    if (classifyActivity(sport, startedAt, rules, timeZone) !== "swim") continue;
+    const summary = isRow(row["summary"]) ? row["summary"] : {};
+    const moving = num(summary, "movingDuration");
+    const distance = num(row, "distance_m");
+    out.push({
+      date, at: Date.parse(startedAt), open: /open/i.test(sport), metres: distance !== null && distance > 0 ? distance : 0, seconds,
+      // Moving time can be no more than the time recorded: a rounding difference is kept to it, and a figure well above it is not one to take a pace from.
+      movingSeconds: moving !== null && moving > 0 && moving <= seconds * 1.02 ? Math.min(moving, seconds) : null,
+      poolLengthM: poolLengthM(summary),
+    });
+  }
+  return out;
+}
+
+const pacePer100m = (swim: Swim): number | null => (!swim.open && swim.movingSeconds !== null && swim.metres > 0 ? swim.movingSeconds / (swim.metres / 100) : null);
+
+/**
+ * How much was swum and how fast, from the watch: metres by week and pace per 100 m over the time spent swimming. Pace is from the time spent swimming and not from the time recorded,
+ * which on this athlete's record is up to 45% rest and varies with how the session was built. Open water has no pace: it has no walls and is not comparable. Says what the watch recorded
+ * and nothing of why. Null when the export holds no swim in the weeks.
+ */
+export function swimFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[]): SwimProgress | null {
+  const today = exportDay(raw);
+  if (!today) return null;
+  // Complete weeks only: the week in progress is not a week yet. The same weeks as the watch's effort for running and riding, counted on the athlete's own calendar.
+  const thisWeek = mondayOfYmd(today);
+  const from = addDaysToYmd(thisWeek, -EFFORT_WEEKS * 7);
+  const all = swims(raw, rules, from, addDaysToYmd(thisWeek, -1));
+  if (all.length === 0) return null;
+  const weeks: SwimWeek[] = [];
+  for (let index = 0; index < EFFORT_WEEKS; index++) {
+    const weekStart = addDaysToYmd(from, index * 7);
+    const inWeek = all.filter((swim) => mondayOfYmd(swim.date) === weekStart);
+    const timed = inWeek.filter((swim) => !swim.open && swim.movingSeconds !== null);
+    const paced = timed.filter((swim) => swim.metres > 0);
+    const recorded = timed.reduce((sum, swim) => sum + swim.seconds, 0);
+    const moving = timed.reduce((sum, swim) => sum + swim.movingSeconds!, 0);
+    const metresPaced = paced.reduce((sum, swim) => sum + swim.metres, 0);
+    weeks.push({
+      weekStart, swims: inWeek.length, openWaterSwims: inWeek.filter((swim) => swim.open).length,
+      metres: Math.round(inWeek.reduce((sum, swim) => sum + swim.metres, 0)),
+      minutes: Math.round(inWeek.reduce((sum, swim) => sum + swim.seconds, 0) / 60),
+      movingMinutes: timed.length > 0 ? Math.round(moving / 60) : null,
+      restPct: timed.length > 0 ? Math.round(100 * (1 - moving / recorded)) : null,
+      pacePer100m: paced.length > 0 ? Math.round(paced.reduce((sum, swim) => sum + swim.movingSeconds!, 0) / (metresPaced / 100)) : null,
+      poolLengthsM: [...new Set(inWeek.filter((swim) => !swim.open && swim.poolLengthM !== null).map((swim) => swim.poolLengthM!))].sort((a, b) => a - b),
+    });
+  }
+  // The pool the athlete swims in now is the pool of the latest pool swim that recorded its length, whether or not that swim recorded a pace.
+  const latest = [...all].filter((swim) => !swim.open && swim.poolLengthM !== null).sort((a, b) => b.at - a.at)[0];
+  let pace: SwimPace | null = null;
+  const comparable = latest ? all.filter((swim) => swim.poolLengthM === latest.poolLengthM && pacePer100m(swim) !== null) : [];
+  // With no swim in the pool he swims in now that recorded a pace there is nothing to compare, and no spread to give.
+  if (latest && comparable.length > 0) {
+    const recentFrom = addDaysToYmd(thisWeek, -EFFORT_RECENT_WEEKS * 7);
+    const recent = comparable.filter((swim) => swim.date >= recentFrom);
+    const earlier = comparable.filter((swim) => swim.date < recentFrom);
+    const all100 = comparable.map((swim) => pacePer100m(swim)!);
+    const middle = (list: Swim[]) => { const value = median(list.map((swim) => pacePer100m(swim)!)); return value === null ? null : Math.round(value); };
+    pace = { poolLengthM: latest.poolLengthM!, recent: middle(recent), earlier: middle(earlier), recentSwims: recent.length, earlierSwims: earlier.length, rangePer100m: { fastest: Math.round(Math.min(...all100)), slowest: Math.round(Math.max(...all100)) } };
+  }
+  return { weeks, pace };
+}
+
+/** What the coach is told of `swim`, once, for every brief that carries it. */
+export const SWIM_PROMPT =
+  "brief.garmin.progress.swim, when present, is the watch's swims by week (weekStart, swims, openWaterSwims, metres, minutes recorded with rests, movingMinutes spent swimming, restPct the share of the recorded time that was rest, pacePer100m in seconds for the week's pool swims, poolLengthsM). Pace is from the time spent swimming, so rests between repeats do not slow it; restPct says how the sessions were built and is not fitness. pace compares the recent weeks (recent, recentSwims) with the weeks before (earlier, earlierSwims) in one pool length (poolLengthM), and rangePer100m is how far one swim's pace differs from another's in that pool: read a change against it before calling it one, and say so when there is no earlier swim in that pool. Open water has no pace. Give pace in seconds per 100 m as it is given. Say where metres and pace moved or did not, and what the watch cannot say; the swim sets, drills and why are his to tell.";
