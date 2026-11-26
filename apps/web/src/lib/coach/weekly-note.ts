@@ -3,6 +3,7 @@ import type { LivedAccount } from "./lived-vs-roadmap";
 import { PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
 import type { SpecialistBrief } from "./outbound";
 import { PROGRAM_PROMPT, type ProgramFacts } from "./program-facts";
+import { SWIM_PROMPT } from "./swim-facts";
 import { MODALITIES } from "./progression-eval";
 
 /**
@@ -14,6 +15,7 @@ export const WEEKLY_NOTE_SYSTEM = [
   "What you know is in the payload. brief.training.weekly.lived is each complete week since the roadmap was last carried forward: what the roadmap had in it and what the athlete did, in minutes by modality, from their record (the app and the watch together). brief.training.weekly.ahead is the weeks the application has now worked out from where they are, by modality, with what the same week held before. brief.training.weekly.season is their events with dates and priorities, what you proposed each coming phase is for, and what you said each event asks. brief.training.weekly.held is what is in every week because someone else sets it, and unavailable the dates they said they cannot train. Memory and context hold what they told you.",
   `brief.training.weekly.${PROGRESS_PROMPT} ${WATCH_EFFORT_PROMPT} In the note say where a lift or a sport is moving and where the record cannot tell, in plain words with the weeks and kilos the point rests on; a suggestion about a training max or a test goes in suggestion, which is not applied.`,
   `brief.training.weekly.${PROGRAM_PROMPT}`,
+  SWIM_PROMPT,
   "The record says what happened and never why. Do not read illness, tiredness, motivation, stress, sleep or recovery into minutes: how they are is theirs to say. When a pattern needs an explanation, such as a modality they did not do in weeks it was planned, or weeks far above or below the plan, ask them, and say what you would do with each answer. Do not ask what the record already shows.",
   "Write to the athlete in plain words, in the second person, with the weeks and minutes your points rest on. No jargon, no encouragement for its own sake, no number that is not in the payload. Say how the weeks ahead differ from before and why in terms of what they did. Say what you do not know.",
   'Reply {"summary": string, "questions": string[], "suggestion": string | null}. "summary" is what happened and what the weeks ahead look like, in a few sentences. "questions" are only those whose answer would change the plan, and is empty when none would. "suggestion" is a change to the season you would propose if they agree, or null; it is not applied.',
@@ -66,6 +68,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
       },
     },
+    ...(shownProgress.garmin ? { garmin: { progress: shownProgress.garmin } } : {}),
     ...(shownProgress.health ? { health: { progress: shownProgress.health } } : {}),
   };
 }
@@ -84,8 +87,18 @@ const withoutDates = (text: string) =>
  * and not a verdict: a number that is in the payload cannot have been invented by the note, though it may be the wrong one, and one that is not has to be explained by a sum.
  */
 export function numbersNotGiven(note: WeeklyNote, payload: string): string[] {
-  const numbers = (text: string) => withoutDates(text).match(/\d+(?:[.,]\d+)?/g)?.map((value) => String(Number(value.replace(",", ".")))) ?? [];
-  const given = new Set(numbers(payload));
+  // Text is read as a person writes: 3,600 is three thousand six hundred and 4,2 is four and two tenths.
+  const THOUSANDS = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+  const numbers = (text: string) => withoutDates(text).match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?/g)?.map((value) => String(Number(THOUSANDS.test(value) ? value.replaceAll(",", "") : value.replace(",", ".")))) ?? [];
+  // The payload is JSON, where a comma only separates two values: its numbers are the numbers it holds, and only the text inside it is read as a person writes. A payload that is not JSON is read as text.
+  const given = new Set<string>();
+  const collect = (value: unknown): void => {
+    if (typeof value === "number") { if (Number.isFinite(value)) given.add(String(value)); }
+    else if (typeof value === "string") numbers(value).forEach((entry) => given.add(entry));
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (isRow(value)) Object.values(value).forEach(collect);
+  };
+  try { collect(JSON.parse(payload)); } catch { numbers(payload).forEach((entry) => given.add(entry)); }
   return [...new Set([note.summary, ...note.questions, note.suggestion ?? ""].flatMap(numbers).filter((value) => !given.has(value)))];
 }
 

@@ -42,12 +42,21 @@ export type ModalityEffort = {
 type Session = { date: string; modality: EffortModality; minutes: number; load: number | null };
 
 /** The athlete's own calendar date of an instant, so that a session after midnight where they live is on that day and not on the day before in UTC. */
-function localDate(startedAt: string, timeZone: string): string {
+export function localDate(startedAt: string, timeZone: string): string {
   try { return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(startedAt)); } catch { return startedAt.slice(0, 10); }
 }
 
+/** The time zone the profile holds, UTC when it holds none. */
+export const profileTimeZone = (raw: Record<string, unknown>): string => (isRow(raw["profile"]) && typeof raw["profile"]["timezone"] === "string" ? (raw["profile"]["timezone"] as string) : "UTC");
+
+/** The athlete's own calendar day at the time of the export, which is the day they would call it, and not the day in UTC; null when the export holds no time. */
+export function exportDay(raw: Record<string, unknown>): string | null {
+  const exportedAt = text(raw, "exported_at");
+  return exportedAt ? localDate(exportedAt, profileTimeZone(raw)) : null;
+}
+
 function sessions(raw: Record<string, unknown>, rules: readonly WatchRule[] | undefined, from: string, asOf: string): Session[] {
-  const timeZone = isRow(raw["profile"]) && typeof raw["profile"]["timezone"] === "string" ? (raw["profile"]["timezone"] as string) : "UTC";
+  const timeZone = profileTimeZone(raw);
   const out: Session[] = [];
   for (const row of rowsOf(raw["garmin_activities"])) {
     const startedAt = text(row, "started_at");
@@ -69,9 +78,8 @@ function sessions(raw: Record<string, unknown>, rules: readonly WatchRule[] | un
  * and nothing of why. Null when the export holds no watch activity in the weeks.
  */
 export function effortFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[]): ModalityEffort[] | null {
-  const exportedAt = text(raw, "exported_at");
-  if (!exportedAt) return null;
-  const asOf = exportedAt.slice(0, 10);
+  const asOf = exportDay(raw);
+  if (!asOf) return null;
   // Complete weeks only: the week in progress is not a week yet.
   const thisWeek = mondayOfYmd(asOf);
   const from = addDaysToYmd(thisWeek, -EFFORT_WEEKS * 7);

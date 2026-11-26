@@ -110,6 +110,20 @@ describe("coach outbound policy", () => {
     expect(prepareModelPayload(base, { granted: true, garmin: true }).payload).not.toHaveProperty("brief");
   });
 
+  it("counts Garmin facts a brief carries on its own as Garmin data sent or withheld in the manifest", () => {
+    const brief = { kind: "run", training: { note: "x" }, garmin: { weeklyMinutes: 60 } };
+    const withheld = prepareModelPayload({ ...base, brief }, { granted: false }).manifest;
+    expect(withheld.tiers).toEqual(["training"]);
+    expect(withheld.withheld.garmin).toBe(true);
+    const sent = prepareModelPayload({ ...base, brief }, { granted: false, garmin: true }).manifest;
+    expect(sent.tiers).toEqual(["training", "garmin"]);
+    expect(sent.withheld.garmin).toBe(false);
+    // A brief with no Garmin facts of its own and no Garmin summary withholds and sends nothing of Garmin.
+    const none = prepareModelPayload({ ...base, brief: { kind: "run", training: { note: "x" } } }, { granted: false, garmin: true }).manifest;
+    expect(none.tiers).toEqual(["training"]);
+    expect(none.withheld.garmin).toBe(false);
+  });
+
   it("carries the movement catalog only when the task needs it, as reference data without consent", () => {
     const lines = ["run-easy-z2|cardio|shoes|run", "leg-press-45|squat|machine-leg-press|"];
     const withCatalog = prepareModelPayload({ ...base, catalog: lines }, { granted: false });
