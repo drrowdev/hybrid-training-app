@@ -1,12 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AcceptedRoadmap } from "../src/lib/coach/accepted-roadmap";
+import type { RoadmapState } from "../src/lib/coach/coach-state";
 
-/**
- * The accepted roadmap as the scripts keep it between runs, next to the other local files under .cache. It is the whole list of revisions, so a
- * change told later is the next revision of the same roadmap, and what the coach said of it (assumptions, tradeoffs) is kept with it.
- */
-export type RoadmapState = { roadmap: AcceptedRoadmap; assumptions: string[]; tradeoffs: string[] };
+/** The accepted roadmap as the scripts keep it between runs, next to the other local files under .cache; the application keeps the same thing in `coach_state.roadmap`. */
+export type { RoadmapState };
 
 export const roadmapStatePath = (): string => join(process.env["COACH_RUN_DIR"] ?? join(process.cwd(), ".cache", "coach-run"), "roadmap-state.json");
 

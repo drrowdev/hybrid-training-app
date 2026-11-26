@@ -116,9 +116,9 @@ describe("0174: recovery figures are stripped from stored activities (no databas
     }
   });
 
-  it("is journalled last and rolls back as a no-op", () => {
+  it("is journalled as the next migration and rolls back as a no-op", () => {
     const journal = JSON.parse(read("../../drizzle/meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 174, tag: "0174_strip_garmin_recovery_from_activities" });
+    expect(journal.entries.find((entry) => entry.idx === 174)).toMatchObject({ tag: "0174_strip_garmin_recovery_from_activities" });
     expect(undo.split("\n").filter((line) => line.trim() && !line.startsWith("--")).map((line) => line.trim())).toEqual([
       "BEGIN;", "SET LOCAL lock_timeout = '5s';", "SET LOCAL statement_timeout = '30s';", "COMMIT;",
     ]);

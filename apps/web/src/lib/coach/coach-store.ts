@@ -1,0 +1,122 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { parseRoadmapState, parseStoredNote, type CoachRunView, type CoachState, type RoadmapState, type RunStatus, type StoredNote } from "./coach-state";
+import type { SpendLedger } from "./provider";
+
+type Row = Record<string, unknown>;
+const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A run still running after this long was lost with the function that began it, and is failed so that the day can be tried again. Longer than any function the application runs lives. */
+export const STALE_RUN_MS = 20 * 60_000;
+
+/** Postgres's code for a unique index refusing a second row. */
+const UNIQUE_VIOLATION = "23505";
+
+export type Claim = { claimed: true; id: string } | { claimed: false; run: CoachRunView };
+
+/** What the coach keeps for one athlete. The client is the server's own, and every call is for the one athlete it was made for. */
+export type CoachStore = {
+  state(): Promise<CoachState | null>;
+  /** Keeps what is given and leaves the rest as it is, creating the row when there is none. */
+  saveState(patch: { intake?: Row; roadmap?: RoadmapState; shared?: boolean }): Promise<void>;
+  /** Takes the day for a note, or says who has it: a run already running or done for the day. */
+  claim(forDay: string, now?: Date): Promise<Claim>;
+  /** Keeps the note and the roadmap it was written with, together or not at all. */
+  finish(id: string, note: StoredNote, costUsd: number, roadmap: RoadmapState): Promise<void>;
+  fail(id: string, code: string, costUsd: number): Promise<void>;
+  /** Gives up a claim that came to nothing, leaving no run. */
+  release(id: string): Promise<void>;
+  /** What the runs of the month the day falls in have cost. */
+  spentInMonth(day: string): Promise<number>;
+  latest(): Promise<CoachRunView | null>;
+};
+
+const RUN_COLUMNS = "id, for_day, status, output, cost_usd, error, created_at";
+
+function fail(what: string): never {
+  throw new Error(`The coach's ${what} could not be read or kept.`);
+}
+
+function runOf(row: unknown): CoachRunView {
+  if (!isRow(row)) return fail("run");
+  const status = row["status"];
+  return {
+    id: String(row["id"]), forDay: String(row["for_day"]), status: (status === "done" || status === "failed" ? status : "running") satisfies RunStatus,
+    note: parseStoredNote(row["output"]), costUsd: Number(row["cost_usd"]) || 0, error: typeof row["error"] === "string" ? row["error"] : null, createdAt: String(row["created_at"]),
+  };
+}
+
+const errorCode = (code: string) => (/^[a-z0-9_.-]{1,64}$/i.test(code) ? code : "error");
+const round4 = (value: number) => Math.round(value * 10_000) / 10_000;
+
+export function coachStore(client: SupabaseClient, userId: string): CoachStore {
+  return {
+    async state() {
+      const { data, error } = await client.from("coach_state").select("intake, roadmap, shared").eq("user_id", userId).maybeSingle();
+      if (error) return fail("state");
+      if (!data) return null;
+      return { intake: isRow(data["intake"]) ? data["intake"] : {}, roadmap: parseRoadmapState(data["roadmap"]), shared: data["shared"] === true };
+    },
+
+    async saveState(patch) {
+      const row: Row = { user_id: userId, updated_at: new Date().toISOString() };
+      if (patch.intake !== undefined) row["intake"] = patch.intake;
+      if (patch.roadmap !== undefined) row["roadmap"] = patch.roadmap;
+      if (patch.shared !== undefined) row["shared"] = patch.shared;
+      const { error } = await client.from("coach_state").upsert(row, { onConflict: "user_id" });
+      if (error) fail("state");
+    },
+
+    async claim(forDay, now = new Date()) {
+      const lost = await client.from("coach_runs")
+        .update({ status: "failed", error: "abandoned", finished_at: now.toISOString() })
+        .eq("user_id", userId).eq("status", "running").lt("created_at", new Date(now.getTime() - STALE_RUN_MS).toISOString());
+      if (lost.error) fail("run");
+      const made = await client.from("coach_runs").insert({ user_id: userId, kind: "week_note", for_day: forDay }).select("id").single();
+      if (!made.error && isRow(made.data)) return { claimed: true, id: String(made.data["id"]) };
+      if (made.error?.code !== UNIQUE_VIOLATION) return fail("run");
+      const existing = await client.from("coach_runs").select(RUN_COLUMNS)
+        .eq("user_id", userId).eq("kind", "week_note").eq("for_day", forDay).in("status", ["running", "done"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (existing.error || !existing.data) return fail("run");
+      return { claimed: false, run: runOf(existing.data) };
+    },
+
+    async finish(id, note, costUsd, roadmap) {
+      const { error } = await client.rpc("coach_finish_note", { p_run: id, p_user: userId, p_output: note, p_cost: round4(costUsd), p_roadmap: roadmap });
+      if (error) fail("note");
+    },
+
+    async fail(id, code, costUsd) {
+      const { error } = await client.from("coach_runs")
+        .update({ status: "failed", error: errorCode(code), cost_usd: round4(costUsd), finished_at: new Date().toISOString() })
+        .eq("id", id).eq("user_id", userId).eq("status", "running");
+      if (error) fail("run");
+    },
+
+    async release(id) {
+      const { error } = await client.from("coach_runs").delete().eq("id", id).eq("user_id", userId).eq("status", "running");
+      if (error) fail("run");
+    },
+
+    async spentInMonth(day) {
+      const first = `${day.slice(0, 7)}-01`;
+      const next = new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 1)).toISOString().slice(0, 10);
+      const { data, error } = await client.from("coach_runs").select("cost_usd").eq("user_id", userId).gte("for_day", first).lt("for_day", next);
+      if (error) return fail("spend");
+      return (data ?? []).reduce((sum, row) => sum + (Number(isRow(row) ? row["cost_usd"] : 0) || 0), 0);
+    },
+
+    async latest() {
+      const { data, error } = await client.from("coach_runs").select(RUN_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (error) return fail("run");
+      return data ? runOf(data) : null;
+    },
+  };
+}
+
+/**
+ * The spend ledger the provider counts against, kept in the stored runs so that a cap holds across restarts. The cap is a month's, and the provider asks for the spend of a day:
+ * the month that day falls in is what it is given. A run records its own cost when it ends, so adding to the ledger is not a write of its own.
+ */
+export function storedLedger(store: Pick<CoachStore, "spentInMonth">): SpendLedger {
+  return { spentUsd: (day) => store.spentInMonth(day), addUsd: async () => undefined };
+}

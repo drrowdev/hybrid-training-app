@@ -508,6 +508,97 @@ await test("the database refuses malformed Garmin rows", async () => {
   }
 });
 
+console.log("\ncoach_state + coach_runs (ADR 0096)");
+
+const COACH_TABLES = ["coach_state", "coach_runs"];
+const coachRun = (userId, day, overrides = {}) => ({ user_id: userId, kind: "week_note", for_day: day, ...overrides });
+const coachSeed = {
+  coach_state: (userId) => ({ user_id: userId, intake: { goals: {} }, roadmap: { revisions: [] }, shared: true }),
+  coach_runs: (userId) => coachRun(userId, "2026-11-30"),
+};
+let coachRunId = null;
+
+await test("the service role writes the coach's state and runs, and finishes a note with its roadmap in one call", async () => {
+  for (const table of COACH_TABLES) {
+    const { data, error } = await admin.from(table).insert(coachSeed[table](userA2.id)).select().single();
+    assert.equal(error, null, `${table} insert failed: ${error?.message}`);
+    if (table === "coach_runs") coachRunId = data.id;
+  }
+  const finished = await admin.rpc("coach_finish_note", {
+    p_run: coachRunId, p_user: userA2.id, p_output: { summary: "ok" }, p_cost: 0.29, p_roadmap: { revisions: [1] },
+  });
+  assert.equal(finished.error, null, `finish failed: ${finished.error?.message}`);
+  const { data: run } = await admin.from("coach_runs").select("status, cost_usd").eq("id", coachRunId).single();
+  assert.equal(run.status, "done");
+  assert.equal(Number(run.cost_usd), 0.29);
+  const { data: state } = await admin.from("coach_state").select("roadmap").eq("user_id", userA2.id).single();
+  assert.deepEqual(state.roadmap, { revisions: [1] });
+  const again = await admin.rpc("coach_finish_note", { p_run: coachRunId, p_user: userA2.id, p_output: { summary: "x" }, p_cost: 0, p_roadmap: { revisions: [9] } });
+  assert.notEqual(again.error, null, "a finished run was finished again");
+});
+
+await test("A reads their own coach rows and B sees none of them", async () => {
+  for (const table of COACH_TABLES) {
+    const mine = await clientA2.from(table).select("user_id").eq("user_id", userA2.id);
+    assert.ok((mine.data ?? []).length >= 1, `A cannot read ${table}`);
+    const theirs = await clientB.from(table).select("user_id").eq("user_id", userA2.id);
+    assert.deepEqual(theirs.data ?? [], [], `B saw A's ${table}`);
+  }
+});
+
+await test("no signed-in user can write the coach's rows or call the finish function, their own included", async () => {
+  for (const table of COACH_TABLES) {
+    const foreign = await clientB.from(table).insert(coachSeed[table](userA2.id));
+    assert.notEqual(foreign.error, null, `B inserted into ${table} as A`);
+  }
+  const own = await clientA2.from("coach_runs").insert(coachRun(userA2.id, "2026-12-07"));
+  assert.notEqual(own.error, null, "A inserted into coach_runs");
+  const stateEdit = await clientA2.from("coach_state").update({ shared: false }).eq("user_id", userA2.id);
+  const runEdit = await clientA2.from("coach_runs").update({ cost_usd: 0 }).eq("id", coachRunId);
+  assert.ok(stateEdit.error !== null && runEdit.error !== null, "an update was accepted");
+  const { data } = await admin.from("coach_runs").select("cost_usd").eq("id", coachRunId).single();
+  assert.equal(Number(data.cost_usd), 0.29);
+  const call = await clientA2.rpc("coach_finish_note", { p_run: coachRunId, p_user: userA2.id, p_output: {}, p_cost: 0, p_roadmap: {} });
+  assert.notEqual(call.error, null, "A called coach_finish_note");
+});
+
+await test("anon reads no coach rows", async () => {
+  const anon = createClient(url, anonKey);
+  for (const table of COACH_TABLES) {
+    const { data, error } = await anon.from(table).select("user_id");
+    assert.ok(error !== null || (data ?? []).length === 0, `anon read ${table}`);
+  }
+});
+
+await test("the database allows one running or done note a day and refuses malformed runs", async () => {
+  const twice = await admin.from("coach_runs").insert(coachRun(userA2.id, "2026-11-30"));
+  assert.notEqual(twice.error, null, "a second note for the day was accepted");
+  const failedOne = await admin.from("coach_runs").insert(coachRun(userA2.id, "2026-12-01", { status: "failed", error: "timeout", finished_at: "2026-12-01T06:00:00Z" }));
+  assert.equal(failedOne.error, null, `a failed run was refused: ${failedOne.error?.message}`);
+  const retry = await admin.from("coach_runs").insert(coachRun(userA2.id, "2026-12-01"));
+  assert.equal(retry.error, null, `a retry after a failure was refused: ${retry.error?.message}`);
+  const cases = [
+    admin.from("coach_runs").insert(coachRun(userA2.id, "2026-12-02", { cost_usd: -1 })),
+    admin.from("coach_runs").insert(coachRun(userA2.id, "2026-12-03", { kind: "plan" })),
+    admin.from("coach_runs").insert(coachRun(userA2.id, "2026-12-04", { status: "done", finished_at: "2026-12-04T06:00:00Z" })),
+    admin.from("coach_runs").insert(coachRun(userA2.id, "2026-12-05", { status: "failed", error: "x".repeat(81), finished_at: "2026-12-05T06:00:00Z" })),
+    admin.from("coach_state").update({ intake: [1] }).eq("user_id", userA2.id),
+  ];
+  for (const [index, pending] of cases.entries()) {
+    const { error } = await pending;
+    assert.notEqual(error, null, `malformed coach case ${index} was accepted`);
+  }
+});
+
+await test("B cannot erase A's coach rows, and A can erase their own runs", async () => {
+  for (const table of COACH_TABLES) {
+    const { data: foreign } = await clientB.from(table).delete().eq("user_id", userA2.id).select("user_id");
+    assert.deepEqual(foreign ?? [], [], `B erased A's ${table}`);
+  }
+  const { data: gone, error } = await clientA2.from("coach_runs").delete().eq("id", coachRunId).select("id");
+  assert.equal(error, null, `erasure failed: ${error?.message}`);
+  assert.equal((gone ?? []).length, 1);
+});
 console.log("\nfull-cascade verification (delete userA2 → everything goes)");
 
 await test("deleting userA2 cascades through sessions / sets / cardio / wellness / region_state / coach tables", async () => {
@@ -517,11 +608,11 @@ await test("deleting userA2 cascades through sessions / sets / cardio / wellness
   // Use the admin client because RLS is now meaningless (user gone).
   const tables = [
     "sessions", "set_logs", "cardio_logs", "wellness", "region_state", "limitations",
-    "coach_memory", "coach_proposals", "garmin_activities", "garmin_sync_state",
+    "coach_memory", "coach_proposals", "garmin_activities", "garmin_sync_state", "coach_state", "coach_runs",
   ];
   for (const t of tables) {
     const col = t === "set_logs" || t === "cardio_logs" ? "session_id" : "user_id";
-    const keyless = t === "garmin_sync_state";
+    const keyless = t === "garmin_sync_state" || t === "coach_state";
     let q = admin.from(t).select(keyless ? col : "id, " + col);
     if (col === "user_id") q = q.eq("user_id", userA2.id);
     else q = q.eq("session_id", sessionAId);
