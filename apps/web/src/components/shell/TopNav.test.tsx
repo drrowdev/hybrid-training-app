@@ -60,3 +60,23 @@ describe("TopNav — mobile (<768px) cleanup", () => {
     );
   });
 });
+
+describe("TopNav — Coach tab", () => {
+  const render = (coach?: { unread: boolean }) =>
+    renderToStaticMarkup(
+      <TopNav signOutAction={async () => {}} displayName="Test User" email="test@example.com" coach={coach} />,
+    );
+  const tabsOf = (html: string) => [...html.matchAll(/data-testid="(topnav-tab-[a-z]+)"/g)].map((m) => m[1]);
+
+  it("has no Coach tab without a coach", () => {
+    expect(tabsOf(render())).toEqual(["topnav-tab-today", "topnav-tab-plan", "topnav-tab-stats", "topnav-tab-settings"]);
+  });
+
+  it("puts Coach between Programs and Stats where there is a coach, with a dot for an unread note", () => {
+    expect(tabsOf(render({ unread: false }))).toEqual([
+      "topnav-tab-today", "topnav-tab-plan", "topnav-tab-coach", "topnav-tab-stats", "topnav-tab-settings",
+    ]);
+    expect(render({ unread: false })).not.toContain("coach-unread-dot");
+    expect(render({ unread: true })).toContain("coach-unread-dot");
+  });
+});

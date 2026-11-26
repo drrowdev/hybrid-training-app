@@ -1,0 +1,104 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { CoachComposer } from "./CoachComposer";
+import { CoachOrb } from "./CoachOrb";
+import { CoachThread, type ThreadHandlers } from "./CoachThread";
+import { SeasonTimeline } from "./SeasonTimeline";
+import { useReducedMotion } from "./coach-motion";
+import type { SeasonView, StatusTone, ThreadItem } from "./coach-view";
+import styles from "./CoachPage.module.css";
+
+export type CoachPageHandlers = {
+  onWrite: () => void;
+  /** The athlete sent a message; `questionId` is the question it answers, if it answers one. */
+  onSend: (message: { text: string; questionId: string | null }) => void;
+  onDismissSuggestion: ThreadHandlers["onDismissSuggestion"];
+  onApply: ThreadHandlers["onApply"];
+  onNotNow: ThreadHandlers["onNotNow"];
+};
+
+export type CoachPageProps = {
+  status: { tone: StatusTone; text: string };
+  /** A note is being written. */
+  writing: boolean;
+  thread: ThreadItem[];
+  season: SeasonView | null;
+  /** The coach is on, so the athlete can write to it. */
+  enabled: boolean;
+  handlers: CoachPageHandlers;
+};
+
+/** The coach page: who it is and what it is doing, the conversation, the season, and the field to write in. It shows what it is given and holds only what the athlete is typing. */
+export function CoachPage({ status, writing, thread, season, enabled, handlers }: CoachPageProps): ReactElement {
+  const reduced = useReducedMotion();
+  const [quote, setQuote] = useState<{ questionId: string; text: string } | null>(null);
+  const [focusKey, setFocusKey] = useState(0);
+  const list = useRef<HTMLDivElement | null>(null);
+
+  const lastId = thread[thread.length - 1]?.id;
+  const lastKind = thread[thread.length - 1]?.kind;
+  const scrolledTo = useRef(lastId);
+  useEffect(() => {
+    if (scrolledTo.current === lastId) return;
+    scrolledTo.current = lastId;
+    // A new note is read from its top; anything else is the end of the conversation.
+    list.current?.lastElementChild?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: lastKind === "note" ? "start" : "end" });
+    // Only a new last entry scrolls; its kind is read when it arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastId, reduced]);
+
+  const onAnswer = (noteId: string, questionId: string) => {
+    const note = thread.find((item) => item.kind === "note" && item.id === noteId);
+    const text = note?.kind === "note" ? note.note.questions.find((question) => question.id === questionId)?.text : undefined;
+    if (!text) return;
+    setQuote({ questionId, text });
+    setFocusKey((key) => key + 1);
+  };
+
+  return (
+    <div className={styles.shell} data-testid="coach-page">
+      <div className={styles.page}>
+        <header className={styles.head}>
+          <CoachOrb size={56} state={writing ? "thinking" : "idle"} />
+          <div className={styles.heading}>
+            <h1 className={styles.title}>Coach</h1>
+            <div className={styles.status} data-tone={status.tone} data-testid="coach-status"><i /><span>{status.text}</span></div>
+          </div>
+          <button type="button" className={`cp-btn primary ${styles.write}`} data-testid="coach-write" onClick={handlers.onWrite} disabled={writing}>
+            {writing ? (
+              <><span className={styles.spin} aria-hidden />Writing</>
+            ) : (
+              <><span className={styles.long}>Write this week&apos;s note</span><span className={styles.short}>Write note</span></>
+            )}
+          </button>
+        </header>
+
+        <div className={styles.threadArea}>
+          <CoachThread
+            listRef={list}
+            items={thread}
+            handlers={{ onAnswer, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow }}
+          />
+        </div>
+
+        {season && <aside className={styles.rail}><SeasonTimeline view={season} /></aside>}
+      </div>
+
+      <div className={styles.dock}>
+        <div className={styles.dockInner}>
+          <CoachComposer
+            enabled={enabled}
+            quote={quote?.text ?? null}
+            focusKey={focusKey}
+            onClearQuote={() => setQuote(null)}
+            onSend={(text) => {
+              handlers.onSend({ text, questionId: quote?.questionId ?? null });
+              setQuote(null);
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

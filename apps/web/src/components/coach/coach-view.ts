@@ -1,0 +1,295 @@
+import type { Modality } from "@/lib/coach/plan-eval";
+import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
+
+/**
+ * What the coach page shows, and the pure functions that work it out from the weeks, phases and events the coach holds. Nothing here reads the database or the date: the page is given
+ * what it shows, so every state of it can be rendered from fixtures.
+ */
+
+export const MODALITIES: readonly { key: Modality; label: string }[] = [
+  { key: "strength", label: "Strength" },
+  { key: "run", label: "Running" },
+  { key: "hyrox", label: "HYROX" },
+  { key: "swim", label: "Swimming" },
+  { key: "mobility", label: "Mobility" },
+  { key: "bike", label: "Riding" },
+];
+
+export const PHASE_LABEL: Record<SkeletonKind, string> = { build: "Build", deload: "Deload", taper: "Taper", recovery: "Recovery", return: "Return" };
+
+const MODALITY_LABEL = Object.fromEntries(MODALITIES.map((m) => [m.key, m.label])) as Record<Modality, string>;
+const MINUS = "\u2212";
+const DAY_MS = 86_400_000;
+const WEEK_MS = 7 * DAY_MS;
+
+/** A calendar day (YYYY-MM-DD) as the label the athlete reads, in their own date format. */
+export type DayLabel = (ymd: string) => string;
+
+const dayMs = (ymd: string): number => {
+  const [y = NaN, m = NaN, d = NaN] = ymd.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+};
+const addDays = (ymd: string, days: number): string => new Date(dayMs(ymd) + days * DAY_MS).toISOString().slice(0, 10);
+const round = (value: number): number => Math.round(value * 100) / 100;
+const round3 = (value: number): number => Math.round(value * 1000) / 1000;
+
+/* ─────────── last week ─────────── */
+
+export type LastWeekInput = { modality: Modality; did: number; planned: number }[];
+export type LastWeekRowView = { modality: Modality; label: string; did: number; planned: number; didPct: number; plannedPct: number };
+export type LastWeekView = { rows: LastWeekRowView[]; did: number; planned: number };
+
+/** What they did against what was planned, per modality, on one scale. Modalities with no minutes either way are left out; null when there is nothing to show. */
+export function lastWeekView(input: LastWeekInput): LastWeekView | null {
+  const rows = MODALITIES.flatMap(({ key }) => {
+    const found = input.find((row) => row.modality === key);
+    return found && (found.did > 0 || found.planned > 0) ? [found] : [];
+  });
+  if (rows.length === 0) return null;
+  const scale = Math.max(1, ...rows.flatMap((row) => [row.did, row.planned]));
+  return {
+    rows: rows.map((row) => ({ ...row, label: MODALITY_LABEL[row.modality], didPct: round((row.did / scale) * 100), plannedPct: round((row.planned / scale) * 100) })),
+    did: rows.reduce((sum, row) => sum + row.did, 0),
+    planned: rows.reduce((sum, row) => sum + row.planned, 0),
+  };
+}
+
+/* ─────────── the weeks ahead ─────────── */
+
+export type AheadWeekInput = { weekStart: string; kind: SkeletonKind; total: number; was: number | null; minutes: Partial<Record<Modality, number>> };
+export type DeltaView = { label: string; tone: "up" | "down" | "same" };
+export type AheadWeekView = {
+  key: string;
+  kind: SkeletonKind;
+  kindLabel: string;
+  dateLabel: string;
+  total: number;
+  was: number | null;
+  heightPct: number;
+  wasPct: number | null;
+  delta: DeltaView | null;
+  segments: { modality: Modality; label: string; minutes: number; sharePct: number }[];
+};
+export type AheadView = { weeks: AheadWeekView[]; legend: { modality: Modality; label: string }[] };
+
+/** The change from what the week was before, as it is written: +95, −40, ±0. */
+export function deltaOf(total: number, was: number | null): DeltaView | null {
+  if (was === null) return null;
+  const diff = Math.round(total - was);
+  if (diff === 0) return { label: "±0", tone: "same" };
+  return diff > 0 ? { label: `+${diff}`, tone: "up" } : { label: `${MINUS}${Math.abs(diff)}`, tone: "down" };
+}
+
+/** The weeks as stacked bars on one scale, with the week before drawn as an outline. Null when there are no weeks. */
+export function aheadView(weeks: AheadWeekInput[], day: DayLabel): AheadView | null {
+  if (weeks.length === 0) return null;
+  const scale = Math.max(1, ...weeks.flatMap((week) => (week.was === null ? [week.total] : [week.total, week.was])));
+  const used = new Set<Modality>();
+  const views = weeks.map((week): AheadWeekView => {
+    const parts = MODALITIES.flatMap(({ key }) => ((week.minutes[key] ?? 0) > 0 ? [{ modality: key, minutes: week.minutes[key] ?? 0 }] : []));
+    const sum = parts.reduce((total, part) => total + part.minutes, 0) || 1;
+    parts.forEach((part) => used.add(part.modality));
+    return {
+      key: week.weekStart,
+      kind: week.kind,
+      kindLabel: PHASE_LABEL[week.kind],
+      dateLabel: day(week.weekStart),
+      total: week.total,
+      was: week.was,
+      heightPct: round((week.total / scale) * 100),
+      wasPct: week.was === null ? null : round((week.was / scale) * 100),
+      delta: deltaOf(week.total, week.was),
+      segments: parts.map((part) => ({ ...part, label: MODALITY_LABEL[part.modality], sharePct: round((part.minutes / sum) * 100) })),
+    };
+  });
+  return { weeks: views, legend: MODALITIES.filter(({ key }) => used.has(key)).map(({ key, label }) => ({ modality: key, label })) };
+}
+
+/** "Next four weeks", for however many weeks the note carries. */
+export function aheadCaption(count: number): string {
+  const words = ["", "Next week", "Next two weeks", "Next three weeks", "Next four weeks", "Next five weeks", "Next six weeks"];
+  return words[count] || `Next ${count} weeks`;
+}
+
+/* ─────────── the season ─────────── */
+
+export type SeasonInput = {
+  weeks: { weekStart: string; total: number }[];
+  phases: { role: SkeletonKind; from: string; until: string; objective: string }[];
+  events: { name: string; date: string }[];
+  /** The athlete's own day. */
+  today: string;
+};
+export type SeasonBandView = {
+  key: string;
+  /** Null for weeks no phase holds: shown as a gap, not as a phase. */
+  kind: SkeletonKind | null;
+  kindLabel: string;
+  weeks: number;
+  fromLabel: string;
+  untilLabel: string;
+  objective: string;
+  /** "Now" when today is inside the phase, "Next" when it is the first one after today. */
+  lead: "Now" | "Next" | null;
+};
+export type SeasonEventView = { key: string; name: string; dateLabel: string; at: number; align: "start" | "center" | "end"; lane: number };
+export type SeasonView = {
+  totals: number[];
+  bands: SeasonBandView[];
+  events: SeasonEventView[];
+  /** Where today falls along the season, 0 to 1. */
+  nowAt: number;
+  /** The band the info line starts on. */
+  firstBand: number;
+  legend: SkeletonKind[];
+  weekCount: number;
+};
+
+const CHART_W = 320;
+const CHART_H = 92;
+/** What an event label takes along the season: the width of the card's chart, a monospace character at the label's size, and the space kept between two labels. */
+const CHART_PX = 308;
+const LABEL_CHAR_PX = 6.3;
+const LABEL_GAP_PX = 10;
+const MAX_EVENT_ROWS = 3;
+
+/** The weekly total as a smooth area: the line, and the same line closed to the base. A week sits at the middle of its own width so it lines up with the phase bands below. */
+export function seasonPath(totals: number[]): { line: string; fill: string } {
+  const n = totals.length;
+  if (n === 0) return { line: "", fill: "" };
+  const top = Math.max(1, ...totals) * 1.05;
+  const y = (total: number) => round(CHART_H - 6 - (Math.max(0, total) / top) * (CHART_H - 18));
+  const points: [number, number][] = [[0, y(totals[0] ?? 0)], ...totals.map((total, i): [number, number] => [round(((i + 0.5) / n) * CHART_W), y(total)]), [CHART_W, y(totals[n - 1] ?? 0)]];
+  let line = `M${points[0]![0]},${points[0]![1]}`;
+  for (let i = 1; i < points.length; i++) {
+    const [x0, y0] = points[i - 1]!;
+    const [x1, y1] = points[i]!;
+    const mid = round((x0 + x1) / 2);
+    line += ` C${mid},${y0} ${mid},${y1} ${x1},${y1}`;
+  }
+  return { line, fill: `${line} L${CHART_W},${CHART_H} L0,${CHART_H} Z` };
+}
+
+/** Where a day falls along the weeks, as a number of weeks from the first one's start; null when it is outside them. */
+function positionOf(weeks: SeasonInput["weeks"], ymd: string): number | null {
+  const at = dayMs(ymd);
+  for (let i = 0; i < weeks.length; i++) {
+    const start = dayMs(weeks[i]!.weekStart);
+    if (at >= start && at < start + WEEK_MS) return i + (at - start) / WEEK_MS;
+  }
+  return null;
+}
+
+/** The season as the page draws it: the weekly area, the phases as bands, the events along it, and where today is. Null when there are no weeks. */
+export function seasonView(input: SeasonInput, day: DayLabel): SeasonView | null {
+  const { weeks } = input;
+  if (weeks.length === 0) return null;
+  const phaseOf = weeks.map((week) => input.phases.findIndex((phase) => week.weekStart >= phase.from && week.weekStart <= phase.until));
+
+  const bands: SeasonBandView[] = [];
+  for (let i = 0; i < weeks.length; ) {
+    let j = i;
+    while (j + 1 < weeks.length && phaseOf[j + 1] === phaseOf[i]) j++;
+    const phase = phaseOf[i]! >= 0 ? input.phases[phaseOf[i]!]! : null;
+    const from = weeks[i]!.weekStart;
+    const until = addDays(weeks[j]!.weekStart, 6);
+    bands.push({
+      key: `${from}:${phase?.role ?? "gap"}`,
+      kind: phase?.role ?? null,
+      kindLabel: phase ? PHASE_LABEL[phase.role] : "",
+      weeks: j - i + 1,
+      fromLabel: day(from),
+      untilLabel: day(until),
+      objective: phase?.objective ?? "",
+      lead: input.today >= from && input.today <= until ? "Now" : null,
+    });
+    i = j + 1;
+  }
+  const current = bands.findIndex((band) => band.lead === "Now");
+  const firstBand = current >= 0 ? current : Math.max(0, bands.findIndex((band) => band.kind !== null));
+  if (current < 0 && input.today < weeks[0]!.weekStart && bands[firstBand]) bands[firstBand] = { ...bands[firstBand]!, lead: "Next" };
+
+  const placed = input.events.flatMap((event) => {
+    const where = positionOf(weeks, event.date);
+    return where === null ? [] : [{ event, at: round3(where / weeks.length), dateLabel: day(event.date) }];
+  }).sort((a, b) => a.at - b.at);
+  // A label goes on the first row where the one before it has ended, so labels never sit on top of each other; when every row is taken it goes where the overlap is least.
+  const rows: number[] = [];
+  const events = placed.map(({ event, at, dateLabel }, i): SeasonEventView => {
+    const align = i === 0 && at < 0.15 ? "start" : i === placed.length - 1 && at > 0.85 ? "end" : "center";
+    const width = (Math.max(event.name.length, dateLabel.length) * LABEL_CHAR_PX + LABEL_GAP_PX) / CHART_PX;
+    const left = align === "start" ? Math.max(0, at - 0.04) : align === "end" ? 1 - width : at - width / 2;
+    let lane = rows.findIndex((end) => end <= left);
+    if (lane < 0) lane = rows.length < MAX_EVENT_ROWS ? rows.length : rows.indexOf(Math.min(...rows));
+    rows[lane] = left + width;
+    return { key: `${event.date}:${event.name}`, name: event.name, dateLabel, at, lane, align };
+  });
+
+  const todayAt = positionOf(weeks, input.today);
+  const nowAt = todayAt !== null ? round3(todayAt / weeks.length) : input.today < weeks[0]!.weekStart ? 0 : 1;
+  const kinds = bands.flatMap((band) => (band.kind ? [band.kind] : []));
+  return {
+    totals: weeks.map((week) => week.total),
+    bands,
+    events,
+    nowAt,
+    firstBand,
+    legend: (Object.keys(PHASE_LABEL) as SkeletonKind[]).filter((kind) => kinds.includes(kind)),
+    weekCount: weeks.length,
+  };
+}
+
+/* ─────────── the thread ─────────── */
+
+export type NoteView = {
+  /** "Week of 16 Nov". */
+  eyebrow: string;
+  /** The coach changed the plan in this note. */
+  planUpdated: boolean;
+  paragraphs: string[];
+  last: LastWeekView | null;
+  ahead: AheadView | null;
+  questions: { id: string; text: string; answered: boolean }[];
+  suggestion: { text: string; dismissed: boolean } | null;
+};
+
+export type PreviewView = {
+  title: string;
+  lines: { tone: "ok" | "ask"; text: string }[];
+  /** Why the change cannot be applied, when it cannot. */
+  blocked: string | null;
+  ahead: AheadView | null;
+  /** One figure worth stating, as a label and its value: "Week of 7 Dec", "445 → 295 min". */
+  fact: { label: string; value: string } | null;
+  status: "open" | "applied" | "dismissed";
+};
+
+export type ThreadItem =
+  | { kind: "divider"; id: string; label: string; tone?: "accent" }
+  | { kind: "earlier"; id: string; eyebrow: string; answered: number; text: string }
+  | { kind: "note"; id: string; note: NoteView; reveal: boolean; unread: boolean }
+  | { kind: "athlete"; id: string; text: string; quote: string | null }
+  | { kind: "typing"; id: string }
+  | { kind: "preview"; id: string; preview: PreviewView }
+  | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string }
+  | { kind: "off"; id: string };
+
+export type StatusTone = "ok" | "busy" | "off" | "limit";
+
+/* ─────────── small helpers the components share ─────────── */
+
+export const splitWords = (text: string): string[] => text.split(/\s+/).filter(Boolean);
+/** How long a note takes to appear word by word, for the number of words in it. */
+export const revealMs = (words: number): number => Math.min(2800, words * 26) + 400;
+export const wordDelayMs = (words: number): number => Math.min(26, 2800 / Math.max(1, words));
+
+/** "$0.64 of $5". */
+export function formatSpend(spentUsd: number, capUsd: number): string {
+  const cap = Number.isInteger(capUsd) ? String(capUsd) : capUsd.toFixed(2);
+  return `$${spentUsd.toFixed(2)} of $${cap}`;
+}
+/** How much of the monthly limit is used, 0 to 100. */
+export const spendPct = (spentUsd: number, capUsd: number): number => (capUsd > 0 ? Math.max(0, Math.min(100, (spentUsd / capUsd) * 100)) : 100);
+
+/** "1 question", "3 questions". */
+export const questionCount = (count: number): string => `${count} ${count === 1 ? "question" : "questions"}`;

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { AppShell } from "@/components/shell/AppShell";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { TodayDashboard, type TodayWorkout } from "@/components/today/TodayDashboard";
@@ -53,7 +54,7 @@ const actions = {
   updateNotesAction: async () => ({ error: "Actions are unavailable in this fixture." }),
 };
 
-export function TodayPreview({ month }: { month: boolean }) {
+export function TodayPreview({ month, prompt = null }: { month: boolean; prompt?: ReactNode }) {
   const preview = { sessions, today, currentWeekIndex: 2, weeks: 8, logHrefBase: "/app/sessions/start",
     ...actions, startSessionAction: unavailable };
   return <CommandPaletteProvider indices={{ pages: [], movements: [], blocks: [], sessions: [], events: [] }}>
@@ -69,7 +70,7 @@ export function TodayPreview({ month }: { month: boolean }) {
         <TrainingMonth today={today} workouts={workouts} preview={preview} />
       </div>
         : <TodayDashboard today={today} workouts={workouts.filter((workout) => workout.date === today)}
-          weekWorkouts={workouts} hasProgram multiplePrograms prompt={null}
+          weekWorkouts={workouts} hasProgram multiplePrograms prompt={prompt} promptPlacement="after-workouts"
           quickWorkout={<QuickWorkoutCard variant="planned" recent={[]} startStrength={unavailable}
             repeatRecent={unavailable} previewStrength={unavailable} generateStrength={unavailable}
             previewHyrox={unavailable} generateHyrox={unavailable} hyroxStationDefaults={[]} />}

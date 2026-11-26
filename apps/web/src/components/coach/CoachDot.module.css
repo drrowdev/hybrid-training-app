@@ -1,0 +1,26 @@
+.dot {
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--cp-accent);
+  box-shadow: 0 0 0 2px var(--cp-bg-elevated);
+  pointer-events: none;
+}
+.dot::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border: 2px solid var(--cp-accent);
+  border-radius: 50%;
+  animation: ping 1.8s ease-out 3;
+}
+@keyframes ping {
+  from { transform: scale(1); opacity: 0.9; }
+  to { transform: scale(2.6); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot::after { animation: none; opacity: 0; }
+}

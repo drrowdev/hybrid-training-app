@@ -3,7 +3,8 @@
 /**
  * BottomTabBar — mobile-only fixed bottom navigation.
  *
- * Four equal-width tabs (Today / Plan / Stats / More). The "More" tab
+ * Four equal-width tabs (Today / Plan / Stats / More), five with Coach
+ * between Programs and Stats when there is a coach. The "More" tab
  * points at /app/settings, the card-grid hub that mirrors the desktop
  * avatar dropdown.
  *
@@ -14,6 +15,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode } from "react";
+import { CoachDot } from "@/components/coach/CoachDot";
+import { IconCoach } from "@/components/coach/CoachIcons";
+import type { CoachNav } from "@/components/shell/coach-nav";
 import { hapticTick } from "@/lib/feedback";
 
 type Tab = {
@@ -22,6 +26,8 @@ type Tab = {
   testid: string;
   match: (p: string) => boolean;
   icon: ReactNode;
+  /** A dot on the tab, for a note not yet read. */
+  dot?: boolean;
 };
 
 const ICON_SIZE = 22;
@@ -137,8 +143,23 @@ const TABS: Tab[] = [
 
 export function BottomTabBar({
   hapticsEnabled = true,
-}: { hapticsEnabled?: boolean } = {}) {
+  coach = null,
+}: { hapticsEnabled?: boolean; coach?: CoachNav | null } = {}) {
   const pathname = usePathname() ?? "/app";
+  const tabs: Tab[] = coach
+    ? [
+        ...TABS.slice(0, 2),
+        {
+          href: "/app/coach",
+          label: "Coach",
+          testid: "bottomtab-coach",
+          icon: <IconCoach size={ICON_SIZE} />,
+          match: (p) => p.startsWith("/app/coach"),
+          dot: coach.unread,
+        },
+        ...TABS.slice(2),
+      ]
+    : TABS;
 
   return (
     <nav
@@ -152,7 +173,7 @@ export function BottomTabBar({
         bottom: 0,
         zIndex: 40,
         display: "grid",
-        gridTemplateColumns: "repeat(4, 1fr)",
+        gridTemplateColumns: `repeat(${tabs.length}, 1fr)`,
         background: "var(--cp-bg-elevated)",
         borderTop: "1px solid var(--cp-border)",
         paddingBottom: "env(safe-area-inset-bottom)",
@@ -161,7 +182,7 @@ export function BottomTabBar({
         backdropFilter: "blur(12px)",
       }}
     >
-      {TABS.map((t) => {
+      {tabs.map((t) => {
         const active = t.match(pathname);
         return (
           <Link
@@ -187,6 +208,7 @@ export function BottomTabBar({
               borderRadius: 15, background: active ? "var(--cp-accent-soft)" : "transparent",
               color: active ? "var(--cp-accent)" : undefined, lineHeight: 0, position: "relative" }}>
               {t.icon}
+              {t.dot && !active && <CoachDot />}
             </span>
             <span
               style={{

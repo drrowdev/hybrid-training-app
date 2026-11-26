@@ -1,0 +1,164 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { CoachPage } from "@/components/coach/CoachPage";
+import { CoachSettingsCard } from "@/components/coach/CoachSettingsCard";
+import { CoachTeaser } from "@/components/coach/CoachTeaser";
+import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
+import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
+import { AppShell } from "@/components/shell/AppShell";
+import { TodayPreview } from "../today-preview/preview";
+import { AWAY_TOTAL, BASE_TOTALS, earlier, noteView, previewView, season, SCENARIOS, type Scenario } from "./fixtures";
+
+type State = {
+  items: ThreadItem[];
+  writing: boolean;
+  status: { tone: StatusTone; text: string };
+  enabled: boolean;
+  hasNew: boolean;
+  limit: boolean;
+  totals: number[];
+};
+
+const OK = { tone: "ok" as const, text: "Week of 16 Nov" };
+const unavailable = async (): Promise<void> => { throw new Error("Actions are unavailable in this fixture."); };
+const indices = { pages: [], movements: [], blocks: [], sessions: [], events: [] };
+
+const readyItems = (unread: boolean): ThreadItem[] => [
+  ...earlier(),
+  { kind: "divider", id: "d-note", label: "Tue 24 Nov" },
+  { kind: "note", id: "note-1", note: noteView(), reveal: false, unread },
+];
+
+function initial(scenario: Scenario): State {
+  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS };
+  switch (scenario) {
+    case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
+    case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
+    case "off": return { ...base, items: [...earlier(), { kind: "off", id: "off-0" }], enabled: false, status: { tone: "off", text: "Coach is off" } };
+    case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
+    default: return base;
+  }
+}
+
+function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
+  const [state, setState] = useState(() => initial(scenario));
+  const ids = useRef(0);
+  const timers = useRef<number[]>([]);
+  const started = useRef(false);
+  const id = (prefix: string) => `${prefix}-${++ids.current}`;
+  const later = (ms: number, run: () => void) => { timers.current.push(window.setTimeout(run, ms)); };
+  const add = (...items: ThreadItem[]) => setState((s) => ({ ...s, items: [...s.items, ...items] }));
+  useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
+
+  const write = () => {
+    if (state.writing) return;
+    if (!state.enabled) return add({ kind: "off", id: id("off") });
+    if (state.limit) return add({ kind: "notice", id: id("limit"), tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." });
+    if (!state.hasNew) return add({ kind: "notice", id: id("nothing"), tone: "plain", text: "Nothing new since the last note." });
+    const typing = id("typing");
+    const divider = id("d");
+    const note = id("note");
+    setState((s) => ({ ...s, writing: true, status: { tone: "busy", text: "Writing note" }, items: [...s.items, { kind: "typing", id: typing }] }));
+    later(3500, () => setState((s) => ({
+      ...s,
+      writing: false,
+      hasNew: false,
+      status: OK,
+      items: [...s.items.filter((item) => item.id !== typing), { kind: "divider", id: divider, label: "Tue 24 Nov" }, { kind: "note", id: note, note: noteView(), reveal: true, unread: false }],
+    })));
+  };
+
+  const send = ({ text, questionId }: { text: string; questionId: string | null }) => {
+    const me = id("me");
+    const typing = id("typing");
+    const preview = id("preview");
+    const quote = state.items.flatMap((item) => (item.kind === "note" ? item.note.questions : [])).find((question) => question.id === questionId)?.text ?? null;
+    const kind = questionId ? "answer" : /move|postpone|resched|later|earlier/i.test(text) ? "blocked" : "travel";
+    setState((s) => ({
+      ...s,
+      items: [
+        ...s.items.map((item) => item.kind === "note" && questionId ? { ...item, note: { ...item.note, questions: item.note.questions.map((q) => (q.id === questionId ? { ...q, answered: true } : q)) } } : item),
+        { kind: "athlete", id: me, text, quote },
+        { kind: "typing", id: typing },
+      ],
+    }));
+    later(1900, () => setState((s) => ({ ...s, items: [...s.items.filter((item) => item.id !== typing), { kind: "preview", id: preview, preview: previewView(kind) }] })));
+  };
+
+  const setPreview = (previewId: string, status: "applied" | "dismissed") =>
+    setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "preview" && item.id === previewId ? { ...item, preview: { ...item.preview, status } } : item)) }));
+
+  const apply = async (previewId: string) => {
+    await new Promise((resolve) => later(800, () => resolve(null)));
+    const travel = state.items.some((item) => item.kind === "preview" && item.id === previewId && item.preview.title === "Plan change");
+    setPreview(previewId, "applied");
+    if (travel) {
+      const label = id("d");
+      setState((s) => ({ ...s, totals: s.totals.map((total, i) => (i === 1 ? AWAY_TOTAL : total)), items: [...s.items, { kind: "divider", id: label, label: `Week of 7 Dec is now ${AWAY_TOTAL} min`, tone: "accent" }] }));
+    }
+  };
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    if (scenario === "arriving" || scenario === "nothing") later(600, write);
+    if (scenario === "reply") later(500, () => send({ text: "I'm travelling 7 to 13 December with no gym or pool.", questionId: null }));
+    if (scenario === "blocked") later(500, () => send({ text: "Move the hybrid race to 23 April.", questionId: null }));
+    // Each scenario starts once, with the handlers of the first render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const view = useMemo(() => season(state.totals), [state.totals]);
+  return (
+    <CoachPage
+      status={state.status}
+      writing={state.writing}
+      thread={state.items}
+      season={view}
+      enabled={state.enabled}
+      handlers={{
+        onWrite: write,
+        onSend: send,
+        onDismissSuggestion: () => setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "note" && item.note.suggestion ? { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } } : item)) })),
+        onApply: apply,
+        onNotNow: (previewId) => setPreview(previewId, "dismissed"),
+      }}
+    />
+  );
+}
+
+function SettingsScenario(): ReactElement {
+  const [shared, setShared] = useState(true);
+  return (
+    <div style={{ display: "grid", gap: 16, maxWidth: 560 }}>
+      <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700 }}>Settings</h1>
+      <CoachSettingsCard shared={shared} spentUsd={0.64} capUsd={5} onToggle={setShared} />
+    </div>
+  );
+}
+
+function DevBar({ scenario }: { scenario: Scenario }): ReactElement {
+  return (
+    <nav aria-label="Fixture states" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 16, font: "500 11px var(--cp-font-mono)" }}>
+      {SCENARIOS.map((name) => (
+        <Link key={name} href={`?state=${name}`} style={{ padding: "4px 8px", border: "1px solid var(--cp-border)", borderRadius: 6, background: name === scenario ? "var(--cp-accent-soft)" : "var(--cp-surface)", color: name === scenario ? "var(--cp-accent)" : "var(--cp-text-soft)" }}>{name}</Link>
+      ))}
+    </nav>
+  );
+}
+
+export function CoachPreview({ scenario }: { scenario: Scenario }): ReactElement {
+  if (scenario === "today") {
+    return <TodayPreview month={false} prompt={<CoachTeaser href="#" eyebrow="Week of 16 Nov" text="You did 345 of the 400 planned minutes. Lifting ran ahead of plan; the ride and most of the HYROX work didn't happen." questions={2} unread />} />;
+  }
+  return (
+    <CommandPaletteProvider indices={indices}>
+      <AppShell signOutAction={unavailable} displayName="Preview" email="preview@example.com" hapticsEnabled={false} coach={{ unread: scenario === "ready" }}>
+        <DevBar scenario={scenario} />
+        {scenario === "settings" ? <SettingsScenario /> : <CoachScenario key={scenario} scenario={scenario} />}
+      </AppShell>
+    </CommandPaletteProvider>
+  );
+}

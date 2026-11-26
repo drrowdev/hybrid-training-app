@@ -1,0 +1,114 @@
+.orb {
+  --s: 40px;
+  position: relative;
+  width: var(--s);
+  height: var(--s);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.orb::before {
+  content: "";
+  position: absolute;
+  inset: -38%;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--cp-accent) 40%, transparent), transparent 62%);
+  opacity: 0.45;
+  animation: breathe 5s ease-in-out infinite;
+  pointer-events: none;
+}
+.orb svg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.diamond {
+  fill: color-mix(in srgb, var(--cp-accent) 9%, var(--cp-surface));
+  stroke: var(--cp-accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: orbscale 5s ease-in-out infinite;
+}
+.sweep {
+  fill: none;
+  stroke: var(--cp-accent-hover);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-dasharray: 0 100;
+  opacity: 0;
+}
+.cross {
+  stroke: var(--cp-accent);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  fill: none;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.orb[data-state="thinking"]::before {
+  animation: breathe 1.5s ease-in-out infinite;
+  opacity: 0.7;
+}
+.orb[data-state="thinking"] .sweep {
+  opacity: 1;
+  stroke-dasharray: 16 84;
+  animation: sweep 1.5s linear infinite;
+}
+.orb[data-state="thinking"] .cross {
+  animation: crosspulse 1.2s ease-in-out infinite;
+}
+.orb[data-state="speaking"]::before {
+  animation: speak 0.9s ease-in-out infinite;
+}
+.orb[data-attention]::after {
+  content: "";
+  position: absolute;
+  inset: 19%;
+  border: 2px solid var(--cp-accent);
+  border-radius: 4%;
+  transform: rotate(45deg);
+  opacity: 0;
+  animation: ping 1.7s ease-out 3;
+  pointer-events: none;
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(0.92); opacity: 0.35; }
+  50% { transform: scale(1.06); opacity: 0.6; }
+}
+@keyframes orbscale {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+}
+@keyframes sweep {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -100; }
+}
+@keyframes crosspulse {
+  0%, 100% { opacity: 0.55; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+@keyframes speak {
+  0%, 100% { transform: scale(0.96); opacity: 0.5; }
+  50% { transform: scale(1.14); opacity: 0.85; }
+}
+@keyframes ping {
+  from { transform: rotate(45deg) scale(1); opacity: 0.8; }
+  to { transform: rotate(45deg) scale(1.9); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb::before,
+  .orb[data-state="thinking"]::before,
+  .orb[data-state="speaking"]::before,
+  .diamond,
+  .orb[data-state="thinking"] .sweep,
+  .orb[data-state="thinking"] .cross,
+  .orb[data-attention]::after {
+    animation: none;
+  }
+  .orb[data-attention]::after { opacity: 0; }
+}
