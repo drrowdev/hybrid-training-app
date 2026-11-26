@@ -263,8 +263,8 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
   const updateWeek = (patch: Partial<AuthoredWeek>) => update({ ...definition, weeks: definition.weeks.map((entry, index) => index === weekIndex ? { ...entry, ...patch } : entry) });
   const setWeekType = (type: AuthoredWeek["type"]) => update({ ...definition, weeks: definition.weeks.map((entry, index) => {
     if (index !== weekIndex) return entry;
-    const { after: _after, stepKg: _stepKg, ...rest } = entry;
-    return { ...rest, type, fewer: type === "Deload", ...(type === "Test" ? { after: "updateFromLoggedSet" as const } : {}) };
+    const { after: _after, stepKg: _stepKg, lowerStepKg: _lowerStepKg, ...rest } = entry;
+    return { ...rest, type, fewer: type === "Deload", ...(type === "Test" ? { sets: "1", reps: "3", pct: 87.5, after: "updateFromLoggedSet" as const } : {}) };
   }) });
   const setWorkout = (workout: AuthoredWorkout) => update({ ...definition, workouts: normalizeAuthoredSlots(definition.workouts.some((entry) => entry.id === workout.id)
     ? definition.workouts.map((entry) => entry.id === workout.id ? workout : entry) : [...definition.workouts, workout]) });
@@ -430,16 +430,20 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
       {week.type === "Test" && <>
         <Field label="Then"><select className={`${styles.select} ${styles.thenSelect}`} value={week.after ?? "keep"} onChange={(event) => {
           const after = event.target.value as NonNullable<AuthoredWeek["after"]>;
-          const { stepKg: _stepKg, ...rest } = week;
+          const { stepKg: _stepKg, lowerStepKg: _lowerStepKg, ...rest } = week;
           update({ ...definition, weeks: definition.weeks.map((entry, index) => index === weekIndex
-            ? { ...rest, after, ...(after === "fixedIncrease" ? { stepKg: week.stepKg ?? 2.5 } : {}) } : entry) });
+            ? { ...rest, after, ...(after === "fixedIncrease" ? { stepKg: 1.25, lowerStepKg: 2.5 } : {}) } : entry) });
         }}>
           <option value="updateFromLoggedSet">Update 1RM from logged set</option>
           <option value="fixedIncrease">Increase 1RM by a set amount</option>
           <option value="keep">Keep 1RM</option>
         </select></Field>
-        {week.after === "fixedIncrease" && <Field label="Increase (kg)"><input className={styles.input} type="number" inputMode="decimal" min={0.5} max={50} step="0.5"
-          value={week.stepKg ?? ""} onChange={(event) => updateWeek({ stepKg: Number(event.target.value) })} /></Field>}
+        {week.after === "fixedIncrease" && <>
+          <Field label="Upper body (kg)"><input className={styles.input} type="number" inputMode="decimal" min={0.25} max={50} step="0.25"
+            value={week.stepKg ?? ""} onChange={(event) => updateWeek({ stepKg: Number(event.target.value) })} /></Field>
+          <Field label="Lower body (kg)"><input className={styles.input} type="number" inputMode="decimal" min={0.25} max={50} step="0.25"
+            value={week.lowerStepKg ?? week.stepKg ?? ""} onChange={(event) => updateWeek({ lowerStepKg: Number(event.target.value) })} /></Field>
+        </>}
       </>}
       {week.type === "Deload" && <label className={styles.builderCheck}><input type="checkbox" checked={week.fewer ?? false} onChange={(event) => updateWeek({ fewer: event.target.checked })} />Other exercises: one set fewer</label>}
       <button type="button" className={styles.inlineLink} onClick={() => setEditWeek(false)}>Done</button>

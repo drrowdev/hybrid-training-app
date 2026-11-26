@@ -102,6 +102,7 @@ const authoredProgramV2Schema = authoredProgramV1Schema.extend({
     pct: z.number().positive().max(100), fewer: z.boolean().optional(),
     after: z.enum(["updateFromLoggedSet", "fixedIncrease", "keep"]).optional(),
     stepKg: z.number().positive().max(50).optional(),
+    lowerStepKg: z.number().positive().max(50).optional(),
   }).strict()).min(1).max(16),
   workouts: z.array(authoredWorkoutV2Schema).min(1).max(14),
 }).strict();

@@ -141,6 +141,7 @@ describe("DC-K4 authored test-week rule", () => {
   it("DC-K4: only a Test week with a usable rule yields one", () => {
     expect(authoredTestRule(test({ after: "updateFromLoggedSet" }))).toEqual({ after: "updateFromLoggedSet" });
     expect(authoredTestRule(test({ after: "fixedIncrease", stepKg: 5 }))).toEqual({ after: "fixedIncrease", stepKg: 5 });
+    expect(authoredTestRule(test({ after: "fixedIncrease", stepKg: 1.25, lowerStepKg: 2.5 }))).toEqual({ after: "fixedIncrease", stepKg: 1.25, lowerStepKg: 2.5 });
     expect(authoredTestRule(test({ after: "fixedIncrease" }))).toBeNull();
     expect(authoredTestRule(test({ after: "keep" }))).toBeNull();
     expect(authoredTestRule(test())).toBeNull();

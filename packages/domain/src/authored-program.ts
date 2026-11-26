@@ -14,7 +14,7 @@ export type MovementDose =
 export type AuthoredLoad = { kind: "pct" | "kg" | "rir"; value: number | string };
 export type AuthoredTestAfter = "updateFromLoggedSet" | "fixedIncrease" | "keep";
 /** What a logged test set does to the account 1RM. "keep" is never marked. */
-export type AuthoredTestRule = { after: "updateFromLoggedSet" } | { after: "fixedIncrease"; stepKg: number };
+export type AuthoredTestRule = { after: "updateFromLoggedSet" } | { after: "fixedIncrease"; stepKg: number; lowerStepKg?: number };
 
 export interface AuthoredWeek {
   type: "Build" | "Deload" | "Test";
@@ -24,6 +24,7 @@ export interface AuthoredWeek {
   fewer?: boolean;
   after?: AuthoredTestAfter;
   stepKg?: number;
+  lowerStepKg?: number;
 }
 export interface AuthoredMovementOverride {
   sets?: string;
@@ -330,7 +331,8 @@ export function authoredTestRule(week: AuthoredWeek | undefined): AuthoredTestRu
   if (week?.type !== "Test") return null;
   if (week.after === "updateFromLoggedSet") return { after: "updateFromLoggedSet" };
   if (week.after === "fixedIncrease" && typeof week.stepKg === "number" && Number.isFinite(week.stepKg) && week.stepKg > 0) {
-    return { after: "fixedIncrease", stepKg: week.stepKg };
+    const lower = week.lowerStepKg;
+    return { after: "fixedIncrease", stepKg: week.stepKg, ...(typeof lower === "number" && Number.isFinite(lower) && lower > 0 ? { lowerStepKg: lower } : {}) };
   }
   return null;
 }
