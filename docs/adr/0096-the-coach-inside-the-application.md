@@ -49,8 +49,8 @@ plan tier's price per token); a failed call still costs what it cost and is coun
 
 **Read with the athlete's own client.** The export the coach reads is the personal export (`buildPersonalExport`, lifted
 unchanged out of `GET /api/me/export` and pinned by its contract test), which relies on row-level security to scope every
-read to the athlete. The coach runs from the athlete's session and not from a scheduled job with an admin client, which
-would have to filter every table by user itself.
+read to the athlete. The coach runs from the athlete's session and not from a job with an admin client, which
+would have to filter every table by user itself; a run with no browser asks for a session of its own (see "The scheduled run").
 
 ## The page
 
@@ -212,9 +212,37 @@ step from a week above the range is a planning-policy decision, which the note n
 hold, and does not make. And a note written on a Monday leaves the week in progress unplanned: the plan starts on the next
 Monday after the day it is written, so only a note written on the Sunday the week ends starts the plan the next day.
 
+## The scheduled run
+
+**A note on Sunday evening, with no one pressing the button.** Vercel Cron calls `GET /api/cron/coach-note` at 19:00 UTC on
+Sundays (the evening in the owner's timezone; a cron has no timezone of its own), when the week of the plan is over and the
+plan starts the next day. It is authorised like the other cron routes (`Authorization: Bearer $CRON_SECRET`), takes the
+athlete from `GARMIN_PERSONAL_USER_ID`, the application's one personal account, and does what the button does
+(`writeNoteRequest`): nothing is read until the athlete has a coach and has chosen to share, and the model is asked only
+when a week of the plan is over and the day has no note yet. A note the athlete wrote themselves is found done, and once
+Sunday's note is written a run on another day finds nothing new; a run after a missed Sunday writes the note then, which
+leaves the week in progress unplanned (see "When a note can be written").
+
+**A session of the athlete's own, asked for and ended.** The export is read with the athlete's own client so that row-level
+security scopes every read, which a job with the service role would have to do by hand for every table. With no browser,
+there is no session, so the service role asks for a one-time sign-in for the athlete's address (`generateLink`, which sends
+no email), the public key exchanges it for an access token (`verifyOtp`), a client that sends that token reads the export,
+and the session is ended with a local sign-out whatever happens. The token lives only in that function and in the client
+made from it, and is never logged or returned. Only the run is kept with the service role, as for the button. This changes
+no policy and no table, and reaches only the account named in the environment; the sign-in is for an address the athlete
+already signs in with. Two settings to check before the first run: Auth, Sessions, "single session per user" must be off,
+or each Sunday's session signs the athlete out of the browser; and a pending password reset for that address is replaced.
+
+**Failure is visible.** The route answers 500 when the week is not as it should be: no personal account named, a session
+that could not be made (`no_user`, `no_link`, `no_session`, each with the service's own code in `detail` and never its
+message, which can carry the address), a failure of the note (the button's codes), a coach that is missing or stopped for a
+reason other than the athlete not having shared, or a session that could not be ended (`sessionEnded: false`, with the note
+still reported). A note written, one not due yet, one already written and an athlete who has not shared are 200. Nothing
+else is kept of a failed run, so the record is Vercel's runtime log, one `coach_note` line a run. It cannot be exercised
+against production from a development machine, so the first run is the check: "Run" on the cron in Vercel, then that log.
 ## Not built yet
 
-A scheduled run; the first roadmap written in the application and an event move (the season redrawn in the application);
+The first roadmap written in the application and an event move (the season redrawn in the application);
 trimming old roadmap revisions; a decision on whether the plan holds after a week above the range.
 
 ## Evidence

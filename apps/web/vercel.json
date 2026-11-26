@@ -12,6 +12,10 @@
     {
       "path": "/api/cron/garmin-sync",
       "schedule": "30 5 * * *"
+    },
+    {
+      "path": "/api/cron/coach-note",
+      "schedule": "0 19 * * 0"
     }
   ]
 }
