@@ -2,15 +2,15 @@ import { describe, expect, it } from "vitest";
 import { liftProgressFromExport } from "./lift-progress";
 import { programFactsFromExport } from "./program-facts";
 
-type Shape = { type: "Build" | "Deload" | "Test"; sets: string; reps: string; pct: number };
+type Shape = { type: "Build" | "Deload" | "Test"; sets: string; reps: string; pct: number; after?: string; stepKg?: number };
 const build = (pct: number): Shape => ({ type: "Build", sets: "3", reps: "5", pct });
 const testWeek: Shape = { type: "Test", sets: "3", reps: "5", pct: 100 };
 
 /** The items the app stores for an authored main lift: one item a set, the percentage of the one-rep max, snapped to 2.5 kg. */
-type Lift = { id: string; slug: string; pct?: number; reps?: number; range?: [number, number]; sets?: number; session?: number; meta?: Record<string, unknown>; week?: number; legacy?: boolean };
+type Lift = { id: string; slug: string; pct?: number; reps?: number; range?: [number, number]; sets?: number; session?: number; meta?: Record<string, unknown>; week?: number; legacy?: boolean; open?: boolean };
 const AUTHORED_BASIS = { programLoadBasis: { version: 1, kind: "one-rm", percent: 100, roundingKg: null }, authoredLoadRoundingKg: 2.5 };
 const itemsOf = (lift: Lift) => Array.from({ length: lift.sets ?? 3 }, () => ({
-  kind: "main", sets: 1, movementId: lift.id, movementSlug: lift.slug, percentTm: lift.pct ?? 100,
+  kind: "main", sets: 1, isAmrap: lift.open ?? false, movementId: lift.id, movementSlug: lift.slug, percentTm: lift.pct ?? 100,
   ...(lift.range ? { repRange: { min: lift.range[0], max: lift.range[1] } } : { reps: lift.reps ?? 5 }), meta: { ...(lift.legacy ? {} : AUTHORED_BASIS), ...lift.meta },
 }));
 
@@ -195,6 +195,27 @@ describe("the Test week against what his sets show", () => {
     expect(test({ testLifts: [{ ...bench, meta: { authoredTest: { after: "updateFromLoggedSet" } } }], maxes: max }).lifts[0]).toMatchObject({ maxSuggestedAfterTest: "fromLoggedSet" });
     expect(test({ testLifts: [{ ...bench, meta: { authoredTest: { after: "fixedIncrease", stepKg: 2.5 } } }], maxes: max }).lifts[0]).toMatchObject({ maxSuggestedAfterTest: "fixedIncrease" });
     expect(test({ testLifts: [bench], maxes: max }).lifts[0]).not.toHaveProperty("maxSuggestedAfterTest");
+  });
+
+  it("tells an open-ended set, the default Test week, from a fixed one: reps shown with a plus, no implied max, and the week marked", () => {
+    const shapes: Shape[] = [build(75), build(80), { type: "Test", sets: "1", reps: "1", pct: 87.5, after: "updateFromLoggedSet" }];
+    const raw = programExport({ shapes, testLifts: [{ ...bench, sets: 1, reps: 1, pct: 87.5, open: true, meta: { authoredTest: { after: "updateFromLoggedSet" } } }], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] });
+    const [program] = programFactsFromExport(raw);
+    expect(program!.weeks.at(-1)!.shape).toEqual({ type: "Test", sets: "1", reps: "1", pctOfTrainingMax: 87.5, openEnded: true });
+    expect(program!.weeks[0]!.shape).not.toHaveProperty("openEnded");
+    expect(program!.test!.lifts[0]).toMatchObject({ sets: 1, reps: "1+", loadKg: 87.5, openEnded: true, maxSuggestedAfterTest: "fromLoggedSet", impliedOneRepMaxKg: null });
+    // A fixed 5-rep Test week is not open-ended and still implies a max.
+    expect(test({ testLifts: [bench], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] }).lifts[0]).not.toHaveProperty("openEnded");
+  });
+
+  it("gives the step of a fixed increase, and the lower-body step when the program sets one", () => {
+    const max = [{ id: "m-bench", slug: "bench", kg: 100 }];
+    const rule = (extra: Record<string, unknown>) => ({ ...bench, meta: { authoredTest: { after: "fixedIncrease", stepKg: 1.25, ...extra } } });
+    expect(test({ testLifts: [rule({ lowerStepKg: 2.5 })], maxes: max }).lifts[0]).toMatchObject({ maxSuggestedAfterTest: "fixedIncrease", stepKg: 1.25, lowerStepKg: 2.5 });
+    const single = test({ testLifts: [rule({})], maxes: max }).lifts[0]!;
+    expect(single).toMatchObject({ maxSuggestedAfterTest: "fixedIncrease", stepKg: 1.25 });
+    expect(single).not.toHaveProperty("lowerStepKg");
+    expect(test({ testLifts: [{ ...bench, meta: { authoredTest: { after: "updateFromLoggedSet" } } }], maxes: max }).lifts[0]).not.toHaveProperty("stepKg");
   });
 
   it("gives no estimate and does not throw for a load that comes to nothing or an item that is not readable", () => {

@@ -20,7 +20,7 @@ export type ProgramWeekFacts = {
   week: number;
   startsOn: string;
   /** What the program says the week is: its type and the share of the training max, sets and reps the lifts that follow the week are prescribed at. Absent for a program without week shapes. */
-  shape?: { type: ProgramWeekType; sets: string; reps: string; pctOfTrainingMax: number };
+  shape?: { type: ProgramWeekType; sets: string; reps: string; pctOfTrainingMax: number; /** A Test week whose set is taken for as many reps as technique allows ("1+"), the max then following what he logs. */ openEnded?: true };
   plannedSessions: number;
   loggedSessions: number;
   skippedSessions: number;
@@ -28,21 +28,25 @@ export type ProgramWeekFacts = {
 export type ProgramTestLift = {
   lift: string;
   sets: number;
-  /** One number, or a range such as 3–5; null when the item prescribes none. */
+  /** One number, a range such as 3–5, or a number followed by + when the set is taken for as many reps as technique allows; null when the item prescribes none. */
   reps: string | null;
   /** How many of the week's sessions prescribe the lift this way. */
   sessions: number;
   /** The load as the app shows it: for a bodyweight lift, the load to add to body weight. Null when the stored max or the body weight it needs is not held. */
   loadKg: number | null;
-  /** The one-rep max that load for those reps implies, by the lowest of the equations that apply; null without a load or for a range of reps. */
+  /** The one-rep max that load for those reps implies, by the lowest of the equations that apply; null without a load, for a range of reps and for a set taken for as many reps as technique allows, where it depends on the reps he does. */
   impliedOneRepMaxKg: number | null;
   storedOneRepMaxKg: number | null;
   /** The best estimate from the lift's sets logged near failure; null without one or when the lift's logged weight cannot be read against its max. */
   bestNearFailureKg: number | null;
   /** True when the stored max, the implied max and the near-failure estimate include body weight, and `loadKg` is what is added to it. */
   bodyweightLift?: true;
-  /** What the app proposes from a logged test set, for him to accept or dismiss; absent when a test set proposes nothing. */
+  /** True for a set taken for as many reps as technique allows, which the max follows. */
+  openEnded?: true;
+  /** What the app proposes from a logged test set, for him to accept or dismiss; absent when a test set proposes nothing. With a fixed increase, `stepKg` is the step and `lowerStepKg` the step for squat and hinge lifts when the program sets one. */
   maxSuggestedAfterTest?: "fromLoggedSet" | "fixedIncrease";
+  stepKg?: number;
+  lowerStepKg?: number;
 };
 /** One main lift against the program, over the weeks that are over: the sets the program prescribed each week and the sets he logged in the sessions he completed against it. */
 export type LiftSetsAgainstProgram = {
@@ -77,7 +81,7 @@ export type ProgramFacts = {
   test: ProgramTest | null;
 };
 
-type Shape = { type: ProgramWeekType; sets: string; reps: string; pct: number };
+type Shape = { type: ProgramWeekType; sets: string; reps: string; pct: number; after?: unknown };
 const isShape = (value: unknown): value is Shape =>
   isRow(value) && (value["type"] === "Build" || value["type"] === "Deload" || value["type"] === "Test") &&
   typeof value["sets"] === "string" && typeof value["reps"] === "string" && typeof value["pct"] === "number";
@@ -169,17 +173,20 @@ function testLifts(sessions: readonly Row[], maxes: ReadonlyMap<string, Max>, bo
       ) : null;
       const total = loadKg === null ? null : system ? (bodyweightKg !== null ? loadKg + bodyweightKg : null) : loadKg;
       const reps = num(item["reps"]);
+      const openEnded = item["isAmrap"] === true;
       const read = progress.find((lift) => lift.slug === slug);
       const rule = readAuthoredTestRule(meta?.["authoredTest"]);
       const lift: ProgramTestLift = {
         lift: slug, sets,
-        reps: reps !== null ? String(reps) : isRow(item["repRange"]) ? `${num(item["repRange"]["min"]) ?? "?"}–${num(item["repRange"]["max"]) ?? "?"}` : null,
+        reps: reps !== null ? `${reps}${openEnded ? "+" : ""}` : isRow(item["repRange"]) ? `${num(item["repRange"]["min"]) ?? "?"}–${num(item["repRange"]["max"]) ?? "?"}` : null,
         sessions: 1, loadKg: loadKg !== null ? round(loadKg, 2) : null,
-        impliedOneRepMaxKg: total !== null && total > 0 && reps !== null && Number.isInteger(reps) && reps >= 1 && reps <= E1RM_MAX_REPS ? round(conservativeEstimate(total, reps).value) : null,
+        impliedOneRepMaxKg: !openEnded && total !== null && total > 0 && reps !== null && Number.isInteger(reps) && reps >= 1 && reps <= E1RM_MAX_REPS ? round(conservativeEstimate(total, reps).value) : null,
         storedOneRepMaxKg: usable ? max.oneRepMaxKg : null,
         bestNearFailureKg: usable && read && read.frame !== "unknown" && (read.frame === "bodyweight-plus") === system ? read.bestNearFailure?.e1rmKg ?? null : null,
         ...(system ? { bodyweightLift: true as const } : {}),
+        ...(openEnded ? { openEnded: true as const } : {}),
         ...(rule ? { maxSuggestedAfterTest: rule.after === "updateFromLoggedSet" ? "fromLoggedSet" as const : "fixedIncrease" as const } : {}),
+        ...(rule?.after === "fixedIncrease" ? { stepKg: rule.stepKg, ...(rule.lowerStepKg !== undefined ? { lowerStepKg: rule.lowerStepKg } : {}) } : {}),
       };
       const same = JSON.stringify([key, sets]);
       const earlier = found.get(same);
@@ -233,7 +240,7 @@ export function programFactsFromExport(raw: Record<string, unknown>): ProgramFac
       const shape = shapes[week];
       return {
         week, startsOn: addDaysToYmd(startsOn, week * 7),
-        ...(shape ? { shape: { type: shape.type, sets: shape.sets, reps: shape.reps, pctOfTrainingMax: shape.pct } } : {}),
+        ...(shape ? { shape: { type: shape.type, sets: shape.sets, reps: shape.reps, pctOfTrainingMax: shape.pct, ...(shape.type === "Test" && shape.after === "updateFromLoggedSet" ? { openEnded: true as const } : {}) } } : {}),
         plannedSessions: mine.length,
         loggedSessions: mine.filter((row) => completed.has(text(row, "completed_session_id"))).length,
         skippedSessions: mine.filter((row) => row["skipped_at"] != null).length,
@@ -260,6 +267,6 @@ export const PROGRAM_PROMPT = [
   "program, when present, is each program the athlete is running in the app, as the app holds it. currentWeek is the week (0-based) the date falls in; weeks lists every week with startsOn, shape (the week's type, Build, Deload or Test, and the sets, reps and share of the training max the lifts that follow the week are prescribed at) and the sessions the program planned, loggedSessions and skippedSessions.",
   "loggedSessions are sessions he completed in the app against the program: other training reaches you from the watch and is not in it, so fewer logged than planned says what was logged against the program and not that he rested. loggedOfPlanned is over the weeks that are over.",
   "liftSets, when present, is each main lift the program prescribed in the latest weeks that are over: prescribedSets and doneSets in all (main and back-off sets), and by week the sets the program prescribed and the sets he logged in the sessions he completed against it. Sets he did in sessions he did not log against the program are not in it, so fewer done than prescribed says what was logged against the program. A lift with nothing logged in a week it was prescribed is for him to explain: ask, and do not read illness, tiredness or motivation into it.",
-  "test, when present, is the program's Test week, now or ahead, with each main lift it prescribes: sets, reps and loadKg as the app shows him the weight (for a bodyweightLift loadKg is what he adds to his body weight, and storedOneRepMaxKg, impliedOneRepMaxKg and bestNearFailureKg include his body weight). impliedOneRepMaxKg is the one-rep max that load for those reps implies by the lowest equation, to be read beside storedOneRepMaxKg and bestNearFailureKg, what his sets taken near failure show. maxSuggestedAfterTest, when present, says the app proposes a new max from a logged test set for him to accept or dismiss; when absent a test set proposes nothing.",
+  "test, when present, is the program's Test week, now or ahead, with each main lift it prescribes: sets, reps and loadKg as the app shows him the weight (for a bodyweightLift loadKg is what he adds to his body weight, and storedOneRepMaxKg, impliedOneRepMaxKg and bestNearFailureKg include his body weight). impliedOneRepMaxKg is the one-rep max that load for those reps implies by the lowest equation, to be read beside storedOneRepMaxKg and bestNearFailureKg, what his sets taken near failure show. maxSuggestedAfterTest, when present, says the app proposes a new max from a logged test set for him to accept or dismiss (with fromLoggedSet the max follows what he logs; with fixedIncrease it rises by stepKg, or lowerStepKg for squat and hinge lifts when given); when absent a test set proposes nothing. A set with openEnded (reps shown with a +) is taken for as many reps as technique allows, so no implied max is given: it depends on the reps he does, and a week shape with openEnded is a Test week of such sets.",
   "You may say where he is in the program, that a test week is now or ahead, and when a test load asks for more than his sets have shown; a test set and the training max are his to take and to change in the app. You never write a week, a weight or a program.",
 ].join(" ");
