@@ -3,7 +3,7 @@ import { epley } from "../training-maxes/e1rm";
 import { E1RM_MAX_REPS, liftFrame, liftProgressFromExport, MIN_ACTIVE_WEEKS, NEAR_FAILURE_RPE, readLift, REPEATABILITY } from "./lift-progress";
 import { trainingSummaryFromExport } from "./training-summary";
 
-type SetRow = { week: number; kg: number; reps?: number; rpe?: number; kind?: string; skipped?: boolean; pct?: number; slug?: string };
+type SetRow = { week: number; kg: number; reps?: number; rpe?: number; kind?: string; skipped?: boolean; pct?: number; slug?: string; basis?: "1RM" | "TM" };
 const MONDAY = Date.parse("2026-01-05T00:00:00Z");
 const dayOf = (week: number) => new Date(MONDAY + week * 7 * 86_400_000).toISOString().slice(0, 10);
 
@@ -17,7 +17,7 @@ function exportOf(sets: SetRow[], options: { bodyweightKg?: number; maxes?: { sl
     sessions,
     set_logs: sets.map((set, index) => ({
       id: `l${index}`, session_id: `s${set.week}`, movement: { slug: set.slug ?? "bench" }, weight_kg: set.kg, reps: set.reps ?? 1, rpe: set.rpe ?? null, set_kind: set.kind ?? "main", skipped: set.skipped ?? false,
-      prescribed: set.pct !== undefined ? { percentTm: set.pct } : null,
+      prescribed: set.pct !== undefined ? { percentTm: set.pct, ...(set.basis ? { basis: set.basis } : {}) } : null,
     })),
     training_maxes: (options.maxes ?? []).map((max) => ({ movement: { slug: max.slug }, one_rm_kg: max.kg, tm_percent: max.tmPercent ?? 100, source: max.source ?? "entered", updated_at: "2026-02-01T00:00:00Z" })),
   };
@@ -131,12 +131,22 @@ describe("what the weight logged on a lift means", () => {
     expect(liftFrame([{ date: "2026-02-01", weightKg: 80, reps: 4, rpe: null, prescribedPct: null }, { date: "2026-02-01", weightKg: 80, reps: 4, rpe: null, prescribedPct: null }, { date: "2026-02-01", weightKg: 80, reps: 4, rpe: null, prescribedPct: null }], 100, 86)).toBe("unknown");
   });
 
-  it("counts the training-max percent: a prescription is a share of the stored max times it, as the app renders a set", () => {
-    // A stored max of 100 with a training-max percent of 90 and a prescription of 80% is 72 kg, which was logged.
+  it("counts the training-max percent when the prescription is a share of the training max", () => {
+    // A stored max of 100 with a training-max percent of 90 and a prescription of 80% of the training max is 72 kg, which was logged.
     const raw = exportOf(Array.from({ length: 5 }, (_, week) => ({ week, kg: 72, pct: 80 })), { maxes: [{ slug: "bench", kg: 100, tmPercent: 90 }] });
     const lift = bench(raw)!;
     expect(lift.frame).toBe("external");
     expect(lift.trainingMax).toMatchObject({ oneRepMaxKg: 100, workingMaxKg: 90 });
+  });
+
+  it("reads a share of the one-rep max as a share of the one-rep max, whatever the training-max percent: an authored program records that basis on each set", () => {
+    // 80% of a stored max of 100 is 80 kg, which was logged, and not 80% of the 90 kg training max.
+    const bench80 = exportOf(Array.from({ length: 5 }, (_, week) => ({ week, kg: 80, pct: 80, basis: "1RM" as const })), { maxes: [{ slug: "bench", kg: 100, tmPercent: 90 }] });
+    expect(bench(bench80)!.frame).toBe("external");
+    // 75% of a 120 kg system max is 90 kg in all: 10 kg added to an 80 kg body. Read as a share of the 102 kg training max it would be 76.5 kg and the body would not be found.
+    const pulls = (basis: "1RM" | "TM") => exportOf(Array.from({ length: 5 }, (_, week) => ({ week, kg: 10, pct: 75, slug: "weighted-pull-up", basis })), { bodyweightKg: 80, maxes: [{ slug: "weighted-pull-up", kg: 120, tmPercent: 85 }] });
+    expect(liftProgressFromExport(pulls("1RM"))[0]!.frame).toBe("bodyweight-plus");
+    expect(liftProgressFromExport(pulls("TM"))[0]!.frame).toBe("unknown");
   });
 
   it("counts the body in a bodyweight lift's estimate, and names a lift with a max whose frame cannot be told instead of turning it into a maximum", () => {

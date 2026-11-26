@@ -65,7 +65,7 @@ async function main(): Promise<void> {
   const brief = roadmapBrief({
     today, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
-    history: longHistory(built.history, today), progress: built.progress,
+    history: longHistory(built.history, today), progress: built.progress, program: built.program,
     ...(state ? { earlierDoses: headOf(state.roadmap).doses ?? [] } : {}),
     ...(revisingHead ? { revising: { current: phasesFrom(revisingHead.intents, built.start), lived: livedAgainstRoadmap(revisingHead, built.history, today), because, earlierTradeoffs: state?.tradeoffs ?? [] } } : {}),
   });

@@ -87,7 +87,8 @@ export type LiftProgress = {
 const RPE_FLOOR = 5;
 const RPE_CEILING = 10;
 
-type LoggedSet = { date: string; weightKg: number; reps: number; rpe: number | null; prescribedPct: number | null };
+/** `basis` is what the prescribed share was of: the one-rep max ("1RM", as an authored program prescribes) or the training max ("TM"), as the set recorded it. */
+type LoggedSet = { date: string; weightKg: number; reps: number; rpe: number | null; prescribedPct: number | null; basis?: "1RM" | "TM" | null };
 /** The movement's main and back-off sets in the export, with the date they were done. Warm-ups, accessories and skipped sets are not strength evidence. */
 function mainSets(raw: Record<string, unknown>, asOf: string, from: string): Map<string, LoggedSet[]> {
   const sessionDate = new Map<string, string>();
@@ -105,8 +106,10 @@ function mainSets(raw: Record<string, unknown>, asOf: string, from: string): Map
     if (!slug || !date || date < from || date > asOf || set["skipped"] === true || weightKg === null || reps === null || weightKg <= 0 || reps < 1 || reps > E1RM_MAX_REPS) continue;
     if (set["set_kind"] !== "main" && set["set_kind"] !== "back_off") continue;
     const rpe = num(set, "rpe");
-    const prescribed = isRow(set["prescribed"]) ? num(set["prescribed"], "percentTm") : null;
-    (by.get(slug) ?? by.set(slug, []).get(slug)!).push({ date, weightKg, reps, rpe: rpe !== null && rpe >= RPE_FLOOR && rpe <= RPE_CEILING ? rpe : null, prescribedPct: prescribed });
+    const snapshot = isRow(set["prescribed"]) ? set["prescribed"] : null;
+    const prescribed = snapshot ? num(snapshot, "percentTm") : null;
+    const basis = snapshot?.["basis"] === "1RM" ? "1RM" : snapshot?.["basis"] === "TM" ? "TM" : null;
+    (by.get(slug) ?? by.set(slug, []).get(slug)!).push({ date, weightKg, reps, rpe: rpe !== null && rpe >= RPE_FLOOR && rpe <= RPE_CEILING ? rpe : null, prescribedPct: prescribed, basis });
   }
   return by;
 }
@@ -151,7 +154,9 @@ export function liftProgressFromExport(raw: Record<string, unknown>): LiftProgre
     const max = maxes.get(slug);
     const oneRepMaxKg = num(max, "one_rm_kg");
     const workingMaxKg = oneRepMaxKg !== null ? oneRepMaxKg * ((num(max, "tm_percent") ?? 100) / 100) : null;
-    const frame = liftFrame(sets, workingMaxKg, bodyweightKg);
+    // A share of the one-rep max is turned into the share of the working max that asks the same load, so that the frame is read from what the program asked.
+    const asked = sets.map((set) => (set.basis === "1RM" && set.prescribedPct !== null && oneRepMaxKg !== null && workingMaxKg ? { ...set, prescribedPct: (set.prescribedPct * oneRepMaxKg) / workingMaxKg } : set));
+    const frame = liftFrame(asked, workingMaxKg, bodyweightKg);
     // A weight whose frame is not known is not turned into a maximum: for a bodyweight lift the logged part alone would read as a collapse.
     if (frame === "unknown" && oneRepMaxKg !== null) { out.push({ slug, frame, weeks: [], best: null, bestNearFailure: null, weeksSinceBest: null, change: null, scatterKg: null, repeatabilityKg: null, reading: "too few weeks", trainingMax: { oneRepMaxKg, workingMaxKg: round(workingMaxKg!), source: text(max!, "source") ?? "unknown", updatedOn: (text(max!, "updated_at") ?? "").slice(0, 10) || null }, maxOverNearFailurePct: null }); continue; }
     const bodyKg = frame === "bodyweight-plus" ? bodyweightKg! : 0;
