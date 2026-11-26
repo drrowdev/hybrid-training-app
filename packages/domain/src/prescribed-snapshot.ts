@@ -104,10 +104,10 @@ function num(v: number | null | undefined): number | undefined {
 
 export function readAuthoredTestRule(value: unknown): AuthoredTestRule | null {
   if (typeof value !== "object" || value === null) return null;
-  const { after, stepKg } = value as { after?: unknown; stepKg?: unknown };
+  const { after, stepKg, lowerStepKg } = value as { after?: unknown; stepKg?: unknown; lowerStepKg?: unknown };
   if (after === "updateFromLoggedSet") return { after };
   if (after === "fixedIncrease" && typeof stepKg === "number" && Number.isFinite(stepKg) && stepKg > 0) {
-    return { after, stepKg };
+    return { after, stepKg, ...(typeof lowerStepKg === "number" && Number.isFinite(lowerStepKg) && lowerStepKg > 0 ? { lowerStepKg } : {}) };
   }
   return null;
 }

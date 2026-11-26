@@ -67,6 +67,17 @@ describe("DC-K4 authored test evaluation", () => {
       .toEqual({ suggest: true, oneRmKg: 105, formula: null });
   });
 
+  it("DC-K4: a fixed increase takes the lower-body step on squat and hinge lifts and the upper-body step on the rest", () => {
+    const fixed = { after: "fixedIncrease", stepKg: 1.25, lowerStepKg: 2.5 } as const;
+    expect(evaluateAuthoredTest({ currentOneRmKg: 121.5, weightKg: 1, reps: 1, rule: fixed }))
+      .toEqual({ suggest: true, oneRmKg: 122.75, formula: null });
+    expect(evaluateAuthoredTest({ currentOneRmKg: 160, weightKg: 1, reps: 1, rule: fixed, lowerBody: true }))
+      .toEqual({ suggest: true, oneRmKg: 162.5, formula: null });
+    expect(evaluateAuthoredTest({ currentOneRmKg: 160, weightKg: 1, reps: 1, rule: { after: "fixedIncrease", stepKg: 1.25 }, lowerBody: true }))
+      .toEqual({ suggest: true, oneRmKg: 161.25, formula: null });
+    expect(pickAuthoredTestSetsByMovement([set({ prescribed: { authoredTest: fixed } })]).get("m1")?.rule).toEqual(fixed);
+  });
+
   it("refuses a missing stored 1RM", () => {
     expect(evaluateAuthoredTest({ currentOneRmKg: 0, weightKg: 100, reps: 3, rule })).toEqual({ suggest: false, reason: "invalid-input" });
   });

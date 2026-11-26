@@ -16,7 +16,7 @@ import {
   type AmrapTopSet,
   type DesiredTmSuggestion,
 } from "./suggestions";
-import { evaluateAuthoredTest, pickAuthoredTestSetsByMovement } from "./authored-test";
+import { evaluateAuthoredTest, isLowerBodyPattern, pickAuthoredTestSetsByMovement } from "./authored-test";
 import type { AuthoredTestRule } from "@hta/domain";
 
 type SetLogRow = {
@@ -99,7 +99,7 @@ export async function syncTmSuggestionsForSession(
   const desired: DesiredTmSuggestion[] = [];
   if (topByMovement.size > 0) {
     const movementIds = Array.from(topByMovement.keys());
-    const [{ data: tms }, { data: profile }] = await Promise.all([
+    const [{ data: tms }, { data: profile }, { data: patterns }] = await Promise.all([
       supabase
         .from("training_maxes")
         .select("movement_id, one_rm_kg, tm_percent")
@@ -110,7 +110,15 @@ export async function syncTmSuggestionsForSession(
         .select("tm_percent_default")
         .eq("id", userId)
         .maybeSingle(),
+      typed
+        ? supabase.from("movements").select("id, pattern").in("id", movementIds)
+        : Promise.resolve({ data: null }),
     ]);
+    const lowerBodyIds = new Set(
+      ((patterns ?? []) as { id: string; pattern: string | null }[])
+        .filter((m) => isLowerBodyPattern(m.pattern))
+        .map((m) => m.id),
+    );
     const defaultPct = Number(profile?.tm_percent_default ?? 90);
     const tmByMovement = new Map(
       (tms ?? []).map((t) => [
@@ -135,6 +143,7 @@ export async function syncTmSuggestionsForSession(
           reps: top.reps,
           rpe: top.rpe,
           rule: top.rule,
+          lowerBody: lowerBodyIds.has(movementId),
         });
         if (!test.suggest) continue;
         desired.push({

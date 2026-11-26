@@ -57,6 +57,12 @@ export type AuthoredTestResult =
   | { suggest: false; reason: "no-change" | "invalid-input" | "low-confidence" }
   | { suggest: true; oneRmKg: number; formula: FormulaId | null };
 
+const LOWER_BODY_PATTERNS: ReadonlySet<string> = new Set(["squat", "hinge"]);
+
+export function isLowerBodyPattern(pattern: string | null | undefined): boolean {
+  return pattern != null && LOWER_BODY_PATTERNS.has(pattern);
+}
+
 /** Proposed 1RM for a Test set, or why there is none. */
 export function evaluateAuthoredTest(input: {
   currentOneRmKg: number;
@@ -64,12 +70,14 @@ export function evaluateAuthoredTest(input: {
   reps: number;
   rpe?: number | null;
   rule: AuthoredTestRule;
+  lowerBody?: boolean;
 }): AuthoredTestResult {
   if (!Number.isFinite(input.currentOneRmKg) || input.currentOneRmKg <= 0) {
     return { suggest: false, reason: "invalid-input" };
   }
   if (input.rule.after === "fixedIncrease") {
-    return { suggest: true, oneRmKg: roundToPlate(input.currentOneRmKg + input.rule.stepKg), formula: null };
+    const step = input.lowerBody && input.rule.lowerStepKg ? input.rule.lowerStepKg : input.rule.stepKg;
+    return { suggest: true, oneRmKg: roundToPlate(input.currentOneRmKg + step, 0.25), formula: null };
   }
   if (!Number.isFinite(input.weightKg) || input.weightKg <= 0 || !Number.isInteger(input.reps) || input.reps < 1) {
     return { suggest: false, reason: "invalid-input" };
