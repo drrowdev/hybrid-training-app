@@ -1,0 +1,171 @@
+import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
+import {
+  aheadView,
+  failureText,
+  lastWeekView,
+  MODALITIES,
+  seasonView,
+  type AheadWeekInput,
+  type DayLabel,
+  type NoteView,
+  type SeasonInput,
+  type SeasonView,
+  type StatusTone,
+  type ThreadItem,
+} from "@/components/coach/coach-view";
+import { headOf } from "./accepted-roadmap";
+import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
+import { STALE_RUN_MS } from "./coach-store";
+import type { Modality } from "./plan-eval";
+import type { SkeletonKind } from "./progression-skeleton";
+
+/**
+ * What the coach page shows, worked out from what the coach keeps. Pure: the page is given the athlete's own day, their date format and what the month has cost, and reads nothing else, so
+ * every state of it can be built and tested without a database.
+ */
+
+const KINDS: readonly string[] = ["build", "deload", "taper", "recovery", "return"];
+const MODALITY_KEYS: readonly string[] = MODALITIES.map((m) => m.key);
+const isKind = (kind: string): kind is SkeletonKind => KINDS.includes(kind);
+const isModality = (key: string): key is Modality => MODALITY_KEYS.includes(key);
+
+export type CoachLabels = {
+  /** "30 Nov", in the athlete's own date format. */
+  day: DayLabel;
+  /** "Tue 24 Nov". */
+  weekday: DayLabel;
+};
+
+/** The roadmap's weeks as the season draws them: the weekly total, the phases as runs of weeks of one kind, and the events. */
+export function seasonInputOf(state: RoadmapState | null, today: string): SeasonInput | null {
+  if (!state) return null;
+  const head = headOf(state.roadmap);
+  const weeks = head.skeleton.weeks.map((week) => ({ weekStart: week.weekStart, total: week.total, kind: week.kind }));
+  if (weeks.length === 0) return null;
+  const phases: SeasonInput["phases"] = [];
+  for (let i = 0; i < weeks.length; ) {
+    let j = i;
+    while (j + 1 < weeks.length && weeks[j + 1]!.kind === weeks[i]!.kind) j++;
+    const kind = weeks[i]!.kind;
+    // What the coach said a phase is for is shown only under a stretch of the same kind: a deload week inside a building phase is not that phase's objective.
+    const intent = head.intents.find((entry) => entry.role === kind && entry.from <= weeks[i]!.weekStart && weeks[i]!.weekStart <= entry.until);
+    phases.push({ role: kind, from: weeks[i]!.weekStart, until: weeks[j]!.weekStart, objective: intent?.objective ?? "" });
+    i = j + 1;
+  }
+  const events = head.facts.events.map((event) => ({ name: event.name?.trim() || event.kind.charAt(0).toUpperCase() + event.kind.slice(1), date: event.date }));
+  return { weeks: weeks.map(({ weekStart, total }) => ({ weekStart, total })), phases, events, today };
+}
+
+export const paragraphsOf = (summary: string): string[] => summary.split(/\n\s*\n/).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter(Boolean);
+
+/** The week the note is about: the latest complete week, or the week before the day it was written when the note kept none. */
+const weekOf = (note: StoredNote): string => note.last?.weekStart ?? addDaysToYmd(mondayOfYmd(note.asOf), -7);
+
+export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: CoachLabels, dismissed: string | null): NoteView {
+  const { note } = run;
+  const ahead: AheadWeekInput[] = note.ahead.map((week) => ({
+    weekStart: week.weekStart,
+    kind: isKind(week.kind) ? week.kind : "build",
+    total: week.total,
+    was: week.was,
+    minutes: Object.fromEntries(Object.entries(week.minutes).filter(([key]) => isModality(key))) as Partial<Record<Modality, number>>,
+  }));
+  return {
+    eyebrow: `Week of ${labels.day(weekOf(note))}`,
+    planUpdated: ahead.some((week) => week.was !== null && Math.round(week.was) !== Math.round(week.total)),
+    paragraphs: paragraphsOf(note.summary),
+    last: note.last ? lastWeekView(note.last.rows.filter((row) => isModality(row.modality)).map((row) => ({ modality: row.modality as Modality, did: row.did, planned: row.planned }))) : null,
+    ahead: aheadView(ahead, labels.day),
+    questions: note.questions.map((text, i) => ({ id: `q${i}`, text, answered: false })),
+    suggestion: note.suggestion ? { text: note.suggestion, dismissed: dismissed === run.id } : null,
+  };
+}
+
+const firstOfNextMonth = (day: string): string => new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 1)).toISOString().slice(0, 10);
+
+export type CoachPageInput = {
+  state: { roadmap: RoadmapState | null; shared: boolean };
+  /** Finished notes, newest first. */
+  notes: readonly (CoachRunView & { note: StoredNote })[];
+  /** The newest run of any kind. */
+  latest: CoachRunView | null;
+  /** The athlete's own day. */
+  today: string;
+  spentUsd: number;
+  capUsd: number;
+  /** The note the athlete last opened, and the note whose suggestion they dismissed. */
+  seen: string | null;
+  dismissed: string | null;
+  labels: CoachLabels;
+  now: Date;
+};
+
+export type CoachPageModel = {
+  status: { tone: StatusTone; text: string };
+  /** A note is being written. */
+  writing: boolean;
+  thread: ThreadItem[];
+  season: SeasonView | null;
+  /** The coach is on: the athlete has chosen to share, so the coach can be written to. */
+  enabled: boolean;
+  /** The newest note, for the tab and for Today. */
+  latestNoteId: string | null;
+  /** The note to mark as read when the page is opened: the newest, when it has not been. */
+  unreadNoteId: string | null;
+  /** When notes resume once the month's limit is used. */
+  resumes: string;
+};
+
+/** How many earlier notes the thread keeps in view. */
+const EARLIER = 6;
+
+export function coachPageOf(input: CoachPageInput): CoachPageModel {
+  const { notes, latest, labels } = input;
+  const enabled = input.state.shared;
+  const newest = notes[0];
+  const resumes = labels.day(firstOfNextMonth(input.today));
+  const limitReached = input.spentUsd >= input.capUsd;
+  const writing = latest?.status === "running" && input.now.getTime() - Date.parse(latest.createdAt) < STALE_RUN_MS;
+  const failed = latest && latest.status === "failed" && (!newest || Date.parse(latest.createdAt) > Date.parse(newest.createdAt)) ? latest : null;
+
+  const thread: ThreadItem[] = [];
+  const earlier = notes.slice(1, 1 + EARLIER).reverse();
+  if (earlier.length > 0) {
+    thread.push({ kind: "divider", id: "earlier", label: "Earlier" });
+    for (const run of earlier) thread.push({ kind: "earlier", id: `earlier-${run.id}`, eyebrow: `Week of ${labels.day(weekOf(run.note))}`, answered: 0, text: paragraphsOf(run.note.summary).join(" ") });
+  }
+  if (newest) {
+    const unread = input.seen !== newest.id;
+    thread.push({ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) });
+    thread.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed), reveal: unread, unread });
+  }
+  if (failed) thread.push({ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) });
+  else if (limitReached && enabled) thread.push({ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) });
+  if (writing) thread.push({ kind: "typing", id: "typing" });
+  if (!enabled) thread.push({ kind: "off", id: "off" });
+
+  const status: CoachPageModel["status"] = writing ? { tone: "busy", text: "Writing note" }
+    : !enabled ? { tone: "off", text: "Coach is off" }
+    : limitReached ? { tone: "limit", text: "Limit reached" }
+    : newest ? { tone: "ok", text: `Week of ${labels.day(weekOf(newest.note))}` }
+    : { tone: "ok", text: "No notes yet" };
+
+  const seasonInput = seasonInputOf(input.state.roadmap, input.today);
+  return { status, writing, thread, season: seasonInput ? seasonView(seasonInput, labels.day) : null, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes };
+}
+
+/** The first sentence of a note, for Today. */
+export function firstSentence(summary: string): string {
+  const first = paragraphsOf(summary)[0] ?? "";
+  return first.split(/(?<=[.!?])\s+/)[0] ?? first;
+}
+
+export type TeaserInput = { run: (CoachRunView & { note: StoredNote }) | null; seen: string | null; today: string; labels: CoachLabels };
+export type TeaserModel = { eyebrow: string; text: string; questions: number; unread: boolean };
+
+/** The latest note as Today shows it, for a note from the last week: older than that it is not news. */
+export function teaserOf(input: TeaserInput): TeaserModel | null {
+  const { run } = input;
+  if (!run || run.note.asOf < addDaysToYmd(input.today, -7)) return null;
+  return { eyebrow: `Week of ${input.labels.day(weekOf(run.note))}`, text: firstSentence(run.note.summary), questions: run.note.questions.length, unread: input.seen !== run.id };
+}

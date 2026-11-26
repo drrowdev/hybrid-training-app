@@ -51,6 +51,10 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(result.costUsd).toBe(0.3);
     expect(result.note).toMatchObject({ asOf: SECOND, roadmap: { from: "r1", to: "r2" }, summary: "You did what the weeks had in them.", questions: ["Was it a one-off?"], suggestion: null });
     expect(headOf(result.roadmap.roadmap).id).toBe("r2");
+    // The page draws last week from what the note keeps: a row for every modality, in minutes.
+    expect(result.note.last).toMatchObject({ weekStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+    expect(result.note.last!.rows.map((row) => row.modality).sort()).toEqual(["bike", "hyrox", "mobility", "run", "strength", "swim"]);
+    for (const row of result.note.last!.rows) expect(row).toMatchObject({ did: expect.any(Number), planned: expect.any(Number) });
     expect(result.roadmap.assumptions).toEqual(["a"]);
     expect(result.roadmap.tradeoffs).toEqual(["b"]);
     expect(result.note.lived.length).toBeGreaterThan(0);

@@ -28,6 +28,7 @@
     "coach:evaluate": "tsx scripts/coach-evaluate.ts",
     "coach:skeleton": "tsx scripts/coach-skeleton.ts",
     "coach:tell": "tsx scripts/coach-tell.ts",
+    "coach:import": "tsx scripts/coach-import.ts",
     "garmin:backfill": "tsx scripts/garmin-backfill.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",

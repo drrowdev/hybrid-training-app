@@ -55,7 +55,7 @@ would have to filter every table by user itself.
 ## The page
 
 **A Coach tab, shown only where there is a coach.** The tab sits between Programs and Stats (More on a phone) and is an
-option of the shell, off until the page is wired to the athlete's own coach. It is a conversation: the week's note arrives
+option of the shell: the layout shows it when the athlete has a `coach_state` row, with a dot while their newest note has not been opened. It is a conversation: the week's note arrives
 as a message, with what the athlete did against the plan, the weeks ahead against what they were, the questions it asks and
 one suggestion; the season sits beside it, under it on a phone, as the weekly volume over the phases with the events along
 it; one field writes to the coach. A card on Today carries the first sentence of a note not yet read.
@@ -70,11 +70,33 @@ browser run; a 404 on a deploy). Motion is CSS only and stops for a reader who a
 logic and the states; browser tests cover answering a question, previewing and applying a change, a change that cannot be
 applied, the coach being off, and the 44 px touch floor.
 
+**On real data.** `/app/coach` reads the athlete's own rows (state, the finished notes, the newest run, the month's spend) with
+their own client, and the page model (`page-model.ts`, pure and tested) turns them into what is drawn: the newest note, up to
+six earlier ones, the season from the kept roadmap, and a line for a failed run or a reached limit. Writing a note is
+`POST /api/coach/note`; the browser is told what happened and never the note, which it reads back from where it is kept. A
+request that is not shared, not configured or failed is one line on the page. While a run is open the page asks for what the
+coach has kept every six seconds, so a note written from another device arrives without a reload. The note records the latest
+complete week, by modality, so the page draws it as bars rather than the coach repeating the minutes.
+
+**What the athlete has read is a cookie, not a table.** `coach_seen` and `coach_dismissed` (httpOnly, `/app`, a year) are
+read on the server, so the tab's dot and the first reveal of a note are right on the first paint. A second device shows the
+note as new, which is no harm for one athlete. A coach that is not there, or a database not migrated yet (this repository
+deploys the application first), takes nothing else with it: the summary read returns nothing on any error.
+
+**Settings.** The switch and the month's spend sit above the hub; it saves through a server action that changes a row only
+if the athlete has one, and the month's limit is `COACH_MONTHLY_CAP_USD` (default $5).
+
+**Import.** `pnpm --filter @hta/web coach:import <intake> <roadmap-state>` moves the intake and the roadmap kept in files into
+`coach_state`. It is a dry run unless `--write`, leaves the choice to share off, and refuses a coach that already holds a
+roadmap or intake unless `--replace`.
+
+**A limit to watch.** Each weekly note adds a revision to the stored roadmap (about 70 KB on the owner's), and the column is
+capped at 4 MB: at weekly notes that is about a year. Trimming old revisions is not built.
+
 ## Not built yet
 
-The Coach page on real data (the design is built; the page, the note stream and the Settings row are not wired); import of the
-roadmap and intake kept in files today; the athlete's reply and a revision the athlete previews and confirms; a
-scheduled run; the first roadmap written in the application.
+The athlete's reply and a revision the athlete previews and confirms (the composer and the Answer buttons are built and
+not shown until then); a scheduled run; the first roadmap written in the application; trimming old roadmap revisions.
 
 ## Evidence
 

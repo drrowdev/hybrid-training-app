@@ -11,6 +11,10 @@ import { QuickSearchRow } from "@/components/profile/QuickSearchRow";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SettingsIcon } from "@/components/settings/SettingsIcons";
 import { swimImportStorageAvailable } from "@/lib/swim/import-storage";
+import { CoachSettings } from "@/components/coach/CoachSettings";
+import { monthlyCapUsd } from "@/lib/coach/app-config";
+import { coachSummary } from "@/lib/coach/coach-server";
+import { coachStore } from "@/lib/coach/coach-store";
 
 export default async function SettingsPage() {
   const supabase = await createClient();
@@ -84,6 +88,10 @@ export default async function SettingsPage() {
     .eq("user_id", user.id);
   const rehabProtocolCount = rehabCount ?? 0;
 
+  // The coach's switch, where there is a coach.
+  const coach = await coachSummary(user.id);
+  const coachSpentUsd = coach ? await coachStore(supabase, user.id).spentInMonth(today).catch(() => 0) : 0;
+
   return (
     <div className="space-y-6">
       <PageHeader title="Settings" />
@@ -94,6 +102,8 @@ export default async function SettingsPage() {
       <div className="cp-mobile-only" data-testid="settings-mobile-search">
         <QuickSearchRow />
       </div>
+
+      {coach && <CoachSettings shared={coach.shared} spentUsd={coachSpentUsd} capUsd={monthlyCapUsd(process.env)} />}
 
       <div className="settings-hub-grid">
         {(importsAvailable || process.env.SWIM_IMPORT_ENABLED === "true") && (

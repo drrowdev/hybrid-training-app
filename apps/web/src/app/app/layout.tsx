@@ -6,6 +6,8 @@ import { PullToRefresh } from "@/components/shell/PullToRefresh";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { needsOnboarding } from "@/lib/onboarding/gate";
 import { loadPaletteIndices } from "@/lib/cmd-k/indices";
+import { readCoachCookies } from "@/lib/coach/coach-cookies";
+import { coachSummary } from "@/lib/coach/coach-server";
 
 export default async function AppLayout({
   children,
@@ -46,6 +48,11 @@ export default async function AppLayout({
   // the client filters in-memory without a per-keystroke round trip.
   const paletteIndices = await loadPaletteIndices(supabase, user.id);
 
+  // The Coach tab appears once there is a coach; a dot says its newest note has not been opened.
+  const coach = await coachSummary(user.id);
+  const seen = coach ? (await readCoachCookies()).seen : null;
+  const coachNav = coach ? { unread: coach.latest !== null && coach.latest.id !== seen } : null;
+
   return (
     <CommandPaletteProvider indices={paletteIndices}>
       <PullToRefresh />
@@ -55,6 +62,7 @@ export default async function AppLayout({
         email={user.email ?? null}
         hapticsEnabled={(profile?.haptics_enabled as boolean | null) ?? true}
         buildSha={process.env.NEXT_PUBLIC_BUILD_SHA ?? "dev"}
+        coach={coachNav}
       >
         {children}
       </AppShell>

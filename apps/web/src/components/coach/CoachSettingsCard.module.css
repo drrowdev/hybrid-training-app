@@ -1,4 +1,8 @@
 .card { padding: 14px 16px; }
+/* The quick search above it is an inline box on a phone, which keeps the page's own spacing from reaching this card. */
+@media (max-width: 768px) {
+  :global(.cp-mobile-only) + .card { margin-top: 24px; }
+}
 .title {
   margin: 0 0 12px;
   font: 600 14px var(--cp-font-sans);
@@ -50,6 +54,11 @@
 .switch:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.error {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--cp-warning);
 }
 .spend {
   margin-top: 12px;

@@ -189,7 +189,7 @@ export function TopNav({
               }}
             >
               {t.label}
-              {t.dot && !active && <CoachDot style={{ top: 3, right: 4 }} />}
+              {t.dot && !active && <CoachDot style={{ top: 2, right: 1 }} />}
             </Link>
           );
         })}

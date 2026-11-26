@@ -11,11 +11,11 @@ import styles from "./CoachPage.module.css";
 
 export type CoachPageHandlers = {
   onWrite: () => void;
-  /** The athlete sent a message; `questionId` is the question it answers, if it answers one. */
-  onSend: (message: { text: string; questionId: string | null }) => void;
+  /** The athlete sent a message; `questionId` is the question it answers, if it answers one. Without it there is no field to write in and no Answer button. */
+  onSend?: (message: { text: string; questionId: string | null }) => void;
   onDismissSuggestion: ThreadHandlers["onDismissSuggestion"];
-  onApply: ThreadHandlers["onApply"];
-  onNotNow: ThreadHandlers["onNotNow"];
+  onApply?: ThreadHandlers["onApply"];
+  onNotNow?: ThreadHandlers["onNotNow"];
 };
 
 export type CoachPageProps = {
@@ -78,27 +78,29 @@ export function CoachPage({ status, writing, thread, season, enabled, handlers }
           <CoachThread
             listRef={list}
             items={thread}
-            handlers={{ onAnswer, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow }}
+            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow }}
           />
         </div>
 
         {season && <aside className={styles.rail}><SeasonTimeline view={season} /></aside>}
       </div>
 
-      <div className={styles.dock}>
-        <div className={styles.dockInner}>
-          <CoachComposer
-            enabled={enabled}
-            quote={quote?.text ?? null}
-            focusKey={focusKey}
-            onClearQuote={() => setQuote(null)}
-            onSend={(text) => {
-              handlers.onSend({ text, questionId: quote?.questionId ?? null });
-              setQuote(null);
-            }}
-          />
+      {handlers.onSend && (
+        <div className={styles.dock}>
+          <div className={styles.dockInner}>
+            <CoachComposer
+              enabled={enabled}
+              quote={quote?.text ?? null}
+              focusKey={focusKey}
+              onClearQuote={() => setQuote(null)}
+              onSend={(text) => {
+                handlers.onSend?.({ text, questionId: quote?.questionId ?? null });
+                setQuote(null);
+              }}
+            />
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

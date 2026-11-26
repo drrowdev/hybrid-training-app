@@ -76,8 +76,11 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     const was = head.skeleton.weeks.find((week) => week.weekStart === weekStart);
     return [{ weekStart, kind: is.kind, total: is.total, was: was ? was.total : null, minutes: minutesOf(is.minutes) }];
   });
+  const lastWeek = account.weeks.at(-1);
   const note: StoredNote = {
-    asOf: today, roadmap: { from: head.id, to: now.id }, lived: describeLived(account), ahead,
+    asOf: today, roadmap: { from: head.id, to: now.id }, lived: describeLived(account),
+    ...(lastWeek ? { last: { weekStart: lastWeek.weekStart, rows: MODALITIES.map((modality) => ({ modality, did: lastWeek.lived[modality], planned: lastWeek.planned[modality] })) } } : {}),
+    ahead,
     summary: read.note.summary, questions: read.note.questions, suggestion: read.note.suggestion,
     numbersNotGiven: numbersNotGiven(read.note, prepared.body),
   };

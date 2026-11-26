@@ -64,6 +64,11 @@ import { loadTypedProgramSessionIds } from "@/lib/programs/ownership";
 import { generateScheduledProgression } from "@/lib/training-maxes/scheduled-progression";
 import { acceptMaxSuggestions, declineMaxSuggestions } from "@/lib/training-maxes/progression-actions";
 import { orderPlannedSessionsForToday } from "@/lib/sessions/today-hero";
+import { CoachTeaser } from "@/components/coach/CoachTeaser";
+import { readCoachCookies } from "@/lib/coach/coach-cookies";
+import { coachSummary } from "@/lib/coach/coach-server";
+import { coachLabels } from "@/lib/coach/labels";
+import { teaserOf } from "@/lib/coach/page-model";
 
 export default async function TodayPage() {
   const supabase = await createClient();
@@ -539,6 +544,16 @@ export default async function TodayPage() {
     case "bodyweight-only": prompt = <BodyweightOnlyBanner dismissedAt={profile?.bw_banner_dismissed_at ?? null}
       dismissBwBannerAction={dismissBwBanner} />; break;
   }
+  // The coach's latest note takes the prompt slot only when nothing else is asking for attention.
+  let promptPlacement = selectedPrompt?.placement;
+  if (!selectedPrompt) {
+    const coach = await coachSummary(userId);
+    const teaser = coach ? teaserOf({ run: coach.latest, seen: (await readCoachCookies()).seen, today: todayIso, labels: coachLabels(profile) }) : null;
+    if (teaser) {
+      prompt = <CoachTeaser {...teaser} />;
+      promptPlacement = "after-workouts";
+    }
+  }
   return <TodayDashboard today={todayIso} workouts={workouts} weekWorkouts={weekWorkouts}
     weekPreview={{
       sessions: plannedDaysAll.filter((planned) => planned.role !== "rest").map((planned) => plannedWeekSession(planned, activeBlocks)),
@@ -550,7 +565,7 @@ export default async function TodayPage() {
       markCardioDoneAction: markExternalCardioComplete,
     }}
     hasProgram={activeBlocks.length > 0 || swims.hasProgram} multiplePrograms={activeBlocks.length + swims.activeCount > 1}
-    next={next} prompt={prompt} promptPlacement={selectedPrompt?.placement}
+    next={next} prompt={prompt} promptPlacement={promptPlacement}
     quickWorkout={<QuickWorkoutCard variant={workouts.length ? "planned" : "rest"} recent={quickRepeatRecent}
       startStrength={startQuickStrengthSession} repeatRecent={repeatRecentSession}
       previewStrength={previewQuickStrengthWorkout} generateStrength={generateQuickStrengthSession}

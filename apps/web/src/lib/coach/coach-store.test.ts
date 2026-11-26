@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MONTHLY_CAP_USD, coachConfigForApp } from "./app-config";
+import { APP_CALL_TIMEOUT_MS, DEFAULT_MONTHLY_CAP_USD, coachConfigForApp, monthlyCapUsd } from "./app-config";
 import type { RoadmapState, StoredNote } from "./coach-state";
 import { coachStore, STALE_RUN_MS, storedLedger } from "./coach-store";
 
@@ -203,6 +203,22 @@ describe("what the coach keeps for an athlete", () => {
     expect(await coachStore(client, B).latest()).toBeNull();
   });
 
+  it("reads this athlete's finished notes, newest first and as many as asked for, and leaves out a run that is not a note", async () => {
+    const { client, tables } = fakeClient();
+    const row = (user: string, id: string, status: string, created: string, output: unknown) => tables["coach_runs"]!.push({ id, user_id: user, kind: "week_note", for_day: created.slice(0, 10), status, output, cost_usd: 0, error: null, created_at: created });
+    row(A, "old", "done", "2026-12-01T10:00:00Z", note());
+    row(A, "new", "done", "2026-12-08T10:00:00Z", note());
+    row(A, "failed", "failed", "2026-12-09T10:00:00Z", null);
+    row(A, "running", "running", "2026-12-10T10:00:00Z", null);
+    row(A, "damaged", "done", "2026-12-05T10:00:00Z", { summary: 5 });
+    row(B, "theirs", "done", "2026-12-08T10:00:00Z", note());
+    const store = coachStore(client, A);
+    expect((await store.notes(5)).map((run) => run.id)).toEqual(["new", "old"]);
+    expect((await store.notes(1)).map((run) => run.id)).toEqual(["new"]);
+    expect(await coachStore(client, B).notes(5)).toHaveLength(1);
+    expect(await coachStore(client, "nobody").notes(5)).toEqual([]);
+  });
+
   it("says what could not be kept and not what was in it", async () => {
     const { client, failing } = fakeClient();
     const store = coachStore(client, A);
@@ -218,6 +234,7 @@ describe("what the coach keeps for an athlete", () => {
     await expect(store.claim("2026-12-08")).rejects.toThrow("The coach's run could not be read or kept.");
     await expect(store.spentInMonth("2026-12-08")).rejects.toThrow("The coach's spend could not be read or kept.");
     await expect(store.latest()).rejects.toThrow("The coach's run could not be read or kept.");
+    await expect(store.notes(3)).rejects.toThrow("The coach's run could not be read or kept.");
   });
 });
 
@@ -229,6 +246,17 @@ describe("the model configuration inside the application", () => {
     expect(coachConfigForApp({ ...env, COACH_MONTHLY_CAP_USD: "2.5" }).dailyCapUsd).toBe(2.5);
     // The scripts' daily cap is not the application's monthly one.
     expect(coachConfigForApp({ ...env, COACH_DAILY_CAP_USD: "90" }).dailyCapUsd).toBe(DEFAULT_MONTHLY_CAP_USD);
+  });
+
+  it("gives the model less time than the route has, unless the environment names another", () => {
+    expect(coachConfigForApp(env).timeoutMs).toBe(APP_CALL_TIMEOUT_MS);
+    expect(APP_CALL_TIMEOUT_MS).toBeLessThan(300_000);
+    expect(coachConfigForApp({ ...env, COACH_ROUTINE_TIMEOUT_MS: "45000" }).timeoutMs).toBe(45_000);
+  });
+
+  it("shows the month's limit as the environment names it, and the default for anything that is not a positive number", () => {
+    expect(monthlyCapUsd({ COACH_MONTHLY_CAP_USD: " 2.5 " })).toBe(2.5);
+    for (const named of [undefined, "", "lots", "0", "-3", "NaN", "Infinity"]) expect(monthlyCapUsd({ COACH_MONTHLY_CAP_USD: named })).toBe(DEFAULT_MONTHLY_CAP_USD);
   });
 
   it("names what is missing or invalid and never a value", () => {

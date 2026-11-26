@@ -3,8 +3,10 @@ import {
   aheadCaption,
   aheadView,
   deltaOf,
+  failureText,
   formatSpend,
   lastWeekView,
+  outcomeOf,
   questionCount,
   revealMs,
   seasonPath,
@@ -174,5 +176,50 @@ describe("small helpers", () => {
     expect(splitWords("  one  two\nthree ")).toEqual(["one", "two", "three"]);
     expect(revealMs(10)).toBe(660);
     expect(revealMs(500)).toBe(3200);
+  });
+});
+
+describe("failureText", () => {
+  it("names what happened for the failures it knows and keeps the rest to one line", () => {
+    expect(failureText("over_budget", "1 Dec")).toBe("Monthly limit reached. Notes resume 1 Dec.");
+    expect(failureText("timeout", "x")).toBe("That took too long. Try again.");
+    expect(failureText("not_read", "x")).toBe("Couldn't read the reply. Try again.");
+    expect(failureText("not_kept", "x")).toBe("Couldn't save the note. Try again.");
+    expect(failureText("something", "x")).toBe("Couldn't write the note. Try again.");
+    expect(failureText(null, "x")).toBe("Couldn't write the note. Try again.");
+  });
+});
+
+describe("what the page does with the answer to a request for a note", () => {
+  const out = (status: number, body: unknown) => outcomeOf(status, body, "1 Dec");
+  const warn = (text: string) => ({ refresh: false, notice: { tone: "warn", text } });
+
+  it("shows a note that was written, and a run another request has going", () => {
+    expect(out(200, { kind: "written" })).toEqual({ refresh: true, notice: null });
+    expect(out(200, { kind: "already", status: "running" })).toEqual({ refresh: true, notice: null });
+    expect(out(200, { kind: "stopped", reason: "not_shared" })).toEqual({ refresh: true, notice: null });
+  });
+
+  it("says there is nothing new, in the same words, when the day has its note or the week has been carried forward", () => {
+    const plain = { refresh: false, notice: { tone: "plain", text: "Nothing new since the last note." } };
+    expect(out(200, { kind: "already", status: "done" })).toEqual(plain);
+    expect(out(200, { kind: "nothing_new" })).toEqual(plain);
+  });
+
+  it("says in one line what came of a failure, by its code", () => {
+    expect(out(200, { kind: "failed", code: "over_budget" })).toEqual(warn("Monthly limit reached. Notes resume 1 Dec."));
+    expect(out(200, { kind: "failed", code: "timeout" })).toEqual(warn("That took too long. Try again."));
+    expect(out(200, { kind: "failed" })).toEqual(warn("Couldn't write the note. Try again."));
+    expect(out(200, { kind: "stopped", reason: "carry_forward" })).toEqual(warn("The season needs to be redrawn first."));
+    expect(out(200, { kind: "stopped", reason: "no_roadmap" })).toEqual(warn("There's no season to write from yet."));
+    expect(out(503, { kind: "not_set_up" })).toEqual(warn("The coach isn't connected."));
+    expect(out(404, { kind: "no_coach" })).toEqual(warn("There's no coach here."));
+  });
+
+  it("says to sign in again for a signed-out answer, and keeps an answer it cannot read to one line", () => {
+    expect(out(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
+    expect(out(500, null)).toEqual(warn("Couldn't write the note. Try again."));
+    expect(out(200, "garbage")).toEqual(warn("Couldn't write the note. Try again."));
+    expect(out(200, { kind: "surprise" })).toEqual(warn("Couldn't write the note. Try again."));
   });
 });
