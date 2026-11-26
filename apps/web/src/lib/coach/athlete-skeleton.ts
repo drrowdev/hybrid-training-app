@@ -70,9 +70,10 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const sustained = sustainedWeeklyMinutes(recentWeeksByModality(history, options.asOf));
   const stated = maxWeeklyMinutesFromIntake(intake);
   const maxWeeklyMinutes = stated ?? (sustained !== null ? Math.round((sustained * PEAK_TOTAL) / 5) * 5 : undefined);
+  // An absence is read from where the season starts when that has already begun: one that ended since is still in the weeks it fell in, as the season holds it.
   const sessionLimits = sessionLimitsFromIntake(intake, options.asOf);
   const maxLongRideMinutes = longRideCap(sessionLimits);
-  const unavailable = unavailableFromIntake(intake, options.asOf);
+  const unavailable = unavailableFromIntake(intake, options.start !== undefined && options.start < options.asOf ? options.start : options.asOf);
   const planned = buildSkeleton({
     start, events, recent, demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
     ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}), ...(longRideShare.basis === "measured" ? { longRideShare: longRideShare.share } : {}),

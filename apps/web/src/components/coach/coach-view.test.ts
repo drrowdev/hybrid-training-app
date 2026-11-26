@@ -208,6 +208,13 @@ describe("what the page does with the answer to a request for a note", () => {
     expect(out(200, { kind: "nothing_new" })).toEqual(plain);
   });
 
+  it("says, when no week is over yet, which day the next note is ready", () => {
+    expect(out(200, { kind: "nothing_new", readyOn: "Sun 6 Dec" })).toEqual({ refresh: false, notice: { tone: "plain", text: "The week isn't over yet. The next note is ready Sun 6 Dec." } });
+    // A note already written for the day is not that.
+    expect(out(200, { kind: "already", status: "done", readyOn: "Sun 6 Dec" }).notice?.text).toBe("Nothing new since the last note.");
+    expect(out(200, { kind: "nothing_new", readyOn: 3 }).notice?.text).toBe("Nothing new since the last note.");
+  });
+
   it("says in one line what came of a failure, by its code", () => {
     expect(out(200, { kind: "failed", code: "over_budget" })).toEqual(warn("Monthly limit reached. Notes resume 1 Dec."));
     expect(out(200, { kind: "failed", code: "timeout" })).toEqual(warn("That took too long. Try again."));

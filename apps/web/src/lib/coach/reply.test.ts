@@ -7,6 +7,7 @@ import { AS_OF, events, intake, intakeOf, raw, roadmap, roadmapFor, weeks } from
 import { WEEK_GONE_BY } from "./reply-text";
 import { syntheticExport } from "./synthetic-athlete";
 import type { Tell } from "./tell";
+import { applyTell } from "./tell";
 import type { Ask } from "./week-run";
 
 const state = (over: Partial<CoachState> = {}): CoachState => ({ intake, roadmap, shared: true, ...over });
@@ -86,6 +87,34 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
     expect(applyReply({ raw: later, state: state(), tells: [note], basis: basisOf(headOf(roadmap.roadmap).id, intake) })).toEqual({ status: "blocked", reason: WEEK_GONE_BY });
   });
 
+  it("is worked out against the season's own weeks all through the first week of it, and is held only once that week is over and its note carries the season forward", () => {
+    // The season was kept on Sunday the 17th and starts on Monday the 18th: a week of it is gone by on Sunday the 24th.
+    for (const today of ["2027-01-18", "2027-01-20", "2027-01-23"]) {
+      const midweek = syntheticExport({ asOf: today });
+      const considered = consider({ raw: midweek, intake, roadmap, tells: [trip], today });
+      expect(considered.effect, today).toBe("revision");
+      // The revision is of the season where it stands, not one carried on to the next Monday.
+      expect(headOf(considered.revised!.roadmap).facts.start, today).toBe(weeks[0]!.weekStart);
+      const row = considered.ahead.find((week) => week.weekStart === trip.from)!;
+      expect(row.was, today).toBe(weeks[1]!.total);
+      expect(row.total, today).toBeLessThan(row.was!);
+      expect(applyReply({ raw: midweek, state: state(), tells: [trip], basis: considered.basis }).status, today).toBe("ready");
+    }
+    expect(consider({ raw: syntheticExport({ asOf: "2027-01-24" }), intake, roadmap, tells: [trip], today: "2027-01-24" }).effect).toBe("blocked");
+  });
+
+  it("does not read a trip or a limit that ended since the season started as a change: it is still in the week it fell in, so a reply that changes no week changes none", () => {
+    // A trip on the 18th and 19th, told before the season started: the first week holds less for it.
+    const trip = applyTell(intake, { kind: "unavailable", modality: "strength", from: "2027-01-18", until: "2027-01-19" }, AS_OF);
+    const planned = roadmapFor(trip);
+    const held = weeks[0]!.total;
+    expect(headOf(planned.roadmap).skeleton.weeks[0]!.total).toBeLessThan(held);
+    const today = "2027-01-21";
+    const considered = consider({ raw: syntheticExport({ asOf: today }), intake: trip, roadmap: planned, tells: [note], today });
+    expect(considered.effect).toBe("intake");
+    expect(considered.revised).toBeNull();
+  });
+
   it("takes what the code accepts and refuses the rest with the reason, so that one bad change does not sink the others", () => {
     const considered = consider({ raw, intake, roadmap, tells: [{ kind: "weekly-hours", hours: 2 }, note], today: AS_OF });
     expect(considered.taken).toEqual([note]);
@@ -160,6 +189,15 @@ describe("reading what the athlete wrote", () => {
     const body = JSON.parse(call.prepared.body) as { brief: { training: Record<string, unknown> } };
     expect(body.brief.training["said"]).toBe(said);
     expect(body.brief.training).not.toHaveProperty("answering");
+  });
+
+  it("is read in the middle of the season's first week, and not asked of the model once that week is over", async () => {
+    const ask = asking(reading([trip]));
+    const midweek = await read(ask, { raw: syntheticExport({ asOf: "2027-01-20" }) });
+    expect(midweek.status === "read" && midweek.considered.effect).toBe("revision");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(await read(ask, { raw: syntheticExport({ asOf: "2027-01-24" }) })).toEqual({ status: "stopped", reason: "week_gone_by" });
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 
   it("gives the model the question an answer answers", async () => {

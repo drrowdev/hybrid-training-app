@@ -295,7 +295,7 @@ export type NoteOutcome = { refresh: boolean; notice: { tone: "plain" | "warn"; 
 
 const record = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
 
-/** What the page does with the server's answer to a request for a note: show what it kept, or say in one line what came of it. */
+/** What the page does with the server's answer to a request for a note: show what it kept, or say in one line what came of it. When no week of the plan is over, the answer says the day a note can be written. */
 export function outcomeOf(status: number, body: unknown, resumes: string): NoteOutcome {
   const answer = record(body);
   const warn = (text: string): NoteOutcome => ({ refresh: false, notice: { tone: "warn", text } });
@@ -303,7 +303,7 @@ export function outcomeOf(status: number, body: unknown, resumes: string): NoteO
   switch (answer["kind"]) {
     case "written": return { refresh: true, notice: null };
     case "already": return answer["status"] === "running" ? { refresh: true, notice: null } : { refresh: false, notice: { tone: "plain", text: "Nothing new since the last note." } };
-    case "nothing_new": return { refresh: false, notice: { tone: "plain", text: "Nothing new since the last note." } };
+    case "nothing_new": return { refresh: false, notice: { tone: "plain", text: typeof answer["readyOn"] === "string" ? `The week isn't over yet. The next note is ready ${answer["readyOn"]}.` : "Nothing new since the last note." } };
     case "stopped":
       switch (answer["reason"]) {
         case "not_shared": return { refresh: true, notice: null };

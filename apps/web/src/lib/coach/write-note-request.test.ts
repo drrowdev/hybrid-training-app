@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CoachRunView, CoachState } from "./coach-state";
-import type { CoachStore } from "./coach-store";
+import { coachStore, type CoachStore } from "./coach-store";
+import { fakeClient } from "./fake-client";
+import { intake, raw, roadmap } from "./reply-fixtures";
 import { describeOutcome, writeNoteRequest } from "./write-note-request";
 
 const env = { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "secret-key" };
@@ -37,6 +39,20 @@ describe("writing a note on request", () => {
     const result = await writeNoteRequest({ store: storeOf(state()), readExport: async () => ({ ok: false }), env, ask });
     expect(result).toEqual({ status: 503, body: { kind: "failed", code: "export" } });
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("says which day a note can be written when no week of the plan is over, asks nothing and keeps nothing", async () => {
+    const fake = fakeClient();
+    const store = coachStore(fake.client, "user-a");
+    await store.saveState({ intake, roadmap, shared: true });
+    const ask = vi.fn();
+    const deps = { store, readExport: async () => ({ ok: true as const, payload: raw }), env, ask, weekday: (ymd: string) => `day ${ymd}` };
+    // The plan starts on Monday the 18th and the export is of Sunday the 17th: its first week is over on the 24th.
+    expect(await writeNoteRequest(deps)).toEqual({ status: 200, body: { kind: "nothing_new", readyOn: "day 2027-01-24" } });
+    expect(ask).not.toHaveBeenCalled();
+    expect(fake.tables["coach_runs"] ?? []).toHaveLength(0);
+    // Without a way to say the day, it says only that there is nothing new.
+    expect(await writeNoteRequest({ ...deps, weekday: undefined })).toEqual({ status: 200, body: { kind: "nothing_new" } });
   });
 });
 
