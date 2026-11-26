@@ -71,7 +71,7 @@ describe("ADR 0090 amended: the Garmin daily health store is dropped (no databas
 
   it("is journalled as the next migration", () => {
     const journal = JSON.parse(read("../../drizzle/meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 173, tag: "0173_drop_garmin_daily_health" });
+    expect(journal.entries.find((entry) => entry.idx === 173)).toMatchObject({ tag: "0173_drop_garmin_daily_health" });
   });
 
   it("rolls back to the same table, constraints, RLS and grants 0172 made, empty, and adds back only the column", () => {
@@ -90,5 +90,37 @@ describe("ADR 0090 amended: the Garmin daily health store is dropped (no databas
   it("leaves the schema in TypeScript without the table or the column", () => {
     const schema = read("../../src/schema/garmin.ts");
     expect(schema).not.toMatch(/garmin_daily_health|garminDailyHealth|last_health_day|lastHealthDay/);
+  });
+});
+
+describe("0174: recovery figures are stripped from stored activities (no database)", () => {
+  const strip = read("../../drizzle/0174_strip_garmin_recovery_from_activities.sql");
+  const undo = read("../../rollbacks/0174_strip_garmin_recovery_from_activities.down.sql");
+  const sql = strip.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+  const pattern = new RegExp(/!~\* '([^']+)'/.exec(sql)![1]!, "i");
+
+  it("is one UPDATE of garmin_activities.summary: no row, table or other column is touched", () => {
+    expect(sql.split(";").map((statement) => statement.trim()).filter(Boolean)).toHaveLength(1);
+    expect(sql).toMatch(/^\s*UPDATE public\.garmin_activities\s+SET summary = /);
+    expect(sql).not.toMatch(/DELETE|DROP|TRUNCATE|ALTER|INSERT|GRANT/);
+    expect(sql.match(/~\* '([^']+)'/g)).toHaveLength(2);
+    expect(sql.match(/~\* '([^']+)'/g)![0]).toBe(sql.match(/~\* '([^']+)'/g)![1]!.replace("!~*", "~*"));
+  });
+
+  it("removes the recovery and health figures Garmin stored and keeps the training ones", () => {
+    for (const key of ["differenceBodyBattery", "avgRespirationRate", "maxRespirationRate", "minRespirationRate", "bmrCalories", "waterEstimated", "beginPotentialStamina", "restingHeartRate", "avgOvernightHrv", "sleepScore", "hydration"]) {
+      expect(pattern.test(key), key).toBe(true);
+    }
+    for (const key of ["trainingStressScore", "activityTrainingLoad", "aerobicTrainingEffect", "anaerobicTrainingEffect", "averageHR", "minHR", "normPower", "directWorkoutRpe", "totalSets", "hrTimeInZone_1", "laps"]) {
+      expect(pattern.test(key), key).toBe(false);
+    }
+  });
+
+  it("is journalled last and rolls back as a no-op", () => {
+    const journal = JSON.parse(read("../../drizzle/meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
+    expect(journal.entries.at(-1)).toMatchObject({ idx: 174, tag: "0174_strip_garmin_recovery_from_activities" });
+    expect(undo.split("\n").filter((line) => line.trim() && !line.startsWith("--")).map((line) => line.trim())).toEqual([
+      "BEGIN;", "SET LOCAL lock_timeout = '5s';", "SET LOCAL statement_timeout = '30s';", "COMMIT;",
+    ]);
   });
 });

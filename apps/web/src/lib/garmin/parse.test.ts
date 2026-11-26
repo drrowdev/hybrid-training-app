@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ACTIVITY_SUMMARY_BYTES, parseActivity, parseActivityDetail, withDetail } from "./parse";
+import { ACTIVITY_FIELDS, ACTIVITY_SUMMARY_BYTES, DETAIL_KEYS, parseActivity, parseActivityDetail, withDetail } from "./parse";
 
 const run = {
   activityId: 20250101001,
@@ -126,5 +127,13 @@ describe("what is not kept", () => {
   it("has no reader for sleep, variability, stress or a daily summary: the health of the athlete is not parsed or stored", async () => {
     const parse = await import("./parse");
     expect(Object.keys(parse).filter((name) => /daily|sleep|hrv|stress|health/i.test(name))).toEqual([]);
+  });
+});
+
+describe("what migration 0174 strips", () => {
+  it("is nothing the sync still keeps", () => {
+    const sql = readFileSync(new URL("../../../../../packages/db/drizzle/0174_strip_garmin_recovery_from_activities.sql", import.meta.url), "utf8");
+    const pattern = new RegExp(/!~\* '([^']+)'/.exec(sql)![1]!, "i");
+    expect([...ACTIVITY_FIELDS, ...DETAIL_KEYS].filter((key) => pattern.test(key))).toEqual([]);
   });
 });
