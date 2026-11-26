@@ -1,4 +1,5 @@
 import type { Modality } from "@/lib/coach/plan-eval";
+import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 
 /**
@@ -255,7 +256,8 @@ export type NoteView = {
 
 export type PreviewView = {
   title: string;
-  lines: { tone: "ok" | "ask"; text: string }[];
+  /** ok: understood; ask: what the coach still needs to know; warn: not taken, or worth looking at before applying. */
+  lines: { tone: "ok" | "ask" | "warn"; text: string }[];
   /** Why the change cannot be applied, when it cannot. */
   blocked: string | null;
   ahead: AheadView | null;
@@ -313,6 +315,59 @@ export function outcomeOf(status: number, body: unknown, resumes: string): NoteO
     case "not_set_up": return warn("The coach isn't connected.");
     case "no_coach": return warn("There's no coach here.");
     default: return warn(failureText(null, resumes));
+  }
+}
+
+/* ─────────── what the page says of a reply ─────────── */
+
+/** What happened to a reply that was not read, in one line and with a way forward. */
+function replyFailureText(code: string | null, resumes: string): string {
+  switch (code) {
+    case "over_budget": return `Monthly limit reached. Replies resume ${resumes}.`;
+    case "timeout": return "That took too long. Try again.";
+    case "not_read": return "Couldn't read that. Try again.";
+    case "not_kept": return "Couldn't save that. Try again.";
+    case "export": return "Couldn't read your training. Try again.";
+    default: return "Couldn't send that. Try again.";
+  }
+}
+
+export type ReplyOutcome = { sent: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
+
+/** What the page does with the server's answer to a reply: it is shown from where it is kept, or it was not sent and the words go back in the field. */
+export function replyOutcomeOf(status: number, body: unknown, resumes: string): ReplyOutcome {
+  const answer = record(body);
+  const warn = (text: string): ReplyOutcome => ({ sent: false, notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "previewed":
+    case "nothing": return { sent: true, notice: null };
+    case "stopped":
+      if (answer["reason"] === "not_shared") return { sent: true, notice: null };
+      if (answer["reason"] === "week_gone_by") return warn(WEEK_GONE_BY);
+      return warn(answer["reason"] === "no_history" ? "There isn't enough training recorded to reply from yet." : "There's no season to reply to yet.");
+    case "failed": return warn(replyFailureText(typeof answer["code"] === "string" ? answer["code"] : null, resumes));
+    case "not_set_up": return warn("The coach isn't connected.");
+    case "no_coach": return warn("There's no coach here.");
+    default: return warn(replyFailureText(null, resumes));
+  }
+}
+
+export type ApplyOutcome = { applied: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
+
+/** What the page does with the server's answer to applying a change: it says Applied only when it was, and otherwise shows what the server kept, or says it could not read the training. */
+export function applyOutcomeOf(status: number, body: unknown): ApplyOutcome {
+  const answer = record(body);
+  const warn = (text: string): ApplyOutcome => ({ applied: false, notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "applied": return { applied: true, notice: null };
+    case "blocked": return typeof answer["reason"] === "string" ? warn(answer["reason"]) : { applied: false, notice: null };
+    case "stale":
+    case "decided":
+    case "gone": return { applied: false, notice: null };
+    case "failed": return warn(replyFailureText(typeof answer["code"] === "string" ? answer["code"] : null, ""));
+    default: return warn("Couldn't apply that. Try again.");
   }
 }
 

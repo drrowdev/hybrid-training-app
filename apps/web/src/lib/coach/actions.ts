@@ -1,9 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createAdmin, getAuthUser } from "@/lib/supabase/server";
+import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 import { DISMISSED_COOKIE, isRunId, SEEN_COOKIE, writeCoachCookie } from "./coach-cookies";
 import { coachStore } from "./coach-store";
+import { replyStore } from "./reply-store";
 
 export type CoachActionResult = { ok: true } | { ok: false; error: string };
 
@@ -40,4 +41,12 @@ export async function dismissCoachSuggestion(noteId: string): Promise<void> {
   const { data: { user } } = await getAuthUser();
   if (!user || !isRunId(noteId)) return;
   await writeCoachCookie(DISMISSED_COOKIE, noteId);
+}
+
+/** The athlete does not want a change the coach read from what they wrote. Only their own open proposal is decided, and what was decided is final. */
+export async function dismissCoachReply(proposalId: string): Promise<void> {
+  const { data: { user } } = await getAuthUser();
+  if (!user || !isRunId(proposalId)) return;
+  await replyStore(await createClient(), createAdmin(), user.id).decide(proposalId, "rejected");
+  revalidatePath("/app/coach");
 }

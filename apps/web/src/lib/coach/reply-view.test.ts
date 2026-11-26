@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+import type { AheadWeekInput } from "@/components/coach/coach-view";
+import type { Considered } from "./reply";
+import { coachLabels } from "./labels";
+import { NOT_HELD } from "./reply";
+import { previewRecordOf, previewViewOf, readingLines, tellLine } from "./reply-view";
+import type { Tell } from "./tell";
+
+const day = (ymd: string) => `d:${ymd.slice(5)}`;
+const week = (weekStart: string, was: number | null, total: number): AheadWeekInput => ({ weekStart, kind: "build", total, was, minutes: { run: total } });
+const considered = (over: Partial<Considered> = {}): Considered => ({
+  basis: "b", taken: [], refused: [], effect: "revision", blocked: null, warnings: [], told: {}, revised: null, ahead: [], ...over,
+});
+
+describe("what a change says to the athlete", () => {
+  const says = (tell: Tell) => tellLine(tell, day);
+
+  it("is in their words and date format, never a raw key, slug or ISO date", () => {
+    const lines = [
+      says({ kind: "unavailable", modality: "strength", from: "2027-12-07", until: "2027-12-13" }),
+      says({ kind: "unavailable", from: "2027-12-07", until: "2027-12-07" }),
+      says({ kind: "avoid", label: "burpees", slugs: ["burpee"], patterns: ["jump"], from: "2027-12-01", until: "2027-12-31" }),
+      says({ kind: "session-limit", modality: "bike", maxMinutes: 90, days: ["Mon", "Tue", "Wed", "Thu", "Fri"] }),
+      says({ kind: "build-to", date: "2027-07-09", level: "minimum" }),
+      says({ kind: "add-event", name: "300 km ride", date: "2027-07-09" }),
+    ];
+    expect(lines).toEqual([
+      "No strength d:12-07 to d:12-13",
+      "No training d:12-07",
+      "No burpees from d:12-01 until d:12-31",
+      "Riding sessions at most 90 min on Mon, Tue, Wed, Thu, Fri",
+      "Build towards the least for the event on d:07-09",
+      "Add 300 km ride on d:07-09",
+    ]);
+    for (const line of lines) expect(line).not.toMatch(/\d{4}-\d{2}-\d{2}|burpee\b|jump/);
+  });
+
+  it("names every kind of change", () => {
+    const tells: Tell[] = [
+      { kind: "remove-event", date: "2027-04-16" }, { kind: "weekly-hours", hours: 12 }, { kind: "clear-weekly-hours" }, { kind: "build-to", date: "2027-04-16", level: "none" },
+      { kind: "clear-limit", modality: "run" }, { kind: "clear-unavailable", modality: "swim", from: "2027-01-01", until: "2027-01-02" }, { kind: "clear-avoid", label: "burpees" }, { kind: "note", text: "Sundays" },
+    ];
+    for (const tell of tells) expect(says(tell), tell.kind).toMatch(/\S/);
+    expect(says({ kind: "clear-avoid", label: "burpees" })).toBe("Burpees again");
+    expect(says({ kind: "note", text: "Sundays" })).toBe("Remember: Sundays");
+    // A note the coach wrote from their words may carry dates, which are shown in their format.
+    expect(says({ kind: "note", text: "In Lisbon from 2026-12-14 through 2026-12-20" })).toBe("Remember: In Lisbon from d:12-14 through d:12-20");
+  });
+});
+
+describe("the lines of a reading", () => {
+  it("are what was taken, then what was refused with the reason in the athlete's dates, then what the coach still needs and what to look at", () => {
+    const lines = readingLines(
+      considered({ taken: [{ kind: "note", text: "Sundays" }], refused: [{ tell: { kind: "unavailable", modality: "swim", from: "2026-01-01", until: "2026-01-02" }, reason: "2026-01-02 has passed." }], warnings: ["The first week changes by -35%."] }),
+      ["When does it start?"], day,
+    );
+    expect(lines).toEqual([
+      { tone: "ok", text: "Remember: Sundays" },
+      { tone: "warn", text: "No swimming d:01-01 to d:01-02: d:01-02 has passed." },
+      { tone: "ask", text: "When does it start?" },
+      { tone: "warn", text: "The first week changes by -35%." },
+    ]);
+  });
+
+  it("show a date the model wrote that is not a day as it was written, in the athlete's own format", () => {
+    const { day: real } = coachLabels(null);
+    const lines = readingLines(
+      considered({ refused: [{ tell: { kind: "unavailable", modality: "swim", from: "2027-12-07", until: "next friday" }, reason: "The dates are given as YYYY-MM-DD." }, { tell: { kind: "build-to", date: "2027-13-01", level: "none" }, reason: "There is no event on 2027-13-01." }] }),
+      [], real,
+    );
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.text).toMatch(/^No swimming .*7.* to next friday: The dates are given as YYYY-MM-DD\.$/);
+    expect(lines[1]!.text).toBe("No level to build towards for the event on 2027-13-01: There is no event on 2027-13-01.");
+  });
+});
+
+describe("what a reading shows", () => {
+  const ahead = [week("2027-12-06", 445, 295), week("2027-12-13", 400, 395), week("2027-12-20", 300, 300), week("2027-12-27", null, 250)];
+
+  it("is a plan change with the weeks and the one that changes most", () => {
+    const record = previewRecordOf(considered({ taken: [{ kind: "weekly-hours", hours: 8 }], ahead }), [], day);
+    expect(record).toMatchObject({ title: "Plan change", blocked: null, ahead, fact: { label: "Week of d:12-06", value: "445 \u2192 295 min" } });
+  });
+
+  it("is a note when every change is a note, and has no figure when no week changes", () => {
+    const record = previewRecordOf(considered({ taken: [{ kind: "note", text: "a" }, { kind: "note", text: "b" }], effect: "intake" }), [], day);
+    expect(record).toMatchObject({ title: "Note", ahead: null, fact: null });
+    expect(previewRecordOf(considered({ taken: [{ kind: "note", text: "a" }, { kind: "weekly-hours", hours: 9 }] }), [], day).title).toBe("Plan change");
+  });
+
+  it("says it cannot be applied yet, and why, when the season cannot take it", () => {
+    const record = previewRecordOf(considered({ taken: [{ kind: "remove-event", date: "2027-04-16" }], effect: "blocked", blocked: NOT_HELD }), [], day);
+    expect(record).toMatchObject({ title: "Can't apply yet", blocked: NOT_HELD, ahead: null });
+  });
+
+  it("is drawn with the weeks from their minutes and the status it has", () => {
+    const record = previewRecordOf(considered({ taken: [{ kind: "weekly-hours", hours: 8 }], ahead }), [], day);
+    const view = previewViewOf(record, "open", day);
+    expect(view.status).toBe("open");
+    expect(view.ahead?.weeks).toHaveLength(4);
+    expect(previewViewOf({ ...record, ahead: null }, "applied", day)).toMatchObject({ status: "applied", ahead: null });
+  });
+});

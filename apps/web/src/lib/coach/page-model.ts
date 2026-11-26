@@ -16,6 +16,8 @@ import {
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
+import type { StoredNothing, StoredProposal, StoredReply } from "./reply-store";
+import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
 import type { Modality } from "./plan-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 
@@ -61,7 +63,7 @@ export const paragraphsOf = (summary: string): string[] => summary.split(/\n\s*\
 /** The week the note is about: the latest complete week, or the week before the day it was written when the note kept none. */
 const weekOf = (note: StoredNote): string => note.last?.weekStart ?? addDaysToYmd(mondayOfYmd(note.asOf), -7);
 
-export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: CoachLabels, dismissed: string | null): NoteView {
+export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: CoachLabels, dismissed: string | null, answered: ReadonlySet<string> = new Set()): NoteView {
   const { note } = run;
   const ahead: AheadWeekInput[] = note.ahead.map((week) => ({
     weekStart: week.weekStart,
@@ -76,7 +78,7 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
     paragraphs: paragraphsOf(note.summary),
     last: note.last ? lastWeekView(note.last.rows.filter((row) => isModality(row.modality)).map((row) => ({ modality: row.modality as Modality, did: row.did, planned: row.planned }))) : null,
     ahead: aheadView(ahead, labels.day),
-    questions: note.questions.map((text, i) => ({ id: `q${i}`, text, answered: false })),
+    questions: note.questions.map((text, i) => ({ id: `q${i}`, text, answered: answered.has(`q${i}`) })),
     suggestion: note.suggestion ? { text: note.suggestion, dismissed: dismissed === run.id } : null,
   };
 }
@@ -98,7 +100,37 @@ export type CoachPageInput = {
   dismissed: string | null;
   labels: CoachLabels;
   now: Date;
+  /** What the athlete has written since the newest note, and what the coach made of it. */
+  conversation?: Conversation;
+  /** What the roadmap and what the athlete has told the coach are now, for telling a proposal that still holds from one that does not. */
+  basis?: string | null;
 };
+
+/** What the athlete wrote and what the coach made of it, as it is kept. */
+export type Conversation = { replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[] };
+
+/** What a change that no longer holds is said to be. */
+export const STALE_REPLY = "The plan has changed since. Send it again.";
+
+/** The athlete's words and what came of each: the change to look at, what was applied or dismissed, or in a line why nothing changes. */
+export function conversationItems(conversation: Conversation, basis: string | null, labels: CoachLabels): ThreadItem[] {
+  return conversation.replies.flatMap((reply): ThreadItem[] => {
+    const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote };
+    const proposal = conversation.proposals.find((entry) => entry.statementId === reply.id);
+    if (proposal) {
+      if (proposal.status === "approved") return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "applied", labels.day) }];
+      if (proposal.status === "rejected") return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }];
+      if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) }];
+      return [said, { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_REPLY }];
+    }
+    const nothing = conversation.nothings.find((entry) => entry.statementId === reply.id);
+    if (nothing) {
+      const lines = nothing.lines.length > 0 ? nothing.lines : [{ tone: "ok" as const, text: NOTHING_CHANGES }];
+      return [said, ...lines.map((line, i): ThreadItem => ({ kind: "notice", id: `nothing-${nothing.id}-${i}`, tone: line.tone === "warn" ? "warn" : "plain", text: line.text }))];
+    }
+    return [said];
+  });
+}
 
 export type CoachPageModel = {
   status: { tone: StatusTone; text: string };
@@ -137,8 +169,12 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   if (newest) {
     const unread = input.seen !== newest.id;
     thread.push({ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) });
-    thread.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed), reveal: unread, unread });
+    // A question the athlete has answered since is shown as answered.
+    const answered = new Set((input.conversation?.replies ?? []).flatMap((reply) => (reply.noteId === newest.id && reply.questionId ? [reply.questionId] : [])));
+    thread.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed, answered), reveal: unread, unread });
   }
+  // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
+  if (input.conversation) thread.push(...conversationItems(input.conversation, input.basis ?? null, labels));
   if (failed) thread.push({ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) });
   else if (limitReached && enabled) thread.push({ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) });
   if (writing) thread.push({ kind: "typing", id: "typing" });

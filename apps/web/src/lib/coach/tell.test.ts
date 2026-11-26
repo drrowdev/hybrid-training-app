@@ -30,6 +30,9 @@ describe("what the athlete tells the coach", () => {
     expect(() => applyTell(INTAKE, { kind: "remove-event", date: "2027-01-01" }, TODAY)).toThrow(TellError);
     expect(() => applyTell(INTAKE, { ...RIDE, date: "2026-01-01" }, TODAY)).toThrow("has passed");
     expect(() => applyTell(INTAKE, { ...RIDE, date: "July 9" }, TODAY)).toThrow("YYYY-MM-DD");
+    // A date in the right shape that is not on the calendar is no date.
+    expect(() => applyTell(INTAKE, { ...RIDE, date: "2027-13-01" }, TODAY)).toThrow("YYYY-MM-DD");
+    expect(() => applyTell(INTAKE, { ...RIDE, date: "2027-02-30" }, TODAY)).toThrow("YYYY-MM-DD");
     expect(() => applyTell(INTAKE, { ...RIDE, distanceKm: -3 }, TODAY)).toThrow("more than zero");
     expect(() => applyTell(INTAKE, { kind: "weekly-hours", hours: 90 }, TODAY)).toThrow(TellError);
   });

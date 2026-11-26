@@ -11,9 +11,11 @@ export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend }
   /** Changes each time the field should take focus. */
   focusKey: number;
   onClearQuote: () => void;
-  onSend: (text: string) => void;
+  /** Resolves to false when the words were not sent, which puts them back in the field. */
+  onSend: (text: string) => void | Promise<boolean>;
 }): ReactElement {
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
   const field = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -27,11 +29,17 @@ export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend }
   }, [focusKey]);
 
   const text = draft.trim();
-  const submit = (event?: FormEvent) => {
+  const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (!enabled || !text) return;
-    onSend(text);
+    if (!enabled || !text || sending) return;
     setDraft("");
+    setSending(true);
+    try {
+      const sent = await onSend(text);
+      if (sent === false) setDraft((current) => current || text);
+    } finally {
+      setSending(false);
+    }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // keyCode 229 is the Enter that confirms an input-method composition in Safari, where isComposing is already false.
@@ -60,7 +68,7 @@ export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend }
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button type="submit" className={styles.send} aria-label="Send" disabled={!enabled || !text}><IconSend /></button>
+        <button type="submit" className={styles.send} aria-label="Send" disabled={!enabled || !text || sending}><IconSend /></button>
       </form>
     </div>
   );

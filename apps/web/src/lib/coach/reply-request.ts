@@ -1,0 +1,121 @@
+import { coachConfigForApp } from "./app-config";
+import { CoachConfigError } from "./config";
+import { storedLedger, type CoachStore } from "./coach-store";
+import { isRunId } from "./ids";
+import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
+import { applyReply, MAX_REPLY_CHARS, readReply } from "./reply";
+import type { ReplyStore } from "./reply-store";
+import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view";
+import type { DayLabel } from "@/components/coach/coach-view";
+import type { Ask } from "./week-run";
+
+export type ReplyRequest = { status: number; body: { kind: string; [key: string]: unknown } };
+
+export type ReplyDeps = {
+  /** The coach's state and spend, read for the athlete the request is for. */
+  store: CoachStore;
+  replies: ReplyStore;
+  /** The athlete's own export, read with their own client. */
+  readExport: () => Promise<{ ok: true; payload: Record<string, unknown> } | { ok: false }>;
+  env: Record<string, string | undefined>;
+  /** The athlete's own date format, for the words kept of what a change says. */
+  day: DayLabel;
+  ask?: (config: AzureConfig, call: Parameters<Ask>[0], deps: ProviderDeps) => ReturnType<Ask>;
+};
+
+/** The id of a question, as the page names them: q0, q1, … with no leading zero. */
+const QUESTION = /^q(0|[1-9]\d?)$/;
+const reply = (status: number, kind: string, more: Record<string, unknown> = {}): ReplyRequest => ({ status, body: { kind, ...more } });
+
+/** What the model is given of a reply: a short answer, not a plan, so the lighter setting of the routine tier. */
+const replyConfig = (env: ReplyDeps["env"]): AzureConfig => ({ ...coachConfigForApp(env), maxOutputTokens: 6000, reasoningEffort: "medium" });
+
+/**
+ * Reads what the athlete wrote to the coach, works out what it comes to and keeps both for the page to show. Nothing is changed in the athlete's plan: a change is applied only when they say so.
+ * The browser is told what happened and which proposal was made, never what was said or what was read of it, which the page reads from where it is kept.
+ */
+export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<ReplyRequest> {
+  const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  const said = typeof input["text"] === "string" ? input["text"].trim() : "";
+  if (said === "" || said.length > MAX_REPLY_CHARS) return reply(400, "invalid");
+  const noteId = isRunId(input["noteId"]) ? input["noteId"] : null;
+  const questionId = typeof input["questionId"] === "string" && QUESTION.test(input["questionId"]) ? input["questionId"] : null;
+
+  const state = await deps.store.state();
+  if (!state) return reply(404, "no_coach");
+  if (!state.shared) return reply(200, "stopped", { reason: "not_shared" });
+  let config: AzureConfig;
+  try {
+    config = replyConfig(deps.env);
+  } catch (error) {
+    if (error instanceof CoachConfigError) return reply(503, "not_set_up");
+    throw error;
+  }
+
+  // The question an answer answers is the one the coach asked, as it was kept: what the browser says it was is not taken.
+  let quote: string | null = null;
+  if (noteId && questionId) {
+    const kept = (await deps.store.notes(8)).find((run) => run.id === noteId);
+    quote = kept?.note.questions[Number(questionId.slice(1))] ?? null;
+  }
+  const answers = quote ? { noteId, questionId } : { noteId: null, questionId: null };
+
+  const exported = await deps.readExport();
+  if (!exported.ok) return reply(503, "failed", { code: "export" });
+
+  // What the model costs is counted as it is billed, and not from what comes back: a reply that was paid for and then refused has a cost and no result.
+  let billed = 0;
+  const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
+  const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger });
+  const read = await readReply({ raw: exported.payload, state, said, answering: quote, ask });
+  if (read.status === "stopped") return reply(200, "stopped", { reason: read.reason });
+  if (read.status === "failed") {
+    await deps.replies.keepCost(Math.max(read.costUsd, billed)).catch(() => undefined);
+    return reply(200, "failed", { code: read.code });
+  }
+
+  const { considered, unclear } = read;
+  const kept = { text: said, ...answers, quote, costUsd: read.costUsd };
+  try {
+    if (considered.effect === "none") {
+      await deps.replies.keep({ ...kept, reading: "nothing", lines: readingLines(considered, unclear, deps.day) });
+      return reply(200, "nothing");
+    }
+    const preview: PreviewRecord = previewRecordOf(considered, unclear, deps.day);
+    const { proposalId } = await deps.replies.keep({ ...kept, reading: "proposal", basis: considered.basis, tells: considered.taken, preview });
+    return reply(200, "previewed", { proposalId });
+  } catch {
+    await deps.replies.keepCost(read.costUsd).catch(() => undefined);
+    return reply(503, "failed", { code: "not_kept" });
+  }
+}
+
+/**
+ * Applies a proposal the athlete was shown. What it comes to is worked out again from the state as it is now, and it is kept only if that is what they were shown and the state has not changed
+ * since it was read: otherwise it is stale and nothing is kept. The intake and the season are kept together or not at all.
+ */
+export async function applyRequest(deps: Pick<ReplyDeps, "store" | "replies" | "readExport">, body: unknown): Promise<ReplyRequest> {
+  const id = typeof body === "object" && body !== null ? (body as Record<string, unknown>)["proposalId"] : undefined;
+  if (!isRunId(id)) return reply(400, "invalid");
+  const proposal = await deps.replies.proposal(id);
+  if (!proposal) return reply(404, "gone");
+  if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
+
+  const state = await deps.store.state();
+  if (!state) return reply(404, "no_coach");
+  const exported = await deps.readExport();
+  if (!exported.ok) return reply(503, "failed", { code: "export" });
+
+  const applied = applyReply({ raw: exported.payload, state, tells: proposal.tells, basis: proposal.basis });
+  if (applied.status === "blocked") return reply(200, "blocked", { reason: applied.reason });
+  const stale = async () => { await deps.replies.decide(id, "stale"); return reply(200, "stale"); };
+  if (applied.status === "stale" || !state.updatedAt) return stale();
+
+  const { considered } = applied;
+  const kept = await deps.replies.keepTold({ intake: considered.told, roadmap: considered.revised, expectedUpdatedAt: state.updatedAt });
+  // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab, and the page shows an open proposal against a changed plan as stale on its own.
+  if (!kept) return reply(200, "stale");
+  // What they told the coach is kept by now: that it could not be marked as decided does not undo it.
+  await deps.replies.decide(id, "approved").catch(() => false);
+  return reply(200, "applied");
+}

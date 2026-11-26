@@ -1,0 +1,93 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+type Row = Record<string, unknown>;
+
+/**
+ * A stand-in for the database client that holds rows in memory and answers the calls the store makes, with the unique index and the finish function the migration has. What the SQL does is
+ * proved against a real Postgres where it is written; this pins what the store asks of it.
+ */
+export function fakeClient() {
+  const tables: Record<string, Row[]> = { coach_state: [], coach_runs: [], coach_memory: [], coach_proposals: [] };
+  let counter = 0;
+  const failing = new Set<string>();
+  const builder = (table: string) => {
+    let op: "select" | "insert" | "update" | "upsert" | "delete" = "select";
+    let payload: Row = {};
+    let upsertKey = "";
+    const filters: ((row: Row) => boolean)[] = [];
+    let order: { column: string; ascending: boolean } | null = null;
+    let limit = Infinity;
+    let one: "single" | "maybe" | null = null;
+    let wantsRows = false;
+    const run = () => {
+      if (failing.has(table)) return { data: null, error: { message: "boom", code: "XX000" } };
+      const rows = tables[table]!;
+      const matching = () => rows.filter((row) => filters.every((test) => test(row)));
+      let out: Row[] = [];
+      if (op === "insert") {
+        if (table === "coach_runs" && rows.some((row) => row["user_id"] === payload["user_id"] && row["kind"] === payload["kind"] && row["for_day"] === payload["for_day"] && ["running", "done"].includes(String(row["status"])))) {
+          return { data: null, error: { message: "duplicate", code: "23505" } };
+        }
+        if (table === "coach_proposals" && rows.some((row) => row["user_id"] === payload["user_id"] && row["digest"] === payload["digest"])) {
+          return { data: null, error: { message: "duplicate", code: "23505" } };
+        }
+        const at = new Date(Date.UTC(2026, 11, 1, 0, ++counter)).toISOString();
+        const defaults: Row = table === "coach_runs" ? { status: "running", output: null, cost_usd: 0, error: null, created_at: at, finished_at: null }
+          : table === "coach_proposals" ? { status: "pending", created_at: at, decided_at: null }
+          : table === "coach_memory" ? { recorded_at: at, standing: false, data: {} }
+          : { created_at: at };
+        const row = { id: `run-${counter}`, ...defaults, ...payload };
+        rows.push(row); out = [row];
+      } else if (op === "update") {
+        out = matching();
+        // A decided proposal is final, as the migration's trigger makes it.
+        if (table === "coach_proposals" && out.some((row) => row["status"] !== "pending")) return { data: null, error: { message: "A decided proposal cannot change.", code: "55000" } };
+        for (const row of out) Object.assign(row, payload);
+      }
+      else if (op === "upsert") {
+        const existing = rows.find((row) => row[upsertKey] === payload[upsertKey]);
+        if (existing) Object.assign(existing, payload); else rows.push({ intake: {}, roadmap: null, shared: false, ...payload });
+        out = [];
+      } else if (op === "delete") { out = matching(); for (const row of out) rows.splice(rows.indexOf(row), 1); }
+      else {
+        out = matching();
+        if (order) out = [...out].sort((a, b) => String(a[order!.column]).localeCompare(String(b[order!.column])) * (order!.ascending ? 1 : -1));
+        out = out.slice(0, limit);
+      }
+      if (one === "single") return out.length === 1 ? { data: out[0], error: null } : { data: null, error: { message: "no row", code: "PGRST116" } };
+      if (one === "maybe") return { data: out[0] ?? null, error: null };
+      return { data: op === "select" || wantsRows ? out : null, error: null };
+    };
+    const api = {
+      select() { if (op !== "select") wantsRows = true; return api; },
+      insert(row: Row) { op = "insert"; payload = row; return api; },
+      update(patch: Row) { op = "update"; payload = patch; return api; },
+      upsert(row: Row, options: { onConflict: string }) { op = "upsert"; payload = row; upsertKey = options.onConflict; return api; },
+      delete() { op = "delete"; return api; },
+      eq(column: string, value: unknown) { filters.push((row) => row[column] === value); return api; },
+      lt(column: string, value: string) { filters.push((row) => String(row[column]) < value); return api; },
+      gte(column: string, value: string) { filters.push((row) => String(row[column]) >= value); return api; },
+      in(column: string, values: unknown[]) { filters.push((row) => values.includes(row[column])); return api; },
+      order(column: string, options: { ascending: boolean }) { order = { column, ascending: options.ascending }; return api; },
+      limit(n: number) { limit = n; return api; },
+      single() { one = "single"; return api; },
+      maybeSingle() { one = "maybe"; return api; },
+      then(resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) { return Promise.resolve(run()).then(resolve, reject); },
+    };
+    return api;
+  };
+  const client = {
+    from: (table: string) => builder(table),
+    rpc: async (name: string, args: Row) => {
+      if (failing.has("rpc")) return { data: null, error: { message: "boom" } };
+      if (name !== "coach_finish_note") return { data: null, error: { message: "no such function" } };
+      const run = tables["coach_runs"]!.find((row) => row["id"] === args["p_run"] && row["user_id"] === args["p_user"] && row["status"] === "running");
+      const state = tables["coach_state"]!.find((row) => row["user_id"] === args["p_user"]);
+      if (!run || !state) return { data: null, error: { message: "not running" } };
+      Object.assign(run, { status: "done", output: args["p_output"], cost_usd: args["p_cost"], finished_at: "now" });
+      state["roadmap"] = args["p_roadmap"];
+      return { data: null, error: null };
+    },
+  };
+  return { client: client as unknown as SupabaseClient, tables, failing };
+}

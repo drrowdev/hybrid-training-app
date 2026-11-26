@@ -8,6 +8,9 @@ const isRow = (value: unknown): value is Row => typeof value === "object" && val
 /** A run still running after this long was lost with the function that began it, and is failed so that the day can be tried again. Longer than any function the application runs lives. */
 export const STALE_RUN_MS = 20 * 60_000;
 
+/** The topic of the ledger entry that keeps what a model call cost when the call is not a run. */
+export const MODEL_CALL_TOPIC = "model-call";
+
 /** Postgres's code for a unique index refusing a second row. */
 const UNIQUE_VIOLATION = "23505";
 
@@ -53,10 +56,10 @@ const round4 = (value: number) => Math.round(value * 10_000) / 10_000;
 export function coachStore(client: SupabaseClient, userId: string): CoachStore {
   return {
     async state() {
-      const { data, error } = await client.from("coach_state").select("intake, roadmap, shared").eq("user_id", userId).maybeSingle();
+      const { data, error } = await client.from("coach_state").select("intake, roadmap, shared, updated_at").eq("user_id", userId).maybeSingle();
       if (error) return fail("state");
       if (!data) return null;
-      return { intake: isRow(data["intake"]) ? data["intake"] : {}, roadmap: parseRoadmapState(data["roadmap"]), shared: data["shared"] === true };
+      return { intake: isRow(data["intake"]) ? data["intake"] : {}, roadmap: parseRoadmapState(data["roadmap"]), shared: data["shared"] === true, ...(typeof data["updated_at"] === "string" ? { updatedAt: data["updated_at"] } : {}) };
     },
 
     async saveState(patch) {
@@ -104,7 +107,12 @@ export function coachStore(client: SupabaseClient, userId: string): CoachStore {
       const next = new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 1)).toISOString().slice(0, 10);
       const { data, error } = await client.from("coach_runs").select("cost_usd").eq("user_id", userId).gte("for_day", first).lt("for_day", next);
       if (error) return fail("spend");
-      return (data ?? []).reduce((sum, row) => sum + (Number(isRow(row) ? row["cost_usd"] : 0) || 0), 0);
+      // A reply to the coach is a model call that is not a run: its cost is kept as what the app did, and counts against the month the same.
+      const calls = await client.from("coach_memory").select("data").eq("user_id", userId).eq("kind", "action").eq("topic", MODEL_CALL_TOPIC).gte("recorded_at", `${first}T00:00:00Z`).lt("recorded_at", `${next}T00:00:00Z`);
+      if (calls.error) return fail("spend");
+      const cost = (row: unknown) => Number(isRow(row) ? row["cost_usd"] : 0) || 0;
+      const called = (row: unknown) => (isRow(row) && isRow(row["data"]) ? Number(row["data"]["costUsd"]) || 0 : 0);
+      return (data ?? []).reduce((sum, row) => sum + cost(row), 0) + (calls.data ?? []).reduce((sum, row) => sum + called(row), 0);
     },
 
     async latest() {

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
-import { coachPageOf, firstSentence, noteViewOf, paragraphsOf, seasonInputOf, teaserOf, type CoachLabels, type CoachPageInput } from "./page-model";
+import { coachPageOf, firstSentence, noteViewOf, paragraphsOf, seasonInputOf, STALE_REPLY, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
+import type { StoredNothing, StoredProposal, StoredReply } from "./reply-store";
+import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
 
@@ -166,6 +168,75 @@ describe("the coach page", () => {
   it("leaves out the season when there is no roadmap", () => {
     expect(coachPageOf(input()).season).not.toBeNull();
     expect(coachPageOf(input({ state: { roadmap: null, shared: true } })).season).toBeNull();
+  });
+});
+
+describe("what the athlete has written since the newest note", () => {
+  const BASIS = "r1:abc";
+  const preview: PreviewRecord = { title: "Plan change", lines: [{ tone: "ok", text: "No strength 7 Dec" }], blocked: null, ahead: null, fact: null };
+  const reply = (id: string, over: Partial<StoredReply> = {}): StoredReply => ({ id, recordedAt: "2027-01-26T19:00:00Z", text: `words ${id}`, noteId: "n1", questionId: null, quote: null, ...over });
+  const proposal = (statementId: string | null, over: Partial<StoredProposal> = {}): StoredProposal => ({ id: `p-${statementId}`, statementId, createdAt: "2027-01-26T19:00:01Z", status: "pending", basis: BASIS, tells: [{ kind: "note", text: "x" }], preview, ...over });
+  const nothing = (statementId: string, lines: StoredNothing["lines"]): StoredNothing => ({ id: `o-${statementId}`, statementId, recordedAt: "2027-01-26T19:00:01Z", lines });
+  const page = (conversation: Conversation, over: Partial<CoachPageInput> = {}) => coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation, basis: BASIS, ...over }));
+  const after = (model: ReturnType<typeof coachPageOf>) => model.thread.slice(model.thread.findIndex((item) => item.kind === "note") + 1);
+
+  it("is the words and what came of each, after the note, in the order they were written", () => {
+    const model = page({ replies: [reply("a", { quote: "Why?" }), reply("b"), reply("c")], proposals: [proposal("a"), proposal("b", { status: "approved" })], nothings: [nothing("c", [{ tone: "ask", text: "When does it start?" }])] });
+    expect(after(model).map((item) => [item.kind, item.id])).toEqual([
+      ["athlete", "reply-a"], ["preview", "p-a"], ["athlete", "reply-b"], ["preview", "p-b"], ["athlete", "reply-c"], ["notice", "nothing-o-c-0"],
+    ]);
+    expect(after(model)[0]).toMatchObject({ kind: "athlete", text: "words a", quote: "Why?" });
+  });
+
+  it("is a change still to be decided only while the plan is what it was worked out from, and applied or dismissed once it was", () => {
+    const status = (over: Partial<StoredProposal>) => (after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] }))[1] as { preview: { status: string } }).preview.status;
+    expect(status({})).toBe("open");
+    expect(status({ status: "approved" })).toBe("applied");
+    expect(status({ status: "rejected" })).toBe("dismissed");
+  });
+
+  it("says the plan has changed, and offers nothing to apply, when what it was worked out from has moved on", () => {
+    for (const over of [{ basis: "r2:abc" }, { status: "stale" as const }, { status: "superseded" as const }]) {
+      expect(after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] })).map((item) => item.kind), JSON.stringify(over)).toEqual(["athlete", "notice"]);
+    }
+    expect(after(page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { basis: null }))[1]).toMatchObject({ kind: "notice", text: STALE_REPLY });
+  });
+
+  it("says in a line why nothing changes, and that nothing does when there is no reason to give", () => {
+    const lines = after(page({ replies: [reply("a"), reply("b")], proposals: [], nothings: [nothing("a", [{ tone: "ask", text: "One" }, { tone: "ask", text: "Two" }]), nothing("b", [])] }));
+    expect(lines.filter((item) => item.kind === "notice").map((item) => (item as { text: string }).text)).toEqual(["One", "Two", NOTHING_CHANGES]);
+  });
+
+  it("marks what was not taken as a warning and what the coach needs to know as plain", () => {
+    const lines = after(page({ replies: [reply("a")], proposals: [], nothings: [nothing("a", [{ tone: "warn", text: "Not taken" }, { tone: "ask", text: "Question" }])] }));
+    expect(lines.filter((item) => item.kind === "notice").map((item) => [(item as { tone: string }).tone, (item as { text: string }).text])).toEqual([["warn", "Not taken"], ["plain", "Question"]]);
+  });
+
+  it("shows the words alone when nothing was kept of what came of them, and no change that belongs to no words", () => {
+    expect(after(page({ replies: [reply("a")], proposals: [proposal("elsewhere"), proposal(null)], nothings: [] })).map((item) => item.kind)).toEqual(["athlete"]);
+  });
+
+  it("marks a question answered once it has been, on the newest note only", () => {
+    const answered = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "note") as { note: { questions: { id: string; answered: boolean }[] } }).note.questions;
+    expect(answered(page({ replies: [reply("a", { questionId: "q0" })], proposals: [], nothings: [] }))).toEqual([{ id: "q0", text: "Why?", answered: true }]);
+    expect(answered(page({ replies: [reply("a", { questionId: "q0", noteId: "older" })], proposals: [], nothings: [] }))[0]!.answered).toBe(false);
+    expect(answered(page({ replies: [reply("a")], proposals: [], nothings: [] }))[0]!.answered).toBe(false);
+  });
+
+  it("is after the note and before what the page says of a failed run, a reached limit or a note being written", () => {
+    const model = page({ replies: [reply("a")], proposals: [], nothings: [] }, { latest: run("f", "failed", "2027-01-26T20:00:00Z", "timeout") });
+    expect(model.thread.map((item) => item.kind).slice(-3)).toEqual(["note", "athlete", "notice"]);
+    expect(model.thread.at(-1)).toMatchObject({ id: "failed-f" });
+  });
+
+  it("is shown when no note has been written yet", () => {
+    const model = page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { notes: [], seen: null });
+    expect(model.thread.map((item) => item.kind)).toEqual(["athlete", "preview"]);
+  });
+
+  it("leaves the thread as it was when there is no conversation to show", () => {
+    const without = coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1" }));
+    expect(without.thread).toEqual(page({ replies: [], proposals: [], nothings: [] }).thread);
   });
 });
 
