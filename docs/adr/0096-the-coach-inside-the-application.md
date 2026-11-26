@@ -1,8 +1,8 @@
 # ADR 0096: The coach runs inside the application
 
 Date: 2026-11-26
-Status: Proposed. Migration 0175 and the server side that uses it are built and tested; the Coach page that
-shows a note is the next change. The migration is unapplied and needs the owner's approval to apply.
+Status: Accepted. Migration 0175 is applied to production (2026-11-26) and the Coach page reads real data. The coach is off until the
+owner turns it on in Settings, and the model is not reachable until `COACH_AZURE_BASE_URL` and `COACH_AZURE_API_KEY` are set in Vercel.
 
 ## Why
 
