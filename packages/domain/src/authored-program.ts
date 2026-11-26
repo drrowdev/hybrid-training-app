@@ -167,7 +167,7 @@ export interface AuthoredPrescriptionItem {
   targetWeightKg?: number;
   percentTm?: number;
   targetRir?: { min: number; max: number };
-  isAmrap?: false;
+  isAmrap?: boolean;
   durationMin?: number;
   notes?: string;
   circuit?: { id: string; name: string; position: number; size: number; rounds: number; round: number };
@@ -416,7 +416,7 @@ export function compileAuthoredWorkout(
       ? authoredTestRule(week) : null;
     return Array.from({ length: circuit?.rounds ?? sets.max }, (_, round) => ({
       movementId: selected.id, movementSlug: selected.slug, movementName: selected.displayName,
-      kind: movement.role, sets: 1, isAmrap: false,
+      kind: movement.role, sets: 1, isAmrap: testRule?.after === "updateFromLoggedSet",
       ...(sets.min !== sets.max && !circuit ? { setRange: sets, optional: round >= sets.min } : {}),
       ...(reps ? reps.min === reps.max ? { reps: reps.min } : { repRange: reps }
         : movement.dose.kind === "hold" ? { holdSec: { min: movement.dose.seconds, max: movement.dose.seconds } }

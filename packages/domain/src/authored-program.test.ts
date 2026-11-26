@@ -151,6 +151,9 @@ describe("DC-K4 authored test-week rule", () => {
   it("DC-K4: marks percentage-loaded main sets of a Test week and nothing else", () => {
     const marked = compileAuthoredWorkout(main({ kind: "pct", value: 95 }), [lift], undefined, test({ after: "updateFromLoggedSet" }));
     expect(marked.items[0]?.meta).toMatchObject({ authoredTest: { after: "updateFromLoggedSet" } });
+    expect(marked.items[0]?.isAmrap).toBe(true);
+    expect(compileAuthoredWorkout(main({ kind: "pct", value: 95 }), [lift], undefined, test({ after: "fixedIncrease", stepKg: 2.5 })).items[0]?.isAmrap).toBe(false);
+    expect(compileAuthoredWorkout(main({ kind: "pct", value: 95 }), [lift], undefined, test({ after: "keep" })).items[0]?.isAmrap).toBe(false);
     expect(compileAuthoredWorkout(main({ kind: "pct", value: 95 }), [lift], undefined, test({ after: "keep" })).items[0]?.meta).not.toHaveProperty("authoredTest");
     expect(compileAuthoredWorkout(main({ kind: "pct", value: 95 }), [lift], undefined, { ...test({ after: "updateFromLoggedSet" }), type: "Build" }).items[0]?.meta).not.toHaveProperty("authoredTest");
     const accessory = main(); const part = accessory.parts[0];

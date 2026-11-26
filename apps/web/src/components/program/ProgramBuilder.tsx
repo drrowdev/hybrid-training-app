@@ -264,7 +264,7 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
   const setWeekType = (type: AuthoredWeek["type"]) => update({ ...definition, weeks: definition.weeks.map((entry, index) => {
     if (index !== weekIndex) return entry;
     const { after: _after, stepKg: _stepKg, lowerStepKg: _lowerStepKg, ...rest } = entry;
-    return { ...rest, type, fewer: type === "Deload", ...(type === "Test" ? { sets: "1", reps: "3", pct: 87.5, after: "updateFromLoggedSet" as const } : {}) };
+    return { ...rest, type, fewer: type === "Deload", ...(type === "Test" ? { sets: "1", reps: "1", pct: 87.5, after: "updateFromLoggedSet" as const } : {}) };
   }) });
   const setWorkout = (workout: AuthoredWorkout) => update({ ...definition, workouts: normalizeAuthoredSlots(definition.workouts.some((entry) => entry.id === workout.id)
     ? definition.workouts.map((entry) => entry.id === workout.id ? workout : entry) : [...definition.workouts, workout]) });
@@ -417,7 +417,7 @@ export function ProgramBuilder({ catalog, rehabProtocols = [], today, initial, e
         onClick={() => { setWeekIndex(index); }}>
         <span data-type={entry.type}>{entry.type === "Build" ? `Week ${index + 1}` : `${index + 1} · ${entry.type}`}
           {changed && <span className={styles.overrideDot} aria-label={`Week ${index + 1} changed`} />}</span>
-        <strong>{entry.sets}×{entry.reps} · {entry.pct}%</strong>
+        <strong>{entry.sets}×{entry.reps}{entry.type === "Test" && entry.after === "updateFromLoggedSet" ? "+" : ""} · {entry.pct}%</strong>
       </button>;
     })}</div>
     {editWeek && !workoutId ? <section className={styles.weekEditor} aria-label={`Edit week ${weekIndex + 1}`}>
