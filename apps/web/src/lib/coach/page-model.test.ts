@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
-import { coachPageOf, firstSentence, noteViewOf, paragraphsOf, seasonInputOf, STALE_REPLY, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
+import { coachPageOf, firstSentence, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_REPLY, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
 import type { StoredNothing, StoredProposal, StoredReply } from "./reply-store";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
@@ -72,6 +72,27 @@ describe("the season as the roadmap holds it", () => {
 
   it("is nothing without a roadmap", () => {
     expect(seasonInputOf(null, "2027-01-26")).toBeNull();
+  });
+
+  it("shows what a phase is for as its first sentence, and no more than 25 words of it", () => {
+    expect(objectiveLine("Raise time. Then hold it, because the watch shows repeated sessions of the same length.")).toBe("Raise time.");
+    expect(objectiveLine("  One\nsentence   with odd   spacing.  ")).toBe("One sentence with odd spacing.");
+    expect(objectiveLine("")).toBe("");
+    // An abbreviation does not end a sentence: the next word is not a capital.
+    expect(objectiveLine("Raise run time, e.g. by adding a second run. Then hold.")).toBe("Raise run time, e.g. by adding a second run.");
+    expect(objectiveLine("Build vs. last block, approx. 200 min a week. More.")).toBe("Build vs. last block, approx. 200 min a week.");
+    expect(objectiveLine("Is it steady? Yes. Go on!")).toBe("Is it steady?");
+    const long = Array.from({ length: 40 }, (_, i) => `w${i + 1}`).join(" ");
+    expect(objectiveLine(`${long}.`).split(" ")).toHaveLength(OBJECTIVE_WORDS);
+    expect(objectiveLine(`${long}.`).endsWith("w25\u2026")).toBe(true);
+    // A cut does not leave a dangling comma.
+    const head24 = Array.from({ length: 24 }, (_, i) => `w${i + 1}`).join(" ");
+    expect(objectiveLine(`${head24} w25, and then more words here.`)).toBe(`${head24} w25\u2026`);
+    expect(objectiveLine(`${head24} w25.`)).toBe(`${head24} w25.`);
+    const state = roadmap();
+    const intent = headOf(state.roadmap).intents.find((entry) => entry.role === "build")!;
+    intent.objective = "Practise settling back into running after stations. HYROX work can return faster than new impact work because the watch already shows repeated mixed sessions of comparable length; keep the riding easy.";
+    expect(seasonInputOf(state, "2027-01-26")!.phases.find((phase) => phase.role === "build")!.objective).toBe("Practise settling back into running after stations.");
   });
 });
 

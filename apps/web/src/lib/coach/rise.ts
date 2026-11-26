@@ -21,6 +21,8 @@ export const RISE_EVIDENCE = {
   limits: "Exploratory; novice runners and running distance only.",
   acuteChronic: {
     ratio: 1.3,
+    /** The low end of the same band: below it the week is lighter than the weeks it is read against. */
+    low: 0.8,
     source: "BMC Sports Sci Med Rehabil 2025 (doi 10.1186/s13102-025-01332-x); Gabbett, Br J Sports Med 2016",
     finding: "The lowest injury incidence was where a week stayed within 0.8 to 1.3 times the mean of the last four weeks (56%, 95% CI 0.14 to 0.94 in 22 cohorts, the bands never compared directly); from 1.5 up the risk was two to four times in cricket fast bowlers and rugby league.",
     limits: "Team sports, wide uncertainty, and the ratio itself is contested.",

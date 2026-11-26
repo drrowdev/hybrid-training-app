@@ -11,6 +11,7 @@ import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
 import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "./weekly-note";
+import { weekRead } from "./week-read";
 
 /** How many of the weeks ahead the note shows. */
 export const NOTE_WEEKS = 4;
@@ -58,7 +59,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;

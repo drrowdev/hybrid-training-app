@@ -66,6 +66,12 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(call.day).toBe(SECOND);
     expect(call.system).toContain("You do not write or change the plan");
     expect(call.prepared.manifest.tiers).toContain("health");
+    // What the application worked out of the week goes with it, so the coach reads the verdict's figures and does not add them up.
+    const weekly = (JSON.parse(call.prepared.body) as { brief: { training: { weekly: { read: { weekStart: string; load: { did: number; planned: number }; events: { daysAway: number }[] } } } } }).brief.training.weekly;
+    expect(weekly.read).toMatchObject({ weekStart: result.note.last!.weekStart, load: { did: expect.any(Number), planned: expect.any(Number) } });
+    expect(weekly.read).not.toHaveProperty("typicalWeek");
+    expect(weekly.read.events.length).toBeGreaterThan(0);
+    for (const event of weekly.read.events) expect(event.daysAway).toBeGreaterThanOrEqual(0);
   });
 
   it("does not ask the model, or carry anything forward, until the athlete has chosen to share their data", async () => {

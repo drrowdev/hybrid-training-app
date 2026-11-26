@@ -191,6 +191,10 @@ describe("the numbers a note states", () => {
     expect(numbersNotGiven(note("Some 1,150 m."), JSON.stringify({ metres: [1, 150] }))).toEqual(["1150"]);
     // A payload that is not JSON is read as text.
     expect(numbersNotGiven(note("You did 197 minutes."), "197 minutes")).toEqual([]);
+    // A share below the plan is held with its sign and said without it: 79% under is the -79 the payload holds, and a number that is nowhere is still listed.
+    const below = JSON.stringify({ vsPlanPct: -79 });
+    expect(numbersNotGiven(note("You were 79% under plan."), below)).toEqual([]);
+    expect(numbersNotGiven(note("You were 80% under plan."), below)).toEqual(["80"]);
   });
 
   it("do not match on the day of a date: 24 kg is not given because the payload has the 24th of a month", () => {
