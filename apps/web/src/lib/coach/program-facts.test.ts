@@ -1,0 +1,211 @@
+import { describe, expect, it } from "vitest";
+import { liftProgressFromExport } from "./lift-progress";
+import { programFactsFromExport } from "./program-facts";
+
+type Shape = { type: "Build" | "Deload" | "Test"; sets: string; reps: string; pct: number };
+const build = (pct: number): Shape => ({ type: "Build", sets: "3", reps: "5", pct });
+const testWeek: Shape = { type: "Test", sets: "3", reps: "5", pct: 100 };
+
+/** The items the app stores for an authored main lift: one item a set, the percentage of the one-rep max, snapped to 2.5 kg. */
+type Lift = { id: string; slug: string; pct?: number; reps?: number; range?: [number, number]; sets?: number; session?: number; meta?: Record<string, unknown>; week?: number; legacy?: boolean };
+const AUTHORED_BASIS = { programLoadBasis: { version: 1, kind: "one-rm", percent: 100, roundingKg: null }, authoredLoadRoundingKg: 2.5 };
+const itemsOf = (lift: Lift) => Array.from({ length: lift.sets ?? 3 }, () => ({
+  kind: "main", sets: 1, movementId: lift.id, movementSlug: lift.slug, percentTm: lift.pct ?? 100,
+  ...(lift.range ? { repRange: { min: lift.range[0], max: lift.range[1] } } : { reps: lift.reps ?? 5 }), meta: { ...(lift.legacy ? {} : AUTHORED_BASIS), ...lift.meta },
+}));
+
+type Planned = { week: number; role?: string; done?: boolean | "strava" | "deleted" | "open"; skipped?: boolean };
+type Options = {
+  exportedAt?: string;
+  timezone?: string;
+  startedOn?: string;
+  shapes?: Shape[] | null;
+  weeks?: number;
+  planned?: Planned[];
+  testLifts?: Lift[];
+  maxes?: { id: string; slug: string; kg: number; tmPercent?: number }[];
+  sets?: { slug: string; kg: number; reps: number; rpe?: number; pct: number }[];
+  bodyweightKg?: number;
+  status?: string;
+  deleted?: boolean;
+  family?: string;
+  notes?: string;
+  name?: string;
+};
+
+function programExport(options: Options = {}) {
+  const shapes = options.shapes === undefined ? [build(75), build(80), testWeek] : options.shapes;
+  const weeks = options.weeks ?? shapes?.length ?? 3;
+  const sets = options.sets ?? [];
+  const planned = options.planned ?? [];
+  const testIndex = shapes ? shapes.findIndex((shape) => shape.type === "Test") : -1;
+  const bySession = new Map<number, Lift[]>();
+  for (const lift of options.testLifts ?? []) bySession.set(lift.session ?? 0, [...(bySession.get(lift.session ?? 0) ?? []), lift]);
+  const prescribed = [...bySession.entries()].map(([session, lifts]) => ({
+    id: `test${session}`, block_id: "b1", week_index: testIndex, day_index: session, role: "strength", completed_session_id: null, skipped_at: null,
+    prescription: { items: lifts.flatMap(itemsOf), meta: { authoredWeekIndex: lifts[0]?.week ?? testIndex } },
+  }));
+  const kinds = new Map<string, Planned["done"]>();
+  return {
+    exported_at: options.exportedAt ?? "2026-11-04T10:00:00Z",
+    profile: { ...(options.bodyweightKg !== undefined ? { bodyweight_kg: options.bodyweightKg } : {}), ...(options.timezone ? { timezone: options.timezone } : {}) },
+    training_blocks: [{ id: "b1", status: options.status ?? "active", deleted_at: options.deleted ? "2026-01-01T00:00:00Z" : null, started_on: options.startedOn ?? "2026-10-19", weeks, notes: options.notes ?? "Block notes", program_family: options.family ?? "hybrid" }],
+    program_instances: [{ block_id: "b1", status: "active", deleted_at: null, instance: { name: options.name ?? "My program", version: 2, ...(shapes ? { weeks: shapes } : {}), workouts: [] } }],
+    planned_sessions: [
+      ...planned.map((row, index) => {
+        kinds.set(`s${index}`, row.done);
+        return { id: `ps${index}`, block_id: "b1", week_index: row.week, day_index: index % 6, role: row.role ?? "strength", completed_session_id: row.done ? `s${index}` : null, skipped_at: row.skipped ? "2026-11-01T00:00:00Z" : null };
+      }),
+      ...prescribed,
+    ],
+    sessions: [
+      ...[...kinds].filter(([, kind]) => kind).map(([id, kind]) => ({ id, performed_at: "2026-10-20T08:00:00Z", completed_at: kind === "open" ? null : "2026-10-20T09:00:00Z", deleted_at: kind === "deleted" ? "2026-10-21T00:00:00Z" : null, strava_activity_id: kind === "strava" ? 123 : null })),
+      { id: "x", performed_at: "2026-10-20T08:00:00Z", completed_at: "2026-10-20T09:00:00Z", deleted_at: null, strava_activity_id: null },
+    ],
+    training_maxes: (options.maxes ?? []).map((max) => ({ movement_id: max.id, movement: { slug: max.slug }, one_rm_kg: max.kg, tm_percent: max.tmPercent ?? 100, source: "entered", updated_at: "2026-10-01T00:00:00Z" })),
+    set_logs: sets.map((set, index) => ({ id: `l${index}`, session_id: "x", movement: { slug: set.slug }, weight_kg: set.kg, reps: set.reps, rpe: set.rpe ?? null, set_kind: "main", skipped: false, prescribed: { percentTm: set.pct } })),
+  };
+}
+const test = (options: Options) => programFactsFromExport(programExport(options))[0]!.test!;
+
+describe("the program he is running, from the app's own record", () => {
+  it("says which week the date falls in and what each week prescribes, and counts what was completed against the program only over the weeks that are over", () => {
+    const [program] = programFactsFromExport(programExport({
+      planned: [
+        { week: 0, done: true }, { week: 0, done: true }, { week: 0 }, { week: 0, role: "rest" },
+        { week: 1, done: true }, { week: 1, skipped: true }, { week: 1 },
+        { week: 2, done: true }, { week: 2 },
+      ],
+    }))!;
+    expect(program).toMatchObject({ family: "hybrid", startedOn: "2026-10-19", endsOn: "2026-11-08", weekCount: 3, state: "running", currentWeek: 2 });
+    expect(program!.weeks.map((week) => week.shape)).toEqual([
+      { type: "Build", sets: "3", reps: "5", pctOfTrainingMax: 75 }, { type: "Build", sets: "3", reps: "5", pctOfTrainingMax: 80 }, { type: "Test", sets: "3", reps: "5", pctOfTrainingMax: 100 },
+    ]);
+    expect(program!.weeks.map((week) => [week.plannedSessions, week.loggedSessions, week.skippedSessions])).toEqual([[3, 2, 0], [3, 1, 1], [2, 1, 0]]);
+    // The week in progress is not counted, and a rest day is not a planned session.
+    expect(program!.loggedOfPlanned).toEqual({ logged: 3, planned: 6, weeks: 2 });
+  });
+
+  it("counts a session as logged only when it was completed in the app and is not deleted or linked to another service", () => {
+    const [program] = programFactsFromExport(programExport({ planned: [{ week: 0, done: true }, { week: 0, done: "strava" }, { week: 0, done: "deleted" }, { week: 0, done: "open" }] }))!;
+    expect(program!.weeks[0]).toMatchObject({ plannedSessions: 4, loggedSessions: 1 });
+  });
+
+  it("is ahead before the program starts and finished after it ends, with no current week and no Test week left to take", () => {
+    expect(programFactsFromExport(programExport({ exportedAt: "2026-10-12T10:00:00Z", planned: [{ week: 0 }] }))[0]).toMatchObject({ state: "ahead", currentWeek: null, loggedOfPlanned: null, test: { state: "ahead", week: 2 } });
+    expect(programFactsFromExport(programExport({ exportedAt: "2026-11-09T10:00:00Z", planned: [{ week: 0, done: true }, { week: 1 }, { week: 2 }] }))[0]).toMatchObject({ state: "finished", currentWeek: null, test: null, loggedOfPlanned: { logged: 1, planned: 3, weeks: 3 } });
+  });
+
+  it("reads the day in the athlete's own time zone, as the app does", () => {
+    // 22:30 UTC on Sunday 8 November is already Monday 9 November in Helsinki, after the program's last day.
+    const late = { exportedAt: "2026-11-08T22:30:00Z" };
+    expect(programFactsFromExport(programExport(late))[0]).toMatchObject({ state: "running", currentWeek: 2 });
+    expect(programFactsFromExport(programExport({ ...late, timezone: "Europe/Helsinki" }))[0]).toMatchObject({ state: "finished", currentWeek: null });
+    expect(programFactsFromExport(programExport({ ...late, timezone: "Not/AZone" }))[0]).toMatchObject({ state: "running", currentWeek: 2 });
+  });
+
+  it("leaves out a program that is not active or was deleted, and says nothing with no program", () => {
+    expect(programFactsFromExport(programExport({ status: "archived" }))).toEqual([]);
+    expect(programFactsFromExport(programExport({ deleted: true }))).toEqual([]);
+    expect(programFactsFromExport({ exported_at: "2026-11-04T10:00:00Z" })).toEqual([]);
+    expect(programFactsFromExport({})).toEqual([]);
+  });
+
+  it("counts a program with no week shapes by its sessions and offers no shape and no test", () => {
+    const [program] = programFactsFromExport(programExport({ shapes: null, weeks: 4, planned: [{ week: 0, done: true }, { week: 1 }] }))!;
+    expect(program!.weeks).toHaveLength(4);
+    expect(program!.weeks.every((week) => week.shape === undefined)).toBe(true);
+    expect(program!.test).toBeNull();
+    expect(program!.loggedOfPlanned).toEqual({ logged: 1, planned: 2, weeks: 2 });
+  });
+
+  it("carries nothing the athlete typed: not the program's name, not its notes, not a family that is not an identifier", () => {
+    const written = { name: "Rehab for my left knee", notes: "Left knee injury, see physio" };
+    expect(JSON.stringify(programFactsFromExport(programExport(written)))).not.toMatch(/knee|physio|Rehab/i);
+    expect(programFactsFromExport(programExport({ family: "My knee program!" }))[0]).not.toHaveProperty("family");
+  });
+});
+
+describe("the Test week against what his sets show", () => {
+  const bench: Lift = { id: "m-bench", slug: "bench" };
+  const pull: Lift = { id: "m-pull", slug: "weighted-pull-up" };
+
+  it("gives the load the app shows: the stored one-rep max at the week's percentage, to the nearest 2.5 kg, and not the training-max percentage", () => {
+    // The authored program prescribes from the one-rep max itself: 100 kg stored at a 90% training max is still 100 kg at 100%, and 121.5 kg is shown as 122.5.
+    expect(test({ testLifts: [bench], maxes: [{ id: "m-bench", slug: "bench", kg: 100, tmPercent: 90 }] }).lifts[0]).toMatchObject({ lift: "bench", sets: 3, reps: "5", sessions: 1, loadKg: 100, storedOneRepMaxKg: 100 });
+    expect(test({ testLifts: [bench], maxes: [{ id: "m-bench", slug: "bench", kg: 121.5 }] }).lifts[0]!.loadKg).toBe(122.5);
+    expect(test({ testLifts: [{ ...bench, pct: 85 }], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] }).lifts[0]!.loadKg).toBe(85);
+  });
+
+  it("prescribes a program that is not authored from the training max, as its items carry no other basis", () => {
+    expect(test({ testLifts: [{ ...bench, legacy: true }], maxes: [{ id: "m-bench", slug: "bench", kg: 100, tmPercent: 90 }] }).lifts[0]!.loadKg).toBe(90);
+  });
+
+  it("gives the one-rep max that load implies by the lowest of the equations, beside the best set his sets show near failure", () => {
+    const sets = [1, 2, 3, 4].map(() => ({ slug: "bench", kg: 67.5, reps: 5, rpe: 9, pct: 75 }));
+    const raw = programExport({ testLifts: [bench], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }], sets });
+    const lift = programFactsFromExport(raw)[0]!.test!.lifts[0]!;
+    // 100 kg for 5: Epley gives 116.7 and Brzycki 112.5, and the lower is the one given.
+    expect(lift.impliedOneRepMaxKg).toBe(112.5);
+    // The near-failure figure is the lift progress's own, not a second reading of the sets.
+    const progress = liftProgressFromExport(raw).find((entry) => entry.slug === "bench")!;
+    expect(lift.bestNearFailureKg).toBe(progress.bestNearFailure!.e1rmKg);
+    expect(lift.bestNearFailureKg).not.toBeNull();
+  });
+
+  it("shows a bodyweight lift as the load to add, and reads its max, implied max and near-failure figure with the body in them", () => {
+    const sets = [1, 2, 3].map(() => ({ slug: "weighted-pull-up", kg: 10, reps: 5, rpe: 9, pct: 75 }));
+    const raw = programExport({ testLifts: [pull], maxes: [{ id: "m-pull", slug: "weighted-pull-up", kg: 120 }], bodyweightKg: 80, sets });
+    const lift = programFactsFromExport(raw)[0]!.test!.lifts[0]!;
+    // 100% of a 120 kg system max is 120 kg in all, 40 kg of it added to an 80 kg body: 135 kg is what 120 kg for 5 implies by the lower equation.
+    expect(lift).toMatchObject({ loadKg: 40, bodyweightLift: true, storedOneRepMaxKg: 120, impliedOneRepMaxKg: 135 });
+    expect(lift.bestNearFailureKg).toBe(liftProgressFromExport(raw).find((entry) => entry.slug === "weighted-pull-up")!.bestNearFailure!.e1rmKg);
+    // A near-failure figure read from weights logged as the whole load, not the added part, is on another basis than the lift's max and is not given.
+    const logged = [1, 2, 3].map(() => ({ slug: "weighted-pull-up", kg: 90, reps: 5, rpe: 9, pct: 75 }));
+    const asTotal = programExport({ testLifts: [pull], maxes: [{ id: "m-pull", slug: "weighted-pull-up", kg: 120 }], bodyweightKg: 80, sets: logged });
+    expect(liftProgressFromExport(asTotal).find((entry) => entry.slug === "weighted-pull-up")).toMatchObject({ frame: "external" });
+    expect(programFactsFromExport(asTotal)[0]!.test!.lifts[0]!.bestNearFailureKg).toBeNull();
+    // Without a body weight there is nothing to add the load to.
+    const none = programFactsFromExport(programExport({ testLifts: [pull], maxes: [{ id: "m-pull", slug: "weighted-pull-up", kg: 120 }] }))[0]!.test!.lifts[0]!;
+    expect(none).toMatchObject({ loadKg: null, impliedOneRepMaxKg: null, storedOneRepMaxKg: 120 });
+  });
+
+  it("keeps a stored max for a lift with no recent sets, and gives no load for one the app holds no max for", () => {
+    const [held, none] = test({ testLifts: [bench, { id: "m-squat", slug: "squat" }], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] }).lifts;
+    expect(held).toMatchObject({ lift: "bench", storedOneRepMaxKg: 100, loadKg: 100, bestNearFailureKg: null });
+    expect(none).toEqual({ lift: "squat", sets: 3, reps: "5", sessions: 1, loadKg: null, impliedOneRepMaxKg: null, storedOneRepMaxKg: null, bestNearFailureKg: null });
+  });
+
+  it("keeps two prescriptions of one lift apart and counts the sessions that share one", () => {
+    const lifts = test({ testLifts: [{ ...bench, session: 0 }, { ...bench, session: 1 }, { ...bench, session: 2, pct: 90, reps: 3 }], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] }).lifts;
+    expect(lifts.map((lift) => [lift.reps, lift.loadKg, lift.sessions])).toEqual([["5", 100, 2], ["3", 90, 1]]);
+    expect(test({ testLifts: [{ ...bench, range: [3, 5] }], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] }).lifts[0]).toMatchObject({ reps: "3–5", impliedOneRepMaxKg: null });
+  });
+
+  it("says what the app proposes from a logged test set, and nothing when it proposes nothing", () => {
+    const max = [{ id: "m-bench", slug: "bench", kg: 100 }];
+    expect(test({ testLifts: [{ ...bench, meta: { authoredTest: { after: "updateFromLoggedSet" } } }], maxes: max }).lifts[0]).toMatchObject({ maxSuggestedAfterTest: "fromLoggedSet" });
+    expect(test({ testLifts: [{ ...bench, meta: { authoredTest: { after: "fixedIncrease", stepKg: 2.5 } } }], maxes: max }).lifts[0]).toMatchObject({ maxSuggestedAfterTest: "fixedIncrease" });
+    expect(test({ testLifts: [bench], maxes: max }).lifts[0]).not.toHaveProperty("maxSuggestedAfterTest");
+  });
+
+  it("gives no estimate and does not throw for a load that comes to nothing or an item that is not readable", () => {
+    // A 1 kg max at 10% rounds to 0 kg: no estimate is taken from nothing.
+    expect(test({ testLifts: [{ ...bench, pct: 10 }], maxes: [{ id: "m-bench", slug: "bench", kg: 1 }] }).lifts[0]).toMatchObject({ loadKg: 0, impliedOneRepMaxKg: null });
+    const raw = programExport({ testLifts: [bench], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] });
+    const odd = raw.planned_sessions.find((row) => row.id === "test0") as unknown as { prescription: { items: unknown[] } | null };
+    odd.prescription!.items.push({ kind: "main" }, { kind: "main", movementSlug: "bench", reps: "five", repRange: { min: "a" }, meta: 7 }, null, "x");
+    expect(() => programFactsFromExport(raw)).not.toThrow();
+    expect(programFactsFromExport({ ...raw, planned_sessions: [{ ...odd, prescription: null }] })[0]!.test!.lifts).toEqual([]);
+  });
+
+  it("matches a session to the Test week by the week its prescription records", () => {
+    expect(test({ testLifts: [{ ...bench, week: 1 }], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] }).lifts).toEqual([]);
+  });
+
+  it("is ahead when the Test week has not come, and is not offered once it is over", () => {
+    const max = { testLifts: [bench], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] };
+    expect(programFactsFromExport(programExport({ ...max, exportedAt: "2026-10-21T10:00:00Z" }))[0]!.test).toMatchObject({ state: "ahead", week: 2 });
+    expect(programFactsFromExport(programExport({ ...max, exportedAt: "2026-11-09T10:00:00Z" }))[0]!.test).toBeNull();
+  });
+});

@@ -2,6 +2,7 @@ import type { Revision } from "./accepted-roadmap";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import { PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
 import type { SpecialistBrief } from "./outbound";
+import { PROGRAM_PROMPT, type ProgramFacts } from "./program-facts";
 import { MODALITIES } from "./progression-eval";
 
 /**
@@ -12,6 +13,7 @@ export const WEEKLY_NOTE_SYSTEM = [
   "You are the athlete's coach, writing them a short note now that a week has gone by. You do not write or change the plan. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.weekly.lived is each complete week since the roadmap was last carried forward: what the roadmap had in it and what the athlete did, in minutes by modality, from their record (the app and the watch together). brief.training.weekly.ahead is the weeks the application has now worked out from where they are, by modality, with what the same week held before. brief.training.weekly.season is their events with dates and priorities, what you proposed each coming phase is for, and what you said each event asks. brief.training.weekly.held is what is in every week because someone else sets it, and unavailable the dates they said they cannot train. Memory and context hold what they told you.",
   `brief.training.weekly.${PROGRESS_PROMPT} ${WATCH_EFFORT_PROMPT} In the note say where a lift or a sport is moving and where the record cannot tell, in plain words with the weeks and kilos the point rests on; a suggestion about a training max or a test goes in suggestion, which is not applied.`,
+  `brief.training.weekly.${PROGRAM_PROMPT}`,
   "The record says what happened and never why. Do not read illness, tiredness, motivation, stress, sleep or recovery into minutes: how they are is theirs to say. When a pattern needs an explanation, such as a modality they did not do in weeks it was planned, or weeks far above or below the plan, ask them, and say what you would do with each answer. Do not ask what the record already shows.",
   "Write to the athlete in plain words, in the second person, with the weeks and minutes your points rest on. No jargon, no encouragement for its own sake, no number that is not in the payload. Say how the weeks ahead differ from before and why in terms of what they did. Say what you do not know.",
   'Reply {"summary": string, "questions": string[], "suggestion": string | null}. "summary" is what happened and what the weeks ahead look like, in a few sentences. "questions" are only those whose answer would change the plan, and is empty when none would. "suggestion" is a change to the season you would propose if they agree, or null; it is not applied.',
@@ -28,6 +30,8 @@ export type WeeklyNoteInput = {
   weeks?: number;
   /** What the record shows beyond minutes, as of the same day. */
   progress?: ModalityProgress | null;
+  /** The programs he is running in the app, as of the same day. */
+  program?: readonly ProgramFacts[];
 };
 
 const minutesOf = (minutes: Record<string, number>) => Object.fromEntries(MODALITIES.filter((key) => minutes[key] > 0).map((key) => [key, minutes[key]]));
@@ -59,6 +63,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(head.facts.held && Object.values(head.facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: head.facts.held } : {}),
         ...(head.unavailable.length > 0 ? { unavailable: head.unavailable } : {}),
         ...(shownProgress.training ? { progress: shownProgress.training } : {}),
+        ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
       },
     },
     ...(shownProgress.health ? { health: { progress: shownProgress.health } } : {}),

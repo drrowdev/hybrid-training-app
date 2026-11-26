@@ -954,13 +954,24 @@ with hand-written candidates, before any model is paid to write one.
   tier and now need both consents; the training-max percent was ignored; a lift was matched to the max now held with no room for it to have moved, and one that did not match vanished (it is
   now named); the adjacent-step scatter read a step down as a fall (what a test repeats to is now the least a change must beat); and an estimate from a set stopped short was read as a gap
   to the max (only near-failure sets are). The sixth, below, is left for the owner. It also found the older lift summary contradicting the new block, fixed. Limits left: a deload week inside
-  the window can pull the later half down, and sets of zero added load are dropped. Not done, in order of value: (1) the strength program itself (what was prescribed against what was done, the program's stage, a slot where a test
-  costs least) is not given to the coach, so a test is suggested from the sets alone; (2) weekly sets and tonnage per lift, swimming metres and pace, HYROX progression;
+  the window can pull the later half down, and sets of zero added load are dropped. Not done, in order of value: (1) done: the coach is now shown the program he runs (next bullet); (2) weekly sets and tonnage per lift, swimming metres and pace, HYROX progression;
   (3) decided and done: the fallback builder weighted a minute of each modality by the watch's load, unvalidated across sports and for lifting and swimming; it now plans by minutes
   (his peaks: strength 120, run 60, hyrox 55, swim 80, mobility 75, bike 185, total 545); (4) a single run longer than the longest in the last 30 days went
   with more injuries (HRR 1.5 to 2.3, observational, 5,205 runners: Frandsen 2025, PMID 40623829) where weekly ratios did not, so the run specialist's unsourced 10% and 15% limits
-  should be replaced by it; (5) `--asof` replays read today's max and body mass; (6) decided and built, not yet applied: migration 0174 strips the body battery, respiration, sweat-loss and metabolic keys from `garmin_activities.summary` for rows stored before the
-  allowlist (it matches key names, keeps `trainingStressScore`, and its rollback is a no-op because the values are gone); it is applied to production only with the owner's approval; (7) the unofficial Garmin login broke on 2026-03-17 (garth deprecated) and a free official personal API opened in October 2026.
+  should be replaced by it; (5) `--asof` replays read today's max and body mass; (6) done: migration 0174, applied to production on 2026-11-26 with the owner's approval, strips the body battery, respiration, sweat-loss and metabolic keys from `garmin_activities.summary` for rows stored before the
+  allowlist (it matches key names, keeps `trainingStressScore`, and its rollback is a no-op because the values are gone); the sync is the Garmin Connect Personal API (ADR 0090), not the unofficial login that broke on 2026-03-17, so there is nothing to replace there.
+- **The coach is shown the program he runs (2026-11-26).** `program-facts.ts` gives each active program: its family (what the app calls it, never what the athlete typed), the week the date falls in
+  (counted from the Monday of its start, in the athlete's own time zone, as the app counts), what each week prescribes (type, sets, reps, share of the training max), the sessions completed against it
+  per week (a session linked to Strava, deleted or unfinished is not counted; other training reaches the coach from the watch), and the Test week with, for each main lift, the load as the app shows it,
+  the one-rep max that load for those reps implies (lowest equation) beside the stored max and the best near-failure estimate, and whether the app proposes a new max from a logged test set. The load is
+  resolved by `resolveTargetLoadKg` from the prescriptions stored on the sessions, so an authored program's share of the one-rep max, the 2.5 kg snapping and a weighted bodyweight lift's added load are the
+  app's own. On his record: 13 of 30 sessions in weeks 1 to 5 were logged against the program; the Test week now asks 5 reps at 122.5 kg on bench (implying 137.8 against 121.5 stored and 108.5 from his
+  hard sets) and 45 kg added on weighted pull-ups (147.4 against 130 and 114.9), and no test set proposes a new max. An independent review of the first version found faults, all fixed: it took the
+  training-max percent where an authored program takes the one-rep max, so the coach was told 121.5 kg and 130 kg where he is shown 122.5 kg and +45 kg; free text the athlete wrote (program name, notes)
+  would have gone to the model without consent; a load that rounds to zero threw; a Strava-linked or unfinished session counted as logged; the day was UTC; a stored max was dropped for a lift with no recent
+  sets; and a max-proposal was described as an automatic change. `lift-progress` made the same basis assumption in its frame detection and now reads the basis each set records. Real runs used the figures
+  and wrote no weights: a weekly note $0.29 and a fresh roadmap $0.80. Limits: `--asof` replays read today's program, maxes and body mass; week shapes come from the program definition and the Test week's
+  loads from the stored sessions.
 - **Garmin kept by name (2026-11-25).** `parse.ts` kept every numeric field Garmin sent bar a denylist of names; it now keeps a list of effort fields and drops the rest, so a figure Garmin
   adds later is not kept until it has been decided to be effort. Body battery, stamina, respiration, recovery and resting heart rate, hydration and metabolic estimates are no longer
   kept for new activities, and the detail no longer asks for stamina or recovery heart rate.

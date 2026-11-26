@@ -76,7 +76,7 @@ async function note(): Promise<void> {
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program }),
   }, { granted: args.includes("--consent"), garmin: args.includes("--garmin") });
   const result = await askCoach(coachConfigFromEnv(process.env, "plan"), { system: WEEKLY_NOTE_SYSTEM, task: WEEKLY_NOTE_TASK, prepared, day: today }, { ledger: memoryLedger() });
   const folder = join(process.cwd(), ".cache", "coach-run");
