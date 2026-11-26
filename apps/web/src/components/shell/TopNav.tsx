@@ -20,7 +20,9 @@
 
 import Link from "next/link";
 import { BrandMark } from "@/components/brand/BrandMark";
+import { CoachDot } from "@/components/coach/CoachDot";
 import { usePathname } from "next/navigation";
+import type { CoachNav } from "@/components/shell/coach-nav";
 import { TopBarRight } from "@/components/shell/TopBarRight";
 
 type Tab = {
@@ -28,6 +30,7 @@ type Tab = {
   label: string;
   match: (p: string) => boolean;
   testid: string;
+  dot?: boolean;
 };
 
 const TABS: Tab[] = [
@@ -65,12 +68,27 @@ export function TopNav({
   signOutAction,
   displayName,
   email,
+  coach = null,
 }: {
   signOutAction: () => Promise<void>;
   displayName: string | null;
   email: string | null;
+  coach?: CoachNav | null;
 }) {
   const pathname = usePathname() ?? "/app";
+  const tabs: Tab[] = coach
+    ? [
+        ...TABS.slice(0, 2),
+        {
+          href: "/app/coach",
+          label: "Coach",
+          testid: "topnav-tab-coach",
+          match: (p) => p.startsWith("/app/coach"),
+          dot: coach.unread,
+        },
+        ...TABS.slice(2),
+      ]
+    : TABS;
 
   return (
     <header
@@ -132,7 +150,7 @@ export function TopNav({
           height: "100%",
         }}
       >
-        {TABS.map((t) => {
+        {tabs.map((t) => {
           const active = t.match(pathname);
           return (
             <Link
@@ -142,6 +160,7 @@ export function TopNav({
               data-active={active ? "true" : "false"}
               aria-current={active ? "page" : undefined}
               style={{
+                position: "relative",
                 textDecoration: "none",
                 display: "inline-flex",
                 alignItems: "center",
@@ -170,6 +189,7 @@ export function TopNav({
               }}
             >
               {t.label}
+              {t.dot && !active && <CoachDot style={{ top: 3, right: 4 }} />}
             </Link>
           );
         })}

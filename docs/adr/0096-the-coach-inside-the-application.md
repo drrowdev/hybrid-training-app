@@ -52,10 +52,28 @@ unchanged out of `GET /api/me/export` and pinned by its contract test), which re
 read to the athlete. The coach runs from the athlete's session and not from a scheduled job with an admin client, which
 would have to filter every table by user itself.
 
+## The page
+
+**A Coach tab, shown only where there is a coach.** The tab sits between Programs and Stats (More on a phone) and is an
+option of the shell, off until the page is wired to the athlete's own coach. It is a conversation: the week's note arrives
+as a message, with what the athlete did against the plan, the weeks ahead against what they were, the questions it asks and
+one suggestion; the season sits beside it, under it on a phone, as the weekly volume over the phases with the events along
+it; one field writes to the coach. A card on Today carries the first sentence of a note not yet read.
+
+**The switch to share is in Settings and nowhere else.** It sits with the month's spend. The Coach tab shows a card with
+a link to Settings when the coach is off and never a control, so nothing about sharing stays on screen while the athlete
+reads. The page shows no provider or region, no narration of what the coach is doing, and no reassurance about what did
+not change.
+
+**Built against sample data first.** `/dev/coach-preview` renders every state from fixtures (development and the CI
+browser run; a 404 on a deploy). Motion is CSS only and stops for a reader who asked for less. Unit tests cover the view
+logic and the states; browser tests cover answering a question, previewing and applying a change, a change that cannot be
+applied, the coach being off, and the 44 px touch floor.
+
 ## Not built yet
 
-The Coach page (show the note and the weeks ahead; one button to share; one to write this week's note; import of the
-roadmap and intake kept in files today); the athlete's reply and a revision the athlete previews and confirms; a
+The Coach page on real data (the design is built; the page, the note stream and the Settings row are not wired); import of the
+roadmap and intake kept in files today; the athlete's reply and a revision the athlete previews and confirms; a
 scheduled run; the first roadmap written in the application.
 
 ## Evidence

@@ -1,0 +1,185 @@
+import { describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { earlier, noteView, previewView, season } from "@/app/dev/coach-preview/fixtures";
+import { ChangePreview } from "./ChangePreview";
+import { CoachNote } from "./CoachNote";
+import { CoachOrb } from "./CoachOrb";
+import { CoachPage, type CoachPageProps } from "./CoachPage";
+import { CoachSettingsCard } from "./CoachSettingsCard";
+import { CoachTeaser } from "./CoachTeaser";
+import { CoachThread } from "./CoachThread";
+
+vi.mock("next/navigation", () => ({ usePathname: () => "/app/coach" }));
+
+const count = (html: string, needle: string) => html.split(needle).length - 1;
+const noop = () => {};
+const note = (over = {}) =>
+  renderToStaticMarkup(<CoachNote note={noteView(over)} revealing={false} onSkip={noop} onAnswer={noop} onDismissSuggestion={noop} />);
+const preview = (kind: "travel" | "answer" | "blocked", status: "open" | "applied" | "dismissed" = "open") =>
+  renderToStaticMarkup(<ChangePreview preview={{ ...previewView(kind), status }} onApply={noop} onNotNow={noop} />);
+
+describe("CoachNote", () => {
+  it("draws a bar for each modality that had minutes and for each week ahead", () => {
+    const html = note();
+    expect(count(html, 'data-testid="coach-last-row"')).toBe(6);
+    expect(count(html, 'data-testid="coach-week"')).toBe(4);
+    expect(count(note({ last: null, ahead: null }), 'data-testid="coach-last-row"')).toBe(0);
+  });
+
+  it("puts each word of the text in its own element, in order, so it can appear one at a time", () => {
+    const view = noteView();
+    const words = view.paragraphs.join(" ").split(/\s+/).length;
+    expect(count(note(), "--i:")).toBe(words);
+  });
+
+  it("shows the text word by word only while it is being revealed", () => {
+    const view = noteView();
+    expect(renderToStaticMarkup(<CoachNote note={view} revealing onSkip={noop} onAnswer={noop} onDismissSuggestion={noop} />)).toContain('data-state="go"');
+    expect(note()).toContain('data-state="done"');
+  });
+
+  it("offers Answer on each open question and not on an answered one", () => {
+    const view = noteView();
+    expect(count(note(), 'data-testid="coach-answer"')).toBe(view.questions.length);
+    const answered = note({ questions: view.questions.map((question, i) => ({ ...question, answered: i === 0 })) });
+    expect(count(answered, 'data-testid="coach-answer"')).toBe(view.questions.length - 1);
+  });
+
+  it("collapses a dismissed suggestion and takes it out of reach, and shows none when there is none", () => {
+    const open = noteView().suggestion!;
+    const dismissed = note({ suggestion: { ...open, dismissed: true } });
+    expect(dismissed).toContain('data-gone="true"');
+    expect(dismissed).toMatch(/<section[^>]*data-gone="true"[^>]*inert=""[^>]*aria-hidden="true"|<section[^>]*inert=""[^>]*data-gone="true"/);
+    const shown = note({ suggestion: open });
+    expect(shown).not.toContain('data-gone="true"');
+    expect(shown).not.toContain("inert");
+    expect(note({ suggestion: null })).not.toContain("coach-dismiss-suggestion");
+  });
+
+  it("says the plan changed only when it did", () => {
+    expect(note({ planUpdated: true })).toContain("Plan updated");
+    expect(note({ planUpdated: false })).not.toContain("Plan updated");
+  });
+});
+
+describe("ChangePreview", () => {
+  it("offers to apply a change the plan can carry, and only to dismiss one it cannot", () => {
+    expect(preview("travel")).toContain('data-testid="coach-apply"');
+    expect(preview("travel")).toContain('data-testid="coach-not-now"');
+    const blocked = preview("blocked");
+    expect(blocked).not.toContain('data-testid="coach-apply"');
+    expect(blocked).toContain('data-testid="coach-not-now"');
+  });
+
+  it("draws the week before as an outline until the change is applied, then offers nothing more", () => {
+    expect(count(preview("travel"), 'data-testid="coach-was"')).toBe(4);
+    const applied = preview("travel", "applied");
+    expect(applied).not.toContain('data-testid="coach-was"');
+    expect(applied).not.toContain('data-testid="coach-apply"');
+    expect(applied).not.toContain('data-testid="coach-not-now"');
+  });
+
+  it("has no figure when there are no weeks to show", () => {
+    expect(count(preview("answer"), 'data-testid="coach-week"')).toBe(0);
+  });
+});
+
+describe("CoachThread", () => {
+  const handlers = { onAnswer: noop, onDismissSuggestion: noop, onApply: noop, onNotNow: noop };
+  it("renders each kind of entry, and a link to Settings when the coach is off", () => {
+    const html = renderToStaticMarkup(
+      <CoachThread
+        handlers={handlers}
+        items={[
+          ...earlier(),
+          { kind: "athlete", id: "a", text: "Hello", quote: "Q?" },
+          { kind: "typing", id: "t" },
+          { kind: "notice", id: "n", tone: "warn", text: "Something" },
+          { kind: "off", id: "o" },
+        ]}
+      />,
+    );
+    expect(count(html, "<details")).toBe(2);
+    expect(html).toContain("Hello");
+    expect(html).toContain('role="status"');
+    expect(html).toMatch(/<a[^>]*href="\/app\/settings"/);
+  });
+});
+
+describe("CoachPage", () => {
+  const props = (over: Partial<CoachPageProps> = {}): CoachPageProps => ({
+    status: { tone: "ok", text: "Week of 16 Nov" },
+    writing: false,
+    thread: [],
+    season: season(),
+    enabled: true,
+    handlers: { onWrite: noop, onSend: noop, onDismissSuggestion: noop, onApply: noop, onNotNow: noop },
+    ...over,
+  });
+  const page = (over: Partial<CoachPageProps> = {}) => renderToStaticMarkup(<CoachPage {...props(over)} />);
+
+  it("has no share control: that is in Settings only", () => {
+    const html = page();
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toMatch(/share/i);
+  });
+
+  it("disables writing a note while one is being written, and shows the orb working", () => {
+    const write = (html: string) => html.match(/<button[^>]*data-testid="coach-write"[^>]*>/)?.[0] ?? "";
+    expect(write(page({ writing: false }))).not.toContain("disabled");
+    const writing = page({ writing: true });
+    expect(write(writing)).toContain("disabled");
+    expect(writing).toContain('data-state="thinking"');
+  });
+
+  it("turns the field off when the coach is off", () => {
+    expect(page({ enabled: true })).not.toMatch(/<textarea[^>]*disabled/);
+    expect(page({ enabled: false })).toMatch(/<textarea[^>]*disabled/);
+    expect(page({ enabled: false })).toContain('data-off="true"');
+  });
+
+  it("carries the status tone, and leaves out the season when there is none", () => {
+    expect(page({ status: { tone: "limit", text: "x" } })).toContain('data-tone="limit"');
+    expect(page()).toContain('data-testid="coach-season"');
+    expect(page({ season: null })).not.toContain('data-testid="coach-season"');
+  });
+});
+
+describe("CoachTeaser", () => {
+  const teaser = (over: Partial<Parameters<typeof CoachTeaser>[0]> = {}) =>
+    renderToStaticMarkup(<CoachTeaser eyebrow="Week of 16 Nov" text="A note." questions={2} unread={false} {...over} />);
+
+  it("links to the coach, counts the questions, and rings the orb only while unread", () => {
+    expect(teaser()).toMatch(/<a[^>]*href="\/app\/coach"/);
+    expect(teaser({ questions: 1 })).toContain("1 question");
+    expect(teaser({ questions: 3 })).toContain("3 questions");
+    expect(teaser({ questions: 0 })).not.toMatch(/question/);
+    expect(teaser({ unread: true })).toContain("data-attention");
+    expect(teaser({ unread: false })).not.toContain("data-attention");
+  });
+});
+
+describe("CoachSettingsCard", () => {
+  const card = (over: Partial<Parameters<typeof CoachSettingsCard>[0]> = {}) =>
+    renderToStaticMarkup(<CoachSettingsCard shared spentUsd={1} capUsd={5} onToggle={noop} {...over} />);
+
+  it("reflects whether the coach is on, and is held while a change saves", () => {
+    expect(card({ shared: true })).toContain('aria-checked="true"');
+    expect(card({ shared: false })).toContain('aria-checked="false"');
+    expect(card({ pending: true })).toMatch(/role="switch"[^>]*disabled/);
+  });
+
+  it("shows the month's spend against the limit, and marks the limit reached", () => {
+    expect(card()).toContain("$1.00 of $5");
+    expect(card({ spentUsd: 1 })).toContain('data-full="false"');
+    expect(card({ spentUsd: 5 })).toContain('data-full="true"');
+  });
+});
+
+describe("CoachOrb", () => {
+  it("carries its state and rings only when asked", () => {
+    expect(renderToStaticMarkup(<CoachOrb state="thinking" />)).toContain('data-state="thinking"');
+    expect(renderToStaticMarkup(<CoachOrb />)).not.toContain("data-attention");
+    expect(renderToStaticMarkup(<CoachOrb attention />)).toContain("data-attention");
+  });
+});

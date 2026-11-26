@@ -1,0 +1,178 @@
+import { describe, expect, it } from "vitest";
+import {
+  aheadCaption,
+  aheadView,
+  deltaOf,
+  formatSpend,
+  lastWeekView,
+  questionCount,
+  revealMs,
+  seasonPath,
+  seasonView,
+  spendPct,
+  splitWords,
+  type SeasonInput,
+} from "./coach-view";
+
+const day = (ymd: string) => ymd.slice(5);
+
+describe("lastWeekView", () => {
+  it("draws every modality on one scale, in a fixed order", () => {
+    const view = lastWeekView([
+      { modality: "swim", did: 50, planned: 100 },
+      { modality: "strength", did: 200, planned: 100 },
+    ])!;
+    expect(view.rows.map((row) => row.modality)).toEqual(["strength", "swim"]);
+    expect(view.rows[0]).toMatchObject({ didPct: 100, plannedPct: 50 });
+    expect(view.rows[1]).toMatchObject({ didPct: 25, plannedPct: 50 });
+    expect(view).toMatchObject({ did: 250, planned: 200 });
+  });
+
+  it("leaves out a modality with no minutes either way, and is null when nothing is left", () => {
+    expect(lastWeekView([{ modality: "bike", did: 0, planned: 0 }, { modality: "run", did: 0, planned: 40 }])!.rows.map((row) => row.modality)).toEqual(["run"]);
+    expect(lastWeekView([{ modality: "bike", did: 0, planned: 0 }])).toBeNull();
+    expect(lastWeekView([])).toBeNull();
+  });
+});
+
+describe("deltaOf", () => {
+  it("writes the change from what the week was", () => {
+    expect(deltaOf(495, 400)).toEqual({ label: "+95", tone: "up" });
+    expect(deltaOf(445, 485)).toEqual({ label: "\u221240", tone: "down" });
+    expect(deltaOf(360, 360)).toEqual({ label: "±0", tone: "same" });
+  });
+
+  it("says nothing for a week that was not in the earlier plan", () => {
+    expect(deltaOf(300, null)).toBeNull();
+  });
+});
+
+describe("aheadView", () => {
+  const weeks = [
+    { weekStart: "2026-11-30", kind: "build" as const, total: 200, was: 100, minutes: { strength: 150, swim: 50 } },
+    { weekStart: "2026-12-07", kind: "taper" as const, total: 100, was: null, minutes: { strength: 100 } },
+  ];
+
+  it("puts the bars and the outline of the week before on one scale", () => {
+    const view = aheadView(weeks, day)!;
+    expect(view.weeks[0]).toMatchObject({ heightPct: 100, wasPct: 50, dateLabel: "11-30", kindLabel: "Build", delta: { label: "+100", tone: "up" } });
+    expect(view.weeks[1]).toMatchObject({ heightPct: 50, wasPct: null, delta: null });
+  });
+
+  it("scales to the week before when that was the larger", () => {
+    const view = aheadView([{ ...weeks[0]!, total: 100, was: 400 }], day)!;
+    expect(view.weeks[0]).toMatchObject({ heightPct: 25, wasPct: 100 });
+  });
+
+  it("splits a bar by modality and lists only the modalities that appear", () => {
+    const view = aheadView(weeks, day)!;
+    expect(view.weeks[0]!.segments).toEqual([
+      { modality: "strength", label: "Strength", minutes: 150, sharePct: 75 },
+      { modality: "swim", label: "Swimming", minutes: 50, sharePct: 25 },
+    ]);
+    expect(view.legend.map((entry) => entry.modality)).toEqual(["strength", "swim"]);
+  });
+
+  it("is null with no weeks", () => {
+    expect(aheadView([], day)).toBeNull();
+  });
+});
+
+describe("aheadCaption", () => {
+  it("names the number of weeks", () => {
+    expect(aheadCaption(4)).toBe("Next four weeks");
+    expect(aheadCaption(1)).toBe("Next week");
+    expect(aheadCaption(9)).toBe("Next 9 weeks");
+  });
+});
+
+describe("seasonPath", () => {
+  it("is empty with no weeks, and closes the fill to the base", () => {
+    expect(seasonPath([])).toEqual({ line: "", fill: "" });
+    expect(seasonPath([300, 400]).fill.endsWith("L320,92 L0,92 Z")).toBe(true);
+  });
+
+  it("moves when one week's total moves", () => {
+    expect(seasonPath([300, 400, 300]).line).not.toBe(seasonPath([300, 250, 300]).line);
+  });
+});
+
+describe("seasonView", () => {
+  const weeks = Array.from({ length: 8 }, (_, i) => ({ weekStart: new Date(Date.UTC(2026, 11, 7 + i * 7)).toISOString().slice(0, 10), total: 300 + i * 10 }));
+  const input: SeasonInput = {
+    weeks,
+    phases: [
+      { role: "build", from: "2026-12-07", until: "2026-12-28", objective: "Raise time." },
+      { role: "taper", from: "2027-01-04", until: "2027-01-11", objective: "Cut volume." },
+    ],
+    events: [{ name: "Race", date: "2027-01-11" }],
+    today: "2026-12-09",
+  };
+
+  it("groups weeks into the phases that hold them, and shows weeks no phase holds as a gap", () => {
+    const view = seasonView(input, day)!;
+    expect(view.bands.map((band) => [band.kind, band.weeks])).toEqual([["build", 4], ["taper", 2], [null, 2]]);
+    expect(view.bands[0]).toMatchObject({ objective: "Raise time.", fromLabel: "12-07", untilLabel: "01-03" });
+    expect(view.legend).toEqual(["build", "taper"]);
+  });
+
+  it("calls the phase today is in Now, and the first phase Next when today is before the season", () => {
+    const now = seasonView(input, day)!;
+    expect(now.bands[0]!.lead).toBe("Now");
+    expect(now.firstBand).toBe(0);
+    const before = seasonView({ ...input, today: "2026-12-01" }, day)!;
+    expect(before.bands[0]!.lead).toBe("Next");
+    expect(before.nowAt).toBe(0);
+  });
+
+  it("puts today and the events at their place along the weeks, and drops an event outside them", () => {
+    const view = seasonView({ ...input, events: [{ name: "Race", date: "2027-01-11" }, { name: "Far", date: "2030-01-01" }] }, day)!;
+    expect(view.nowAt).toBeCloseTo((0 + 2 / 7) / 8, 2);
+    expect(view.events.map((event) => event.name)).toEqual(["Race"]);
+    expect(view.events[0]!.at).toBeCloseTo((5 + 0 / 7) / 8, 2);
+  });
+
+  it("puts an event whose label would sit on the one before it on another row, and back on the first row once it is free", () => {
+    const named = (events: { name: string; date: string }[]) => seasonView({ ...input, events }, day)!.events.map((event) => event.lane);
+    // 12-14 and 12-17 are three days apart: their labels overlap.
+    expect(named([{ name: "Hybrid race", date: "2026-12-14" }, { name: "Century ride", date: "2026-12-17" }, { name: "Long race", date: "2027-01-25" }])).toEqual([0, 1, 0]);
+    // Far apart, every label has the first row.
+    expect(named([{ name: "Hybrid race", date: "2026-12-14" }, { name: "Long race", date: "2027-01-25" }])).toEqual([0, 0]);
+  });
+
+  it("uses a third row when three labels overlap", () => {
+    const lanes = seasonView({ ...input, events: [{ name: "Hybrid race", date: "2026-12-14" }, { name: "Century ride", date: "2026-12-17" }, { name: "Long race", date: "2026-12-20" }] }, day)!.events.map((event) => event.lane);
+    expect(lanes).toEqual([0, 1, 2]);
+  });
+
+  it("judges whether labels overlap by how long they are", () => {
+    const lanes = (a: string, b: string) => seasonView({ ...input, events: [{ name: a, date: "2026-12-14" }, { name: b, date: "2026-12-25" }] }, day)!.events.map((event) => event.lane);
+    expect(lanes("A", "B")).toEqual([0, 0]);
+    expect(lanes("Hybrid race", "Century ride")).toEqual([0, 1]);
+  });
+
+  it("is null with no weeks", () => {
+    expect(seasonView({ ...input, weeks: [] }, day)).toBeNull();
+  });
+});
+
+describe("small helpers", () => {
+  it("formats spend and its share of the limit", () => {
+    expect(formatSpend(0.64, 5)).toBe("$0.64 of $5");
+    expect(formatSpend(1, 2.5)).toBe("$1.00 of $2.50");
+    expect(spendPct(1, 4)).toBe(25);
+    expect(spendPct(9, 4)).toBe(100);
+    expect(spendPct(1, 0)).toBe(100);
+  });
+
+  it("counts questions", () => {
+    expect(questionCount(1)).toBe("1 question");
+    expect(questionCount(3)).toBe("3 questions");
+  });
+
+  it("splits a note into words and caps how long it takes to appear", () => {
+    expect(splitWords("  one  two\nthree ")).toEqual(["one", "two", "three"]);
+    expect(revealMs(10)).toBe(660);
+    expect(revealMs(500)).toBe(3200);
+  });
+});

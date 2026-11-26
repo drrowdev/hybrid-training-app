@@ -1,0 +1,71 @@
+"use client";
+
+import { useState, type ReactElement } from "react";
+import { AheadBars } from "./CoachFigures";
+import { IconAsk, IconCheck, IconWarn } from "./CoachIcons";
+import { useInView, useReducedMotion } from "./coach-motion";
+import { aheadCaption, type PreviewView } from "./coach-view";
+import styles from "./CoachThread.module.css";
+
+/** A change the coach would make: what it understood, what it still needs to know, the weeks before and after, and the choice to apply it. */
+export function ChangePreview({ preview, onApply, onNotNow }: {
+  preview: PreviewView;
+  onApply: () => void | Promise<void>;
+  onNotNow: () => void;
+}): ReactElement {
+  const [pending, setPending] = useState(false);
+  const reduced = useReducedMotion();
+  const [ref, seen] = useInView<HTMLDivElement>(true, 0.2);
+
+  const apply = async () => {
+    setPending(true);
+    try {
+      await onApply();
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <article className={`cp-card cp-card--bracket ${styles.preview}`} data-status={preview.status} data-testid="coach-preview">
+      <h3 className={styles.previewTitle}>{preview.title}</h3>
+      <ul className={styles.lines}>
+        {preview.lines.map((line, i) => (
+          <li key={i} className={styles.line} data-tone={line.tone}>
+            {line.tone === "ask" ? <IconAsk /> : <IconCheck />}
+            <span>{line.text}</span>
+          </li>
+        ))}
+      </ul>
+      {preview.blocked && (
+        <div className={styles.blocked}>
+          <IconWarn />
+          <div>{preview.blocked}</div>
+        </div>
+      )}
+      {preview.ahead && (
+        <div ref={ref} className={styles.previewFigure}>
+          <div className={`${styles.caption}`}><span className={styles.eyebrow}>{aheadCaption(preview.ahead.weeks.length)}</span></div>
+          <AheadBars view={preview.ahead} active={seen || reduced} showWas={preview.status !== "applied"} />
+        </div>
+      )}
+      {preview.fact && <div className={styles.fact}>{preview.fact.label} <b>{preview.fact.value}</b></div>}
+      {preview.status === "open" && (
+        <div className={styles.actions}>
+          {!preview.blocked && (
+            <button type="button" className={`cp-btn primary ${styles.apply}`} data-testid="coach-apply" onClick={apply} disabled={pending}>
+              {pending ? <span className={styles.spin} role="status" aria-label="Applying" /> : "Apply"}
+            </button>
+          )}
+          <button type="button" className="cp-btn ghost" data-testid="coach-not-now" onClick={onNotNow} disabled={pending}>{preview.blocked ? "Dismiss" : "Not now"}</button>
+        </div>
+      )}
+      {preview.status === "applied" && (
+        <div className={styles.done}>
+          <span className={styles.tick}><IconCheck /></span>
+          Applied
+        </div>
+      )}
+    </article>
+  );
+}

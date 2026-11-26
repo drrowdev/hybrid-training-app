@@ -3,6 +3,7 @@
 import { UndoBanner } from "@/components/trash/UndoBanner";
 import { TopNav } from "@/components/shell/TopNav";
 import { BottomTabBar } from "@/components/shell/BottomTabBar";
+import type { CoachNav } from "@/components/shell/coach-nav";
 
 export function AppShell({
   children,
@@ -10,6 +11,7 @@ export function AppShell({
   displayName,
   email,
   hapticsEnabled = true,
+  coach = null,
   // `buildSha` is still accepted for backwards-compat with the layout
   // wiring but is no longer rendered (the SHA chip was retired earlier).
 }: {
@@ -18,6 +20,8 @@ export function AppShell({
   displayName?: string | null;
   email?: string | null;
   hapticsEnabled?: boolean;
+  /** Set where there is a coach: adds the Coach tab to both navs. */
+  coach?: CoachNav | null;
   buildSha?: string;
 }) {
   return (
@@ -26,11 +30,12 @@ export function AppShell({
         signOutAction={signOutAction}
         displayName={displayName ?? null}
         email={email ?? null}
+        coach={coach}
       />
 
       <main className="cp-main">{children}</main>
 
-      <BottomTabBar hapticsEnabled={hapticsEnabled} />
+      <BottomTabBar hapticsEnabled={hapticsEnabled} coach={coach} />
 
       <UndoBanner />
 
