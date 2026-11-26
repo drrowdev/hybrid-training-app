@@ -2,14 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { earlier, noteView, previewView, season } from "@/app/dev/coach-preview/fixtures";
 import { ChangePreview } from "./ChangePreview";
+import { CoachLive } from "./CoachLive";
 import { CoachNote } from "./CoachNote";
 import { CoachOrb } from "./CoachOrb";
 import { CoachPage, type CoachPageProps } from "./CoachPage";
 import { CoachSettingsCard } from "./CoachSettingsCard";
 import { CoachTeaser } from "./CoachTeaser";
 import { CoachThread } from "./CoachThread";
+import type { CoachPageModel } from "@/lib/coach/page-model";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/app/coach" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/app/coach", useRouter: () => ({ refresh: () => {} }) }));
+vi.mock("@/lib/coach/actions", () => ({ markCoachSeen: async () => {}, dismissCoachSuggestion: async () => {}, setCoachSharing: async () => ({ ok: true }) }));
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
@@ -145,6 +148,47 @@ describe("CoachPage", () => {
   });
 });
 
+describe("CoachPage where the athlete cannot reply yet", () => {
+  const thread = [{ kind: "note" as const, id: "n1", note: noteView(), reveal: false, unread: false }];
+  const render = (handlers: CoachPageProps["handlers"]) =>
+    renderToStaticMarkup(<CoachPage status={{ tone: "ok", text: "x" }} writing={false} thread={thread} season={null} enabled handlers={handlers} />);
+
+  it("has no field to write in and no Answer button without a way to send", () => {
+    const html = render({ onWrite: noop, onDismissSuggestion: noop });
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain('data-testid="coach-answer"');
+    expect(html).toContain('data-testid="coach-write"');
+  });
+
+  it("has both once it can send", () => {
+    const html = render({ onWrite: noop, onSend: noop, onDismissSuggestion: noop });
+    expect(html).toContain("<textarea");
+    expect(html).toContain('data-testid="coach-answer"');
+  });
+});
+
+describe("CoachLive", () => {
+  const model = (over: Partial<CoachPageModel> = {}): CoachPageModel => ({
+    status: { tone: "ok", text: "Week of 16 Nov" }, writing: false,
+    thread: [{ kind: "note", id: "n1", note: noteView(), reveal: false, unread: false }],
+    season: season(), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", ...over,
+  });
+  const live = (over: Partial<CoachPageModel> = {}) => renderToStaticMarkup(<CoachLive model={model(over)} />);
+
+  it("shows what the server kept and cannot be written to", () => {
+    const html = live();
+    expect(html).toContain('data-testid="coach-page"');
+    expect(html).toContain('data-testid="coach-season"');
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain('data-testid="coach-answer"');
+  });
+
+  it("holds the button while the server says a note is being written", () => {
+    const write = (html: string) => html.match(/<button[^>]*data-testid="coach-write"[^>]*>/)?.[0] ?? "";
+    expect(write(live())).not.toContain("disabled");
+    expect(write(live({ writing: true, status: { tone: "busy", text: "Writing note" } }))).toContain("disabled");
+  });
+});
 describe("CoachTeaser", () => {
   const teaser = (over: Partial<Parameters<typeof CoachTeaser>[0]> = {}) =>
     renderToStaticMarkup(<CoachTeaser eyebrow="Week of 16 Nov" text="A note." questions={2} unread={false} {...over} />);

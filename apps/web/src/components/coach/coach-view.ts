@@ -276,6 +276,46 @@ export type ThreadItem =
 
 export type StatusTone = "ok" | "busy" | "off" | "limit";
 
+/* ─────────── what the page says of a run ─────────── */
+
+/** What a failed run is told to the athlete as: one line, and a way forward. */
+export function failureText(code: string | null, resumes: string): string {
+  switch (code) {
+    case "over_budget": return `Monthly limit reached. Notes resume ${resumes}.`;
+    case "timeout": return "That took too long. Try again.";
+    case "not_read": return "Couldn't read the reply. Try again.";
+    case "not_kept": return "Couldn't save the note. Try again.";
+    default: return "Couldn't write the note. Try again.";
+  }
+}
+
+export type NoteOutcome = { refresh: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
+
+const record = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
+
+/** What the page does with the server's answer to a request for a note: show what it kept, or say in one line what came of it. */
+export function outcomeOf(status: number, body: unknown, resumes: string): NoteOutcome {
+  const answer = record(body);
+  const warn = (text: string): NoteOutcome => ({ refresh: false, notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "written": return { refresh: true, notice: null };
+    case "already": return answer["status"] === "running" ? { refresh: true, notice: null } : { refresh: false, notice: { tone: "plain", text: "Nothing new since the last note." } };
+    case "nothing_new": return { refresh: false, notice: { tone: "plain", text: "Nothing new since the last note." } };
+    case "stopped":
+      switch (answer["reason"]) {
+        case "not_shared": return { refresh: true, notice: null };
+        case "no_roadmap": return warn("There's no season to write from yet.");
+        case "carry_forward": return warn("The season needs to be redrawn first.");
+        default: return warn(failureText(null, resumes));
+      }
+    case "failed": return warn(failureText(typeof answer["code"] === "string" ? answer["code"] : null, resumes));
+    case "not_set_up": return warn("The coach isn't connected.");
+    case "no_coach": return warn("There's no coach here.");
+    default: return warn(failureText(null, resumes));
+  }
+}
+
 /* ─────────── small helpers the components share ─────────── */
 
 export const splitWords = (text: string): string[] => text.split(/\s+/).filter(Boolean);

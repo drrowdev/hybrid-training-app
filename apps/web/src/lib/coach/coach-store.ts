@@ -28,6 +28,8 @@ export type CoachStore = {
   /** What the runs of the month the day falls in have cost. */
   spentInMonth(day: string): Promise<number>;
   latest(): Promise<CoachRunView | null>;
+  /** The finished notes, newest first. */
+  notes(limit: number): Promise<(CoachRunView & { note: StoredNote })[]>;
 };
 
 const RUN_COLUMNS = "id, for_day, status, output, cost_usd, error, created_at";
@@ -109,6 +111,14 @@ export function coachStore(client: SupabaseClient, userId: string): CoachStore {
       const { data, error } = await client.from("coach_runs").select(RUN_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(1).maybeSingle();
       if (error) return fail("run");
       return data ? runOf(data) : null;
+    },
+
+    async notes(limit) {
+      const { data, error } = await client.from("coach_runs").select(RUN_COLUMNS)
+        .eq("user_id", userId).eq("kind", "week_note").eq("status", "done").order("created_at", { ascending: false }).limit(limit);
+      if (error) return fail("run");
+      // A run kept as done whose note cannot be read is left out: the page shows the notes it can.
+      return (data ?? []).map(runOf).flatMap((run) => (run.note ? [{ ...run, note: run.note }] : []));
     },
   };
 }

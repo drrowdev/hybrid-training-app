@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vitest";
+import { acceptCandidate, headOf } from "./accepted-roadmap";
+import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
+import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
+import { coachPageOf, firstSentence, noteViewOf, paragraphsOf, seasonInputOf, teaserOf, type CoachLabels, type CoachPageInput } from "./page-model";
+import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
+import { syntheticExport } from "./synthetic-athlete";
+
+const labels: CoachLabels = { day: (ymd) => ymd.slice(5), weekday: (ymd) => `on ${ymd}` };
+
+function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
+  const weeks = built.skeleton.weeks;
+  return {
+    id: "c1",
+    phases: built.skeleton.phases.map((phase): PhaseIntent => {
+      const last = weeks.filter((week) => week.phase === phase.index).at(-1)!;
+      return {
+        id: `p${phase.index}`, role: phase.kind, from: phase.startDate, until: phase.endDate, objective: `${phase.kind} objective`, basis: "assumed",
+        targets: { strength: last.minutes.strength, run: last.minutes.run, hyrox: last.minutes.hyrox, swim: last.minutes.swim, mobility: last.minutes.mobility, bike: last.minutes.bike },
+        ...(last.longRide !== undefined ? { longRide: last.longRide } : {}),
+      };
+    }),
+  };
+}
+function roadmap(events: { name: string; date: string; kind: string }[] = [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox" }]): RoadmapState {
+  const intake = { goals: { main: "keep fit", events: events.map((event) => ({ ...event, provenance: "reported" })) } };
+  const built = athleteSkeleton(syntheticExport({ asOf: "2027-01-17" }), intake, { asOf: "2027-01-17" });
+  const accepted = acceptCandidate(proposalFrom(built), { at: "2027-01-17", facts: roadmapFactsOf(built), baseline: built.skeleton, unavailable: built.unavailable });
+  if (!accepted.accepted) throw new Error(`refused: ${accepted.reasons.join("; ")}`);
+  return { roadmap: accepted.roadmap, assumptions: [], tradeoffs: [] };
+}
+
+const note = (asOf: string, over: Partial<StoredNote> = {}): StoredNote => ({
+  asOf, roadmap: { from: "r1", to: "r2" }, lived: [],
+  last: { weekStart: "2027-01-18", rows: [{ modality: "strength", did: 100, planned: 60 }, { modality: "run", did: 0, planned: 0 }] },
+  ahead: [{ weekStart: "2027-01-25", kind: "build", total: 300, was: 250, minutes: { strength: 200, run: 100 } }],
+  summary: "First paragraph. It has two sentences.\n\nSecond paragraph.", questions: ["Why?"], suggestion: "Wait.", numbersNotGiven: [], ...over,
+});
+type Done = CoachRunView & { note: StoredNote };
+const done = (id: string, asOf: string, over: Partial<StoredNote> = {}): Done => ({ id, forDay: asOf, status: "done", note: note(asOf, over), costUsd: 0.05, error: null, createdAt: `${asOf}T18:00:00Z` });
+const run = (id: string, status: CoachRunView["status"], createdAt: string, error: string | null = null): CoachRunView => ({ id, forDay: createdAt.slice(0, 10), status, note: null, costUsd: 0, error, createdAt });
+
+const input = (over: Partial<CoachPageInput> = {}): CoachPageInput => ({
+  state: { roadmap: roadmap(), shared: true }, notes: [], latest: null, today: "2027-01-26", spentUsd: 1, capUsd: 5, seen: null, dismissed: null, labels, now: new Date("2027-01-26T18:30:00Z"), ...over,
+});
+const kinds = (model: ReturnType<typeof coachPageOf>) => model.thread.map((item) => item.kind);
+
+describe("the season as the roadmap holds it", () => {
+  it("is the roadmap's weeks, with the phases as runs of weeks of one kind and no week left out or in two", () => {
+    const state = roadmap();
+    const season = seasonInputOf(state, "2027-01-26")!;
+    const head = headOf(state.roadmap);
+    expect(season.weeks.map((week) => week.weekStart)).toEqual(head.skeleton.weeks.map((week) => week.weekStart));
+    expect(season.phases[0]!.from).toBe(season.weeks[0]!.weekStart);
+    expect(season.phases.at(-1)!.until).toBe(season.weeks.at(-1)!.weekStart);
+    for (let i = 1; i < season.phases.length; i++) {
+      expect(season.phases[i]!.role).not.toBe(season.phases[i - 1]!.role);
+      expect(season.phases[i]!.from > season.phases[i - 1]!.until).toBe(true);
+    }
+  });
+
+  it("names an event as the athlete did, and by its kind when they gave no name, and says what a phase is for only under a stretch of its own kind", () => {
+    const named = seasonInputOf(roadmap([{ name: "My race", date: "2027-04-16", kind: "hyrox" }]), "2027-01-26")!;
+    expect(named.events).toEqual([{ name: "My race", date: "2027-04-16" }]);
+    expect(seasonInputOf(roadmap([{ name: "", date: "2027-04-16", kind: "hyrox" }]), "2027-01-26")!.events[0]!.name).toBe("Hyrox");
+    const build = named.phases.find((phase) => phase.role === "build")!;
+    expect(build.objective).toBe("build objective");
+    for (const phase of named.phases.filter((entry) => entry.role !== "build")) expect(phase.objective === "" || phase.objective === `${phase.role} objective`).toBe(true);
+  });
+
+  it("is nothing without a roadmap", () => {
+    expect(seasonInputOf(null, "2027-01-26")).toBeNull();
+  });
+});
+
+describe("a stored note as the page shows it", () => {
+  const view = (n: StoredNote, dismissed: string | null = null) => noteViewOf({ ...done("n1", "2027-01-26"), note: n }, labels, dismissed);
+
+  it("splits the summary at a blank line, and keeps a single paragraph whole", () => {
+    expect(view(note("2027-01-26")).paragraphs).toEqual(["First paragraph. It has two sentences.", "Second paragraph."]);
+    expect(paragraphsOf("One.  Two\nthree.")).toEqual(["One. Two three."]);
+    expect(paragraphsOf("  ")).toEqual([]);
+  });
+
+  it("is about the week it kept, or the week before its day when it kept none", () => {
+    expect(view(note("2027-01-26")).eyebrow).toBe("Week of 01-18");
+    const older = note("2027-01-26");
+    delete older.last;
+    expect(view(older)).toMatchObject({ eyebrow: "Week of 01-18", last: null });
+  });
+
+  it("draws last week only for modalities that had minutes, and says the plan changed only when a week ahead did", () => {
+    expect(view(note("2027-01-26")).last!.rows.map((row) => row.modality)).toEqual(["strength"]);
+    expect(view(note("2027-01-26")).planUpdated).toBe(true);
+    expect(view(note("2027-01-26", { ahead: [{ weekStart: "2027-01-25", kind: "build", total: 300, was: 300, minutes: { strength: 300 } }] })).planUpdated).toBe(false);
+    expect(view(note("2027-01-26", { ahead: [{ weekStart: "2027-01-25", kind: "build", total: 300, was: null, minutes: { strength: 300 } }] })).planUpdated).toBe(false);
+  });
+
+  it("dismisses a suggestion only for the note it was dismissed on, and shows none when there is none", () => {
+    expect(view(note("2027-01-26"), "n1").suggestion).toEqual({ text: "Wait.", dismissed: true });
+    expect(view(note("2027-01-26"), "other").suggestion).toEqual({ text: "Wait.", dismissed: false });
+    expect(view(note("2027-01-26", { suggestion: null })).suggestion).toBeNull();
+  });
+
+  it("falls back to a building week for a kind it does not know, and drops a modality it does not know", () => {
+    const odd = view(note("2027-01-26", { ahead: [{ weekStart: "2027-01-25", kind: "mystery", total: 100, was: null, minutes: { strength: 60, juggling: 40 } }] }));
+    expect(odd.ahead!.weeks[0]).toMatchObject({ kind: "build" });
+    expect(odd.ahead!.weeks[0]!.segments.map((segment) => segment.modality)).toEqual(["strength"]);
+  });
+});
+
+describe("the coach page", () => {
+  it("shows the newest note unread until it has been opened, and the earlier ones oldest first", () => {
+    const notes = [done("c", "2027-01-26"), done("b", "2027-01-19"), done("a", "2027-01-12")];
+    const unread = coachPageOf(input({ notes }));
+    expect(kinds(unread)).toEqual(["divider", "earlier", "earlier", "divider", "note"]);
+    expect(unread.thread.filter((item) => item.kind === "earlier").map((item) => item.id)).toEqual(["earlier-a", "earlier-b"]);
+    expect(unread.thread.at(-1)).toMatchObject({ kind: "note", id: "c", reveal: true, unread: true });
+    expect(unread.latestNoteId).toBe("c");
+    expect(coachPageOf(input({ notes, seen: "c" })).thread.at(-1)).toMatchObject({ reveal: false, unread: false });
+    expect(coachPageOf(input({ notes, seen: "b" })).thread.at(-1)).toMatchObject({ reveal: true });
+  });
+
+  it("says the week the newest note is about, and that there is none yet", () => {
+    expect(coachPageOf(input({ notes: [done("c", "2027-01-26")] })).status).toEqual({ tone: "ok", text: "Week of 01-18" });
+    const empty = coachPageOf(input());
+    expect(empty.status).toEqual({ tone: "ok", text: "No notes yet" });
+    expect(empty.thread).toEqual([]);
+    expect(empty.latestNoteId).toBeNull();
+  });
+
+  it("is off when the athlete has not shared, keeping what was written and adding the card that says so", () => {
+    const notes = [done("c", "2027-01-26")];
+    const on = coachPageOf(input({ notes }));
+    const off = coachPageOf(input({ notes, state: { roadmap: roadmap(), shared: false } }));
+    expect(on.enabled).toBe(true);
+    expect(off).toMatchObject({ enabled: false, status: { tone: "off", text: "Coach is off" } });
+    expect(kinds(on)).not.toContain("off");
+    expect(kinds(off)).toEqual(["divider", "note", "off"]);
+  });
+
+  it("is writing only while the newest run is running and recent, and a run lost long ago is not", () => {
+    const running = run("r", "running", "2027-01-26T18:20:00Z");
+    expect(coachPageOf(input({ latest: running }))).toMatchObject({ writing: true, status: { tone: "busy", text: "Writing note" } });
+    expect(kinds(coachPageOf(input({ latest: running })))).toEqual(["typing"]);
+    expect(coachPageOf(input({ latest: running, now: new Date("2027-01-26T19:00:00Z") })).writing).toBe(false);
+    expect(coachPageOf(input({ latest: run("r", "done", "2027-01-26T18:20:00Z") })).writing).toBe(false);
+  });
+
+  it("tells a failure once, in a line with a way forward, until a note newer than it exists", () => {
+    const old = done("c", "2027-01-19");
+    const failed = run("f", "failed", "2027-01-26T18:00:00Z", "timeout");
+    const model = coachPageOf(input({ notes: [old], latest: failed }));
+    expect(model.thread.at(-1)).toEqual({ kind: "notice", id: "failed-f", tone: "warn", text: "That took too long. Try again." });
+    expect(kinds(coachPageOf(input({ notes: [{ ...old, createdAt: "2027-01-26T19:00:00Z" }], latest: failed })))).not.toContain("notice");
+  });
+
+  it("says when the month's limit is used and when notes resume, and not when the coach is off", () => {
+    const limited = coachPageOf(input({ spentUsd: 5 }));
+    expect(limited.status).toEqual({ tone: "limit", text: "Limit reached" });
+    expect(limited.thread).toEqual([{ kind: "notice", id: "limit", tone: "warn", text: "Monthly limit reached. Notes resume 02-01." }]);
+    expect(coachPageOf(input({ spentUsd: 4.99 })).status.tone).toBe("ok");
+    expect(kinds(coachPageOf(input({ spentUsd: 5, state: { roadmap: roadmap(), shared: false } })))).toEqual(["off"]);
+  });
+
+  it("leaves out the season when there is no roadmap", () => {
+    expect(coachPageOf(input()).season).not.toBeNull();
+    expect(coachPageOf(input({ state: { roadmap: null, shared: true } })).season).toBeNull();
+  });
+});
+
+describe("the teaser on Today", () => {
+  it("is the first sentence of the latest note, with its questions, ringing while unread", () => {
+    expect(firstSentence("First one. Second.\n\nThird.")).toBe("First one.");
+    expect(teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-01-27", labels })).toEqual({ eyebrow: "Week of 01-18", text: "First paragraph.", questions: 1, unread: true });
+    expect(teaserOf({ run: done("c", "2027-01-26"), seen: "c", today: "2027-01-27", labels })!.unread).toBe(false);
+  });
+
+  it("is absent with no note, and for a note more than a week old", () => {
+    expect(teaserOf({ run: null, seen: null, today: "2027-01-27", labels })).toBeNull();
+    expect(teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-02-02", labels })).not.toBeNull();
+    expect(teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-02-03", labels })).toBeNull();
+  });
+});

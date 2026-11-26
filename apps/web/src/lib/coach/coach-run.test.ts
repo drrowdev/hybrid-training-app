@@ -58,6 +58,7 @@ function memoryStore(initial: CoachState | null) {
     release: async (id) => { runs.splice(runs.findIndex((run) => run.id === id && run.status === "running"), 1); },
     spentInMonth: async () => runs.reduce((sum, run) => sum + run.cost, 0),
     latest: async () => (runs.length > 0 ? view(runs.at(-1)!) : null),
+    notes: async (limit) => runs.filter((run) => run.status === "done" && run.note).slice(-limit).reverse().map((run) => ({ ...view(run), note: run.note! })),
   };
   return { store, runs, failures, state: () => state };
 }

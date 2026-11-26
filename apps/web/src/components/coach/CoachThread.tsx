@@ -11,10 +11,12 @@ import { revealMs, splitWords, type ThreadItem } from "./coach-view";
 import styles from "./CoachThread.module.css";
 
 export type ThreadHandlers = {
-  onAnswer: (noteId: string, questionId: string) => void;
+  /** Absent where the athlete cannot reply. */
+  onAnswer?: (noteId: string, questionId: string) => void;
   onDismissSuggestion: (noteId: string) => void;
-  onApply: (previewId: string) => void | Promise<void>;
-  onNotNow: (previewId: string) => void;
+  /** Absent where there are no changes to apply. */
+  onApply?: (previewId: string) => void | Promise<void>;
+  onNotNow?: (previewId: string) => void;
 };
 
 function Row({ orb, children }: { orb: { state: OrbState; attention?: boolean } | null; children: ReactNode }): ReactElement {
@@ -26,25 +28,30 @@ function Row({ orb, children }: { orb: { state: OrbState; attention?: boolean } 
   );
 }
 
-/** The note's row: its orb pulses while the text appears, and rings once when the note has not been read. */
+/**
+ * The note's row: its orb pulses while the text appears, and rings once while the note has not been read. Whether the note is new is taken when it first appears and kept: the page is refreshed
+ * once the note is marked as read, and that must not cut the text short.
+ */
 function NoteRow({ item, handlers }: { item: Extract<ThreadItem, { kind: "note" }>; handlers: ThreadHandlers }): ReactElement {
   const reduced = useReducedMotion();
   const [done, setDone] = useState(false);
+  const [{ reveal, unread }] = useState({ reveal: item.reveal, unread: item.unread });
   const words = item.note.paragraphs.reduce((count, paragraph) => count + splitWords(paragraph).length, 0);
-  const revealing = item.reveal && !reduced && !done;
+  const revealing = reveal && !reduced && !done;
   useEffect(() => {
     if (!revealing) return;
     const timer = setTimeout(() => setDone(true), revealMs(words));
     return () => clearTimeout(timer);
   }, [revealing, words]);
 
+  const { onAnswer } = handlers;
   return (
-    <Row orb={{ state: revealing ? "speaking" : "idle", attention: item.unread }}>
+    <Row orb={{ state: revealing ? "speaking" : "idle", attention: unread }}>
       <CoachNote
         note={item.note}
         revealing={revealing}
         onSkip={() => setDone(true)}
-        onAnswer={(questionId) => handlers.onAnswer(item.id, questionId)}
+        onAnswer={onAnswer ? (questionId) => onAnswer(item.id, questionId) : undefined}
         onDismissSuggestion={() => handlers.onDismissSuggestion(item.id)}
       />
     </Row>
@@ -90,7 +97,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "preview":
       return (
         <Row orb={{ state: "idle" }}>
-          <ChangePreview preview={item.preview} onApply={() => handlers.onApply(item.id)} onNotNow={() => handlers.onNotNow(item.id)} />
+          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} />
         </Row>
       );
     case "notice":
@@ -105,7 +112,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "off":
       return (
         <Row orb={null}>
-          <article className={`cp-card cp-card--bracket ${styles.off}`}>
+          <article className={`cp-card cp-card--bracket ${styles.off}`} data-testid="coach-off">
             <div className={styles.offHead}>
               <CoachOrb size={44} />
               <h3 className={styles.offTitle}>The coach is off</h3>

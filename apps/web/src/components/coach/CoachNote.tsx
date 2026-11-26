@@ -40,7 +40,8 @@ export function CoachNote({ note, revealing, onSkip, onAnswer, onDismissSuggesti
   note: NoteView;
   revealing: boolean;
   onSkip: () => void;
-  onAnswer: (questionId: string) => void;
+  /** Absent where the athlete cannot reply: a question is then shown without a button. */
+  onAnswer?: (questionId: string) => void;
   onDismissSuggestion: () => void;
 }): ReactElement {
   const paragraphs = useMemo(() => note.paragraphs.map(splitWords), [note.paragraphs]);
@@ -91,9 +92,9 @@ export function CoachNote({ note, revealing, onSkip, onAnswer, onDismissSuggesti
                   <div>{question.text}</div>
                   {question.answered ? (
                     <span className={styles.answered}><IconCheck />Answered</span>
-                  ) : (
+                  ) : onAnswer ? (
                     <button type="button" className={`cp-btn ${styles.small}`} data-testid="coach-answer" onClick={() => onAnswer(question.id)} aria-label={`Answer: ${question.text}`}>Answer</button>
-                  )}
+                  ) : null}
                 </div>
               ))}
             </div>
