@@ -1,0 +1,55 @@
+import type { CoachStore } from "./coach-store";
+import { openOwnerSession, type OwnerSession, type OwnerSessionDeps } from "./owner-session";
+import { writeNoteRequest, type NoteRequestDeps } from "./write-note-request";
+
+/**
+ * What a scheduled run is told of: what happened and, for a failure, its code, and the service's code for why a session could not be made. Never the note, and never what was read.
+ * `sessionEnded` is there only when the session could not be ended.
+ */
+export type ScheduledNote = { ok: boolean; status: string; code?: string; detail?: string; sessionEnded?: false };
+
+export type ScheduledNoteDeps = {
+  userId: string;
+  /** What opens the athlete's session; see `openOwnerSession`. */
+  session: OwnerSessionDeps;
+  /** The coach's store for this athlete, which is the server's to write. */
+  store: CoachStore;
+  /** The athlete's export, read with their own client. */
+  readExport: (session: OwnerSession) => ReturnType<NoteRequestDeps["readExport"]>;
+  env: NoteRequestDeps["env"];
+  ask?: NoteRequestDeps["ask"];
+  now?: Date;
+};
+
+/** Outcomes that are the week working as it should: a note, a week not over yet, or a note already written. A stop is fine only when the athlete has not chosen to share. */
+const FINE = new Set(["written", "nothing_new", "already"]);
+
+/**
+ * Writes this week's note for the athlete without a browser, as the button does: the same request, with the athlete's own client read from a session the service role asks for and ends.
+ * Nothing is asked of the model unless a week of the plan is over, and a day has one note, so a run after the athlete has written it themselves finds it done.
+ */
+export async function runScheduledNote(deps: ScheduledNoteDeps): Promise<ScheduledNote> {
+  const opened = await openOwnerSession(deps.userId, deps.session);
+  if (!opened.ok) return { ok: false, status: "no_session", code: opened.reason, ...(opened.detail ? { detail: opened.detail } : {}) };
+  const { session } = opened;
+  const outcome = await note(deps, session);
+  return (await session.end()) ? outcome : { ...outcome, sessionEnded: false };
+}
+
+async function note(deps: ScheduledNoteDeps, session: OwnerSession): Promise<ScheduledNote> {
+  try {
+    const result = await writeNoteRequest({
+      store: deps.store,
+      readExport: () => deps.readExport(session),
+      env: deps.env,
+      ...(deps.ask ? { ask: deps.ask } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    });
+    const kind = result.body.kind;
+    if (kind === "stopped") return { ok: result.body["reason"] === "not_shared", status: "stopped", code: String(result.body["reason"]) };
+    if (kind === "failed") return { ok: false, status: "failed", ...(typeof result.body["code"] === "string" ? { code: result.body["code"] } : {}) };
+    return { ok: FINE.has(kind), status: kind };
+  } catch {
+    return { ok: false, status: "failed", code: "error" };
+  }
+}
