@@ -169,9 +169,11 @@ planned week is 495 minutes where it had been 400, and the note says that, with 
 this change did say the weeks ahead were built from it; that was wrong, and the independent review caught it.
 
 **Questions and the suggestion.** Questions come only from the gaps, the one that matters to the nearest event first, and
-there are none when there are no gaps. When the week sat above the range and the first planned week is higher than what
-it held before, the suggestion is to hold it to that figure, the plan's own from before the carry-forward. The suggestion
-is not applied; the athlete can say it back to the coach.
+there are none when there are no gaps. The note can also carry a `suggestion`, which is advice that is not a change to the weeks
+(a training max, a test) and is not applied, and a `change`, which is a change to the weeks ahead that the coach proposes and
+the athlete accepts or declines (see "A change the coach proposes"). The first version of this paragraph had a rule that a
+week above the range, followed by a higher first planned week, always suggests holding it to its earlier figure. That rule is
+gone: nothing showed that it gave better plans than the coach's own reading of the same figures.
 
 **The season card** shows the first sentence of what a phase is for, at most 25 words (a sentence ends at a full stop
 followed by a capital): on the owner's roadmap the build phase went from 41 words to 17, each phase still a whole
@@ -181,7 +183,8 @@ sentence. The roadmap keeps the full text.
 tier and read against the facts, and an athlete the prompt was not written against was written to. On the owner's week,
 three runs with the final prompt all gave the verdict with its basis (42% over plan, 1.62 times the four-week mean), the
 rise in running (25 to 73 minutes), Doubles 26 days away with HYROX 69% below plan, the plan starting from the 484-minute
-week with the first planned week at 495 instead of 400, the suggestion to hold 30 November to 400, and questions about the
+week with the first planned week at 495 instead of 400, the suggestion to hold 30 November to 400 (which the prompt then
+required of a week above the range), and questions about the
 HYROX gap and the extra lifting; the notes were 79 to 88 words and every number was in the payload. With the same week
 made equal to its plan, no gap was asked about and no hold was suggested; made 40% under it, no rise was named and the
 verdict said within the range. The synthetic athlete gave a short note for an ordinary week, a below-range verdict and
@@ -206,12 +209,68 @@ before then the note says when it is ready and a reply is worked out against the
 where the season starts, so that a trip that ended since is still in its week and a reply that changes no week changes none.
 (They are two tests that agree because the season's first week starts where the season does.)
 
-**Found, and not changed.** A week above the range lifts the weeks after it: the first planned week (495 minutes) is above
+**Found.** A week above the range lifts the weeks after it: the first planned week (495 minutes) is above
 the week that was 1.62 times the mean, because the weeks ahead start from the week that was lived. Whether the plan should
-step from a week above the range is a planning-policy decision, which the note now makes visible, with the suggestion to
-hold, and does not make. And a note written on a Monday leaves the week in progress unplanned: the plan starts on the next
-Monday after the day it is written, so only a note written on the Sunday the week ends starts the plan the next day.
+step from a week above the range is the coach's to propose and the athlete's to accept (see "A change the coach proposes"),
+and code does not decide it. A note written on a Monday leaves the week in progress unplanned: the plan starts on the next
+Monday after the day it is written, so only a note written on the Sunday the week ends starts the plan the next day. That is
+for the coach to propose a change to when it sees fit, and is not a rule.
 
+## A change the coach proposes
+
+**The coach proposes and the athlete decides.** The weekly note can carry `change`: one sentence, at most 25 words, of a change
+to the weeks ahead or the season, or null. The plan stays as the carry-forward made it until the athlete accepts. Nothing in code
+or in the prompt says when to propose one; code holds a proposal to the cited bounds and the checks on the weeks, as it holds
+any revision. `suggestion` stays what it was: advice that is not a change to the weeks (a training max, a test), not applied.
+
+**How it is made.** After the note is kept, so that a failure here never costs the note, the application asks the coach to turn
+the sentence into a change to the season it proposed: the revision brief with the sentence as `revising.coachSuggested`, at the
+routine tier with 16,000 tokens of output, once, and with no more time than the request has left (none is asked when under 30
+of the 170 seconds a request has are left; the note stands either way). It is asked only while the athlete still shares their
+data. The coach writes only the phases it changes and says in `tradeoffs`, in at most three sentences, what it changed and why;
+`overwritePhases` stands them in for whole phases and `reviseFromProposal` works the weeks out against the season as it stands
+and passes it through `reviseRoadmap`. What each event asks (the doses) is not taken from this reply: the ones for events still to
+come stay as they were. A change the checks refuse, one that moves no week the athlete is shown, one the call could not make,
+and a call with no time left are `refused`, `none`, `failed` and `skipped`; none offers the athlete anything, and the change is
+shown in the note as its advice so that it is not lost. What a call cost is counted whatever came of it
+(`coach_memory`, `for: "season"`).
+
+**What the athlete sees and does.** A card under the note, the one a reply's change has: the coach's sentence and reasons, what
+the checks found in the weeks shown that the season did not have (at most four, without the name of a check), the four weeks as
+they are and as they would be, Apply and Not now. Apply works the season out again, by the same function and from what was
+stored, with no model and no read of the export, as of the day it was proposed. It is kept only if the season's revision and
+what the athlete had told the coach are as they were when it was proposed, the state has not changed since it was read, and the
+season's first week is not over; otherwise it says the plan has changed. A newer note's proposal replaces one never answered
+(`superseded`). It is kept in `coach_proposals.items` (`kind: "season"`, 60 KB at most), written with the athlete's own client,
+chosen by `items->0->>kind`; no migration.
+
+**What the coach is told of the answers.** The last six changes it proposed in the last 120 days that were accepted or declined
+are in the next note's brief (`answeredChanges`), so that it does not propose a declined one again without a new reason. That
+behaviour is not verified: the coach proposed nothing on any week tried.
+
+**What replaced the rule.** The first version of the note asked the coach to suggest holding the first planned week to its
+earlier figure whenever the week gone by was above the range and the plan went up. Nothing showed that rule gave better plans,
+and it is gone: the coach has the figures and the cited range and decides. Checked with the routine tier. On the owner's real
+week (1.62 times the four-week mean, the first planned week 400 to 495), three runs proposed no change and gave advice, asking
+about the HYROX and strength gaps; on a synthetic athlete in three weeks the prompt was not written against (an ordinary week,
+an ill week, a week with no running), two runs each proposed none. So the coach is conservative and the card will be rare: on
+that week the first planned week stays at 495 unless the coach proposes otherwise later or the athlete limits their hours.
+Given the sentence "Hold the November 30 week to the 400 minutes it had before this update." the proposal was valid, twice: 30
+November 495 to 400 and the weeks after changed by a few minutes, in a three-sentence reason resting on the week of 16
+November, for $0.11. The second run raised 7 December from 445 to 480, and the checks said so (20% above the higher of the two
+weeks before; 400 minutes is 1.34 times the mean of the four weeks before it, against the cited 1.3), which is what the
+athlete is shown.
+
+**Checked.** Tests on the proposal, its storage, accepting it, the note that asks for it, the page and the scheduled run, with
+mutation checks on each of them; every mutant was caught but one, which is the same refusal made by the type and by the write.
+In a browser against local stand-ins for the database (14 checks: the card under the note with its reasons and weeks, Apply
+writing the next revision with the coach's words as its cause, Not now, a plan that has moved, a phone width), and the 43
+reply checks and the mid-week check still pass. An independent review found eight defects in the first version, all fixed:
+event asks wiped by a reply with an empty list of doses, a change that did not become a card vanishing, the memory of answers
+cut short by the athlete's replies in the same table, a second model call with no check that the athlete still shares, retries
+that could outlast the request, a change applied to a week already lived, the season's earlier statements evicted first, and a
+change shown over bars that did not move. The browser check found one more of mine: an array given to `contains` is sent as a
+Postgres array literal, and the in-memory stand-in had accepted it; the stand-in now refuses it and the filter is a JSON path.
 ## The scheduled run
 
 **A note on Sunday evening, with no one pressing the button.** Vercel Cron calls `GET /api/cron/coach-note` at 19:00 UTC on
@@ -237,13 +296,16 @@ or each Sunday's session signs the athlete out of the browser; and a pending pas
 that could not be made (`no_user`, `no_link`, `no_session`, each with the service's own code in `detail` and never its
 message, which can carry the address), a failure of the note (the button's codes), a coach that is missing or stopped for a
 reason other than the athlete not having shared, or a session that could not be ended (`sessionEnded: false`, with the note
-still reported). A note written, one not due yet, one already written and an athlete who has not shared are 200. Nothing
-else is kept of a failed run, so the record is Vercel's runtime log, one `coach_note` line a run. It cannot be exercised
-against production from a development machine, so the first run is the check: "Run" on the cron in Vercel, then that log.
+still reported). A note written, one not due yet, one already written and an athlete who has not shared are 200; when the note has a change the response says what came of asking for it (`proposal`: `made`, `none`, `refused`, `failed`, `skipped`), and that does not make the run fail. Nothing
+else is kept of a failed run, so the record is Vercel's runtime log, one `coach_note` line a run. The sign-in could not be exercised
+against production from a development machine. It was checked on 27 November: the single-session setting is off and a manual
+"Run" of the cron on the day answered `nothing_new`, which is only said after the session was made and the export read with it.
+
 ## Not built yet
 
-The first roadmap written in the application and an event move (the season redrawn in the application);
-trimming old roadmap revisions; a decision on whether the plan holds after a week above the range.
+An event move and the first roadmap written in the application (the season redrawn in the application): a reply that moves
+or adds an event is still stopped, and the machinery in "A change the coach proposes" is what it will use; trimming old roadmap
+revisions.
 
 ## Evidence
 

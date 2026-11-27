@@ -1,8 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Because } from "./accepted-roadmap";
 import { MODEL_CALL_TOPIC } from "./coach-store";
 import type { RoadmapState } from "./coach-state";
 import type { PreviewRecord } from "./reply-view";
+import type { RoadmapCandidate } from "./roadmap-candidate";
+import type { SeasonProposal } from "./season-proposal";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 
@@ -15,6 +18,14 @@ export const REPLY_TOPIC = "reply";
 export const READING_TOPIC = "reply-reading";
 
 export type ProposalStatus = "pending" | "approved" | "rejected" | "stale" | "superseded";
+
+/** A change to the season the coach proposed in a note, as it is kept: what it said, its reasons and weeks, and the proposal itself for applying. */
+export type StoredSeasonProposal = {
+  id: string; createdAt: string; status: ProposalStatus; basis: string; noteId: string; suggestion: string; because: Because; candidate: RoadmapCandidate; preview: PreviewRecord;
+};
+
+/** The most a season proposal takes of the table's 64 KB for the items of one proposal, so that a long one is refused here and not by the database. */
+const MAX_SEASON_BYTES = 60_000;
 
 export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null };
 export type StoredProposal = {
@@ -72,6 +83,24 @@ export function parseProposal(row: unknown): StoredProposal | null {
 
 const digestOf = (basis: string, tells: readonly Tell[], statementId: string): string => createHash("sha256").update(JSON.stringify({ basis, tells, statementId })).digest("hex");
 
+const becauseOf = (value: unknown): Because => (isRow(value) ? { ...(text(value["athleteSaid"]) ? { athleteSaid: text(value["athleteSaid"])! } : {}), ...(text(value["coachSuggested"]) ? { coachSuggested: text(value["coachSuggested"])! } : {}) } : {});
+
+/** A kept season proposal read back, or null when the row is not one: it is left out and never offered. */
+export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
+  if (!isRow(row) || typeof row["id"] !== "string" || typeof row["basis"] !== "string" || typeof row["created_at"] !== "string" || !STATUSES.includes(String(row["status"]))) return null;
+  const item = Array.isArray(row["items"]) ? row["items"][0] : null;
+  if (!isRow(item) || item["kind"] !== "season" || typeof item["noteId"] !== "string" || !isRow(item["candidate"]) || !Array.isArray(item["candidate"]["phases"]) || item["candidate"]["phases"].length === 0) return null;
+  const suggestion = text(item["suggestion"]);
+  const preview = previewOf(item["preview"]);
+  if (!suggestion || !preview) return null;
+  return {
+    id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], noteId: item["noteId"], suggestion,
+    because: becauseOf(item["because"]), candidate: item["candidate"] as unknown as RoadmapCandidate, preview,
+  };
+}
+
+const seasonDigestOf = (basis: string, noteId: string, candidate: RoadmapCandidate): string => createHash("sha256").update(JSON.stringify({ basis, noteId, phases: candidate.phases })).digest("hex");
+
 export type ReplyStore = {
   /** The latest of what the athlete wrote since the day given, oldest first. */
   replies(since: string, limit: number): Promise<StoredReply[]>;
@@ -80,12 +109,17 @@ export type ReplyStore = {
   /** The latest of what came of what they wrote when it came to nothing to apply, since then, oldest first. */
   nothings(since: string, limit: number): Promise<StoredNothing[]>;
   proposal(id: string): Promise<StoredProposal | null>;
+  /** The latest of the changes to the season the coach proposed in its notes since the day given, oldest first; only those with one of the statuses given, when some are. */
+  seasonProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredSeasonProposal[]>;
+  seasonProposal(id: string): Promise<StoredSeasonProposal | null>;
+  /** Keeps a change the coach proposes for the note given and what asking for it cost, and marks the ones it replaces that are still open as superseded. */
+  keepSeason(kept: { noteId: string; proposal: SeasonProposal; costUsd: number }): Promise<{ proposalId: string }>;
   /** Keeps the words, what the coach made of them and what it cost, and says which proposal was made, if one was. */
   keep(reply: KeptReply): Promise<{ statementId: string; proposalId: string | null }>;
   /** Keeps what a call cost when nothing else is kept of it. */
-  keepCost(costUsd: number): Promise<void>;
+  keepCost(costUsd: number, purpose?: "reply" | "season"): Promise<void>;
   /** Decides a proposal that is still open; false when it was decided already. */
-  decide(id: string, status: "approved" | "rejected" | "stale"): Promise<boolean>;
+  decide(id: string, status: "approved" | "rejected" | "stale" | "superseded"): Promise<boolean>;
   /** Keeps what the athlete told the coach, and the season with it, together: only if the state is still as it was read. */
   keepTold(change: { intake: Row; roadmap: RoadmapState | null; expectedUpdatedAt: string }): Promise<boolean>;
 };
@@ -102,9 +136,9 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
   const entry = (kind: "statement" | "observation" | "action", topic: string, data: Row, id?: string) =>
     own.from("coach_memory").insert({ ...(id ? { id } : {}), user_id: userId, kind, topic, source: kind === "statement" ? "athlete" : "app", data });
 
-  const keepCost = async (costUsd: number): Promise<void> => {
+  const keepCost = async (costUsd: number, purpose: "reply" | "season" = "reply"): Promise<void> => {
     if (!(costUsd > 0)) return;
-    const made = await entry("action", MODEL_CALL_TOPIC, { costUsd: Math.round(costUsd * 10_000) / 10_000, for: "reply" });
+    const made = await entry("action", MODEL_CALL_TOPIC, { costUsd: Math.round(costUsd * 10_000) / 10_000, for: purpose });
     if (made.error) return fail("spend");
   };
 
@@ -143,6 +177,32 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
       if (error) return fail("conversation");
       return data ? parseProposal(data) : null;
+    },
+
+    async seasonProposals(since, limit, only) {
+      // Chosen in the query and not after it, so that the athlete's replies, which are kept in the same table, cannot crowd the changes out of the limit.
+      const season = own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("items->0->>kind", "season").gte("created_at", since);
+      const { data, error } = await (only ? season.in("status", [...only]) : season).order("created_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseSeasonProposal(row); return proposal ? [proposal] : []; });
+    },
+
+    async seasonProposal(id) {
+      const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
+      if (error) return fail("conversation");
+      return data ? parseSeasonProposal(data) : null;
+    },
+
+    async keepSeason({ noteId, proposal, costUsd }) {
+      const items = [{ kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview }];
+      if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
+      // What the coach proposed before and the athlete has not answered is replaced by this.
+      const open = await this.seasonProposals("1970-01-01T00:00:00Z", 50, ["pending"]);
+      const made = await own.from("coach_proposals").insert({ user_id: userId, digest: seasonDigestOf(proposal.basis, noteId, proposal.candidate), basis: proposal.basis, items }).select("id").single();
+      if (made.error || !isRow(made.data)) return fail("conversation");
+      for (const earlier of open) await this.decide(earlier.id, "superseded").catch(() => false);
+      await keepCost(costUsd, "season");
+      return { proposalId: String(made.data["id"]) };
     },
 
     async keep(reply) {

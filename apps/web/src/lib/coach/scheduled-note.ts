@@ -6,7 +6,7 @@ import { writeNoteRequest, type NoteRequestDeps } from "./write-note-request";
  * What a scheduled run is told of: what happened and, for a failure, its code, and the service's code for why a session could not be made. Never the note, and never what was read.
  * `sessionEnded` is there only when the session could not be ended.
  */
-export type ScheduledNote = { ok: boolean; status: string; code?: string; detail?: string; sessionEnded?: false };
+export type ScheduledNote = { ok: boolean; status: string; code?: string; detail?: string; sessionEnded?: false; proposal?: string };
 
 export type ScheduledNoteDeps = {
   userId: string;
@@ -17,6 +17,8 @@ export type ScheduledNoteDeps = {
   /** The athlete's export, read with their own client. */
   readExport: (session: OwnerSession) => ReturnType<NoteRequestDeps["readExport"]>;
   env: NoteRequestDeps["env"];
+  /** Where a change to the season the coach proposes is kept, made from the athlete's session; without it no change is proposed. */
+  proposing?: (session: OwnerSession) => Promise<NoteRequestDeps["proposing"]>;
   ask?: NoteRequestDeps["ask"];
   now?: Date;
 };
@@ -42,13 +44,15 @@ async function note(deps: ScheduledNoteDeps, session: OwnerSession): Promise<Sch
       store: deps.store,
       readExport: () => deps.readExport(session),
       env: deps.env,
+      ...(deps.proposing ? { proposing: await deps.proposing(session) } : {}),
       ...(deps.ask ? { ask: deps.ask } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
     const kind = result.body.kind;
     if (kind === "stopped") return { ok: result.body["reason"] === "not_shared", status: "stopped", code: String(result.body["reason"]) };
     if (kind === "failed") return { ok: false, status: "failed", ...(typeof result.body["code"] === "string" ? { code: result.body["code"] } : {}) };
-    return { ok: FINE.has(kind), status: kind };
+    const proposal = typeof result.body["proposal"] === "string" ? result.body["proposal"] : undefined;
+    return { ok: FINE.has(kind), status: kind, ...(proposal ? { proposal } : {}) };
   } catch {
     return { ok: false, status: "failed", code: "error" };
   }

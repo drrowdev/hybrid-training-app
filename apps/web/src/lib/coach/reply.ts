@@ -71,7 +71,8 @@ export type Considered = {
 
 const minutesOf = (minutes: Record<string, number>): Record<string, number> => Object.fromEntries(MODALITIES.filter((key) => minutes[key]! > 0).map((key) => [key, minutes[key]!]));
 
-function aheadOf(head: Revision, now: Revision, start: string): AheadWeekInput[] {
+/** The next weeks as they are in `now` against what they were in `head`, from `start`. */
+export function aheadOf(head: Revision, now: Revision, start: string): AheadWeekInput[] {
   return Array.from({ length: NOTE_WEEKS }, (_, index) => addDaysToYmd(start, index * 7)).flatMap((weekStart) => {
     const is = now.skeleton.weeks.find((week) => week.weekStart === weekStart);
     if (!is) return [];

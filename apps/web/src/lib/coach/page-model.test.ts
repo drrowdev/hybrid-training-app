@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
-import { coachPageOf, firstSentence, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_REPLY, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
-import type { StoredNothing, StoredProposal, StoredReply } from "./reply-store";
+import { coachPageOf, firstSentence, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_REPLY, STALE_SEASON, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
+import type { StoredNothing, StoredProposal, StoredReply, StoredSeasonProposal } from "./reply-store";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
@@ -261,6 +261,58 @@ describe("what the athlete has written since the newest note", () => {
   });
 });
 
+describe("a change the coach proposed in its note", () => {
+  const BASIS = "r2:abc";
+  const preview: PreviewRecord = { title: "Proposed change", lines: [{ tone: "ok", text: "Hold the week." }], blocked: null, ahead: null, fact: null };
+  const season = (over: Partial<StoredSeasonProposal> = {}): StoredSeasonProposal => ({ id: "s1", createdAt: "2027-01-26T18:01:00Z", status: "pending", basis: BASIS, noteId: "n1", suggestion: "Hold the week.", because: { coachSuggested: "Hold the week." }, candidate: { id: "c", phases: [] }, preview, ...over });
+  const page = (seasonProposals: StoredSeasonProposal[], over: Partial<CoachPageInput> = {}) =>
+    coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation: { replies: [], proposals: [], nothings: [], seasonProposals }, basis: BASIS, ...over }));
+  const status = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "preview") as { preview: { status: string; title: string } } | undefined)?.preview;
+
+  it("is under the note it answers, open while the plan is what it was proposed against, and applied or dismissed once it was answered", () => {
+    expect(kinds(page([season()]))).toEqual(["divider", "note", "preview"]);
+    expect(status(page([season()]))).toMatchObject({ status: "open", title: "Proposed change" });
+    expect(status(page([season({ status: "approved" })]))?.status).toBe("applied");
+    expect(status(page([season({ status: "rejected" })]))?.status).toBe("dismissed");
+    expect(page([season()]).thread.find((item) => item.kind === "preview")).toMatchObject({ id: "s1" });
+  });
+
+  it("says the plan has changed, and offers nothing to accept, when it no longer holds, and shows nothing for one a newer note replaced", () => {
+    for (const over of [{ basis: "r3:abc" }, { status: "stale" as const }]) {
+      expect(kinds(page([season(over)])).slice(-2), JSON.stringify(over)).toEqual(["note", "notice"]);
+      expect(page([season(over)]).thread.at(-1)).toMatchObject({ kind: "notice", text: STALE_SEASON });
+    }
+    expect(kinds(page([season()], { basis: null })).slice(-1)).toEqual(["notice"]);
+    expect(kinds(page([season({ status: "superseded" })]))).toEqual(["divider", "note"]);
+  });
+
+  it("is shown only for the newest note, and is before what the athlete wrote to it", () => {
+    expect(kinds(page([season({ noteId: "older" })]))).toEqual(["divider", "note"]);
+    const reply: StoredReply = { id: "a", recordedAt: "2027-01-26T19:00:00Z", text: "words", noteId: "n1", questionId: null, quote: null };
+    const model = coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", basis: BASIS, conversation: { replies: [reply], proposals: [], nothings: [], seasonProposals: [season()] } }));
+    expect(kinds(model)).toEqual(["divider", "note", "preview", "athlete"]);
+  });
+
+  it("leaves the note's own advice as it was while the change is the card's", () => {
+    const model = page([season()], { notes: [done("n1", "2027-01-26", { change: "Hold the week." })] });
+    expect((model.thread.find((item) => item.kind === "note") as { note: { suggestion: { text: string } | null } }).note.suggestion).toMatchObject({ text: "Wait." });
+  });
+
+  it("shows a change that was not offered, because it was refused or moved no week, as the note's advice, so that it is not lost", () => {
+    const advice = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "note") as { note: { suggestion: { text: string } | null } }).note.suggestion?.text;
+    const withChange = { notes: [done("n1", "2027-01-26", { change: "Hold the week." })] };
+    expect(advice(page([], withChange))).toBe("Hold the week.");
+    expect(advice(page([], { notes: [done("n1", "2027-01-26", { change: null, suggestion: null })] }))).toBeUndefined();
+    // One that has a card is the card's; a card a newer note replaced is not shown, and the change is not lost either.
+    expect(advice(page([season()], withChange))).toBe("Wait.");
+    expect(advice(page([season({ status: "superseded" })], withChange))).toBe("Hold the week.");
+  });
+
+  it("is a conversation that holds none, as before", () => {
+    expect(kinds(page([]))).toEqual(["divider", "note"]);
+    expect(kinds(coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation: { replies: [], proposals: [], nothings: [] } })))).toEqual(["divider", "note"]);
+  });
+});
 describe("the teaser on Today", () => {
   it("is the first sentence of the latest note, with its questions, ringing while unread", () => {
     expect(firstSentence("First one. Second.\n\nThird.")).toBe("First one.");

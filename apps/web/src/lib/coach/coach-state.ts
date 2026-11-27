@@ -43,6 +43,8 @@ export type StoredNote = {
   summary: string;
   questions: string[];
   suggestion: string | null;
+  /** A change to the weeks ahead the coach proposed in the note, which the athlete accepts or declines from a proposal kept with it. Notes kept before it was added have none. */
+  change?: string | null;
   numbersNotGiven: string[];
 };
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { writeNoteRequest } from "@/lib/coach/write-note-request";
 import { coachStore } from "@/lib/coach/coach-store";
 import { coachLabels } from "@/lib/coach/labels";
+import { replyStore } from "@/lib/coach/reply-store";
 import { buildPersonalExport } from "@/lib/export/personal-export";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
@@ -20,14 +21,17 @@ export async function POST() {
 
   const own = await createClient();
   const { data: profile } = await own.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
+  const admin = createAdmin();
+  const labels = coachLabels(profile ?? null);
   const result = await writeNoteRequest({
-    store: coachStore(createAdmin(), user.id),
+    store: coachStore(admin, user.id),
     readExport: async () => {
       const built = await buildPersonalExport(own, user);
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };
     },
     env: process.env,
-    weekday: coachLabels(profile ?? null).weekday,
+    weekday: labels.weekday,
+    proposing: { replies: replyStore(own, admin, user.id), day: labels.day },
   });
   return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

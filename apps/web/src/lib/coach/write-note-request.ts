@@ -1,12 +1,15 @@
 import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
-import { coachConfigForApp } from "./app-config";
+import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachStore } from "./coach-store";
 import { storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
 import { exportDay } from "./effort-facts";
-import { askCoach, type AzureConfig, type ProviderDeps } from "./provider";
+import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
+import type { ReplyStore } from "./reply-store";
+import { proposeSeason } from "./season-proposal";
+import type { AnsweredChange } from "./weekly-note";
 import type { Ask } from "./week-run";
 import type { DayLabel } from "@/components/coach/coach-view";
 
@@ -21,7 +24,27 @@ export type NoteRequestDeps = {
   now?: Date;
   /** A day as the athlete reads one, for saying when the next note is ready. */
   weekday?: DayLabel;
+  /** Where a change to the season the coach proposes in its note is kept, written with the athlete's own client, and the athlete's date format for what it says. Without it no change is proposed. */
+  proposing?: { replies: ReplyStore; day: DayLabel };
 };
+
+/** What a request has in all, which is what the function is given less a margin, and what a proposal needs at least to be worth asking for. */
+export const REQUEST_BUDGET_MS = 170_000;
+export const MIN_PROPOSAL_MS = 30_000;
+
+/** What came of asking the coach to turn the suggestion in its note into a change to the season. */
+export type ProposalOutcome = "made" | "none" | "refused" | "failed" | "skipped";
+
+/** How many of the changes the coach proposed before, and how far back, it is told the answers to. */
+const ANSWERED_LIMIT = 6;
+const ANSWERED_DAYS = 120;
+
+/** What the athlete answered to the changes the coach proposed before, so that it does not propose again one they declined. A proposal still open, or one the plan has moved past, is no answer. */
+async function answeredChanges(replies: ReplyStore): Promise<AnsweredChange[]> {
+  const since = new Date(Date.now() - ANSWERED_DAYS * 86_400_000).toISOString();
+  const kept = await replies.seasonProposals(since, ANSWERED_LIMIT, ["approved", "rejected"]).catch(() => []);
+  return kept.map((entry): AnsweredChange => ({ proposedOn: entry.createdAt.slice(0, 10), change: entry.suggestion, answer: entry.status === "approved" ? "accepted" : "declined" }));
+}
 
 /** What the browser is told of a run: what happened and, for a failure, its code. Never the note, which the page reads from where it is kept, and never what was sent. */
 export function describeOutcome(outcome: RunOutcome): NoteRequest["body"] {
@@ -39,6 +62,7 @@ export function describeOutcome(outcome: RunOutcome): NoteRequest["body"] {
  * so before anything is read. The routes are thin: who the athlete is, and the clients, are theirs to give.
  */
 export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteRequest> {
+  const started = Date.now();
   const state = await deps.store.state();
   if (!state) return { status: 404, body: { kind: "no_coach" } };
   if (!state.shared) return { status: 200, body: { kind: "stopped", reason: "not_shared" } };
@@ -52,10 +76,15 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   }
   const exported = await deps.readExport();
   if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
+  const answered = deps.proposing ? await answeredChanges(deps.proposing.replies) : [];
 
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger: storedLedger(deps.store) });
-  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, ...(deps.now ? { now: deps.now } : {}) });
+  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(deps.now ? { now: deps.now } : {}) });
   const body = describeOutcome(outcome);
+  if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
+    const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, left: REQUEST_BUDGET_MS - (Date.now() - started) });
+    return { status: 200, body: { ...body, proposal } };
+  }
   // Nothing new is that no week of the plan is over yet: the day its first week ends is the day a note can be written of it.
   if (outcome.kind === "nothing_new" && state.roadmap && deps.weekday) {
     const today = exportDay(exported.payload);
@@ -63,4 +92,34 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
     if (today && over > today) return { status: 200, body: { ...body, readyOn: deps.weekday(over) } };
   }
   return { status: 200, body };
+}
+
+/**
+ * Asks the coach to turn the suggestion in the note just kept into a change to the season, and keeps it for the athlete to accept or decline. The note is kept by now and stands whatever comes of this:
+ * a call that fails, a change the checks refuse or one that moves no week leaves the change in the note as advice, as the page shows it, and what the call cost is counted whatever came of it.
+ */
+async function proposeAfterNote(input: { deps: NoteRequestDeps; raw: Record<string, unknown>; noteId: string; suggestion: string; left: number }): Promise<ProposalOutcome> {
+  const { deps, noteId } = input;
+  const { replies, day } = deps.proposing!;
+  if (input.left < MIN_PROPOSAL_MS) return "skipped";
+  let billed = 0;
+  try {
+    const state = await deps.store.state();
+    if (!state) return "failed";
+    const config = coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, input.left));
+    // What the call costs is counted as it is billed, so that one that was paid for and then refused still has its cost.
+    const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
+    const proposed = await proposeSeason({ raw: input.raw, state, suggestion: input.suggestion, day, ask: (call) => (deps.ask ?? askCoach)(config, call, { ledger }) });
+    if (proposed.status === "stopped") return "none";
+    const costUsd = Math.max(proposed.costUsd, billed);
+    if (proposed.status === "proposed") {
+      await replies.keepSeason({ noteId, proposal: proposed.proposal, costUsd });
+      return "made";
+    }
+    await replies.keepCost(costUsd, "season").catch(() => undefined);
+    return proposed.status;
+  } catch {
+    await replies.keepCost(billed, "season").catch(() => undefined);
+    return "failed";
+  }
 }

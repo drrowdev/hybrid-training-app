@@ -2,6 +2,18 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 type Row = Record<string, unknown>;
 
+/** A column, or a path into a json column as PostgREST reads it: `items->0->>kind` is the `kind` of the first item, as text. */
+function valueAt(row: Row, column: string): unknown {
+  const [name, ...rest] = column.split(/(->>|->)/);
+  let value: unknown = row[name!];
+  for (let i = 0; i + 1 < rest.length; i += 2) {
+    const key = rest[i + 1]!;
+    value = value !== null && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
+    if (rest[i] === "->>" && value !== undefined && value !== null) value = String(value);
+  }
+  return value;
+}
+
 /**
  * A stand-in for the database client that holds rows in memory and answers the calls the store makes, with the unique index and the finish function the migration has. What the SQL does is
  * proved against a real Postgres where it is written; this pins what the store asks of it.
@@ -64,7 +76,7 @@ export function fakeClient() {
       update(patch: Row) { op = "update"; payload = patch; return api; },
       upsert(row: Row, options: { onConflict: string }) { op = "upsert"; payload = row; upsertKey = options.onConflict; return api; },
       delete() { op = "delete"; return api; },
-      eq(column: string, value: unknown) { filters.push((row) => row[column] === value); return api; },
+      eq(column: string, value: unknown) { filters.push((row) => valueAt(row, column) === value); return api; },
       lt(column: string, value: string) { filters.push((row) => String(row[column]) < value); return api; },
       gte(column: string, value: string) { filters.push((row) => String(row[column]) >= value); return api; },
       in(column: string, values: unknown[]) { filters.push((row) => values.includes(row[column])); return api; },

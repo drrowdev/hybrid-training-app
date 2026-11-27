@@ -1,11 +1,14 @@
+import { addDaysToYmd } from "../dates";
+import { headOf } from "./accepted-roadmap";
 import { coachConfigForApp } from "./app-config";
 import { CoachConfigError } from "./config";
 import { storedLedger, type CoachStore } from "./coach-store";
 import { isRunId } from "./ids";
 import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
-import { applyReply, MAX_REPLY_CHARS, readReply } from "./reply";
-import type { ReplyStore } from "./reply-store";
+import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readReply } from "./reply";
+import type { ReplyStore, StoredSeasonProposal } from "./reply-store";
 import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view";
+import { reviseFromProposal, stateWith } from "./season-proposal";
 import type { DayLabel } from "@/components/coach/coach-view";
 import type { Ask } from "./week-run";
 
@@ -94,9 +97,12 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
  * Applies a proposal the athlete was shown. What it comes to is worked out again from the state as it is now, and it is kept only if that is what they were shown and the state has not changed
  * since it was read: otherwise it is stale and nothing is kept. The intake and the season are kept together or not at all.
  */
-export async function applyRequest(deps: Pick<ReplyDeps, "store" | "replies" | "readExport">, body: unknown): Promise<ReplyRequest> {
+/** `today` is the athlete's own day, which a change to the season is held against: once its first week is over it is not one to apply. */
+export async function applyRequest(deps: Pick<ReplyDeps, "store" | "replies" | "readExport"> & { today?: string }, body: unknown): Promise<ReplyRequest> {
   const id = typeof body === "object" && body !== null ? (body as Record<string, unknown>)["proposalId"] : undefined;
   if (!isRunId(id)) return reply(400, "invalid");
+  const season = await deps.replies.seasonProposal(id);
+  if (season) return applySeason(deps, season);
   const proposal = await deps.replies.proposal(id);
   if (!proposal) return reply(404, "gone");
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
@@ -117,5 +123,28 @@ export async function applyRequest(deps: Pick<ReplyDeps, "store" | "replies" | "
   if (!kept) return reply(200, "stale");
   // What they told the coach is kept by now: that it could not be marked as decided does not undo it.
   await deps.replies.decide(id, "approved").catch(() => false);
+  return reply(200, "applied");
+}
+
+/**
+ * Applies a change to the season the coach proposed in a note. It is worked out again from the season as it stands, with no model and no read of the athlete's export, by the same working that
+ * made the preview, and it is kept only if the season and what the athlete had told the coach are as they were when it was proposed: otherwise it is stale and nothing is kept.
+ */
+async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string }, proposal: StoredSeasonProposal): Promise<ReplyRequest> {
+  if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
+  const state = await deps.store.state();
+  if (!state) return reply(404, "no_coach");
+  const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
+  if (!state.roadmap || !state.updatedAt || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
+  // Once the first week of the season is over the next note carries it forward from what was lived, and weeks that are lived are not for a change to rewrite.
+  if (deps.today && addDaysToYmd(headOf(state.roadmap.roadmap).facts.start, 6) <= deps.today) return stale();
+
+  // The day it was proposed, and not today: what is kept is what was shown.
+  const revised = reviseFromProposal(state.roadmap, proposal, proposal.createdAt.slice(0, 10));
+  if (!revised.committed) return revised.reason === "stale" ? stale() : reply(200, "blocked", { reason: NOT_HELD });
+  const kept = await deps.replies.keepTold({ intake: state.intake, roadmap: stateWith(state.roadmap, revised.roadmap, proposal.candidate), expectedUpdatedAt: state.updatedAt });
+  // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab.
+  if (!kept) return reply(200, "stale");
+  await deps.replies.decide(proposal.id, "approved").catch(() => false);
   return reply(200, "applied");
 }

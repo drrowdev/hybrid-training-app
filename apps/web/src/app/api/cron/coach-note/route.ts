@@ -10,7 +10,9 @@
 import { NextResponse } from "next/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { coachStore } from "@/lib/coach/coach-store";
+import { coachLabels } from "@/lib/coach/labels";
 import { failureDetail, ownerIdFromEnv } from "@/lib/coach/owner-session";
+import { replyStore } from "@/lib/coach/reply-store";
 import { runScheduledNote } from "@/lib/coach/scheduled-note";
 import { buildPersonalExport } from "@/lib/export/personal-export";
 import { SUPABASE_GLOBAL_OPTIONS } from "@/lib/observability/logging";
@@ -56,6 +58,10 @@ export async function GET(req: Request): Promise<Response> {
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };
     },
     env: process.env,
+    proposing: async (session) => {
+      const { data: profile } = await session.client.from("profiles").select("timezone, time_format, date_format").eq("id", userId).maybeSingle();
+      return { replies: replyStore(session.client, admin, userId), day: coachLabels(profile ?? null).day };
+    },
   });
   console.info(JSON.stringify({ event: "coach_note", ...result }));
   return NextResponse.json(result, { status: result.ok ? 200 : 500, headers: { "Cache-Control": "no-store" } });

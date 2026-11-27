@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Revision } from "./accepted-roadmap";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import type { ModalityMinutes } from "./progression-eval";
-import { parseWeeklyNote, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief } from "./weekly-note";
+import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief } from "./weekly-note";
 import type { WeekRead } from "./week-read";
 
 const mins = (values: Partial<ModalityMinutes>): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0, ...values });
@@ -66,16 +66,25 @@ describe("the weekly note", () => {
   });
 
   it("names in the instructions every part of the brief it tells the coach to read", () => {
-    const everything = (weeklyNoteBrief({ before, head: { ...head, unavailable: [{ modality: "bike", from: "2026-12-01", until: "2026-12-14" }] }, lived }).training as { weekly: Record<string, unknown> }).weekly;
+    const everything = (weeklyNoteBrief({ before, head: { ...head, unavailable: [{ modality: "bike", from: "2026-12-01", until: "2026-12-14" }] }, lived, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] }).training as { weekly: Record<string, unknown> }).weekly;
     for (const key of Object.keys(everything).filter((name) => name !== "today")) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);
   });
 
   it("reads a note as written and reports one that is not, without repairing it", () => {
-    expect(parseWeeklyNote(JSON.stringify({ summary: " Did more. ", questions: ["Why no riding?"], suggestion: null }))).toEqual({ note: { summary: "Did more.", questions: ["Why no riding?"], suggestion: null } });
-    expect(parseWeeklyNote(`Here: ${JSON.stringify({ summary: "x", questions: [], suggestion: "Swap riding for swimming." })}`)).toEqual({ note: { summary: "x", questions: [], suggestion: "Swap riding for swimming." } });
+    expect(parseWeeklyNote(JSON.stringify({ summary: " Did more. ", questions: ["Why no riding?"], suggestion: null }))).toEqual({ note: { summary: "Did more.", questions: ["Why no riding?"], suggestion: null, change: null } });
+    expect(parseWeeklyNote(`Here: ${JSON.stringify({ summary: "x", questions: [], suggestion: "Swap riding for swimming.", change: " Hold the week. " })}`)).toEqual({ note: { summary: "x", questions: [], suggestion: "Swap riding for swimming.", change: "Hold the week." } });
+    expect(parseWeeklyNote(JSON.stringify({ summary: "x", questions: [], suggestion: null, change: "  " }))).toEqual({ note: { summary: "x", questions: [], suggestion: null, change: null } });
     expect(parseWeeklyNote("no")).toEqual({ errors: ["The reply holds no note."] });
     expect(parseWeeklyNote(JSON.stringify({ summary: "", questions: [], suggestion: null }))).toEqual({ errors: ["The note has no summary."] });
     expect(parseWeeklyNote(JSON.stringify({ summary: "x", questions: ["", 3], suggestion: null }))).toEqual({ errors: ["The questions are not a list of questions."] });
     expect(parseWeeklyNote(JSON.stringify({ summary: "x", questions: [], suggestion: 4 }))).toEqual({ errors: ["The suggestion is neither text nor null."] });
+    expect(parseWeeklyNote(JSON.stringify({ summary: "x", questions: [], suggestion: null, change: ["a"] }))).toEqual({ errors: ["The change is neither text nor null."] });
+  });
+
+  it("counts a number in a proposed change with the others, and tells the coach what the athlete answered to the ones before", () => {
+    expect(numbersNotGiven({ summary: "Fine.", questions: [], suggestion: null, change: "Hold the week to 412 minutes." }, JSON.stringify({ total: 400 }))).toEqual(["412"]);
+    const brief = weeklyNoteBrief({ before, head, lived, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] });
+    expect((brief.training as { weekly: Record<string, unknown> }).weekly["answeredChanges"]).toEqual([{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }]);
+    expect((weeklyNoteBrief({ before, head, lived }).training as { weekly: Record<string, unknown> }).weekly).not.toHaveProperty("answeredChanges");
   });
 });

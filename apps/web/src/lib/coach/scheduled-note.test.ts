@@ -4,6 +4,8 @@ import { fakeClient } from "./fake-client";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { ownerDeps } from "./owner-fixtures";
 import { intake, raw, roadmap } from "./reply-fixtures";
+import { replyStore } from "./reply-store";
+import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { runScheduledNote, type ScheduledNoteDeps } from "./scheduled-note";
 import { syntheticExport } from "./synthetic-athlete";
 
@@ -97,6 +99,25 @@ describe("writing the week's note on a schedule", () => {
     expect(await runScheduledNote({ userId: "user-a", session: owner.deps, store, readExport: unread, env, ask })).toEqual({ ok: false, status: "failed", code: "export" });
     expect(await runScheduledNote({ userId: "user-a", session: owner.deps, store, readExport: unread, env: {}, ask })).toEqual({ ok: false, status: "not_set_up" });
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("keeps a change the coach proposes where the session says, and reports what came of it", async () => {
+    const { fake, owner, readExport } = await setup();
+    const store = coachStore(fake.client, "user-a");
+    const proposing = vi.fn(async () => ({ replies: replyStore(fake.client, fake.client, "user-a"), day: (ymd: string) => ymd }));
+    const note = JSON.stringify({ summary: "S.", questions: [], suggestion: null, change: "Ease it." });
+    const ask = vi.fn(async (_config: unknown, call: { system: string }) => answered(call.system === ROADMAP_SYSTEM ? JSON.stringify({ id: "c", phases: [], tradeoffs: [] }) : note));
+    expect(await runScheduledNote({ userId: "user-a", session: owner.deps, store, readExport, env, ask, proposing })).toEqual({ ok: true, status: "written", proposal: "none" });
+    expect(proposing).toHaveBeenCalledWith(expect.objectContaining({ client: owner.client }));
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("is not ok, and still ends the session, when the place to keep a proposal cannot be made", async () => {
+    const { fake, owner, readExport, ask } = await setup();
+    const store = coachStore(fake.client, "user-a");
+    const proposing = vi.fn(async () => { throw new Error("no profile"); });
+    expect(await runScheduledNote({ userId: "user-a", session: owner.deps, store, readExport, env, ask, proposing })).toEqual({ ok: false, status: "failed", code: "error" });
+    expect(owner.signOut).toHaveBeenCalledTimes(1);
   });
 
   it("is not ok when the run stops for any other reason, and says which", async () => {
