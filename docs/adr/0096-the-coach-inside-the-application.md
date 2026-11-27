@@ -421,11 +421,47 @@ ones run with `COACH_REPLAY_INTAKE` naming an intake file. A further question is
 for the owner: whether the carry-forward should rise after an overreach week or hold, since the replay says it should not rise; the coach already sees the
 week as 1.62 times the mean and proposes a trim in some runs.
 
+## The week laid out
+
+**A layout of the coming week, as the coach's own record.** Once a week the coach lays out the plan's first week day by day: which sessions, on
+which day, how long and how hard, to the plan's minutes by modality or with a reason where it does not. It is asked for by `GET
+/api/cron/coach-week` (Sundays 19:10 UTC, after the note, and only for a week that has not begun) and by the button *Plan this week* on the
+page (any week that is not over, and again after a decline). It is a proposal like the season's: a `coach_proposals` row whose `items[0].kind`
+is `week` (read with the JSON path `items->0->>kind`), shown as a card with the days, the coach's reasons (at most three) and what the
+conventions said of it, to accept or to leave. **Accepting marks the row approved and nothing else**: no planned session, program, Today
+entry or roadmap is written. The existing path for writing sessions (ADR 0091) replaces the hybrid program, has not been run on a hosted
+database and covers strength, running and HYROX only, so the layout is kept as the coach's record of the week until that path has been
+rehearsed against a copy of the real database and the owner approves it.
+
+**The cadence is the note's.** The coach changes the plan at the weekly note, and between notes only what the athlete tells it changes it.
+A layout is made once for a week, a declined one is not asked for again by the schedule, an open one is superseded when a newer is made, and one made for a plan that has since moved, or for a week that is over, is found stale and not shown as open. The next note and the next layout are given
+the accepted layout of the week before with what the athlete did on each day and in each kind, as what happened and not as something to make up.
+
+**What code holds it to.** Refused, because the athlete stated it or it cannot be read: a session on a day or of a kind they said they cannot
+train, one longer than a session limit they gave, one before today, a run written when someone else sets their runs, an unknown day, kind
+or intensity, minutes outside 5 to 480, more than six sessions in a day, and a layout with no session and no reason. A run someone else sets
+is placed as `held` and only on a day of theirs (or for a kind that has minutes held in every week), and the runs someone else sets are left out of the figures the
+layout is read against. Warned, and each warning says it has no source: a modality far from the plan's minutes, a week more than 10% over, a
+session over 240 minutes, more than three sessions in a day, the planner's four spacing checks, a session whose title or note seems to ask for
+something the athlete said they cannot do (a match of words, so it says so), and a week more than 10% over the time they said they have.
+Nothing about sleep, heart rate variability, resting heart rate or stress is given to the coach or said by it (DC-P4). The prompt tells the
+coach that a reason is a statement and not a question: before that sentence 3 of 3 layouts had a reason that asked the athlete something or
+told them what to do ("What happened with your Zercher squats?"); after it, 0 of 6.
+
+**Evidence.** Real model, the owner's record for the week of 30 November, after the review fixes: made in each of 3 runs, 10 to 31 seconds and
+$0.02 to $0.06 each, with the Runna runs held on their days; with Wednesday made
+unavailable, no Wednesday session in 3 of 3; a synthetic athlete the code had not been tuned to, valid in 3 of 3. 66 mutants of the layout
+checks, the request, the store and the readers were each caught by the tests. The browser check (fake database and model, 22 checks: ask,
+card, reload, ask again, accept, decline, a failed model, a phone) showed that nothing is written to the plan or planned sessions and that
+Accept stays reachable above the composer on a phone. An independent review found seven defects in the first build (a session day taken in UTC and not the
+athlete's own, a layout asked for twice, a `held` flag that was trusted, missing bounds, no avoid or stated-minutes warning, mid-week
+figures read against the whole week, reasons not capped, and stale copy); all were fixed and tested.
+
 ## Not built yet
 
 The first roadmap written in the application, and an event the athlete names without its priority (a bare answer such as "B" has no
-question for it to answer). The weekly layout of sessions
-(ADR 0091 is paste-in only and has not been applied to a hosted database). Trimming old roadmap revisions.
+question for it to answer). Writing an accepted layout into planned sessions
+(ADR 0091 is paste-in only and has not been applied to a hosted database; it needs a rehearsal on a copy of the real database and the owner's approval). Trimming old roadmap revisions.
 
 ## Evidence
 

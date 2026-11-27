@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Revision } from "./accepted-roadmap";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import type { ModalityMinutes } from "./progression-eval";
-import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief } from "./weekly-note";
+import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "./weekly-note";
 import type { WeekRead } from "./week-read";
 
 const mins = (values: Partial<ModalityMinutes>): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0, ...values });
@@ -53,6 +53,16 @@ describe("the weekly note", () => {
     expect(brief()).not.toHaveProperty("read");
     expect(weeklyNoteBrief({ before, head, lived, read: null }).training).not.toHaveProperty("weekly.read");
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, read }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
+  });
+
+  it("carries the layout the athlete accepted for the week gone by against what they did, and nothing when none was, and the task says what it is", () => {
+    const layout = { weekStart: "2026-11-16", days: [{ day: "Mon" as const, date: "2026-11-16", layout: [{ modality: "strength" as const, title: "Strength", minutes: 60, intensity: "moderate" as const }], did: { strength: 70 } }], week: { strength: { layout: 60, did: 70 } } };
+    expect(weeklyNoteBrief({ before, head, lived, layout }).training).toMatchObject({ weekly: { layout } });
+    expect(brief()).not.toHaveProperty("layout");
+    expect(weeklyNoteBrief({ before, head, lived, layout: null }).training).not.toHaveProperty("weekly.layout");
+    expect(WEEKLY_NOTE_TASK).toMatch(/what was proposed/);
+    expect(WEEKLY_NOTE_TASK).toMatch(/is not blamed/);
+    expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, layout }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
   it("tells the coach what a verdict rests on and what it may not say: a week is judged only against the range it was given, an event is never called doable or not, questions come only from gaps, and the weeks ahead are said to start from the week they did", () => {

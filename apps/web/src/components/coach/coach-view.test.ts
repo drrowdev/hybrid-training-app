@@ -15,8 +15,11 @@ import {
   seasonView,
   spendPct,
   splitWords,
+  weekLayoutView,
+  weekOutcomeOf,
   type SeasonInput,
 } from "./coach-view";
+import type { WeekLayout } from "@/lib/coach/week-layout";
 
 const day = (ymd: string) => ymd.slice(5);
 
@@ -257,6 +260,69 @@ describe("what the page does with the answer to a reply", () => {
     expect(out(404, { kind: "no_coach" })).toEqual(warn("There's no coach here."));
     expect(out(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
     for (const answer of [null, "x", { kind: "surprise" }, { kind: "invalid" }]) expect(out(500, answer)).toEqual(warn("Couldn't send that. Try again."));
+  });
+});
+
+describe("what the page does with the answer to a request to lay out the week", () => {
+  const out = (status: number, body: unknown) => weekOutcomeOf(status, body, "1 Dec");
+
+  it("shows what the server kept when a layout was made or was already there, and when the athlete has not chosen to share", () => {
+    for (const body of [{ kind: "made" }, { kind: "already", status: "pending" }, { kind: "stopped", reason: "not_shared" }]) expect(out(200, body), JSON.stringify(body)).toEqual({ refresh: true, notice: null });
+  });
+
+  it("says in one line, with a way forward, what came of a failure, and leaves the page as it was", () => {
+    const failed = out(200, { kind: "failed" });
+    expect(failed).toEqual({ refresh: false, notice: { tone: "warn", text: "Couldn't plan the week. Try again." } });
+    // A layout that was refused, one that could not be read and one that could not be kept are the same line to the athlete.
+    for (const body of [{ kind: "refused" }, { kind: "failed", code: "not_read" }, { kind: "failed", code: "state_changed" }, { kind: "failed", code: "error" }, { kind: "stopped", reason: "carry_forward" }, { kind: "surprise" }, null, "garbage"]) {
+      expect(out(200, body), JSON.stringify(body)).toEqual(failed);
+    }
+    expect(out(500, null)).toEqual(failed);
+  });
+
+  it("names the limit and the day it lifts, a call that took too long, and Garmin not being up to date, apart from the rest", () => {
+    expect(out(200, { kind: "failed", code: "over_budget" }).notice).toMatchObject({ tone: "warn", text: expect.stringContaining("1 Dec") });
+    for (const body of [{ kind: "failed", code: "timeout" }, { kind: "stopped", reason: "data_not_fresh", code: "rate_limited" }, { kind: "stopped", reason: "no_roadmap" }, { kind: "not_set_up" }, { kind: "no_coach" }]) {
+      const outcome = out(200, body);
+      expect(outcome.refresh, JSON.stringify(body)).toBe(false);
+      expect(outcome.notice?.tone).toBe("warn");
+      expect(outcome.notice?.text).not.toBe(out(200, { kind: "failed" }).notice?.text);
+    }
+  });
+
+  it("says to sign in again for a signed-out answer, and says plainly that there is no week to lay out, and shows the page for it", () => {
+    expect(out(401, { kind: "signed_out" })).toEqual({ refresh: false, notice: { tone: "warn", text: "Sign in again." } });
+    expect(out(200, { kind: "nothing_new" })).toMatchObject({ refresh: true, notice: { tone: "plain" } });
+  });
+});
+
+describe("the week laid out as the card shows it", () => {
+  const layout: WeekLayout = {
+    weekStart: "2027-01-18", reasons: ["One.", "Two.", "Three."],
+    days: {
+      Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate", note: "Heavy." }], Tue: [], Wed: [{ modality: "run", title: "Run", minutes: 45, intensity: "easy", held: true }],
+      Thu: [{ modality: "swim", title: "Swim", minutes: 30, intensity: "easy" }, { modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy" }], Fri: [], Sat: [], Sun: [],
+    },
+  };
+  const view = (status: "open" | "accepted" | "dismissed" = "open") => weekLayoutView(layout, { warnings: ["W."], unmatched: ["40"] }, status, day);
+
+  it("is the seven days in order, each with its date in the athlete's format, and the days with nothing in them kept", () => {
+    expect(view().days.map((entry) => [entry.day, entry.dateLabel, entry.sessions.length])).toEqual([["Mon", "01-18", 1], ["Tue", "01-19", 0], ["Wed", "01-20", 1], ["Thu", "01-21", 2], ["Fri", "01-22", 0], ["Sat", "01-23", 0], ["Sun", "01-24", 0]]);
+    expect(view().title).toBe("Week of 01-18");
+  });
+
+  it("carries each session's kind, its label, minutes, hardness, whether someone else sets it and its note, and the week's minutes", () => {
+    expect(view().days[0]!.sessions[0]).toEqual({ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: "Heavy." });
+    expect(view().days[2]!.sessions[0]).toMatchObject({ held: true, note: null });
+    expect(view().total).toBe(155);
+  });
+
+  it("shows the coach's reasons as they are kept, and all of what the conventions said, the figures not matched and the status it is given", () => {
+    expect(view().reasons).toEqual(["One.", "Two.", "Three."]);
+    expect(view().warnings).toEqual(["W."]);
+    expect(view().unmatched).toEqual(["40"]);
+    expect(view("accepted").status).toBe("accepted");
+    expect(view("dismissed").status).toBe("dismissed");
   });
 });
 

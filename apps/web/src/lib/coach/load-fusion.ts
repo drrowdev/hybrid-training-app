@@ -1,11 +1,11 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { localDate, profileTimeZone } from "./effort-facts";
 import { classifyActivity, type GarminModality, SAME_SESSION_MINUTES, type WatchRule } from "./garmin-modality";
 import { sessionsInCoachSummary } from "./training-summary";
 
 type Row = Record<string, unknown>;
 const rowsOf = (value: unknown): Row[] => (Array.isArray(value) ? value.filter((item): item is Row => typeof item === "object" && item !== null) : []);
 const text = (row: Row, key: string) => (typeof row[key] === "string" ? (row[key] as string) : null);
-const isRecord = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const num = (row: Row, key: string) => (typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : null);
 
 export type LoadWeek = {
@@ -13,11 +13,40 @@ export type LoadWeek = {
 };
 
 /**
- * One weekly training load from the app's log and the watch together. A watch activity that starts
+ * One session of the athlete's record: a watch activity, or an app session the watch did not record. `date` is the day it started in UTC, which is how the weekly load counts it; `day` is the day it was
+ * on where the athlete lives, which is the day they would call it and is what a session is placed on in a week.
+ */
+export type FusedSession = { date: string; day: string; modality: GarminModality; minutes: number };
+
+/**
+ * The athlete's sessions from the app's log and the watch together, one each. A watch activity that starts
  * within {@link SAME_SESSION_MINUTES} of an app session is that session and its timer duration counts;
  * app sessions with no watch activity count at their logged duration. `rules` say what the athlete has told us about a watch sport
  * (for example that indoor cardio is a class on Wednesday evenings). Pure, and it reads the same export the coach summary reads.
  */
+export function fusedSessions(raw: Record<string, unknown>, rules?: readonly WatchRule[]): FusedSession[] {
+  const timeZone = profileTimeZone(raw);
+  const out: FusedSession[] = [];
+  const watchStarts: number[] = [];
+  for (const activity of rowsOf(raw["garmin_activities"])) {
+    const startedAt = text(activity, "started_at");
+    const seconds = num(activity, "duration_s");
+    if (!startedAt || seconds === null) continue;
+    watchStarts.push(Date.parse(startedAt));
+    out.push({ date: startedAt.slice(0, 10), day: localDate(startedAt, timeZone), modality: classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone), minutes: seconds / 60 });
+  }
+
+  const window = SAME_SESSION_MINUTES * 60_000;
+  const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
+  for (const session of sessionsInCoachSummary(raw)) {
+    const performedAt = text(session, "performed_at");
+    if (!performedAt || watchStarts.some((start) => Math.abs(start - Date.parse(performedAt)) <= window)) continue;
+    out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality: hasSets.has(text(session, "id")) ? "strength" : "other", minutes: num(session, "duration_min") ?? 0 });
+  }
+  return out;
+}
+
+/** One weekly training load from the sessions of {@link fusedSessions}, for the last `weeks` weeks to the day the export was made. */
 export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?: readonly WatchRule[]): LoadWeek[] {
   const exportedAt = text(raw, "exported_at");
   if (!exportedAt) return [];
@@ -28,30 +57,12 @@ export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?
     const weekStart = addDaysToYmd(from, index * 7);
     table.set(weekStart, { weekStart, sessions: 0, minutes: 0, byModality: {} });
   }
-  const timeZone = isRecord(raw["profile"]) && typeof raw["profile"]["timezone"] === "string" ? (raw["profile"]["timezone"] as string) : "UTC";
-  const add = (date: string, modality: GarminModality, minutes: number) => {
+  for (const { date, modality, minutes } of fusedSessions(raw, rules)) {
     const week = table.get(mondayOfYmd(date));
-    if (!week || date > asOf || minutes <= 0) return;
+    if (!week || date > asOf || minutes <= 0) continue;
     week.sessions++;
     week.minutes += minutes;
     week.byModality[modality] = (week.byModality[modality] ?? 0) + minutes;
-  };
-
-  const watchStarts: number[] = [];
-  for (const activity of rowsOf(raw["garmin_activities"])) {
-    const startedAt = text(activity, "started_at");
-    const seconds = num(activity, "duration_s");
-    if (!startedAt || seconds === null) continue;
-    watchStarts.push(Date.parse(startedAt));
-    add(startedAt.slice(0, 10), classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone), seconds / 60);
-  }
-
-  const window = SAME_SESSION_MINUTES * 60_000;
-  const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
-  for (const session of sessionsInCoachSummary(raw)) {
-    const performedAt = text(session, "performed_at");
-    if (!performedAt || watchStarts.some((start) => Math.abs(start - Date.parse(performedAt)) <= window)) continue;
-    add(performedAt.slice(0, 10), hasSets.has(text(session, "id")) ? "strength" : "other", num(session, "duration_min") ?? 0);
   }
   return [...table.values()].map((week) => ({ ...week, minutes: Math.round(week.minutes) }));
 }

@@ -1,9 +1,10 @@
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
-import { aheadView, lastWeekView, seasonView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type ThreadItem } from "@/components/coach/coach-view";
+import { aheadView, lastWeekView, seasonView, weekLayoutView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type ThreadItem, type WeekLayoutView } from "@/components/coach/coach-view";
+import type { WeekLayout } from "@/lib/coach/week-layout";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "plan", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -129,3 +130,23 @@ export function previewView(kind: "travel" | "answer" | "blocked"): PreviewView 
     status: "open",
   };
 }
+
+/** The week of 30 November laid out by day; with `held`, the runs are the ones someone else sets. */
+export const weekLayout = (held = false): WeekLayout => ({
+  weekStart: "2026-11-30",
+  reasons: held
+    ? ["The two runs are on the days they are set for."]
+    : ["Thursday and Saturday are the hard days, with Friday free between them.", "The ride is on Sunday, the one day without another session."],
+  days: {
+    Mon: [{ modality: "strength", title: "Upper body strength", minutes: 60, intensity: "moderate", note: "Same lifts as last week." }],
+    Tue: [{ modality: "swim", title: "Easy swim", minutes: 40, intensity: "easy" }, { modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy" }],
+    Wed: [{ modality: "run", title: held ? "Run" : "Steady run", minutes: 45, intensity: "moderate", ...(held ? { held: true as const } : {}) }],
+    Thu: [{ modality: "strength", title: "Lower body strength", minutes: 60, intensity: "hard" }],
+    Fri: [],
+    Sat: [{ modality: "hyrox", title: "HYROX stations", minutes: 60, intensity: "hard" }, ...(held ? [{ modality: "run" as const, title: "Run", minutes: 40, intensity: "easy" as const, held: true as const }] : [])],
+    Sun: [{ modality: "bike", title: "Long ride", minutes: 70, intensity: "easy" }],
+  },
+});
+
+export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false): WeekLayoutView =>
+  weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength is 120 min in the layout against 150 in the plan week (a convention with no source)."], unmatched: [] }, status, day);

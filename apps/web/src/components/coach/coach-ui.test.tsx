@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlier, noteView, previewView, season } from "@/app/dev/coach-preview/fixtures";
+import { earlier, noteView, previewView, season, weekLayoutFixture } from "@/app/dev/coach-preview/fixtures";
 import { ChangePreview } from "./ChangePreview";
 import { CoachLive } from "./CoachLive";
 import { CoachNote } from "./CoachNote";
@@ -9,6 +9,7 @@ import { CoachPage, type CoachPageProps } from "./CoachPage";
 import { CoachSettingsCard } from "./CoachSettingsCard";
 import { CoachTeaser } from "./CoachTeaser";
 import { CoachThread } from "./CoachThread";
+import { WeekLayoutCard } from "./WeekLayoutCard";
 import type { CoachPageModel } from "@/lib/coach/page-model";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/app/coach", useRouter: () => ({ refresh: () => {} }) }));
@@ -115,6 +116,101 @@ describe("CoachThread", () => {
   });
 });
 
+describe("WeekLayoutCard", () => {
+  const card = (status: "open" | "accepted" | "dismissed" = "open", over: Partial<ReturnType<typeof weekLayoutFixture>> = {}) =>
+    renderToStaticMarkup(<WeekLayoutCard week={{ ...weekLayoutFixture(status), ...over }} onAccept={noop} onNotNow={noop} />);
+
+  it("draws the seven days in order, a chip for each session, and a rest day for each day with none", () => {
+    const html = card();
+    expect(count(html, 'data-testid="coach-layout-day"')).toBe(7);
+    expect(count(html, 'data-testid="coach-layout-session"')).toBe(7);
+    expect(count(html, 'data-empty="true"')).toBe(1);
+    const days = [...html.matchAll(/<li class="[^"]*" data-testid="coach-layout-day"/g)];
+    expect(days).toHaveLength(7);
+    // Monday comes before Sunday.
+    expect(html.indexOf("Mon")).toBeLessThan(html.indexOf("Sun"));
+  });
+
+  it("gives each chip the colour of its kind, its minutes and its hardness", () => {
+    const html = card();
+    expect(count(html, 'data-modality="strength"')).toBe(2);
+    expect(html).toContain("--c:var(--m-strength)");
+    expect(count(html, 'data-intensity="hard"')).toBe(2);
+    expect(count(html, 'data-intensity="moderate"')).toBe(2);
+    expect(count(html, 'data-intensity="easy"')).toBe(3);
+    expect(html).toMatch(/60 min/);
+    expect(count(html, 'data-held="true"')).toBe(0);
+  });
+
+  it("marks a session someone else sets, and only that one", () => {
+    expect(count(renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture("open", true)} onAccept={noop} onNotNow={noop} />), 'data-held="true"')).toBe(2);
+  });
+
+  it("offers Accept and Not now while it is open, and neither once it was answered", () => {
+    const open = card();
+    expect(open).toContain('data-testid="coach-layout-accept"');
+    expect(open).toContain('data-testid="coach-layout-not-now"');
+    for (const status of ["accepted", "dismissed"] as const) {
+      const answered = card(status);
+      expect(answered, status).not.toContain('data-testid="coach-layout-accept"');
+      expect(answered, status).not.toContain('data-testid="coach-layout-not-now"');
+      expect(answered).toContain(`data-status="${status}"`);
+    }
+    expect(card("accepted")).toContain("Accepted");
+    expect(card("dismissed")).not.toContain("Accepted");
+  });
+
+  it("shows the coach's reasons and what the conventions said, each as a line, and only when there are some", () => {
+    const html = card();
+    expect(count(html, 'data-testid="coach-layout-reason"')).toBe(2);
+    expect(count(html, 'data-testid="coach-layout-warning"')).toBe(1);
+    const bare = card("open", { reasons: [], warnings: [], unmatched: [] });
+    for (const id of ["coach-layout-reason", "coach-layout-warning", "coach-layout-unmatched"]) expect(bare).not.toContain(id);
+    expect(card("open", { unmatched: ["40", "12.5"] })).toContain("40, 12.5");
+  });
+
+  it("is the card of the thread, under the coach's orb, and can be answered through the thread's handlers", () => {
+    const html = renderToStaticMarkup(
+      <CoachThread items={[{ kind: "week", id: "w1", week: weekLayoutFixture() }]} handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop }} />,
+    );
+    expect(html).toContain('data-testid="coach-layout"');
+    expect(html).toContain('data-testid="coach-layout-accept"');
+  });
+});
+
+describe("the button that lays out the week", () => {
+  const props = (over: Partial<CoachPageProps> = {}): CoachPageProps => ({
+    status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [], season: null, enabled: true,
+    handlers: { onWrite: noop, onPlan: noop, onSend: noop, onDismissSuggestion: noop }, ...over,
+  });
+  const button = (html: string, testid: string) => html.match(new RegExp(`<button[^>]*data-testid="${testid}"[^>]*>`))?.[0] ?? "";
+  const page = (over: Partial<CoachPageProps> = {}) => renderToStaticMarkup(<CoachPage {...props(over)} />);
+
+  it("is there only when the week can be laid out, and there is a way to ask for it", () => {
+    expect(page({ canPlan: true })).toContain('data-testid="coach-plan"');
+    expect(page({ canPlan: false })).not.toContain('data-testid="coach-plan"');
+    expect(page()).not.toContain('data-testid="coach-plan"');
+    expect(page({ canPlan: true, handlers: { onWrite: noop, onDismissSuggestion: noop } })).not.toContain('data-testid="coach-plan"');
+    // The note's button is there either way.
+    expect(page({ canPlan: false })).toContain('data-testid="coach-write"');
+  });
+
+  it("is held while the week is being laid out and while a note is being written, and holds the note's button while it is", () => {
+    expect(button(page({ canPlan: true }), "coach-plan")).not.toContain("disabled");
+    expect(button(page({ canPlan: true, planning: true }), "coach-plan")).toContain("disabled");
+    expect(button(page({ canPlan: true, writing: true }), "coach-plan")).toContain("disabled");
+    expect(button(page({ canPlan: true, planning: true }), "coach-write")).toContain("disabled");
+    expect(button(page({ canPlan: true }), "coach-write")).not.toContain("disabled");
+  });
+
+  it("is a secondary button next to the note's primary one", () => {
+    const html = page({ canPlan: true });
+    expect(button(html, "coach-plan")).not.toContain("primary");
+    expect(button(html, "coach-write")).toContain("primary");
+    expect(html.indexOf('data-testid="coach-plan"')).toBeLessThan(html.indexOf('data-testid="coach-write"'));
+  });
+});
+
 describe("CoachPage", () => {
   const props = (over: Partial<CoachPageProps> = {}): CoachPageProps => ({
     status: { tone: "ok", text: "Week of 16 Nov" },
@@ -177,7 +273,7 @@ describe("CoachLive", () => {
   const model = (over: Partial<CoachPageModel> = {}): CoachPageModel => ({
     status: { tone: "ok", text: "Week of 16 Nov" }, writing: false,
     thread: [{ kind: "note", id: "n1", note: noteView(), reveal: false, unread: false }],
-    season: season(), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", ...over,
+    season: season(), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", canPlan: false, ...over,
   });
   const live = (over: Partial<CoachPageModel> = {}) => renderToStaticMarkup(<CoachLive model={model(over)} />);
 
@@ -187,6 +283,18 @@ describe("CoachLive", () => {
     expect(html).toContain('data-testid="coach-season"');
     expect(html).toContain("<textarea");
     expect(html).toContain('data-testid="coach-answer"');
+  });
+
+  it("shows the button for the week only when the server says the week can be laid out", () => {
+    expect(live({ canPlan: true })).toContain('data-testid="coach-plan"');
+    expect(live({ canPlan: false })).not.toContain('data-testid="coach-plan"');
+  });
+
+  it("shows a layout from what was kept, open to accept, and one that was accepted without the choice", () => {
+    expect(live({ thread: [{ kind: "week", id: "w1", week: weekLayoutFixture("open") }] })).toContain('data-testid="coach-layout-accept"');
+    const accepted = live({ thread: [{ kind: "week", id: "w1", week: weekLayoutFixture("accepted") }] });
+    expect(accepted).not.toContain('data-testid="coach-layout-accept"');
+    expect(accepted).toContain("Accepted");
   });
 
   it("shows a change from what was kept, open to apply, and one that was applied without the choice", () => {

@@ -10,6 +10,7 @@ import type { SeasonProposal } from "./season-proposal";
 import { phasesOf, sayingsOf } from "./season-state";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
+import { acceptedLayoutOf, layoutOf, type WeekLayout } from "./week-layout";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -28,6 +29,20 @@ export type StoredSeasonProposal = {
 
 /** The most a season proposal takes of the table's 64 KB for the items of one proposal, so that a long one is refused here and not by the database. */
 const MAX_SEASON_BYTES = 60_000;
+
+/** The coach's layout of a week as it is kept: the layout, what the conventions said of it, and the plan it was made against. */
+export type StoredWeekProposal = {
+  id: string; createdAt: string; status: ProposalStatus;
+  /** The plan's head and the week it was laid out for: the layout holds only while the plan's first week is still this one, on this revision. */
+  basis: string;
+  weekStart: string;
+  layout: WeekLayout;
+  /** What the conventions said of the layout when it was made, each with its figures and a note that it has no source. */
+  warnings: string[];
+  /** Figures the layout's reasons state that were not in what the coach was given. */
+  unmatched: string[];
+  because: Because;
+};
 
 export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null };
 export type StoredProposal = {
@@ -123,6 +138,30 @@ export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
 
 const seasonDigestOf = (basis: string, noteId: string, candidate: RoadmapCandidate): string => createHash("sha256").update(JSON.stringify({ basis, noteId, phases: candidate.phases })).digest("hex");
 
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "") : []);
+
+/** A kept layout of a week read back, or null when the row is not one: it is left out and never offered. */
+export function parseWeekProposal(row: unknown): StoredWeekProposal | null {
+  if (!isRow(row) || typeof row["id"] !== "string" || typeof row["basis"] !== "string" || typeof row["created_at"] !== "string" || !STATUSES.includes(String(row["status"]))) return null;
+  const item = Array.isArray(row["items"]) ? row["items"][0] : null;
+  if (!isRow(item) || item["kind"] !== "week" || typeof item["weekStart"] !== "string") return null;
+  const layout = layoutOf(item["layout"]);
+  if (!layout || layout.weekStart !== item["weekStart"]) return null;
+  return {
+    id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], weekStart: layout.weekStart, layout,
+    warnings: strings(item["warnings"]), unmatched: strings(item["unmatched"]), because: becauseOf(item["because"]),
+  };
+}
+
+/**
+ * A layout's digest says what it is made for and what has become of the layouts before it, and not what it says: a second request for the same week on the same plan, made at the same time or a moment later, is the same proposal
+ * and meets the table's one row to a digest, while a week laid out again after the athlete declined it, or after a layout went stale, has those rows among what has become of it and is a proposal of its own.
+ */
+const weekDigestOf = (basis: string, weekStart: string, finished: readonly string[]): string => createHash("sha256").update(JSON.stringify({ kind: "week", basis, weekStart, finished: [...finished].sort() })).digest("hex");
+
+/** Postgres's code for a unique index refusing a second row. */
+const UNIQUE_VIOLATION = "23505";
+
 export type ReplyStore = {
   /** The latest of what the athlete wrote since the day given, oldest first. */
   replies(since: string, limit: number): Promise<StoredReply[]>;
@@ -134,12 +173,20 @@ export type ReplyStore = {
   /** The latest of the changes to the season the coach proposed in its notes since the day given, oldest first; only those with one of the statuses given, when some are. */
   seasonProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredSeasonProposal[]>;
   seasonProposal(id: string): Promise<StoredSeasonProposal | null>;
+  /** The latest of the layouts the coach proposed for a week since the day given, oldest first; only those with one of the statuses given, when some are. */
+  weekProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredWeekProposal[]>;
+  weekProposal(id: string): Promise<StoredWeekProposal | null>;
+  /**
+   * Keeps a layout the coach proposes for a week and what asking for it cost, and marks the layouts it replaces that are still open as superseded. What is kept for the week is read again just before this is written: when the
+   * athlete has accepted one, or one is open for this plan, nothing is written and that one is returned with `already`, and what asking cost is counted all the same.
+   */
+  keepWeek(kept: { layout: WeekLayout; basis: string; warnings: readonly string[]; unmatched?: readonly string[]; because?: Because; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** Keeps a change the coach proposes for the note given and what asking for it cost, and marks the ones it replaces that are still open as superseded. */
   keepSeason(kept: { noteId: string; proposal: SeasonProposal; costUsd: number }): Promise<{ proposalId: string }>;
   /** Keeps the words, what the coach made of them and what it cost, and says which proposal was made, if one was. */
   keep(reply: KeptReply): Promise<{ statementId: string; proposalId: string | null }>;
   /** Keeps what a call cost when nothing else is kept of it. */
-  keepCost(costUsd: number, purpose?: "reply" | "season"): Promise<void>;
+  keepCost(costUsd: number, purpose?: "reply" | "season" | "week"): Promise<void>;
   /** Decides a proposal that is still open; false when it was decided already. */
   decide(id: string, status: "approved" | "rejected" | "stale" | "superseded"): Promise<boolean>;
   /** Keeps what the athlete told the coach, and the season with it, together: only if the state is still as it was read. */
@@ -158,7 +205,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
   const entry = (kind: "statement" | "observation" | "action", topic: string, data: Row, id?: string) =>
     own.from("coach_memory").insert({ ...(id ? { id } : {}), user_id: userId, kind, topic, source: kind === "statement" ? "athlete" : "app", data });
 
-  const keepCost = async (costUsd: number, purpose: "reply" | "season" = "reply"): Promise<void> => {
+  const keepCost = async (costUsd: number, purpose: "reply" | "season" | "week" = "reply"): Promise<void> => {
     if (!(costUsd > 0)) return;
     const made = await entry("action", MODEL_CALL_TOPIC, { costUsd: Math.round(costUsd * 10_000) / 10_000, for: purpose });
     if (made.error) return fail("spend");
@@ -224,6 +271,44 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       if (made.error || !isRow(made.data)) return fail("conversation");
       for (const earlier of open) await this.decide(earlier.id, "superseded").catch(() => false);
       await keepCost(costUsd, "season");
+      return { proposalId: String(made.data["id"]) };
+    },
+
+    async weekProposals(since, limit, only) {
+      // Chosen in the query by the kind of the first item, as for the season: the athlete's replies and the coach's other proposals share the table and cannot crowd the layouts out of the limit.
+      const week = own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("items->0->>kind", "week").gte("created_at", since);
+      const { data, error } = await (only ? week.in("status", [...only]) : week).order("created_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseWeekProposal(row); return proposal ? [proposal] : []; });
+    },
+
+    async weekProposal(id) {
+      const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
+      if (error) return fail("conversation");
+      return data ? parseWeekProposal(data) : null;
+    },
+
+    async keepWeek({ layout, basis, warnings, unmatched = [], because = {}, costUsd }) {
+      const items = [{ kind: "week", weekStart: layout.weekStart, basis, layout, warnings, unmatched, because }];
+      if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
+      const EVER = "1970-01-01T00:00:00Z";
+      // What stands for the week: the layout the athlete accepted, else one still open for this plan.
+      const standing = (rows: readonly StoredWeekProposal[]) => acceptedLayoutOf(rows, layout.weekStart) ?? rows.filter((entry) => entry.weekStart === layout.weekStart && entry.status === "pending" && entry.basis === basis).at(-1);
+      const found = async (entry: StoredWeekProposal) => { await keepCost(costUsd, "week"); return { proposalId: entry.id, already: true as const, status: entry.status }; };
+      const kept = await this.weekProposals(EVER, 50);
+      const there = standing(kept);
+      if (there) return found(there);
+      // What has become of the layouts for this week before it is what tells this one from the same one asked for again.
+      const finished = kept.filter((entry) => entry.weekStart === layout.weekStart && ["rejected", "stale", "superseded"].includes(entry.status)).map((entry) => entry.id);
+      const open = kept.filter((entry) => entry.status === "pending");
+      const made = await own.from("coach_proposals").insert({ user_id: userId, digest: weekDigestOf(basis, layout.weekStart, finished), basis, items }).select("id").single();
+      if (made.error || !isRow(made.data)) {
+        // A request for the same week on the same plan wrote it first: that one stands.
+        const first = made.error?.code === UNIQUE_VIOLATION ? standing(await this.weekProposals(EVER, 50)) : undefined;
+        return first ? found(first) : fail("conversation");
+      }
+      for (const earlier of open) await this.decide(earlier.id, "superseded").catch(() => false);
+      await keepCost(costUsd, "week");
       return { proposalId: String(made.data["id"]) };
     },
 

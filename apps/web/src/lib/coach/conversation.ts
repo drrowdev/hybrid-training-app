@@ -49,8 +49,9 @@ export function conversationOf(notes: readonly (CoachRunView & { note: StoredNot
  */
 export function withoutCoachsWords(body: string): string {
   try {
-    const payload = JSON.parse(body) as { brief?: { training?: { weekly?: { conversation?: { yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] } } } } };
-    const earlier = payload.brief?.training?.weekly?.conversation?.yourEarlierNotes;
+    const payload = JSON.parse(body) as { brief?: { training?: Record<string, { conversation?: { yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] } } | undefined> } };
+    // The note's brief holds it under `weekly` and the week's layout under `week`.
+    const earlier = payload.brief?.training?.["weekly"]?.conversation?.yourEarlierNotes ?? payload.brief?.training?.["week"]?.conversation?.yourEarlierNotes;
     if (!Array.isArray(earlier)) return body;
     for (const note of earlier) {
       delete note.suggested;

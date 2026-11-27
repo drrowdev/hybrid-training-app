@@ -54,6 +54,13 @@
 .status[data-tone="off"] i,
 .status[data-tone="limit"] i { background: var(--cp-warning); }
 .write { white-space: nowrap; }
+.plan { white-space: nowrap; }
+.actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .short { display: none; }
 .spin {
   width: 14px;
@@ -63,13 +70,26 @@
   border-top-color: var(--cp-accent-fg);
   animation: spin 0.7s linear infinite;
 }
+.spinSoft {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--cp-text) 25%, transparent);
+  border-top-color: var(--cp-text);
+  animation: spin 0.7s linear infinite;
+}
 .threadArea { grid-area: thread; min-width: 0; }
 .rail { grid-area: season; min-width: 0; }
 
 @media (max-width: 520px) {
-  .write { min-height: 44px; padding: 6px 14px; font-size: 13px; }
+  .write,
+  .plan { min-height: 44px; padding: 6px 14px; font-size: 13px; }
   .long { display: none; }
   .short { display: inline; }
+  /* two buttons share a row of their own under the title */
+  .head { flex-wrap: wrap; }
+  .actions[data-count="2"] { flex: 1 1 100%; }
+  .actions[data-count="2"] > button { flex: 1 1 0; }
 }
 @media (min-width: 900px) {
   .page {
@@ -189,5 +209,6 @@
 @media (prefers-reduced-motion: reduce) {
   .status[data-tone="busy"] i,
   .quoteChip { animation: none; }
-  .spin { animation-duration: 1.6s; }
+  .spin,
+  .spinSoft { animation-duration: 1.6s; }
 }

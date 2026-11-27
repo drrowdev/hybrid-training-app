@@ -7,6 +7,7 @@ import { intake, raw, roadmap } from "./reply-fixtures";
 import { replyStore } from "./reply-store";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { syntheticExport } from "./synthetic-athlete";
+import type { WeekLayout } from "./week-layout";
 import { describeOutcome, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, writeNoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 const env = { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "secret-key" };
@@ -392,5 +393,78 @@ describe("a change the coach proposes in its note", () => {
     ]);
     expect(tables["coach_proposals"]!.some((row) => row["status"] === "pending")).toBe(true);
     expect(calls[0]!.body).not.toContain("Still open.");
+  });
+});
+
+describe("the coach's record of the week it laid out, in the note that reviews it", () => {
+  const SUNDAY = syntheticExport({ asOf: "2027-01-24" });
+  const result = (text: string) => ({ text, inputTokens: 1, outputTokens: 1, costUsd: 0.05, requestId: null, manifest: {} as never });
+  const note = JSON.stringify({ summary: "Summary.", questions: [], suggestion: null, change: null });
+  const layout = (weekStart: string): WeekLayout => ({
+    weekStart, reasons: ["PRIVATE REASON"],
+    days: { Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" }], Tue: [], Wed: [], Thu: [], Fri: [{ modality: "run", title: "Long run", minutes: 90, intensity: "hard" }], Sat: [], Sun: [] },
+  });
+  /** What the note is given of the week gone by, as far as the tests read it. */
+  type Weekly = { layout?: { weekStart: string; days: { day: string; date: string; layout: unknown[]; did: unknown }[]; week: unknown } };
+
+  async function setup(keep?: (replies: ReturnType<typeof replyStore>) => Promise<void>, over: (replies: ReturnType<typeof replyStore>) => ReturnType<typeof replyStore> = (replies) => replies) {
+    const fake = fakeClient();
+    const store = coachStore(fake.client, "user-a");
+    await store.saveState({ intake, roadmap, shared: true });
+    const replies = replyStore(fake.client, fake.client, "user-a");
+    await keep?.(replies);
+    const bodies: string[] = [];
+    const ask: NonNullable<NoteRequestDeps["ask"]> = async (_config, call) => { bodies.push(call.prepared.body); return result(note); };
+    const deps: NoteRequestDeps = { store, readExport: async () => ({ ok: true as const, payload: SUNDAY }), env, ask, proposing: { replies: over(replies), day: (ymd: string) => ymd } };
+    const weekly = () => (JSON.parse(bodies[0]!) as { brief: { training: { weekly: Weekly } } }).brief.training.weekly;
+    return { ...fake, deps, bodies, weekly };
+  }
+  const accepted = (weekStart: string, status: "approved" | "rejected" | "pending" = "approved") => async (replies: ReturnType<typeof replyStore>) => {
+    const { proposalId } = await replies.keepWeek({ layout: layout(weekStart), basis: `r1:${weekStart}`, warnings: [], costUsd: 0 });
+    if (status !== "pending") await replies.decide(proposalId, status);
+  };
+
+  it("is given the layout the athlete accepted for the week gone by, by day, against what they did, and not the coach's reasons", async () => {
+    const { deps, weekly, bodies } = await setup(accepted("2027-01-18"));
+    expect(await writeNoteRequest(deps)).toMatchObject({ body: { kind: "written" } });
+    const given = weekly().layout!;
+    expect(given.weekStart).toBe("2027-01-18");
+    expect(given.days.find((entry) => entry.day === "Mon")).toEqual({ day: "Mon", date: "2027-01-18", layout: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" }], did: { strength: 65 } });
+    expect(given.days.find((entry) => entry.day === "Fri")!.layout).toEqual([{ modality: "run", title: "Long run", minutes: 90, intensity: "hard" }]);
+    expect(given.week).toMatchObject({ strength: { layout: 60 }, run: { layout: 90 } });
+    expect(bodies[0]).not.toContain("PRIVATE REASON");
+  });
+
+  it("is given the latest layout accepted for the week when a late duplicate was accepted beside it", async () => {
+    const duplicated = async (replies: ReturnType<typeof replyStore>) => { await accepted("2027-01-18")(replies); };
+    const { deps, weekly, tables } = await setup(duplicated);
+    const first = tables["coach_proposals"]![0]!;
+    const items = (first["items"] as Record<string, unknown>[]).map((item) => ({ ...item, layout: { ...(item["layout"] as WeekLayout), days: { ...(item["layout"] as WeekLayout).days, Mon: [{ modality: "strength", title: "Later lift", minutes: 40, intensity: "easy" }] } } }));
+    tables["coach_proposals"]!.push({ ...first, id: "late-duplicate", digest: "c".repeat(64), created_at: "2026-12-31T00:00:00.000Z", items });
+    await writeNoteRequest(deps);
+    expect(weekly().layout!.days.find((entry) => entry.day === "Mon")!.layout).toEqual([{ modality: "strength", title: "Later lift", minutes: 40, intensity: "easy" }]);
+  });
+
+  it("is given nothing when no layout was accepted for that week: one declined, one still open, one for another week, or none", async () => {
+    for (const keep of [accepted("2027-01-18", "rejected"), accepted("2027-01-18", "pending"), accepted("2027-01-11"), undefined]) {
+      const { deps, weekly } = await setup(keep);
+      await writeNoteRequest(deps);
+      expect(weekly()).not.toHaveProperty("layout");
+    }
+  });
+
+  it("is not given to a request that cannot read the athlete's own proposals, and the note is written without it", async () => {
+    const { deps, bodies } = await setup(accepted("2027-01-18"));
+    const bare: NoteRequestDeps = { ...deps };
+    delete bare.proposing;
+    await writeNoteRequest(bare);
+    expect(bodies[0]).not.toContain("Long run");
+  });
+
+  it("is written without it, and the note is kept, when the layouts cannot be read", async () => {
+    const { deps, bodies, tables } = await setup(accepted("2027-01-18"), (replies) => ({ ...replies, weekProposals: async () => { throw new Error("database is down"); } }));
+    expect(await writeNoteRequest(deps)).toMatchObject({ body: { kind: "written" } });
+    expect(bodies[0]).not.toContain("Long run");
+    expect(tables["coach_runs"]![0]).toMatchObject({ status: "done" });
   });
 });

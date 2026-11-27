@@ -11,6 +11,8 @@ import styles from "./CoachPage.module.css";
 
 export type CoachPageHandlers = {
   onWrite: () => void;
+  /** Absent where the week cannot be laid out: there is then no button for it. */
+  onPlan?: () => void;
   /** The athlete sent a message; `questionId` is the question it answers, if it answers one. Without it there is no field to write in and no Answer button. */
   onSend?: (message: { text: string; questionId: string | null }) => void | Promise<boolean>;
   onDismissSuggestion: ThreadHandlers["onDismissSuggestion"];
@@ -22,15 +24,19 @@ export type CoachPageProps = {
   status: { tone: StatusTone; text: string };
   /** A note is being written. */
   writing: boolean;
+  /** The week is being laid out. */
+  planning?: boolean;
   thread: ThreadItem[];
   season: SeasonView | null;
   /** The coach is on, so the athlete can write to it. */
   enabled: boolean;
+  /** The week can be laid out: the button for it is shown. */
+  canPlan?: boolean;
   handlers: CoachPageHandlers;
 };
 
 /** The coach page: who it is and what it is doing, the conversation, the season, and the field to write in. It shows what it is given and holds only what the athlete is typing. */
-export function CoachPage({ status, writing, thread, season, enabled, handlers }: CoachPageProps): ReactElement {
+export function CoachPage({ status, writing, planning = false, thread, season, enabled, canPlan = false, handlers }: CoachPageProps): ReactElement {
   const reduced = useReducedMotion();
   const [quote, setQuote] = useState<{ questionId: string; text: string } | null>(null);
   const [focusKey, setFocusKey] = useState(0);
@@ -65,13 +71,24 @@ export function CoachPage({ status, writing, thread, season, enabled, handlers }
             <h1 className={styles.title}>Coach</h1>
             <div className={styles.status} data-tone={status.tone} data-testid="coach-status"><i /><span>{status.text}</span></div>
           </div>
-          <button type="button" className={`cp-btn primary ${styles.write}`} data-testid="coach-write" onClick={handlers.onWrite} disabled={writing}>
-            {writing ? (
-              <><span className={styles.spin} aria-hidden />Writing</>
-            ) : (
-              <><span className={styles.long}>Write this week&apos;s note</span><span className={styles.short}>Write note</span></>
+          <div className={styles.actions} data-count={canPlan && handlers.onPlan ? 2 : 1}>
+            {canPlan && handlers.onPlan && (
+              <button type="button" className={`cp-btn ${styles.plan}`} data-testid="coach-plan" onClick={handlers.onPlan} disabled={planning || writing}>
+                {planning ? (
+                  <><span className={styles.spinSoft} aria-hidden />Planning</>
+                ) : (
+                  <><span className={styles.long}>Plan this week</span><span className={styles.short}>Plan week</span></>
+                )}
+              </button>
             )}
-          </button>
+            <button type="button" className={`cp-btn primary ${styles.write}`} data-testid="coach-write" onClick={handlers.onWrite} disabled={writing || planning}>
+              {writing ? (
+                <><span className={styles.spin} aria-hidden />Writing</>
+              ) : (
+                <><span className={styles.long}>Write this week&apos;s note</span><span className={styles.short}>Write note</span></>
+              )}
+            </button>
+          </div>
         </header>
 
         <div className={styles.threadArea}>

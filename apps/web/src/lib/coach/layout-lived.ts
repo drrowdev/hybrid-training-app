@@ -1,0 +1,150 @@
+import { addDaysToYmd, daysBetweenYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
+import type { GarminModality } from "./garmin-modality";
+import type { FusedSession } from "./load-fusion";
+import { DAYS, type Day, type Intensity, type Modality } from "./plan-eval";
+import { MODALITIES } from "./progression-eval";
+import { acceptedLayoutOf, type WeekLayout } from "./week-layout";
+
+type Row = Record<string, unknown>;
+const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+const rowsOf = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRow) : []);
+const text = (row: Row, key: string) => (typeof row[key] === "string" ? (row[key] as string) : null);
+const count = (row: Row, key: string) => (typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : 0);
+
+/** What a watch sport is in the plan's own kinds of training, as the weekly record counts it (`datedWeeksByModality`): a sport the plan has no kind for is not counted. */
+const PLANNED: Partial<Record<GarminModality, Modality>> = { strength: "strength", run: "run", swim: "swim", hyrox: "hyrox", row: "hyrox", class: "mobility", bike: "bike" };
+
+const dayOf = (date: string): Day => DAYS[isoWeekdayYmd(date)]!;
+
+/** Minutes by day and kind, over the days from `from` to `to`, unrounded so that a week adds up as the weekly record adds it. */
+export function livedByDay(sessions: readonly FusedSession[], from: string, to: string): Map<string, Partial<Record<Modality, number>>> {
+  const out = new Map<string, Partial<Record<Modality, number>>>();
+  for (const session of sessions) {
+    const modality = PLANNED[session.modality];
+    if (!modality || !(session.minutes > 0) || session.day < from || session.day > to) continue;
+    const day = out.get(session.day) ?? out.set(session.day, {}).get(session.day)!;
+    day[modality] = (day[modality] ?? 0) + session.minutes;
+  }
+  return out;
+}
+
+/** What the athlete did on the days of the week already gone by, by kind in minutes: the days before `today` in the week starting `weekStart`, those with something in them. Measured from their record. */
+export function livedSoFar(sessions: readonly FusedSession[], weekStart: string, today: string): { day: Day; date: string; did: Partial<Record<Modality, number>> }[] {
+  if (today <= weekStart) return [];
+  const lived = livedByDay(sessions, weekStart, addDaysToYmd(today, -1));
+  return [...lived.keys()].sort().map((date) => ({ day: dayOf(date), date, did: Object.fromEntries(MODALITIES.filter((modality) => lived.get(date)![modality]).map((modality) => [modality, Math.round(lived.get(date)![modality]!)])) }));
+}
+
+/** How many of the athlete's latest complete weeks their usual days are read over, at most. */
+export const USUAL_WEEKS = 8;
+
+/**
+ * Which weekdays the athlete trained on in their latest complete weeks before `weekStart`, from their record: for each, in how many of those weeks and with how many sessions of each kind.
+ * What they did, not a rule for the week to come. Null when the record holds no complete week with a session in it.
+ */
+export type UsualDays = {
+  weeks: number;
+  days: Partial<Record<Day, { trainedIn: number; sessions: Partial<Record<Modality, number>> }>>;
+};
+
+export function usualTrainingDays(sessions: readonly FusedSession[], weekStart: string, weeks = USUAL_WEEKS): UsualDays | null {
+  const counted = sessions.filter((session) => PLANNED[session.modality] && session.minutes > 0 && session.day < weekStart);
+  if (counted.length === 0) return null;
+  // A record that is shorter than the weeks asked for is read over the weeks it has, so that a weekday is not said to be rare for want of weeks.
+  const earliest = counted.reduce((least, session) => (session.day < least ? session.day : least), counted[0]!.day);
+  const first = [addDaysToYmd(weekStart, -7 * weeks), mondayOfYmd(earliest)].sort().at(-1)!;
+  const read = Math.round(daysBetweenYmd(first, weekStart) / 7);
+  if (read <= 0) return null;
+  const weeksOn = new Map<Day, Set<string>>();
+  const kinds = new Map<Day, Partial<Record<Modality, number>>>();
+  for (const session of counted.filter((entry) => entry.day >= first)) {
+    const day = dayOf(session.day);
+    (weeksOn.get(day) ?? weeksOn.set(day, new Set()).get(day)!).add(mondayOfYmd(session.day));
+    const modality = PLANNED[session.modality]!;
+    const seen = kinds.get(day) ?? kinds.set(day, {}).get(day)!;
+    seen[modality] = (seen[modality] ?? 0) + 1;
+  }
+  if (weeksOn.size === 0) return null;
+  return { weeks: read, days: Object.fromEntries(DAYS.filter((day) => weeksOn.has(day)).map((day) => [day, { trainedIn: weeksOn.get(day)!.size, sessions: kinds.get(day)! }])) };
+}
+
+/** What the programs the athlete runs in the app have on each weekday of one week: the number of sessions their program weeks plan. */
+export type ProgramDays = { family?: string; week: number; days: Partial<Record<Day, number>> };
+
+/**
+ * The days the athlete's active programs plan sessions on in the week starting `weekStart`, from the app's own planned sessions: a program's week counts from the Monday of its start, and a
+ * rest day is no session. Programs that do not reach the week are left out. No free text of the athlete's goes with it.
+ */
+export function programDaysFromExport(raw: Record<string, unknown>, weekStart: string): ProgramDays[] {
+  const planned = rowsOf(raw["planned_sessions"]);
+  const out: ProgramDays[] = [];
+  for (const block of rowsOf(raw["training_blocks"])) {
+    const id = text(block, "id");
+    const startedOn = text(block, "started_on");
+    if (block["status"] !== "active" || block["deleted_at"] != null || !id || !startedOn || count(block, "weeks") <= 0) continue;
+    const offset = daysBetweenYmd(mondayOfYmd(startedOn), weekStart);
+    const week = Math.floor(offset / 7);
+    if (offset < 0 || week >= count(block, "weeks")) continue;
+    const days: Partial<Record<Day, number>> = {};
+    for (const row of planned) {
+      if (text(row, "block_id") !== id || count(row, "week_index") !== week || row["role"] === "rest" || row["skipped_at"] != null) continue;
+      const day = DAYS[count(row, "day_index")];
+      if (day) days[day] = (days[day] ?? 0) + 1;
+    }
+    const family = text(block, "program_family");
+    out.push({ ...(family && /^[a-z0-9-]{1,32}$/.test(family) ? { family } : {}), week, days });
+  }
+  return out;
+}
+
+export type LaidSession = { modality: Modality; title: string; minutes: number; intensity: Intensity; held?: true };
+export type DayVsLived = { day: Day; date: string; layout: LaidSession[]; did: Partial<Record<Modality, number>> };
+
+/**
+ * The plan week's minutes by kind less what the athlete did on the days of it that have gone by, for a week laid out from the middle of it: the plan's minutes are for the whole week, and the days that remain are
+ * read against what is left of it. A kind they did more of than the plan had is nothing left, not less than nothing.
+ */
+export function remainingPlan(plan: Partial<Record<Modality, number>>, soFar: readonly { did: Partial<Record<Modality, number>> }[]): Partial<Record<Modality, number>> {
+  return Object.fromEntries(MODALITIES.map((modality) => [modality, Math.max(0, (plan[modality] ?? 0) - soFar.reduce((sum, day) => sum + (day.did[modality] ?? 0), 0))]));
+}
+
+/**
+ * The week the athlete accepted a layout for, against what their record shows they did: by day, what the layout had and what they did in minutes by kind, and by kind for the week. It is what was
+ * proposed and what happened, and nothing of why: what they did differently is read as what happened. The days after `asOf` are not lived yet and are left out, and so is a day with neither.
+ */
+export type LayoutVsLived = {
+  weekStart: string;
+  days: DayVsLived[];
+  week: Partial<Record<Modality, { layout: number; did: number }>>;
+};
+
+export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSession[], asOf: string): LayoutVsLived | null {
+  if (asOf < layout.weekStart) return null;
+  const end = addDaysToYmd(layout.weekStart, 6);
+  const lived = livedByDay(sessions, layout.weekStart, end < asOf ? end : asOf);
+  const days: DayVsLived[] = [];
+  const layoutTotal: Partial<Record<Modality, number>> = {};
+  const didTotal: Partial<Record<Modality, number>> = {};
+  DAYS.forEach((day, index) => {
+    const date = addDaysToYmd(layout.weekStart, index);
+    if (date > asOf) return;
+    const laid = layout.days[day].map((session): LaidSession => ({ modality: session.modality, title: session.title, minutes: session.minutes, intensity: session.intensity, ...(session.held ? { held: true as const } : {}) }));
+    const did = lived.get(date) ?? {};
+    for (const session of laid) layoutTotal[session.modality] = (layoutTotal[session.modality] ?? 0) + session.minutes;
+    for (const modality of MODALITIES) if (did[modality]) didTotal[modality] = (didTotal[modality] ?? 0) + did[modality]!;
+    if (laid.length === 0 && Object.keys(did).length === 0) return;
+    days.push({ day, date, layout: laid, did: Object.fromEntries(MODALITIES.filter((modality) => did[modality]).map((modality) => [modality, Math.round(did[modality]!)])) });
+  });
+  const week = Object.fromEntries(MODALITIES.flatMap((modality) => {
+    const had = layoutTotal[modality] ?? 0;
+    const did = Math.round(didTotal[modality] ?? 0);
+    return had > 0 || did > 0 ? [[modality, { layout: had, did }]] : [];
+  }));
+  return { weekStart: layout.weekStart, days, week };
+}
+
+/** The accepted layout of a week against what they did, taking the layout as every reader does (`acceptedLayoutOf`); nothing when none was accepted for the week. */
+export function acceptedVsLived(kept: readonly { status: string; weekStart: string; layout: WeekLayout }[], weekStart: string, sessions: readonly FusedSession[], asOf: string): LayoutVsLived | null {
+  const accepted = acceptedLayoutOf(kept, weekStart);
+  return accepted ? layoutVsLived(accepted.layout, sessions, asOf) : null;
+}

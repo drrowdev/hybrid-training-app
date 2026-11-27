@@ -5,6 +5,7 @@ import {
   lastWeekView,
   MODALITIES,
   seasonView,
+  weekLayoutView,
   type AheadWeekInput,
   type DayLabel,
   type NoteView,
@@ -16,8 +17,9 @@ import {
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
-import type { StoredNothing, StoredProposal, StoredReply, StoredSeasonProposal } from "./reply-store";
+import type { StoredNothing, StoredProposal, StoredReply, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
+import { acceptedLayoutOf, weekBasisOf, type WeekLayout } from "./week-layout";
 import type { Modality } from "./plan-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 
@@ -117,10 +119,12 @@ export type CoachPageInput = {
   conversation?: Conversation;
   /** What the roadmap and what the athlete has told the coach are now, for telling a proposal that still holds from one that does not. */
   basis?: string | null;
+  /** Whether a layout of a week still holds what the athlete has told the coach since it was made (`layoutFits`); every layout holds when this is not given. */
+  weekFits?: (layout: WeekLayout) => boolean;
 };
 
 /** What the athlete wrote and what the coach made of it, as it is kept. */
-export type Conversation = { replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[]; seasonProposals?: readonly StoredSeasonProposal[] };
+export type Conversation = { replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[]; seasonProposals?: readonly StoredSeasonProposal[]; weekProposals?: readonly StoredWeekProposal[] };
 
 /** What a change that no longer holds is said to be. */
 export const STALE_REPLY = "The plan has changed since. Send it again.";
@@ -130,6 +134,28 @@ export const NOTE_OVERDUE = "This week's note isn't written yet.";
 
 /** What a change to the season that no longer holds is said to be. */
 export const STALE_SEASON = "The plan has changed since this was proposed.";
+
+/** What a layout of a week made for a plan that has since changed is said to be. */
+export const STALE_WEEK = "The plan has changed since this week was laid out.";
+
+/** What a layout that the athlete's own words since have made impossible is said to be. */
+export const LAYOUT_NO_LONGER_FITS = "This layout no longer fits what you told the coach.";
+
+/**
+ * A layout of a week the coach proposed: the layout to look at, what was accepted or declined, or in a line why it is not open. One that a newer layout replaced is not shown, and nor is one left unanswered, or found stale,
+ * for a week that is over: the note for that week says what happened in it. The line for a plan that has changed is not the line for words of the athlete's that the layout no longer fits.
+ */
+function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels): ThreadItem | null {
+  const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, proposal, status, labels.day) });
+  const line = (text: string): ThreadItem => ({ kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text });
+  if (proposal.status === "superseded") return null;
+  if (proposal.status === "approved") return shown("accepted");
+  if (proposal.status === "rejected") return shown("dismissed");
+  if (addDaysToYmd(proposal.weekStart, 6) < today) return null;
+  if (basis === null || proposal.basis !== basis) return line(STALE_WEEK);
+  if (!fits(proposal.layout)) return line(LAYOUT_NO_LONGER_FITS);
+  return proposal.status === "pending" ? shown("open") : line(STALE_WEEK);
+}
 
 /** A change the coach proposed in a note: the change to look at, what was accepted or declined, or in a line that it no longer holds. One that a newer note replaced is not shown. */
 function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels): ThreadItem | null {
@@ -174,6 +200,8 @@ export type CoachPageModel = {
   unreadNoteId: string | null;
   /** When notes resume once the month's limit is used. */
   resumes: string;
+  /** The coach is on and the plan has a week that is not over with no layout open or accepted for it: the week can be laid out. */
+  canPlan: boolean;
 };
 
 /** How many earlier notes the thread keeps in view. */
@@ -189,6 +217,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   // A week of the plan is over, and no note has been written since it ended: the note is due.
   const head = input.state.roadmap ? headOf(input.state.roadmap.roadmap) : null;
   const weekEnds = head ? addDaysToYmd(head.facts.start, 6) : null;
+  const weekBasis = head ? weekBasisOf(head) : null;
   const overdue = enabled && weekEnds !== null && weekEnds < input.today && !(newest && newest.note.asOf >= weekEnds);
   const failed = latest && latest.status === "failed" && (!newest || Date.parse(latest.createdAt) > Date.parse(newest.createdAt)) ? latest : null;
 
@@ -208,6 +237,13 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     thread.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed, answered, proposed !== null), reveal: unread, unread });
     if (proposed) thread.push(proposed);
   }
+  // The layout of the week that follows the note, under it. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for.
+  const fits = input.weekFits ?? (() => true);
+  const since = (input.conversation?.weekProposals ?? []).filter((entry) => entry.status !== "superseded" && (!newest || entry.createdAt >= newest.createdAt));
+  const laidFor = since.at(-1)?.weekStart;
+  const laid = laidFor === undefined ? undefined : acceptedLayoutOf(since, laidFor) ?? since.filter((entry) => entry.weekStart === laidFor).at(-1);
+  const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels) : null;
+  if (laidItem) thread.push(laidItem);
   // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
   if (input.conversation) thread.push(...conversationItems(input.conversation, input.basis ?? null, labels));
   if (failed) thread.push({ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) });
@@ -223,7 +259,10 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     : { tone: "ok", text: "No notes yet" };
 
   const seasonInput = seasonInputOf(input.state.roadmap, input.today);
-  return { status, writing, thread, season: seasonInput ? seasonView(seasonInput, labels.day) : null, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes };
+  // The week can be laid out while it is not over and no layout of it is open or accepted: one the athlete declined, one made for a plan that has moved, or one that no longer fits what they told the coach, can be asked for again.
+  const weekHeld = head !== null && (input.conversation?.weekProposals ?? []).some((entry) => entry.weekStart === head.facts.start && (entry.status === "approved" || (entry.status === "pending" && entry.basis === weekBasis && fits(entry.layout))));
+  const canPlan = enabled && head !== null && weekEnds !== null && weekEnds >= input.today && !weekHeld;
+  return { status, writing, thread, season: seasonInput ? seasonView(seasonInput, labels.day) : null, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan };
 }
 
 /** The first sentence of a note, for Today. */

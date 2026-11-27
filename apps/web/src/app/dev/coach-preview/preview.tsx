@@ -9,7 +9,7 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, BASE_TOTALS, earlier, noteView, previewView, season, SCENARIOS, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, BASE_TOTALS, earlier, noteView, previewView, season, SCENARIOS, weekLayoutFixture, type Scenario } from "./fixtures";
 
 type State = {
   items: ThreadItem[];
@@ -19,6 +19,9 @@ type State = {
   hasNew: boolean;
   limit: boolean;
   totals: number[];
+  /** The week can be laid out. */
+  canPlan: boolean;
+  planning: boolean;
 };
 
 const OK = { tone: "ok" as const, text: "Week of 16 Nov" };
@@ -32,12 +35,15 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 ];
 
 function initial(scenario: Scenario): State {
-  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS };
+  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS, canPlan: false, planning: false };
   switch (scenario) {
     case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
     case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
     case "off": return { ...base, items: [...earlier(), { kind: "off", id: "off-0" }], enabled: false, status: { tone: "off", text: "Coach is off" } };
     case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
+    case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
+    case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
+    case "plan": return { ...base, items: readyItems(false), canPlan: true };
     default: return base;
   }
 }
@@ -88,7 +94,22 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
   };
 
   const setPreview = (previewId: string, status: "applied" | "dismissed") =>
-    setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "preview" && item.id === previewId ? { ...item, preview: { ...item.preview, status } } : item)) }));
+    setState((s) => ({
+      ...s,
+      items: s.items.map((item) => {
+        if (item.kind === "preview" && item.id === previewId) return { ...item, preview: { ...item.preview, status } };
+        if (item.kind === "week" && item.id === previewId) return { ...item, week: { ...item.week, status: status === "applied" ? "accepted" as const : "dismissed" as const } };
+        return item;
+      }),
+    }));
+
+  const plan = () => {
+    if (state.planning || state.writing) return;
+    const typing = id("typing");
+    const week = id("week");
+    setState((s) => ({ ...s, planning: true, items: [...s.items, { kind: "typing", id: typing }] }));
+    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, items: [...s.items.filter((item) => item.id !== typing), { kind: "week", id: week, week: weekLayoutFixture() }] })));
+  };
 
   const apply = async (previewId: string) => {
     await new Promise((resolve) => later(800, () => resolve(null)));
@@ -115,11 +136,14 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     <CoachPage
       status={state.status}
       writing={state.writing}
+      planning={state.planning}
       thread={state.items}
       season={view}
       enabled={state.enabled}
+      canPlan={state.canPlan}
       handlers={{
         onWrite: write,
+        onPlan: plan,
         onSend: send,
         onDismissSuggestion: () => setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "note" && item.note.suggestion ? { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } } : item)) })),
         onApply: apply,
