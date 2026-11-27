@@ -49,6 +49,11 @@ export async function runWeekNote(input: { store: CoachStore; raw: Record<string
       return { kind: "failed", code: result.code, costUsd: result.costUsd };
     case "done":
       try {
+        // The week was carried forward from the state read above, and the model took a while: keeping it over a change made since would undo that change.
+        if ((await store.state())?.updatedAt !== state.updatedAt) {
+          await store.fail(claim.id, "state_changed", result.costUsd);
+          return { kind: "failed", code: "state_changed", costUsd: result.costUsd };
+        }
         await store.finish(claim.id, result.note, result.costUsd, result.roadmap);
       } catch {
         // What was asked cost what it cost, kept or not; the roadmap was not kept, so the next try carries the same week forward again.

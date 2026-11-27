@@ -14,10 +14,14 @@ const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum 
  * What the athlete did against the weeks the roadmap had for them, for the complete weeks since the revision began. Measured from their record (the app and the
  * watch together), so it says what happened and nothing about why. A week the roadmap does not hold, or one not yet over, is left out.
  */
+/** The weeks of the plan that are over on `asOf`: from where it starts, those whose seventh day has gone by. A note is written of these, and while there are none there is nothing to write. */
+export function completeWeeks(revision: Pick<Revision, "skeleton" | "facts">, asOf: string) {
+  return revision.skeleton.weeks.filter((week) => week.weekStart >= revision.facts.start && addDaysISO(week.weekStart, 6) <= asOf);
+}
+
 export function livedAgainstRoadmap(revision: Pick<Revision, "skeleton" | "facts">, load: readonly LoadWeek[], asOf: string): LivedAccount {
   const lived = new Map(datedWeeksByModality(load, asOf).map((week) => [week.weekStart, week.minutes]));
-  const weeks: LivedWeek[] = revision.skeleton.weeks
-    .filter((week) => week.weekStart >= revision.facts.start && addDaysISO(week.weekStart, 6) <= asOf)
+  const weeks: LivedWeek[] = completeWeeks(revision, asOf)
     .map((week) => {
       const did = lived.get(week.weekStart) ?? (Object.fromEntries(MODALITIES.map((key) => [key, 0])) as ModalityMinutes);
       return { weekStart: week.weekStart, kind: week.kind, planned: week.minutes, lived: did, plannedTotal: total(week.minutes), livedTotal: total(did) };

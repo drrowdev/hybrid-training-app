@@ -115,6 +115,7 @@ export function CoachNote({ note, revealing, onSkip, onAnswer, onDismissSuggesti
           )}
         </Figure>
       )}
+      {note.unmatched.length > 0 && <p className={styles.unmatched} data-testid="coach-unmatched">Not matched to your record: {note.unmatched.join(", ")}</p>}
     </article>
   );
 }

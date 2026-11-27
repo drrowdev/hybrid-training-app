@@ -59,6 +59,12 @@ describe("CoachNote", () => {
     expect(note({ suggestion: null })).not.toContain("coach-dismiss-suggestion");
   });
 
+  it("says the figures it states that are not in the record, and only when there are any", () => {
+    expect(note({ unmatched: ["40", "12.5"] })).toContain("Not matched to your record: 40, 12.5");
+    expect(note({ unmatched: ["40"] })).toContain('data-testid="coach-unmatched"');
+    expect(note({ unmatched: [] })).not.toContain("coach-unmatched");
+  });
+
   it("says the plan changed only when it did", () => {
     expect(note({ planUpdated: true })).toContain("Plan updated");
     expect(note({ planUpdated: false })).not.toContain("Plan updated");

@@ -312,6 +312,11 @@
   color: var(--cp-text-muted);
 }
 .fact b { color: var(--cp-text); }
+.unmatched {
+  margin: 14px 0 0;
+  font: 500 12px var(--cp-font-mono);
+  color: var(--cp-text-muted);
+}
 .actions {
   display: flex;
   align-items: center;

@@ -252,6 +252,8 @@ export type NoteView = {
   ahead: AheadView | null;
   questions: { id: string; text: string; answered: boolean }[];
   suggestion: { text: string; dismissed: boolean } | null;
+  /** Figures the note states that are not in what the coach was given. */
+  unmatched: string[];
 };
 
 export type PreviewView = {
@@ -287,6 +289,7 @@ export function failureText(code: string | null, resumes: string): string {
     case "timeout": return "That took too long. Try again.";
     case "not_read": return "Couldn't read the reply. Try again.";
     case "not_kept": return "Couldn't save the note. Try again.";
+    case "state_changed": return "The plan changed while the note was being written. Try again.";
     default: return "Couldn't write the note. Try again.";
   }
 }
@@ -309,6 +312,7 @@ export function outcomeOf(status: number, body: unknown, resumes: string): NoteO
         case "not_shared": return { refresh: true, notice: null };
         case "no_roadmap": return warn("There's no season to write from yet.");
         case "carry_forward": return warn("The season needs to be redrawn first.");
+        case "data_not_fresh": return warn("Couldn't update from Garmin. Try again later.");
         default: return warn(failureText(null, resumes));
       }
     case "failed": return warn(failureText(typeof answer["code"] === "string" ? answer["code"] : null, resumes));

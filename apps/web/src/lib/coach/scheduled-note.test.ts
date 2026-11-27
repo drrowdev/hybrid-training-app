@@ -72,7 +72,7 @@ describe("writing the week's note on a schedule", () => {
     const { fake, readExport, ask } = await setup();
     const stuck = ownerDeps({ signOut: async () => ({ error: { code: "session_not_found" } }) });
     const store = coachStore(fake.client, "user-a");
-    expect(await runScheduledNote({ userId: "user-a", session: stuck.deps, store, readExport, env, ask })).toEqual({ ok: true, status: "written", sessionEnded: false });
+    expect(await runScheduledNote({ userId: "user-a", session: stuck.deps, store, readExport, env, ask })).toEqual({ ok: false, status: "written", sessionEnded: false });
   });
 
   it("is not ok when the model's call fails, names its code, and ends the session", async () => {
@@ -118,6 +118,25 @@ describe("writing the week's note on a schedule", () => {
     const proposing = vi.fn(async () => { throw new Error("no profile"); });
     expect(await runScheduledNote({ userId: "user-a", session: owner.deps, store, readExport, env, ask, proposing })).toEqual({ ok: false, status: "failed", code: "error" });
     expect(owner.signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not ok, and says why, when the data could not be brought up to date, and writes nothing", async () => {
+    const { fake, owner, readExport, ask } = await setup();
+    const store = coachStore(fake.client, "user-a");
+    const freshen = vi.fn(async () => ({ ok: false as const, code: "key_rejected" }));
+    expect(await runScheduledNote({ userId: "user-a", session: owner.deps, store, readExport, env, ask, freshen })).toEqual({ ok: false, status: "stopped", code: "data_not_fresh", detail: "key_rejected" });
+    expect(readExport).toHaveBeenCalledTimes(1);
+    expect(ask).not.toHaveBeenCalled();
+    expect(fake.tables["coach_runs"] ?? []).toHaveLength(0);
+    expect(owner.signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes the note once the data is up to date", async () => {
+    const { fake, owner, readExport, ask } = await setup();
+    const store = coachStore(fake.client, "user-a");
+    const freshen = vi.fn(async () => ({ ok: true as const }));
+    expect(await runScheduledNote({ userId: "user-a", session: owner.deps, store, readExport, env, ask, freshen })).toEqual({ ok: true, status: "written" });
+    expect(freshen).toHaveBeenCalledTimes(1);
   });
 
   it("is not ok when the run stops for any other reason, and says which", async () => {

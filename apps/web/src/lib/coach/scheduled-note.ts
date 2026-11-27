@@ -17,6 +17,8 @@ export type ScheduledNoteDeps = {
   /** The athlete's export, read with their own client. */
   readExport: (session: OwnerSession) => ReturnType<NoteRequestDeps["readExport"]>;
   env: NoteRequestDeps["env"];
+  /** Brings the athlete's data up to date before it is read; a note is not written when that cannot be done. */
+  freshen?: NoteRequestDeps["freshen"];
   /** Where a change to the season the coach proposes is kept, made from the athlete's session; without it no change is proposed. */
   proposing?: (session: OwnerSession) => Promise<NoteRequestDeps["proposing"]>;
   ask?: NoteRequestDeps["ask"];
@@ -35,7 +37,8 @@ export async function runScheduledNote(deps: ScheduledNoteDeps): Promise<Schedul
   if (!opened.ok) return { ok: false, status: "no_session", code: opened.reason, ...(opened.detail ? { detail: opened.detail } : {}) };
   const { session } = opened;
   const outcome = await note(deps, session);
-  return (await session.end()) ? outcome : { ...outcome, sessionEnded: false };
+  // A session left open is a failure to be seen, with what the run did still reported.
+  return (await session.end()) ? outcome : { ...outcome, ok: false, sessionEnded: false };
 }
 
 async function note(deps: ScheduledNoteDeps, session: OwnerSession): Promise<ScheduledNote> {
@@ -44,12 +47,13 @@ async function note(deps: ScheduledNoteDeps, session: OwnerSession): Promise<Sch
       store: deps.store,
       readExport: () => deps.readExport(session),
       env: deps.env,
+      ...(deps.freshen ? { freshen: deps.freshen } : {}),
       ...(deps.proposing ? { proposing: await deps.proposing(session) } : {}),
       ...(deps.ask ? { ask: deps.ask } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
     const kind = result.body.kind;
-    if (kind === "stopped") return { ok: result.body["reason"] === "not_shared", status: "stopped", code: String(result.body["reason"]) };
+    if (kind === "stopped") return { ok: result.body["reason"] === "not_shared", status: "stopped", code: String(result.body["reason"]), ...(typeof result.body["code"] === "string" ? { detail: result.body["code"] } : {}) };
     if (kind === "failed") return { ok: false, status: "failed", ...(typeof result.body["code"] === "string" ? { code: result.body["code"] } : {}) };
     const proposal = typeof result.body["proposal"] === "string" ? result.body["proposal"] : undefined;
     return { ok: FINE.has(kind), status: kind, ...(proposal ? { proposal } : {}) };

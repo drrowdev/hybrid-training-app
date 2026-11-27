@@ -60,6 +60,67 @@ describe("writing a note on request", () => {
   });
 });
 
+describe("bringing the data up to date before a note is written", () => {
+  // The plan starts on Monday 18 January: its first week is over on the 24th, and on the 17th no week is.
+  const OVER = syntheticExport({ asOf: "2027-01-24" });
+  const NOT_OVER = raw;
+  const ready = () => state({ intake, roadmap });
+  const kept = async () => {
+    const fake = fakeClient();
+    const store = coachStore(fake.client, "user-a");
+    await store.saveState({ intake, roadmap, shared: true });
+    return { store, tables: fake.tables };
+  };
+  const exportOf = (payload: Record<string, unknown>, order: string[] = []) => vi.fn(async () => { order.push("read"); return { ok: true as const, payload }; });
+
+  it("is done when a week of the plan is over, before the note is written, and the export is read again after it", async () => {
+    const order: string[] = [];
+    const freshen = vi.fn(async () => { order.push("freshen"); return { ok: true as const }; });
+    const ask = vi.fn(async () => { order.push("ask"); throw new Error("stop here"); });
+    await writeNoteRequest({ store: (await kept()).store, readExport: exportOf(OVER, order), env, ask, freshen });
+    expect(order).toEqual(["read", "freshen", "read", "ask"]);
+  });
+
+  it("is not done while no week of the plan is over, and the answer then does not depend on it", async () => {
+    const freshen = vi.fn(async () => ({ ok: false as const, code: "rate_limited" }));
+    const ask = vi.fn();
+    const { store, tables } = await kept();
+    const answered = await writeNoteRequest({ store, readExport: exportOf(NOT_OVER), env, ask, freshen });
+    expect(answered.body).toEqual({ kind: "nothing_new" });
+    expect(tables["coach_runs"] ?? []).toHaveLength(0);
+    expect(freshen).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("is not done for an athlete with no coach or who has not shared, or with no model, or when the export cannot be read", async () => {
+    const freshen = vi.fn(async () => ({ ok: true as const }));
+    const read = exportOf(OVER);
+    for (const [kept, vars] of [[null, env], [state({ shared: false }), env], [ready(), { COACH_AZURE_API_KEY: "secret-key" }]] as const) {
+      await writeNoteRequest({ store: storeOf(kept), readExport: read, env: vars, freshen });
+    }
+    expect(await writeNoteRequest({ store: storeOf(ready()), readExport: async () => ({ ok: false }), env, freshen })).toEqual({ status: 503, body: { kind: "failed", code: "export" } });
+    expect(freshen).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("writes no note, and asks nothing, when the data could not be brought up to date, and says why", async () => {
+    const ask = vi.fn();
+    const stale = async () => ({ ok: false as const, code: "rate_limited" });
+    const read = exportOf(OVER);
+    expect(await writeNoteRequest({ store: storeOf(ready()), readExport: read, env, ask, freshen: stale })).toEqual({ status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: "rate_limited" } });
+    const throwing = async () => { throw new Error("boom"); };
+    expect(await writeNoteRequest({ store: storeOf(ready()), readExport: read, env, ask, freshen: throwing })).toEqual({ status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: "error" } });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("says the export could not be read when it cannot be read again after the sync", async () => {
+    const reads = vi.fn<NoteRequestDeps["readExport"]>().mockResolvedValueOnce({ ok: true, payload: OVER }).mockResolvedValueOnce({ ok: false });
+    const ask = vi.fn();
+    expect(await writeNoteRequest({ store: storeOf(ready()), readExport: reads, env, ask, freshen: async () => ({ ok: true }) })).toEqual({ status: 503, body: { kind: "failed", code: "export" } });
+    expect(ask).not.toHaveBeenCalled();
+  });
+});
+
 describe("what the browser is told of a run", () => {
   const view: CoachRunView = { id: "r1", forDay: "2027-01-26", status: "done", note: null, costUsd: 0.05, error: null, createdAt: "2027-01-26T18:00:00Z" };
   const note = { asOf: "2027-01-26", roadmap: { from: "a", to: "b" }, lived: [], ahead: [], summary: "PRIVATE SUMMARY", questions: ["PRIVATE QUESTION"], suggestion: null, numbersNotGiven: [] };
@@ -177,7 +238,20 @@ describe("a change the coach proposes in its note", () => {
     expect(enough.calls[1]!.config.timeoutMs).toBe(90_000);
   });
 
-  it("sends nothing a second time when the athlete turned sharing off while the note was being written", async () => {
+  it("sends nothing a second time when the athlete turned sharing off after the note was kept", async () => {
+    const { deps, store, calls, tables } = await setup();
+    let kept = false;
+    const turnsOff = {
+      ...store,
+      finish: async (...args: Parameters<typeof store.finish>) => { await store.finish(...args); kept = true; },
+      state: async () => { const real = await store.state(); return real && kept ? { ...real, shared: false } : real; },
+    };
+    expect(await writeNoteRequest({ ...deps, store: turnsOff })).toEqual({ status: 200, body: { kind: "written", proposal: "none" } });
+    expect(calls).toHaveLength(1);
+    expect(tables["coach_proposals"]).toHaveLength(0);
+  });
+
+  it("does not keep the note over a change the athlete made while it was being written, and asks for no proposal", async () => {
     const { deps, store, calls, tables } = await setup();
     const asking = deps.ask!;
     const turnsOff: NonNullable<NoteRequestDeps["ask"]> = async (config, call, providerDeps) => {
@@ -185,8 +259,9 @@ describe("a change the coach proposes in its note", () => {
       if (call.system !== ROADMAP_SYSTEM) await store.saveState({ shared: false });
       return answered;
     };
-    expect(await writeNoteRequest({ ...deps, ask: turnsOff })).toEqual({ status: 200, body: { kind: "written", proposal: "none" } });
+    expect(await writeNoteRequest({ ...deps, ask: turnsOff })).toEqual({ status: 200, body: { kind: "failed", code: "state_changed" } });
     expect(calls).toHaveLength(1);
+    expect(tables["coach_runs"]![0]).toMatchObject({ status: "failed", error: "state_changed" });
     expect(tables["coach_proposals"]).toHaveLength(0);
   });
 
