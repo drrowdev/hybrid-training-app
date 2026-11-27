@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
 import { applyRequest } from "@/lib/coach/reply-request";
+import { todayYmd } from "@/lib/dates";
 import { buildPersonalExport } from "@/lib/export/personal-export";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
@@ -19,7 +20,9 @@ export async function POST(request: Request) {
 
   const own = await createClient();
   const admin = createAdmin();
+  const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
   const result = await applyRequest({
+    today: todayYmd(profile?.timezone ?? "UTC"),
     store: coachStore(admin, user.id),
     replies: replyStore(own, admin, user.id),
     readExport: async () => {

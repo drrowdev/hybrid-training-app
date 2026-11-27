@@ -16,7 +16,7 @@ import {
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
-import type { StoredNothing, StoredProposal, StoredReply } from "./reply-store";
+import type { StoredNothing, StoredProposal, StoredReply, StoredSeasonProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
 import type { Modality } from "./plan-eval";
 import type { SkeletonKind } from "./progression-skeleton";
@@ -73,8 +73,10 @@ export const paragraphsOf = (summary: string): string[] => summary.split(/\n\s*\
 /** The week the note is about: the latest complete week, or the week before the day it was written when the note kept none. */
 const weekOf = (note: StoredNote): string => note.last?.weekStart ?? addDaysToYmd(mondayOfYmd(note.asOf), -7);
 
-export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: CoachLabels, dismissed: string | null, answered: ReadonlySet<string> = new Set()): NoteView {
+/** `proposed` is that the note's change was offered to the athlete as a card. A change that was not, because it was refused or moved no week, is shown as the note's advice, so that it is not lost. */
+export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: CoachLabels, dismissed: string | null, answered: ReadonlySet<string> = new Set(), proposed = false): NoteView {
   const { note } = run;
+  const advice = proposed ? note.suggestion : note.change ?? note.suggestion;
   const ahead: AheadWeekInput[] = note.ahead.map((week) => ({
     weekStart: week.weekStart,
     kind: isKind(week.kind) ? week.kind : "build",
@@ -89,7 +91,7 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
     last: note.last ? lastWeekView(note.last.rows.filter((row) => isModality(row.modality)).map((row) => ({ modality: row.modality as Modality, did: row.did, planned: row.planned }))) : null,
     ahead: aheadView(ahead, labels.day),
     questions: note.questions.map((text, i) => ({ id: `q${i}`, text, answered: answered.has(`q${i}`) })),
-    suggestion: note.suggestion ? { text: note.suggestion, dismissed: dismissed === run.id } : null,
+    suggestion: advice ? { text: advice, dismissed: dismissed === run.id } : null,
   };
 }
 
@@ -117,10 +119,22 @@ export type CoachPageInput = {
 };
 
 /** What the athlete wrote and what the coach made of it, as it is kept. */
-export type Conversation = { replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[] };
+export type Conversation = { replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[]; seasonProposals?: readonly StoredSeasonProposal[] };
 
 /** What a change that no longer holds is said to be. */
 export const STALE_REPLY = "The plan has changed since. Send it again.";
+
+/** What a change to the season that no longer holds is said to be. */
+export const STALE_SEASON = "The plan has changed since this was proposed.";
+
+/** A change the coach proposed in a note: the change to look at, what was accepted or declined, or in a line that it no longer holds. One that a newer note replaced is not shown. */
+function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels): ThreadItem | null {
+  if (proposal.status === "superseded") return null;
+  if (proposal.status === "approved") return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "applied", labels.day) };
+  if (proposal.status === "rejected") return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) };
+  if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) };
+  return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_SEASON };
+}
 
 /** The athlete's words and what came of each: the change to look at, what was applied or dismissed, or in a line why nothing changes. */
 export function conversationItems(conversation: Conversation, basis: string | null, labels: CoachLabels): ThreadItem[] {
@@ -181,7 +195,10 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     thread.push({ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) });
     // A question the athlete has answered since is shown as answered.
     const answered = new Set((input.conversation?.replies ?? []).flatMap((reply) => (reply.noteId === newest.id && reply.questionId ? [reply.questionId] : [])));
-    thread.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed, answered), reveal: unread, unread });
+    const proposal = input.conversation?.seasonProposals?.filter((entry) => entry.noteId === newest.id).at(-1);
+    const proposed = proposal ? seasonItem(proposal, input.basis ?? null, labels) : null;
+    thread.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed, answered, proposed !== null), reveal: unread, unread });
+    if (proposed) thread.push(proposed);
   }
   // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
   if (input.conversation) thread.push(...conversationItems(input.conversation, input.basis ?? null, labels));

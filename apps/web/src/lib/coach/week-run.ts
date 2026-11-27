@@ -10,7 +10,7 @@ import { describeLived, livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
-import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "./weekly-note";
+import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief, type AnsweredChange } from "./weekly-note";
 import { weekRead } from "./week-read";
 
 /** How many of the weeks ahead the note shows. */
@@ -33,10 +33,10 @@ const minutesOf = (minutes: Record<string, number>): Record<string, number> => O
 
 /**
  * Carries the roadmap forward by the weeks that have gone by, from what the athlete did, and has the coach write them a note on it. The carry-forward is worked out by the application and
- * the coach never changes the plan: it says what happened and what it would like to know. The roadmap is returned and not kept, so that it is kept only together with its note.
+ * the coach never changes the plan itself: it says what happened, what it would like to know and, when one is worth making, a change it proposes. The roadmap is returned and not kept, so that it is kept only together with its note.
  * Pure but for the model call, which is `ask`. The training data goes to the model only when the athlete has chosen to share it, which is one choice for the lot.
  */
-export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask }): Promise<WeekNoteResult> {
+export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[] }): Promise<WeekNoteResult> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared", detail: [] };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap", detail: [] };
@@ -61,7 +61,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(input.answered ? { answered: input.answered } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;
@@ -84,7 +84,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     asOf: today, roadmap: { from: head.id, to: now.id }, lived: describeLived(account),
     ...(lastWeek ? { last: { weekStart: lastWeek.weekStart, rows: MODALITIES.map((modality) => ({ modality, did: lastWeek.lived[modality], planned: lastWeek.planned[modality] })) } } : {}),
     ahead,
-    summary: read.note.summary, questions: read.note.questions, suggestion: read.note.suggestion,
+    summary: read.note.summary, questions: read.note.questions, suggestion: read.note.suggestion, ...(read.note.change ? { change: read.note.change } : {}),
     numbersNotGiven: numbersNotGiven(read.note, prepared.body),
   };
   return { status: "done", note, roadmap: { ...state.roadmap, roadmap: patched.roadmap }, costUsd: result.costUsd };

@@ -19,6 +19,9 @@ const ISO = /\d{4}-\d{2}-\d{2}/g;
 /** A date the athlete's format can be applied to: a refused change holds what the model wrote, which need not be a day, and is shown as it was written. */
 const labelled = (day: DayLabel): DayLabel => (ymd) => (isCalendarDay(ymd) ? day(ymd) : ymd);
 
+/** Text with the days in it written in the athlete's own date format. */
+export const withDays = (text: string, day: DayLabel): string => text.replace(ISO, (iso) => labelled(day)(iso));
+
 /** What a change says, in the athlete's own words and date format, for them to check before it is kept. */
 export function tellLine(tell: Tell, dayLabel: DayLabel): string {
   const day = labelled(dayLabel);
@@ -41,7 +44,7 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
 }
 
 /** The one week that changes most of the weeks ahead, as a label and its minutes before and after. */
-function factOf(ahead: readonly AheadWeekInput[], day: DayLabel): PreviewRecord["fact"] {
+export function factOf(ahead: readonly AheadWeekInput[], day: DayLabel): PreviewRecord["fact"] {
   let best: AheadWeekInput | null = null;
   for (const week of ahead) {
     if (week.was === null || week.was === week.total) continue;

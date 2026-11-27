@@ -29,6 +29,8 @@ export default async function CoachRoute() {
   const conversation = await Promise.all([replies.replies(since, 20), replies.proposals(since, 20), replies.nothings(since, 20)])
     .then(([sayings, proposals, nothings]) => ({ replies: sayings, proposals, nothings }))
     .catch(() => ({ replies: [], proposals: [], nothings: [] }));
+  // The coach's proposals are read apart from the replies, so that one that cannot be read leaves the replies, and is said in the log.
+  const seasonProposals = await replies.seasonProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_season_read_failed" })); return []; });
 
   const model = coachPageOf({
     state: { roadmap: state?.roadmap ?? null, shared: state?.shared ?? false },
@@ -41,7 +43,7 @@ export default async function CoachRoute() {
     dismissed,
     labels: coachLabels(profile ?? null),
     now: new Date(),
-    conversation,
+    conversation: { ...conversation, seasonProposals },
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
   });
 

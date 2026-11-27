@@ -1,11 +1,12 @@
 import type { CoachRunView, StoredNote } from "./coach-state";
 import type { CoachStore } from "./coach-store";
 import { exportDay } from "./effort-facts";
+import type { AnsweredChange } from "./weekly-note";
 import { writeWeekNote, type Ask, type WeekNoteResult } from "./week-run";
 
 export type RunOutcome =
-  /** The note was written and kept with the roadmap it was written with. */
-  | { kind: "written"; note: StoredNote; costUsd: number }
+  /** The note was written and kept with the roadmap it was written with, as the run `id`. */
+  | { kind: "written"; id: string; note: StoredNote; costUsd: number }
   /** Another request already has the day's note, running or done; this one asked nothing. */
   | { kind: "already"; run: CoachRunView }
   /** Nothing was asked of the model, and nothing is kept or left running. */
@@ -18,7 +19,7 @@ export type RunOutcome =
  * Writes this week's note for one athlete from their export, and keeps it. The day is claimed first, so that two requests do not both ask the model, and a claim that comes to nothing is
  * given up. The note and the roadmap it was written with are kept together, so a week is never carried forward without its note. The export must have been read with the athlete's own client.
  */
-export async function runWeekNote(input: { store: CoachStore; raw: Record<string, unknown>; ask: Ask; now?: Date }): Promise<RunOutcome> {
+export async function runWeekNote(input: { store: CoachStore; raw: Record<string, unknown>; ask: Ask; now?: Date; answered?: readonly AnsweredChange[] }): Promise<RunOutcome> {
   const { store, raw, ask } = input;
   const state = await store.state();
   if (!state) return { kind: "stopped", reason: "no_state", detail: [] };
@@ -30,7 +31,7 @@ export async function runWeekNote(input: { store: CoachStore; raw: Record<string
 
   let result: WeekNoteResult;
   try {
-    result = await writeWeekNote({ raw, state, ask });
+    result = await writeWeekNote({ raw, state, ask, ...(input.answered ? { answered: input.answered } : {}) });
   } catch {
     await store.fail(claim.id, "error", 0);
     return { kind: "failed", code: "error", costUsd: 0 };
@@ -54,6 +55,6 @@ export async function runWeekNote(input: { store: CoachStore; raw: Record<string
         await store.fail(claim.id, "not_kept", result.costUsd);
         return { kind: "failed", code: "not_kept", costUsd: result.costUsd };
       }
-      return { kind: "written", note: result.note, costUsd: result.costUsd };
+      return { kind: "written", id: claim.id, note: result.note, costUsd: result.costUsd };
   }
 }

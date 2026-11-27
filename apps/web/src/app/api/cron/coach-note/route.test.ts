@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const runScheduledNote = vi.fn();
 const coachStore = vi.fn(() => ({ marker: "store" }));
+const replyStore = vi.fn<(client: unknown, admin: unknown, userId: string) => unknown>(() => ({ marker: "replies" }));
+const coachLabels = vi.fn<(profile: unknown) => { day: (ymd: string) => string }>(() => ({ day: (ymd) => `L:${ymd}` }));
 const buildPersonalExport = vi.fn();
 const verifyOtp = vi.fn();
 const createSupabaseClient = vi.fn(() => ({ auth: { verifyOtp } }));
@@ -13,6 +15,8 @@ const admin = { auth: { admin: { marker: "admin" } } };
 vi.mock("@/lib/supabase/server", () => ({ createAdmin: () => admin }));
 vi.mock("@/lib/coach/coach-store", () => ({ coachStore }));
 vi.mock("@/lib/coach/scheduled-note", () => ({ runScheduledNote }));
+vi.mock("@/lib/coach/reply-store", () => ({ replyStore }));
+vi.mock("@/lib/coach/labels", () => ({ coachLabels }));
 vi.mock("@/lib/export/personal-export", () => ({ buildPersonalExport }));
 vi.mock("@supabase/supabase-js", () => ({ createClient: createSupabaseClient }));
 
@@ -84,6 +88,7 @@ describe("GET /api/cron/coach-note", () => {
       return runScheduledNote.mock.calls[0]![0] as {
         session: { admin: unknown; exchange: (hash: string) => Promise<unknown>; clientFor: (token: string) => unknown };
         readExport: (session: { client: unknown; user: unknown }) => Promise<unknown>;
+        proposing: (session: { client: unknown; user: unknown }) => Promise<{ replies: unknown; day: (ymd: string) => string }>;
       };
     };
 
@@ -97,6 +102,19 @@ describe("GET /api/cron/coach-note", () => {
       expect(deps.session.admin).toBe(admin.auth.admin);
       buildPersonalExport.mockResolvedValue({ ok: false });
       expect(await deps.readExport({ client: own, user })).toEqual({ ok: false });
+    });
+
+    it("keeps what the coach proposes with the athlete's own session, and shows days in their date format", async () => {
+      const deps = await wired();
+      const profile = { timezone: "Europe/Helsinki", time_format: "24h", date_format: "dmy" };
+      const eq = vi.fn(() => ({ maybeSingle: async () => ({ data: profile }) }));
+      const client = { from: vi.fn(() => ({ select: () => ({ eq }) })) };
+      const proposing = await deps.proposing({ client, user: { id: USER } });
+      expect(client.from).toHaveBeenCalledWith("profiles");
+      expect(eq).toHaveBeenCalledWith("id", USER);
+      expect(coachLabels).toHaveBeenCalledWith(profile);
+      expect(replyStore).toHaveBeenCalledWith(client, admin, USER);
+      expect(proposing.day("2027-01-25")).toBe("L:2027-01-25");
     });
 
     it("exchanges the sign-in with the public key, and gives a client that sends the token under the public key", async () => {

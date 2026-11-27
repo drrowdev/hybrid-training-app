@@ -1,0 +1,403 @@
+import { describe, expect, it, vi } from "vitest";
+import { addDaysToYmd } from "../dates";
+import { headOf, phasesFrom } from "./accepted-roadmap";
+import type { CoachState, RoadmapState } from "./coach-state";
+import { coachStore } from "./coach-store";
+import { fakeClient } from "./fake-client";
+import { CoachProviderError, type CoachResult } from "./provider";
+import { applyRequest, type ReplyDeps } from "./reply-request";
+import { aheadOf, basisOf } from "./reply";
+import { intake, roadmap } from "./reply-fixtures";
+import { parseSeasonProposal, replyStore } from "./reply-store";
+import { weekChanges } from "./revision-reader";
+import { PROPOSAL_TASK_ADDENDUM, proposeSeason, reviseFromProposal, stateWith, type SeasonProposal } from "./season-proposal";
+import { syntheticExport } from "./synthetic-athlete";
+import { writeWeekNote, type Ask } from "./week-run";
+
+const A = "user-a";
+const SUNDAY = "2027-01-24";
+const raw = syntheticExport({ asOf: SUNDAY });
+const answer = (text: string, costUsd = 0.1): CoachResult => ({ text, inputTokens: 1, outputTokens: 1, costUsd, requestId: null, manifest: {} as CoachResult["manifest"] });
+const CHANGE = "Ease the first phase.";
+
+/** The season as the week's note leaves it: carried forward by the application, and the athlete not yet asked. */
+async function carried(): Promise<CoachState> {
+  const note = JSON.stringify({ summary: "Summary.", questions: [], suggestion: null, change: CHANGE });
+  const done = await writeWeekNote({ raw, state: { intake, roadmap, shared: true }, ask: async () => answer(note, 0.04) });
+  if (done.status !== "done") throw new Error(`the note was not written: ${done.status}`);
+  return { intake, roadmap: done.roadmap, shared: true };
+}
+
+/** What the coach writes when it changes the first phase: whole phases, as the instructions ask. */
+function reply(state: CoachState, extra: Record<string, unknown> = {}, change: (phase: ReturnType<typeof phasesFrom>[number]) => Record<string, unknown> = (phase) => ({ ...phase, objective: "Ease in.", targets: { ...phase.targets, strength: Math.round((phase.targets.strength ?? 0) / 2), run: Math.round((phase.targets.run ?? 0) / 2), swim: Math.round((phase.targets.swim ?? 0) / 2) } })): string {
+  const head = headOf(state.roadmap!.roadmap);
+  const first = phasesFrom(head.intents, head.facts.start)[0]!;
+  return JSON.stringify({ id: "c2", phases: [change(first)], assumptions: ["The athlete's time stays as it is."], tradeoffs: ["I cut the first phase's strength, running and swimming by half, because the week gone by was far below plan."], ...extra });
+}
+
+const dayLabel = (ymd: string) => `d:${ymd.slice(5)}`;
+const askWith = (text: string, costUsd = 0.1) => vi.fn<Ask>(async () => answer(text, costUsd));
+
+describe("a change to the season the coach proposes", () => {
+  it("is the coach's change with its reason, the weeks as they are and as they would be, and what it was made against", async () => {
+    const state = await carried();
+    const ask = askWith(reply(state));
+    const result = await proposeSeason({ raw, state, suggestion: CHANGE, ask, day: dayLabel });
+    if (result.status !== "proposed") throw new Error(`not proposed: ${JSON.stringify(result)}`);
+    const { proposal } = result;
+    expect(result.costUsd).toBe(0.1);
+    expect(proposal.basis).toBe(basisOf(headOf(state.roadmap!.roadmap).id, intake));
+    expect(proposal.because).toEqual({ coachSuggested: CHANGE });
+    expect(proposal.preview.title).toBe("Proposed change");
+    expect(proposal.preview.lines[0]).toEqual({ tone: "ok", text: CHANGE });
+    expect(proposal.preview.lines[1]!.text).toContain("because the week gone by was far below plan");
+    expect(proposal.preview.ahead!.some((week) => week.was !== null && week.was !== week.total)).toBe(true);
+    // The phases it did not change are in the proposal as they were, so that applying it is the season with that one change.
+    const head = headOf(state.roadmap!.roadmap);
+    expect(proposal.candidate.phases).toHaveLength(phasesFrom(head.intents, head.facts.start).length);
+    expect(proposal.candidate.phases.slice(1)).toEqual(phasesFrom(head.intents, head.facts.start).slice(1));
+  });
+
+  it("shows the checks' findings the change brings to the weeks shown, with no name of a check, no more than four, and none the season already had", async () => {
+    const state = await carried();
+    const proposed = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
+    if (proposed.status !== "proposed") throw new Error("not proposed");
+    const head = headOf(state.roadmap!.roadmap);
+    const warns = proposed.proposal.preview.lines.filter((line) => line.tone === "warn");
+    expect(warns.length).toBeGreaterThan(0);
+    expect(warns.length).toBeLessThanOrEqual(4);
+    for (const { text } of warns) {
+      expect(text).not.toMatch(/^[a-z_]+\/[a-z_]+:/);
+      // Days are in the athlete's format, and each finding is about a week that is shown.
+      const days = [...text.matchAll(/d:(\d\d-\d\d)/g)].map((match) => `2027-${match[1]}`);
+      expect(days.length === 0 || days.some((day) => day >= head.facts.start && day < "2027-02-22"), text).toBe(true);
+    }
+    // The ones the season already had are not the change's.
+    const revised = reviseFromProposal(state.roadmap!, proposed.proposal, "2027-01-24");
+    if (!revised.committed) throw new Error("refused");
+    const seeded = structuredClone(state);
+    headOf(seeded.roadmap!.roadmap).warnings = headOf(revised.roadmap).warnings;
+    const again = await proposeSeason({ raw, state: seeded, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
+    if (again.status !== "proposed") throw new Error("not proposed");
+    expect(again.proposal.preview.lines.filter((line) => line.tone === "warn")).toEqual([]);
+  });
+
+  it("keeps the doses the coach gave before, for the events still to come, whatever it writes of them, and is told what the athlete did in the week gone by", async () => {
+    const state = await carried();
+    const seeded = structuredClone(state);
+    const dose = { event: "2027-04-16", modality: "hyrox" as const, minimum: { longestSessionMinutes: 60 }, recommended: { longestSessionMinutes: 90 }, basis: "assumed" as const, why: "From the event." };
+    const past = { ...dose, event: "2027-01-20", why: "From an event that has been." };
+    headOf(seeded.roadmap!.roadmap).doses = [past, dose];
+    const ask = askWith(reply(seeded));
+    const proposed = await proposeSeason({ raw, state: seeded, suggestion: CHANGE, ask, day: dayLabel });
+    if (proposed.status !== "proposed") throw new Error("not proposed");
+    expect(proposed.proposal.candidate.doses).toEqual([dose]);
+    expect(proposed.proposal.preview.lines.some((line) => /dose/i.test(line.text))).toBe(false);
+    // What the coach writes of them, an empty list or one of its own, is not taken.
+    for (const written of [[], [{ ...dose, why: "Rewritten." }]]) {
+      const again = await proposeSeason({ raw, state: seeded, suggestion: CHANGE, ask: askWith(reply(seeded, { doses: written })), day: dayLabel });
+      if (again.status !== "proposed") throw new Error("not proposed");
+      expect(again.proposal.candidate.doses).toEqual([dose]);
+    }
+    const brief = JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: { roadmap: { revising: { lived: { weekStart: string; didTotal: number }[]; yourEarlierTradeoffs?: string[] } } } } };
+    expect(brief.brief.training.roadmap.revising.lived[0]).toMatchObject({ weekStart: "2027-01-18", didTotal: expect.any(Number) });
+  });
+
+  it("is a new change when the same phases are proposed against a season that has moved on, and not the one already applied", async () => {
+    const state = await carried();
+    const proposed = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
+    if (proposed.status !== "proposed") throw new Error("not proposed");
+    const once = reviseFromProposal(state.roadmap!, proposed.proposal, "2027-01-24");
+    if (!once.committed) throw new Error("refused");
+    const again = reviseFromProposal({ ...state.roadmap!, roadmap: once.roadmap }, proposed.proposal, "2027-01-24");
+    expect(again).toMatchObject({ committed: true, duplicate: false });
+  });
+
+  it("is asked for as a change of the season with the coach's own words as the reason, with nothing of the athlete's sleep, heart rate or stress", async () => {
+    const state = await carried();
+    const ask = askWith(reply(state));
+    await proposeSeason({ raw, state, suggestion: CHANGE, ask, day: dayLabel });
+    const call = ask.mock.calls[0]![0];
+    expect(call.task).toContain(PROPOSAL_TASK_ADDENDUM);
+    expect(call.prepared.body).toContain(`"coachSuggested":"${CHANGE}"`);
+    expect(call.prepared.body).toContain('"revising"');
+    expect(call.prepared.body).not.toMatch(/sleep|hrv|restingHeartRate|restingHr|stress/i);
+  });
+
+  it("is worked out as it is applied: the weeks in the preview are the weeks the season gets", async () => {
+    const state = await carried();
+    const result = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
+    if (result.status !== "proposed") throw new Error("not proposed");
+    const head = headOf(state.roadmap!.roadmap);
+    // Applied on another day, from what was kept, the same weeks come out.
+    const revised = reviseFromProposal(state.roadmap!, JSON.parse(JSON.stringify(result.proposal)) as SeasonProposal, "2027-02-02");
+    if (!revised.committed) throw new Error(`refused: ${revised.detail.join("; ")}`);
+    expect(aheadOf(head, headOf(revised.roadmap), head.facts.start)).toEqual(result.proposal.preview.ahead);
+    expect(headOf(revised.roadmap)).toMatchObject({ parent: head.id, because: { coachSuggested: CHANGE } });
+  });
+
+  it("is nothing when the coach changes no phase or none of the weeks", async () => {
+    const state = await carried();
+    expect(await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(JSON.stringify({ id: "c", phases: [], tradeoffs: [] })), day: dayLabel })).toEqual({ status: "none", costUsd: 0.1 });
+    const same = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state, {}, (phase) => ({ ...phase }))), day: dayLabel });
+    expect(same).toEqual({ status: "none", costUsd: 0.1 });
+  });
+
+  it("is refused, with the reasons, when what the coach wrote is not whole phases or the weeks do not pass; nothing is offered", async () => {
+    const state = await carried();
+    const partial = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state, {}, (phase) => ({ ...phase, from: "2027-02-02" }))), day: dayLabel });
+    expect(partial).toMatchObject({ status: "refused", costUsd: 0.1, reasons: [expect.stringContaining("does not start where a phase starts")] });
+    const gap = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state, {}, (phase) => ({ ...phase, role: "nonsense" }))), day: dayLabel });
+    expect(gap.status).toBe("refused");
+  });
+
+  it("is a failure by its code when the model fails or its answer is not one, and what was paid for is counted", async () => {
+    const state = await carried();
+    const failing = vi.fn<Ask>(async () => { throw new CoachProviderError("over_budget", "The cap would be exceeded."); });
+    expect(await proposeSeason({ raw, state, suggestion: CHANGE, ask: failing, day: dayLabel })).toEqual({ status: "failed", code: "over_budget", costUsd: 0 });
+    expect(await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith("no", 0.07), day: dayLabel })).toEqual({ status: "failed", code: "not_read", costUsd: 0.07 });
+  });
+
+  it("takes no doses from the coach when the season has none to come, and says nothing of one the checks leave out", async () => {
+    const state = await carried();
+    const dose = { event: "2027-04-16", modality: "hyrox" as const, minimum: { longestSessionMinutes: 60 }, recommended: { longestSessionMinutes: 90 }, basis: "assumed" as const, why: "From the event." };
+    const written = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state, { doses: [dose] })), day: dayLabel });
+    if (written.status !== "proposed") throw new Error("not proposed");
+    expect(written.proposal.candidate.doses).toBeUndefined();
+    // A dose for a day that is no event is one the checks leave out, and that is not a finding about the weeks.
+    const seeded = structuredClone(state);
+    headOf(seeded.roadmap!.roadmap).doses = [{ ...dose, event: "2027-03-01" }];
+    const left = await proposeSeason({ raw, state: seeded, suggestion: CHANGE, ask: askWith(reply(seeded)), day: dayLabel });
+    if (left.status !== "proposed") throw new Error("not proposed");
+    const revised = reviseFromProposal(seeded.roadmap!, left.proposal, "2027-01-24");
+    if (!revised.committed) throw new Error("refused");
+    const allFindings = headOf(revised.roadmap).warnings;
+    expect(allFindings.some((warning) => warning.startsWith("dose left out"))).toBe(true);
+    expect(left.proposal.preview.lines.some((line) => /dose/i.test(line.text))).toBe(false);
+    // With the findings the season already had set aside, the dose is all that is left to say, and it is not said.
+    headOf(seeded.roadmap!.roadmap).warnings = allFindings.filter((warning) => !warning.startsWith("dose left out"));
+    const quiet = await proposeSeason({ raw, state: seeded, suggestion: CHANGE, ask: askWith(reply(seeded)), day: dayLabel });
+    if (quiet.status !== "proposed") throw new Error("not proposed");
+    expect(quiet.proposal.preview.lines.filter((line) => line.tone === "warn")).toEqual([]);
+  });
+
+  it("is nothing when the change moves only weeks beyond the ones the athlete is shown", async () => {
+    const state = await carried();
+    const head = headOf(state.roadmap!.roadmap);
+    const last = phasesFrom(head.intents, head.facts.start).at(-1)!;
+    const later = JSON.stringify({ id: "c", phases: [{ ...last, objective: "Later.", targets: { ...last.targets, run: (last.targets.run ?? 0) + 40, bike: (last.targets.bike ?? 0) + 40 } }], tradeoffs: ["Later."] });
+    // It is a change to the season, and to weeks that are not shown.
+    const revised = reviseFromProposal(state.roadmap!, { candidate: { id: "c", phases: [...phasesFrom(head.intents, head.facts.start).slice(0, -1), JSON.parse(later).phases[0]] }, because: {} }, "2027-01-24");
+    if (!revised.committed) throw new Error("refused");
+    expect(weekChanges(head.skeleton, headOf(revised.roadmap).skeleton, head.facts.start).length).toBeGreaterThan(0);
+    expect(await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(later), day: dayLabel })).toEqual({ status: "none", costUsd: 0.1 });
+  });
+
+  it("sends nothing of the athlete's sleep, heart rate variability, resting heart rate or stress, whatever their export holds", async () => {
+    const state = await carried();
+    const withWatchHealth = { ...raw, wellness: [...(raw["wellness"] as Record<string, unknown>[]), { date: "2027-01-23", sleep_score: 77, hrv_ms: 55, resting_hr: 49, stress_level: 31, bodyweight_kg: 85 }], garmin_daily: [{ day: "2027-01-23", sleep_score: 77, hrv: 55, resting_hr: 49, stress: 31 }] };
+    const ask = askWith(reply(state));
+    await proposeSeason({ raw: withWatchHealth, state, suggestion: CHANGE, ask, day: dayLabel });
+    expect(ask.mock.calls[0]![0].prepared.body).not.toMatch(/sleep|hrv|resting_hr|restingHr|stress/i);
+  });
+
+  it("asks nothing, and sends nothing, when the athlete has turned sharing off since the note was asked for", async () => {
+    const state = await carried();
+    const ask = askWith(reply(state));
+    expect(await proposeSeason({ raw, state: { ...state, shared: false }, suggestion: CHANGE, ask, day: dayLabel })).toEqual({ status: "stopped", reason: "not_shared" });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing without a season or a date to work from", async () => {
+    const state = await carried();
+    const ask = askWith(reply(state));
+    expect(await proposeSeason({ raw, state: { ...state, roadmap: null }, suggestion: CHANGE, ask, day: dayLabel })).toEqual({ status: "stopped", reason: "no_roadmap" });
+    expect(await proposeSeason({ raw: {}, state, suggestion: CHANGE, ask, day: dayLabel })).toEqual({ status: "stopped", reason: "no_date" });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("adds what the coach said it changed and assumed to what it said before, keeping the latest few", () => {
+    const before: RoadmapState = { roadmap: roadmap.roadmap, assumptions: ["a"], tradeoffs: Array.from({ length: 30 }, (_, i) => `t${i}`) };
+    const next = stateWith(before, roadmap.roadmap, { id: "c", phases: [], assumptions: ["a", "b"], tradeoffs: ["new"] });
+    expect(next.assumptions).toEqual(["a", "b"]);
+    expect(next.tradeoffs).toHaveLength(30);
+    expect(next.tradeoffs.at(-1)).toBe("new");
+    expect(stateWith(before, roadmap.roadmap, { id: "c", phases: [] }).tradeoffs).toEqual(before.tradeoffs);
+  });
+});
+
+async function kept() {
+  const fake = fakeClient();
+  const store = coachStore(fake.client, A);
+  const state = await carried();
+  await store.saveState({ intake, roadmap: state.roadmap!, shared: true });
+  const replies = replyStore(fake.client, fake.client, A);
+  const made = await proposeSeason({ raw, state: (await store.state())!, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
+  if (made.status !== "proposed") throw new Error("not proposed");
+  const deps: Pick<ReplyDeps, "store" | "replies" | "readExport"> = { store, replies, readExport: async () => ({ ok: false }) };
+  const keep = (noteId = "note-1", proposal: SeasonProposal = made.proposal) => replies.keepSeason({ noteId, proposal, costUsd: 0.1 });
+  return { ...fake, store, replies, deps, proposal: made.proposal, keep };
+}
+
+describe("keeping a change the coach proposed", () => {
+  it("keeps it with the note it answers, in the proposals table with no new column, and counts what asking cost as a season call", async () => {
+    const { keep, tables, replies, proposal } = await kept();
+    const { proposalId } = await keep();
+    const row = tables["coach_proposals"]![0]!;
+    expect(row).toMatchObject({ id: proposalId, user_id: A, status: "pending", basis: proposal.basis });
+    expect((row["items"] as { kind: string; noteId: string }[])[0]).toMatchObject({ kind: "season", noteId: "note-1", suggestion: CHANGE });
+    expect(tables["coach_memory"]!.map((entry) => entry["data"])).toEqual([{ costUsd: 0.1, for: "season" }]);
+    const [read] = await replies.seasonProposals("1970-01-01T00:00:00Z", 10);
+    expect(read).toMatchObject({ id: proposalId, noteId: "note-1", suggestion: CHANGE, because: { coachSuggested: CHANGE }, status: "pending" });
+    expect(await replies.seasonProposal(proposalId)).toEqual(read);
+    // A reply's own proposals are not season proposals, and the other way round.
+    expect(await replies.proposals("1970-01-01T00:00:00Z", 10)).toEqual([]);
+  });
+
+  it("replaces a change that was never answered with the newer one, and leaves a decided one as it was", async () => {
+    const { keep, tables, replies } = await kept();
+    const first = await keep("note-1");
+    await replies.decide(first.proposalId, "rejected");
+    const second = await keep("note-2");
+    const third = await keep("note-3", { ...(await kept()).proposal, suggestion: "Another change." });
+    const statuses = Object.fromEntries(tables["coach_proposals"]!.map((row) => [row["id"], row["status"]]));
+    expect(statuses[first.proposalId]).toBe("rejected");
+    expect(statuses[second.proposalId]).toBe("superseded");
+    expect(statuses[third.proposalId]).toBe("pending");
+  });
+
+  it("finds a change the athlete answered however many replies they have written since", async () => {
+    const { keep, replies, tables } = await kept();
+    const { proposalId } = await keep("note-1");
+    await replies.decide(proposalId, "rejected");
+    // The athlete's replies are kept in the same table, and are many more than the limit asked for.
+    for (let i = 0; i < 25; i++) {
+      await replies.keep({ text: `words ${i}`, noteId: null, questionId: null, quote: null, costUsd: 0, reading: "proposal", basis: "r1:x", tells: [{ kind: "note", text: "x" }], preview: { title: "Plan change", lines: [], blocked: null, ahead: null, fact: null } });
+    }
+    expect(tables["coach_proposals"]!.length).toBe(26);
+    expect((await replies.seasonProposals("1970-01-01T00:00:00Z", 3, ["approved", "rejected"])).map((entry) => entry.id)).toEqual([proposalId]);
+    expect((await replies.seasonProposals("1970-01-01T00:00:00Z", 3)).map((entry) => entry.id)).toEqual([proposalId]);
+    expect(await replies.seasonProposals("1970-01-01T00:00:00Z", 3, ["pending"])).toEqual([]);
+  });
+
+  it("refuses one too large for the table and reads back only what is a proposal", async () => {
+    const { keep, proposal, tables, replies } = await kept();
+    await expect(keep("note-1", { ...proposal, suggestion: "x".repeat(70_000) })).rejects.toThrow(/could not be read or kept/);
+    expect(tables["coach_proposals"]).toHaveLength(0);
+    const { proposalId } = await keep();
+    const row = tables["coach_proposals"]![0]!;
+    expect(parseSeasonProposal({ ...row, items: [{ kind: "season", noteId: "n", candidate: { phases: [] }, suggestion: "x", preview: {} }] })).toBeNull();
+    expect(parseSeasonProposal({ ...row, items: [{ tells: [] }] })).toBeNull();
+    const item = (row["items"] as Record<string, unknown>[])[0]!;
+    const { kind: _dropped, ...withoutKind } = item;
+    void _dropped;
+    expect(parseSeasonProposal({ ...row, items: [withoutKind] })).toBeNull();
+    expect(parseSeasonProposal({ ...row, items: [item] })).not.toBeNull();
+    expect(parseSeasonProposal({ ...row, status: "nonsense" })).toBeNull();
+    expect((await replies.seasonProposal(proposalId))!.id).toBe(proposalId);
+  });
+});
+
+describe("accepting a change the coach proposed", () => {
+  it("keeps the season with the change as its next revision, the athlete's intake as it was, and the proposal as approved", async () => {
+    const { keep, deps, store, tables } = await kept();
+    const before = (await store.state())!;
+    const { proposalId } = await keep();
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    const after = (await store.state())!;
+    expect(after.roadmap!.roadmap.revisions).toHaveLength(before.roadmap!.roadmap.revisions.length + 1);
+    // Kept as of the day it was proposed, not the day it was accepted.
+    expect(headOf(after.roadmap!.roadmap)).toMatchObject({ parent: headOf(before.roadmap!.roadmap).id, because: { coachSuggested: CHANGE }, at: "2026-12-01" });
+    expect(after.roadmap!.tradeoffs.at(-1)).toContain("far below plan");
+    expect(after.intake).toEqual(before.intake);
+    expect(after.shared).toBe(true);
+    expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
+  });
+
+  it("is applied once: asked again it is decided, and nothing more is kept", async () => {
+    const { keep, deps, store } = await kept();
+    const { proposalId } = await keep();
+    await applyRequest(deps, { proposalId });
+    const once = JSON.stringify(await store.state());
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "approved" } });
+    expect(JSON.stringify(await store.state())).toBe(once);
+  });
+
+  it("asks no model and reads no export", async () => {
+    const { keep, deps } = await kept();
+    const { proposalId } = await keep();
+    const readExport = vi.fn(async () => ({ ok: true as const, payload: raw }));
+    await applyRequest({ ...deps, readExport }, { proposalId });
+    expect(readExport).not.toHaveBeenCalled();
+  });
+
+  it("is stale, and keeps nothing, when what the athlete told the coach has changed since it was proposed", async () => {
+    const { keep, deps, store, tables } = await kept();
+    const { proposalId } = await keep();
+    await store.saveState({ intake: { ...intake, availability: { maxWeeklyMinutes: 900 } } });
+    const before = JSON.stringify(tables["coach_state"]);
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(JSON.stringify(tables["coach_state"])).toBe(before);
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("stale");
+  });
+
+  it("is stale, and keeps nothing, once another week was carried forward", async () => {
+    const { keep, deps, store, tables } = await kept();
+    const { proposalId } = await keep();
+    const state = (await store.state())!;
+    const head = headOf(state.roadmap!.roadmap);
+    // A season at a later revision: the athlete's own reply was applied, say.
+    const moved = { ...state.roadmap!, roadmap: { revisions: [...state.roadmap!.roadmap.revisions, { ...head, id: "r99", parent: head.id }] } };
+    await store.saveState({ roadmap: moved });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(headOf((await store.state())!.roadmap!.roadmap).id).toBe("r99");
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("stale");
+  });
+
+  it("keeps nothing, and says it is stale, when the state changes between being read and being written; the proposal is left for the other write to decide", async () => {
+    const { keep, deps, store, tables } = await kept();
+    const { proposalId } = await keep();
+    const racing = { ...store, state: async () => { const read = await store.state(); tables["coach_state"]![0]!["updated_at"] = "2099-01-01T00:00:00.000Z"; return read; } };
+    const roadmapBefore = JSON.stringify(tables["coach_state"]![0]!["roadmap"]);
+    expect(await applyRequest({ ...deps, store: racing }, { proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(JSON.stringify(tables["coach_state"]![0]!["roadmap"])).toBe(roadmapBefore);
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+
+  it("is stale, and keeps nothing, once the first week of the season is over, and applies until then", async () => {
+    const { keep, deps, store, tables } = await kept();
+    const { proposalId } = await keep();
+    const start = headOf((await store.state())!.roadmap!.roadmap).facts.start;
+    const roadmapBefore = JSON.stringify(tables["coach_state"]![0]!["roadmap"]);
+    expect(await applyRequest({ ...deps, today: addDaysToYmd(start, 6) }, { proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(JSON.stringify(tables["coach_state"]![0]!["roadmap"])).toBe(roadmapBefore);
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("stale");
+    const second = await keep("note-2", { ...(await kept()).proposal });
+    expect(await applyRequest({ ...deps, today: addDaysToYmd(start, 5) }, { proposalId: second.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+  });
+
+  it("is stale, and keeps nothing, when the state cannot say when it was last changed", async () => {
+    const { keep, deps, store, tables } = await kept();
+    const { proposalId } = await keep();
+    const unstamped = { ...store, state: async () => { const { updatedAt: _dropped, ...rest } = (await store.state())!; void _dropped; return rest; } };
+    const roadmapBefore = JSON.stringify(tables["coach_state"]![0]!["roadmap"]);
+    expect(await applyRequest({ ...deps, store: unstamped }, { proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(JSON.stringify(tables["coach_state"]![0]!["roadmap"])).toBe(roadmapBefore);
+  });
+
+  it("is not applied when the season no longer takes it, and stays open", async () => {
+    const { keep, deps, tables, proposal } = await kept();
+    const { proposalId } = await keep("note-1", { ...proposal, candidate: { ...proposal.candidate, phases: proposal.candidate.phases.slice(1) } });
+    const result = await applyRequest(deps, { proposalId });
+    expect(result.body).toMatchObject({ kind: "blocked" });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+
+  it("is applied even when it cannot be marked as decided afterwards", async () => {
+    const { keep, deps, store } = await kept();
+    const { proposalId } = await keep();
+    const undecided = { ...deps, replies: { ...deps.replies, decide: async () => { throw new Error("database is down"); } } };
+    expect(await applyRequest(undecided, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(headOf((await store.state())!.roadmap!.roadmap).because).toEqual({ coachSuggested: CHANGE });
+  });
+});

@@ -9,22 +9,25 @@ import type { WeekRead } from "./week-read";
 
 /**
  * The note the coach writes to the athlete when a week has gone by: what they did against the roadmap, what the weeks ahead now are, and what it would
- * like to know. It does not change the plan: the weeks are worked out by the application and a change to the season goes through the roadmap's gate.
+ * like to know. It does not change the plan: the weeks are worked out by the application, and a change the coach would make is a proposal the athlete accepts or declines, which goes through the roadmap's gate.
  */
 export const WEEKLY_NOTE_SYSTEM = [
-  "You are the athlete's coach, writing them a short note now that a week has gone by. You do not write or change the plan. Reply with one JSON object and nothing else.",
+  "You are the athlete's coach, writing them a short note now that a week has gone by. You do not change the plan yourself: when a change to it is worth making you propose it in change, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.weekly.lived is each complete week since the roadmap was last carried forward: what the roadmap had in it and what the athlete did, in minutes by modality, from their record (the app and the watch together). brief.training.weekly.ahead is the weeks the application has now worked out from where they are, by modality, with what the same week held before. brief.training.weekly.season is their events with dates and priorities, what you proposed each coming phase is for, and what you said each event asks. brief.training.weekly.held is what is in every week because someone else sets it, and unavailable the dates they said they cannot train. Memory and context hold what they told you.",
   "brief.training.weekly.read, when present, is the latest of those weeks as the application has worked it out from their record and the roadmap; the minutes are measured and the ratios derived. load is its minutes against the plan (vsPlanPct, positive above), against the mean of the four weeks ending with it (vsFourWeeks: the ratio and where it sits against the range basis.load describes) and against the larger of the two weeks before it (vsLargerOfTwoBefore, with the rise a study supports as limitPct, which basis.rise describes). modalities is each one's minutes against the plan, the week before, the larger of the two before it and the rise on that. gaps are the modalities far from their plan, the biggest first, and forNextEvent marks the one the nearest event is done in, of which an event of no particular kind has none. events are the coming events with the days to each, whether it is soon, and, when its kind is known, the minutes of the work it is done in that week against the plan. nextWeek is the first week the plan holds against what it held before and against the week gone by. The weeks ahead start from the minutes of the week they did and move toward what each phase aims for (season.phases targets), and no week rises faster than the cited limits allow on the weeks before it.",
   `brief.training.weekly.${PROGRESS_PROMPT} ${WATCH_EFFORT_PROMPT}`,
   `brief.training.weekly.${PROGRAM_PROMPT}`,
   SWIM_PROMPT,
-  "What the record shows beyond minutes, in the lifts, the program, the watch's effort and the swims, goes in the note only if it clearly moved and there are words left after the rest; leave out what did not move, a pace with nothing to compare it to, what the watch cannot say and a figure that is the same as before. A suggestion about a training max or a test goes in suggestion, which is not applied, and only when you have no load to hold.",
+  "What the record shows beyond minutes, in the lifts, the program, the watch's effort and the swims, goes in the note only if it clearly moved and there are words left after the rest; leave out what did not move, a pace with nothing to compare it to, what the watch cannot say and a figure that is the same as before. Advice about a training max or a test goes in suggestion, which is not applied, and only when you have no load to hold.",
   "The record says what happened and never why. Do not read illness, tiredness, motivation, stress, sleep or recovery into minutes: how they are is theirs to say. When a pattern needs an explanation, such as a modality they did not do in weeks it was planned, or weeks far above or below the plan, ask them in one short sentence, without saying what you would do with the answer. Ask first about the gap marked forNextEvent, then about the next biggest gap, naming the modality. Ask only about gaps: when there are none, ask nothing. Do not ask what the record already shows.",
   "The athlete sees, beside your note, their minutes by modality for the latest week against the plan, and the weeks ahead as bars with what each week was before. Do not repeat those minutes: say what they mean. State the figures that are not shown there, such as shares of the plan, ratios, minutes before and now, kilos, paces, distances, the days to an event and the weeks a point rests on, and no others. Write to the athlete in plain words, in the second person: a ratio is how many times their recent weeks the week was, and the range is said as the edge it is past. No jargon, no encouragement for its own sake, no number that is not in the payload. Say what you do not know only where it limits what you advise.",
-  'Reply {"summary": string, "questions": string[], "suggestion": string | null}. "summary" is two or three short paragraphs separated by a blank line, in all at most 90 words, in this order, leaving out whatever would not change what they do and cutting from the end. When there is no read, no complete week has gone by: give no verdict and say what the weeks ahead are. First, the week against the plan and a verdict on its size, as two separate figures: its share over or under the plan, and how many times the mean of the four weeks ending with it, with where that sits against the range in basis.load and that the range is from team-sport studies, which are uncertain; for a week within the range that is one short clause, and for a week outside it the edge it is past. That range is the only basis for calling a week large or small; never call a week safe or unsafe. Name the modality that rose most on the larger of its two weeks before only if it rose by more than limitPct, as from its minutes then to its minutes now, without naming the comparison; only a rise in running has a study behind it (basis.rise), which you then say in one short clause, and for any other modality you state the rise and say nothing of risk. When none rose by more than limitPct, name none. Second, an event marked soon: the days to it and, when its kind is known, what the work it is done in came to against the plan and what the weeks ahead hold of it; a gap marked forNextEvent is said here. What the plan holds is a target and not a verdict: never say that the athlete can or cannot do the event or prepare for it. An event not marked soon is not mentioned. Third, only when nextWeek is not what it held before (nextWeek.before) or asks much more or less than the week gone by, why: the weeks ahead start from the week they did and move toward what each phase aims for, so a week bigger or smaller than planned moves the ones after it, and no week rises faster than the cited limits allow; say what nextWeek is, what it held before and what the week gone by was. When it asks about what they did and held, leave this out. "questions" are at most two, only those whose answer would change the plan, each one short sentence, and is empty when none would. "suggestion" is a change to the season you would propose if they agree, or null, in one sentence of at most 25 words; it is not applied. When the week gone by sat above the range and nextWeek.before is lower than nextWeek.total, the suggestion is to hold that week to nextWeek.before, the minutes the plan held for it before this carry-forward, and you say that is what it is.',
+  'Reply {"summary": string, "questions": string[], "suggestion": string | null, "change": string | null}. "summary" is two or three short paragraphs separated by a blank line, in all at most 90 words, in this order, leaving out whatever would not change what they do and cutting from the end. When there is no read, no complete week has gone by: give no verdict and say what the weeks ahead are. First, the week against the plan and a verdict on its size, as two separate figures: its share over or under the plan, and how many times the mean of the four weeks ending with it, with where that sits against the range in basis.load and that the range is from team-sport studies, which are uncertain; for a week within the range that is one short clause, and for a week outside it the edge it is past. That range is the only basis for calling a week large or small; never call a week safe or unsafe. Name the modality that rose most on the larger of its two weeks before only if it rose by more than limitPct, as from its minutes then to its minutes now, without naming the comparison; only a rise in running has a study behind it (basis.rise), which you then say in one short clause, and for any other modality you state the rise and say nothing of risk. When none rose by more than limitPct, name none. Second, an event marked soon: the days to it and, when its kind is known, what the work it is done in came to against the plan and what the weeks ahead hold of it; a gap marked forNextEvent is said here. What the plan holds is a target and not a verdict: never say that the athlete can or cannot do the event or prepare for it. An event not marked soon is not mentioned. Third, only when nextWeek is not what it held before (nextWeek.before) or asks much more or less than the week gone by, why: the weeks ahead start from the week they did and move toward what each phase aims for, so a week bigger or smaller than planned moves the ones after it, and no week rises faster than the cited limits allow; say what nextWeek is, what it held before and what the week gone by was. When it asks about what they did and held, leave this out. "questions" are at most two, only those whose answer would change the plan, each one short sentence, and is empty when none would. "suggestion" is advice that is not a change to the weeks ahead, or null, in one sentence of at most 25 words. "change" is a change to the weeks ahead or the season that you propose, or null: one sentence of at most 25 words saying what you would change, in the imperative and without "if you agree". The plan stays as it is until the athlete accepts it, and the application then works the weeks out and holds them to the cited limits. Propose a change only when what they did, or what they told you, argues for it, and the summary says what it rests on; when the weeks ahead already suit what they did, change is null. brief.training.weekly.answeredChanges, when present, are changes you proposed before and what the athlete answered: do not propose again one they declined unless what they did since is a new reason, and then say what it is; one they accepted is in the weeks ahead already.',
 ].join("\n");
 
 export const WEEKLY_NOTE_TASK = "Write the athlete's note for the week that has gone by, as the system instructions describe.";
+
+/** A change the coach proposed in an earlier note, and whether the athlete accepted or declined it. */
+export type AnsweredChange = { proposedOn: string; change: string; answer: "accepted" | "declined" };
 
 export type WeeklyNoteInput = {
   /** The revision before this carry-forward and the one after it. */
@@ -37,6 +40,8 @@ export type WeeklyNoteInput = {
   progress?: ModalityProgress | null;
   /** The programs he is running in the app, as of the same day. */
   program?: readonly ProgramFacts[];
+  /** Changes the coach proposed before and what the athlete answered, latest last. */
+  answered?: readonly AnsweredChange[];
   /** The week gone by as the application reads it: its size against the plan and the athlete's own weeks, where it was far from the plan, how far the events are, and what the weeks ahead are built from. */
   read?: WeekRead | null;
 };
@@ -59,6 +64,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         today: lived.asOf,
         lived: livedForBrief(lived),
         ...(input.read ? { read: input.read } : {}),
+        ...(input.answered && input.answered.length > 0 ? { answeredChanges: input.answered } : {}),
         ahead: ahead.map((week) => {
           const earlier = before.skeleton.weeks.find((entry) => entry.weekStart === week.weekStart);
           return { weekStart: week.weekStart, kind: week.kind, ...(week.race ? { event: true } : {}), minutes: minutesOf(week.minutes), total: week.total, ...(earlier ? { before: { total: earlier.total, minutes: minutesOf(earlier.minutes) } } : {}) };
@@ -79,7 +85,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   };
 }
 
-export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null };
+export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null };
 
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -92,7 +98,7 @@ const withoutDates = (text: string) =>
  * The numbers a note states that are nowhere in what the coach was given, dates aside. A figure the coach worked out from two it was given shows here too, so this is a list to look at
  * and not a verdict: a number that is in the payload cannot have been invented by the note, though it may be the wrong one, and one that is not has to be explained by a sum.
  */
-export function numbersNotGiven(note: WeeklyNote, payload: string): string[] {
+export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: string | null }, payload: string): string[] {
   // Text is read as a person writes: 3,600 is three thousand six hundred and 4,2 is four and two tenths.
   const THOUSANDS = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
   const numbers = (text: string) => withoutDates(text).match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?/g)?.map((value) => String(Number(THOUSANDS.test(value) ? value.replaceAll(",", "") : value.replace(",", ".")))) ?? [];
@@ -105,7 +111,7 @@ export function numbersNotGiven(note: WeeklyNote, payload: string): string[] {
     else if (isRow(value)) Object.values(value).forEach(collect);
   };
   try { collect(JSON.parse(payload)); } catch { numbers(payload).forEach((entry) => given.add(entry)); }
-  return [...new Set([note.summary, ...note.questions, note.suggestion ?? ""].flatMap(numbers).filter((value) => !given.has(value)))];
+  return [...new Set([note.summary, ...note.questions, note.suggestion ?? "", note.change ?? ""].flatMap(numbers).filter((value) => !given.has(value)))];
 }
 
 /** The note as written; one that is not what was asked for is reported and not repaired. */
@@ -120,6 +126,8 @@ export function parseWeeklyNote(reply: string): { note: WeeklyNote } | { errors:
   if (typeof raw["summary"] !== "string" || raw["summary"].trim() === "") errors.push("The note has no summary.");
   if (!Array.isArray(raw["questions"]) || !raw["questions"].every((entry) => typeof entry === "string" && entry.trim() !== "")) errors.push("The questions are not a list of questions.");
   if (raw["suggestion"] !== null && raw["suggestion"] !== undefined && typeof raw["suggestion"] !== "string") errors.push("The suggestion is neither text nor null.");
+  if (raw["change"] !== null && raw["change"] !== undefined && typeof raw["change"] !== "string") errors.push("The change is neither text nor null.");
   if (errors.length > 0) return { errors };
-  return { note: { summary: (raw["summary"] as string).trim(), questions: raw["questions"] as string[], suggestion: typeof raw["suggestion"] === "string" && raw["suggestion"].trim() !== "" ? raw["suggestion"].trim() : null } };
+  const textOf = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
+  return { note: { summary: (raw["summary"] as string).trim(), questions: raw["questions"] as string[], suggestion: textOf(raw["suggestion"]), change: textOf(raw["change"]) } };
 }

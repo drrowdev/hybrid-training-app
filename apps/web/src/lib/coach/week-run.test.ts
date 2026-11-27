@@ -64,7 +64,7 @@ describe("the weekly note: the week is carried forward by the application and th
     // It asks with the weekly note's own instructions and the application's payload, for the athlete's own day.
     const call = ask.mock.calls[0]![0];
     expect(call.day).toBe(SECOND);
-    expect(call.system).toContain("You do not write or change the plan");
+    expect(call.system).toContain("You do not change the plan yourself");
     expect(call.prepared.manifest.tiers).toContain("health");
     // What the application worked out of the week goes with it, so the coach reads the verdict's figures and does not add them up.
     const weekly = (JSON.parse(call.prepared.body) as { brief: { training: { weekly: { read: { weekStart: string; load: { did: number; planned: number }; events: { daysAway: number }[] } } } } }).brief.training.weekly;

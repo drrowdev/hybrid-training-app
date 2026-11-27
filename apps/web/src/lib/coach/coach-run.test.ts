@@ -74,7 +74,7 @@ describe("writing the week's note for the athlete, and keeping it", () => {
     const memory = memoryStore(state());
     const ask = asking();
     const outcome = await runWeekNote({ store: memory.store, raw: raw("2027-01-24"), ask });
-    expect(outcome).toMatchObject({ kind: "written", costUsd: 0.3, note: { asOf: "2027-01-24", roadmap: { from: "r1", to: "r2" } } });
+    expect(outcome).toMatchObject({ kind: "written", id: "run-1", costUsd: 0.3, note: { asOf: "2027-01-24", roadmap: { from: "r1", to: "r2" } } });
     expect(ask).toHaveBeenCalledTimes(1);
     expect(memory.runs).toMatchObject([{ day: "2027-01-24", status: "done", cost: 0.3 }]);
     expect(headOf(memory.state()!.roadmap!.roadmap).id).toBe("r2");

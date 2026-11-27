@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { addDaysToYmd } from "../src/lib/dates";
 import { headOf, patchRoadmap } from "../src/lib/coach/accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf } from "../src/lib/coach/athlete-skeleton";
-import { coachConfigForApp } from "../src/lib/coach/app-config";
+import { coachConfigForApp, coachConfigForProposal } from "../src/lib/coach/app-config";
 import { coachConfigFromEnv } from "../src/lib/coach/config";
 import { assembleCoachContext } from "../src/lib/coach/context";
 import { contextInputFromExport } from "../src/lib/coach/export-input";
@@ -11,6 +11,7 @@ import { intakeToLedger } from "../src/lib/coach/intake";
 import { describeLived, livedAgainstRoadmap } from "../src/lib/coach/lived-vs-roadmap";
 import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
+import { proposeSeason } from "../src/lib/coach/season-proposal";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
 import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "../src/lib/coach/weekly-note";
 import { weekRead } from "../src/lib/coach/week-read";
@@ -21,6 +22,8 @@ import { readRoadmapState, roadmapStatePath, writeRoadmapState } from "./coach-r
 // a note on it (--consent shares health information; --garmin shares data from the athlete's Garmin account). Otherwise nothing is sent anywhere.
 // --asof=YYYY-MM-DD reads the export as it stood on that day, so a run of weeks that have since gone by can be carried forward one at a time.
 // With --routine the note is written with the routine tier as the application writes it, and not the plan tier.
+// With --declined="<change>" the coach is told the athlete declined that change a week ago, to see whether it proposes it again.
+// With --propose (and --send) the coach is then asked to turn its suggestion into a change to the season, as the application does after a note; --suggest="..." gives it the suggestion to work from instead.
 // Usage: pnpm --filter @hta/web exec tsx scripts/coach-week.ts <export.json> <intake.json> [--asof=YYYY-MM-DD] [--external-runs] [--keep] [--send [--routine] [--consent] [--garmin]]
 const args = process.argv.slice(2);
 const files = args.filter((arg) => !arg.startsWith("--"));
@@ -55,6 +58,7 @@ if (!patched.committed) {
   console.log(`\nthe roadmap stays ${head.id}: ${patched.reason} (${patched.detail.join("; ")})`);
   process.exit(patched.reason === "unchanged" ? 0 : 1);
 }
+const carried = { assumptions: state.assumptions ?? [], tradeoffs: state.tradeoffs ?? [], roadmap: patched.roadmap };
 const now = headOf(patched.roadmap);
 console.log(`\nthe roadmap carried forward: ${now.id} (${now.cause.kind}) with ${now.warnings.length} warnings${patched.duplicate ? ", the same change was kept before" : ""}`);
 
@@ -81,7 +85,7 @@ async function note(): Promise<void> {
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(option("declined") ? { answered: [{ proposedOn: addDaysToYmd(today, -7), change: option("declined")!, answer: "declined" as const }] } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: args.includes("--consent"), garmin: args.includes("--garmin") });
   const result = await askCoach(args.includes("--routine") ? coachConfigForApp(process.env) : coachConfigFromEnv(process.env, "plan"), { system: WEEKLY_NOTE_SYSTEM, task: WEEKLY_NOTE_TASK, prepared, day: today }, { ledger: memoryLedger() });
   const folder = join(process.cwd(), ".cache", "coach-run");
@@ -92,9 +96,30 @@ async function note(): Promise<void> {
   if (!("note" in read)) { console.log(`  not read: ${read.errors.join("; ")}`); return; }
   console.log(`  ${read.note.summary}`);
   for (const question of read.note.questions) console.log(`  ? ${question}`);
-  if (read.note.suggestion) console.log(`  suggestion (not applied): ${read.note.suggestion}`);
+  if (read.note.suggestion) console.log(`  suggestion (advice, not a change): ${read.note.suggestion}`);
+  if (read.note.change) console.log(`  change proposed: ${read.note.change}`);
   const strange = numbersNotGiven(read.note, prepared.body);
   console.log(`  ${read.note.summary.split(/\s+/).filter(Boolean).length} words in the note`);
   console.log(strange.length === 0 ? "  every number in the note is in what the coach was given" : `  numbers in the note that are not in what the coach was given (a sum of two that were is one): ${strange.join(", ")}`);
 }
-if (args.includes("--send")) note().catch((error: unknown) => { console.error(error instanceof Error ? error.message : "Unexpected failure."); process.exit(1); });
+async function propose(): Promise<void> {
+  const suggestion = option("suggest") ?? (() => {
+    const read = parseWeeklyNote(readFileSync(join(process.cwd(), ".cache", "coach-run", `week-note-${today}.json`), "utf8"));
+    return "note" in read ? read.note.change : null;
+  })();
+  if (!suggestion) { console.log("\nthe coach proposed no change."); return; }
+  const config = coachConfigForProposal(process.env);
+  const asked = await proposeSeason({
+    raw, state: { intake, roadmap: carried, shared: true }, suggestion, day: (ymd) => ymd,
+    ask: (call) => askCoach(config, call, { ledger: memoryLedger() }),
+  });
+  console.log(`\nthe change to the season ($${("costUsd" in asked ? asked.costUsd : 0).toFixed(2)}): ${asked.status}`);
+  if (asked.status === "refused") for (const reason of asked.reasons) console.log(`  refused: ${reason}`);
+  if (asked.status === "failed" || asked.status === "stopped") console.log(`  ${"code" in asked ? asked.code : asked.reason}`);
+  if (asked.status !== "proposed") return;
+  const { preview, candidate } = asked.proposal;
+  for (const line of preview.lines) console.log(`  ${line.tone === "warn" ? "!" : "-"} ${line.text}`);
+  for (const week of preview.ahead ?? []) console.log(`  ${week.weekStart} ${week.kind.padEnd(8)} ${String(week.was ?? "-").padStart(4)} -> ${String(week.total).padStart(4)}  ${Object.entries(week.minutes).map(([key, minutes]) => `${key} ${minutes}`).join(", ")}`);
+  console.log(`  phases written: ${candidate.phases.map((phase) => `${phase.role} ${phase.from}..${phase.until}`).join("; ")}`);
+}
+if (args.includes("--send")) note().then(() => (args.includes("--propose") ? propose() : undefined)).catch((error: unknown) => { console.error(error instanceof Error ? error.message : "Unexpected failure."); process.exit(1); });

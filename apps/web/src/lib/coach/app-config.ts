@@ -22,3 +22,14 @@ export function coachConfigForApp(env: Record<string, string | undefined>): Azur
   const cap = named ? named : String(DEFAULT_MONTHLY_CAP_USD);
   return coachConfigFromEnv({ COACH_ROUTINE_TIMEOUT_MS: String(APP_CALL_TIMEOUT_MS), ...env, COACH_DAILY_CAP_USD: cap }, "routine");
 }
+
+/** The most output the model has to rewrite the phases of a season, thinking included: a real revision took a few thousand tokens. */
+export const PROPOSAL_OUTPUT_TOKENS = 16_000;
+
+/**
+ * The configuration for a change to the season the coach proposes: the routine tier as a note has, and the time the request has left for it. It is asked once: a retry would be given the whole time
+ * again, and the request is not.
+ */
+export function coachConfigForProposal(env: Record<string, string | undefined>, timeoutMs: number = APP_CALL_TIMEOUT_MS): AzureConfig {
+  return { ...coachConfigForApp(env), maxOutputTokens: PROPOSAL_OUTPUT_TOKENS, timeoutMs, maxRetries: 0 };
+}
