@@ -284,12 +284,30 @@ question was not asked again in 12 of 12 runs (HYROX shortfall answered: 0 of 3 
 answered: 0 of 3; HYROX answered and then changed their mind: 0 of 3), while a question left unanswered was asked again every time (3 of 3
 in each of its controls), so the memory is not just silencing questions. A statement about the weeks ahead was used: a trip on 14 to 18
 December was in the note in 3 of 3 runs, and "I want HYROX back at full volume" in 3 of 3. A standalone statement of a sore knee, with and
-without a later one saying it was fine, was in none of 6 notes: the note is 90 words and the coach chose other things, so what the athlete
-says reaches the plan through the changes the reply flow applies and not through the note. Without any conversation the same prompt
+without a later one saying it was fine, was in none of 6 notes: the note is 90 words and the coach chose other things (see "An injury, pain
+or illness stays open" below for what changed). Without any conversation the same prompt
 proposed no change in 6 of 6 runs; with one, in the 15 runs where nothing in it argued for a change, it proposed one in 4 (all of them
 trimming lifting after the 1.62 times week, which the replay below finds the carry-forward raises the weeks after). No case was untouched
 by what was chosen: the wording was tuned on the first four, a sentence that pushed the coach to change things was removed after it showed
 in 7 of 15 runs, the earlier summaries were dropped after a run of 6 of 18, and the final shape was measured once on all seven.
+
+**An injury, pain or illness stays open until the athlete says it has ended.** The prompt used to say that what the athlete wrote that the
+weeks ahead depend on, an injury among them, is said or asked about. On the owner's week of 24 November a knee that was sore two weeks
+before, with nothing since, was not mentioned in 0 of 7 notes, and a shoulder in the same position in 0 of 3: both question slots went to
+the HYROX and strength gaps. Only the athlete says how they are (DC-P4), so a statement of theirs about an injury, pain or illness is now
+open until a later one ends it, whether or not the weeks ahead change for it, and the first of the note's questions asks how it is now.
+Nothing in code decides what is a health statement; the coach reads it. Measured with the real model on the owner's week of 24 November, one fixed conversation per case
+(same harness, the routine tier): a first wording that left the choice between a question and a mention got the knee in 5 of 6 notes and
+the held-out shoulder in 1 of 3; the wording kept (the first question asks how it is) asked in all 14 notes with an open statement: knee 4
+of 4 and shoulder 4 of 4, which the wording was tuned on, and a lower back (3 of 3) and a wrist (3 of 3), which it was not. A statement
+the athlete later ended was not asked about in 9 of 9 notes (knee, shoulder, a cold, a calf, the last held out); a statement that is not
+about the body (busy at work) and a conversation with no statements of theirs raised no health question in 6 of 6. What guards the earlier
+behaviour held: an answered question was not asked again in 12 of 12; the work trip was in the note and proposed as an absence in 3 of
+3; a change was proposed in 3 of 15 notes with nothing arguing for one, against 4 of 15 before. One case went the other way: after the
+athlete answered the knee question three days earlier, the note said what they had said in 3 of 3 and asked again in 1. A statement that
+answers a question of the coach's (a shoulder that "settles" given as the reason for swimming) is asked about as well. The kept wording
+took 47 runs, about $2.4, and about 110 runs with the baselines and the first wording, about $5.5; they are kept on the machine that ran
+them. Not verified: a statement older than the last three notes or the last twelve of the athlete's words, which the note is no longer given.
 
 ## A change the coach proposes
 
