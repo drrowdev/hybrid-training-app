@@ -95,6 +95,7 @@ export function noteView(over: Partial<NoteView> = {}): NoteView {
     ahead: ahead(),
     questions: QUESTIONS.map((question) => ({ ...question, answered: false })),
     suggestion: { text: "Hold off on a hard bench test until after the race.", dismissed: false },
+    unmatched: [],
     ...over,
   };
 }

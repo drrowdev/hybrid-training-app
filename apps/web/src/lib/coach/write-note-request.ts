@@ -6,6 +6,7 @@ import type { CoachStore } from "./coach-store";
 import { storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
 import { exportDay } from "./effort-facts";
+import { completeWeeks } from "./lived-vs-roadmap";
 import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import type { ReplyStore } from "./reply-store";
 import { proposeSeason } from "./season-proposal";
@@ -24,6 +25,8 @@ export type NoteRequestDeps = {
   now?: Date;
   /** A day as the athlete reads one, for saying when the next note is ready. */
   weekday?: DayLabel;
+  /** Brings what the coach reads up to date before it reads it, and says why it could not: a note is not written from data that is out of date. */
+  freshen?: () => Promise<{ ok: true } | { ok: false; code: string }>;
   /** Where a change to the season the coach proposes in its note is kept, written with the athlete's own client, and the athlete's date format for what it says. Without it no change is proposed. */
   proposing?: { replies: ReplyStore; day: DayLabel };
 };
@@ -74,8 +77,16 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
     if (error instanceof CoachConfigError) return { status: 503, body: { kind: "not_set_up" } };
     throw error;
   }
-  const exported = await deps.readExport();
+  let exported = await deps.readExport();
   if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
+  // Only a note that can be written is written from fresh data: while no week of the plan is over the answer does not depend on Garmin, and is given as it is.
+  const today = exportDay(exported.payload);
+  if (deps.freshen && state.roadmap && today && completeWeeks(headOf(state.roadmap.roadmap), today).length > 0) {
+    const fresh = await deps.freshen().catch((): { ok: false; code: string } => ({ ok: false, code: "error" }));
+    if (!fresh.ok) return { status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: fresh.code } };
+    exported = await deps.readExport();
+    if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
+  }
   const answered = deps.proposing ? await answeredChanges(deps.proposing.replies) : [];
 
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger: storedLedger(deps.store) });
@@ -87,7 +98,6 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   }
   // Nothing new is that no week of the plan is over yet: the day its first week ends is the day a note can be written of it.
   if (outcome.kind === "nothing_new" && state.roadmap && deps.weekday) {
-    const today = exportDay(exported.payload);
     const over = addDaysToYmd(headOf(state.roadmap.roadmap).facts.start, 6);
     if (today && over > today) return { status: 200, body: { ...body, readyOn: deps.weekday(over) } };
   }

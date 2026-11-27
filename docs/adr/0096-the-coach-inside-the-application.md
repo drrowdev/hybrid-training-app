@@ -74,7 +74,10 @@ applied, the coach being off, and the 44 px touch floor.
 their own client, and the page model (`page-model.ts`, pure and tested) turns them into what is drawn: the newest note, up to
 six earlier ones, the season from the kept roadmap, and a line for a failed run or a reached limit. Writing a note is
 `POST /api/coach/note`; the browser is told what happened and never the note, which it reads back from where it is kept. A
-request that is not shared, not configured or failed is one line on the page. While a run is open the page asks for what the
+request that is not shared, not configured or failed is one line on the page. When a week of the plan is over, no note has been
+written since it ended and nothing else is to be said (a failure, the limit, a note being written), the page says "This week's
+note isn't written yet." A figure the note states that is not in what the coach was given (`numbersNotGiven`, kept with every
+note) is listed under it as "Not matched to your record: 40, 12.5" (a figure the coach worked out from two it was given is listed too, so this is a list to look at and not a verdict). While a run is open the page asks for what the
 coach has kept every six seconds, so a note written from another device arrives without a reload. The note records the latest
 complete week, by modality, so the page draws it as bars rather than the coach repeating the minutes.
 
@@ -209,6 +212,25 @@ before then the note says when it is ready and a reply is worked out against the
 where the season starts, so that a trip that ended since is still in its week and a reply that changes no week changes none.
 (They are two tests that agree because the season's first week starts where the season does.)
 
+**The activities are brought up to date first.** The daily Garmin sync runs at 05:30 UTC and the note is written on Sunday evening,
+so the week's last day, or anything after the morning's sync, was not in the record: the note judged an undercounted week and the
+plan started from it, a week too low. When a week of the plan is over (`completeWeeks`, the rule the run itself uses to find
+a week to write of), a request for the athlete the Garmin key belongs to (`GARMIN_PERSONAL_USER_ID`, compared without regard to case)
+runs the sync (`syncOwnerGarmin`, the cron's own run, which re-reads the last three days) and reads the export again. If the key is
+missing or has lapsed, or Garmin refuses or fails, no note is written and nothing is asked: the answer is `stopped` with
+`data_not_fresh` and the sync's status code, the page says "Couldn't update from Garmin. Try again later.", and the cron answers
+500 with the code in `detail`. While no week is over the answer is the same whatever Garmin says (it needs no activity), and for any
+other athlete there is nothing of Garmin's to bring up to date. A press on a day that already has its note still syncs first, as
+the day's claim is made after it. Not yet seen in production: the first run that does it is the one on Sunday 6 December.
+
+**A note is kept only over the state it was written from.** The model call takes about half a minute, and `coach_finish_note`
+writes the roadmap it is given without looking at what is there, so a change made meanwhile (an applied change to the season, for
+one) would be overwritten by the roadmap the note was written from. Before keeping the note the run reads the state again; if its
+`updated_at` is not the one it started from, nothing is kept, what the call cost is counted, and the run fails with
+`state_changed` ("The plan changed while the note was being written. Try again."), so that the next try writes the note again.
+That leaves the time between that read and the write; closing it needs the function itself to check `updated_at`, which is a
+migration.
+
 **Found.** A week above the range lifts the weeks after it: the first planned week (495 minutes) is above
 the week that was 1.62 times the mean, because the weeks ahead start from the week that was lived. Whether the plan should
 step from a week above the range is the coach's to propose and the athlete's to accept (see "A change the coach proposes"),
@@ -295,8 +317,8 @@ or each Sunday's session signs the athlete out of the browser; and a pending pas
 **Failure is visible.** The route answers 500 when the week is not as it should be: no personal account named, a session
 that could not be made (`no_user`, `no_link`, `no_session`, each with the service's own code in `detail` and never its
 message, which can carry the address), a failure of the note (the button's codes), a coach that is missing or stopped for a
-reason other than the athlete not having shared, or a session that could not be ended (`sessionEnded: false`, with the note
-still reported). A note written, one not due yet, one already written and an athlete who has not shared are 200; when the note has a change the response says what came of asking for it (`proposal`: `made`, `none`, `refused`, `failed`, `skipped`), and that does not make the run fail. Nothing
+reason other than the athlete not having shared (including data that could not be brought up to date, `data_not_fresh`, with
+the sync's code in `detail`), or a session that could not be ended (`sessionEnded: false`, with the note still reported). A note written, one not due yet, one already written and an athlete who has not shared are 200; when the note has a change the response says what came of asking for it (`proposal`: `made`, `none`, `refused`, `failed`, `skipped`), and that does not make the run fail. Nothing
 else is kept of a failed run, so the record is Vercel's runtime log, one `coach_note` line a run. The sign-in could not be exercised
 against production from a development machine. It was checked on 27 November: the single-session setting is off and a manual
 "Run" of the cron on the day answered `nothing_new`, which is only said after the session was made and the export read with it.

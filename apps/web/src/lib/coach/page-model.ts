@@ -92,6 +92,7 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
     ahead: aheadView(ahead, labels.day),
     questions: note.questions.map((text, i) => ({ id: `q${i}`, text, answered: answered.has(`q${i}`) })),
     suggestion: advice ? { text: advice, dismissed: dismissed === run.id } : null,
+    unmatched: note.numbersNotGiven ?? [],
   };
 }
 
@@ -123,6 +124,9 @@ export type Conversation = { replies: readonly StoredReply[]; proposals: readonl
 
 /** What a change that no longer holds is said to be. */
 export const STALE_REPLY = "The plan has changed since. Send it again.";
+
+/** What the page says when a week of the plan is over and its note has not been written. */
+export const NOTE_OVERDUE = "This week's note isn't written yet.";
 
 /** What a change to the season that no longer holds is said to be. */
 export const STALE_SEASON = "The plan has changed since this was proposed.";
@@ -182,6 +186,10 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const resumes = labels.day(firstOfNextMonth(input.today));
   const limitReached = input.spentUsd >= input.capUsd;
   const writing = latest?.status === "running" && input.now.getTime() - Date.parse(latest.createdAt) < STALE_RUN_MS;
+  // A week of the plan is over, and no note has been written since it ended: the note is due.
+  const head = input.state.roadmap ? headOf(input.state.roadmap.roadmap) : null;
+  const weekEnds = head ? addDaysToYmd(head.facts.start, 6) : null;
+  const overdue = enabled && weekEnds !== null && weekEnds < input.today && !(newest && newest.note.asOf >= weekEnds);
   const failed = latest && latest.status === "failed" && (!newest || Date.parse(latest.createdAt) > Date.parse(newest.createdAt)) ? latest : null;
 
   const thread: ThreadItem[] = [];
@@ -204,6 +212,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   if (input.conversation) thread.push(...conversationItems(input.conversation, input.basis ?? null, labels));
   if (failed) thread.push({ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) });
   else if (limitReached && enabled) thread.push({ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) });
+  else if (overdue && !writing) thread.push({ kind: "notice", id: "overdue", tone: "plain", text: NOTE_OVERDUE });
   if (writing) thread.push({ kind: "typing", id: "typing" });
   if (!enabled) thread.push({ kind: "off", id: "off" });
 

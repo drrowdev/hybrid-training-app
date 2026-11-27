@@ -8,6 +8,9 @@ const coachStore = vi.fn(() => ({ marker: "store" }));
 const replyStore = vi.fn<(client: unknown, admin: unknown, userId: string) => unknown>(() => ({ marker: "replies" }));
 const coachLabels = vi.fn<(profile: unknown) => { day: (ymd: string) => string }>(() => ({ day: (ymd) => `L:${ymd}` }));
 const buildPersonalExport = vi.fn();
+const syncOwnerGarmin = vi.fn<(input: { env: unknown; userId: string; client: (apiKey: string) => unknown; store: unknown }) => Promise<unknown>>(async () => ({ ok: true, synced: true }));
+const createGarminClient = vi.fn((options: { apiKey: string }) => ({ marker: "garmin", ...options }));
+const garminStore = vi.fn<(client: unknown, userId: string) => unknown>(() => ({ marker: "garmin store" }));
 const verifyOtp = vi.fn();
 const createSupabaseClient = vi.fn(() => ({ auth: { verifyOtp } }));
 const admin = { auth: { admin: { marker: "admin" } } };
@@ -18,6 +21,9 @@ vi.mock("@/lib/coach/scheduled-note", () => ({ runScheduledNote }));
 vi.mock("@/lib/coach/reply-store", () => ({ replyStore }));
 vi.mock("@/lib/coach/labels", () => ({ coachLabels }));
 vi.mock("@/lib/export/personal-export", () => ({ buildPersonalExport }));
+vi.mock("@/lib/garmin/owner-sync", () => ({ syncOwnerGarmin }));
+vi.mock("@/lib/garmin/client", () => ({ createGarminClient }));
+vi.mock("@/lib/garmin/store", () => ({ garminStore }));
 vi.mock("@supabase/supabase-js", () => ({ createClient: createSupabaseClient }));
 
 const USER = "11111111-2222-3333-4444-555555555555";
@@ -87,10 +93,23 @@ describe("GET /api/cron/coach-note", () => {
       await call();
       return runScheduledNote.mock.calls[0]![0] as {
         session: { admin: unknown; exchange: (hash: string) => Promise<unknown>; clientFor: (token: string) => unknown };
+        freshen: () => Promise<unknown>;
         readExport: (session: { client: unknown; user: unknown }) => Promise<unknown>;
         proposing: (session: { client: unknown; user: unknown }) => Promise<{ replies: unknown; day: (ymd: string) => string }>;
       };
     };
+
+    it("brings their Garmin activities up to date with the service role, for the account the environment names", async () => {
+      vi.stubEnv("GARMIN_PERSONAL_API_KEY", "the-garmin-key");
+      const deps = await wired();
+      syncOwnerGarmin.mockResolvedValue({ ok: false, code: "rate_limited" });
+      expect(await deps.freshen()).toEqual({ ok: false, code: "rate_limited" });
+      const input = syncOwnerGarmin.mock.calls[0]![0];
+      expect(input).toMatchObject({ env: process.env, userId: USER });
+      expect(garminStore).toHaveBeenCalledWith(admin, USER);
+      expect(input.store).toEqual({ marker: "garmin store" });
+      expect(input.client("the-garmin-key")).toMatchObject({ marker: "garmin", apiKey: "the-garmin-key" });
+    });
 
     it("reads the export with the athlete's own client and not the service role's", async () => {
       buildPersonalExport.mockResolvedValue({ ok: true, payload: { a: 1 } });

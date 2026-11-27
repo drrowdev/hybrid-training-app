@@ -118,6 +118,17 @@ describe("writing the week's note for the athlete, and keeping it", () => {
     expect(await memory.store.spentInMonth("2027-01-24")).toBeCloseTo(0.7);
   });
 
+  it("keeps nothing over a change made to the state while the note was being written, counts what the call cost, and leaves the next try to write it", async () => {
+    const memory = memoryStore(state());
+    let stamp = "t1";
+    const stamped: CoachStore = { ...memory.store, state: async () => { const held = await memory.store.state(); return held && { ...held, updatedAt: stamp }; } };
+    const turnsOff = vi.fn<Ask>(async () => { stamp = "t2"; return answer(NOTE, 0.3); });
+    expect(await runWeekNote({ store: stamped, raw: raw("2027-01-24"), ask: turnsOff })).toEqual({ kind: "failed", code: "state_changed", costUsd: 0.3 });
+    expect(memory.runs).toMatchObject([{ status: "failed", error: "state_changed", cost: 0.3 }]);
+    expect(headOf(memory.state()!.roadmap!.roadmap).id).toBe("r1");
+    expect(await runWeekNote({ store: stamped, raw: raw("2027-01-24"), ask: asking() })).toMatchObject({ kind: "written" });
+  });
+
   it("counts what the call cost when the note could not be kept, and keeps no roadmap", async () => {
     const memory = memoryStore(state());
     memory.failures.finish = true;

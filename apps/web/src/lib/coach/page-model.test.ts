@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
-import { coachPageOf, firstSentence, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_REPLY, STALE_SEASON, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
+import { coachPageOf, firstSentence, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_REPLY, STALE_SEASON, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
 import type { StoredNothing, StoredProposal, StoredReply, StoredSeasonProposal } from "./reply-store";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
@@ -43,7 +43,7 @@ const done = (id: string, asOf: string, over: Partial<StoredNote> = {}): Done =>
 const run = (id: string, status: CoachRunView["status"], createdAt: string, error: string | null = null): CoachRunView => ({ id, forDay: createdAt.slice(0, 10), status, note: null, costUsd: 0, error, createdAt });
 
 const input = (over: Partial<CoachPageInput> = {}): CoachPageInput => ({
-  state: { roadmap: roadmap(), shared: true }, notes: [], latest: null, today: "2027-01-26", spentUsd: 1, capUsd: 5, seen: null, dismissed: null, labels, now: new Date("2027-01-26T18:30:00Z"), ...over,
+  state: { roadmap: roadmap(), shared: true }, notes: [], latest: null, today: "2027-01-22", spentUsd: 1, capUsd: 5, seen: null, dismissed: null, labels, now: new Date("2027-01-26T18:30:00Z"), ...over,
 });
 const kinds = (model: ReturnType<typeof coachPageOf>) => model.thread.map((item) => item.kind);
 
@@ -184,6 +184,32 @@ describe("the coach page", () => {
     expect(limited.thread).toEqual([{ kind: "notice", id: "limit", tone: "warn", text: "Monthly limit reached. Notes resume 02-01." }]);
     expect(coachPageOf(input({ spentUsd: 4.99 })).status.tone).toBe("ok");
     expect(kinds(coachPageOf(input({ spentUsd: 5, state: { roadmap: roadmap(), shared: false } })))).toEqual(["off"]);
+  });
+
+  it("says when a week of the plan is over and no note has been written since, and not otherwise", () => {
+    // The plan starts on Monday 18 January: its first week is over at the end of Sunday the 24th.
+    const overdue = (over: Partial<CoachPageInput>) => coachPageOf(input({ today: "2027-01-25", ...over })).thread.some((item) => item.kind === "notice" && item.id === "overdue");
+    expect(overdue({})).toBe(true);
+    expect(coachPageOf(input({ today: "2027-01-25" })).thread.find((item) => item.id === "overdue")).toMatchObject({ kind: "notice", tone: "plain", text: NOTE_OVERDUE });
+    // On the last day it is not yet due, and a note written since the week ended is the note.
+    expect(overdue({ today: "2027-01-24" })).toBe(false);
+    expect(overdue({ notes: [done("n", "2027-01-24")] })).toBe(false);
+    // A note of an earlier week is not.
+    expect(overdue({ notes: [done("n", "2027-01-17")] })).toBe(true);
+    // Not while one is being written, after a failure that says more, when the limit is reached, when the coach is off or when there is no season.
+    expect(overdue({ latest: run("r", "running", "2027-01-25T18:20:00Z"), now: new Date("2027-01-25T18:30:00Z") })).toBe(false);
+    expect(overdue({ latest: run("f", "failed", "2027-01-25T18:00:00Z", "timeout") })).toBe(false);
+    expect(overdue({ spentUsd: 5 })).toBe(false);
+    expect(overdue({ state: { roadmap: roadmap(), shared: false } })).toBe(false);
+    expect(overdue({ state: { roadmap: null, shared: true } })).toBe(false);
+  });
+
+  it("says the figures a note states that are not in the record, and nothing when there are none", () => {
+    const view = (over: Partial<StoredNote>) => noteViewOf(done("n", "2027-01-26", over), labels, null);
+    expect(view({ numbersNotGiven: ["40", "12.5"] }).unmatched).toEqual(["40", "12.5"]);
+    expect(view({ numbersNotGiven: [] }).unmatched).toEqual([]);
+    // A note kept before the list was kept has none.
+    expect(view({ numbersNotGiven: undefined as unknown as string[] }).unmatched).toEqual([]);
   });
 
   it("leaves out the season when there is no roadmap", () => {
