@@ -1,5 +1,5 @@
 import { addDaysToYmd } from "../dates";
-import { headOf, overwritePhases, phasesFrom, reviseRoadmap, type AcceptedRoadmap, type Because, type Patched, type Revision } from "./accepted-roadmap";
+import { headOf, overwritePhases, phasesFrom, reviseRoadmap, type Because, type Patched, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
@@ -14,7 +14,8 @@ import { aheadOf, basisOf } from "./reply";
 import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
 import { stableId, type RoadmapCandidate } from "./roadmap-candidate";
-import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
+import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
+import { CHECK_REASON, scopeLine, stateWith } from "./season-state";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import type { DayLabel } from "@/components/coach/coach-view";
 
@@ -40,15 +41,8 @@ export type Proposed =
   | { status: "failed"; code: string; costUsd: number }
   | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "no_event" };
 
-/**
- * What the athlete reads of a change is what the coach says it changed, so the coach is asked to write that for them: short, and only about the change. Left to the system instructions, which are
- * for a whole season, it explained the rest of the season too.
- */
-export const PROPOSAL_TASK_ADDENDUM = "The athlete reads tradeoffs as the reason for this change before they accept or decline it. Write at most three short sentences there, in plain words, only about what you changed and why, and which of their weeks it rests on. Leave out what stays as it is, what you did not change, and anything about the rest of the season.";
-
-/** How many of what the coach said it changed, and what it assumed, the season keeps: the latest, so that what it said before is still in front of it without the list growing for ever. */
-const KEPT_SAYINGS = 30;
-const latest = (earlier: readonly string[], added: readonly string[] | undefined): string[] => [...new Set([...earlier, ...(added ?? [])])].slice(-KEPT_SAYINGS);
+export { CHECK_REASON, scopeLine, stateWith };
+export { PROPOSAL_TASK_ADDENDUM };
 
 /**
  * The season with the proposal in it as its next revision, worked out against the season as it stands and not against the day: what is previewed and what is applied are the same working, so
@@ -62,11 +56,6 @@ export function reviseFromProposal(state: RoadmapState, proposal: Pick<SeasonPro
     candidate: proposal.candidate, because: proposal.because,
   });
 }
-
-/** The season state once a proposal is in: the revised roadmap, with what the coach said it changed and assumed added to what it said before. */
-export const stateWith = (state: RoadmapState, roadmap: AcceptedRoadmap, candidate: RoadmapCandidate): RoadmapState => ({
-  roadmap, assumptions: latest(state.assumptions, candidate.assumptions), tradeoffs: latest(state.tradeoffs, candidate.tradeoffs),
-});
 
 /** The most findings of the checks a proposal shows: the ones that bear on the weeks it shows, and no more. */
 const MAX_FINDINGS = 4;
@@ -86,14 +75,6 @@ function newFindings(head: Revision, now: Revision): string[] {
   return now.warnings.filter((warning) => !head.warnings.includes(warning) && !warning.startsWith("dose left out") && shown(warning)).slice(0, MAX_FINDINGS);
 }
 
-/** How many weeks a change moves and through which day, which is more than the weeks drawn: working the weeks out again moves the ones after them too. */
-export function scopeLine(head: Revision, now: Revision): string | null {
-  const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
-  const last = moved.at(-1);
-  if (!last) return null;
-  return `${moved.length} ${moved.length === 1 ? "week changes" : "weeks change"}, through ${addDaysToYmd(last.weekStart, 6)}.`;
-}
-
 /** The most of the checks' reasons a change that cannot be applied says, and the most of each. */
 const MAX_REASONS = 2;
 const MAX_REASON_CHARS = 200;
@@ -103,9 +84,6 @@ export function refusalText(reasons: readonly string[], day: DayLabel): string {
   const said = reasons.slice(0, MAX_REASONS).map((reason) => withDays(reason.replace(/^[a-z_]+\/[a-z_]+: /, "").slice(0, MAX_REASON_CHARS), day).replace(/[.\s]+$/, ""));
   return said.length > 0 ? `${said.join("; ")}.` : "The weeks it makes do not pass the checks.";
 }
-
-/** What a check of the weeks says begins with its name, as `progression/acute: `; what is said of phases that are not whole does not, and is addressed to the coach. */
-export const CHECK_REASON = /^[a-z_]+\/[a-z_]+: /;
 
 /**
  * A change a check of the weeks refused, as the athlete is shown it: what the coach would change and why, and the reason it cannot be applied. There is nothing to apply and nothing is drawn. A refusal

@@ -53,12 +53,14 @@ export function factOf(ahead: readonly AheadWeekInput[], day: DayLabel): Preview
   return best ? { label: `Week of ${day(best.weekStart)}`, value: `${best.was} \u2192 ${best.total} min` } : null;
 }
 
-/** The lines of a reading: what was taken, then what was refused and why, what the coach still needs to know, and what to look at before applying. */
+/** The lines of a reading: what was taken, then the coach's reasons for the season it drew again and how much it moves, what was refused and why, what the coach still needs to know, and what to look at before applying. */
 export function readingLines(considered: Considered, unclear: readonly string[], dayLabel: DayLabel): PreviewRecord["lines"] {
   const day = labelled(dayLabel);
   const dated = (text: string) => text.replace(ISO, (iso) => day(iso));
   return [
     ...considered.taken.map((tell) => ({ tone: "ok" as const, text: tellLine(tell, day) })),
+    ...considered.reasons.map((text) => ({ tone: "ok" as const, text: dated(text) })),
+    ...(considered.scope ? [{ tone: "ok" as const, text: dated(considered.scope) }] : []),
     ...considered.refused.map(({ tell, reason }) => ({ tone: "warn" as const, text: `${tellLine(tell, day)}: ${dated(reason)}` })),
     ...unclear.map((text) => ({ tone: "ask" as const, text: dated(text) })),
     ...considered.warnings.map((text) => ({ tone: "warn" as const, text })),

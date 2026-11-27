@@ -46,21 +46,24 @@ export const phasesFrom = (phases: readonly PhaseIntent[], start: string): Phase
  * end where one ends, and may be more or fewer than the phases they stand in for. Every other phase is the same phase, so the numbers the coach did not decide to change
  * cannot drift in the copying, and a phase is never cut short, which would make its weeks climb faster to the same target. What results is read like any candidate: a gap, an
  * overlap or a plan that does not end at the last event is refused by `checkCandidate`.
+ * When the athlete's events changed, the plan's end moved with them: `end` is the day it now ends, and a change may then end on it, even inside a phase, start the day after the last phase ends,
+ * and the phases that start after it are no longer part of the plan.
  */
-export function overwritePhases(current: readonly PhaseIntent[], changes: readonly PhaseIntent[]): { phases: PhaseIntent[] } | { errors: string[] } {
+export function overwritePhases(current: readonly PhaseIntent[], changes: readonly PhaseIntent[], plan: { end?: string } = {}): { phases: PhaseIntent[] } | { errors: string[] } {
   const runs: { from: string; until: string }[] = [];
   for (const change of [...changes].sort((a, b) => a.from.localeCompare(b.from))) {
     const last = runs.at(-1);
     if (last && change.from <= addDaysISO(last.until, 1)) last.until = change.until > last.until ? change.until : last.until;
     else runs.push({ from: change.from, until: change.until });
   }
+  const appended = plan.end !== undefined && current.length > 0 ? addDaysISO(current.at(-1)!.until, 1) : undefined;
   const errors = runs.flatMap((run) => [
-    ...(current.some((phase) => phase.from === run.from) ? [] : [`The change from ${run.from} to ${run.until} does not start where a phase starts: write the whole phase.`]),
-    ...(current.some((phase) => phase.until === run.until) ? [] : [`The change from ${run.from} to ${run.until} does not end where a phase ends: write the whole phase.`]),
+    ...(current.some((phase) => phase.from === run.from) || run.from === appended ? [] : [`The change from ${run.from} to ${run.until} does not start where a phase starts: write the whole phase.`]),
+    ...(current.some((phase) => phase.until === run.until) || run.until === plan.end ? [] : [`The change from ${run.from} to ${run.until} does not end where a phase ends: write the whole phase.`]),
   ]);
   if (errors.length > 0) return { errors };
   const taken = new Set<string>();
-  const kept = current.filter((phase) => !runs.some((run) => run.from <= phase.from && phase.until <= run.until));
+  const kept = current.filter((phase) => (plan.end === undefined || phase.from <= plan.end) && !runs.some((run) => run.from <= phase.from && phase.from <= run.until));
   for (const phase of kept) taken.add(phase.id);
   const added = changes.map((phase): PhaseIntent => {
     let id = phase.id;

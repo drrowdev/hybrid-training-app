@@ -15,6 +15,10 @@ const preview: PreviewRecord = {
   ahead: [{ weekStart: "2026-12-07", kind: "build", total: 295, was: 445, minutes: { run: 100 } }],
 };
 const proposal = { reading: "proposal" as const, basis: "r4:abc", tells: [tell], preview };
+const redraw = {
+  candidate: { id: "c2", phases: [{ id: "n1", role: "build" as const, from: "2026-12-07", until: "2026-12-20", objective: "Build.", basis: "assumed" as const, targets: { run: 100 } }], tradeoffs: ["Moved the taper."] },
+  because: { athleteSaid: "The race is a week later" },
+};
 const base = { text: "I'm away 7 to 13 December", noteId: "run-1", questionId: "q0", quote: "Can you travel?", costUsd: 0.0123 };
 const roadmap = { roadmap: { revisions: [{ id: "r5" }] }, assumptions: [], tradeoffs: [] } as unknown as RoadmapState;
 
@@ -105,6 +109,58 @@ describe("what the coach keeps of the conversation", () => {
     // Only what the athlete said is what they said: an entry the app made on the same topic is not.
     tables["coach_memory"]!.push({ id: "z", user_id: A, kind: "action", topic: REPLY_TOPIC, source: "app", recorded_at: "2026-11-02T00:00:00.000Z", data: { text: "app text" } });
     expect((await store.replies(SINCE, 20)).map((reply) => reply.text)).toEqual([base.text]);
+  });
+
+  it("keeps the season the coach drew again for the events with the proposal it belongs to, and reads it back with what it was asked for", async () => {
+    const { store, tables } = setup();
+    const { proposalId } = await store.keep({ ...base, ...proposal, redraw });
+    expect((tables["coach_proposals"]![0]!["items"] as { redraw: unknown }[])[0]!.redraw).toEqual(redraw);
+    expect(await store.proposal(proposalId!)).toMatchObject({ id: proposalId, tells: [tell], preview, redraw });
+    // A proposal that needed none has none.
+    const plain = await store.keep({ ...base, ...proposal });
+    expect((await store.proposal(plain.proposalId!))).not.toHaveProperty("redraw");
+    expect((tables["coach_proposals"]![1]!["items"] as Record<string, unknown>[])[0]).not.toHaveProperty("redraw");
+  });
+
+  it("refuses a proposal too large for the table before anything is written, and does not apply one whose season is damaged", async () => {
+    const { store, tables } = setup();
+    await expect(store.keep({ ...base, ...proposal, redraw: { ...redraw, candidate: { ...redraw.candidate, tradeoffs: ["x".repeat(70_000)] } } })).rejects.toThrow("could not be read or kept");
+    expect(tables["coach_proposals"]).toHaveLength(0);
+    expect(tables["coach_memory"]).toHaveLength(0);
+
+    await store.keep({ ...base, ...proposal, redraw });
+    const row = tables["coach_proposals"]![0]!;
+    const item = (row["items"] as Record<string, unknown>[])[0]!;
+    const read = (kept: unknown) => parseProposal({ ...row, items: [{ ...item, redraw: kept }] });
+    expect(read(redraw)).toMatchObject({ redraw });
+    expect(read({ ...redraw, because: { athleteSaid: "  ", coachSuggested: 5 } })).toMatchObject({ redraw: { candidate: redraw.candidate, because: {} } });
+    for (const damaged of [{ candidate: { id: "c2", phases: [] } }, { candidate: { id: "c2" } }, { candidate: "x" }, {}, "x", null, 5]) expect(read(damaged), JSON.stringify(damaged)).toBeNull();
+  });
+
+  it("reads a kept redraw as it is shown: its phases are phases, what the coach said is a few short sentences, and what does not meet that is not applied", async () => {
+    const { store, tables } = setup();
+    await store.keep({ ...base, ...proposal, redraw });
+    const row = tables["coach_proposals"]![0]!;
+    const item = (row["items"] as Record<string, unknown>[])[0]!;
+    const read = (kept: unknown) => parseProposal({ ...row, items: [{ ...item, redraw: kept }] });
+    const phase = redraw.candidate.phases[0]!;
+    const candidate = (over: Record<string, unknown>) => ({ ...redraw, candidate: { ...redraw.candidate, ...over } });
+    // What is not a list of text is none, and what is too long or too many is cut to what is shown.
+    for (const said of ["a sentence", { no: 1 }, 5, null]) expect(read(candidate({ tradeoffs: said, assumptions: said }))!.redraw!.candidate).toMatchObject({ tradeoffs: [], assumptions: [] });
+    const wordy = read(candidate({ tradeoffs: [...Array.from({ length: 8 }, (_, index) => `${index}${"x".repeat(600)}`), 4, null], assumptions: ["Fine.", {}, "  "] }))!.redraw!.candidate;
+    expect(wordy.tradeoffs).toHaveLength(6);
+    expect(wordy.tradeoffs!.every((saying) => saying.length === 500)).toBe(true);
+    expect(wordy.assumptions).toEqual(["Fine."]);
+    const long = read(candidate({ phases: [{ ...phase, id: "i".repeat(200), objective: "o".repeat(900) }] }))!.redraw!.candidate.phases[0]!;
+    expect([long.id.length, long.objective.length]).toEqual([80, 300]);
+    // A phase that is nothing, has no targets or no day, or carries minutes that are not numbers is a season that is not applied, and so is a damaged digest read as none.
+    const { targets: _dropped, ...noTargets } = phase;
+    void _dropped;
+    for (const damaged of [null, "x", [], { ...phase, targets: "x" }, { ...phase, targets: { run: "a lot" } }, { ...phase, until: "2027-13-01" }, { ...phase, from: 5 }, { ...phase, objective: 5 }, noTargets]) {
+      expect(read(candidate({ phases: [phase, damaged] })), JSON.stringify(damaged)).toBeNull();
+    }
+    expect(read({ ...redraw, digest: "ab12" })!.redraw!.digest).toBe("ab12");
+    expect(read({ ...redraw, digest: 5 })!.redraw).not.toHaveProperty("digest");
   });
 
   it("reads a kept preview with its weeks and figure only when they are what they should be", () => {

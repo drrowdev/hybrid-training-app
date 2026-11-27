@@ -117,8 +117,31 @@ them again against the current state, and writes intake and roadmap together in 
 basis (the head revision plus a hash of the canonical intake; jsonb reorders keys) is no longer the current one is marked
 stale and the page says "The plan has changed since. Send it again." A write that loses to another one (a second tab applying the same change) is not decided, so the other's approval stands. Not now rejects it.
 
-**Held back, with the reason said.** A reply that would move or add an event is stopped ("the season has to be redrawn")
-with no Apply. A reply is not worked out against a season that a week has gone by since: a real run showed the
+**An event that moved, was added or was dropped.** A reply that adds, removes or moves an event, or says what to build towards,
+cannot be carried by the season as it is. The reading is worked out as before, and then the coach is asked once to draw the season
+again for the events as the athlete told them (`season-redraw.ts`): the revision brief with the told intake's facts, the athlete's
+own words as the reason (`because.athleteSaid`), and the phases the coach changes written whole. A change may now start the day after
+the old last phase and end on the new last event, and phases past the last event are dropped (`overwritePhases` with `end`; without it
+the function is as it was). What an event asks (its dose) stays as it was for every event on the same day and is the coach's to say
+only for an event that is new or has moved; none is kept for an event that is gone. The weeks a reply's season is worked out from are
+the ones the season was (`recent` and `level` of the head), not the export's of the day, so that what is shown is what is applied on
+another day; and the weeks previewed are kept as a digest, and a redraw is applied only if it still comes to them. The card is the
+usual one, with the coach's reasons and how many weeks the change moves. It is kept in the proposal (`items[0].redraw`, no migration),
+read back through a validator that drops what is damaged, applied by the same `keepTold` as any reading (intake and season together,
+only if the state is as it was read) and passes the same checks as a revision. If the coach's answer cannot be read, the season cannot
+be worked out or too little of the request is left, the reading says "The season couldn't be redrawn for this change." with no Apply,
+and both calls are counted. It is asked only while the athlete shares, and is not asked for a change that is not an event (a trip is
+still a stop in the plan).
+
+**Checked** on the owner's season on 24 November with the real model: moving the Doubles from 20 December to 10 January and dropping
+the 300 km ride each gave a season that passed the checks in 2 of 2 runs, with the events as told and Apply ready (about 70 seconds and
+$0.15 for the redraw, $0.02 for the reading); a trip asked for no redraw. "I've signed up for a 10 km race on 14 February" was answered
+by the interpreter with a question about its priority, as before, and so was not redrawn. Not verified: Apply on production data, and a
+refusal by a check of the weeks (the weeks are held to the bounds first, and none was refused in these runs). An independent review found
+a crash on an answer that was well-formed and not a season, with the cost lost, and a preview that could differ from what is applied on
+another day; both are fixed and have tests.
+
+**Held back, with the reason said.** A reply is not worked out against a season that a week has gone by since: a real run showed the
 carry-forward mixing into the preview (400 to 495 minutes), so once a week of the season is over, which is when its note
 can be written, the reply stops with "A week has gone by since the last note. Write this week's note first." before the
 model is asked, and the words stay in the field. Until then, through the first week of the season, a reply is worked out
@@ -400,8 +423,8 @@ week as 1.62 times the mean and proposes a trim in some runs.
 
 ## Not built yet
 
-An event move and the first roadmap written in the application (the season redrawn in the application): a reply that moves
-or adds an event is still stopped, and the machinery in "A change the coach proposes" is what it will use. The weekly layout of sessions
+The first roadmap written in the application, and an event the athlete names without its priority (a bare answer such as "B" has no
+question for it to answer). The weekly layout of sessions
 (ADR 0091 is paste-in only and has not been applied to a hosted database). Trimming old roadmap revisions.
 
 ## Evidence

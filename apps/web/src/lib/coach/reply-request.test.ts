@@ -3,11 +3,16 @@ import { headOf } from "./accepted-roadmap";
 import type { StoredNote } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
-import { CoachProviderError, type CoachResult } from "./provider";
+import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provider";
+import { REDRAW_FAILED } from "./reply";
 import { applyRequest, tellRequest, type ReplyDeps } from "./reply-request";
-import { intake, raw, roadmap, weeks } from "./reply-fixtures";
+import { hyroxRedraw, intake, moveHyrox, raw, REASON, roadmap, unusableRedraws, weeks } from "./reply-fixtures";
+import { WEEK_GONE_BY } from "./reply-text";
 import { replyStore } from "./reply-store";
+import { ROADMAP_SYSTEM } from "./roadmap-ask";
+import { syntheticExport } from "./synthetic-athlete";
 import type { Tell } from "./tell";
+import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 
 const A = "user-a";
 const ENV = { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "secret-key" };
@@ -81,7 +86,11 @@ describe("a reply to the coach", () => {
     const { deps, tables, ask } = await setup();
     ask.mockResolvedValue(answer(reading([{ kind: "remove-event", date: "2027-04-16" }])));
     expect((await tellRequest(deps, { text: "Drop the HYROX" })).body.kind).toBe("previewed");
-    expect((tables["coach_proposals"]![0]!["items"] as { preview: { title: string; blocked: string } }[])[0]!.preview).toMatchObject({ title: "Can't apply yet", blocked: expect.stringContaining("redrawn") });
+    expect((tables["coach_proposals"]![0]!["items"] as { preview: { title: string; blocked: string } }[])[0]!.preview).toMatchObject({ title: "Can't apply yet", blocked: REDRAW_FAILED });
+    // The season was asked for once and the coach's answer was not one, and both calls are counted.
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(tables["coach_memory"]!.filter((row) => row["kind"] === "action").map((row) => row["data"])).toEqual([{ costUsd: 0.04, for: "reply" }]);
+    expect(tables["coach_proposals"]![0]!["items"]).not.toContainEqual(expect.objectContaining({ redraw: expect.anything() }));
   });
 
   it("reads an answer against the question the coach asked, as it was kept and not as the browser says it was", async () => {
@@ -231,7 +240,7 @@ describe("applying a change the athlete was shown", () => {
     ask.mockResolvedValue(answer(reading([{ kind: "remove-event", date: "2027-04-16" }])));
     const made = await tellRequest(deps, { text: "Drop the HYROX" });
     const result = await applyRequest(deps, { proposalId: idOf(made) });
-    expect(result).toEqual({ status: 200, body: { kind: "blocked", reason: expect.stringContaining("redrawn") } });
+    expect(result).toEqual({ status: 200, body: { kind: "blocked", reason: REDRAW_FAILED } });
     expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
     expect(tables["coach_state"]![0]!["intake"]).toEqual(intake);
   });
@@ -249,5 +258,152 @@ describe("applying a change the athlete was shown", () => {
     const { deps, tables, proposalId } = await proposed();
     expect(await applyRequest({ ...deps, readExport: async () => ({ ok: false }) }, { proposalId })).toEqual({ status: 503, body: { kind: "failed", code: "export" } });
     expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+});
+
+describe("a reply that moves an event", () => {
+  const MOVED = "The HYROX is a week later";
+  type Second = (call: Parameters<NonNullable<ReplyDeps["ask"]>>[1], providerDeps: ProviderDeps) => Promise<CoachResult>;
+  const billing = async (call: { day: string }, providerDeps: ProviderDeps, result: CoachResult) => { await providerDeps.ledger.addUsd(call.day, result.costUsd); return result; };
+
+  /** The athlete's reading of the words is the first call and the coach's drawing of the season the second, and each is billed as it is asked. */
+  async function moving(second: Second = (call, providerDeps) => billing(call, providerDeps, answer(hyroxRedraw(), 0.1))) {
+    const context = await setup();
+    context.ask.mockImplementation(async (_config, call, providerDeps) => (call.system === ROADMAP_SYSTEM ? second(call, providerDeps) : billing(call, providerDeps, answer(reading(moveHyrox)))));
+    return context;
+  }
+  const costs = (tables: Record<string, Record<string, unknown>[]>) => tables["coach_memory"]!.filter((row) => row["kind"] === "action").map((row) => row["data"]);
+  const itemOf = (tables: Record<string, Record<string, unknown>[]>) => (tables["coach_proposals"]![0]!["items"] as { redraw?: { candidate: { phases: { id: string }[] }; because: unknown }; preview: { title: string; lines: { tone: string; text: string }[]; blocked: string | null; ahead: unknown[] | null } }[])[0]!;
+
+  it("is drawn again by the coach, kept with the weeks it comes to and the coach's reason, and both calls are counted", async () => {
+    const { deps, tables, ask } = await moving();
+    const result = await tellRequest(deps, { text: MOVED });
+    expect(result.body).toEqual({ kind: "previewed", proposalId: tables["coach_proposals"]![0]!["id"] });
+    expect(shown(result.body)).not.toContain(REASON);
+    const item = itemOf(tables);
+    expect(item.preview).toMatchObject({ title: "Plan change", blocked: null });
+    expect(item.preview.lines.map((line) => line.text)).toEqual(["Remove the event on d:04-16", "Add HYROX Open on d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect(item.preview.ahead!.length).toBeGreaterThan(0);
+    expect(item.redraw).toMatchObject({ because: { athleteSaid: MOVED } });
+    expect(item.redraw!.candidate.phases.map((phase) => phase.id)).toContain("n2");
+    // The reading is the routine tier's short answer, and the season gets the output a revision needs and no more time than the request has, asked once.
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[1]![0]).toMatchObject({ maxOutputTokens: 16_000, maxRetries: 0 });
+    expect(ask.mock.calls[1]![0].timeoutMs).toBeLessThanOrEqual(120_000);
+    expect(costs(tables)).toEqual([{ costUsd: 0.12, for: "reply" }]);
+  });
+
+  it("keeps what they told the coach and the season drawn for it together when it is applied, and asks no model", async () => {
+    const { deps, tables, ask, store } = await moving();
+    const proposalId = idOf(await tellRequest(deps, { text: MOVED }));
+    const before = (await store.state())!;
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    const after = (await store.state())!;
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(((after.intake["goals"] as { events: { date: string }[] }).events).map((event) => event.date)).toEqual(["2027-04-23", "2027-06-06"]);
+    const head = headOf(after.roadmap!.roadmap);
+    expect(after.roadmap!.roadmap.revisions).toHaveLength(before.roadmap!.roadmap.revisions.length + 1);
+    expect(head).toMatchObject({ parent: headOf(before.roadmap!.roadmap).id, because: { athleteSaid: MOVED } });
+    expect(head.facts.events.map((event) => event.date)).toEqual(["2027-04-23", "2027-06-06"]);
+    expect(head.intents.map((phase) => phase.id)).toContain("n1");
+    expect(after.roadmap!.tradeoffs).toEqual([REASON]);
+    expect(after.shared).toBe(true);
+    expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
+  });
+
+  it("is stale, and keeps nothing, when what they had told the coach or the season has changed since it was drawn", async () => {
+    for (const change of ["intake", "season"] as const) {
+      const { deps, tables, store } = await moving();
+      const proposalId = idOf(await tellRequest(deps, { text: MOVED }));
+      const state = (await store.state())!;
+      if (change === "intake") await store.saveState({ intake: { ...state.intake, availability: { maxWeeklyMinutes: 900 } } });
+      else {
+        const head = headOf(state.roadmap!.roadmap);
+        await store.saveState({ roadmap: { ...state.roadmap!, roadmap: { revisions: [...state.roadmap!.roadmap.revisions, { ...head, id: "r99", parent: head.id }] } } });
+      }
+      const kept = JSON.stringify(tables["coach_state"]);
+      expect(await applyRequest(deps, { proposalId }), change).toEqual({ status: 200, body: { kind: "stale" } });
+      expect(JSON.stringify(tables["coach_state"]), change).toBe(kept);
+      expect(tables["coach_proposals"]![0]!["status"], change).toBe("stale");
+    }
+  });
+
+  it("is not applied once the first week of the season is over, and stays open for the week's note to carry the season forward", async () => {
+    const { deps, tables } = await moving();
+    const proposalId = idOf(await tellRequest(deps, { text: MOVED }));
+    const before = JSON.stringify(tables["coach_state"]);
+    const later = { ...deps, readExport: async () => ({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) }) };
+    expect(await applyRequest(later, { proposalId })).toEqual({ status: 200, body: { kind: "blocked", reason: WEEK_GONE_BY } });
+    expect(JSON.stringify(tables["coach_state"])).toBe(before);
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+
+  it("is shown as one the season could not be redrawn for, with nothing to apply, and still counts both calls, when the coach's answer is refused or its call fails after it was billed", async () => {
+    const outside = JSON.parse(hyroxRedraw()) as { phases: { from: string }[] };
+    outside.phases[0]!.from = "2027-04-07";
+    const refused = await moving((call, providerDeps) => billing(call, providerDeps, answer(hyroxRedraw({ phases: outside.phases }), 0.05)));
+    expect((await tellRequest(refused.deps, { text: MOVED })).body.kind).toBe("previewed");
+    expect(itemOf(refused.tables)).toMatchObject({ preview: { title: "Can't apply yet", blocked: REDRAW_FAILED } });
+    expect(itemOf(refused.tables).redraw).toBeUndefined();
+    expect(costs(refused.tables)).toEqual([{ costUsd: 0.07, for: "reply" }]);
+
+    const failed = await moving(async (call, providerDeps) => { await providerDeps.ledger.addUsd(call.day, 0.04); throw new CoachProviderError("bad_response", "The reply was empty or cut short."); });
+    expect((await tellRequest(failed.deps, { text: MOVED })).body.kind).toBe("previewed");
+    expect(itemOf(failed.tables).preview).toMatchObject({ title: "Can't apply yet", blocked: REDRAW_FAILED });
+    expect(costs(failed.tables)).toEqual([{ costUsd: 0.06, for: "reply" }]);
+    expect(await applyRequest(failed.deps, { proposalId: failed.tables["coach_proposals"]![0]!["id"] })).toEqual({ status: 200, body: { kind: "blocked", reason: REDRAW_FAILED } });
+  });
+
+  it("is not drawn again when too little of the request is left, and is given what is left when there is", async () => {
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValueOnce(0).mockReturnValue(REQUEST_BUDGET_MS - MIN_PROPOSAL_MS + 1);
+      const late = await moving();
+      expect((await tellRequest(late.deps, { text: MOVED })).body.kind).toBe("previewed");
+      expect(late.ask).toHaveBeenCalledTimes(1);
+      expect(itemOf(late.tables).preview).toMatchObject({ blocked: REDRAW_FAILED });
+      expect(costs(late.tables)).toEqual([{ costUsd: 0.02, for: "reply" }]);
+
+      clock.mockReset();
+      clock.mockReturnValueOnce(0).mockReturnValue(REQUEST_BUDGET_MS - 90_000);
+      const enough = await moving();
+      await tellRequest(enough.deps, { text: MOVED });
+      expect(enough.ask.mock.calls[1]![0].timeoutMs).toBe(90_000);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("is shown as one the season could not be redrawn for, and still counts both calls, when the coach's answer is well shaped and is not a season; nothing is thrown", async () => {
+    for (const [what, text] of unusableRedraws()) {
+      const { deps, tables } = await moving((call, providerDeps) => billing(call, providerDeps, answer(text, 0.05)));
+      expect((await tellRequest(deps, { text: MOVED })).body.kind, what).toBe("previewed");
+      expect(itemOf(tables).preview, what).toMatchObject({ title: "Can't apply yet", blocked: REDRAW_FAILED });
+      expect(itemOf(tables).redraw, what).toBeUndefined();
+      expect(costs(tables), what).toEqual([{ costUsd: 0.07, for: "reply" }]);
+    }
+  });
+
+  it("says it failed, keeps nothing of the words, and counts what the model was billed, when the reading is lost to an error", async () => {
+    // The only event left is one they are not racing, which the planner cannot build a season for: an error the reading does not meet.
+    const lost: Tell[] = [{ kind: "remove-event", date: "2027-04-16" }, { kind: "remove-event", date: "2027-06-06" }, { kind: "add-event", name: "Fun run", date: "2027-05-01", priority: "C" }];
+    const { deps, tables, ask } = await setup();
+    ask.mockImplementation(async (_config, call, providerDeps) => { await providerDeps.ledger.addUsd(call.day, 0.03); return answer(reading(lost), 0.03); });
+    expect(await tellRequest(deps, { text: "Only the fun run is left" })).toEqual({ status: 200, body: { kind: "failed", code: "error" } });
+    expect(tables["coach_proposals"]).toHaveLength(0);
+    expect(tables["coach_memory"]!.map((row) => [row["kind"], row["data"]])).toEqual([["action", { costUsd: 0.03, for: "reply" }]]);
+    // Nor does a failure to keep what it cost turn into one.
+    const failing = await setup();
+    failing.ask.mockImplementation(async (_config, call, providerDeps) => { await providerDeps.ledger.addUsd(call.day, 0.03); return answer(reading(lost), 0.03); });
+    failing.failing.add("coach_memory");
+    expect(await tellRequest(failing.deps, { text: "Only the fun run is left" })).toEqual({ status: 200, body: { kind: "failed", code: "error" } });
+  });
+
+  it("keeps nothing of a season too large for the table, says it could not keep it, and counts both calls", async () => {
+    const huge = { event: "2027-04-23", modality: "hyrox", minimum: { longestSessionMinutes: 60 }, recommended: { longestSessionMinutes: 90 }, basis: "assumed", why: "x".repeat(70_000) };
+    const { deps, tables } = await moving((call, providerDeps) => billing(call, providerDeps, answer(hyroxRedraw({ doses: [huge] }), 0.1)));
+    expect(await tellRequest(deps, { text: MOVED })).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
+    expect(tables["coach_proposals"]).toHaveLength(0);
+    expect(costs(tables)).toEqual([{ costUsd: 0.12, for: "reply" }]);
   });
 });

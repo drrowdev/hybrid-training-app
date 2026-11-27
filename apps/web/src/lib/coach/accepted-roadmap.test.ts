@@ -1112,6 +1112,28 @@ describe("changing a roadmap the coach proposed, for a reason the athlete gave",
     expect(errors([change("n9", "2026-12-21", "2027-01-10"), change("n10", "2026-12-28", "2027-01-03")])).toBe("");
     expect(checkCandidate({ id: "x", phases: written(current, [change("n9", "2026-12-21", "2027-01-10"), change("n10", "2026-12-28", "2027-01-03")]) }, FACTS).join(" ")).toMatch(/does not follow/);
   });
+  it("lets the plan end on a new last event when the athlete's events changed: a change may start after the old end and end on the new one, and the phases past it are dropped", () => {
+    const current = candidate().phases;
+    const target = { strength: 70, run: 30, hyrox: 30, swim: 40, bike: 20 };
+    const change = (id: string, from: string, until: string, role: PhaseIntent["role"] = "build"): PhaseIntent => ({ id, role, from, until, objective: "changed", targets: target, basis: "derived" });
+    const result = (changes: PhaseIntent[], end?: string) => overwritePhases(current, changes, end ? { end } : {});
+    const ids = (value: ReturnType<typeof overwritePhases>) => ("phases" in value ? value.phases.map((entry) => entry.id) : value.errors);
+    // A later last event: the change starts the day after the old end and ends on the new one, which only a plan that says it now ends there allows.
+    const later = [change("x1", "2027-07-10", "2027-07-18"), change("x2", "2027-07-19", "2027-08-01", "taper")];
+    expect(ids(result(later))).toEqual([expect.stringMatching(/does not start where a phase starts/), expect.stringMatching(/does not end where a phase ends/)]);
+    expect(ids(result(later, "2027-08-01"))).toEqual([...current.map((entry) => entry.id), "x1", "x2"]);
+    // An earlier one: the change ends on it inside a phase, takes that phase's place, and the phases after it are gone.
+    const inside = current.find((entry) => entry.from <= "2027-04-16" && "2027-04-16" <= entry.until)!;
+    const earlier = result([change("y1", inside.from, "2027-04-16", "taper")], "2027-04-16");
+    expect("phases" in earlier && earlier.phases.map((entry) => entry.id)).toEqual([...current.filter((entry) => entry.until < inside.from).map((entry) => entry.id), "y1"]);
+    expect("phases" in earlier && earlier.phases.at(-1)!.until).toBe("2027-04-16");
+    expect(checkCandidate({ id: "x", phases: "phases" in earlier ? earlier.phases : [] }, { ...FACTS, events: EVENTS.filter((event) => event.date <= "2027-04-16") })).toEqual([]);
+    // Phases past the new end that no change covers are dropped too, and one that starts or ends elsewhere is still refused.
+    const kept = result([change("y2", current[0]!.from, current[0]!.until)], "2027-04-16");
+    expect("phases" in kept && kept.phases.every((entry) => entry.from <= "2027-04-16")).toBe(true);
+    expect(ids(result([change("y3", "2027-07-12", "2027-08-01")], "2027-08-01")).join(" ")).toMatch(/does not start where a phase starts/);
+    expect(ids(result([change("y4", "2027-07-10", "2027-07-31")], "2027-08-01")).join(" ")).toMatch(/does not end where a phase ends/);
+  });
   it("keeps only the phases still to come from the start, the one under way continuing from it", () => {
     const phases = head().intents;
     const ahead = phasesFrom(phases, "2026-12-21");

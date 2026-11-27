@@ -45,6 +45,12 @@ export const ROADMAP_SYSTEM = [
 export const roadmapTask = (task: { today: string; start: string; to: string }): string =>
   `Write the roadmap from ${task.start} to ${task.to} as the system instructions describe. Today is ${task.today}.`;
 
+/**
+ * What the athlete reads of a change is what the coach says it changed, so the coach is asked to write that for them: short, and only about the change. Left to the system instructions, which are
+ * for a whole season, it explained the rest of the season too.
+ */
+export const PROPOSAL_TASK_ADDENDUM = "The athlete reads tradeoffs as the reason for this change before they accept or decline it. Write at most three short sentences there, in plain words, only about what you changed and why, and which of their weeks it rests on. Leave out what stays as it is, what you did not change, and anything about the rest of the season.";
+
 export type RoadmapBriefInput = {
   today: string;
   facts: RoadmapFacts;

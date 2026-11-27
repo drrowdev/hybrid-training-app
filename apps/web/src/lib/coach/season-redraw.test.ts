@@ -1,0 +1,136 @@
+import { describe, expect, it, vi } from "vitest";
+import { headOf, phasesFrom } from "./accepted-roadmap";
+import { CoachProviderError, type CoachResult } from "./provider";
+import { MODALITIES } from "./progression-eval";
+import { AS_OF, hyroxRedraw, intake, intakeOf, moveHyrox, raw, roadmap, unusableRedraws } from "./reply-fixtures";
+import type { EventDose } from "./roadmap-candidate";
+import { PROPOSAL_TASK_ADDENDUM } from "./roadmap-ask";
+import { redrawSeason } from "./season-redraw";
+import { syntheticExport } from "./synthetic-athlete";
+import { applyTell, type Tell } from "./tell";
+import type { Ask } from "./week-run";
+
+const SAID = "The HYROX is a week later";
+const answer = (text: string, costUsd = 0.1): CoachResult => ({ text, inputTokens: 1, outputTokens: 1, costUsd, requestId: null, manifest: {} as CoachResult["manifest"] });
+const asking = (text: string, costUsd = 0.1) => vi.fn<Ask>(async () => answer(text, costUsd));
+const state = { intake, roadmap, shared: true };
+const toldOf = (tells: readonly Tell[]): Record<string, unknown> => tells.reduce((acc, tell) => applyTell(acc, tell, AS_OF), intake as Record<string, unknown>);
+const redraw = (ask: Ask, over: Partial<Parameters<typeof redrawSeason>[0]> = {}) => redrawSeason({ raw, state, told: toldOf(moveHyrox), said: SAID, ask, ...over });
+const dose = (event: string, why: string, modality: EventDose["modality"] = "hyrox"): EventDose => ({ event, modality, minimum: { longestSessionMinutes: 60 }, recommended: { longestSessionMinutes: 90 }, basis: "assumed", why });
+type Sent = { brief: { training: { roadmap: { events: { date: string }[]; earlierDoses?: { event: string }[]; recentWeeksMinutes: { weeks: unknown[] }; revising: { current: { from: string }[]; athleteSaid: string } } } } };
+const sentTo = (ask: ReturnType<typeof asking>) => (JSON.parse(ask.mock.calls[0]![0].prepared.body) as Sent).brief.training.roadmap;
+const head = headOf(roadmap.roadmap);
+const current = phasesFrom(head.intents, head.facts.start);
+
+describe("drawing the season again for events that changed", () => {
+  it("asks the coach against the events as the athlete told them, in their words, for the phases it changes, and stands those in for the whole phases they replace", async () => {
+    const ask = asking(hyroxRedraw());
+    const result = await redraw(ask);
+    if (result.status !== "redrawn") throw new Error(`not redrawn: ${JSON.stringify(result)}`);
+    expect(result.costUsd).toBe(0.1);
+    expect(result.redraw.because).toEqual({ athleteSaid: SAID });
+    expect(result.redraw.candidate.phases.map((phase) => phase.id)).toEqual(["p0", "p1", "p2", "p3", "p4", "n1", "n2", "p7", "p8", "p9"]);
+    expect(result.redraw.candidate.tradeoffs).toHaveLength(1);
+    const call = ask.mock.calls[0]![0];
+    expect(call.task).toContain("from 2027-01-18 to 2027-06-06");
+    expect(call.task).toContain(PROPOSAL_TASK_ADDENDUM);
+    const sent = sentTo(ask);
+    expect(sent.events.map((event) => event.date)).toEqual(["2027-04-23", "2027-06-06"]);
+    expect(sent.revising).toMatchObject({ athleteSaid: SAID, current: current.map((phase) => ({ from: phase.from })) });
+  });
+
+  it("draws the season to the last event that is raced, and not to one the athlete only fits in", async () => {
+    const ask = asking(hyroxRedraw());
+    await redraw(ask, { told: toldOf([...moveHyrox, { kind: "add-event", name: "Fun ride", date: "2027-09-04", eventKind: "ride", priority: "C" }]) });
+    const task = ask.mock.calls[0]![0].task;
+    expect(task).toContain("to 2027-06-06");
+    expect(task).not.toContain("2027-09-04");
+  });
+
+  it("leaves the phases as they are when the coach writes none, and takes what it writes as the whole season when there were no phases to leave", async () => {
+    const result = await redraw(asking(JSON.stringify({ id: "c", phases: [], tradeoffs: ["Nothing else needs to move."] })));
+    expect(result).toMatchObject({ status: "redrawn", redraw: { candidate: { phases: current, tradeoffs: ["Nothing else needs to move."] } } });
+    const baseline = structuredClone(roadmap);
+    headOf(baseline.roadmap).intents = [];
+    const whole = await redraw(asking(JSON.stringify({ id: "c", phases: current })), { state: { ...state, roadmap: baseline } });
+    expect(whole).toMatchObject({ status: "redrawn", redraw: { candidate: { phases: current } } });
+  });
+
+  it("draws a season that ends on a later event, or on an earlier one, which the phases it replaces do not", async () => {
+    const last = current.at(-1)!;
+    const ride: Tell = { kind: "add-event", name: "Ride", date: "2027-09-04", eventKind: "ride", priority: "B" };
+    const after = [
+      { ...last, id: "a1", role: "recovery", from: "2027-06-07", until: "2027-06-13", objective: "Recover." },
+      { ...last, id: "a2", role: "taper", from: "2027-06-14", until: "2027-09-04", objective: "Ride." },
+    ];
+    const later = await redraw(asking(JSON.stringify({ id: "c", phases: after })), { told: toldOf([ride]) });
+    expect(later).toMatchObject({ status: "redrawn" });
+    expect(later.status === "redrawn" && later.redraw.candidate.phases.map((phase) => [phase.id, phase.until])).toEqual([...current.map((phase) => [phase.id, phase.until]), ["a1", "2027-06-13"], ["a2", "2027-09-04"]]);
+
+    const taper = current.find((phase) => phase.id === "p5")!;
+    const earlier = await redraw(asking(JSON.stringify({ id: "c", phases: [{ ...taper, id: "r1", until: "2027-04-16" }] })), { told: toldOf([{ kind: "remove-event", date: "2027-06-06" }]) });
+    expect(earlier.status === "redrawn" && earlier.redraw.candidate.phases.map((phase) => [phase.id, phase.until])).toEqual([...current.slice(0, 5).map((phase) => [phase.id, phase.until]), ["r1", "2027-04-16"]]);
+  });
+
+  it("is refused, with the reasons, when what the coach wrote is not whole phases, and is still paid for", async () => {
+    const taper = current.find((phase) => phase.id === "p5")!;
+    const result = await redraw(asking(JSON.stringify({ id: "c", phases: [{ ...taper, from: "2027-04-07" }] }), 0.07));
+    expect(result).toMatchObject({ status: "refused", costUsd: 0.07, reasons: [expect.stringContaining("does not start where a phase starts")] });
+  });
+
+  it("keeps what an event asks as it was for every event on the same day, whatever the coach writes of it, takes the coach's for an event that is new or has moved, and keeps none for an event that is gone", async () => {
+    const seeded = structuredClone(roadmap);
+    headOf(seeded.roadmap).doses = [dose("2027-04-16", "From the old day."), dose("2027-06-06", "From the half marathon.")];
+    const ask = asking(hyroxRedraw({ doses: [dose("2027-04-23", "From the new day."), dose("2027-04-16", "Still from the old day."), dose("2027-06-06", "Reworded."), dose("2027-06-06", "Another sport.", "run")] }));
+    const result = await redraw(ask, { state: { ...state, roadmap: seeded } });
+    if (result.status !== "redrawn") throw new Error("not redrawn");
+    expect(result.redraw.candidate.doses!.map((entry) => [entry.event, entry.modality, entry.why])).toEqual([["2027-06-06", "hyrox", "From the half marathon."], ["2027-04-23", "hyrox", "From the new day."]]);
+    // The coach is told only what it gave before for the events that are still there.
+    expect(sentTo(ask).earlierDoses!.map((entry) => entry.event)).toEqual(["2027-06-06"]);
+    // With none given before and none for the event that is new there are none.
+    const none = await redraw(asking(hyroxRedraw()));
+    expect(none.status === "redrawn" && none.redraw.candidate.doses).toBeUndefined();
+    const unwritten = await redraw(asking(hyroxRedraw()), { state: { ...state, roadmap: seeded } });
+    expect(unwritten.status === "redrawn" && unwritten.redraw.candidate.doses!.map((entry) => entry.why)).toEqual(["From the half marathon."]);
+  });
+
+  it("is an answer that could not be read, and is paid for, when what the coach wrote is well shaped and is not a season: a day not on the calendar, a phase that is nothing, no targets, minutes that are not numbers", async () => {
+    for (const [what, text] of unusableRedraws()) expect(await redraw(asking(text, 0.07)), what).toEqual({ status: "failed", code: "not_read", costUsd: 0.07 });
+  });
+
+  it("keeps of what the coach said of the change a few short sentences, and the weeks the season was worked out from whatever day the export is of", async () => {
+    const wordy = await redraw(asking(hyroxRedraw({ tradeoffs: Array.from({ length: 9 }, (_, index) => `${index}${"x".repeat(600)}`), assumptions: ["Fine.", 5, { no: 1 }] })));
+    if (wordy.status !== "redrawn") throw new Error("not redrawn");
+    expect(wordy.redraw.candidate.tradeoffs).toHaveLength(6);
+    expect(wordy.redraw.candidate.tradeoffs!.every((saying) => saying.length === 500)).toBe(true);
+    expect(wordy.redraw.candidate.assumptions).toEqual(["Fine."]);
+    // What the athlete did lately is read from the season and not from the day's export, which is a week on a day later.
+    const weeksSent = async (day: string) => { const ask = asking(hyroxRedraw()); await redraw(ask, { raw: syntheticExport({ asOf: day }) }); return sentTo(ask).recentWeeksMinutes.weeks; };
+    expect(await weeksSent("2027-01-20")).toEqual(await weeksSent(AS_OF));
+    expect(await weeksSent(AS_OF)).toEqual(head.facts.recent.map((week) => Object.fromEntries(MODALITIES.map((key) => [key, week[key] ?? 0]))));
+  });
+
+  it("is a failure by its code when the model fails or its answer is not one, and what was paid for is counted", async () => {
+    expect(await redraw(vi.fn<Ask>(async () => { throw new CoachProviderError("over_budget", "The cap would be exceeded."); }))).toEqual({ status: "failed", code: "over_budget", costUsd: 0 });
+    expect(await redraw(vi.fn<Ask>(async () => { throw new Error("secret sk-1 in the message"); }))).toEqual({ status: "failed", code: "error", costUsd: 0 });
+    expect(await redraw(asking("no", 0.07))).toEqual({ status: "failed", code: "not_read", costUsd: 0.07 });
+  });
+
+  it("asks nothing when the athlete has not chosen to share, when there is no season or date to work from, and when there is no training or no event to plan for", async () => {
+    const ask = asking(hyroxRedraw());
+    expect(await redraw(ask, { state: { ...state, shared: false } })).toEqual({ status: "stopped", reason: "not_shared" });
+    expect(await redraw(ask, { state: { ...state, roadmap: null } })).toEqual({ status: "stopped", reason: "no_roadmap" });
+    expect(await redraw(ask, { raw: {} })).toEqual({ status: "stopped", reason: "no_date" });
+    expect(await redraw(ask, { raw: { exported_at: raw["exported_at"] } })).toEqual({ status: "stopped", reason: "no_history" });
+    expect(await redraw(ask, { told: intakeOf([]) })).toEqual({ status: "stopped", reason: "no_event" });
+    expect(await redraw(ask, { told: { goals: { main: "keep fit", events: [{ name: "Fun run", date: "2027-05-01", kind: "general", priority: "C", provenance: "reported" }] } } })).toEqual({ status: "stopped", reason: "no_event" });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing of the athlete's sleep, heart rate variability, resting heart rate or stress, whatever their export holds", async () => {
+    const withWatchHealth = { ...raw, wellness: [...(raw["wellness"] as Record<string, unknown>[]), { date: "2027-01-16", sleep_score: 77, hrv_ms: 55, resting_hr: 49, stress_level: 31, bodyweight_kg: 85 }], garmin_daily: [{ day: "2027-01-16", sleep_score: 77, hrv: 55, resting_hr: 49, stress: 31 }] };
+    const ask = asking(hyroxRedraw());
+    await redraw(ask, { raw: withWatchHealth });
+    expect(ask.mock.calls[0]![0].prepared.body).not.toMatch(/sleep|hrv|resting_hr|restingHr|stress/i);
+  });
+});
