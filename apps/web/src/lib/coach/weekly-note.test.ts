@@ -71,6 +71,9 @@ describe("the weekly note", () => {
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/Ask only about gaps: when there are none, ask nothing/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/start from the minutes of the week they did and move toward what each phase aims for/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/When there is no read, no complete week has gone by: give no verdict/);
+    // DC-P4: how they are is theirs to say, so what they wrote of an injury, pain or illness is asked about until a later statement ends it, and an ended one is left out.
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/injury, pain or illness is still open until a later statement ends it/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/An ended one is not mentioned/);
     // The six-week typical week is what the plan's checks read against, not what the weeks ahead are built from, and the coach is not told it is.
     expect(WEEKLY_NOTE_SYSTEM).not.toContain("typicalWeek");
   });
