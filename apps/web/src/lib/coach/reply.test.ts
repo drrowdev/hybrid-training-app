@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import type { CoachState } from "./coach-state";
 import { CoachProviderError, type CoachResult } from "./provider";
-import { applyReply, basisOf, consider, NO_EVENT, NOT_ENOUGH_TRAINING, readReply, REDRAW_FIRST } from "./reply";
-import { AS_OF, events, intake, intakeOf, raw, roadmap, roadmapFor, weeks } from "./reply-fixtures";
+import { applyReply, basisOf, consider, NO_EVENT, NOT_ENOUGH_TRAINING, readReply, REDRAW_FAILED } from "./reply";
+import { AS_OF, events, hyroxRedraw, intake, intakeOf, moveHyrox, raw, REASON, roadmap, roadmapFor, unusableRedraws, weeks } from "./reply-fixtures";
 import { WEEK_GONE_BY } from "./reply-text";
+import { weekChanges } from "./revision-reader";
 import { syntheticExport } from "./synthetic-athlete";
 import type { Tell } from "./tell";
 import { applyTell } from "./tell";
@@ -60,19 +62,22 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
     expect((considered.told["goals"] as Record<string, unknown>)["constraints"]).toEqual([expect.objectContaining({ text: "long runs are on Sundays" })]);
   });
 
-  it("cannot be applied when it moves an event, since the season has to be redrawn and that is not in the app", () => {
-    for (const tell of [{ kind: "remove-event", date: "2027-04-16" }, { kind: "add-event", name: "Ride", date: "2027-09-04", eventKind: "ride" }] satisfies Tell[]) {
-      const considered = consider({ raw, intake, roadmap, tells: [tell], today: AS_OF });
-      expect(considered.effect, tell.kind).toBe("blocked");
-      expect(considered.blocked).toBe(REDRAW_FIRST);
-      expect(considered.revised).toBeNull();
+  it("needs the season drawn again when it adds, removes or moves an event, or the level an event is built towards, and says it could not be until that is given", () => {
+    const tells: Tell[][] = [
+      [{ kind: "remove-event", date: "2027-04-16" }], [{ kind: "add-event", name: "Ride", date: "2027-09-04", eventKind: "ride" }], moveHyrox, [{ kind: "build-to", date: "2027-04-16", level: "recommended" }],
+    ];
+    for (const told of tells) {
+      const considered = consider({ raw, intake, roadmap, tells: told, today: AS_OF });
+      expect(considered, told[0]!.kind).toMatchObject({ effect: "blocked", blocked: REDRAW_FAILED, redraw: true, revised: null, reasons: [], scope: null });
     }
+    // What does not move the weeks needs nothing drawn.
+    expect(consider({ raw, intake, roadmap, tells: [trip], today: AS_OF }).redraw).toBe(false);
   });
 
   it("cannot be applied when it leaves the season with no event", () => {
     const single = intakeOf([events[0]!]);
     const considered = consider({ raw, intake: single, roadmap: roadmapFor(single), tells: [{ kind: "remove-event", date: "2027-04-16" }], today: AS_OF });
-    expect(considered).toMatchObject({ effect: "blocked", blocked: NO_EVENT });
+    expect(considered).toMatchObject({ effect: "blocked", blocked: NO_EVENT, redraw: false });
   });
 
   it("says there is not enough training recorded to plan from, and does not fail, for an athlete with no recent training", () => {
@@ -167,7 +172,117 @@ describe("applying a reading the athlete was shown", () => {
   it("will not apply what cannot be applied, and says why", () => {
     const move: Tell = { kind: "remove-event", date: "2027-04-16" };
     const blocked = consider({ raw, intake, roadmap, tells: [move], today: AS_OF });
-    expect(applyReply({ raw, state: state(), tells: [move], basis: blocked.basis })).toEqual({ status: "blocked", reason: REDRAW_FIRST });
+    expect(applyReply({ raw, state: state(), tells: [move], basis: blocked.basis })).toEqual({ status: "blocked", reason: REDRAW_FAILED });
+  });
+});
+
+describe("the season drawn again for an event that moved", () => {
+  const said = "The HYROX is a week later";
+  const read = (askRedraw: Ask | undefined, over: Partial<Parameters<typeof readReply>[0]> = {}) => readReply({ raw, state: state(), said, answering: null, ask: asking(reading(moveHyrox)), ...(askRedraw ? { askRedraw } : {}), ...over });
+  const drawn = async (redraw: string = hyroxRedraw(), costUsd = 0.1) => {
+    const outcome = await read(asking(redraw, costUsd));
+    if (outcome.status !== "read" || !outcome.redraw) throw new Error(`not drawn: ${outcome.status}`);
+    return { ...outcome, redraw: outcome.redraw };
+  };
+
+  it("is the next revision of the season with the coach's phases for the event as it now is, its reason, and how many weeks it moves, and what both calls cost", async () => {
+    const outcome = await drawn();
+    const { considered } = outcome;
+    expect(considered).toMatchObject({ effect: "revision", blocked: null, redraw: false, reasons: [REASON], taken: moveHyrox });
+    expect(outcome.costUsd).toBeCloseTo(0.11, 5);
+    const head = headOf(roadmap.roadmap);
+    const now = headOf(considered.revised!.roadmap);
+    // The phases the coach wrote stand in for the two they replace and every other phase is as it was; the season is held to the events as they are told.
+    expect(now.intents.map((phase) => phase.id)).toEqual(["p0", "p1", "p2", "p3", "p4", "n1", "n2", "p7", "p8", "p9"]);
+    expect(now.intents.filter((phase) => !["n1", "n2"].includes(phase.id))).toEqual(head.intents.filter((phase) => !["p5", "p6"].includes(phase.id)));
+    expect(now).toMatchObject({ parent: head.id, because: { athleteSaid: said }, cause: { kind: "candidate" } });
+    expect(now.facts.events.map((event) => event.date)).toEqual(["2027-04-23", "2027-06-06"]);
+    expect(((considered.told["goals"] as Record<string, unknown>)["events"] as { date: string }[]).map((event) => event.date)).toEqual(["2027-04-23", "2027-06-06"]);
+    // What the coach said it changed is kept with what it said before.
+    expect(considered.revised!.tradeoffs).toEqual([REASON]);
+    expect(outcome.redraw).toMatchObject({ because: { athleteSaid: said }, candidate: { phases: now.intents } });
+    // The weeks shown are the first the new season moves, and how many it moves in all is said.
+    const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
+    expect(moved.length).toBeGreaterThan(1);
+    expect(considered.scope).toBe(`${moved.length} weeks change, through ${addDaysToYmd(moved.at(-1)!.weekStart, 6)}.`);
+    expect(considered.ahead[0]!.weekStart).toBe(moved[0]!.weekStart);
+    expect(considered.ahead.some((week) => week.was !== week.total)).toBe(true);
+  });
+
+  it("is blocked as the season could not be redrawn, and is still paid for, when the coach's answer cannot be used", async () => {
+    const outside = JSON.parse(hyroxRedraw()) as { phases: { until: string }[] };
+    outside.phases[1]!.until = "2027-04-27";
+    for (const [text, cost] of [["no answer here", 0.03], [hyroxRedraw({ phases: outside.phases }), 0.04], [JSON.stringify({ id: "c", phases: [{ ...(JSON.parse(hyroxRedraw()) as { phases: object[] }).phases[0], from: "2027-04-06" }] }), 0.05]] as const) {
+      const outcome = await read(asking(text, cost));
+      expect(outcome.status === "read" && outcome.considered, text).toMatchObject({ effect: "blocked", blocked: REDRAW_FAILED, revised: null });
+      expect(outcome.status === "read" && outcome.costUsd, text).toBeCloseTo(0.01 + cost, 5);
+      expect(outcome.status === "read" && outcome.redraw).toBeUndefined();
+    }
+    const failing = await read(vi.fn<Ask>(async () => { throw new CoachProviderError("timeout", "The model did not answer in time."); }));
+    expect(failing).toMatchObject({ status: "read", costUsd: 0.01, considered: { effect: "blocked", blocked: REDRAW_FAILED } });
+  });
+
+  it("is blocked as the season could not be redrawn when there is nobody to ask", async () => {
+    expect(await read(undefined)).toMatchObject({ status: "read", costUsd: 0.01, considered: { effect: "blocked", blocked: REDRAW_FAILED, redraw: true } });
+  });
+
+  it("is not asked for when what the athlete said moves no event, when it leaves no event, or until they have chosen to share", async () => {
+    const askRedraw = asking(hyroxRedraw());
+    expect(await read(askRedraw, { ask: asking(reading([trip])) })).toMatchObject({ considered: { effect: "revision", redraw: false } });
+    const single = intakeOf([events[0]!]);
+    expect(await read(askRedraw, { state: state({ intake: single, roadmap: roadmapFor(single) }), ask: asking(reading([{ kind: "remove-event", date: "2027-04-16" }])) })).toMatchObject({ considered: { effect: "blocked", blocked: NO_EVENT } });
+    expect(await read(askRedraw, { state: state({ shared: false }) })).toEqual({ status: "stopped", reason: "not_shared" });
+    expect(askRedraw).not.toHaveBeenCalled();
+  });
+
+  it("is what the athlete was shown when it is applied, and stale once what it was worked out from has changed", async () => {
+    const { considered, redraw } = await drawn();
+    const applied = applyReply({ raw, state: state(), tells: considered.taken, basis: considered.basis, redraw });
+    if (applied.status !== "ready") throw new Error(`not ready: ${applied.status}`);
+    expect(applied.considered.told).toEqual(considered.told);
+    expect(headOf(applied.considered.revised!.roadmap)).toEqual(headOf(considered.revised!.roadmap));
+    // Without the season it was drawn as, it is not one to apply.
+    expect(applyReply({ raw, state: state(), tells: considered.taken, basis: considered.basis })).toEqual({ status: "blocked", reason: REDRAW_FAILED });
+    expect(applyReply({ raw, state: state({ intake: { ...intake, availability: { maxWeeklyMinutes: 600 } } }), tells: considered.taken, basis: considered.basis, redraw }).status).toBe("stale");
+    expect(applyReply({ raw, state: state({ roadmap: considered.revised! }), tells: considered.taken, basis: considered.basis, redraw }).status).toBe("stale");
+    // Once the first week of the season is over the week's note carries it forward, and a change to the events waits for that.
+    const later = syntheticExport({ asOf: "2027-01-24" });
+    expect(applyReply({ raw: later, state: state(), tells: considered.taken, basis: considered.basis, redraw })).toEqual({ status: "blocked", reason: WEEK_GONE_BY });
+  });
+
+  it("is applied on any later day of the first week to the weeks the athlete was shown, and is stale when its weeks are not those or were not kept", async () => {
+    const { considered, redraw } = await drawn();
+    expect(redraw.digest).toEqual(considered.digest);
+    expect(redraw.digest).toEqual(expect.any(String));
+    const totals = (value: { revised: NonNullable<typeof considered.revised> | null }) => headOf(value.revised!.roadmap).skeleton.weeks.map((week) => week.total);
+    // What the athlete did lately is read from the season and not from the day's export, which is a week on a day later: the weeks are the same weeks.
+    for (const day of ["2027-01-18", "2027-01-20", "2027-01-23"]) {
+      const applied = applyReply({ raw: syntheticExport({ asOf: day }), state: state(), tells: considered.taken, basis: considered.basis, redraw });
+      if (applied.status !== "ready") throw new Error(`${day}: ${applied.status}`);
+      expect(totals(applied.considered), day).toEqual(totals(considered));
+    }
+    // Weeks that are not the ones shown are not applied, and a season kept without them is not one to apply.
+    const apply = (kept: typeof redraw) => applyReply({ raw, state: state(), tells: considered.taken, basis: considered.basis, redraw: kept }).status;
+    expect(apply({ ...redraw, digest: "00000000" })).toBe("stale");
+    const { digest: _dropped, ...undigested } = redraw;
+    void _dropped;
+    expect(apply(undigested)).toBe("stale");
+  });
+
+  it("is blocked as the season could not be redrawn, and still paid for, when the answer is well shaped and is not a season, and nothing is thrown", async () => {
+    for (const [what, text] of unusableRedraws()) {
+      const outcome = await read(asking(text, 0.04));
+      expect(outcome, what).toMatchObject({ status: "read", considered: { effect: "blocked", blocked: REDRAW_FAILED, revised: null } });
+      expect(outcome.status === "read" && outcome.costUsd, what).toBeCloseTo(0.05, 5);
+      expect(outcome.status === "read" && outcome.redraw, what).toBeUndefined();
+    }
+  });
+
+  it("is only what the athlete told the coach when the season already holds a revision made for the same redraw", async () => {
+    const { considered, redraw } = await drawn();
+    const first = roadmap.roadmap.revisions[0]!;
+    const held = { ...roadmap, roadmap: { revisions: [{ ...first, id: "earlier", cause: { ...first.cause, ref: headOf(considered.revised!.roadmap).cause.ref } }, ...roadmap.roadmap.revisions] } };
+    expect(consider({ raw, intake, roadmap: held, tells: moveHyrox, today: AS_OF, redraw })).toMatchObject({ effect: "intake", revised: null, ahead: [] });
   });
 });
 

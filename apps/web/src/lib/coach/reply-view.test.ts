@@ -9,7 +9,7 @@ import type { Tell } from "./tell";
 const day = (ymd: string) => `d:${ymd.slice(5)}`;
 const week = (weekStart: string, was: number | null, total: number): AheadWeekInput => ({ weekStart, kind: "build", total, was, minutes: { run: total } });
 const considered = (over: Partial<Considered> = {}): Considered => ({
-  basis: "b", taken: [], refused: [], effect: "revision", blocked: null, warnings: [], told: {}, revised: null, ahead: [], ...over,
+  basis: "b", taken: [], refused: [], effect: "revision", blocked: null, warnings: [], told: {}, revised: null, ahead: [], redraw: false, reasons: [], scope: null, digest: null, ...over,
 });
 
 describe("what a change says to the athlete", () => {
@@ -60,6 +60,27 @@ describe("the lines of a reading", () => {
       { tone: "ask", text: "When does it start?" },
       { tone: "warn", text: "The first week changes by -35%." },
     ]);
+  });
+
+  it("show the coach's reasons for a season it drew again and how much it moves, in the athlete's dates, straight after what they told it", () => {
+    const lines = readingLines(
+      considered({
+        taken: [{ kind: "add-event", name: "Ride", date: "2027-09-04" }], reasons: ["I added a build for the ride, resting on the weeks from 2027-06-07.", "The taper stays three weeks."], scope: "13 weeks change, through 2027-09-05.",
+        refused: [{ tell: { kind: "weekly-hours", hours: 2 }, reason: "Too few." }], warnings: ["The first week changes by -35%."],
+      }),
+      ["When is the ride?"], day,
+    );
+    expect(lines).toEqual([
+      { tone: "ok", text: "Add Ride on d:09-04" },
+      { tone: "ok", text: "I added a build for the ride, resting on the weeks from d:06-07." },
+      { tone: "ok", text: "The taper stays three weeks." },
+      { tone: "ok", text: "13 weeks change, through d:09-05." },
+      { tone: "warn", text: "At most 2 hours a week: Too few." },
+      { tone: "ask", text: "When is the ride?" },
+      { tone: "warn", text: "The first week changes by -35%." },
+    ]);
+    // A reading that did not draw the season again says nothing of one.
+    expect(readingLines(considered({ taken: [{ kind: "note", text: "Sundays" }] }), [], day)).toEqual([{ tone: "ok", text: "Remember: Sundays" }]);
   });
 
   it("show a date the model wrote that is not a day as it was written, in the athlete's own format", () => {

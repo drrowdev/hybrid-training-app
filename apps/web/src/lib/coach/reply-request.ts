@@ -1,14 +1,15 @@
 import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
-import { coachConfigForApp } from "./app-config";
+import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
 import { CoachConfigError } from "./config";
 import { storedLedger, type CoachStore } from "./coach-store";
 import { isRunId } from "./ids";
-import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
+import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readReply } from "./reply";
 import type { ReplyStore, StoredSeasonProposal } from "./reply-store";
 import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view";
 import { reviseFromProposal, stateWith } from "./season-proposal";
+import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 import type { DayLabel } from "@/components/coach/coach-view";
 import type { Ask } from "./week-run";
 
@@ -38,6 +39,7 @@ const replyConfig = (env: ReplyDeps["env"]): AzureConfig => ({ ...coachConfigFor
  * The browser is told what happened and which proposal was made, never what was said or what was read of it, which the page reads from where it is kept.
  */
 export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<ReplyRequest> {
+  const started = Date.now();
   const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const said = typeof input["text"] === "string" ? input["text"].trim() : "";
   if (said === "" || said.length > MAX_REPLY_CHARS) return reply(400, "invalid");
@@ -70,7 +72,20 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
   let billed = 0;
   const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger });
-  const read = await readReply({ raw: exported.payload, state, said, answering: quote, ask });
+  // Drawing the season again is the long call, as a change the coach proposes in a note is: it has the time the request has left, is asked once, and is not asked for when too little is left.
+  const askRedraw: Ask = async (call) => {
+    const left = REQUEST_BUDGET_MS - (Date.now() - started);
+    if (left < MIN_PROPOSAL_MS) throw new CoachProviderError("timeout", "Too little of the request is left to draw the season again.");
+    return (deps.ask ?? askCoach)(coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
+  };
+  // Whatever goes wrong in the reading, what the model was billed is kept: a reply paid for and then lost to an error has a cost and no result.
+  let read: Awaited<ReturnType<typeof readReply>>;
+  try {
+    read = await readReply({ raw: exported.payload, state, said, answering: quote, ask, askRedraw });
+  } catch {
+    await deps.replies.keepCost(billed).catch(() => undefined);
+    return reply(200, "failed", { code: "error" });
+  }
   if (read.status === "stopped") return reply(200, "stopped", { reason: read.reason });
   if (read.status === "failed") {
     await deps.replies.keepCost(Math.max(read.costUsd, billed)).catch(() => undefined);
@@ -78,17 +93,19 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
   }
 
   const { considered, unclear } = read;
-  const kept = { text: said, ...answers, quote, costUsd: read.costUsd };
+  // The second call is counted even when nothing came of it, so that what was billed is what is kept.
+  const costUsd = Math.max(read.costUsd, billed);
+  const kept = { text: said, ...answers, quote, costUsd };
   try {
     if (considered.effect === "none") {
       await deps.replies.keep({ ...kept, reading: "nothing", lines: readingLines(considered, unclear, deps.day) });
       return reply(200, "nothing");
     }
     const preview: PreviewRecord = previewRecordOf(considered, unclear, deps.day);
-    const { proposalId } = await deps.replies.keep({ ...kept, reading: "proposal", basis: considered.basis, tells: considered.taken, preview });
+    const { proposalId } = await deps.replies.keep({ ...kept, reading: "proposal", basis: considered.basis, tells: considered.taken, preview, ...(read.redraw ? { redraw: read.redraw } : {}) });
     return reply(200, "previewed", { proposalId });
   } catch {
-    await deps.replies.keepCost(read.costUsd).catch(() => undefined);
+    await deps.replies.keepCost(costUsd).catch(() => undefined);
     return reply(503, "failed", { code: "not_kept" });
   }
 }
@@ -112,7 +129,7 @@ export async function applyRequest(deps: Pick<ReplyDeps, "store" | "replies" | "
   const exported = await deps.readExport();
   if (!exported.ok) return reply(503, "failed", { code: "export" });
 
-  const applied = applyReply({ raw: exported.payload, state, tells: proposal.tells, basis: proposal.basis });
+  const applied = applyReply({ raw: exported.payload, state, tells: proposal.tells, basis: proposal.basis, ...(proposal.redraw ? { redraw: proposal.redraw } : {}) });
   if (applied.status === "blocked") return reply(200, "blocked", { reason: applied.reason });
   const stale = async () => { await deps.replies.decide(id, "stale"); return reply(200, "stale"); };
   if (applied.status === "stale" || !state.updatedAt) return stale();

@@ -4,8 +4,10 @@ import type { Because } from "./accepted-roadmap";
 import { MODEL_CALL_TOPIC } from "./coach-store";
 import type { RoadmapState } from "./coach-state";
 import type { PreviewRecord } from "./reply-view";
-import type { RoadmapCandidate } from "./roadmap-candidate";
+import type { EventDose, RoadmapCandidate } from "./roadmap-candidate";
+import type { Redraw } from "./season-redraw";
 import type { SeasonProposal } from "./season-proposal";
+import { phasesOf, sayingsOf } from "./season-state";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 
@@ -30,6 +32,8 @@ const MAX_SEASON_BYTES = 60_000;
 export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null };
 export type StoredProposal = {
   id: string; statementId: string | null; createdAt: string; status: ProposalStatus; basis: string; tells: Tell[]; preview: PreviewRecord;
+  /** The season the coach drew again for the events the reply changed, which applying it works out again against the season as it stands. */
+  redraw?: Redraw;
 };
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
 
@@ -41,7 +45,7 @@ export type KeptReply = {
   quote: string | null;
   costUsd: number;
 } & (
-  | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord }
+  | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord; redraw?: Redraw }
   | { reading: "nothing"; lines: PreviewRecord["lines"] }
 );
 
@@ -70,6 +74,24 @@ function previewOf(value: unknown): PreviewRecord | null {
 
 const STATUSES: readonly string[] = ["pending", "approved", "rejected", "stale", "superseded"];
 
+const becauseOf = (value: unknown): Because => (isRow(value) ? { ...(text(value["athleteSaid"]) ? { athleteSaid: text(value["athleteSaid"])! } : {}), ...(text(value["coachSuggested"]) ? { coachSuggested: text(value["coachSuggested"])! } : {}) } : {});
+
+/**
+ * A kept redraw read back, or null when it is not one: what is damaged is not applied. What is kept of it is read as it is shown, so that nothing of another shape reaches the season: the phases are phases, and
+ * what the coach said of them is a short list of sentences.
+ */
+function redrawOf(value: unknown): Redraw | null {
+  if (!isRow(value) || !isRow(value["candidate"])) return null;
+  const kept = value["candidate"];
+  const phases = phasesOf(kept["phases"]);
+  if (!phases || phases.length === 0) return null;
+  return {
+    candidate: { id: text(kept["id"]) ?? "model", phases, ...(Array.isArray(kept["doses"]) ? { doses: kept["doses"] as EventDose[] } : {}), assumptions: sayingsOf(kept["assumptions"]), tradeoffs: sayingsOf(kept["tradeoffs"]) },
+    because: becauseOf(value["because"]),
+    ...(text(value["digest"]) ? { digest: text(value["digest"])! } : {}),
+  };
+}
+
 export function parseProposal(row: unknown): StoredProposal | null {
   if (!isRow(row) || typeof row["id"] !== "string" || typeof row["basis"] !== "string" || typeof row["created_at"] !== "string" || !STATUSES.includes(String(row["status"]))) return null;
   const item = Array.isArray(row["items"]) ? row["items"][0] : null;
@@ -78,12 +100,12 @@ export function parseProposal(row: unknown): StoredProposal | null {
   const read = parseTells(JSON.stringify({ changes: item["tells"] }));
   const preview = previewOf(item["preview"]);
   if ("errors" in read || read.unclear.length > 0 || read.tells.length === 0 || !preview) return null;
-  return { id: row["id"], statementId: text(item["statementId"]), createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], tells: read.tells, preview };
+  const redraw = item["redraw"] === undefined ? undefined : redrawOf(item["redraw"]);
+  if (redraw === null) return null;
+  return { id: row["id"], statementId: text(item["statementId"]), createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], tells: read.tells, preview, ...(redraw ? { redraw } : {}) };
 }
 
 const digestOf = (basis: string, tells: readonly Tell[], statementId: string): string => createHash("sha256").update(JSON.stringify({ basis, tells, statementId })).digest("hex");
-
-const becauseOf = (value: unknown): Because => (isRow(value) ? { ...(text(value["athleteSaid"]) ? { athleteSaid: text(value["athleteSaid"])! } : {}), ...(text(value["coachSuggested"]) ? { coachSuggested: text(value["coachSuggested"])! } : {}) } : {});
 
 /** A kept season proposal read back, or null when the row is not one: it is left out and never offered. */
 export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
@@ -207,13 +229,15 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
 
     async keep(reply) {
       const statementId = randomUUID();
+      // A season drawn again is as large as a season proposal can be, and a long one is refused here before anything is written, and not by the database.
+      const items = reply.reading === "proposal" ? [{ statementId, tells: reply.tells, preview: reply.preview, ...(reply.redraw ? { redraw: reply.redraw } : {}) }] : null;
+      if (items && JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.quote ? { quote: reply.quote } : {}) }, statementId);
       if (said.error) return fail("conversation");
       let proposalId: string | null = null;
       if (reply.reading === "proposal") {
         const made = await own.from("coach_proposals").insert({
-          user_id: userId, digest: digestOf(reply.basis, reply.tells, statementId), basis: reply.basis,
-          items: [{ statementId, tells: reply.tells, preview: reply.preview }],
+          user_id: userId, digest: digestOf(reply.basis, reply.tells, statementId), basis: reply.basis, items,
         }).select("id").single();
         if (made.error || !isRow(made.data)) return fail("conversation");
         proposalId = String(made.data["id"]);

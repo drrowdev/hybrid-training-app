@@ -123,7 +123,7 @@ export function previewView(kind: "travel" | "answer" | "blocked"): PreviewView 
   return {
     title: "Can't apply yet",
     lines: [{ tone: "ok", text: "Move the hybrid race from 16 Apr to 23 Apr" }],
-    blocked: "Moving an event means the season has to be redrawn, and that isn't in the app yet.",
+    blocked: "The season couldn't be redrawn for this change.",
     ahead: null,
     fact: null,
     status: "open",

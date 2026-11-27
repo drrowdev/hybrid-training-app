@@ -1,0 +1,112 @@
+import { headOf, overwritePhases, phasesFrom, type Because } from "./accepted-roadmap";
+import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
+import { assembleCoachContext } from "./context";
+import type { CoachState } from "./coach-state";
+import { exportDay } from "./effort-facts";
+import { contextInputFromExport } from "./export-input";
+import { longHistory } from "./history-brief";
+import { intakeToLedger, runSourceFromIntake } from "./intake";
+import { livedAgainstRoadmap } from "./lived-vs-roadmap";
+import { prepareModelPayload } from "./outbound";
+import { CoachProviderError, type CoachResult } from "./provider";
+import { readDoses, type RoadmapCandidate } from "./roadmap-candidate";
+import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
+import { phasesOf, redrawFacts, sayingsOf } from "./season-state";
+import type { Ask } from "./week-run";
+
+/** The season the coach drew again for events that changed, and why it was asked: what a reply that moves, adds or removes an event is worked out with. Nothing changes until the athlete accepts it. */
+export type Redraw = {
+  candidate: RoadmapCandidate;
+  because: Because;
+  /** What the weeks it comes to were when the athlete was shown them, so that it is applied only if they are still those weeks. */
+  digest?: string;
+};
+
+export type Redrawn =
+  | { status: "redrawn"; redraw: Redraw; costUsd: number }
+  | { status: "failed"; code: string; costUsd: number }
+  /** What the coach wrote was not whole phases, which is addressed to the coach and is not about the athlete's plan. */
+  | { status: "refused"; reasons: string[]; costUsd: number }
+  | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "no_event" };
+
+/**
+ * Asks the coach to draw the season again for the events the athlete told it of, in the words they said it in. It is asked against the events the told intake gives and the weeks the season was worked out from,
+ * and writes only the phases it changes; the application stands them in for whole phases and the checks of a revision hold the result to the cited bounds. What an event asks stays as the coach said it for
+ * every event that is still on the same day, whatever it writes of it now, and is the coach's to say only for an event that is new or has moved; nothing is kept for an event that is no longer there. What the
+ * coach wrote is read only if it is whole in shape: anything else is an answer that could not be read. Nothing is kept here and nothing changes: the season it draws is the athlete's to accept.
+ */
+export async function redrawSeason(input: { raw: Record<string, unknown>; state: CoachState; told: Record<string, unknown>; said: string; ask: Ask }): Promise<Redrawn> {
+  const { raw, state, told, ask } = input;
+  // The athlete chose whether the model is sent their training data.
+  if (!state.shared) return { status: "stopped", reason: "not_shared" };
+  if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
+  const today = exportDay(raw);
+  if (!today) return { status: "stopped", reason: "no_date" };
+  const head = headOf(state.roadmap.roadmap);
+
+  const externalRuns = runSourceFromIntake(state.intake) !== undefined;
+  let built: ReturnType<typeof athleteSkeleton>;
+  try {
+    built = athleteSkeleton(raw, told, { asOf: today, externalRuns, start: head.facts.start });
+  } catch (error) {
+    if (error instanceof Error && /some recent training/.test(error.message)) return { status: "stopped", reason: "no_history" };
+    if (error instanceof Error && /no reported event|needs a race/.test(error.message)) return { status: "stopped", reason: "no_event" };
+    throw error;
+  }
+  // The facts the revision is held to are these, so the coach is asked against what the season will be checked against: the weeks the season was worked out from stay, as they do when a reply changes only what the
+  // athlete can change, so that what is shown is what is applied on another day.
+  const facts = redrawFacts(roadmapFactsOf(built, { externalRuns }), head.facts);
+  const racing = facts.events.filter((event) => event.priority !== "C");
+  const lastEvent = racing.map((event) => event.date).sort().at(-1);
+  if (!lastEvent) return { status: "stopped", reason: "no_event" };
+  const still = new Set(racing.map((event) => event.date));
+  const earlierDoses = (head.doses ?? []).filter((dose) => still.has(dose.event));
+
+  const because: Because = { athleteSaid: input.said };
+  const parent = state.roadmap.roadmap.revisions.find((revision) => revision.id === head.parent);
+  const current = phasesFrom(head.intents, head.facts.start);
+  const memory = intakeToLedger(told, today);
+  const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
+  const prepared = prepareModelPayload({
+    today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: built.avoid,
+    identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
+    brief: roadmapBrief({
+      today, facts,
+      weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
+      sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
+      history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses,
+      revising: { current, lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs },
+    }),
+  }, { granted: true, garmin: true });
+
+  let result: CoachResult;
+  try {
+    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM}`, prepared, day: today });
+  } catch (error) {
+    return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
+  }
+  const { costUsd } = result;
+  const read = parseCandidateReply(result.text);
+  if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
+  // A well-shaped answer is not always a season: what cannot be read as phases is an answer that was not read, and is paid for as one.
+  const phases = phasesOf(read.candidate.phases);
+  if (!phases) return { status: "failed", code: "not_read", costUsd };
+  // No phase written is the season's phases standing as they are for the events as they now are. A season the coach never drew has no phases to stand in for, so what it writes is the whole of it.
+  let written: ReturnType<typeof overwritePhases>;
+  try {
+    written = phases.length === 0 ? { phases: current } : current.length === 0 ? { phases } : overwritePhases(current, phases, { end: lastEvent });
+  } catch {
+    return { status: "failed", code: "not_read", costUsd };
+  }
+  if ("errors" in written) return { status: "refused", reasons: written.errors, costUsd };
+
+  // What an event asks stays as it was for every event on the day it was, and the coach says it for an event that is new or has moved, if the event is there: never one for an event that is gone.
+  const kept = new Set(earlierDoses.map((dose) => dose.event));
+  const doses = [...earlierDoses, ...readDoses(read.candidate.doses, facts).doses.filter((dose) => !kept.has(dose.event))];
+  const { doses: _written, ...drawn } = read.candidate;
+  void _written;
+  return {
+    status: "redrawn", costUsd,
+    redraw: { because, candidate: { ...drawn, phases: written.phases, assumptions: sayingsOf(drawn.assumptions), tradeoffs: sayingsOf(drawn.tradeoffs), ...(doses.length > 0 ? { doses } : {}) } },
+  };
+}
