@@ -6,12 +6,15 @@ import { assembleCoachContext } from "./context";
 import { type CoachState, type NoteWeek, type RoadmapState, type StoredNote } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
-import { intakeToLedger, runSourceFromIntake } from "./intake";
+import { intakeToLedger, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { acceptedVsLived } from "./layout-lived";
 import { describeLived, livedAgainstRoadmap } from "./lived-vs-roadmap";
+import { fusedSessions } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
 import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief, type AnsweredChange } from "./weekly-note";
+import type { KeptLayout } from "./week-layout";
 import { weekRead } from "./week-read";
 
 /** How many of the weeks ahead the note shows. */
@@ -37,7 +40,7 @@ const minutesOf = (minutes: Record<string, number>): Record<string, number> => O
  * the coach never changes the plan itself: it says what happened, what it would like to know and, when one is worth making, a change it proposes. The roadmap is returned and not kept, so that it is kept only together with its note.
  * Pure but for the model call, which is `ask`. The training data goes to the model only when the athlete has chosen to share it, which is one choice for the lot.
  */
-export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null }): Promise<WeekNoteResult> {
+export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[] }): Promise<WeekNoteResult> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared", detail: [] };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap", detail: [] };
@@ -59,10 +62,13 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
 
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
+  // The layout the athlete accepted for the week gone by is the coach's own record of it, set against what they did; a week with none accepted adds nothing.
+  const reviewed = account.weeks.at(-1);
+  const layout = reviewed ? acceptedVsLived(input.layouts ?? [], reviewed.weekStart, fusedSessions(raw, watchRulesFromIntake(state.intake)), today) : null;
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;

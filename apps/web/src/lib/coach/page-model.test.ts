@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
-import { coachPageOf, firstSentence, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_REPLY, STALE_SEASON, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
-import type { StoredNothing, StoredProposal, StoredReply, StoredSeasonProposal } from "./reply-store";
+import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_REPLY, STALE_SEASON, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
+import type { StoredNothing, StoredProposal, StoredReply, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
+import type { WeekLayout } from "./week-layout";
+import type { WeekLayoutView } from "@/components/coach/coach-view";
 
 const labels: CoachLabels = { day: (ymd) => ymd.slice(5), weekday: (ymd) => `on ${ymd}` };
 
@@ -348,6 +350,144 @@ describe("a change the coach proposed in its note", () => {
     expect(kinds(coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation: { replies: [], proposals: [], nothings: [] } })))).toEqual(["divider", "note"]);
   });
 });
+
+describe("the coach's layout of the week", () => {
+  const BASIS = "r1:2027-01-18";
+  const layout: WeekLayout = {
+    weekStart: "2027-01-18", reasons: ["One.", "Two.", "Three."],
+    days: { Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" }], Tue: [], Wed: [{ modality: "run", title: "Run", minutes: 45, intensity: "hard", held: true }], Thu: [], Fri: [], Sat: [], Sun: [] },
+  };
+  const laid = (over: Partial<StoredWeekProposal> = {}): StoredWeekProposal => ({ id: "w1", createdAt: "2027-01-17T19:10:00Z", status: "pending", basis: BASIS, weekStart: "2027-01-18", layout, warnings: ["Too much (a convention with no source)."], unmatched: ["40"], because: {}, ...over });
+  const page = (weekProposals: StoredWeekProposal[], over: Partial<CoachPageInput> = {}) =>
+    coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", conversation: { replies: [], proposals: [], nothings: [], weekProposals }, ...over }));
+  const week = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "week") as { id: string; week: WeekLayoutView } | undefined);
+
+  it("is under the note it follows, open while the plan's first week is the one it was laid out for", () => {
+    expect(kinds(page([laid()]))).toEqual(["divider", "note", "week"]);
+    expect(week(page([laid()]))).toMatchObject({ id: "w1", week: { status: "open", title: "Week of 01-18" } });
+  });
+
+  it("is accepted or declined once it was answered, and that is final whatever the plan has become since", () => {
+    expect(week(page([laid({ status: "approved" })]))?.week.status).toBe("accepted");
+    expect(week(page([laid({ status: "rejected" })]))?.week.status).toBe("dismissed");
+    expect(week(page([laid({ status: "approved", basis: "r9:2027-01-18" })]))?.week.status).toBe("accepted");
+    expect(week(page([laid({ status: "approved" })], { today: "2027-02-20" }))?.week.status).toBe("accepted");
+  });
+
+  it("is the seven days in order with their sessions, and the reasons the coach gave and what the conventions said", () => {
+    const view = week(page([laid()]))!.week;
+    expect(view.days.map((entry) => entry.day)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+    expect(view.days.map((entry) => entry.dateLabel)).toEqual(["01-18", "01-19", "01-20", "01-21", "01-22", "01-23", "01-24"]);
+    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: null }]);
+    expect(view.days[2]!.sessions[0]).toMatchObject({ held: true });
+    expect(view.total).toBe(105);
+    expect(view.reasons).toEqual(["One.", "Two.", "Three."]);
+    expect(view.warnings).toEqual(["Too much (a convention with no source)."]);
+    expect(view.unmatched).toEqual(["40"]);
+  });
+
+  it("says the plan has changed, and offers nothing to accept, when it no longer holds: another revision, another week or one already found stale", () => {
+    for (const [over, extra] of [[{ basis: "r2:2027-01-18" }, {}], [{ basis: "r1:2027-01-25" }, {}], [{ status: "stale" as const }, {}]] as const) {
+      const model = page([laid(over)], extra);
+      expect(model.thread.filter((item) => item.kind === "notice" && item.text === STALE_WEEK), JSON.stringify([over, extra])).toHaveLength(1);
+      expect(week(model)).toBeUndefined();
+    }
+    // Where the plan is the one it was laid out for, the line comes straight after the note.
+    expect(kinds(page([laid({ basis: "r2:2027-01-18" })])).slice(-2)).toEqual(["note", "notice"]);
+  });
+
+  it("shows nothing, no card and no line, for a layout nobody answered whose week is over, whatever the plan is", () => {
+    for (const over of [{}, { basis: "r2:2027-01-18" }, { status: "stale" as const }]) {
+      const model = page([laid(over)], { today: "2027-01-25" });
+      expect(week(model), JSON.stringify(over)).toBeUndefined();
+      expect(model.thread.some((item) => item.kind === "notice" && item.id === "stale-w1"), JSON.stringify(over)).toBe(false);
+    }
+    // One that was answered stays, whatever the day.
+    expect(week(page([laid({ status: "approved" })], { today: "2027-01-25" }))?.week.status).toBe("accepted");
+  });
+
+  it("says in its own line that the layout no longer fits what the athlete told the coach, and offers nothing to accept; the line for a changed plan is another", () => {
+    const unfit = { weekFits: () => false };
+    for (const over of [{}, { status: "stale" as const }]) {
+      const model = page([laid(over)], unfit);
+      expect(model.thread.filter((item) => item.kind === "notice" && item.text === LAYOUT_NO_LONGER_FITS), JSON.stringify(over)).toHaveLength(1);
+      expect(week(model)).toBeUndefined();
+      expect(model.thread.some((item) => item.kind === "notice" && item.text === STALE_WEEK)).toBe(false);
+    }
+    // Varying one input: the same layout is open when it fits, and an accepted one is still shown as accepted.
+    expect(week(page([laid()], { weekFits: () => true }))?.week.status).toBe("open");
+    expect(week(page([laid({ status: "approved" })], unfit))?.week.status).toBe("accepted");
+    // A layout for a plan that has moved is the plan's line, and not the athlete's.
+    const moved = page([laid({ basis: "r2:2027-01-18" })], unfit);
+    expect(moved.thread.some((item) => item.kind === "notice" && item.text === STALE_WEEK)).toBe(true);
+    expect(moved.thread.some((item) => item.kind === "notice" && item.text === LAYOUT_NO_LONGER_FITS)).toBe(false);
+  });
+
+  it("shows nothing for one a newer layout replaced, and nothing for one made before the newest note", () => {
+    expect(kinds(page([laid({ status: "superseded" })]))).toEqual(["divider", "note"]);
+    expect(kinds(page([laid({ createdAt: "2027-01-17T17:59:00Z" })]))).toEqual(["divider", "note"]);
+    // The newest of those after the note is the one shown.
+    const model = page([laid({ id: "old", status: "rejected" }), laid({ id: "new", createdAt: "2027-01-17T20:00:00Z" })]);
+    expect(week(model)).toMatchObject({ id: "new", week: { status: "open" } });
+  });
+
+  it("shows the layout the athlete accepted, as every reader takes it: the latest accepted, and not a later one that is only open", () => {
+    const later = "2027-01-17T20:00:00Z";
+    const accepted = week(page([laid({ id: "accepted", status: "approved" }), laid({ id: "late", createdAt: later })]));
+    expect(accepted).toMatchObject({ id: "accepted", week: { status: "accepted" } });
+    const twice = week(page([laid({ id: "first", status: "approved" }), laid({ id: "second", status: "approved", createdAt: later })]));
+    expect(twice?.id).toBe("second");
+    // With nothing accepted it is the newest that is shown.
+    expect(week(page([laid({ id: "declined", status: "rejected" }), laid({ id: "open", createdAt: later })]))?.id).toBe("open");
+  });
+
+  it("is shown when no note has been written yet, and is after a change the coach proposed in the note and before what the athlete wrote", () => {
+    expect(kinds(coachPageOf(input({ notes: [], today: "2027-01-17", conversation: { replies: [], proposals: [], nothings: [], weekProposals: [laid()] } })))).toEqual(["week"]);
+    const preview: PreviewRecord = { title: "Proposed change", lines: [], blocked: null, ahead: null, fact: null };
+    const season: StoredSeasonProposal = { id: "s1", createdAt: "2027-01-17T18:01:00Z", status: "pending", basis: "r1:abc", noteId: "n1", suggestion: "Hold.", because: {}, candidate: { id: "c", phases: [] }, preview };
+    const reply: StoredReply = { id: "a", recordedAt: "2027-01-17T21:00:00Z", text: "words", noteId: "n1", questionId: null, quote: null };
+    const model = coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", basis: "r1:abc", conversation: { replies: [reply], proposals: [], nothings: [], seasonProposals: [season], weekProposals: [laid()] } }));
+    expect(kinds(model)).toEqual(["divider", "note", "preview", "week", "athlete"]);
+  });
+
+  it("leaves the thread as it was when there is no layout", () => {
+    expect(kinds(page([]))).toEqual(["divider", "note"]);
+    expect(kinds(coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17" })))).toEqual(["divider", "note"]);
+  });
+
+  describe("whether the week can be laid out", () => {
+    const can = (weekProposals: StoredWeekProposal[], over: Partial<CoachPageInput> = {}) => page(weekProposals, over).canPlan;
+
+    it("can while the plan's first week is not over, with no layout of it open or accepted", () => {
+      expect(can([])).toBe(true);
+      expect(can([], { today: "2027-01-24" })).toBe(true);
+    });
+
+    it("cannot once the week is over, since its note is then due, or when the coach is off, or with no season", () => {
+      expect(can([], { today: "2027-01-25" })).toBe(false);
+      expect(can([], { state: { roadmap: roadmap(), shared: false } })).toBe(false);
+      expect(can([], { state: { roadmap: null, shared: true } })).toBe(false);
+    });
+
+    it("cannot while a layout of the week is open or accepted", () => {
+      expect(can([laid()])).toBe(false);
+      expect(can([laid({ status: "approved" })])).toBe(false);
+      expect(can([laid({ status: "approved", basis: "r9:2027-01-18" })])).toBe(false);
+    });
+
+    it("can again when the athlete declined it, when it was made for a plan that has moved, when it was for another week, or when it no longer fits what they told the coach", () => {
+      expect(can([laid({ status: "rejected" })])).toBe(true);
+      expect(can([laid({ basis: "r2:2027-01-18" })])).toBe(true);
+      expect(can([laid({ status: "stale" })])).toBe(true);
+      expect(can([laid({ weekStart: "2027-01-11", basis: "r1:2027-01-11", layout: { ...layout, weekStart: "2027-01-11" } })])).toBe(true);
+      expect(can([laid()], { weekFits: () => false })).toBe(true);
+      expect(can([laid()], { weekFits: () => true })).toBe(false);
+      // An accepted one is not asked for again, whatever they told the coach since.
+      expect(can([laid({ status: "approved" })], { weekFits: () => false })).toBe(false);
+    });
+  });
+});
+
 describe("the teaser on Today", () => {
   it("is the first sentence of the latest note, with its questions, ringing while unread", () => {
     expect(firstSentence("First one. Second.\n\nThird.")).toBe("First one.");

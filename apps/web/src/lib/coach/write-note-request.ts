@@ -11,6 +11,7 @@ import { completeWeeks } from "./lived-vs-roadmap";
 import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import type { ReplyStore } from "./reply-store";
 import { proposeSeason } from "./season-proposal";
+import type { KeptLayout } from "./week-layout";
 import type { AnsweredChange } from "./weekly-note";
 import type { Ask } from "./week-run";
 import type { DayLabel } from "@/components/coach/coach-view";
@@ -52,6 +53,14 @@ async function answeredChanges(replies: ReplyStore): Promise<AnsweredChange[]> {
   return kept.filter((entry) => entry.preview.blocked === null).slice(-ANSWERED_LIMIT).map((entry): AnsweredChange => ({ proposedOn: entry.createdAt.slice(0, 10), change: entry.suggestion, answer: entry.status === "approved" ? "accepted" : "declined" }));
 }
 
+/** How many of the layouts the athlete accepted are read for a note, newest first: the note reads the one for the week gone by. */
+const LAYOUT_READ = 8;
+
+/** The layouts of a week the athlete accepted, which are the coach's record of those weeks. One that cannot be read is left out, and the note is written without it. */
+async function acceptedLayouts(replies: ReplyStore): Promise<KeptLayout[]> {
+  return replies.weekProposals("1970-01-01T00:00:00Z", LAYOUT_READ, ["approved"]).catch(() => []);
+}
+
 /** How far back the athlete's words are read for a first note, which has no earlier note to date them from, and how many are read. */
 const WORDS_DAYS = 60;
 const WORDS_READ = 60;
@@ -60,7 +69,7 @@ const WORDS_READ = 60;
  * What the coach said in its last notes and what the athlete answered and wrote since, so that the next note carries on from them. It is told only to a coach that is given the athlete's own conversation; if it cannot be
  * read the note is written without it, as it was before, and says so in the log.
  */
-async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined): Promise<Conversation | null> {
+export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined): Promise<Conversation | null> {
   try {
     const notes = await store.notes(EARLIER_NOTES);
     const since = conversationSince(notes) ?? new Date(Date.now() - WORDS_DAYS * 86_400_000).toISOString();
@@ -120,9 +129,10 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   }
   const answered = deps.proposing ? await answeredChanges(deps.proposing.replies) : [];
   const conversation = deps.proposing ? await conversationFor(deps.store, deps.proposing.replies, deps.proposing.timezone) : null;
+  const layouts = deps.proposing ? await acceptedLayouts(deps.proposing.replies) : [];
 
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger: storedLedger(deps.store) });
-  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(conversation ? { conversation } : {}), ...(deps.now ? { now: deps.now } : {}) });
+  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(conversation ? { conversation } : {}), ...(layouts.length > 0 ? { layouts } : {}), ...(deps.now ? { now: deps.now } : {}) });
   const body = describeOutcome(outcome);
   if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
     const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, left: REQUEST_BUDGET_MS - (Date.now() - started) });

@@ -9,6 +9,7 @@ import { IconChevron, IconWarn } from "./CoachIcons";
 import { useReducedMotion } from "./coach-motion";
 import { revealMs, splitWords, type ThreadItem } from "./coach-view";
 import styles from "./CoachThread.module.css";
+import { WeekLayoutCard } from "./WeekLayoutCard";
 
 export type ThreadHandlers = {
   /** Absent where the athlete cannot reply. */
@@ -98,6 +99,12 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
       return (
         <Row orb={{ state: "idle" }}>
           <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} />
+        </Row>
+      );
+    case "week":
+      return (
+        <Row orb={{ state: "idle" }}>
+          <WeekLayoutCard week={item.week} onAccept={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} />
         </Row>
       );
     case "notice":

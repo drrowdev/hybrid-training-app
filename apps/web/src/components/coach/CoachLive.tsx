@@ -6,7 +6,7 @@ import { dismissCoachReply, dismissCoachSuggestion, markCoachSeen } from "@/lib/
 import type { CoachPageModel } from "@/lib/coach/page-model";
 import { CoachPage } from "./CoachPage";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, outcomeOf, replyOutcomeOf, type ThreadItem } from "./coach-view";
+import { applyOutcomeOf, outcomeOf, replyOutcomeOf, weekOutcomeOf, type ThreadItem } from "./coach-view";
 
 /** How often the page asks for what the coach has kept while a note is being written and this device did not ask for it. */
 const POLL_MS = 6000;
@@ -33,6 +33,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
   const reduced = useReducedMotion();
   const [refreshing, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
+  const [planning, setPlanning] = useState(false);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<Sent | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -71,7 +72,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
   }, [refreshing, sending]);
 
   const write = async () => {
-    if (busy || model.writing) return;
+    if (busy || planning || model.writing) return;
     // With the coach off there is nothing to ask: show the card that says so and where to turn it on.
     if (!model.enabled) {
       document.querySelector('[data-testid="coach-off"]')?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
@@ -82,6 +83,18 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     const answer = await post("/api/coach/note");
     const outcome = outcomeOf(answer.status, answer.body, model.resumes);
     setBusy(false);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.refresh) refresh();
+  };
+
+  // Laying out the week is asked for with the same care as a note: one request at a time, and one line to say how it went.
+  const plan = async () => {
+    if (busy || planning || model.writing) return;
+    setPlanning(true);
+    setNotice(null);
+    const answer = await post("/api/coach/week");
+    const outcome = weekOutcomeOf(answer.status, answer.body, model.resumes);
+    setPlanning(false);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.refresh) refresh();
   };
@@ -125,12 +138,13 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
 
   const thread: ThreadItem[] = model.thread.map((item) => {
     if (item.kind === "note" && item.note.suggestion && dismissed.has(item.id)) return { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } };
-    const decided = item.kind === "preview" ? closed.get(item.id) : undefined;
+    const decided = item.kind === "preview" || item.kind === "week" ? closed.get(item.id) : undefined;
+    if (item.kind === "week" && decided && item.week.status === "open") return { ...item, week: { ...item.week, status: decided === "applied" ? "accepted" : "dismissed" } };
     return item.kind === "preview" && decided && item.preview.status === "open" ? { ...item, preview: { ...item.preview, status: decided } } : item;
   });
   // What was just sent is shown at once, and until the server shows it back.
   if (sent && (sending || refreshing)) thread.push({ kind: "athlete", id: "sending", text: sent.text, quote: sent.quote });
-  if ((busy || sending) && !thread.some((item) => item.kind === "typing")) thread.push({ kind: "typing", id: "typing" });
+  if ((busy || sending || planning) && !thread.some((item) => item.kind === "typing")) thread.push({ kind: "typing", id: "typing" });
   if (notice && !thread.some((item) => item.kind === "notice" && item.text === notice.text)) thread.push({ kind: "notice", id: `notice-${notice.id}`, tone: notice.tone, text: notice.text });
 
   const writing = busy || model.writing;
@@ -138,11 +152,14 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     <CoachPage
       status={busy ? { tone: "busy", text: "Writing note" } : model.status}
       writing={writing}
+      planning={planning}
       thread={thread}
       season={model.season}
       enabled={model.enabled}
+      canPlan={model.canPlan}
       handlers={{
         onWrite: () => void write(),
+        onPlan: () => void plan(),
         onSend: send,
         onApply: apply,
         onNotNow: notNow,

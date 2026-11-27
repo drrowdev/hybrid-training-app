@@ -6,9 +6,10 @@ import { storedLedger, type CoachStore } from "./coach-store";
 import { isRunId } from "./ids";
 import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readReply } from "./reply";
-import type { ReplyStore, StoredSeasonProposal } from "./reply-store";
+import type { ReplyStore, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
 import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view";
 import { reviseFromProposal, stateWith } from "./season-proposal";
+import { layoutFits, weekBasisOf } from "./week-layout";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 import type { DayLabel } from "@/components/coach/coach-view";
 import type { Ask } from "./week-run";
@@ -120,6 +121,8 @@ export async function applyRequest(deps: Pick<ReplyDeps, "store" | "replies" | "
   if (!isRunId(id)) return reply(400, "invalid");
   const season = await deps.replies.seasonProposal(id);
   if (season) return applySeason(deps, season);
+  const week = await deps.replies.weekProposal(id);
+  if (week) return applyWeek(deps, week);
   const proposal = await deps.replies.proposal(id);
   if (!proposal) return reply(404, "gone");
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
@@ -141,6 +144,27 @@ export async function applyRequest(deps: Pick<ReplyDeps, "store" | "replies" | "
   // What they told the coach is kept by now: that it could not be marked as decided does not undo it.
   await deps.replies.decide(id, "approved").catch(() => false);
   return reply(200, "applied");
+}
+
+/**
+ * Accepts the coach's layout of a week. Nothing of the athlete's is written: no program, session or day they see changes, and no state is kept. Accepting marks the proposal approved, which is the coach's own record of the week, read
+ * against what they did by the next layout and the next note. It is accepted only while the week is not over, the plan's first week is still this one on the revision it was laid out for, and what the athlete has stated since
+ * still holds it (a day or kind they cannot train, a limit on a session, runs set elsewhere); otherwise it is stale.
+ */
+async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string }, proposal: StoredWeekProposal): Promise<ReplyRequest> {
+  if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
+  const state = await deps.store.state();
+  if (!state) return reply(404, "no_coach");
+  const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
+  if (!state.roadmap) return stale();
+  const head = headOf(state.roadmap.roadmap);
+  if (weekBasisOf(head) !== proposal.basis) return stale();
+  if (deps.today && addDaysToYmd(proposal.weekStart, 6) < deps.today) return stale();
+  // The days before today are not held against it: they were the coming days when it was laid out. What the athlete has stated since is: when it no longer fits, it is final as stale and the page says so in its own line.
+  const from = deps.today ?? proposal.weekStart;
+  if (!layoutFits(proposal.layout, head, state.intake, from)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
+  if (await deps.replies.decide(proposal.id, "approved")) return reply(200, "applied");
+  return reply(200, "decided", { status: (await deps.replies.weekProposal(proposal.id))?.status ?? "approved" });
 }
 
 /**

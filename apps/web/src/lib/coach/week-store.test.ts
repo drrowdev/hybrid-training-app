@@ -1,0 +1,203 @@
+import { describe, expect, it } from "vitest";
+import { fakeClient } from "./fake-client";
+import { parseProposal, parseSeasonProposal, parseWeekProposal, replyStore } from "./reply-store";
+import type { PreviewRecord } from "./reply-view";
+import type { Tell } from "./tell";
+import type { WeekLayout } from "./week-layout";
+
+const A = "user-a";
+const B = "user-b";
+const SINCE = "2026-11-01T00:00:00.000Z";
+const layout = (weekStart = "2027-01-18"): WeekLayout => ({
+  weekStart, reasons: ["Two runs, one hard."],
+  days: { Mon: [{ modality: "strength", title: "Strength", minutes: 60, intensity: "moderate" }], Tue: [], Wed: [{ modality: "run", title: "Run", minutes: 45, intensity: "hard", held: true }], Thu: [], Fri: [], Sat: [], Sun: [] },
+});
+const kept = (weekStart = "2027-01-18", over: Record<string, unknown> = {}) => ({ layout: layout(weekStart), basis: `r1:${weekStart}`, warnings: ["A warning (a convention with no source)."], unmatched: ["40"], costUsd: 0.07, ...over });
+const tell: Tell = { kind: "unavailable", modality: "strength", from: "2026-12-07", until: "2026-12-13" };
+const preview: PreviewRecord = { title: "Plan change", lines: [], blocked: null, fact: null, ahead: null };
+const seasonRow = { id: "s1", user_id: A, digest: "a".repeat(64), basis: "r1:x", status: "pending", created_at: "2027-01-10T00:00:00.000Z", decided_at: null, items: [{ kind: "season", noteId: "n1", suggestion: "Ease it.", because: {}, candidate: { id: "c", phases: [{ id: "p" }] }, preview }] };
+
+function setup() {
+  const fake = fakeClient();
+  return { ...fake, store: replyStore(fake.client, fake.client, A) };
+}
+
+describe("the coach's layout of a week as it is kept", () => {
+  it("is a proposal still to be decided, with the week it is for, the plan it was made against, what the conventions said of it and what asking for it cost", async () => {
+    const { store, tables } = setup();
+    const made = await store.keepWeek(kept());
+    expect(tables["coach_proposals"]).toHaveLength(1);
+    expect(tables["coach_proposals"]![0]).toMatchObject({ user_id: A, basis: "r1:2027-01-18", status: "pending", items: [{ kind: "week", weekStart: "2027-01-18", layout: layout(), warnings: ["A warning (a convention with no source)."], unmatched: ["40"], because: {} }] });
+    expect(String(tables["coach_proposals"]![0]!["digest"])).toMatch(/^[a-f0-9]{64}$/);
+    expect(made.proposalId).toBe(tables["coach_proposals"]![0]!["id"]);
+    expect(tables["coach_memory"]!.map((row) => [row["kind"], row["source"], row["data"]])).toEqual([["action", "app", { costUsd: 0.07, for: "week" }]]);
+    expect(await store.weekProposals(SINCE, 10)).toEqual([expect.objectContaining({ id: made.proposalId, status: "pending", basis: "r1:2027-01-18", weekStart: "2027-01-18", layout: layout(), warnings: ["A warning (a convention with no source)."], unmatched: ["40"] })]);
+    expect((await store.weekProposal(made.proposalId))?.layout).toEqual(layout());
+  });
+
+  it("is kept again as a proposal of its own when the athlete declined it and the coach is asked for the week again", async () => {
+    const { store, tables } = setup();
+    const first = await store.keepWeek(kept());
+    await store.decide(first.proposalId, "rejected");
+    await store.keepWeek(kept());
+    expect(tables["coach_proposals"]).toHaveLength(2);
+    expect(new Set(tables["coach_proposals"]!.map((row) => row["digest"])).size).toBe(2);
+    expect((await store.weekProposals(SINCE, 10)).map((entry) => entry.status)).toEqual(["rejected", "pending"]);
+  });
+
+  it("replaces one the athlete has not answered, for another week or for another plan, and leaves what was decided", async () => {
+    const { store } = setup();
+    const accepted = await store.keepWeek(kept("2027-01-11"));
+    await store.decide(accepted.proposalId, "approved");
+    const other = await store.keepWeek(kept("2027-01-18"));
+    const same = await store.keepWeek(kept("2027-01-25"));
+    const moved = await store.keepWeek(kept("2027-01-25", { basis: "r2:2027-01-25" }));
+    expect((await store.weekProposals(SINCE, 10)).map((entry) => [entry.id, entry.status])).toEqual([
+      [accepted.proposalId, "approved"], [other.proposalId, "superseded"], [same.proposalId, "superseded"], [moved.proposalId, "pending"],
+    ]);
+    expect((await store.weekProposals(SINCE, 10, ["pending"])).map((entry) => entry.id)).toEqual([moved.proposalId]);
+  });
+
+  describe("asked for twice, at once or one after the other", () => {
+    const costs = (tables: Record<string, Record<string, unknown>[]>) => tables["coach_memory"]!.map((row) => row["data"]);
+
+    it("is kept once for the same week on the same plan: the second request is told which one stands, and what it cost is counted", async () => {
+      const { store, tables } = setup();
+      const first = await store.keepWeek(kept());
+      const second = await store.keepWeek(kept("2027-01-18", { costUsd: 0.05 }));
+      expect(first.already).toBeUndefined();
+      expect(second).toEqual({ proposalId: first.proposalId, already: true, status: "pending" });
+      expect(tables["coach_proposals"]).toHaveLength(1);
+      expect(costs(tables)).toEqual([{ costUsd: 0.07, for: "week" }, { costUsd: 0.05, for: "week" }]);
+    });
+
+    it("is kept once when two requests meet the table at the same time: one row, the other request told it stands, and both costs counted", async () => {
+      const { client, tables } = setup();
+      const [one, other] = await Promise.all([replyStore(client, client, A).keepWeek(kept()), replyStore(client, client, A).keepWeek(kept("2027-01-18", { costUsd: 0.05 }))]);
+      expect(tables["coach_proposals"]).toHaveLength(1);
+      const standing = [one, other].filter((made) => made.already);
+      expect(standing).toHaveLength(1);
+      expect(standing[0]).toMatchObject({ proposalId: tables["coach_proposals"]![0]!["id"], already: true, status: "pending" });
+      expect(costs(tables)).toHaveLength(2);
+    });
+
+    it("keeps nothing beside the layout the athlete accepted in between, and says so, with the cost counted", async () => {
+      const { store, tables } = setup();
+      const first = await store.keepWeek(kept());
+      await store.decide(first.proposalId, "approved");
+      const late = await store.keepWeek(kept());
+      expect(late).toEqual({ proposalId: first.proposalId, already: true, status: "approved" });
+      // Not a late one for another plan of the same week either: the athlete has their week.
+      expect(await store.keepWeek(kept("2027-01-18", { basis: "r2:2027-01-18" }))).toMatchObject({ proposalId: first.proposalId, already: true, status: "approved" });
+      expect(tables["coach_proposals"]).toHaveLength(1);
+      expect(costs(tables)).toHaveLength(3);
+      expect((await store.weekProposals(SINCE, 10)).map((entry) => entry.status)).toEqual(["approved"]);
+    });
+
+    it("is asked for again after the athlete declined it, and that is a proposal of its own whatever else was asked for before", async () => {
+      const { store, tables } = setup();
+      const first = await store.keepWeek(kept());
+      await store.decide(first.proposalId, "rejected");
+      const second = await store.keepWeek(kept());
+      expect(second.already).toBeUndefined();
+      await store.decide(second.proposalId, "rejected");
+      const third = await store.keepWeek(kept());
+      expect(third.already).toBeUndefined();
+      expect(new Set(tables["coach_proposals"]!.map((row) => row["digest"])).size).toBe(3);
+    });
+
+    it("is the same digest for the same state, whoever asks, and another for another athlete, another plan or another week", async () => {
+      const { client, tables } = setup();
+      await replyStore(client, client, A).keepWeek(kept());
+      await replyStore(client, client, B).keepWeek(kept());
+      await replyStore(client, client, A).keepWeek(kept("2027-01-25"));
+      expect(tables["coach_proposals"]!.map((row) => [row["user_id"], row["digest"]])[0]![1]).toBe(tables["coach_proposals"]![1]!["digest"]);
+      expect(new Set(tables["coach_proposals"]!.map((row) => row["digest"])).size).toBe(2);
+    });
+  });
+
+  it("is chosen by what the row is in the query, so that the athlete's replies and the coach's other proposals cannot crowd it out of the limit", async () => {
+    const { store, tables } = setup();
+    const made = await store.keepWeek(kept());
+    for (let index = 0; index < 12; index++) await store.keep({ text: `Reply ${index}`, noteId: null, questionId: null, quote: null, costUsd: 0, reading: "proposal", basis: `b${index}`, tells: [tell], preview });
+    tables["coach_proposals"]!.push(seasonRow);
+    expect((await store.weekProposals(SINCE, 2)).map((entry) => entry.id)).toEqual([made.proposalId]);
+    expect(await store.proposals(SINCE, 50)).toHaveLength(12);
+    expect(await store.seasonProposals(SINCE, 50)).toHaveLength(1);
+  });
+
+  it("is not read as a change to the season or as what the athlete told the coach, and they are not read as it", async () => {
+    const { store, tables } = setup();
+    await store.keepWeek(kept());
+    await store.keep({ text: "Away", noteId: null, questionId: null, quote: null, costUsd: 0, reading: "proposal", basis: "b", tells: [tell], preview });
+    tables["coach_proposals"]!.push(seasonRow);
+    const [week, told] = tables["coach_proposals"]!;
+    expect(parseProposal(week)).toBeNull();
+    expect(parseSeasonProposal(week)).toBeNull();
+    expect(parseWeekProposal(told)).toBeNull();
+    expect(parseWeekProposal(seasonRow)).toBeNull();
+    expect((await store.proposals(SINCE, 10)).map((entry) => entry.basis)).toEqual(["b"]);
+    expect(await store.seasonProposal(String(week!["id"]))).toBeNull();
+    expect(await store.proposal(String(week!["id"]))).toBeNull();
+    expect(await store.weekProposal(String(told!["id"]))).toBeNull();
+  });
+
+  it("leaves out a row that is damaged and never offers it", async () => {
+    const { store, tables } = setup();
+    await store.keepWeek(kept());
+    const row = tables["coach_proposals"]![0]!;
+    const items = row["items"] as { layout: { days: { Mon: { minutes: number }[] } }; weekStart: string }[];
+    items[0]!.layout.days.Mon[0]!.minutes = 3;
+    expect(await store.weekProposals(SINCE, 10)).toEqual([]);
+    items[0]!.layout.days.Mon[0]!.minutes = 60;
+    items[0]!.weekStart = "2027-01-25";
+    expect(await store.weekProposals(SINCE, 10)).toEqual([]);
+    items[0]!.weekStart = "2027-01-18";
+    expect(await store.weekProposals(SINCE, 10)).toHaveLength(1);
+  });
+
+  it("reads back no warning or figure that is not text, and only the athlete's own", async () => {
+    const { client, store, tables } = setup();
+    await store.keepWeek(kept());
+    await replyStore(client, client, B).keepWeek(kept("2027-01-25"));
+    (tables["coach_proposals"]![0]!["items"] as Record<string, unknown>[])[0]!["warnings"] = ["ok", 5, "", null];
+    const [mine] = await store.weekProposals(SINCE, 10);
+    expect(mine!.warnings).toEqual(["ok"]);
+    expect(await store.weekProposals(SINCE, 10)).toHaveLength(1);
+    expect(await replyStore(client, client, B).weekProposal(mine!.id)).toBeNull();
+  });
+
+  it("is decided once, for its own athlete only", async () => {
+    const { client, store, tables } = setup();
+    const { proposalId } = await store.keepWeek(kept());
+    expect(await replyStore(client, client, B).decide(proposalId, "approved")).toBe(false);
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+    expect(await store.decide(proposalId, "approved")).toBe(true);
+    expect(await store.decide(proposalId, "rejected")).toBe(false);
+    expect((await store.weekProposal(proposalId))?.status).toBe("approved");
+  });
+
+  it("is refused here, before anything is written, when it is too large for the table, and counts no cost", async () => {
+    const { store, tables } = setup();
+    const long = layout();
+    long.days.Mon = Array.from({ length: 1500 }, () => ({ modality: "strength" as const, title: "x".repeat(80), minutes: 30, intensity: "easy" as const, note: "y".repeat(100) }));
+    await expect(store.keepWeek({ ...kept(), layout: long })).rejects.toThrow("could not be read or kept");
+    expect(tables["coach_proposals"]).toHaveLength(0);
+    expect(tables["coach_memory"]).toHaveLength(0);
+  });
+
+  it("says it could not keep it when the database fails, and keeps no cost without the proposal", async () => {
+    const { store, failing, tables } = setup();
+    failing.add("coach_proposals");
+    await expect(store.keepWeek(kept())).rejects.toThrow("could not be read or kept");
+    expect(tables["coach_memory"]).toHaveLength(0);
+    await expect(store.weekProposals(SINCE, 5)).rejects.toThrow("could not be read or kept");
+  });
+
+  it("counts what a call cost that came to no layout, as a layout's own, with the month's", async () => {
+    const { store, tables } = setup();
+    await store.keepCost(0.04, "week");
+    await store.keepCost(0, "week");
+    expect(tables["coach_memory"]!.map((row) => row["data"])).toEqual([{ costUsd: 0.04, for: "week" }]);
+  });
+});

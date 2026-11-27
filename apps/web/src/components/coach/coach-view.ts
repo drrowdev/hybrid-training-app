@@ -1,6 +1,7 @@
-import type { Modality } from "@/lib/coach/plan-eval";
+import type { Day, Intensity, Modality } from "@/lib/coach/plan-eval";
 import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
+import type { WeekLayout } from "@/lib/coach/week-layout";
 
 /**
  * What the coach page shows, and the pure functions that work it out from the weeks, phases and events the coach holds. Nothing here reads the database or the date: the page is given
@@ -268,6 +269,46 @@ export type PreviewView = {
   status: "open" | "applied" | "dismissed";
 };
 
+/* ─────────── the week laid out ─────────── */
+
+export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; note: string | null };
+export type LayoutDayView = { day: Day; dateLabel: string; sessions: LayoutSessionView[] };
+export type WeekLayoutView = {
+  /** "Week of 25 Jan". */
+  title: string;
+  /** The minutes of all the sessions of the week. */
+  total: number;
+  days: LayoutDayView[];
+  reasons: string[];
+  /** What the conventions said of the layout, each with a note that it has no source. */
+  warnings: string[];
+  /** Figures the reasons state that are not in what the coach was given. */
+  unmatched: string[];
+  status: "open" | "accepted" | "dismissed";
+};
+
+const WEEK_DAYS: readonly Day[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** The coach's layout of a week as the card draws it: the seven days in order with their sessions, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
+export function weekLayoutView(layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[] }, status: WeekLayoutView["status"], day: DayLabel): WeekLayoutView {
+  const days = WEEK_DAYS.map((name, index): LayoutDayView => ({
+    day: name,
+    dateLabel: day(addDays(layout.weekStart, index)),
+    sessions: layout.days[name].map((session) => ({
+      modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, note: session.note ?? null,
+    })),
+  }));
+  return {
+    title: `Week of ${day(layout.weekStart)}`,
+    total: days.reduce((sum, entry) => sum + entry.sessions.reduce((inDay, session) => inDay + session.minutes, 0), 0),
+    days,
+    reasons: [...layout.reasons],
+    warnings: [...extra.warnings],
+    unmatched: [...extra.unmatched],
+    status,
+  };
+}
+
 export type ThreadItem =
   | { kind: "divider"; id: string; label: string; tone?: "accent" }
   | { kind: "earlier"; id: string; eyebrow: string; answered: number; text: string }
@@ -275,6 +316,7 @@ export type ThreadItem =
   | { kind: "athlete"; id: string; text: string; quote: string | null }
   | { kind: "typing"; id: string }
   | { kind: "preview"; id: string; preview: PreviewView }
+  | { kind: "week"; id: string; week: WeekLayoutView }
   | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string }
   | { kind: "off"; id: string };
 
@@ -319,6 +361,37 @@ export function outcomeOf(status: number, body: unknown, resumes: string): NoteO
     case "not_set_up": return warn("The coach isn't connected.");
     case "no_coach": return warn("There's no coach here.");
     default: return warn(failureText(null, resumes));
+  }
+}
+
+/** What the page says when the week could not be laid out, and a way forward. */
+const PLAN_FAILED = "Couldn't plan the week. Try again.";
+
+/** What the page does with the server's answer to a request to lay out the week: show what it kept, or say in one line what came of it. */
+export function weekOutcomeOf(status: number, body: unknown, resumes: string): NoteOutcome {
+  const answer = record(body);
+  const warn = (text: string): NoteOutcome => ({ refresh: false, notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "made":
+    case "already": return { refresh: true, notice: null };
+    case "nothing_new": return { refresh: true, notice: { tone: "plain", text: "There's no week to plan yet." } };
+    case "stopped":
+      switch (answer["reason"]) {
+        case "not_shared": return { refresh: true, notice: null };
+        case "no_roadmap": return warn("There's no season to plan from yet.");
+        case "data_not_fresh": return warn("Couldn't update from Garmin. Try again later.");
+        default: return warn(PLAN_FAILED);
+      }
+    case "failed":
+      switch (answer["code"]) {
+        case "over_budget": return warn(`Monthly limit reached. Plans resume ${resumes}.`);
+        case "timeout": return warn("That took too long. Try again.");
+        default: return warn(PLAN_FAILED);
+      }
+    case "not_set_up": return warn("The coach isn't connected.");
+    case "no_coach": return warn("There's no coach here.");
+    default: return warn(PLAN_FAILED);
   }
 }
 

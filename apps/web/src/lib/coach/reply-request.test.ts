@@ -12,6 +12,7 @@ import { replyStore } from "./reply-store";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { syntheticExport } from "./synthetic-athlete";
 import type { Tell } from "./tell";
+import type { WeekLayout } from "./week-layout";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 
 const A = "user-a";
@@ -405,5 +406,111 @@ describe("a reply that moves an event", () => {
     expect(await tellRequest(deps, { text: MOVED })).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
     expect(tables["coach_proposals"]).toHaveLength(0);
     expect(costs(tables)).toEqual([{ costUsd: 0.12, for: "reply" }]);
+  });
+});
+
+describe("accepting the coach's layout of a week", () => {
+  const WEEK = "2027-01-18";
+  const day = (modality: "strength" | "run" | "swim", minutes: number, intensity: "easy" | "moderate" | "hard" = "moderate") => [{ modality, title: `${modality} session`, minutes, intensity }];
+  const layout: WeekLayout = { weekStart: WEEK, reasons: [], days: { Mon: day("strength", 60), Tue: day("swim", 40, "easy"), Wed: day("run", 45), Thu: day("strength", 60), Fri: [], Sat: [], Sun: [] } };
+
+  async function laidOut(over: { basis?: string; today?: string } = {}) {
+    const context = await setup();
+    const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
+    const { proposalId } = await context.replies.keepWeek({ layout, basis: over.basis ?? `${head}:${WEEK}`, warnings: [], costUsd: 0 });
+    return { ...context, proposalId, head, deps: { ...context.deps, today: over.today ?? "2027-01-17" } };
+  }
+
+  it("marks it approved, and writes nothing else: the plan, what the athlete told the coach and the programs are as they were, and no model is asked", async () => {
+    const { deps, tables, proposalId, ask, readExport } = await laidOut();
+    const before = JSON.stringify([tables["coach_state"], tables["coach_runs"], tables["coach_memory"]]);
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
+    expect(JSON.stringify([tables["coach_state"], tables["coach_runs"], tables["coach_memory"]])).toBe(before);
+    expect(Object.keys(tables).sort()).toEqual(["coach_memory", "coach_proposals", "coach_runs", "coach_state"]);
+    expect(ask).not.toHaveBeenCalled();
+    expect(readExport).not.toHaveBeenCalled();
+  });
+
+  it("is accepted once: asked again it is already decided", async () => {
+    const { deps, proposalId } = await laidOut();
+    await applyRequest(deps, { proposalId });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "approved" } });
+  });
+
+  it("is not accepted when the athlete declined it, and stays declined", async () => {
+    const { deps, replies, proposalId, tables } = await laidOut();
+    await replies.decide(proposalId, "rejected");
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "rejected" } });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("rejected");
+  });
+
+  it("is stale, and nothing is kept, when the plan has moved on since: another revision, or another first week", async () => {
+    const moved = await laidOut();
+    const revisions = (moved.tables["coach_state"]![0]!["roadmap"] as { roadmap: { revisions: { id: string }[] } }).roadmap.revisions;
+    revisions.push({ ...revisions.at(-1)!, id: "r2" });
+    expect(await applyRequest(moved.deps, { proposalId: moved.proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(moved.tables["coach_proposals"]![0]!["status"]).toBe("stale");
+
+    const another = await laidOut({ basis: "r1:2027-01-25" });
+    expect(await applyRequest(another.deps, { proposalId: another.proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+  });
+
+  it("is accepted until the week is over, and stale after it, and the days that have gone by are not held against it", async () => {
+    const over = await laidOut({ today: "2027-01-25" });
+    expect(await applyRequest(over.deps, { proposalId: over.proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(over.tables["coach_proposals"]![0]!["status"]).toBe("stale");
+    const last = await laidOut({ today: "2027-01-24" });
+    expect(await applyRequest(last.deps, { proposalId: last.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+  });
+
+  it("is stale, in its own reason, when what the athlete has stated since contradicts it, and not when it does not (DC-K4)", async () => {
+    const reported = (entry: Record<string, unknown>) => ({ ...entry, provenance: "reported" });
+    const contradicted = { status: 200, body: { kind: "stale", reason: "stated" } };
+    const absent = await laidOut();
+    await absent.store.saveState({ intake: { ...intake, unavailable: [reported({ from: "2027-01-21", until: "2027-01-21" })] } });
+    expect(await applyRequest(absent.deps, { proposalId: absent.proposalId })).toEqual(contradicted);
+    expect(absent.tables["coach_proposals"]![0]!["status"]).toBe("stale");
+
+    const limited = await laidOut();
+    await limited.store.saveState({ intake: { ...intake, sessionLimits: [reported({ modality: "strength", maxMinutes: 45 })] } });
+    expect(await applyRequest(limited.deps, { proposalId: limited.proposalId })).toEqual(contradicted);
+
+    const elsewhere = await laidOut();
+    await elsewhere.store.saveState({ intake: { ...intake, runSchedule: reported({ source: "the club", days: ["Wed"] }) } });
+    expect(await applyRequest(elsewhere.deps, { proposalId: elsewhere.proposalId })).toEqual(contradicted);
+
+    const harmless = await laidOut();
+    await harmless.store.saveState({ intake: { ...intake, unavailable: [reported({ from: "2027-01-23", until: "2027-01-24" })], sessionLimits: [reported({ modality: "strength", maxMinutes: 90 })] } });
+    expect(await applyRequest(harmless.deps, { proposalId: harmless.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+  });
+
+  it("is not stale for the plan's reason when the plan moved and the athlete's words changed as well: the plan's is the one said", async () => {
+    const moved = await laidOut();
+    await moved.store.saveState({ intake: { ...intake, unavailable: [{ from: "2027-01-21", until: "2027-01-21", provenance: "reported" }] } });
+    const revisions = (moved.tables["coach_state"]![0]!["roadmap"] as { roadmap: { revisions: { id: string }[] } }).roadmap.revisions;
+    revisions.push({ ...revisions.at(-1)!, id: `moved-${revisions.length}` });
+    expect(await applyRequest(moved.deps, { proposalId: moved.proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+  });
+
+  it("says it is already decided when another request decided it first", async () => {
+    const { deps, replies, proposalId } = await laidOut();
+    const raced = { ...deps, replies: { ...replies, decide: async () => false } };
+    expect(await applyRequest(raced, { proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "pending" } });
+  });
+
+  it("says there is no coach when the athlete has none", async () => {
+    const { deps, tables, proposalId } = await laidOut();
+    tables["coach_state"]!.length = 0;
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 404, body: { kind: "no_coach" } });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+
+  it("is not found by another athlete's request, which reads its own athlete's rows", async () => {
+    const { client, proposalId, tables } = await laidOut();
+    expect(tables["coach_proposals"]![0]!["user_id"]).toBe(A);
+    const theirs = { store: coachStore(client, "user-b"), replies: replyStore(client, client, "user-b"), readExport: async () => ({ ok: true as const, payload: raw }) };
+    expect(await applyRequest(theirs, { proposalId })).toEqual({ status: 404, body: { kind: "gone" } });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
   });
 });

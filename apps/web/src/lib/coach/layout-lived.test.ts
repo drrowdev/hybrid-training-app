@@ -1,0 +1,196 @@
+import { describe, expect, it } from "vitest";
+import { addDaysToYmd } from "../dates";
+import { fusedSessions, fusedWeeklyLoad } from "./load-fusion";
+import { acceptedVsLived, layoutVsLived, livedSoFar, programDaysFromExport, remainingPlan, USUAL_WEEKS, usualTrainingDays } from "./layout-lived";
+import { datedWeeksByModality } from "./skeleton-plan";
+import { syntheticExport } from "./synthetic-athlete";
+import type { LayoutSession, WeekLayout } from "./week-layout";
+
+// The synthetic athlete lifts on Monday and Thursday, swims on Tuesday and Saturday, runs on Wednesday and Friday and rests on Sunday, with one lighter week without the Thursday lift and the Saturday swim (30 November).
+const AS_OF = "2027-01-17";
+const raw = syntheticExport({ asOf: AS_OF });
+const sessions = fusedSessions(raw);
+const LAST = "2027-01-11";
+
+const sess = (modality: LayoutSession["modality"], minutes: number, title = `${modality} session`): LayoutSession => ({ modality, title, minutes, intensity: "moderate" });
+const layoutOf = (weekStart: string, days: Partial<Record<string, LayoutSession[]>>, reasons = ["PRIVATE REASON"]): WeekLayout => ({
+  weekStart, reasons, days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [], ...days } as WeekLayout["days"],
+});
+const accepted = layoutOf(LAST, { Mon: [sess("strength", 60)], Tue: [sess("swim", 40)], Wed: [sess("run", 45)], Thu: [sess("strength", 55)], Fri: [sess("run", 50)], Sat: [sess("swim", 40)], Sun: [sess("run", 30, "Easy run")] });
+
+describe("the athlete's sessions, one each", () => {
+  it("add up, week by week, to the weekly load the plan is read against", () => {
+    const weekly = fusedWeeklyLoad(raw, 12);
+    for (const week of weekly) {
+      const own = sessions.filter((entry) => entry.date >= week.weekStart && entry.date <= addDaysToYmd(week.weekStart, 6) && entry.minutes > 0);
+      expect(own.length, week.weekStart).toBe(week.sessions);
+      expect(Math.round(own.reduce((sum, entry) => sum + entry.minutes, 0)), week.weekStart).toBe(week.minutes);
+    }
+    expect(weekly.at(-1)).toMatchObject({ weekStart: LAST, sessions: 6, minutes: 123 + 90 + 80 });
+  });
+});
+
+describe("the day a session was on, where the athlete lives", () => {
+  // Sunday 17 January at 19:30 in Los Angeles is Monday 18 January 03:30 in UTC.
+  const lateSunday = { garmin_activity_id: 1, started_at: "2027-01-18T03:30:00Z", sport: "running", duration_s: 45 * 60 };
+  const exportOf = (timezone: string | null) => ({ ...raw, exported_at: "2027-01-24T18:00:00Z", profile: { ...(raw["profile"] as Record<string, unknown>), ...(timezone ? { timezone } : {}) }, sessions: [], set_logs: [], garmin_activities: [lateSunday] });
+  const late = (timezone: string | null) => fusedSessions(exportOf(timezone));
+
+  it("is the athlete's own day, and the day in UTC stays as the weekly load counts it", () => {
+    expect(late("America/Los_Angeles")).toEqual([{ date: "2027-01-18", day: "2027-01-17", modality: "run", minutes: 45 }]);
+    // Varying one input: with no time zone in the profile the two days are the same.
+    expect(late(null)).toEqual([{ date: "2027-01-18", day: "2027-01-18", modality: "run", minutes: 45 }]);
+  });
+
+  it("puts a session near local midnight on the Sunday it was done and in the week that Sunday ends, when it is read against a layout", () => {
+    const sundays = late("America/Los_Angeles");
+    expect(livedSoFar(sundays, "2027-01-11", "2027-01-18")).toEqual([{ day: "Sun", date: "2027-01-17", did: { run: 45 } }]);
+    expect(livedSoFar(sundays, "2027-01-18", "2027-01-25")).toEqual([]);
+    const read = layoutVsLived(accepted, sundays, "2027-01-18")!;
+    expect(read.days.find((entry) => entry.day === "Sun")).toMatchObject({ date: "2027-01-17", did: { run: 45 } });
+    expect(read.week["run"]).toEqual({ layout: 125, did: 45 });
+    // In UTC it would be a Monday run of the week that has begun: the same session read the other way.
+    expect(livedSoFar(late(null), "2027-01-18", "2027-01-25")).toEqual([{ day: "Mon", date: "2027-01-18", did: { run: 45 } }]);
+  });
+
+  it("is the Sunday they usually train on, and not a Monday of the week to come", () => {
+    const usual = usualTrainingDays(late("America/Los_Angeles"), "2027-01-18");
+    expect(usual?.days).toEqual({ Sun: { trainedIn: 1, sessions: { run: 1 } } });
+    expect(usualTrainingDays(late(null), "2027-01-18")).toBeNull();
+  });
+
+  it("is the athlete's own day for an app session the watch did not record too", () => {
+    const logged = { id: "s1", performed_at: "2027-01-18T03:30:00Z", completed_at: "2027-01-18T04:30:00Z", deleted_at: null, duration_min: 55 };
+    const sessionsOf = fusedSessions({ ...exportOf("America/Los_Angeles"), garmin_activities: [], sessions: [logged], set_logs: [{ session_id: "s1", movement: { slug: "bench-press-flat" }, weight_kg: 80, reps: 5, set_kind: "main", skipped: false }] });
+    expect(sessionsOf).toEqual([{ date: "2027-01-18", day: "2027-01-17", modality: "strength", minutes: 55 }]);
+  });
+
+  it("does not change the weekly load the plan is read against: the session is still counted on its UTC date", () => {
+    const weeks = fusedWeeklyLoad(exportOf("America/Los_Angeles"), 2);
+    expect(weeks).toEqual(fusedWeeklyLoad(exportOf(null), 2));
+    expect(weeks.map((week) => [week.weekStart, week.minutes])).toEqual([["2027-01-11", 0], ["2027-01-18", 45]]);
+  });
+});
+
+describe("what is left of the plan's week for the days that remain", () => {
+  const plan = { strength: 125, run: 90, hyrox: 5, swim: 80 };
+
+  it("is the plan's minutes by kind less what they did on the days before, floored at nothing", () => {
+    const soFar = livedSoFar(sessions, LAST, "2027-01-14");
+    expect(remainingPlan(plan, soFar)).toEqual({ strength: 60, run: 50, hyrox: 5, swim: 40, mobility: 0, bike: 0 });
+    expect(remainingPlan({ strength: 40 }, soFar)).toMatchObject({ strength: 0 });
+    expect(remainingPlan(plan, [])).toMatchObject(plan);
+  });
+});
+
+describe("the layout the athlete accepted, as every reader takes it", () => {
+  const other = layoutOf(LAST, { Mon: [sess("strength", 30)] }, ["Later."]);
+  const kept = (status: string, layout: WeekLayout) => ({ status, weekStart: layout.weekStart, layout });
+
+  it("is the latest of those accepted for the week against what they did, and none when there is none", () => {
+    expect(acceptedVsLived([kept("approved", accepted), kept("pending", other)], LAST, sessions, AS_OF)?.week["strength"]).toEqual({ layout: 115, did: 123 });
+    expect(acceptedVsLived([kept("approved", accepted), kept("approved", other)], LAST, sessions, AS_OF)?.week["strength"]).toEqual({ layout: 30, did: 123 });
+    for (const status of ["pending", "rejected", "stale", "superseded"]) expect(acceptedVsLived([kept(status, accepted)], LAST, sessions, AS_OF), status).toBeNull();
+    expect(acceptedVsLived([kept("approved", accepted)], "2027-01-18", sessions, AS_OF)).toBeNull();
+  });
+});
+
+describe("the days the athlete usually trains on", () => {
+  it("says for each weekday in how many of the latest complete weeks they trained and with what, and leaves out the days they did not", () => {
+    const usual = usualTrainingDays(sessions, "2027-01-18");
+    expect(usual).toMatchObject({ weeks: USUAL_WEEKS });
+    expect(usual!.days["Mon"]).toEqual({ trainedIn: 8, sessions: { strength: 8 } });
+    expect(usual!.days["Tue"]).toEqual({ trainedIn: 8, sessions: { swim: 8 } });
+    // The lighter week of 30 November has no Thursday lift and no Saturday swim.
+    expect(usual!.days["Wed"]).toEqual({ trainedIn: 8, sessions: { run: 8 } });
+    expect(usual!.days["Thu"]).toEqual({ trainedIn: 7, sessions: { strength: 7 } });
+    expect(usual!.days["Sat"]).toEqual({ trainedIn: 7, sessions: { swim: 7 } });
+    expect(usual!.days).not.toHaveProperty("Sun");
+  });
+
+  it("is read over the weeks asked for, and over the weeks the record has when it holds fewer", () => {
+    expect(usualTrainingDays(sessions, "2027-01-18", 3)).toMatchObject({ weeks: 3, days: { Wed: { trainedIn: 3 } } });
+    const recent = sessions.filter((entry) => entry.date >= "2027-01-04");
+    expect(usualTrainingDays(recent, "2027-01-18")).toMatchObject({ weeks: 2, days: { Mon: { trainedIn: 2 } } });
+  });
+
+  it("is nothing when the record holds no session before the week, or only ones the plan has no kind for", () => {
+    expect(usualTrainingDays([], "2027-01-18")).toBeNull();
+    expect(usualTrainingDays(sessions.filter((entry) => entry.date >= "2027-01-18"), "2027-01-18")).toBeNull();
+    expect(usualTrainingDays([{ date: "2027-01-12", day: "2027-01-12", modality: "walk", minutes: 30 }], "2027-01-18")).toBeNull();
+  });
+});
+
+describe("what they did on the days of the week already gone by", () => {
+  it("is by day in minutes by kind, for the days before today, and nothing before the week has begun", () => {
+    expect(livedSoFar(sessions, LAST, "2027-01-14")).toEqual([
+      { day: "Mon", date: "2027-01-11", did: { strength: 65 } },
+      { day: "Tue", date: "2027-01-12", did: { swim: 40 } },
+      { day: "Wed", date: "2027-01-13", did: { run: 40 } },
+    ]);
+    expect(livedSoFar(sessions, LAST, LAST)).toEqual([]);
+  });
+});
+
+describe("the layout they accepted against what they did", () => {
+  it("is by day what the layout had and what they did in minutes by kind, and for the week by kind", () => {
+    const read = layoutVsLived(accepted, sessions, AS_OF)!;
+    expect(read.weekStart).toBe(LAST);
+    expect(read.days).toHaveLength(7);
+    expect(read.days[0]).toEqual({ day: "Mon", date: "2027-01-11", layout: [{ modality: "strength", title: "strength session", minutes: 60, intensity: "moderate" }], did: { strength: 65 } });
+    // A day they did nothing on that the layout had something for is shown with nothing done, and one they did something on that it did not is shown with nothing laid out.
+    expect(read.days[6]).toEqual({ day: "Sun", date: "2027-01-17", layout: [{ modality: "run", title: "Easy run", minutes: 30, intensity: "moderate" }], did: {} });
+    expect(read.week).toEqual({ strength: { layout: 115, did: 123 }, run: { layout: 125, did: 90 }, swim: { layout: 80, did: 80 } });
+    const unplanned = layoutVsLived(layoutOf(LAST, { Mon: [sess("strength", 60)] }), sessions, AS_OF)!;
+    expect(unplanned.days.find((entry) => entry.day === "Tue")).toEqual({ day: "Tue", date: "2027-01-12", layout: [], did: { swim: 40 } });
+  });
+
+  it("is, for the week, the minutes by kind the weekly record gives that week", () => {
+    const record = datedWeeksByModality(fusedWeeklyLoad(raw, 12), AS_OF).find((week) => week.weekStart === LAST)!.minutes;
+    const read = layoutVsLived(accepted, sessions, AS_OF)!;
+    for (const [modality, figures] of Object.entries(read.week)) expect(figures.did, modality).toBe(record[modality as keyof typeof record]);
+  });
+
+  it("leaves out a day with neither, and the days that are not lived yet", () => {
+    const quiet = layoutVsLived(layoutOf(LAST, { Mon: [sess("strength", 60)] }), sessions, AS_OF)!;
+    expect(quiet.days.map((entry) => entry.day)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
+    const early = layoutVsLived(accepted, sessions, "2027-01-13")!;
+    expect(early.days.map((entry) => entry.day)).toEqual(["Mon", "Tue", "Wed"]);
+    expect(early.week["run"]).toEqual({ layout: 45, did: 40 });
+  });
+
+  it("is nothing for a week that has not begun, and says nothing of why they did what they did", () => {
+    expect(layoutVsLived(accepted, sessions, "2027-01-10")).toBeNull();
+    const text = JSON.stringify(layoutVsLived(accepted, sessions, AS_OF));
+    expect(text).not.toContain("PRIVATE REASON");
+    expect(text).not.toMatch(/reasons|because|why/i);
+  });
+});
+
+describe("the days the athlete's programs plan sessions on", () => {
+  const block = (over: Record<string, unknown> = {}) => ({ id: "b1", status: "active", deleted_at: null, started_on: "2027-01-06", weeks: 4, program_family: "hybrid", ...over });
+  const planned = (week: number, day: number, over: Record<string, unknown> = {}) => ({ block_id: "b1", week_index: week, day_index: day, role: "main", skipped_at: null, title: "SECRET TITLE", ...over });
+  const exported = (over: Record<string, unknown> = {}) => ({
+    training_blocks: [block()],
+    planned_sessions: [planned(1, 0), planned(1, 2), planned(1, 4), planned(1, 4, { slot: "pm" }), planned(1, 5, { role: "rest" }), planned(1, 6, { skipped_at: "2027-01-24T00:00:00Z" }), planned(0, 1), planned(2, 3)],
+    ...over,
+  });
+
+  it("counts a program's sessions by weekday for the week the date falls in, from the Monday its start falls in", () => {
+    // The block starts on Wednesday 6 January, so its first week is the one of Monday 4 January: 11 January is its second week (index 1) and 18 January its third.
+    expect(programDaysFromExport(exported(), "2027-01-11")).toEqual([{ family: "hybrid", week: 1, days: { Mon: 1, Wed: 1, Fri: 2 } }]);
+    expect(programDaysFromExport(exported(), "2027-01-18")).toEqual([{ family: "hybrid", week: 2, days: { Thu: 1 } }]);
+  });
+
+  it("leaves out a program that does not reach the week, one that is not active, and a family that is not a plain name", () => {
+    expect(programDaysFromExport(exported(), "2026-12-28")).toEqual([]);
+    expect(programDaysFromExport(exported(), "2027-02-08")).toEqual([]);
+    expect(programDaysFromExport(exported({ training_blocks: [block({ status: "done" })] }), "2027-01-11")).toEqual([]);
+    expect(programDaysFromExport(exported({ training_blocks: [block({ deleted_at: "2027-01-02" })] }), "2027-01-11")).toEqual([]);
+    expect(programDaysFromExport(exported({ training_blocks: [block({ program_family: "Not A Name!" })] }), "2027-01-18")).toEqual([{ week: 2, days: { Thu: 1 } }]);
+  });
+
+  it("carries no title or other text of the athlete's", () => {
+    expect(JSON.stringify(programDaysFromExport(exported(), "2027-01-11"))).not.toContain("SECRET");
+  });
+});
