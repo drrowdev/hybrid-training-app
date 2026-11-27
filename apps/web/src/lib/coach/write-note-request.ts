@@ -1,4 +1,4 @@
-import { addDaysToYmd } from "../dates";
+import { addDaysToYmd, ymdInTimezone } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
 import { CoachConfigError } from "./config";
@@ -6,6 +6,7 @@ import type { CoachStore } from "./coach-store";
 import { storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
 import { exportDay } from "./effort-facts";
+import { conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
 import { completeWeeks } from "./lived-vs-roadmap";
 import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import type { ReplyStore } from "./reply-store";
@@ -28,7 +29,7 @@ export type NoteRequestDeps = {
   /** Brings what the coach reads up to date before it reads it, and says why it could not: a note is not written from data that is out of date. */
   freshen?: () => Promise<{ ok: true } | { ok: false; code: string }>;
   /** Where a change to the season the coach proposes in its note is kept, written with the athlete's own client, and the athlete's date format for what it says. Without it no change is proposed. */
-  proposing?: { replies: ReplyStore; day: DayLabel };
+  proposing?: { replies: ReplyStore; day: DayLabel; /** The athlete's timezone, for the day a reply was written on. */ timezone?: string };
 };
 
 /** What a request has in all, which is what the function is given less a margin, and what a proposal needs at least to be worth asking for. */
@@ -38,16 +39,46 @@ export const MIN_PROPOSAL_MS = 30_000;
 /** What came of asking the coach to turn the suggestion in its note into a change to the season. */
 export type ProposalOutcome = "made" | "none" | "refused" | "failed" | "skipped";
 
-/** How many of the changes the coach proposed before, and how far back, it is told the answers to. */
+/** How many of the changes the coach proposed before, and how far back, it is told the answers to; more are read than are told, since some that were answered are not the athlete's to answer. */
 const ANSWERED_LIMIT = 6;
+const ANSWERED_READ = 30;
 const ANSWERED_DAYS = 120;
 
 /** What the athlete answered to the changes the coach proposed before, so that it does not propose again one they declined. A proposal still open, or one the plan has moved past, is no answer. */
 async function answeredChanges(replies: ReplyStore): Promise<AnsweredChange[]> {
   const since = new Date(Date.now() - ANSWERED_DAYS * 86_400_000).toISOString();
-  const kept = await replies.seasonProposals(since, ANSWERED_LIMIT, ["approved", "rejected"]).catch(() => []);
-  return kept.map((entry): AnsweredChange => ({ proposedOn: entry.createdAt.slice(0, 10), change: entry.suggestion, answer: entry.status === "approved" ? "accepted" : "declined" }));
+  const kept = await replies.seasonProposals(since, ANSWERED_READ, ["approved", "rejected"]).catch(() => []);
+  // One that could not be applied was never the athlete's to answer.
+  return kept.filter((entry) => entry.preview.blocked === null).slice(-ANSWERED_LIMIT).map((entry): AnsweredChange => ({ proposedOn: entry.createdAt.slice(0, 10), change: entry.suggestion, answer: entry.status === "approved" ? "accepted" : "declined" }));
 }
+
+/** How far back the athlete's words are read for a first note, which has no earlier note to date them from, and how many are read. */
+const WORDS_DAYS = 60;
+const WORDS_READ = 60;
+
+/**
+ * What the coach said in its last notes and what the athlete answered and wrote since, so that the next note carries on from them. It is told only to a coach that is given the athlete's own conversation; if it cannot be
+ * read the note is written without it, as it was before, and says so in the log.
+ */
+async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined): Promise<Conversation | null> {
+  try {
+    const notes = await store.notes(EARLIER_NOTES);
+    const since = conversationSince(notes) ?? new Date(Date.now() - WORDS_DAYS * 86_400_000).toISOString();
+    return conversationOf(notes, await replies.replies(since, WORDS_READ), timezone ? localDay(timezone) : undefined);
+  } catch {
+    console.warn(JSON.stringify({ event: "coach_conversation_unread" }));
+    return null;
+  }
+}
+
+/** The day a stamp falls on in the athlete's timezone, and its UTC day when the zone is not one that can be read. */
+const localDay = (timezone: string) => (stamp: string): string => {
+  try {
+    return ymdInTimezone(new Date(stamp), timezone);
+  } catch {
+    return stamp.slice(0, 10);
+  }
+};
 
 /** What the browser is told of a run: what happened and, for a failure, its code. Never the note, which the page reads from where it is kept, and never what was sent. */
 export function describeOutcome(outcome: RunOutcome): NoteRequest["body"] {
@@ -88,9 +119,10 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
     if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
   }
   const answered = deps.proposing ? await answeredChanges(deps.proposing.replies) : [];
+  const conversation = deps.proposing ? await conversationFor(deps.store, deps.proposing.replies, deps.proposing.timezone) : null;
 
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger: storedLedger(deps.store) });
-  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(deps.now ? { now: deps.now } : {}) });
+  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(conversation ? { conversation } : {}), ...(deps.now ? { now: deps.now } : {}) });
   const body = describeOutcome(outcome);
   if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
     const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, left: REQUEST_BUDGET_MS - (Date.now() - started) });
@@ -106,7 +138,8 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
 
 /**
  * Asks the coach to turn the suggestion in the note just kept into a change to the season, and keeps it for the athlete to accept or decline. The note is kept by now and stands whatever comes of this:
- * a call that fails, a change the checks refuse or one that moves no week leaves the change in the note as advice, as the page shows it, and what the call cost is counted whatever came of it.
+ * a call that fails, a refusal of how the coach wrote the phases, or a change that moves no week leaves the change in the note as advice, as the page shows it; a change a check of the weeks refused is kept to be shown
+ * with its reason; and what the call cost is counted whatever came of it.
  */
 async function proposeAfterNote(input: { deps: NoteRequestDeps; raw: Record<string, unknown>; noteId: string; suggestion: string; left: number }): Promise<ProposalOutcome> {
   const { deps, noteId } = input;
@@ -122,9 +155,10 @@ async function proposeAfterNote(input: { deps: NoteRequestDeps; raw: Record<stri
     const proposed = await proposeSeason({ raw: input.raw, state, suggestion: input.suggestion, day, ask: (call) => (deps.ask ?? askCoach)(config, call, { ledger }) });
     if (proposed.status === "stopped") return "none";
     const costUsd = Math.max(proposed.costUsd, billed);
-    if (proposed.status === "proposed") {
-      await replies.keepSeason({ noteId, proposal: proposed.proposal, costUsd });
-      return "made";
+    // A change a check of the weeks refused is kept to be shown with its reason; one the coach wrote badly is only paid for.
+    if (proposed.status === "proposed" || (proposed.status === "refused" && proposed.proposal)) {
+      await replies.keepSeason({ noteId, proposal: proposed.proposal!, costUsd });
+      return proposed.status === "proposed" ? "made" : "refused";
     }
     await replies.keepCost(costUsd, "season").catch(() => undefined);
     return proposed.status;

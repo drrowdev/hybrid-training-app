@@ -1,0 +1,70 @@
+import type { CoachRunView, StoredNote } from "./coach-state";
+import type { StoredReply } from "./reply-store";
+
+/** What the coach said and asked before, and what the athlete answered and wrote since, as the next note is given it. */
+export type Conversation = {
+  yourEarlierNotes: {
+    writtenOn: string;
+    asked: { question: string; theyAnswered: { on: string; text: string }[] }[];
+    suggested: string | null;
+    proposed: string | null;
+  }[];
+  /** What they wrote that answers none of the questions asked, in the order it was written. */
+  theyWrote: { on: string; text: string }[];
+};
+
+/** How many earlier notes, and how many of the athlete's words, the next note is given, and how much of each. */
+export const EARLIER_NOTES = 3;
+export const ATHLETE_WORDS = 12;
+const ANSWERS_PER_QUESTION = 2;
+const WORDS_CHARS = 400;
+
+const clip = (text: string) => (text.length > WORDS_CHARS ? `${text.slice(0, WORDS_CHARS - 1).trimEnd()}…` : text);
+/** The day a stamp falls on, as the athlete lives it when they say which: the notes and the day of the brief are theirs, and a reply written after midnight their time is not the day before. */
+export type DayOf = (stamp: string) => string;
+const utcDay: DayOf = (stamp) => stamp.slice(0, 10);
+
+/**
+ * The conversation since the notes the coach is given, oldest first, or null when there is none. Of a note it is given what was asked, suggested and proposed, and not what the note said: that is the coach's own account of the week, and a week is read again from the record each time. A question is answered by what the athlete wrote to it; what they wrote to a note and not to a question, or to a note that is not
+ * given, is what they wrote. The words are theirs and dated, so that a later one can be read over an earlier one; the notes are the coach's own, and are given as that.
+ */
+export function conversationOf(notes: readonly (CoachRunView & { note: StoredNote })[], replies: readonly StoredReply[], day: DayOf = utcDay): Conversation | null {
+  const shown = [...notes].sort((a, b) => a.note.asOf.localeCompare(b.note.asOf)).slice(-EARLIER_NOTES);
+  const answering = new Set<string>();
+  const earlier = shown.map((run) => {
+    const asked = run.note.questions.map((question, index) => {
+      const mine = replies.filter((reply) => reply.noteId === run.id && reply.questionId === `q${index}`);
+      for (const reply of mine) answering.add(reply.id);
+      return { question, theyAnswered: mine.slice(-ANSWERS_PER_QUESTION).map((reply) => ({ on: day(reply.recordedAt), text: clip(reply.text) })) };
+    });
+    return { writtenOn: run.note.asOf, asked, suggested: run.note.suggestion, proposed: run.note.change ?? null };
+  }).filter((entry) => entry.asked.length > 0 || entry.suggested !== null || entry.proposed !== null);
+  const wrote = replies.filter((reply) => !answering.has(reply.id)).slice(-ATHLETE_WORDS).map((reply) => ({ on: day(reply.recordedAt), text: clip(reply.text) }));
+  return earlier.length === 0 && wrote.length === 0 ? null : { yourEarlierNotes: earlier, theyWrote: wrote };
+}
+
+/**
+ * The same payload with what the coach wrote before taken out of the conversation, for finding the figures in a note that are not in what the athlete's record gave it. What the athlete wrote stays: it is theirs. The
+ * coach's own questions, advice and proposals are its words and not a source, so a figure it repeats from them is still one the record did not give.
+ */
+export function withoutCoachsWords(body: string): string {
+  try {
+    const payload = JSON.parse(body) as { brief?: { training?: { weekly?: { conversation?: { yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] } } } } };
+    const earlier = payload.brief?.training?.weekly?.conversation?.yourEarlierNotes;
+    if (!Array.isArray(earlier)) return body;
+    for (const note of earlier) {
+      delete note.suggested;
+      delete note.proposed;
+      for (const asked of note.asked ?? []) delete asked.question;
+    }
+    return JSON.stringify(payload);
+  } catch {
+    return body;
+  }
+}
+
+/** The oldest day the replies given with the notes are from: the day the oldest of the notes was written, so that what was written before them is not a part of this. */
+export function conversationSince(notes: readonly CoachRunView[]): string | null {
+  const oldest = [...notes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  return oldest ? oldest.createdAt : null;
+}

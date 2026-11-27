@@ -131,6 +131,8 @@ export async function applyRequest(deps: Pick<ReplyDeps, "store" | "replies" | "
  * made the preview, and it is kept only if the season and what the athlete had told the coach are as they were when it was proposed: otherwise it is stale and nothing is kept.
  */
 async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string }, proposal: StoredSeasonProposal): Promise<ReplyRequest> {
+  // A change the checks refused when it was proposed is shown and never applied.
+  if (proposal.preview.blocked !== null) return reply(200, "blocked", { reason: proposal.preview.blocked });
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");

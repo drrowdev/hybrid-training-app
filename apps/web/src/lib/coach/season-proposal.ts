@@ -35,8 +35,8 @@ export type Proposed =
   | { status: "proposed"; proposal: SeasonProposal; costUsd: number }
   /** The coach was asked and left the season as it is, or its change moves no week. */
   | { status: "none"; costUsd: number }
-  /** The coach proposed a change the checks do not allow, with their reasons. Nothing is offered to the athlete. */
-  | { status: "refused"; reasons: string[]; costUsd: number }
+  /** The coach proposed a change that is not allowed, with the reasons. When a check of the weeks refused it the athlete is shown that, with the reason and nothing to apply; when what the coach wrote was not whole phases they are shown nothing, as it is not about their plan. */
+  | { status: "refused"; reasons: string[]; proposal?: SeasonProposal; costUsd: number }
   | { status: "failed"; code: string; costUsd: number }
   | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "no_event" };
 
@@ -86,14 +86,51 @@ function newFindings(head: Revision, now: Revision): string[] {
   return now.warnings.filter((warning) => !head.warnings.includes(warning) && !warning.startsWith("dose left out") && shown(warning)).slice(0, MAX_FINDINGS);
 }
 
+/** How many weeks a change moves and through which day, which is more than the weeks drawn: working the weeks out again moves the ones after them too. */
+export function scopeLine(head: Revision, now: Revision): string | null {
+  const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
+  const last = moved.at(-1);
+  if (!last) return null;
+  return `${moved.length} ${moved.length === 1 ? "week changes" : "weeks change"}, through ${addDaysToYmd(last.weekStart, 6)}.`;
+}
+
+/** The most of the checks' reasons a change that cannot be applied says, and the most of each. */
+const MAX_REASONS = 2;
+const MAX_REASON_CHARS = 200;
+
+/** Why a change cannot be applied, in the athlete's days and without the name of the check: the first reasons, as the checks gave them. */
+export function refusalText(reasons: readonly string[], day: DayLabel): string {
+  const said = reasons.slice(0, MAX_REASONS).map((reason) => withDays(reason.replace(/^[a-z_]+\/[a-z_]+: /, "").slice(0, MAX_REASON_CHARS), day).replace(/[.\s]+$/, ""));
+  return said.length > 0 ? `${said.join("; ")}.` : "The weeks it makes do not pass the checks.";
+}
+
+/** What a check of the weeks says begins with its name, as `progression/acute: `; what is said of phases that are not whole does not, and is addressed to the coach. */
+export const CHECK_REASON = /^[a-z_]+\/[a-z_]+: /;
+
+/**
+ * A change a check of the weeks refused, as the athlete is shown it: what the coach would change and why, and the reason it cannot be applied. There is nothing to apply and nothing is drawn. A refusal
+ * that no check made is about what the coach wrote and not about the plan, and is not shown.
+ */
+export function refusedProposal(input: { basis: string; suggestion: string; because: Because; candidate: RoadmapCandidate; reasons: readonly string[]; day: DayLabel }): SeasonProposal | undefined {
+  const reasons = input.reasons.filter((reason) => CHECK_REASON.test(reason));
+  if (reasons.length === 0) return undefined;
+  const line = (text: string) => ({ tone: "ok" as const, text: withDays(text, input.day) });
+  return {
+    basis: input.basis, suggestion: input.suggestion, because: input.because, candidate: input.candidate,
+    preview: { title: "Can't apply", lines: [line(input.suggestion), ...(input.candidate.tradeoffs ?? []).map(line)], blocked: refusalText(reasons, input.day), ahead: null, fact: null },
+  };
+}
+
 function previewOf(head: Revision, now: Revision, input: { suggestion: string; tradeoffs: readonly string[]; day: DayLabel }): PreviewRecord {
   const ahead = aheadOf(head, now, head.facts.start);
   const line = (tone: "ok" | "warn", text: string) => ({ tone, text: withDays(text, input.day) });
+  const scope = scopeLine(head, now);
   return {
     title: "Proposed change",
     lines: [
       line("ok", input.suggestion),
       ...input.tradeoffs.map((text) => line("ok", text)),
+      ...(scope ? [line("ok", scope)] : []),
       // Without the name of the check.
       ...newFindings(head, now).map((text) => line("warn", text.replace(/^[a-z_]+\/[a-z_]+: /, ""))),
     ],
@@ -163,8 +200,12 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   const doses = (head.doses ?? []).filter((dose) => dose.event >= head.facts.start);
   const candidate: RoadmapCandidate = { ...proposed, phases: written.phases, ...(doses.length > 0 ? { doses } : {}) };
 
+  const basis = basisOf(head.id, state.intake);
   const revised = reviseFromProposal(state.roadmap, { candidate, because }, today);
-  if (!revised.committed) return { status: "refused", reasons: revised.detail, costUsd };
+  if (!revised.committed) {
+    const proposal = refusedProposal({ basis, suggestion, because, candidate, reasons: revised.detail, day: input.day });
+    return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal } : {}) };
+  }
   const now = headOf(revised.roadmap);
   // A change is offered only if it moves a week the athlete is shown: one that moves only weeks beyond them is for the note of those weeks.
   const shown = addDaysToYmd(head.facts.start, NOTE_WEEKS * 7);
@@ -172,6 +213,6 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
 
   return {
     status: "proposed", costUsd,
-    proposal: { basis: basisOf(head.id, state.intake), suggestion, because, candidate, preview: previewOf(head, now, { suggestion, tradeoffs: candidate.tradeoffs ?? [], day: input.day }) },
+    proposal: { basis, suggestion, because, candidate, preview: previewOf(head, now, { suggestion, tradeoffs: candidate.tradeoffs ?? [], day: input.day }) },
   };
 }

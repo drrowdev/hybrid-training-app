@@ -295,6 +295,15 @@ describe("a change the coach proposed in its note", () => {
     coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation: { replies: [], proposals: [], nothings: [], seasonProposals }, basis: BASIS, ...over }));
   const status = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "preview") as { preview: { status: string; title: string } } | undefined)?.preview;
 
+  it("shows a change that could not be applied under the note, with its reason, open to dismiss only, and the note keeps only its advice", () => {
+    const refused = season({ preview: { title: "Can't apply", lines: [{ tone: "ok", text: "Hold the week." }], blocked: "A week is too large.", ahead: null, fact: null } });
+    const model = page([refused], { notes: [done("n1", "2027-01-26", { change: "Hold the week.", suggestion: "Rest." })] });
+    expect(status(model)).toMatchObject({ status: "open", title: "Can't apply" });
+    expect((model.thread.find((item) => item.kind === "preview") as { preview: { blocked: string } }).preview.blocked).toBe("A week is too large.");
+    const note = model.thread.find((item) => item.kind === "note") as { note: { suggestion: { text: string } | null } };
+    expect(note.note.suggestion?.text).toBe("Rest.");
+  });
+
   it("is under the note it answers, open while the plan is what it was proposed against, and applied or dismissed once it was answered", () => {
     expect(kinds(page([season()]))).toEqual(["divider", "note", "preview"]);
     expect(status(page([season()]))).toMatchObject({ status: "open", title: "Proposed change" });

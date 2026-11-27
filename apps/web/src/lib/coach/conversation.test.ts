@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import type { CoachRunView, StoredNote } from "./coach-state";
+import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, withoutCoachsWords } from "./conversation";
+import { numbersNotGiven } from "./weekly-note";
+import type { StoredReply } from "./reply-store";
+
+const note = (asOf: string, over: Partial<StoredNote> = {}): StoredNote => ({ asOf, roadmap: { from: "r1", to: "r2" }, lived: [], ahead: [], summary: `Note of ${asOf}.`, questions: [], suggestion: null, numbersNotGiven: [], ...over });
+const run = (id: string, asOf: string, over: Partial<StoredNote> = {}): CoachRunView & { note: StoredNote } => ({ id, forDay: asOf, status: "done", note: note(asOf, over), costUsd: 0.05, error: null, createdAt: `${asOf}T19:00:00Z` });
+const reply = (id: string, recordedAt: string, text: string, over: Partial<StoredReply> = {}): StoredReply => ({ id, recordedAt, text, noteId: null, questionId: null, quote: null, ...over });
+
+describe("the figures a note states that the record did not give", () => {
+  const body = JSON.stringify({ brief: { training: { weekly: { conversation: { yourEarlierNotes: [{ writtenOn: "2027-01-24", asked: [{ question: "Is 300 minutes too much?", theyAnswered: [{ on: "2027-01-25", text: "I can do 275." }] }], suggested: "Cut to 190.", proposed: "Ease to 210." }], theyWrote: [{ on: "2027-01-26", text: "Away for 3 days." }] } } } } });
+
+  it("are looked for without what the coach wrote before, and with what the athlete wrote", () => {
+    const kept = withoutCoachsWords(body);
+    for (const figure of ["300", "190", "210"]) expect(kept).not.toContain(figure);
+    for (const figure of ["275", "3 days"]) expect(kept).toContain(figure);
+    expect(numbersNotGiven({ summary: "You can do 190, 210 and 300.", questions: [], suggestion: null }, kept)).toEqual(["190", "210", "300"]);
+    expect(numbersNotGiven({ summary: "You said 275.", questions: [], suggestion: null }, kept)).toEqual([]);
+  });
+
+  it("are looked for in a payload with no conversation, or one that is not readable, as it is", () => {
+    expect(withoutCoachsWords("{\"a\":1}")).toBe("{\"a\":1}");
+    expect(withoutCoachsWords("not json")).toBe("not json");
+  });
+});
+
+describe("the conversation a note carries on from", () => {
+  it("is nothing when there is no earlier note and nothing written", () => {
+    expect(conversationOf([], [])).toBeNull();
+  });
+
+  it("gives the last notes oldest first, with what each asked and suggested and the change it proposed, and not what it said", () => {
+    const notes = [run("n3", "2027-01-31", { suggestion: "Add a rest day.", change: "Ease the first week." }), run("n1", "2027-01-17", { questions: ["Is the swim on purpose?"] }), run("n2", "2027-01-24", { questions: ["How is the knee?"] })];
+    const given = conversationOf(notes, [])!;
+    expect(given.yourEarlierNotes.map((entry) => entry.writtenOn)).toEqual(["2027-01-17", "2027-01-24", "2027-01-31"]);
+    expect(given.yourEarlierNotes[1]).toMatchObject({ asked: [{ question: "How is the knee?", theyAnswered: [] }] });
+    expect(given.yourEarlierNotes[2]).toMatchObject({ suggested: "Add a rest day.", proposed: "Ease the first week." });
+    expect(JSON.stringify(given)).not.toContain("Note of");
+  });
+
+  it("is nothing when the notes asked, suggested and proposed nothing and nothing was written, so that a quiet history is as no history", () => {
+    expect(conversationOf([run("n1", "2027-01-17"), run("n2", "2027-01-24")], [])).toBeNull();
+    const given = conversationOf([run("n1", "2027-01-17"), run("n2", "2027-01-24", { questions: ["Q?"] })], [])!;
+    expect(given.yourEarlierNotes.map((entry) => entry.writtenOn)).toEqual(["2027-01-24"]);
+  });
+
+  it("keeps a note that only proposed a change, and gives at most the latest two answers to a question", () => {
+    const only = conversationOf([run("n1", "2027-01-24", { change: "Ease the first week." })], [])!;
+    expect(only.yourEarlierNotes).toHaveLength(1);
+    const notes = [run("n1", "2027-01-24", { questions: ["Q?"] })];
+    const answers = ["a", "b", "c"].map((text, index) => reply(text, `2027-01-2${5 + index}T09:00:00Z`, `Answer ${text}`, { noteId: "n1", questionId: "q0" }));
+    const given = conversationOf(notes, answers)!;
+    expect(given.yourEarlierNotes[0]!.asked[0]!.theyAnswered.map((entry) => entry.text)).toEqual(["Answer b", "Answer c"]);
+    expect(given.theyWrote).toEqual([]);
+  });
+
+  it("gives no more than the last few notes", () => {
+    const notes = ["2027-01-03", "2027-01-10", "2027-01-17", "2027-01-24", "2027-01-31"].map((asOf, index) => run(`n${index}`, asOf, { questions: ["Q?"] }));
+    expect(conversationOf(notes, [])!.yourEarlierNotes.map((entry) => entry.writtenOn)).toEqual(["2027-01-17", "2027-01-24", "2027-01-31"].slice(-EARLIER_NOTES));
+  });
+
+  it("puts what was written to a question with that question, and the rest with what they wrote, dated and in order", () => {
+    const notes = [run("n1", "2027-01-24", { questions: ["How is the knee?", "Can you run on Sundays?"] })];
+    const replies = [
+      reply("a", "2027-01-25T08:00:00Z", "The knee is fine now.", { noteId: "n1", questionId: "q0" }),
+      reply("b", "2027-01-26T09:00:00Z", "Away on Thursday."),
+      reply("c", "2027-01-27T09:00:00Z", "Sorry, work.", { noteId: "n1", questionId: null }),
+    ];
+    const given = conversationOf(notes, replies)!;
+    expect(given.yourEarlierNotes[0]!.asked).toEqual([
+      { question: "How is the knee?", theyAnswered: [{ on: "2027-01-25", text: "The knee is fine now." }] },
+      { question: "Can you run on Sundays?", theyAnswered: [] },
+    ]);
+    expect(given.theyWrote).toEqual([{ on: "2027-01-26", text: "Away on Thursday." }, { on: "2027-01-27", text: "Sorry, work." }]);
+  });
+
+  it("keeps a reply to a note that is not given as what they wrote, and none twice", () => {
+    const given = conversationOf([run("n2", "2027-01-31", { questions: ["Q?"] })], [reply("a", "2027-01-26T09:00:00Z", "Old one.", { noteId: "gone", questionId: "q0" })])!;
+    expect(given.theyWrote).toEqual([{ on: "2027-01-26", text: "Old one." }]);
+    const both = conversationOf([run("n1", "2027-01-24", { questions: ["Q?"] })], [reply("a", "2027-01-25T09:00:00Z", "Yes.", { noteId: "n1", questionId: "q0" })])!;
+    expect(both.theyWrote).toEqual([]);
+  });
+
+  it("gives the latest of what they wrote when there is a lot of it, cut to a length", () => {
+    const many = Array.from({ length: ATHLETE_WORDS + 5 }, (_, index) => reply(`r${index}`, `2027-01-${String(10 + (index % 18)).padStart(2, "0")}T09:00:00Z`, `Word ${index}`));
+    const given = conversationOf([], many)!;
+    expect(given.theyWrote).toHaveLength(ATHLETE_WORDS);
+    expect(given.theyWrote.at(-1)!.text).toBe(`Word ${ATHLETE_WORDS + 4}`);
+    const long = conversationOf([], [reply("x", "2027-01-26T09:00:00Z", "w".repeat(900))])!;
+    expect(long.theyWrote[0]!.text.length).toBeLessThanOrEqual(400);
+  });
+
+  it("dates what they wrote from the oldest note it is given, and has no date when there is none", () => {
+    expect(conversationSince([run("n2", "2027-01-24"), run("n1", "2027-01-17")])).toBe("2027-01-17T19:00:00Z");
+    expect(conversationSince([])).toBeNull();
+  });
+});
