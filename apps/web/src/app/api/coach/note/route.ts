@@ -35,7 +35,7 @@ export async function POST() {
     },
     env: process.env,
     weekday: labels.weekday,
-    proposing: { replies: replyStore(own, admin, user.id), day: labels.day },
+    proposing: { replies: replyStore(own, admin, user.id), day: labels.day, ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}) },
   });
   return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

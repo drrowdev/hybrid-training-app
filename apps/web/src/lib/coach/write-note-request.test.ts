@@ -140,6 +140,103 @@ describe("what the browser is told of a run", () => {
   });
 });
 
+describe("what a note is given of the conversation so far", () => {
+  const result = (text: string) => ({ text, inputTokens: 1, outputTokens: 1, costUsd: 0.05, requestId: null, manifest: {} as never });
+  const first = { summary: "FIRST SUMMARY about the knee.", questions: ["How is the knee?"], suggestion: "Cut the week to 190 minutes.", change: null };
+  const second = { summary: "Second.", questions: [], suggestion: null, change: null };
+
+  async function twoNotes(readReplies?: () => Promise<never>, timezone?: string, secondSummary = "Second.") {
+    const fake = fakeClient();
+    const store = coachStore(fake.client, "user-a");
+    await store.saveState({ intake, roadmap, shared: true });
+    const replies = replyStore(fake.client, fake.client, "user-a");
+    const bodies: string[] = [];
+    let answer: { summary: string; questions: string[]; suggestion: string | null; change: string | null } = first;
+    const ask: NonNullable<NoteRequestDeps["ask"]> = async (_config, call) => { bodies.push(call.prepared.body); return result(JSON.stringify(answer)); };
+    const proposing = { replies: readReplies ? { ...replies, replies: readReplies } : replies, day: (ymd: string) => ymd, ...(timezone ? { timezone } : {}) };
+    const deps = (asOf: string): NoteRequestDeps => ({ store, readExport: async () => ({ ok: true as const, payload: syntheticExport({ asOf }) }), env, ask, proposing });
+    await writeNoteRequest(deps("2027-01-24"));
+    const noteId = String(fake.tables["coach_runs"]![0]!["id"]);
+    const keep = (text: string, over: { questionId?: string | null } = {}) => replies.keep({ text, noteId, questionId: over.questionId ?? null, quote: null, costUsd: 0, reading: "nothing", lines: [] });
+    answer = { ...second, summary: secondSummary };
+    return { bodies, keep, next: () => writeNoteRequest(deps("2027-01-31")), fake, deps, tables: fake.tables, replies };
+  }
+
+  it("is given the note before it, the question asked and what was answered, and what was written since, each dated", async () => {
+    const { bodies, keep, next } = await twoNotes();
+    await keep("ZZ the knee is fine now", { questionId: "q0" });
+    await keep("ZZ away on Thursday");
+    expect(await next()).toMatchObject({ status: 200, body: { kind: "written" } });
+    const body = JSON.parse(bodies[1]!) as { brief: { training: { weekly: { conversation: { yourEarlierNotes: { asked: { question: string; theyAnswered: { text: string }[] }[] }[]; theyWrote: { text: string }[] } } } } };
+    const given = body.brief.training.weekly.conversation;
+    expect(given.yourEarlierNotes).toHaveLength(1);
+    expect(JSON.stringify(given)).not.toContain("FIRST SUMMARY");
+    expect(given.yourEarlierNotes[0]!.asked).toEqual([{ question: "How is the knee?", theyAnswered: [{ on: expect.any(String), text: "ZZ the knee is fine now" }] }]);
+    expect(given.theyWrote).toEqual([{ on: expect.any(String), text: "ZZ away on Thursday" }]);
+    // The first note had nothing before it to carry on from.
+    expect(bodies[0]).not.toContain("yourEarlierNotes");
+  });
+
+  it("is not given what was written before the earliest of the notes it is given", async () => {
+    const { bodies, keep, next, fake } = await twoNotes();
+    await keep("ZZ after the note");
+    fake.tables["coach_memory"]!.push({ id: "old", user_id: "user-a", kind: "statement", topic: "reply", source: "athlete", recorded_at: "2026-11-15T00:00:00.000Z", data: { text: "ZZ long before the note" } });
+    await next();
+    expect(bodies[1]).toContain("ZZ after the note");
+    expect(bodies[1]).not.toContain("ZZ long before the note");
+  });
+
+  it("dates what was written on the day it fell on in the athlete's timezone, and in UTC when the zone cannot be read", async () => {
+    const dated = async (timezone: string | undefined) => {
+      const { bodies, keep, next, fake } = await twoNotes(undefined, timezone);
+      await keep("ZZ written late");
+      const late = fake.tables["coach_memory"]!.find((row) => (row["data"] as { text?: string }).text === "ZZ written late")!;
+      late["recorded_at"] = "2027-02-01T22:30:00.000Z";
+      await next();
+      return (JSON.parse(bodies[1]!) as { brief: { training: { weekly: { conversation: { theyWrote: { on: string }[] } } } } }).brief.training.weekly.conversation.theyWrote[0]!.on;
+    };
+    expect(await dated("Europe/Helsinki")).toBe("2027-02-02");
+    expect(await dated("America/Los_Angeles")).toBe("2027-02-01");
+    expect(await dated("Not/AZone")).toBe("2027-02-01");
+    expect(await dated(undefined)).toBe("2027-02-01");
+  });
+
+  it("tells the coach the latest six changes the athlete answered, however many that could not be applied were dismissed since", async () => {
+    const { bodies, tables, next } = await twoNotes();
+    const row = (id: string, createdAt: string, blocked: string | null, suggestion: string) => ({ id, user_id: "user-a", digest: id, basis: "r:x", status: "rejected", created_at: createdAt, decided_at: createdAt, items: [{ kind: "season", noteId: "n", suggestion, because: {}, candidate: { id: "c", phases: [{ id: "p" }] }, preview: { title: "t", lines: [], blocked, ahead: null, fact: null } }] });
+    tables["coach_proposals"]!.push(row("a1", "2027-01-01T00:00:00Z", null, "ZZ real answer."), ...Array.from({ length: 8 }, (_, index) => row(`b${index}`, `2027-01-1${index}T00:00:00Z`, "Too large.", `ZZ blocked ${index}`)));
+    await next();
+    expect(bodies[1]).toContain("ZZ real answer.");
+    expect(bodies[1]).not.toContain("ZZ blocked");
+  });
+
+  it("still lists a figure the note repeats from the coach's own earlier advice as one the record did not give", async () => {
+    const { next, fake } = await twoNotes(undefined, undefined, "Hold to 190 minutes.");
+    await next();
+    const notes = fake.tables["coach_runs"]!.map((run) => run["output"] as { summary: string; numbersNotGiven: string[] });
+    expect(notes.find((note) => note.summary.startsWith("Hold to 190"))!.numbersNotGiven).toContain("190");
+  });
+
+  it("writes the note without it, and says so, when it cannot be read", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { bodies, next } = await twoNotes(async () => { throw new Error("database down"); });
+    expect(await next()).toMatchObject({ status: 200, body: { kind: "written" } });
+    expect(bodies[1]).not.toContain("yourEarlierNotes");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("coach_conversation_unread"));
+    warn.mockRestore();
+  });
+
+  it("is not given to a request that cannot read the athlete's own conversation", async () => {
+    const fake = fakeClient();
+    const store = coachStore(fake.client, "user-a");
+    await store.saveState({ intake, roadmap, shared: true });
+    const bodies: string[] = [];
+    const ask: NonNullable<NoteRequestDeps["ask"]> = async (_config, call) => { bodies.push(call.prepared.body); return result(JSON.stringify(first)); };
+    await writeNoteRequest({ store, readExport: async () => ({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) }), env, ask });
+    expect(bodies[0]).not.toContain("conversation");
+  });
+});
+
 describe("a change the coach proposes in its note", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -222,7 +319,6 @@ describe("a change the coach proposes in its note", () => {
     unchanged.onPlan(async () => result(JSON.stringify({ id: "c2", phases: [], tradeoffs: [] })));
     expect(await writeNoteRequest(unchanged.deps)).toEqual({ status: 200, body: { kind: "written", proposal: "none" } });
   });
-
   it("is not asked for when too little of the request is left for it, and is given what is left when there is", async () => {
     const clock = vi.spyOn(Date, "now");
     clock.mockReturnValueOnce(0).mockReturnValue(REQUEST_BUDGET_MS - MIN_PROPOSAL_MS + 1);

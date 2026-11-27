@@ -238,7 +238,42 @@ and code does not decide it. A note written on a Monday leaves the week in progr
 Monday after the day it is written, so only a note written on the Sunday the week ends starts the plan the next day. That is
 for the coach to propose a change to when it sees fit, and is not a rule.
 
+## What the coach remembers
+
+The note is given the conversation since its earlier notes (`conversation.ts`). Of each of the last three notes that asked a question,
+suggested something or proposed a change: what it asked, what the athlete answered to each question (their latest two answers), what it
+suggested and what it proposed. And what the athlete wrote since that answers none of those questions (the latest twelve, each cut to
+400 characters), dated and in order. It is read in the same request as the note: the replies the page keeps with the athlete's own client, and
+the earlier notes from the stored runs, each of the athlete's own rows. A reply is dated on the day it fell on in their timezone. It passes
+the same scrubbing as the rest of the brief, and the figures a note states that are not matched to the record are looked for without the
+coach's own earlier questions, advice and proposals, which are not a source. A history with nothing asked, suggested, proposed or written is no block,
+so the note is then as it was; if the conversation cannot be read the note is written without it and the log says so
+(`coach_conversation_unread`). Of an earlier note the coach is given what it asked and proposed and not what it said: its summary is its
+own account of a week, which is read again from the record each time, and when it was given back the coach proposed changes with
+nothing new to rest them on.
+
+The prompt says that what the athlete wrote is theirs and dated, so that a later statement on the same matter overrides an earlier one;
+that what the coach wrote before is its own word and not a record of them; that an answer is what happened, to be said in the note in
+place of asking again; and that what was said before is what it writes from and not in itself a reason to change the weeks ahead.
+
+**Checked** on the owner's week of 16 November, the routine tier, three runs of each case at the final wording and shape. An answered
+question was not asked again in 12 of 12 runs (HYROX shortfall answered: 0 of 3 asked; extra swimming answered: 0 of 3; extra lifting
+answered: 0 of 3; HYROX answered and then changed their mind: 0 of 3), while a question left unanswered was asked again every time (3 of 3
+in each of its controls), so the memory is not just silencing questions. A statement about the weeks ahead was used: a trip on 14 to 18
+December was in the note in 3 of 3 runs, and "I want HYROX back at full volume" in 3 of 3. A standalone statement of a sore knee, with and
+without a later one saying it was fine, was in none of 6 notes: the note is 90 words and the coach chose other things, so what the athlete
+says reaches the plan through the changes the reply flow applies and not through the note. Without any conversation the same prompt
+proposed no change in 6 of 6 runs; with one, in the 15 runs where nothing in it argued for a change, it proposed one in 4 (all of them
+trimming lifting after the 1.62 times week, which the replay below finds the carry-forward raises the weeks after). No case was untouched
+by what was chosen: the wording was tuned on the first four, a sentence that pushed the coach to change things was removed after it showed
+in 7 of 15 runs, the earlier summaries were dropped after a run of 6 of 18, and the final shape was measured once on all seven.
+
 ## A change the coach proposes
+
+**Cadence.** The coach changes the plan at the weekly note, and between notes only what the athlete tells it changes it: an illness, a
+trip, an event that moved. It does not react to a single session, because a plan altered from day to day cannot be progressed or
+overloaded. That is the owner's rule and not a limit in code, and the path already runs that way: a change is proposed once, after a
+note, and the athlete answers it.
 
 **The coach proposes and the athlete decides.** The weekly note can carry `change`: one sentence, at most 25 words, of a change
 to the weeks ahead or the season, or null. The plan stays as the carry-forward made it until the athlete accepts. Nothing in code
@@ -252,9 +287,10 @@ of the 170 seconds a request has are left; the note stands either way). It is as
 data. The coach writes only the phases it changes and says in `tradeoffs`, in at most three sentences, what it changed and why;
 `overwritePhases` stands them in for whole phases and `reviseFromProposal` works the weeks out against the season as it stands
 and passes it through `reviseRoadmap`. What each event asks (the doses) is not taken from this reply: the ones for events still to
-come stay as they were. A change the checks refuse, one that moves no week the athlete is shown, one the call could not make,
-and a call with no time left are `refused`, `none`, `failed` and `skipped`; none offers the athlete anything, and the change is
-shown in the note as its advice so that it is not lost. What a call cost is counted whatever came of it
+come stay as they were. A change that is refused, one that moves no week the athlete is shown, one the call could not make,
+and a call with no time left are `refused`, `none`, `failed` and `skipped`. Only a change that a check of the weeks refused is shown
+to the athlete as a card ("Can't apply", below); in the others nothing is offered, and the change is shown in the note as its advice
+so that it is not lost. What a call cost is counted whatever came of it
 (`coach_memory`, `for: "season"`).
 
 **What the athlete sees and does.** A card under the note, the one a reply's change has: the coach's sentence and reasons, what
@@ -265,6 +301,14 @@ what the athlete had told the coach are as they were when it was proposed, the s
 season's first week is not over; otherwise it says the plan has changed. A newer note's proposal replaces one never answered
 (`superseded`). It is kept in `coach_proposals.items` (`kind: "season"`, 60 KB at most), written with the athlete's own client,
 chosen by `items->0->>kind`; no migration.
+
+**What a proposal says of its size.** The card says how many weeks the change moves and through which day (`scopeLine`), which is
+more than the four weeks drawn, since working the weeks out again moves the ones after them too: "4 weeks change, through 27 Dec." A change
+that a check of the weeks refuses (`progression/acute: …`) is kept and shown as "Can't apply", with the coach's sentence and reasons and the
+check's reason in the athlete's days, and only Dismiss; it is never applied and never told to the coach as one the athlete declined. A
+refusal that no check made, because what the coach wrote was not whole phases, is addressed to the coach and shows the athlete nothing.
+The first kind is rare: the weeks are held to the cited bounds before the checks run, and a plan three and six times too large was
+accepted when tried.
 
 **What the coach is told of the answers.** The last six changes it proposed in the last 120 days that were accepted or declined
 are in the next note's brief (`answeredChanges`), so that it does not propose a declined one again without a new reason. That
@@ -323,11 +367,42 @@ else is kept of a failed run, so the record is Vercel's runtime log, one `coach_
 against production from a development machine. It was checked on 27 November: the single-session setting is off and a manual
 "Run" of the cron on the day answered `nothing_new`, which is only said after the session was made and the export read with it.
 
+## Who plans the weeks ahead
+
+Today the weeks ahead are the carry-forward by code (`patchRoadmap`), and the coach may propose a change after the note. The owner's rule
+is that nothing is deterministic unless it is shown to give better plans, so the carry-forward was put against the unchanged plan and the
+coach's own weeks in a blinded replay (`scripts/coach-replay.ts`; the criteria, cases, decision rule and the judge's raw answers were fixed or
+kept before and apart, and `--replay` rebuilds every number without a model).
+
+Nine base cases (four of the owner's own Sundays, 1, 8, 15 and 22 November; five synthetic: an ordinary week, an ill week, one 1.4 times the plan,
+one with no swimming, a stated trip), three variants with one fact changed, and two with a fact that should change nothing. The three arms: A the
+carry-forward, B the plan as it was held before the week, C the coach asked, with the same neutral sentence every time, to set the weeks as it judges
+best (`proposeSeason`). Judged as plain tables of numbers with no reasons, in both orders, by the strongest deployed model (the same family as the
+planner; none differed), on progression toward the events, a proportionate response to what was lived, stability, and the athlete's stated limits.
+
+A against C: C won 5 of 9 decided pairs (needed two thirds), and was no worse than A on the cited-bound findings and on oscillation in 7 of 9
+(needed 80%); it moved 0.9% and 5.6% of its minutes on the two irrelevant facts, where A and B moved none (2.6% and 6.0% with the
+first rewordings, which quoted the owner's own goals and were replaced by generic ones after review; the two variants were run again). **So carry-forward stays the default and the
+coach changes weeks through proposals**, which is what is built. Also: A against B, B won 5 and A 3 (one pair inconsistent); C won the ill,
+overreach and trip weeks and two of the owner's, A the ordinary week, the week with no swimming and two of the owner's; the median
+largest weekly rise is 28% for A and 25% for C; **A raises the weeks after an overreach week, against the rule that overload is not added, and cuts hard after an ill week
+(the judge called 150, 195, 195, 190 an overreaction), where B's first week averages 122% of the week lived.** C changed the weeks in 14 of 14 cases
+when asked to, so the coach's restraint in the note is the note's `change` field and not its nature. $5.31 was spent.
+
+What this does not show: nine cases, and 5 to 4 is a coin flip; one judge family; the judge ran at low effort because the pre-registered rule
+assumed costs twice the real ones, and a labelled pass at high effort on the pairs the decision rests on gave the same choice in all nine (written
+before any verdict was read, in `DEVIATIONS.md`); the owner's earlier cases see an intake with statements up to 24 November; and the synthetic plan
+is derived from the code's own baseline, so A and B are close on it. The evidence is local: the pre-registration, the deviations and every raw answer are in
+the git-ignored `.cache` of the machine that ran it, because the real cases hold the owner's record; the script and the synthetic cases are committed, and the real
+ones run with `COACH_REPLAY_INTAKE` naming an intake file. A further question is left open and is for the coach to settle by evidence and not
+for the owner: whether the carry-forward should rise after an overreach week or hold, since the replay says it should not rise; the coach already sees the
+week as 1.62 times the mean and proposes a trim in some runs.
+
 ## Not built yet
 
 An event move and the first roadmap written in the application (the season redrawn in the application): a reply that moves
-or adds an event is still stopped, and the machinery in "A change the coach proposes" is what it will use; trimming old roadmap
-revisions.
+or adds an event is still stopped, and the machinery in "A change the coach proposes" is what it will use. The weekly layout of sessions
+(ADR 0091 is paste-in only and has not been applied to a hosted database). Trimming old roadmap revisions.
 
 ## Evidence
 

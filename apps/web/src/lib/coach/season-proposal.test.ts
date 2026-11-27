@@ -10,7 +10,7 @@ import { aheadOf, basisOf } from "./reply";
 import { intake, roadmap } from "./reply-fixtures";
 import { parseSeasonProposal, replyStore } from "./reply-store";
 import { weekChanges } from "./revision-reader";
-import { PROPOSAL_TASK_ADDENDUM, proposeSeason, reviseFromProposal, stateWith, type SeasonProposal } from "./season-proposal";
+import { CHECK_REASON, PROPOSAL_TASK_ADDENDUM, proposeSeason, refusalText, refusedProposal, reviseFromProposal, stateWith, type SeasonProposal } from "./season-proposal";
 import { syntheticExport } from "./synthetic-athlete";
 import { writeWeekNote, type Ask } from "./week-run";
 
@@ -38,6 +38,39 @@ function reply(state: CoachState, extra: Record<string, unknown> = {}, change: (
 const dayLabel = (ymd: string) => `d:${ymd.slice(5)}`;
 const askWith = (text: string, costUsd = 0.1) => vi.fn<Ask>(async () => answer(text, costUsd));
 
+describe("a change a check of the weeks refused", () => {
+  const input = { basis: "r1:x", suggestion: CHANGE, because: { coachSuggested: CHANGE }, candidate: { id: "c", phases: [{ id: "p", role: "build" as const, from: "2027-01-25", until: "2027-02-21", objective: "o", basis: "assumed" as const, targets: {} }], tradeoffs: ["Because."] }, day: dayLabel };
+
+  it("is shown with what the coach would change and why, and the reason, and nothing to apply or draw", () => {
+    const shown = refusedProposal({ ...input, reasons: ["progression/acute: week 2027-02-01 is 1.6 times the mean."] })!;
+    expect(shown.preview).toEqual({ title: "Can't apply", lines: [{ tone: "ok", text: CHANGE }, { tone: "ok", text: "Because." }], blocked: "week d:02-01 is 1.6 times the mean.", ahead: null, fact: null });
+    expect(shown).toMatchObject({ basis: "r1:x", suggestion: CHANGE, because: { coachSuggested: CHANGE } });
+    expect(shown.candidate.phases).toHaveLength(1);
+  });
+
+  it("reads the findings the checks really make as a check's reason, so that a refusal by one is shown", () => {
+    const findings = roadmap.roadmap.revisions.flatMap((revision) => revision.warnings).filter((warning) => !warning.startsWith("dose left out"));
+    expect(findings.length).toBeGreaterThan(3);
+    for (const finding of findings) expect(finding, finding).toMatch(CHECK_REASON);
+  });
+
+  it("says only what a check said, and is nothing at all when what was refused was how the coach wrote the phases", () => {
+    const mixed = refusedProposal({ ...input, reasons: ["The change from 2027-02-02 does not start where a phase starts: write the whole phase.", "progression/acute: week 2027-02-01 is 1.6 times the mean."] })!;
+    expect(mixed.preview.blocked).toBe("week d:02-01 is 1.6 times the mean.");
+    expect(refusedProposal({ ...input, reasons: ["The change from 2027-02-02 does not start where a phase starts: write the whole phase."] })).toBeUndefined();
+    expect(refusedProposal({ ...input, reasons: [] })).toBeUndefined();
+  });
+});
+
+describe("why a change cannot be applied", () => {
+  it("is the first reasons, in the athlete's days and without the name of a check, and says something when there are none", () => {
+    expect(refusalText(["progression/acute: week 2027-02-01 is 1.4 times the mean."], dayLabel)).toBe("week d:02-01 is 1.4 times the mean.");
+    expect(refusalText(["one.", "two", "three"], dayLabel)).toBe("one; two.");
+    expect(refusalText(["x".repeat(500)], dayLabel).length).toBeLessThan(220);
+    expect(refusalText([], dayLabel)).toMatch(/pass the checks/);
+  });
+});
+
 describe("a change to the season the coach proposes", () => {
   it("is the coach's change with its reason, the weeks as they are and as they would be, and what it was made against", async () => {
     const state = await carried();
@@ -51,6 +84,13 @@ describe("a change to the season the coach proposes", () => {
     expect(proposal.preview.title).toBe("Proposed change");
     expect(proposal.preview.lines[0]).toEqual({ tone: "ok", text: CHANGE });
     expect(proposal.preview.lines[1]!.text).toContain("because the week gone by was far below plan");
+    // The scope is the weeks the change moves in all, which is more than the weeks drawn, and the day it runs through.
+    const head0 = headOf(state.roadmap!.roadmap);
+    const applied = reviseFromProposal(state.roadmap!, proposal, SUNDAY);
+    if (!applied.committed) throw new Error("not applied");
+    const moved = weekChanges(head0.skeleton, headOf(applied.roadmap).skeleton, head0.facts.start);
+    expect(proposal.preview.lines.find((entry) => / changes?, through /.test(entry.text))).toEqual({ tone: "ok", text: `${moved.length} ${moved.length === 1 ? "week changes" : "weeks change"}, through d:${addDaysToYmd(moved.at(-1)!.weekStart, 6).slice(5)}.` });
+    expect(moved.length).toBeGreaterThan(0);
     expect(proposal.preview.ahead!.some((week) => week.was !== null && week.was !== week.total)).toBe(true);
     // The phases it did not change are in the proposal as they were, so that applying it is the season with that one change.
     const head = headOf(state.roadmap!.roadmap);
@@ -147,6 +187,9 @@ describe("a change to the season the coach proposes", () => {
     const state = await carried();
     const partial = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state, {}, (phase) => ({ ...phase, from: "2027-02-02" }))), day: dayLabel });
     expect(partial).toMatchObject({ status: "refused", costUsd: 0.1, reasons: [expect.stringContaining("does not start where a phase starts")] });
+    // What it says is addressed to the coach and not about the athlete's plan, so the athlete is shown nothing of it.
+    if (partial.status !== "refused") throw new Error("not refused");
+    expect(partial.proposal).toBeUndefined();
     const gap = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state, {}, (phase) => ({ ...phase, role: "nonsense" }))), day: dayLabel });
     expect(gap.status).toBe("refused");
   });
@@ -390,6 +433,14 @@ describe("accepting a change the coach proposed", () => {
     const { proposalId } = await keep("note-1", { ...proposal, candidate: { ...proposal.candidate, phases: proposal.candidate.phases.slice(1) } });
     const result = await applyRequest(deps, { proposalId });
     expect(result.body).toMatchObject({ kind: "blocked" });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+
+  it("is never applied when it was refused as proposed: it is shown with the reason, and stays as it is", async () => {
+    const { keep, deps, tables, proposal } = await kept();
+    const { proposalId } = await keep("note-1", { ...proposal, preview: { ...proposal.preview, title: "Can't apply", blocked: "A week is too large.", ahead: null, fact: null } });
+    const result = await applyRequest(deps, { proposalId });
+    expect(result.body).toEqual({ kind: "blocked", reason: "A week is too large." });
     expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
   });
 

@@ -51,6 +51,8 @@ describe("POST /api/coach/note", () => {
     writeNoteRequest.mockResolvedValue({ status: 200, body: { kind: "written" } });
     expect(await call()).toEqual({ status: 200, body: { kind: "written" } });
     expect(coachStore).toHaveBeenCalledWith(admin, USER);
+    // Replies are dated in the athlete's own timezone.
+    expect((writeNoteRequest.mock.calls[0]![0] as { proposing: { timezone?: string } }).proposing.timezone).toBe("Europe/Helsinki");
   });
 
   it("brings the Garmin activities up to date for the signed-in athlete only, with the service role", async () => {

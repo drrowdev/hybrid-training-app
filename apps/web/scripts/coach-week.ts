@@ -13,6 +13,7 @@ import { prepareModelPayload } from "../src/lib/coach/outbound";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
 import { proposeSeason } from "../src/lib/coach/season-proposal";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
+import { withoutCoachsWords, type Conversation } from "../src/lib/coach/conversation";
 import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "../src/lib/coach/weekly-note";
 import { weekRead } from "../src/lib/coach/week-read";
 import { readRoadmapState, roadmapStatePath, writeRoadmapState } from "./coach-roadmap-state";
@@ -23,6 +24,7 @@ import { readRoadmapState, roadmapStatePath, writeRoadmapState } from "./coach-r
 // --asof=YYYY-MM-DD reads the export as it stood on that day, so a run of weeks that have since gone by can be carried forward one at a time.
 // With --routine the note is written with the routine tier as the application writes it, and not the plan tier.
 // With --declined="<change>" the coach is told the athlete declined that change a week ago, to see whether it proposes it again.
+// With --conversation=<file.json> the coach is given that conversation (what it said and asked before, what the athlete answered and wrote since), in the shape the application gives it.
 // With --propose (and --send) the coach is then asked to turn its suggestion into a change to the season, as the application does after a note; --suggest="..." gives it the suggestion to work from instead.
 // Usage: pnpm --filter @hta/web exec tsx scripts/coach-week.ts <export.json> <intake.json> [--asof=YYYY-MM-DD] [--external-runs] [--keep] [--send [--routine] [--consent] [--garmin]]
 const args = process.argv.slice(2);
@@ -85,7 +87,7 @@ async function note(): Promise<void> {
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(option("declined") ? { answered: [{ proposedOn: addDaysToYmd(today, -7), change: option("declined")!, answer: "declined" as const }] } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(option("conversation") ? { conversation: JSON.parse(readFileSync(option("conversation")!, "utf8")) as Conversation } : {}), ...(option("declined") ? { answered: [{ proposedOn: addDaysToYmd(today, -7), change: option("declined")!, answer: "declined" as const }] } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: args.includes("--consent"), garmin: args.includes("--garmin") });
   const result = await askCoach(args.includes("--routine") ? coachConfigForApp(process.env) : coachConfigFromEnv(process.env, "plan"), { system: WEEKLY_NOTE_SYSTEM, task: WEEKLY_NOTE_TASK, prepared, day: today }, { ledger: memoryLedger() });
   const folder = join(process.cwd(), ".cache", "coach-run");
@@ -98,7 +100,7 @@ async function note(): Promise<void> {
   for (const question of read.note.questions) console.log(`  ? ${question}`);
   if (read.note.suggestion) console.log(`  suggestion (advice, not a change): ${read.note.suggestion}`);
   if (read.note.change) console.log(`  change proposed: ${read.note.change}`);
-  const strange = numbersNotGiven(read.note, prepared.body);
+  const strange = numbersNotGiven(read.note, withoutCoachsWords(prepared.body));
   console.log(`  ${read.note.summary.split(/\s+/).filter(Boolean).length} words in the note`);
   console.log(strange.length === 0 ? "  every number in the note is in what the coach was given" : `  numbers in the note that are not in what the coach was given (a sum of two that were is one): ${strange.join(", ")}`);
 }

@@ -134,6 +134,7 @@ describe("GET /api/cron/coach-note", () => {
       expect(coachLabels).toHaveBeenCalledWith(profile);
       expect(replyStore).toHaveBeenCalledWith(client, admin, USER);
       expect(proposing.day("2027-01-25")).toBe("L:2027-01-25");
+      expect((proposing as { timezone?: string }).timezone).toBe("Europe/Helsinki");
     });
 
     it("exchanges the sign-in with the public key, and gives a client that sends the token under the public key", async () => {

@@ -64,7 +64,7 @@ export async function GET(req: Request): Promise<Response> {
     env: process.env,
     proposing: async (session) => {
       const { data: profile } = await session.client.from("profiles").select("timezone, time_format, date_format").eq("id", userId).maybeSingle();
-      return { replies: replyStore(session.client, admin, userId), day: coachLabels(profile ?? null).day };
+      return { replies: replyStore(session.client, admin, userId), day: coachLabels(profile ?? null).day, ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}) };
     },
   });
   console.info(JSON.stringify({ event: "coach_note", ...result }));
