@@ -33,3 +33,11 @@ export const PROPOSAL_OUTPUT_TOKENS = 16_000;
 export function coachConfigForProposal(env: Record<string, string | undefined>, timeoutMs: number = APP_CALL_TIMEOUT_MS): AzureConfig {
   return { ...coachConfigForApp(env), maxOutputTokens: PROPOSAL_OUTPUT_TOKENS, timeoutMs, maxRetries: 0 };
 }
+
+/** The most output the model has to lay out a week with what each session is, thinking included: a week of ten to twelve sessions with their exercises is about ten thousand tokens of the answer alone. */
+export const WEEK_LAYOUT_OUTPUT_TOKENS = 24_000;
+
+/** The configuration for the layout of a week: a proposal's, asked once, with room for the detail of every session. */
+export function coachConfigForWeekLayout(env: Record<string, string | undefined>, timeoutMs: number = APP_CALL_TIMEOUT_MS): AzureConfig {
+  return { ...coachConfigForProposal(env, timeoutMs), maxOutputTokens: WEEK_LAYOUT_OUTPUT_TOKENS };
+}

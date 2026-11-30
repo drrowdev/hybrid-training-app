@@ -176,6 +176,76 @@ describe("WeekLayoutCard", () => {
     expect(html).toContain('data-testid="coach-layout"');
     expect(html).toContain('data-testid="coach-layout-accept"');
   });
+
+  describe("what each session is", () => {
+    const toggles = (html: string) => [...html.matchAll(/<button[^>]*data-testid="coach-layout-toggle"[^>]*>/g)].map((match) => match[0]);
+    const panels = (html: string) => [...html.matchAll(/<div[^>]*data-testid="coach-layout-detail"[^>]*>/g)].map((match) => match[0]);
+
+    it("makes each session that says what it is a button that is closed, which controls its own detail, and a session someone else sets stays a plain row", () => {
+      const html = card();
+      expect(toggles(html)).toHaveLength(7);
+      for (const button of toggles(html)) {
+        expect(button).toContain('aria-expanded="false"');
+        expect(button).toMatch(/aria-controls="([^"]+)"/);
+      }
+      const controls = toggles(html).map((button) => /aria-controls="([^"]+)"/.exec(button)![1]);
+      expect(panels(html).map((panel) => /id="([^"]+)"/.exec(panel)![1])).toEqual(controls);
+      expect(new Set(controls).size).toBe(7);
+      for (const panel of panels(html)) expect(panel).toContain(" hidden");
+      const held = renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture("open", true)} onAccept={noop} onNotNow={noop} />);
+      expect(toggles(held)).toHaveLength(6);
+      expect(count(held, 'data-held="true"')).toBe(2);
+      expect(panels(held)).toHaveLength(6);
+    });
+
+    it("has one control for all of them, which shows all while they are closed and hides all while they are open", () => {
+      expect(card()).toContain("Show all details");
+      expect(card()).not.toContain("Hide all details");
+      const open = renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture()} onAccept={noop} onNotNow={noop} defaultOpen />);
+      expect(open).toContain("Hide all details");
+      expect(open).not.toContain("Show all details");
+      for (const button of toggles(open)) expect(button).toContain('aria-expanded="true"');
+      for (const panel of panels(open)) expect(panel).not.toContain(" hidden");
+      expect(count(card(), 'data-testid="coach-layout-toggle-all"')).toBe(1);
+    });
+
+    it("draws the exercises with their dose, load and rest, what they last did, a circuit's stations and a cardio part's intervals, and the steps of a swim", () => {
+      const html = card("accepted");
+      expect(html).toContain("Bench press");
+      expect(html).toMatch(/4 × 5/);
+      expect(html).toContain("80 kg");
+      expect(html).toContain("3 min rest");
+      expect(html).toContain("Last: 4 × 5 at 77.5 kg, 23 Nov");
+      expect(html).toContain("RIR 2");
+      expect(html).toContain("Stations · 5 rounds");
+      expect(count(html, 'data-testid="coach-layout-circuit"')).toBe(1);
+      expect(count(html, 'data-testid="coach-layout-cardio"')).toBe(1);
+      expect(html).toContain("Rowing erg · Threshold · 6 rounds");
+      expect(html).toContain("500 m");
+      expect(html).toContain("200 m easy, any stroke");
+      // A main lift is marked as one, and the exercises that are not are not.
+      expect(html).toContain('data-role="main"');
+      expect(html).toContain('data-role="tendon"');
+      expect(count(html, 'data-role="main"')).toBe(2);
+    });
+
+    it("has no control for them, and draws no detail, for a layout that says nothing of what its sessions are", () => {
+      const bare = weekLayoutFixture();
+      const html = card("open", { hasDetail: false, days: bare.days.map((entry) => ({ ...entry, sessions: entry.sessions.map((session) => ({ ...session, detail: null })) })) });
+      expect(html).not.toContain("coach-layout-toggle");
+      expect(html).not.toContain("coach-layout-detail");
+      expect(html).not.toContain("all details");
+      expect(count(html, 'data-testid="coach-layout-session"')).toBe(7);
+    });
+
+    it("keeps Accept and Not now where they were, with the details open or closed", () => {
+      for (const defaultOpen of [false, true]) {
+        const html = renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture()} onAccept={noop} onNotNow={noop} defaultOpen={defaultOpen} />);
+        expect(html.indexOf("coach-layout-detail")).toBeLessThan(html.indexOf("coach-layout-accept"));
+        expect(html).toContain('data-testid="coach-layout-not-now"');
+      }
+    });
+  });
 });
 
 describe("the button that lays out the week", () => {

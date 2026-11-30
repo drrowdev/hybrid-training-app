@@ -5,6 +5,8 @@ import { fakeClient } from "./fake-client";
 import { intake, raw, roadmap } from "./reply-fixtures";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { replyStore } from "./reply-store";
+import { seedCatalog } from "./seed-catalog";
+import { catalogLines } from "./session-parts";
 import { syntheticExport } from "./synthetic-athlete";
 import { WEEK_LAYOUT_SYSTEM, type WeekLayout } from "./week-layout";
 import { weekLayoutRequest, type WeekRequestDeps } from "./week-layout-request";
@@ -15,7 +17,12 @@ const WEEK = "2027-01-18";
 const env = { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "secret-key" };
 const result = (text: string, costUsd = 0.08): CoachResult => ({ text, inputTokens: 1, outputTokens: 1, costUsd, requestId: null, manifest: {} as CoachResult["manifest"] });
 
-const session = (modality: string, minutes: number, intensity = "moderate") => ({ modality, title: `${modality} session`, minutes, intensity });
+const MOVES = ["bench-press-flat", "pull-up-overhand", "lateral-raise-db", "face-pull", "pull-up-neutral"];
+/** What a session is, as the coach is asked to say it: exercises for strength and HYROX, and lines of what to do for the rest, with exercises that add up to about the session's minutes. */
+const detail = (modality: string, minutes: number) => modality === "strength" || modality === "hyrox"
+  ? { parts: Array.from({ length: Math.ceil((minutes * 0.9 * 60) / (4 * 160)) }, (_, index) => ({ kind: "movement", slug: MOVES[index % MOVES.length], role: index === 0 ? "main" : "accessory", sets: 4, reps: "8", load: "RIR 2", restSeconds: 120 })) }
+  : { steps: ["10 min easy", "Steady in the middle", "10 min easy"] };
+const session = (modality: string, minutes: number, intensity = "moderate") => ({ modality, title: `${modality} session`, minutes, intensity, ...detail(modality, minutes) });
 /** A week that sits within the conventions of the plan week (strength 125, running 90, swimming 80 minutes), with the runs on the athlete's usual days. */
 const days = (over: Record<string, unknown[]> = {}) => ({
   Mon: [session("strength", 60)], Tue: [session("swim", 40, "easy")], Wed: [session("run", 45)], Thu: [session("strength", 65)], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")], Sun: [], ...over,
@@ -94,13 +101,13 @@ describe("laying out the coming week on request", () => {
     const { deps, calls, tables, store } = await setup();
     expect(await weekLayoutRequest(deps)).toEqual({ status: 200, body: { kind: "made" } });
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ system: WEEK_LAYOUT_SYSTEM, config: { maxOutputTokens: 16_000, maxRetries: 0 } });
+    expect(calls[0]).toMatchObject({ system: WEEK_LAYOUT_SYSTEM, config: { maxOutputTokens: 24_000, maxRetries: 0 } });
     expect(calls[0]!.config.timeoutMs).toBeLessThanOrEqual(120_000);
     const [row] = proposals(tables);
     expect(row).toMatchObject({ status: "pending", basis: `${headOf((await store.state())!.roadmap!.roadmap).id}:${WEEK}` });
     const [item] = row!["items"] as { kind: string; weekStart: string; layout: WeekLayout; warnings: string[] }[];
     expect(item).toMatchObject({ kind: "week", weekStart: WEEK, warnings: [] });
-    expect(item!.layout.days.Wed).toEqual([{ modality: "run", title: "run session", minutes: 45, intensity: "moderate" }]);
+    expect(item!.layout.days.Wed).toEqual([{ modality: "run", title: "run session", minutes: 45, intensity: "moderate", steps: ["10 min easy", "Steady in the middle", "10 min easy"] }]);
     expect(item!.layout.reasons).toEqual(["Two runs, one of them hard."]);
     expect(spent(tables)).toEqual([{ costUsd: 0.08, for: "week" }]);
   });
@@ -130,7 +137,11 @@ describe("laying out the coming week on request", () => {
     expect(plain.briefOf().training.week).not.toHaveProperty("cannot");
 
     const absent = await setup({ intake: thursday });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(await weekLayoutRequest(absent.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+    // What it was refused for is kept in the log, with the day and the cause and nothing of the athlete's own words.
+    expect(logged).toHaveBeenCalledWith(expect.stringMatching(/"event":"coach_week_refused".*Thu session 1/));
+    logged.mockRestore();
     expect(absent.briefOf().training.week["cannot"]).toEqual({ Thu: "any" });
     expect(proposals(absent.tables)).toHaveLength(0);
     // The same absence on a day the layout has no session on is no refusal.
@@ -241,7 +252,7 @@ describe("laying out the coming week on request", () => {
 describe("a layout already made for the week", () => {
   const keep = async (context: Awaited<ReturnType<typeof setup>>, status: "pending" | "approved" | "rejected" | "stale", basis?: string) => {
     const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
-    const { proposalId } = await context.replies.keepWeek({ layout: validLayout(), basis: basis ?? `${head}:${WEEK}`, warnings: [], costUsd: 0 });
+    const { proposalId } = await context.replies.keepWeek({ layout: validLayout(), basis: basis ?? `${head}:${WEEK}`, warnings: [], detail: true, costUsd: 0 });
     if (status !== "pending") await context.replies.decide(proposalId, status);
     return proposalId;
   };
@@ -280,8 +291,28 @@ describe("a layout already made for the week", () => {
 
   it("is a week of its own: a layout for another week does not stand in for this one", async () => {
     const context = await setup();
-    await context.replies.keepWeek({ layout: validLayout("2027-01-25"), basis: "r1:2027-01-25", warnings: [], costUsd: 0 });
+    await context.replies.keepWeek({ layout: validLayout("2027-01-25"), basis: "r1:2027-01-25", warnings: [], detail: true, costUsd: 0 });
     expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+  });
+
+  it("is asked for again when the one open was made before layouts said what each session is, and that one is found stale; one accepted or declined stays as it was", async () => {
+    const head = async (context: Awaited<ReturnType<typeof setup>>) => headOf((await context.store.state())!.roadmap!.roadmap).id;
+    const old = await setup();
+    const open = (await old.replies.keepWeek({ layout: validLayout(), basis: `${await head(old)}:${WEEK}`, warnings: [], costUsd: 0 })).proposalId;
+    expect(await weekLayoutRequest(old.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect((await old.replies.weekProposal(open))?.status).toBe("stale");
+    expect((await old.replies.weekProposals("1970-01-01T00:00:00Z", 10)).map((entry) => [entry.status, entry.detail])).toEqual([["stale", false], ["pending", true]]);
+    // Varying one input: the same layout kept with the marker is the one that stands, and nothing is asked.
+    const marked = await setup();
+    await marked.replies.keepWeek({ layout: validLayout(), basis: `${await head(marked)}:${WEEK}`, warnings: [], detail: true, costUsd: 0 });
+    expect(await weekLayoutRequest(marked.deps)).toEqual({ status: 200, body: { kind: "already", status: "pending" } });
+    expect(marked.calls).toHaveLength(0);
+    // An accepted layout without the marker has no detail to show and is the athlete's week all the same.
+    const accepted = await setup();
+    const { proposalId } = await accepted.replies.keepWeek({ layout: validLayout(), basis: `${await head(accepted)}:${WEEK}`, warnings: [], costUsd: 0 });
+    await accepted.replies.decide(proposalId, "approved");
+    expect(await weekLayoutRequest(accepted.deps)).toEqual({ status: 200, body: { kind: "already", status: "approved" } });
+    expect(accepted.calls).toHaveLength(0);
   });
 
   it("says it could not read what was kept, and asks nothing, rather than make a second", async () => {
@@ -323,7 +354,7 @@ describe("a layout already made for the week", () => {
     const thursday = { ...intake, unavailable: [{ from: "2027-01-21", until: "2027-01-21", provenance: "reported" }] };
     const keepOpen = async (context: Awaited<ReturnType<typeof setup>>) => {
       const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
-      return (await context.replies.keepWeek({ layout: withThursday, basis: `${head}:${WEEK}`, warnings: [], costUsd: 0 })).proposalId;
+      return (await context.replies.keepWeek({ layout: withThursday, basis: `${head}:${WEEK}`, warnings: [], detail: true, costUsd: 0 })).proposalId;
     };
 
     it("is found stale, and the week is laid out again; one that still fits is the one that stands", async () => {
@@ -336,6 +367,21 @@ describe("a layout already made for the week", () => {
       await keepOpen(fits);
       expect(await weekLayoutRequest(fits.deps)).toEqual({ status: 200, body: { kind: "already", status: "pending" } });
       expect(fits.calls).toHaveLength(0);
+    });
+
+    it("is found stale when one of its exercises is now something they said they cannot do, which only the catalog can tell, and stands when they said nothing", async () => {
+      const squatting: WeekLayout = { ...withThursday, days: { ...withThursday.days, Thu: [{ modality: "strength", title: "Strength", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "back-squat-high-bar", role: "main", sets: 3, reps: "5", load: "RIR 2", restSeconds: 150 }] }] } };
+      const kept = async (context: Awaited<ReturnType<typeof setup>>) => {
+        const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
+        return (await context.replies.keepWeek({ layout: squatting, basis: `${head}:${WEEK}`, warnings: [], detail: true, costUsd: 0 })).proposalId;
+      };
+      const told = await setup({ intake: { ...intake, avoid: [{ label: "squats", patterns: ["squat"], provenance: "reported" }] }, reply: async () => result(answer({ Thu: [] })) });
+      const open = await kept(told);
+      expect(await weekLayoutRequest(told.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect((await told.replies.weekProposal(open))?.status).toBe("stale");
+      const untold = await setup();
+      await kept(untold);
+      expect(await weekLayoutRequest(untold.deps)).toEqual({ status: 200, body: { kind: "already", status: "pending" } });
     });
   });
 });
@@ -527,5 +573,105 @@ describe("what last week's layout and the conversation add", () => {
     const broken = { ...unread.deps, replies: { ...unread.replies, replies: async () => { throw new Error("database is down"); } } };
     expect(await weekLayoutRequest(broken)).toEqual({ status: 200, body: { kind: "made" } });
     expect(unread.briefOf().training.week).not.toHaveProperty("conversation");
+  });
+});
+
+describe("what each session of the layout is", () => {
+  const move = (slug: string, load: string, over: Record<string, unknown> = {}) => ({ kind: "movement", slug, role: "accessory", sets: 4, reps: "5", load, restSeconds: 150, ...over });
+  const strength = (parts: unknown[]) => ({ modality: "strength", title: "Strength session", minutes: 60, intensity: "moderate", parts });
+  const logged = (slug: string, kg: number, kind = "main") => Array.from({ length: 3 }, () => ({ session_id: "late", movement: { slug }, weight_kg: kg, reps: 5, set_kind: kind, skipped: false }));
+  // A session two days before the day asked, after the synthetic athlete's last bench session, with one lift they have no catalog entry for and one they only warmed up with.
+  const exported = {
+    ...raw,
+    sessions: [...(raw["sessions"] as unknown[]), { id: "late", performed_at: "2027-01-15T10:00:00Z", completed_at: "2027-01-15T11:00:00Z", deleted_at: null }],
+    set_logs: [...(raw["set_logs"] as unknown[]), ...logged("bench-press-flat", 82.5), ...logged("made-up-lift", 50), ...logged("back-squat-high-bar", 140, "warmup")],
+  };
+  const week = (parts: unknown[]) => answer({ Mon: [strength(parts)] });
+  const usual = [move("bench-press-flat", "82.5 kg", { role: "main" }), move("leg-press-45", "RIR 2", { reps: "10", restSeconds: 120 }), move("pull-up-overhand", "RIR 2", { reps: "8", restSeconds: 120 })];
+  const itemOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { layout: WeekLayout; warnings: string[]; lastDone: Record<string, unknown>; detail: boolean }[])[0]!;
+
+  it("gives the coach the catalog, and what their record shows they last did of the movements in it and of no other: the latest session's top sets, the window's heaviest, no warm-up", async () => {
+    const context = await setup({ export: exported });
+    await weekLayoutRequest(context.deps);
+    const body = JSON.parse(context.calls[0]!.body) as { catalog: string[]; brief: { training: { week: { lastDone: Record<string, unknown> } } } };
+    expect(body.catalog).toEqual(catalogLines(seedCatalog()));
+    const done = body.brief.training.week.lastDone;
+    expect(done["bench-press-flat"]).toEqual({ on: "2027-01-15", sets: 3, reps: 5, topKg: 82.5, heaviestKg: 87.5 });
+    expect(done["leg-press-45"]).toMatchObject({ topKg: 140 });
+    for (const absent of ["made-up-lift", "back-squat-high-bar"]) expect(done).not.toHaveProperty(absent);
+    expect(Object.keys(done).length).toBeLessThanOrEqual(40);
+    expect(context.calls[0]!.system).toContain("lastDone");
+  });
+
+  it("keeps with the layout that it says what each session is, and the record of the movements the layout uses, as the coach was given it, and no more", async () => {
+    const context = await setup({ export: exported, reply: async () => result(week(usual)) });
+    expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    const item = itemOf(context.tables);
+    expect(item.detail).toBe(true);
+    expect(Object.keys(item.lastDone).sort()).toEqual(["bench-press-flat", "leg-press-45"]);
+    expect(item.lastDone["bench-press-flat"]).toMatchObject({ on: "2027-01-15", topKg: 82.5 });
+    expect(item.layout.days.Mon[0]).toMatchObject({ parts: [expect.objectContaining({ slug: "bench-press-flat", load: "82.5 kg" }), expect.anything(), expect.anything()] });
+    expect(await context.replies.weekProposals("1970-01-01T00:00:00Z", 5)).toEqual([expect.objectContaining({ detail: true, lastDone: item.lastDone })]);
+  });
+
+  it("refuses a strength session with no exercises, a swim with no steps and a movement that is not in the catalog, and counts what was paid; the same layout with its detail is made", async () => {
+    const refusals: [string, string][] = [
+      ["no exercises", answer({ Mon: [{ modality: "strength", title: "Strength session", minutes: 60, intensity: "moderate" }] })],
+      ["no steps", answer({ Tue: [{ modality: "swim", title: "Swim", minutes: 40, intensity: "easy" }] })],
+      ["a movement that is not in the catalog", week([...usual, move("made-up-lift", "RIR 2")])],
+    ];
+    for (const [what, text] of refusals) {
+      const context = await setup({ export: exported, reply: async () => result(text, 0.09) });
+      expect(await weekLayoutRequest(context.deps), what).toEqual({ status: 200, body: { kind: "refused" } });
+      expect(proposals(context.tables), what).toHaveLength(0);
+      expect(spent(context.tables), what).toEqual([{ costUsd: 0.09, for: "week" }]);
+    }
+    const whole = await setup({ export: exported, reply: async () => result(week(usual)) });
+    expect(await weekLayoutRequest(whole.deps)).toEqual({ status: 200, body: { kind: "made" } });
+  });
+
+  it("refuses an exercise that matches something the athlete said they cannot do (DC-K4), and makes the same layout when they said nothing", async () => {
+    const squat = week([...usual, move("back-squat-high-bar", "RIR 2")]);
+    const told = await setup({ export: exported, intake: { ...intake, avoid: [{ label: "zebra-ankle-tendon", patterns: ["squat"], provenance: "reported" }] }, reply: async () => result(squat) });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await weekLayoutRequest(told.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+    // The record of the refusal names the day and the movement and none of the athlete's own words for what they cannot do.
+    const record = logged.mock.calls.map((call) => String(call[0])).join("\n");
+    logged.mockRestore();
+    expect(record).toContain("coach_week_refused");
+    expect(record).toContain("back-squat-high-bar");
+    expect(record).not.toContain("zebra");
+    expect(proposals(told.tables)).toHaveLength(0);
+    const untold = await setup({ export: exported, reply: async () => result(squat) });
+    expect(await weekLayoutRequest(untold.deps)).toEqual({ status: 200, body: { kind: "made" } });
+  });
+
+  it("warns, and does not refuse, of a load in kilograms the record does not back, and keeps the warning with the layout", async () => {
+    const heavy = week([move("bench-press-flat", "120 kg", { role: "main" }), move("pull-up-overhand", "10 kg", { reps: "8" }), move("leg-press-45", "RIR 2", { reps: "10", restSeconds: 120 })]);
+    const context = await setup({ export: exported, reply: async () => result(heavy) });
+    expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    const warnings = itemOf(context.tables).warnings;
+    expect(warnings.filter((line) => line.includes("kg"))).toEqual([
+      expect.stringMatching(/120 kg, over 10% above the heaviest set logged in 10 weeks, 87\.5 kg \(a convention with no source\)\.$/),
+      expect.stringMatching(/10 kg, and no logged sets of it in the last 10 weeks\.$/),
+    ]);
+  });
+
+  it("leaves a session someone else sets with no detail, whatever the coach wrote for it", async () => {
+    const elsewhere = { ...intake, runSchedule: { source: "the club", days: ["Wed", "Fri"], provenance: "reported" } };
+    const held = answer({ Wed: [{ ...session("run", 45), held: true }], Fri: [{ ...session("run", 45, "hard"), held: true }] });
+    const context = await setup({ intake: elsewhere, reply: async () => result(held) });
+    expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    const { layout } = itemOf(context.tables);
+    expect(layout.days.Wed).toEqual([{ modality: "run", title: "run session", minutes: 45, intensity: "moderate", held: true }]);
+    expect(layout.days.Mon[0]).toHaveProperty("parts");
+  });
+
+  it("is refused here, and counted, when the answer is too long to keep", async () => {
+    const lifting = (index: number) => ({ modality: "strength", title: `Strength ${index}`, minutes: 60, intensity: "easy", parts: Array.from({ length: 14 }, () => move("bench-press-flat", "RIR 2", { notes: "x".repeat(200) })) });
+    const long = Array.from({ length: 6 }, (_, index) => lifting(index));
+    const context = await setup({ reply: async () => result(answer({ Mon: long, Tue: long }), 0.07) });
+    expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+    expect(spent(context.tables)).toEqual([{ costUsd: 0.07, for: "week" }]);
   });
 });

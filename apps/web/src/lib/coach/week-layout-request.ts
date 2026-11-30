@@ -1,6 +1,6 @@
 import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
-import { coachConfigForProposal, APP_CALL_TIMEOUT_MS } from "./app-config";
+import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
@@ -9,12 +9,15 @@ import { withoutCoachsWords } from "./conversation";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { lastDoneFor, lastDoneFromExport, LAST_DONE_KEPT } from "./last-done";
 import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, usualTrainingDays } from "./layout-lived";
 import { fusedSessions } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
 import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type SpendLedger } from "./provider";
 import type { ReplyStore, StoredWeekProposal } from "./reply-store";
-import { acceptedLayoutOf, checkLayout, layoutFits, mergeUnavailable, parseWeekLayout, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
+import { sharedSeedCatalog } from "./seed-catalog";
+import { catalogLines } from "./session-parts";
+import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { numbersNotGiven } from "./weekly-note";
 import type { Ask } from "./week-run";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
@@ -54,7 +57,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
 
   let config: AzureConfig;
   try {
-    config = coachConfigForProposal(deps.env);
+    config = coachConfigForWeekLayout(deps.env);
   } catch (error) {
     if (error instanceof CoachConfigError) return { status: 503, body: { kind: "not_set_up" } };
     throw error;
@@ -78,8 +81,10 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   } catch {
     return { status: 503, body: { kind: "failed", code: "not_read" } };
   }
-  // A layout still open for this plan that no longer fits what the athlete has told the coach is no layout for it: it is found stale, and the week is laid out again.
-  const unfit = kept.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis && !layoutFits(entry.layout, head, state.intake, today));
+  // A layout still open for this plan that no longer fits what the athlete has told the coach is no layout for it: it is found stale, and the week is laid out again. So is one made before layouts said what each session is,
+  // which cannot be decided on from the days and minutes it has.
+  const catalog = sharedSeedCatalog();
+  const unfit = kept.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis && (!entry.detail || !layoutFits(entry.layout, head, state.intake, today, catalog)));
   for (const entry of unfit) await deps.replies.decide(entry.id, "stale").catch(() => false);
   const live = kept.filter((entry) => !unfit.includes(entry));
   // A layout still open for a plan that has since moved is no layout for this one, and a declined one is asked for again by the button and not by a schedule. The week's layout is the one the athlete accepted.
@@ -115,14 +120,17 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
 
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
+  // What the record shows they last did of each movement, for loads in kilograms to be worked out from: the coach is given the most recent of the movements it may choose from, and the checks read the whole of it.
+  const lastDone = lastDoneFromExport(raw, today);
   const prepared = prepareModelPayload({
-    today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
+    today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid, catalog: catalogLines(catalog),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weekLayoutBrief({
       head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits,
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake) } } : {}),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart), soFar, lastWeek, conversation,
+      lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
     }),
   }, { granted: true, garmin: true });
 
@@ -147,9 +155,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     // The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
     const checked = checkLayout(read.draft, {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
+      catalog, requireDetail: true, lastDone,
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
     });
     if (!checked.ok) {
+      // What the checks refused it for is the one thing the athlete is not told, so it is the record: the days and causes, never the athlete's words.
+      console.error(JSON.stringify({ event: "coach_week_refused", reasons: checked.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
       await deps.replies.keepCost(costUsd, "week").catch(() => undefined);
       return { status: 200, body: { kind: "refused" } };
     }
@@ -159,10 +170,15 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       await deps.replies.keepCost(costUsd, "week").catch(() => undefined);
       return { status: 200, body: { kind: "failed", code: "state_changed" } };
     }
-    // Figures in the reasons that are in neither what the coach was given nor the layout itself, for the athlete to look at; the coach's own earlier words are not a source.
-    const unmatched = numbersNotGiven({ summary: checked.layout.reasons.join("\n"), questions: [], suggestion: null }, JSON.stringify({ given: JSON.parse(withoutCoachsWords(prepared.body)), layout: checked.layout.days }));
+    // Figures in the reasons that are in neither what the coach was given nor the layout itself, for the athlete to look at; the coach's own earlier words are not a source, and nor is the catalog, whose slugs carry numbers of their own.
+    const given = JSON.parse(withoutCoachsWords(prepared.body)) as Record<string, unknown>;
+    delete given["catalog"];
+    const unmatched = numbersNotGiven({ summary: checked.layout.reasons.join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, layout: checked.layout.days }));
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
-    const stored = await deps.replies.keepWeek({ layout: checked.layout, basis, warnings: checked.warnings, unmatched, costUsd });
+    const stored = await deps.replies.keepWeek({
+      layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd,
+      lastDone: lastDoneFor(lastDone, layoutSlugs(checked.layout), LAST_DONE_KEPT),
+    });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };
   } catch {
     await deps.replies.keepCost(billed, "week").catch(() => undefined);

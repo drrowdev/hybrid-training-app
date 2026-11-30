@@ -1,10 +1,11 @@
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 import { aheadView, lastWeekView, seasonView, weekLayoutView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type ThreadItem, type WeekLayoutView } from "@/components/coach/coach-view";
+import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { WeekLayout } from "@/lib/coach/week-layout";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "plan", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-accepted", "plan", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -131,22 +132,69 @@ export function previewView(kind: "travel" | "answer" | "blocked"): PreviewView 
   };
 }
 
-/** The week of 30 November laid out by day; with `held`, the runs are the ones someone else sets. */
+/** The week of 30 November laid out by day, each session saying what it is; with `held`, the runs are the ones someone else sets, and say nothing of what they are. */
 export const weekLayout = (held = false): WeekLayout => ({
   weekStart: "2026-11-30",
   reasons: held
     ? ["The two runs are on the days they are set for."]
     : ["Thursday and Saturday are the hard days, with Friday free between them.", "The ride is on Sunday, the one day without another session."],
   days: {
-    Mon: [{ modality: "strength", title: "Upper body strength", minutes: 60, intensity: "moderate", note: "Same lifts as last week." }],
-    Tue: [{ modality: "swim", title: "Easy swim", minutes: 40, intensity: "easy" }, { modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy" }],
-    Wed: [{ modality: "run", title: held ? "Run" : "Steady run", minutes: 45, intensity: "moderate", ...(held ? { held: true as const } : {}) }],
-    Thu: [{ modality: "strength", title: "Lower body strength", minutes: 60, intensity: "hard" }],
+    Mon: [{
+      modality: "strength", title: "Upper body strength", minutes: 60, intensity: "moderate", note: "Same lifts as last week.",
+      parts: [
+        { kind: "movement", slug: "bench-press-flat", role: "main", sets: 4, reps: "5", load: "80 kg", restSeconds: 180, notes: "Pause on the chest." },
+        { kind: "movement", slug: "bench-press-incline", role: "accessory", sets: 3, reps: "8", load: "70 kg", restSeconds: 120 },
+        { kind: "movement", slug: "pull-up-overhand", role: "accessory", sets: 3, reps: "6-8", load: "RIR 2", restSeconds: 120 },
+        { kind: "movement", slug: "lateral-raise-db", role: "accessory", sets: 3, reps: "12", load: "8 kg", restSeconds: 60 },
+        { kind: "movement", slug: "face-pull", role: "tendon", sets: 3, reps: "15", load: "RIR 2", restSeconds: 60 },
+      ],
+    }],
+    Tue: [
+      { modality: "swim", title: "Easy swim", minutes: 40, intensity: "easy", steps: ["200 m easy, any stroke", "6 × 50 m drills, 20 s rest", "4 × 100 m steady, 15 s rest", "200 m easy"] },
+      { modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy", steps: ["Hip openers, 2 min each side", "Thoracic rotations, 10 each side", "Calves and ankles, 2 min each side"] },
+    ],
+    Wed: [{
+      modality: "run", title: held ? "Run" : "Steady run", minutes: 45, intensity: "moderate",
+      ...(held ? { held: true as const } : { steps: ["10 min easy", "25 min steady, conversational", "10 min easy"] }),
+    }],
+    Thu: [{
+      modality: "strength", title: "Lower body strength", minutes: 60, intensity: "hard",
+      parts: [
+        { kind: "movement", slug: "back-squat-high-bar", role: "main", sets: 5, reps: "3", load: "120 kg", restSeconds: 210 },
+        { kind: "movement", slug: "hip-thrust-bb", role: "accessory", sets: 3, reps: "8", load: "100 kg", restSeconds: 120 },
+        { kind: "movement", slug: "walking-lunge-db", role: "accessory", sets: 3, reps: "10", load: "24 kg", restSeconds: 120 },
+        { kind: "movement", slug: "calf-raise-standing", role: "tendon", sets: 3, reps: "15", load: "RIR 2", restSeconds: 60 },
+      ],
+    }],
     Fri: [],
-    Sat: [{ modality: "hyrox", title: "HYROX stations", minutes: 60, intensity: "hard" }, ...(held ? [{ modality: "run" as const, title: "Run", minutes: 40, intensity: "easy" as const, held: true as const }] : [])],
-    Sun: [{ modality: "bike", title: "Long ride", minutes: 70, intensity: "easy" }],
+    Sat: [
+      {
+        modality: "hyrox", title: "HYROX stations", minutes: 60, intensity: "hard",
+        parts: [
+          { kind: "circuit", name: "Stations", rounds: 5, movements: [{ slug: "sled-push-heavy", metres: 20, load: "100 kg" }, { slug: "farmer-carry-db", metres: 40, load: "24 kg" }, { slug: "walking-lunge-db", reps: 12, load: "16 kg" }] },
+          { kind: "cardio", slug: "row-erg", intensity: "threshold", repeats: 6, intervals: [{ label: "Row", effort: "hard", metres: 500 }, { label: "Easy", effort: "recovery", seconds: 90 }], notes: "Hold the same split on every one." },
+        ],
+      },
+      ...(held ? [{ modality: "run" as const, title: "Run", minutes: 40, intensity: "easy" as const, held: true as const }] : []),
+    ],
+    Sun: [{ modality: "bike", title: "Long ride", minutes: 70, intensity: "easy", steps: ["10 min easy spin", "50 min steady, conversational", "10 min easy spin"] }],
   },
 });
 
+/** What the record shows they last did of the movements the week uses: what the card shows under the exercises. */
+export const weekLastDone: LastDoneMap = {
+  "bench-press-flat": { on: "2026-11-23", sets: 4, reps: 5, topKg: 77.5, heaviestKg: 80 },
+  "bench-press-incline": { on: "2026-11-23", sets: 3, reps: 8, topKg: 67.5, heaviestKg: 70 },
+  "back-squat-high-bar": { on: "2026-11-26", sets: 5, reps: 3, topKg: 117.5, heaviestKg: 120 },
+  "hip-thrust-bb": { on: "2026-11-26", sets: 3, reps: 8, topKg: 100, heaviestKg: 100 },
+  "walking-lunge-db": { on: "2026-11-26", sets: 3, reps: 10, topKg: 24, heaviestKg: 24 },
+};
+
+const MOVEMENT_NAMES: Record<string, string> = {
+  "bench-press-flat": "Bench press", "bench-press-incline": "Incline bench press", "pull-up-overhand": "Pull-up", "lateral-raise-db": "Dumbbell lateral raise", "face-pull": "Face pull",
+  "back-squat-high-bar": "High-bar back squat", "hip-thrust-bb": "Barbell hip thrust", "walking-lunge-db": "Dumbbell walking lunge", "calf-raise-standing": "Standing calf raise",
+  "sled-push-heavy": "Heavy sled push", "farmer-carry-db": "Dumbbell farmer carry", "row-erg": "Rowing erg",
+};
+
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false): WeekLayoutView =>
-  weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength is 120 min in the layout against 150 in the plan week (a convention with no source)."], unmatched: [] }, status, day);
+  weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength is 120 min in the layout against 150 in the plan week (a convention with no source)."], unmatched: [], lastDone: weekLastDone }, status, day, (slug) => MOVEMENT_NAMES[slug]);

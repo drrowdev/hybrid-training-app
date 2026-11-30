@@ -35,6 +35,49 @@ describe("the coach's layout of a week as it is kept", () => {
     expect((await store.weekProposal(made.proposalId))?.layout).toEqual(layout());
   });
 
+  it("is kept with what each of its sessions is, with the record it was made against and that it says what its sessions are, and is read back whole", async () => {
+    const { store, tables } = setup();
+    const detailed = layout();
+    detailed.days.Mon = [{ ...detailed.days.Mon[0]!, parts: [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 4, reps: "5", load: "80 kg", restSeconds: 180 }] }];
+    detailed.days.Tue = [{ modality: "swim", title: "Swim", minutes: 40, intensity: "easy", steps: ["200 m easy", "6 × 50 m, 20 s rest"] }];
+    const lastDone = { "bench-press-flat": { on: "2027-01-11", sets: 4, reps: 5, topKg: 77.5, heaviestKg: 80 } };
+    const made = await store.keepWeek({ ...kept(), layout: detailed, lastDone, detail: true });
+    expect(tables["coach_proposals"]![0]).toMatchObject({ items: [{ kind: "week", layout: detailed, lastDone, detail: true }] });
+    expect(await store.weekProposal(made.proposalId)).toMatchObject({ layout: detailed, lastDone, detail: true });
+  });
+
+  it("is read as one that says nothing of what its sessions are, with no record, when it was kept before they did", async () => {
+    const { store, tables } = setup();
+    await store.keepWeek(kept());
+    const [old] = await store.weekProposals(SINCE, 10);
+    expect(old).toMatchObject({ detail: false, lastDone: {} });
+    const item = (tables["coach_proposals"]![0]!["items"] as Record<string, unknown>[])[0]!;
+    delete item["detail"];
+    delete item["lastDone"];
+    expect(await store.weekProposals(SINCE, 10)).toEqual([expect.objectContaining({ detail: false, lastDone: {}, layout: layout() })]);
+    // A marker that is not true is not one, and a record that is not one is none.
+    item["detail"] = "yes";
+    item["lastDone"] = "x";
+    expect(await store.weekProposals(SINCE, 10)).toEqual([expect.objectContaining({ detail: false, lastDone: {} })]);
+  });
+
+  it("drops the detail of a session whose detail is damaged and keeps the rest of the layout, and leaves out an entry of the record that is not one", async () => {
+    const { store, tables } = setup();
+    const detailed = layout();
+    detailed.days.Mon = [{ ...detailed.days.Mon[0]!, parts: [{ kind: "movement", slug: "bench-press-flat", sets: 4, reps: "5" }] }];
+    detailed.days.Tue = [{ modality: "swim", title: "Swim", minutes: 40, intensity: "easy", steps: ["200 m easy", "6 × 50 m"] }];
+    await store.keepWeek({ ...kept(), layout: detailed, detail: true, lastDone: { "bench-press-flat": { on: "2027-01-11", sets: 4, reps: 5, topKg: 77.5, heaviestKg: 80 } } });
+    const item = (tables["coach_proposals"]![0]!["items"] as { layout: { days: Record<string, Record<string, unknown>[]> }; lastDone: Record<string, unknown> }[])[0]!;
+    (item.layout.days["Mon"]![0]!["parts"] as Record<string, unknown>[])[0]!["sets"] = { many: true };
+    item.layout.days["Tue"]![0]!["steps"] = ["200 m easy", 6];
+    item.lastDone["face-pull"] = { on: "never", sets: 3, topKg: 20, heaviestKg: 20 };
+    const [read] = await store.weekProposals(SINCE, 10);
+    expect(read!.layout.days.Mon).toEqual([{ modality: "strength", title: "Strength", minutes: 60, intensity: "moderate" }]);
+    expect(read!.layout.days.Tue).toEqual([{ modality: "swim", title: "Swim", minutes: 40, intensity: "easy" }]);
+    expect(read!.layout.days.Wed).toEqual(layout().days.Wed);
+    expect(Object.keys(read!.lastDone)).toEqual(["bench-press-flat"]);
+  });
+
   it("is kept again as a proposal of its own when the athlete declined it and the coach is asked for the week again", async () => {
     const { store, tables } = setup();
     const first = await store.keepWeek(kept());

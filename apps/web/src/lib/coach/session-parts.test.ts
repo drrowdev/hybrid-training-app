@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compileAuthoredWorkout, type AuthoredProgramDefinition } from "@hta/domain";
 import { authoredProgramSchema } from "../programs/authored/schema";
 import type { CoachPlan, PlanSession } from "./plan-eval";
-import { catalogLines, checkSessionParts, estimateMinutes, partsToAuthored, readParts, type CatalogMovement, type CoachPart } from "./session-parts";
+import { catalogLines, checkSessionParts, checkSessionPartsOf, estimateMinutes, partsToAuthored, readParts, type CatalogMovement, type CoachPart } from "./session-parts";
 
 const uuid = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const catalog: CatalogMovement[] = [
@@ -96,5 +96,18 @@ describe("coach session parts", () => {
   it("does not ask for parts on a run reserved for the athlete's other coach", () => {
     const reserved = { ...session("run", 30), external: true };
     expect(codes(planOf(reserved))).toEqual([]);
+  });
+
+  it("checks one session as the plan's checks do: the same findings, for the place it is said to be", () => {
+    const burpees: CoachPart[] = [{ kind: "circuit", name: "Floor", rounds: 2, movements: [{ slug: "burpee", reps: 4 }, { slug: "broad-jump", reps: 3 }] }];
+    const squat: CoachPart[] = [{ kind: "movement", slug: "back-squat-high-bar", sets: 3, reps: "5", load: "75%" }, ...strength];
+    const sessions = [session("strength", 60, squat), session("strength", 60), session("swim", 40, strength), session("hyrox", 5, burpees), session("run", 30, [{ kind: "mystery" } as unknown as CoachPart])];
+    const fromPlan = checkSessionParts(planOf(...sessions), catalog, triggers);
+    const direct = sessions.flatMap((entry, index) => checkSessionPartsOf(entry, `2027-01-18 Mon #${index + 1} ${entry.modality}`, catalog, triggers));
+    expect(direct).toEqual(fromPlan);
+    expect(new Set(direct.map((finding) => `${finding.level}:${finding.code}`))).toEqual(new Set([
+      "fail:limitation", "fail:percent_load", "warn:length_mismatch", "warn:parts_missing", "warn:swim_has_parts", "fail:cannot_compile", "fail:part_kind",
+    ]));
+    expect(checkSessionPartsOf(session("strength", 60, strength), "Mon", catalog, [])[0]).toMatchObject({ where: "Mon" });
   });
 });

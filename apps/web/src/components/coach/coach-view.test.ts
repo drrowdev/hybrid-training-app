@@ -15,6 +15,12 @@ import {
   seasonView,
   spendPct,
   splitWords,
+  detailKeysOf,
+  distanceText,
+  durationText,
+  partRowsOf,
+  toggleAll,
+  toggleKey,
   weekLayoutView,
   weekOutcomeOf,
   type SeasonInput,
@@ -312,7 +318,7 @@ describe("the week laid out as the card shows it", () => {
   });
 
   it("carries each session's kind, its label, minutes, hardness, whether someone else sets it and its note, and the week's minutes", () => {
-    expect(view().days[0]!.sessions[0]).toEqual({ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: "Heavy." });
+    expect(view().days[0]!.sessions[0]).toEqual({ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: "Heavy.", detail: null });
     expect(view().days[2]!.sessions[0]).toMatchObject({ held: true, note: null });
     expect(view().total).toBe(155);
   });
@@ -323,6 +329,91 @@ describe("the week laid out as the card shows it", () => {
     expect(view().unmatched).toEqual(["40"]);
     expect(view("accepted").status).toBe("accepted");
     expect(view("dismissed").status).toBe("dismissed");
+  });
+});
+
+describe("what a session of the week is, as the card draws it", () => {
+  const ctx = { day, name: (slug: string) => ({ "bench-press-flat": "Bench press" })[slug as "bench-press-flat"] };
+  const rows = (parts: Parameters<typeof partRowsOf>[0], over: Partial<Parameters<typeof partRowsOf>[1]> = {}) => partRowsOf(parts, { ...ctx, ...over });
+
+  it("is a movement with its dose, load, rest, role and note, named from the catalog, and from its slug when the catalog has no name", () => {
+    expect(rows([
+      { kind: "movement", slug: "bench-press-flat", role: "main", sets: 4, reps: "5", load: "80 kg", restSeconds: 180, notes: "Pause on the chest." },
+      { kind: "movement", slug: "pull-up-overhand", sets: "3", reps: "6-8", load: "RIR 2", restSeconds: 90 },
+      { kind: "movement", slug: "dead-hang", sets: 3, seconds: 30, load: "bodyweight" },
+      { kind: "movement", slug: "sled-drag-light", sets: 2, metres: 40, load: "60 kg" },
+    ])).toEqual([
+      { kind: "movement", name: "Bench press", dose: "4 × 5", load: "80 kg", rest: "3 min", role: "main", note: "Pause on the chest.", last: null },
+      { kind: "movement", name: "Pull up overhand", dose: "3 × 6–8", load: "RIR 2", rest: "90 s", role: "accessory", note: null, last: null },
+      { kind: "movement", name: "Dead hang", dose: "3 × 30 s", load: null, rest: null, role: "accessory", note: null, last: null },
+      { kind: "movement", name: "Sled drag light", dose: "2 × 40 m", load: "60 kg", rest: null, role: "accessory", note: null, last: null },
+    ]);
+  });
+
+  it("is what the record shows they last did of the movement, with the day in their own date format, and nothing for one they have no record of", () => {
+    const done = { "bench-press-flat": { on: "2027-01-11", sets: 3, reps: 8, topKg: 32.5, heaviestKg: 35 }, "dead-hang": { on: "2027-01-12", sets: 1, topKg: 20, heaviestKg: 20 } };
+    const [bench, hang, other] = rows([
+      { kind: "movement", slug: "bench-press-flat", sets: 3, reps: 8, load: "35 kg" },
+      { kind: "movement", slug: "dead-hang", sets: 3, seconds: 30, load: "20 kg" },
+      { kind: "movement", slug: "face-pull", sets: 3, reps: 12 },
+    ], { lastDone: done }) as { last: string | null }[];
+    expect([bench!.last, hang!.last, other!.last]).toEqual(["3 × 8 at 32.5 kg, 01-11", "1 set at 20 kg, 01-12", null]);
+    // A slug that is an object's own property is no record.
+    expect((rows([{ kind: "movement", slug: "constructor", sets: 1, reps: 1 }], { lastDone: done })[0] as { last: string | null }).last).toBeNull();
+  });
+
+  it("is a circuit with its rounds and a row for each station, whose dose is the work and not sets", () => {
+    expect(rows([{ kind: "circuit", name: "Stations", rounds: 3, movements: [{ slug: "sled-push-heavy", metres: 20, load: "100 kg" }, { slug: "burpee", seconds: 45 }, { slug: "walking-lunge-db", reps: 12, load: "16 kg", restSeconds: 30 }, { slug: "x", reps: 1 }] }])).toEqual([{
+      kind: "circuit", name: "Stations", rounds: 3, rows: [
+        { kind: "movement", name: "Sled push heavy", dose: "20 m", load: "100 kg", rest: null, role: "accessory", note: null, last: null },
+        { kind: "movement", name: "Burpee", dose: "45 s", load: null, rest: null, role: "accessory", note: null, last: null },
+        { kind: "movement", name: "Walking lunge db", dose: "12 reps", load: "16 kg", rest: "30 s", role: "accessory", note: null, last: null },
+        { kind: "movement", name: "X", dose: "1 rep", load: null, rest: null, role: "accessory", note: null, last: null },
+      ],
+    }]);
+  });
+
+  it("is a cardio part with its intensity, an interval for each length of time or distance, and how many times it is repeated", () => {
+    expect(rows([{ kind: "cardio", slug: "row-erg", intensity: "threshold", repeats: 4, intervals: [{ label: "Row", effort: "hard", metres: 500 }, { label: "Easy", effort: "recovery", seconds: 90 }, { label: "Settle", effort: "easy", seconds: 360 }], notes: "Same split." }, { kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Run", effort: "easy", metres: 5000 }] }])).toEqual([
+      { kind: "cardio", name: "Row erg", intensity: "Threshold", repeats: 4, note: "Same split.", intervals: [{ label: "Row", effort: "hard", length: "500 m" }, { label: "Easy", effort: "recovery", length: "90 s" }, { label: "Settle", effort: "easy", length: "6 min" }] },
+      { kind: "cardio", name: "Run easy z2", intensity: "Zone 2", repeats: 1, note: null, intervals: [{ label: "Run", effort: "easy", length: "5 km" }] },
+    ]);
+  });
+
+  it("reads lengths of time and of distance as a person says them", () => {
+    expect([30, 60, 90, 120, 150, 360].map(durationText)).toEqual(["30 s", "1 min", "90 s", "2 min", "2 min 30 s", "6 min"]);
+    expect([400, 1000, 1500, 1550].map(distanceText)).toEqual(["400 m", "1 km", "1.5 km", "1550 m"]);
+  });
+
+  describe("on a layout", () => {
+    const layout: WeekLayout = {
+      weekStart: "2027-01-18", reasons: [],
+      days: {
+        Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "bench-press-flat", sets: 4, reps: "5", load: "80 kg" }] }],
+        Tue: [{ modality: "swim", title: "Swim", minutes: 30, intensity: "easy", steps: ["200 m easy", "6 × 50 m, 20 s rest"] }, { modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy" }],
+        Wed: [{ modality: "run", title: "Run", minutes: 45, intensity: "easy", held: true }], Thu: [], Fri: [], Sat: [], Sun: [],
+      },
+    };
+    const built = weekLayoutView(layout, { warnings: [], unmatched: [] }, "open", day, ctx.name);
+
+    it("gives a session its exercises or its steps, and none to one that has neither, such as one someone else sets", () => {
+      expect(built.days[0]!.sessions[0]!.detail).toMatchObject({ kind: "parts", rows: [{ name: "Bench press", dose: "4 × 5", load: "80 kg" }] });
+      expect(built.days[1]!.sessions.map((session) => session.detail)).toEqual([{ kind: "steps", lines: ["200 m easy", "6 × 50 m, 20 s rest"] }, null]);
+      expect(built.days[2]!.sessions[0]).toMatchObject({ held: true, detail: null });
+      expect(built.hasDetail).toBe(true);
+      expect(weekLayoutView({ ...layout, days: { ...layout.days, Mon: [], Tue: [] } }, { warnings: [], unmatched: [] }, "open", day).hasDetail).toBe(false);
+    });
+
+    it("is opened one session at a time and all together, by the day and the place of the session in it", () => {
+      const keys = detailKeysOf(built);
+      expect(keys).toEqual(["Mon-0", "Tue-0"]);
+      const one = toggleKey(new Set(), "Mon-0");
+      expect([...one]).toEqual(["Mon-0"]);
+      expect([...toggleKey(one, "Mon-0")]).toEqual([]);
+      expect([...toggleAll(one, keys)]).toEqual(keys);
+      expect([...toggleAll(new Set(keys), keys)]).toEqual([]);
+      expect([...toggleAll(new Set(), [])]).toEqual([]);
+    });
   });
 });
 

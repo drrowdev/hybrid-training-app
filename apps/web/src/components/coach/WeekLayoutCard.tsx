@@ -1,20 +1,76 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactElement } from "react";
-import { IconCheck, IconWarn } from "./CoachIcons";
-import { type WeekLayoutView } from "./coach-view";
+import { useId, useState, type CSSProperties, type ReactElement } from "react";
+import { IconCheck, IconChevron, IconWarn } from "./CoachIcons";
+import { detailKeysOf, toggleAll, toggleKey, type MovementRowView, type PartRowView, type SessionDetailView, type WeekLayoutView } from "./coach-view";
 import thread from "./CoachThread.module.css";
 import styles from "./WeekLayoutCard.module.css";
 
 const style = (vars: Record<string, string | number>): CSSProperties => vars as CSSProperties;
 
-/** The coach's layout of a week: the seven days with their sessions, the reasons the coach gave, and what the conventions said of it, to accept or to leave. */
-export function WeekLayoutCard({ week, onAccept, onNotNow }: {
+function Movement({ row }: { row: MovementRowView }): ReactElement {
+  return (
+    <div className={styles.move} data-role={row.role} data-testid="coach-layout-movement">
+      <span className={styles.moveName}>{row.name}</span>
+      <span className={styles.figures}>
+        <span>{row.dose}</span>
+        {row.load && <span className={styles.load}>{row.load}</span>}
+      </span>
+      {row.note && <span className={styles.moveNote}>{row.note}</span>}
+      {row.rest && <span className={styles.restTime}>{row.rest} rest</span>}
+      {row.last && <span className={styles.last}>Last: {row.last}</span>}
+    </div>
+  );
+}
+
+function Part({ row }: { row: PartRowView }): ReactElement {
+  if (row.kind === "movement") return <Movement row={row} />;
+  if (row.kind === "circuit") {
+    return (
+      <div className={styles.circuit} data-testid="coach-layout-circuit">
+        <div className={styles.groupHead}>{row.name} · {row.rounds} {row.rounds === 1 ? "round" : "rounds"}</div>
+        <ul className={styles.stations}>
+          {row.rows.map((station, i) => <li key={i}><Movement row={station} /></li>)}
+        </ul>
+      </div>
+    );
+  }
+  return (
+    <div className={styles.cardio} data-testid="coach-layout-cardio">
+      <div className={styles.groupHead}>{row.name} · {row.intensity}{row.repeats > 1 ? ` · ${row.repeats} rounds` : ""}</div>
+      <ul className={styles.intervals}>
+        {row.intervals.map((interval, i) => (
+          <li key={i}>
+            <span>{interval.label} <span className={styles.effort}>{interval.effort}</span></span>
+            <span className={styles.figures}>{interval.length}</span>
+          </li>
+        ))}
+      </ul>
+      {row.note && <span className={styles.moveNote}>{row.note}</span>}
+    </div>
+  );
+}
+
+function Detail({ detail }: { detail: NonNullable<SessionDetailView> }): ReactElement {
+  if (detail.kind === "steps") return <ul className={styles.steps}>{detail.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>;
+  return <ul className={styles.parts}>{detail.rows.map((row, i) => <li key={i}><Part row={row} /></li>)}</ul>;
+}
+
+/**
+ * The coach's layout of a week: the seven days with their sessions and what each is, the reasons the coach gave, and what the conventions said of it, to accept or to leave. A session that says what it is opens in place, one
+ * at a time or all together; `defaultOpen` starts them open.
+ */
+export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }: {
   week: WeekLayoutView;
   onAccept: () => void | Promise<void>;
   onNotNow: () => void;
+  defaultOpen?: boolean;
 }): ReactElement {
   const [pending, setPending] = useState(false);
+  const keys = detailKeysOf(week);
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(defaultOpen ? keys : []));
+  const allOpen = keys.length > 0 && keys.every((key) => open.has(key));
+  const uid = useId();
 
   const accept = async () => {
     setPending(true);
@@ -31,6 +87,13 @@ export function WeekLayoutCard({ week, onAccept, onNotNow }: {
         <h3 className={styles.heading}>{week.title}</h3>
         <span className={styles.total}><b>{week.total}</b> min</span>
       </header>
+      {keys.length > 0 && (
+        <div className={styles.tools}>
+          <button type="button" className={styles.all} data-testid="coach-layout-toggle-all" onClick={() => setOpen(toggleAll(open, keys))}>
+            {allOpen ? "Hide all details" : "Show all details"}
+          </button>
+        </div>
+      )}
 
       <ol className={styles.days}>
         {week.days.map((entry, k) => (
@@ -43,24 +106,46 @@ export function WeekLayoutCard({ week, onAccept, onNotNow }: {
               <div className={styles.rest}>Rest</div>
             ) : (
               <ul className={styles.sessions}>
-                {entry.sessions.map((session, i) => (
-                  <li
-                    key={i}
-                    className={styles.session}
-                    data-testid="coach-layout-session"
-                    data-modality={session.modality}
-                    data-intensity={session.intensity}
-                    data-held={session.held}
-                    style={style({ "--c": `var(--m-${session.modality})` })}
-                  >
-                    <span className={styles.what}><span className={styles.sr}>{session.label}: </span>{session.title}</span>
-                    <span className={styles.meta}>
-                      <span className={styles.min}>{session.minutes} min</span>
-                      <span className={styles.tag}>{session.held ? "Set elsewhere" : session.intensity}</span>
-                    </span>
-                    {session.note && <span className={styles.note}>{session.note}</span>}
-                  </li>
-                ))}
+                {entry.sessions.map((session, i) => {
+                  const key = `${entry.day}-${i}`;
+                  const expanded = open.has(key);
+                  const panel = `${uid}-${key}`;
+                  const face = (
+                    <>
+                      <span className={styles.what}><span className={styles.sr}>{session.label}: </span>{session.title}</span>
+                      <span className={styles.meta}>
+                        <span className={styles.min}>{session.minutes} min</span>
+                        <span className={styles.tag}>{session.held ? "Set elsewhere" : session.intensity}</span>
+                        {session.detail && <span className={styles.chev}><IconChevron size={14} /></span>}
+                      </span>
+                      {session.note && <span className={styles.note}>{session.note}</span>}
+                    </>
+                  );
+                  return (
+                    <li
+                      key={i}
+                      className={styles.session}
+                      data-testid="coach-layout-session"
+                      data-modality={session.modality}
+                      data-intensity={session.intensity}
+                      data-held={session.held}
+                      style={style({ "--c": `var(--m-${session.modality})` })}
+                    >
+                      {session.detail ? (
+                        <button type="button" className={`${styles.row} ${styles.toggle}`} aria-expanded={expanded} aria-controls={panel} data-testid="coach-layout-toggle" onClick={() => setOpen(toggleKey(open, key))}>
+                          {face}
+                        </button>
+                      ) : (
+                        <div className={styles.row}>{face}</div>
+                      )}
+                      {session.detail && (
+                        <div id={panel} className={styles.detail} hidden={!expanded} data-testid="coach-layout-detail">
+                          <Detail detail={session.detail} />
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </li>
