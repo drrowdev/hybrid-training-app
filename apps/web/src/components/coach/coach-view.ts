@@ -2,9 +2,11 @@ import type { Day, Intensity, Modality } from "@/lib/coach/plan-eval";
 import { readableSlug } from "@/lib/coach/layout-detail";
 import type { LastDoneMap } from "@/lib/coach/last-done";
 import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
+import type { SavedWatch } from "@/lib/coach/reply-store";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
 import type { WeekLayout } from "@/lib/coach/week-layout";
+import type { LoggedSet, WorkoutLog } from "@/lib/coach/workout-log";
 
 /**
  * What the coach page shows, and the pure functions that work it out from the weeks, phases and events the coach holds. Nothing here reads the database or the date: the page is given
@@ -404,6 +406,80 @@ export function toggleKey(open: ReadonlySet<string>, key: string): Set<string> {
 /** Every session opened, or all closed when they were all open. */
 export const toggleAll = (open: ReadonlySet<string>, keys: readonly string[]): Set<string> => (keys.length > 0 && keys.every((key) => open.has(key)) ? new Set() : new Set(keys));
 
+/* ─────────── a workout the athlete told the coach ─────────── */
+
+export type LogExerciseRowView = { kind: "exercise"; name: string; sets: string; rpe: string | null };
+export type LogCardioRowView = { kind: "cardio"; name: string; text: string };
+export type WorkoutLogView = {
+  title: string;
+  /** "Today", or the day as the athlete reads it. */
+  dateLabel: string;
+  rows: (LogExerciseRowView | LogCardioRowView)[];
+  /** What they said of what is not saved, in their words. */
+  notSaved: string[];
+  warnings: string[];
+  /** The watch activity the saved workout was taken to be: "strength 17:32, 58 min". */
+  watch: string | null;
+  status: "open" | "saved" | "dismissed";
+};
+
+const doseText = (set: LoggedSet): string => (set.reps !== null ? String(set.reps) : set.seconds !== null ? durationText(set.seconds) : set.metres !== null ? distanceText(set.metres) : "");
+const setLoadText = (set: LoggedSet): string | null => (set.kg !== null ? `${kgText(set.kg)} kg` : null);
+
+/** The sets of an exercise as a line: "3 × 5 · 100 kg" for equal sets, "2 × 5, 4 · 100 kg" for sets of one load that differ, and each load with its sets when the loads differ. */
+export function setsText(sets: readonly LoggedSet[]): string {
+  const runs: { count: number; dose: string; load: string | null }[] = [];
+  for (const set of sets) {
+    const dose = doseText(set);
+    const load = setLoadText(set);
+    const last = runs.at(-1);
+    if (last && last.dose === dose && last.load === load) last.count++;
+    else runs.push({ count: 1, dose, load });
+  }
+  const times = (run: { count: number; dose: string }): string => (run.count > 1 ? `${run.count} \u00d7 ${run.dose}` : run.dose);
+  const loads = new Set(runs.map((run) => run.load));
+  if (loads.size <= 1) {
+    const [load] = [...loads];
+    return `${runs.map(times).join(", ")}${load ? ` \u00b7 ${load}` : ""}`;
+  }
+  return runs.map((run) => `${times(run)}${run.load ? ` \u00b7 ${run.load}` : ""}`).join(", ");
+}
+
+/** The effort they gave of an exercise: "RPE 8", or the range when the sets differ; none when they gave none. */
+export function rpeText(sets: readonly LoggedSet[]): string | null {
+  const given = sets.flatMap((set) => (set.rpe === null ? [] : [set.rpe]));
+  if (given.length === 0) return null;
+  const [low, high] = [Math.min(...given), Math.max(...given)];
+  return low === high ? `RPE ${low}` : `RPE ${low}\u2013${high}`;
+}
+
+const WATCH_KIND: Record<string, string> = { strength: "strength", run: "run", bike: "ride", row: "row" };
+const SWIM_NAME = "Swim";
+const minutesText = (minutes: number): string => String(Math.round(minutes * 10) / 10);
+
+/**
+ * A workout the athlete told the coach as the card draws it: what each exercise is called in the app, its sets, the cardio, what is not saved, and what the checks said. `time` is the athlete's own clock for the watch activity's start.
+ */
+export function workoutLogView(
+  log: WorkoutLog, extra: { unmatched: readonly string[]; warnings: readonly string[] }, status: WorkoutLogView["status"],
+  context: { today: string; day: DayLabel; name?: MovementName; time?: (iso: string) => string; watch?: SavedWatch | null },
+): WorkoutLogView {
+  const nameOf = (slug: string): string => context.name?.(slug) ?? readableSlug(slug);
+  const watch = context.watch ?? null;
+  return {
+    title: log.title,
+    dateLabel: log.date === context.today ? "Today" : context.day(log.date),
+    rows: [
+      ...log.exercises.map((exercise): LogExerciseRowView => ({ kind: "exercise", name: nameOf(exercise.slug), sets: setsText(exercise.sets), rpe: rpeText(exercise.sets) })),
+      ...log.cardio.map((entry): LogCardioRowView => ({ kind: "cardio", name: entry.slug === null ? SWIM_NAME : nameOf(entry.slug), text: [`${minutesText(entry.minutes)} min`, ...(entry.km !== null ? [`${entry.km} km`] : [])].join(" \u00b7 ") })),
+    ],
+    notSaved: [...extra.unmatched],
+    warnings: [...extra.warnings],
+    watch: watch ? `${WATCH_KIND[watch.modality] ?? watch.modality} ${context.time?.(watch.startedAt) ?? watch.startedAt.slice(11, 16)}, ${watch.minutes} min` : null,
+    status,
+  };
+}
+
 export type ThreadItem =
   | { kind: "divider"; id: string; label: string; tone?: "accent" }
   | { kind: "earlier"; id: string; eyebrow: string; answered: number; text: string }
@@ -412,6 +488,7 @@ export type ThreadItem =
   | { kind: "typing"; id: string }
   | { kind: "preview"; id: string; preview: PreviewView }
   | { kind: "week"; id: string; week: WeekLayoutView }
+  | { kind: "log"; id: string; log: WorkoutLogView }
   | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string }
   | { kind: "off"; id: string };
 
@@ -514,6 +591,7 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
   switch (answer["kind"]) {
     case "previewed":
     case "nothing": return { sent: true, notice: null };
+    case "log": return { sent: true, notice: answer["already"] === true ? { tone: "plain", text: answer["status"] === "approved" ? "That workout is already saved." : "That workout is already above." } : null };
     case "stopped":
       if (answer["reason"] === "not_shared") return { sent: true, notice: null };
       if (answer["reason"] === "week_gone_by") return warn(WEEK_GONE_BY);

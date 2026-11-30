@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { baselineWeekMinutes, fusedWeeklyLoad } from "./load-fusion";
+import { garminSummaryFromExport } from "./garmin-summary";
 
 const watch = (startedAt: string, sport: string, minutes: number) => ({ started_at: startedAt, sport, duration_s: minutes * 60, distance_m: 0, summary: {} });
 const session = (id: string, performedAt: string, minutes: number, extra: Record<string, unknown> = {}) =>
@@ -76,5 +77,100 @@ describe("fused weekly load", () => {
     expect(baselineWeekMinutes(load, "2026-11-22")).toBe(420);
     expect(baselineWeekMinutes(load, "2026-11-21")).toBe(360);
     expect(baselineWeekMinutes(load.slice(-2), "2026-11-22")).toBeNull();
+  });
+});
+
+describe("a cardio session logged after the fact and the watch's activity of it", () => {
+  const cardio = (sessionId: string, modality: string, minutes: number) => ({ session_id: sessionId, modality, duration_sec: minutes * 60 });
+  // A run told to the coach at 20:00 that the watch recorded at 17:00 the same day, which syncs the morning after.
+  const told = (over: { sport?: string; watchMinutes?: number; watchAt?: string; toldMinutes?: number } = {}) => exportOf({
+    sessions: [session("s1", "2026-11-19T20:00:00Z", over.toldMinutes ?? 20)],
+    cardio_logs: [cardio("s1", "run", over.toldMinutes ?? 20)],
+    garmin_activities: [watch(over.watchAt ?? "2026-11-19T17:00:00Z", over.sport ?? "running", over.watchMinutes ?? 22)],
+  });
+  const total = (raw: Record<string, unknown>) => week(fusedWeeklyLoad(raw), "2026-11-16");
+
+  it("counts a run told after it and the watch's run of the same day once, at the watch's length", () => {
+    expect(total(told())).toMatchObject({ sessions: 1, minutes: 22, byModality: { run: 22 } });
+  });
+
+  it("counts them twice when only the sport differs", () => {
+    expect(total(told({ sport: "cycling" }))).toMatchObject({ sessions: 2, minutes: 42, byModality: { bike: 22, other: 20 } });
+  });
+
+  it("counts them twice when only the day differs, in the athlete's own time zone", () => {
+    expect(total(told({ watchAt: "2026-11-18T17:00:00Z" }))).toMatchObject({ sessions: 2 });
+    const night = { ...told({ watchAt: "2026-11-19T22:30:00Z" }), profile: { timezone: "Europe/Helsinki" }, sessions: [session("s1", "2026-11-20T06:00:00Z", 20)] };
+    expect(total(night)).toMatchObject({ sessions: 1, minutes: 22 });
+    expect(total({ ...night, profile: { timezone: "UTC" } })).toMatchObject({ sessions: 2 });
+  });
+
+  it("counts them twice when only the lengths differ by more than the same-session factor", () => {
+    expect(total(told({ watchMinutes: 30 }))).toMatchObject({ sessions: 1 });
+    expect(total(told({ watchMinutes: 31 }))).toMatchObject({ sessions: 2 });
+    expect(total(told({ watchMinutes: 45 }))).toMatchObject({ sessions: 2, minutes: 65 });
+    expect(total(told({ toldMinutes: 33, watchMinutes: 22 }))).toMatchObject({ sessions: 1 });
+    expect(total(told({ toldMinutes: 34, watchMinutes: 22 }))).toMatchObject({ sessions: 2 });
+  });
+
+  it("pairs one session with one activity: two told runs and one watch run is two sessions, the closest in length is the one linked", () => {
+    const raw = exportOf({
+      sessions: [session("s1", "2026-11-19T19:00:00Z", 20), session("s2", "2026-11-19T20:00:00Z", 24)],
+      cardio_logs: [cardio("s1", "run", 20), cardio("s2", "run", 24)],
+      garmin_activities: [watch("2026-11-19T17:00:00Z", "running", 25)],
+    });
+    expect(total(raw)).toMatchObject({ sessions: 2, minutes: 45 });
+  });
+
+  it("does not link a session of lifting, or of more than one sport", () => {
+    const withSets = { ...told(), set_logs: [{ session_id: "s1" }] };
+    expect(total(withSets)).toMatchObject({ sessions: 2 });
+    const mixed = { ...told(), cardio_logs: [cardio("s1", "run", 10), cardio("s1", "bike", 10)] };
+    expect(total(mixed)).toMatchObject({ sessions: 2 });
+  });
+
+  it("links a swim the athlete logged to the watch's pool swim, and not an activity another session already is", () => {
+    const swim = exportOf({
+      sessions: [session("s1", "2026-11-19T20:00:00Z", 32)],
+      cardio_logs: [cardio("s1", "swim", 32)],
+      garmin_activities: [watch("2026-11-19T16:00:00Z", "lap_swimming", 35)],
+    });
+    expect(total(swim)).toMatchObject({ sessions: 1, minutes: 35, byModality: { swim: 35 } });
+    const taken = { ...swim, sessions: [session("s1", "2026-11-19T20:00:00Z", 32), session("s2", "2026-11-19T16:10:00Z", 30)], cardio_logs: [cardio("s1", "swim", 32), cardio("s2", "swim", 30)] };
+    expect(total(taken)).toMatchObject({ sessions: 2 });
+  });
+
+  it("marks the watch activity as in the app for the coach summary, by the same rule", () => {
+    const raw = told();
+    expect(garminSummaryFromExport(raw)!.activities[0]).toMatchObject({ modality: "run", inApp: true });
+    expect(garminSummaryFromExport(told({ watchMinutes: 45 }))!.activities[0]).toMatchObject({ inApp: false });
+  });
+
+  it("reads the day of the session where the athlete lives, as it does for the watch", () => {
+    const raw = {
+      ...told({ watchAt: "2026-11-20T05:00:00Z" }), profile: { timezone: "Europe/Helsinki" },
+      sessions: [session("s1", "2026-11-19T23:30:00Z", 20)], // 01:30 on the 20th in Helsinki
+    };
+    expect(total(raw)).toMatchObject({ sessions: 1, minutes: 22 });
+    expect(total({ ...raw, profile: { timezone: "UTC" } })).toMatchObject({ sessions: 2 });
+  });
+
+  it("links each sport the app logs to the watch's name for it, and nothing the app calls other", () => {
+    const sports: [string, string][] = [["run", "running"], ["bike", "cycling"], ["row", "rowing"], ["swim", "lap_swimming"], ["walk", "walking"]];
+    for (const [app, watched] of sports) {
+      expect(total(exportOf({ sessions: [session("s1", "2026-11-19T20:00:00Z", 20)], cardio_logs: [cardio("s1", app, 20)], garmin_activities: [watch("2026-11-19T17:00:00Z", watched, 22)] }))).toMatchObject({ sessions: 1, minutes: 22 });
+    }
+    expect(total(exportOf({ sessions: [session("s1", "2026-11-19T20:00:00Z", 20)], cardio_logs: [cardio("s1", "other_cardio", 20)], garmin_activities: [watch("2026-11-19T17:00:00Z", "fitness_equipment", 22)] }))).toMatchObject({ sessions: 2 });
+  });
+
+  it("adds the blocks of one sport, and leaves a session that is already a watch activity with that one", () => {
+    const blocks = { ...told({ watchMinutes: 22 }), cardio_logs: [cardio("s1", "run", 10), cardio("s1", "run", 10)] };
+    expect(total(blocks)).toMatchObject({ sessions: 1, minutes: 22 });
+    const already = exportOf({
+      sessions: [session("s1", "2026-11-19T17:10:00Z", 20)], cardio_logs: [cardio("s1", "run", 20)],
+      garmin_activities: [watch("2026-11-19T17:00:00Z", "running", 22), watch("2026-11-19T08:00:00Z", "running", 21)],
+    });
+    expect(total(already)).toMatchObject({ sessions: 2, minutes: 43 });
+    expect(garminSummaryFromExport(already)!.activities.map((activity) => activity.inApp)).toEqual([true, false]);
   });
 });

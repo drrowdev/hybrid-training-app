@@ -1,24 +1,9 @@
 import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
-import {
-  aheadView,
-  failureText,
-  lastWeekView,
-  MODALITIES,
-  seasonView,
-  weekLayoutView,
-  type AheadWeekInput,
-  type DayLabel,
-  type MovementName,
-  type NoteView,
-  type SeasonInput,
-  type SeasonView,
-  type StatusTone,
-  type ThreadItem,
-} from "@/components/coach/coach-view";
+import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type ThreadItem } from "@/components/coach/coach-view";
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
-import type { StoredNothing, StoredProposal, StoredReply, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
+import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
 import { acceptedLayoutOf, weekBasisOf, type WeekLayout } from "./week-layout";
 import type { Modality } from "./plan-eval";
@@ -39,6 +24,8 @@ export type CoachLabels = {
   day: DayLabel;
   /** "Tue 24 Nov". */
   weekday: DayLabel;
+  /** "17:32" or "5:32 PM", of an instant, on the athlete's own clock and in their time format. */
+  time?: (iso: string) => string;
 };
 
 /** The most words of what a phase is for that the season shows: the rest is in the roadmap the coach keeps. */
@@ -127,7 +114,14 @@ export type CoachPageInput = {
 };
 
 /** What the athlete wrote and what the coach made of it, as it is kept. */
-export type Conversation = { replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[]; seasonProposals?: readonly StoredSeasonProposal[]; weekProposals?: readonly StoredWeekProposal[] };
+export type Conversation = {
+  replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[]; seasonProposals?: readonly StoredSeasonProposal[]; weekProposals?: readonly StoredWeekProposal[];
+  /** The workouts they told the coach, and what came of saving them. */
+  logProposals?: readonly StoredLogProposal[]; saved?: readonly StoredSaved[];
+};
+
+/** What the page shows of a workout that can no longer be saved. */
+export const STALE_LOG = "That workout can't be saved.";
 
 /** What a change that no longer holds is said to be. */
 export const STALE_REPLY = "The plan has changed since. Send it again.";
@@ -171,23 +165,37 @@ function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels
   return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_SEASON };
 }
 
-/** The athlete's words and what came of each: the change to look at, what was applied or dismissed, or in a line why nothing changes. */
-export function conversationItems(conversation: Conversation, basis: string | null, labels: CoachLabels): ThreadItem[] {
+/** What a workout is shown as: the card to look at and save, what was saved or declined, or in a line that it can no longer be saved. One that a newer card replaced is not shown. */
+function logItem(proposal: StoredLogProposal, saved: StoredSaved | undefined, labels: CoachLabels, context: { today: string; name?: MovementName }): ThreadItem | null {
+  if (proposal.status === "superseded") return null;
+  const view = (status: "open" | "saved" | "dismissed", watch = false) => workoutLogView(proposal.log, proposal, status, { today: context.today, day: labels.weekday, ...(context.name ? { name: context.name } : {}), ...(labels.time ? { time: labels.time } : {}), ...(watch && saved ? { watch: saved.watch } : {}) });
+  if (proposal.status === "approved") return { kind: "log", id: proposal.id, log: view("saved", true) };
+  if (proposal.status === "rejected") return { kind: "log", id: proposal.id, log: view("dismissed") };
+  if (proposal.status === "pending") return { kind: "log", id: proposal.id, log: view("open") };
+  return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_LOG };
+}
+
+/** The athlete's words and what came of each: the change to look at, what was applied or dismissed, or in a line why nothing changes; and the workout they told, to save or leave. */
+export function conversationItems(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): ThreadItem[] {
   return conversation.replies.flatMap((reply): ThreadItem[] => {
     const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote };
+    const workout = (conversation.logProposals ?? []).filter((entry) => entry.statementId === reply.id).flatMap((entry) => {
+      const item = logItem(entry, conversation.saved?.find((one) => one.proposalId === entry.id), labels, context);
+      return item ? [item] : [];
+    });
     const proposal = conversation.proposals.find((entry) => entry.statementId === reply.id);
     if (proposal) {
-      if (proposal.status === "approved") return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "applied", labels.day) }];
-      if (proposal.status === "rejected") return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }];
-      if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) }];
-      return [said, { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_REPLY }];
+      if (proposal.status === "approved") return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "applied", labels.day) }, ...workout];
+      if (proposal.status === "rejected") return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout];
+      if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) }, ...workout];
+      return [said, { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_REPLY }, ...workout];
     }
     const nothing = conversation.nothings.find((entry) => entry.statementId === reply.id);
     if (nothing) {
       const lines = nothing.lines.length > 0 ? nothing.lines : [{ tone: "ok" as const, text: NOTHING_CHANGES }];
-      return [said, ...lines.map((line, i): ThreadItem => ({ kind: "notice", id: `nothing-${nothing.id}-${i}`, tone: line.tone === "warn" ? "warn" : "plain", text: line.text }))];
+      return [said, ...lines.map((line, i): ThreadItem => ({ kind: "notice", id: `nothing-${nothing.id}-${i}`, tone: line.tone === "warn" ? "warn" : "plain", text: line.text })), ...workout];
     }
-    return [said];
+    return [said, ...workout];
   });
 }
 
@@ -250,7 +258,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, input.movementName) : null;
   if (laidItem) thread.push(laidItem);
   // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
-  if (input.conversation) thread.push(...conversationItems(input.conversation, input.basis ?? null, labels));
+  if (input.conversation) thread.push(...conversationItems(input.conversation, input.basis ?? null, labels, { today: input.today, ...(input.movementName ? { name: input.movementName } : {}) }));
   if (failed) thread.push({ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) });
   else if (limitReached && enabled) thread.push({ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) });
   else if (overdue && !writing) thread.push({ kind: "notice", id: "overdue", tone: "plain", text: NOTE_OVERDUE });

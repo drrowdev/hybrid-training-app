@@ -138,8 +138,9 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
 
   const thread: ThreadItem[] = model.thread.map((item) => {
     if (item.kind === "note" && item.note.suggestion && dismissed.has(item.id)) return { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } };
-    const decided = item.kind === "preview" || item.kind === "week" ? closed.get(item.id) : undefined;
+    const decided = item.kind === "preview" || item.kind === "week" || item.kind === "log" ? closed.get(item.id) : undefined;
     if (item.kind === "week" && decided && item.week.status === "open") return { ...item, week: { ...item.week, status: decided === "applied" ? "accepted" : "dismissed" } };
+    if (item.kind === "log" && decided && item.log.status === "open") return { ...item, log: { ...item.log, status: decided === "applied" ? "saved" : "dismissed" } };
     return item.kind === "preview" && decided && item.preview.status === "open" ? { ...item, preview: { ...item.preview, status: decided } } : item;
   });
   // What was just sent is shown at once, and until the server shows it back.

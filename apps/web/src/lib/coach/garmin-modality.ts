@@ -7,6 +7,12 @@ export const GARMIN_MODALITIES: readonly GarminModality[] = ["run", "bike", "swi
 export const SAME_SESSION_MINUTES = 30;
 
 /**
+ * A cardio session logged in the app when the watch had not synced, and the watch activity of the same sport on the same day, are one session when
+ * their lengths are within this factor of each other (20 minutes told and 30 recorded is one session; 20 and 45 is two). A named default, not a measurement.
+ */
+export const SAME_ACTIVITY_DURATION_RATIO = 1.5;
+
+/**
  * What the athlete says about a watch sport that does not say what the session was: indoor cardio, for one athlete, is a
  * gymnastics class on Wednesday evenings and HYROX-style work otherwise. Sessions inside a class slot are a `class`; the rest
  * count as `otherwise`.

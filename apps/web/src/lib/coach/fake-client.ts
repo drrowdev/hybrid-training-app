@@ -78,6 +78,7 @@ export function fakeClient() {
       delete() { op = "delete"; return api; },
       eq(column: string, value: unknown) { filters.push((row) => valueAt(row, column) === value); return api; },
       lt(column: string, value: string) { filters.push((row) => String(row[column]) < value); return api; },
+      is(column: string, value: null) { filters.push((row) => (value === null ? valueAt(row, column) == null : valueAt(row, column) === value)); return api; },
       gte(column: string, value: string) { filters.push((row) => String(row[column]) >= value); return api; },
       in(column: string, values: unknown[]) { filters.push((row) => values.includes(row[column])); return api; },
       order(column: string, options: { ascending: boolean }) { order = { column, ascending: options.ascending }; return api; },

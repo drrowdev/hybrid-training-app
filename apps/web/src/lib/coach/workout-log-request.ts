@@ -1,0 +1,52 @@
+import { assembleCoachContext } from "./context";
+import { exportDay } from "./effort-facts";
+import { contextInputFromExport } from "./export-input";
+import { lastDoneFromExport } from "./last-done";
+import { prepareModelPayload } from "./outbound";
+import { CoachProviderError } from "./provider";
+import { sharedSeedCatalog } from "./seed-catalog";
+import { catalogLines, type CatalogMovement } from "./session-parts";
+import type { Ask } from "./week-run";
+import { checkWorkoutLog, parseWorkoutLog, workoutLogBrief, WORKOUT_LOG_SYSTEM, WORKOUT_LOG_TASK, type CheckedLog } from "./workout-log";
+
+export type LogRead =
+  /** The model answered in the shape asked for. `checked` says whether code holds it to be a workout that can be shown. */
+  | { status: "read"; checked: CheckedLog; costUsd: number }
+  /** The model was asked and no reading came of it. */
+  | { status: "failed"; code: string; costUsd: number };
+
+/**
+ * Reads a workout the athlete told into the log the app can record, with the model once, and holds it to the bounds and the catalog in code. The model only reads: the movements it names are checked as exact slugs of the catalog, and
+ * nothing is filled in that the athlete did not say. What the athlete wrote goes out as data and without anything the watch or the health record holds (`granted: false`). Nothing is kept here. When no workout comes of it, one line says why,
+ * with counts and codes and never the athlete's words: the exercises they named are theirs.
+ */
+export async function readWorkoutLog(input: { raw: Record<string, unknown>; said: string; ask: Ask; catalog?: readonly CatalogMovement[]; today?: string }): Promise<LogRead> {
+  const { raw, said, ask } = input;
+  const today = input.today ?? exportDay(raw);
+  if (!today) return { status: "failed", code: "no_date", costUsd: 0 };
+  const catalog = input.catalog ?? sharedSeedCatalog();
+  const lastDone = lastDoneFromExport(raw, today);
+  const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
+  const prepared = prepareModelPayload({
+    today, context: assembleCoachContext(contextInputFromExport(raw), []), memory: [], limitations: [], catalog: catalogLines(catalog),
+    identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
+    brief: workoutLogBrief(said, today, lastDone),
+  }, { granted: false });
+
+  let reply: Awaited<ReturnType<Ask>>;
+  try {
+    reply = await ask({ system: WORKOUT_LOG_SYSTEM, task: WORKOUT_LOG_TASK, prepared, day: today });
+  } catch (error) {
+    return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
+  }
+  const read = parseWorkoutLog(reply.text);
+  if ("errors" in read) {
+    console.error(JSON.stringify({ event: "coach_log_refused", kind: "not_read", reasons: read.errors.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
+    return { status: "failed", code: "not_read", costUsd: reply.costUsd };
+  }
+  const checked = checkWorkoutLog(read.draft, { today, catalog, lastDone });
+  if (!checked.ok) {
+    console.error(JSON.stringify({ event: "coach_log_refused", kind: checked.kind, reasons: checked.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)), exercises: read.draft.exercises.length, cardio: read.draft.cardio.length }));
+  }
+  return { status: "read", checked, costUsd: reply.costUsd };
+}

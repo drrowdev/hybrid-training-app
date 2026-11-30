@@ -1,6 +1,6 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { localDate, profileTimeZone } from "./effort-facts";
-import { classifyActivity, type GarminModality, SAME_SESSION_MINUTES, type WatchRule } from "./garmin-modality";
+import { classifyActivity, type GarminModality, SAME_ACTIVITY_DURATION_RATIO, SAME_SESSION_MINUTES, type WatchRule } from "./garmin-modality";
 import { sessionsInCoachSummary } from "./training-summary";
 
 type Row = Record<string, unknown>;
@@ -18,31 +18,98 @@ export type LoadWeek = {
  */
 export type FusedSession = { date: string; day: string; modality: GarminModality; minutes: number };
 
+/** The watch sport an app cardio modality is: the app's `cardio_logs.modality` for the sports the watch records. */
+const APP_CARDIO_AS_WATCH: Record<string, GarminModality> = { run: "run", bike: "bike", row: "row", swim: "swim", walk: "walk" };
+
+/** Which app sessions are a watch activity, and which watch activities are an app session. */
+export type WatchLinks = { sessions: ReadonlySet<string>; activities: ReadonlySet<Row> };
+
+/** How a session is named in {@link WatchLinks}: its id. */
+const sessionKey = (session: Row, index: number): string => text(session, "id") ?? `#${index}`;
+
 /**
- * The athlete's sessions from the app's log and the watch together, one each. A watch activity that starts
- * within {@link SAME_SESSION_MINUTES} of an app session is that session and its timer duration counts;
+ * The one place an app session and a watch activity are taken to be the same session. First, an app session that starts within {@link SAME_SESSION_MINUTES} of a watch activity's start. Second, an app session of cardio only
+ * whose time is only when it was logged (a workout the coach saved before the watch synced, or one logged after) and the one watch activity of the same sport on the same day that is not linked yet and whose length is within
+ * {@link SAME_ACTIVITY_DURATION_RATIO} of it; the closest lengths pair first, and a session and an activity pair once. Pure, on the same export the coach summary reads.
+ */
+export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchRule[]): WatchLinks {
+  const timeZone = profileTimeZone(raw);
+  const window = SAME_SESSION_MINUTES * 60_000;
+  const activities = rowsOf(raw["garmin_activities"]).filter((activity) => text(activity, "started_at") !== null && num(activity, "duration_s") !== null);
+  const sessions = sessionsInCoachSummary(raw);
+  const startsOf = sessions.map((session) => Date.parse(text(session, "performed_at") ?? ""));
+  const linkedSessions = new Set<string>();
+  const linkedActivities = new Set<Row>();
+
+  const watchStarts = activities.map((activity) => Date.parse(text(activity, "started_at")!));
+  sessions.forEach((session, index) => {
+    if (watchStarts.some((at) => Math.abs(at - startsOf[index]!) <= window)) linkedSessions.add(sessionKey(session, index));
+  });
+  activities.forEach((activity, index) => {
+    if (startsOf.some((start) => Math.abs(start - watchStarts[index]!) <= window)) linkedActivities.add(activity);
+  });
+
+  const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
+  const cardio = new Map<string, { sports: Set<GarminModality | null>; seconds: number }>();
+  for (const row of rowsOf(raw["cardio_logs"])) {
+    const id = text(row, "session_id");
+    const seconds = num(row, "duration_sec");
+    if (!id || seconds === null) continue;
+    const entry = cardio.get(id) ?? { sports: new Set(), seconds: 0 };
+    entry.sports.add(APP_CARDIO_AS_WATCH[text(row, "modality") ?? ""] ?? null);
+    entry.seconds += seconds;
+    cardio.set(id, entry);
+  }
+
+  const pairs: { key: string; activity: Row; ratio: number }[] = [];
+  sessions.forEach((session, index) => {
+    const key = sessionKey(session, index);
+    const id = text(session, "id");
+    const performedAt = text(session, "performed_at");
+    const entry = id ? cardio.get(id) : undefined;
+    if (!id || !performedAt || hasSets.has(id) || !entry || entry.sports.size !== 1 || entry.seconds <= 0) return;
+    const sport = [...entry.sports][0];
+    if (!sport) return;
+    const day = localDate(performedAt, timeZone);
+    for (const activity of activities) {
+      const startedAt = text(activity, "started_at")!;
+      const seconds = num(activity, "duration_s")!;
+      if (seconds <= 0 || classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone) !== sport || localDate(startedAt, timeZone) !== day) continue;
+      const ratio = Math.max(seconds, entry.seconds) / Math.min(seconds, entry.seconds);
+      if (ratio <= SAME_ACTIVITY_DURATION_RATIO) pairs.push({ key, activity, ratio });
+    }
+  });
+  pairs.sort((a, b) => a.ratio - b.ratio);
+  for (const { key, activity } of pairs) {
+    if (linkedSessions.has(key) || linkedActivities.has(activity)) continue;
+    linkedSessions.add(key);
+    linkedActivities.add(activity);
+  }
+  return { sessions: linkedSessions, activities: linkedActivities };
+}
+
+/**
+ * The athlete's sessions from the app's log and the watch together, one each. A watch activity that is an app session ({@link watchLinks}) is that session and its timer duration counts;
  * app sessions with no watch activity count at their logged duration. `rules` say what the athlete has told us about a watch sport
  * (for example that indoor cardio is a class on Wednesday evenings). Pure, and it reads the same export the coach summary reads.
  */
 export function fusedSessions(raw: Record<string, unknown>, rules?: readonly WatchRule[]): FusedSession[] {
   const timeZone = profileTimeZone(raw);
   const out: FusedSession[] = [];
-  const watchStarts: number[] = [];
   for (const activity of rowsOf(raw["garmin_activities"])) {
     const startedAt = text(activity, "started_at");
     const seconds = num(activity, "duration_s");
     if (!startedAt || seconds === null) continue;
-    watchStarts.push(Date.parse(startedAt));
     out.push({ date: startedAt.slice(0, 10), day: localDate(startedAt, timeZone), modality: classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone), minutes: seconds / 60 });
   }
 
-  const window = SAME_SESSION_MINUTES * 60_000;
+  const linked = watchLinks(raw, rules).sessions;
   const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
-  for (const session of sessionsInCoachSummary(raw)) {
+  sessionsInCoachSummary(raw).forEach((session, index) => {
     const performedAt = text(session, "performed_at");
-    if (!performedAt || watchStarts.some((start) => Math.abs(start - Date.parse(performedAt)) <= window)) continue;
+    if (!performedAt || linked.has(sessionKey(session, index))) return;
     out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality: hasSets.has(text(session, "id")) ? "strength" : "other", minutes: num(session, "duration_min") ?? 0 });
-  }
+  });
   return out;
 }
 

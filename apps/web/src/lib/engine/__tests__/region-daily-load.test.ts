@@ -59,6 +59,18 @@ describe("deriveDailyRegionLoad", () => {
     expect(daily.get("knee")?.has("2025-03-09")).toBe(false);
   });
 
+  it("credits a swim logged as a free cardio block, with no movement and no swim result, to the swim regions and not to the run's", () => {
+    const cardio = (modality: string) => ({ performedAt: "2025-03-09T12:00:00Z", durationSec: 30 * 60, rpe: 6, modality, hrZones: null, swimResult: null, movement: null });
+    const swum = deriveDailyRegionLoad({ userTz: "UTC", sets: [], cardio: [cardio("swim")] });
+    expect(swum.get("shoulder_scapular")?.get("2025-03-09")).toBeCloseTo(144);
+    expect(swum.get("lumbar_trunk")?.get("2025-03-09")).toBeCloseTo(72);
+    expect(swum.get("knee")?.has("2025-03-09")).toBe(false);
+    // The same row as a run is the run's regions: only the modality was changed.
+    const ran = deriveDailyRegionLoad({ userTz: "UTC", sets: [], cardio: [cardio("run")] });
+    expect(ran.get("knee")?.get("2025-03-09")).toBeCloseTo(144);
+    expect(ran.get("shoulder_scapular")?.has("2025-03-09")).toBe(false);
+  });
+
   it("uses the user day across Helsinki's daylight-saving boundary", () => {
     const daily = deriveDailyRegionLoad({
       userTz: "Europe/Helsinki",

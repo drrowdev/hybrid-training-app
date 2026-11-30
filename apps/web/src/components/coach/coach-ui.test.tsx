@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlier, noteView, previewView, season, weekLayoutFixture } from "@/app/dev/coach-preview/fixtures";
+import { earlier, noteView, previewView, season, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
 import { ChangePreview } from "./ChangePreview";
 import { CoachLive } from "./CoachLive";
 import { CoachNote } from "./CoachNote";
@@ -10,6 +10,7 @@ import { CoachSettingsCard } from "./CoachSettingsCard";
 import { CoachTeaser } from "./CoachTeaser";
 import { CoachThread } from "./CoachThread";
 import { WeekLayoutCard } from "./WeekLayoutCard";
+import { WorkoutLogCard } from "./WorkoutLogCard";
 import type { CoachPageModel } from "@/lib/coach/page-model";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/app/coach", useRouter: () => ({ refresh: () => {} }) }));
@@ -245,6 +246,66 @@ describe("WeekLayoutCard", () => {
         expect(html).toContain('data-testid="coach-layout-not-now"');
       }
     });
+  });
+});
+
+describe("WorkoutLogCard", () => {
+  const card = (status: "open" | "saved" | "dismissed" = "open", watch = false) => renderToStaticMarkup(<WorkoutLogCard log={workoutLogFixture(status, watch)} onSave={noop} onNotNow={noop} />);
+
+  it("draws the title and the day, a row for each exercise and cardio entry with its sets, and what is not saved", () => {
+    const html = card();
+    expect(html).toContain("Lower body");
+    expect(html).toContain('data-testid="coach-log-date"');
+    expect(html).toContain("Today");
+    expect(count(html, 'data-testid="coach-log-row"')).toBe(6);
+    expect(count(html, 'data-kind="exercise"')).toBe(4);
+    expect(count(html, 'data-kind="cardio"')).toBe(2);
+    expect(html).toContain("3 \u00d7 5 \u00b7 100 kg");
+    expect(html).toContain("RPE 8");
+    expect(html).toContain("Outdoor Bike \u2014 Easy");
+    expect(html).toContain("20 min \u00b7 7.4 km");
+    expect(html).toContain("Swim");
+    expect(html).toContain("32 min \u00b7 1.5 km");
+    expect(html).toMatch(/data-testid="coach-log-unmatched"[^>]*>[^<]*Zercher squat/);
+  });
+
+  it("shows what the checks said as a warning line, and each of them", () => {
+    const html = card();
+    expect(count(html, 'data-testid="coach-log-warning"')).toBe(1);
+    expect(html).toMatch(/data-testid="coach-log-warning"[\s\S]*?120 kg/);
+  });
+
+  it("offers Save and Not now while it is open, Saved with a tick once it is saved, and nothing once it was dismissed", () => {
+    const open = card();
+    expect(open).toContain('data-testid="coach-log-save"');
+    expect(open).toContain('data-testid="coach-log-not-now"');
+    for (const status of ["saved", "dismissed"] as const) {
+      const answered = card(status);
+      expect(answered, status).not.toContain('data-testid="coach-log-save"');
+      expect(answered, status).not.toContain('data-testid="coach-log-not-now"');
+      expect(answered).toContain(`data-status="${status}"`);
+    }
+  });
+
+  it("says what the watch said of a saved workout, and has no such line otherwise", () => {
+    expect(card("saved", true)).toMatch(/data-testid="coach-log-watch"[^>]*>[^<]*17:32[^<]*58/);
+    expect(count(card("saved", false), 'data-testid="coach-log-watch"')).toBe(0);
+    expect(count(card("open"), 'data-testid="coach-log-watch"')).toBe(0);
+  });
+
+  it("is the card of the thread, under the coach's orb, and is saved through the thread's handlers", () => {
+    const html = renderToStaticMarkup(<CoachThread items={[{ kind: "log", id: "l1", log: workoutLogFixture() }]} handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop }} />);
+    expect(html).toContain('data-testid="coach-log"');
+    expect(html).toContain('data-testid="coach-log-save"');
+  });
+
+  it("is shown by the page from what was kept, open to save, and one that was saved without the choice", () => {
+    const model = (status: "open" | "saved"): CoachPageModel => ({
+      status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [{ kind: "log", id: "l1", log: workoutLogFixture(status) }],
+      season: season(), enabled: true, latestNoteId: null, unreadNoteId: null, resumes: "1 Dec", canPlan: false,
+    });
+    expect(renderToStaticMarkup(<CoachLive model={model("open")} />)).toContain('data-testid="coach-log-save"');
+    expect(renderToStaticMarkup(<CoachLive model={model("saved")} />)).not.toContain('data-testid="coach-log-save"');
   });
 });
 

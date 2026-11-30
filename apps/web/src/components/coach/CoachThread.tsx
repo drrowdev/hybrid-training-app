@@ -10,6 +10,7 @@ import { useReducedMotion } from "./coach-motion";
 import { revealMs, splitWords, type ThreadItem } from "./coach-view";
 import styles from "./CoachThread.module.css";
 import { WeekLayoutCard } from "./WeekLayoutCard";
+import { WorkoutLogCard } from "./WorkoutLogCard";
 
 export type ThreadHandlers = {
   /** Absent where the athlete cannot reply. */
@@ -105,6 +106,12 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
       return (
         <Row orb={{ state: "idle" }}>
           <WeekLayoutCard week={item.week} onAccept={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} />
+        </Row>
+      );
+    case "log":
+      return (
+        <Row orb={{ state: "idle" }}>
+          <WorkoutLogCard log={item.log} onSave={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} />
         </Row>
       );
     case "notice":

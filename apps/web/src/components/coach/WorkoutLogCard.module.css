@@ -1,0 +1,85 @@
+.card { padding: 16px 18px 18px; }
+.card[data-status="dismissed"] { opacity: 0.5; }
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.heading {
+  min-width: 0;
+  margin: 0;
+  font: 600 15px var(--cp-font-sans);
+  overflow-wrap: anywhere;
+}
+.date {
+  flex: none;
+  font: 500 12px var(--cp-font-mono);
+  color: var(--cp-text-muted);
+  white-space: nowrap;
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 1px 12px;
+  min-width: 0;
+  padding: 9px 0;
+  border-top: 1px solid var(--cp-border);
+  animation: rowin 0.4s var(--coach-ease) both;
+  animation-delay: calc(var(--k) * 40ms);
+}
+.row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.name {
+  min-width: 0;
+  font-size: 14.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.figures {
+  min-width: 0;
+  font: 600 12.5px var(--cp-font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.effort {
+  grid-column: 1;
+  font: 500 11.5px var(--cp-font-mono);
+  color: var(--cp-text-muted);
+}
+
+.warnings { margin-top: 12px; }
+.watch {
+  margin: 12px 0 0;
+  font: 500 12px var(--cp-font-mono);
+  color: var(--cp-text-muted);
+}
+
+/* a phone: the figures sit under the name, and nothing is wider than the card */
+@media (max-width: 480px) {
+  .card { padding: 14px 14px 16px; }
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .figures { text-align: left; }
+  .effort { grid-column: 1; }
+}
+
+@keyframes rowin {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row { animation: none; }
+}
