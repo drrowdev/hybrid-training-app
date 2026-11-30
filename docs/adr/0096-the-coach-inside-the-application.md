@@ -466,6 +466,31 @@ Nothing about sleep, heart rate variability, resting heart rate or stress is giv
 coach that a reason is a statement and not a question: before that sentence 3 of 3 layouts had a reason that asked the athlete something or
 told them what to do ("What happened with your Zercher squats?"); after it, 0 of 6.
 
+**What each session is.** The layout is the athlete's only plan for a week the program block does not cover, so every session that is not held says
+what it is: a strength or HYROX session its exercises (`parts`, the same parts the plans carry: movement, circuit and cardio, with sets, reps, load and
+rest), and a swim, ride, mobility session or run of the coach's one to eight lines of what to do (`steps`). A held session carries neither: what someone
+else sets is not seen and is not invented. The exercises go through the same per-session checks as a plan's (`checkSessionPartsOf`): an exercise that is
+not in the catalog, that cannot be built, that is a percentage, or that matches something the athlete said they cannot do on its day refuses the layout (DC-K4:
+their statement is not overruled, and the refusal has a test that varies only the statement); at most 14 parts and 30 circuit movements in a session, and
+36 000 bytes of layout, so that the row, with its warnings and the record shown beside it, stays inside the 60 000 bytes kept for an item. Warned, with no source: exercises that do not add up
+to the session's minutes, and a load in kilograms on a movement with no working set logged in the last ten weeks or more than a tenth over the heaviest. The
+coach works loads out from `lastDone` (`last-done.ts`: per movement, the latest session's working sets at its top weight and the window's heaviest, warm-ups and
+skipped sets left out), given for the 40 movements done most recently, and the layout keeps the entries of the movements it uses, which the card shows as
+*Last: …* under each. A layout kept before this has no `detail` marker: it is not shown as open and the week can be laid out again; one accepted or declined is shown as before.
+The layout call has its own output budget (`coachConfigForWeekLayout`, 24 000 tokens), asked once.
+
+**Checked** with the real model (the routine tier) on the owner's week of 30 November: 12 of 12 layouts were made and passed the checks, in 46 to 71 seconds
+and $0.09 to $0.13 each (a layout without detail was 27 seconds and $0.04). The athlete's physio-prescribed single-leg barbell RDL, which only the memory
+states, was on the Thursday with its stated dose in 9 of 9 layouts of the owner's week; with Wednesday made unavailable there was no Wednesday session in 1 of 1.
+Varying only what the athlete cannot do: the layouts with nothing avoided held weighted pull-ups and front squats in 3 of 3, and with both avoided neither
+was in 2 of 2 (a layout that held one would have been refused, which has its own test citing DC-K4). A synthetic athlete the code had not been tuned to was
+laid out in 2 of 2. A refusal is not shown to the athlete as more than the usual line, so what it was refused for is logged (`coach_week_refused`, the day
+and the cause, none of the athlete's words). 110 mutants of the checks, the request, the readers and the record of what they last did were each caught. An independent review found a refusal log that carried the athlete's own words for what they cannot do (it now names the day and the movement only), free text and runs written into other sessions that were not read against what they stated, added load of bodyweight sets that was not read, an empty list refused, a step cut in the middle of a figure, a warning about the record without its window, doses of nothing, the catalog missing from three tests of whether a layout still fits, and two prompt sentences that were untrue; each is fixed with a test.
+In a browser against a stand-in for the database and the model: every session of the week opened one at a time and all at once, a circuit with its rounds and
+stations, the swim's lines, the athlete's last sets beside each lift, a held run without any detail, the keyboard, a phone with every session open (no sideways
+scroll), and a layout made before this asked for again and replaced. Not verified: Accept and the stored detail against the real database, a layout of a week
+whose program is still running (the program's sessions are not shown beside it), and whether the loads suit the athlete, which only they can say.
+
 **Evidence.** Real model, the owner's record for the week of 30 November, after the review fixes: made in each of 3 runs, 10 to 31 seconds and
 $0.02 to $0.06 each, with the Runna runs held on their days; with Wednesday made
 unavailable, no Wednesday session in 3 of 3; a synthetic athlete the code had not been tuned to, valid in 3 of 3. 66 mutants of the layout

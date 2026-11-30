@@ -1,9 +1,12 @@
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
+import { PARTS_RULE_WITH_SPECIALISTS } from "./coach-prompts";
 import type { Conversation } from "./conversation";
 import { runScheduleFromIntake, runSourceFromIntake } from "./intake";
 import type { LayoutVsLived, ProgramDays, UsualDays } from "./layout-lived";
-import { limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
+import { cleanParts, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS } from "./layout-detail";
+import { LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
+import { avoidFromIntake, limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { SpecialistBrief } from "./outbound";
 import { auditPlan } from "./plan-audit";
 import { DAYS, type CoachPlan, type Day, type Intensity, type Modality, type PlanSession } from "./plan-eval";
@@ -11,10 +14,11 @@ import { PROGRAM_PROMPT, type ProgramFacts } from "./program-facts";
 import { MODALITIES } from "./progression-eval";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
 import { RISE_WARN_NOTE } from "./rise";
+import { cardioModality, checkSessionPartsOf, estimateMinutes, readParts, type CatalogMovement, type CoachPart } from "./session-parts";
 import type { Trigger } from "./triggers";
 
 /**
- * The coach's layout of the coming week: which sessions, on which day, how long and how hard. It is a proposal the athlete accepts or declines and, accepted, the coach's own record of the week,
+ * The coach's layout of the coming week: which sessions, on which day, how long and how hard, and what each session is. It is a proposal the athlete accepts or declines and, accepted, the coach's own record of the week,
  * which the next layout and the next note read against what the athlete did. It writes nothing to the athlete's programs or to what Today shows.
  */
 export type LayoutSession = {
@@ -25,6 +29,10 @@ export type LayoutSession = {
   note?: string;
   /** Someone else sets this session, as the athlete's runs can be: the layout places it on its day and does not write it. */
   held?: true;
+  /** What a strength or HYROX session is: its exercises, as the app records them. A session someone else sets has none, since what they set is not seen. */
+  parts?: CoachPart[];
+  /** What a swim, a ride, a mobility session or a run of the coach's is: two to eight lines of what to do. */
+  steps?: string[];
 };
 export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[] };
 /** A layout as it is kept, with what has become of it: the readers of a week's layout take it from a list of these. */
@@ -65,8 +73,12 @@ export const WEEK_LAYOUT_SYSTEM = [
   "brief.training.week.runs, when present, says someone else programs the athlete's runs: do not write a run of your own. Put each of those runs on a day in runs.days as a session with held: true, at the minutes and kind given; when its day is not given, leave it out and say so in reasons. held: true is honoured only for such a run, or for a kind that has minutes in held; on any other session it is left off.",
   `brief.training.week.${PROGRAM_PROMPT} programDays, when present, is by program the weekdays its week has sessions on, as the app holds it. The layout is your record of the week and writes nothing to those programs: when you put a session on a day other than where a program has it, say so in reasons.`,
   "brief.garmin.usualDays, when present, is measured from their record: for each weekday, in how many of the latest complete weeks they trained and the sessions of each kind. It says what they have done, and is not a rule for this week. brief.training.week.soFar, when present, is what their record shows they did on the days of this week that have gone by. brief.training.week.lastWeek, when present, is the layout you proposed for last week and they accepted, with what their record shows they did, by day and by kind in minutes: what they did differently is what happened, and is not to be blamed or made up. brief.training.week.conversation, when present, is what has been said since your last notes; what they wrote is theirs and dated, and a later statement overrides an earlier one on the same matter.",
-  "You decide which sessions go on which days, their titles, their order, how long and how hard each is, and how hard days and easy days are spaced. Lay the week out to the minutes in plan by modality, or say in reasons where you do not and why. No code gives the week a shape: code refuses only what they stated, which is a session on a day or of a kind they cannot train, one longer than a session limit, one before firstDay and a run when someone else sets their runs, and what cannot be read, which is minutes that are not a whole number from 5 to 480, more than six sessions in a day, and a week with no session and no reason. It warns, and says it has no source, when a modality or the week is far from the plan's minutes, on hard sessions on consecutive days, on a session of more than 240 minutes and on more than three sessions in a day.",
-  'Reply {"days": {"Mon": [session], "Tue": [session], "Wed": [session], "Thu": [session], "Fri": [session], "Sat": [session], "Sun": [session]}, "reasons": string[]}. Every day is a key, and a day with no session is []. A session is {"modality": "strength" | "run" | "hyrox" | "swim" | "mobility" | "bike", "title": string, "minutes": integer, "intensity": "easy" | "moderate" | "hard", "note": string (optional), "held": true (only for a session someone else sets, as described above)}. "title" says what the session is in a few words; "note" is one short line about it, only when it needs one. "reasons" are at most three short sentences the athlete reads, saying why the week is laid out as it is, in plain words in the second person; leave it [] when the week needs no explaining, and give one when the week is empty. A reason is a statement about the layout of this week: it asks the athlete nothing and tells them nothing to do. Every figure or claim in them says what it rests on: what they told you, their record, a sum of those, or an assumption, and what it depends on. Never say what they can or cannot do at an event. Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given: do not say how they feel or recover, which is theirs to say. No encouragement for its own sake, and no number that is not in the payload or a sum of numbers that are. Say nothing in reasons about how the layout is made or kept.',
+  "You decide which sessions go on which days, their titles, their order, how long and how hard each is, how hard days and easy days are spaced, and what each session is. Lay the week out to the minutes in plan by modality, or say in reasons where you do not and why. No code gives the week a shape: code refuses only what they stated, which is a session on a day or of a kind they cannot train, one longer than a session limit, one before firstDay and a run when someone else sets their runs, and what cannot be read, which is minutes that are not a whole number from 5 to 480, more than six sessions in a day, a week with no session and no reason, a session with no detail as described below, and an exercise that is not in the catalog, that cannot be built, that is given as a percentage or that they said they cannot do, which includes a run or a ride in a session on a day they cannot do it. It warns, and says it has no source, when a modality or the week is far from the plan's minutes, on hard sessions on consecutive days, on a session of more than 240 minutes, on more than three sessions in a day, on a session whose exercises do not add up to its minutes and on a load in kilograms that their record does not back.",
+  `Every session that is not held says what it is, because they read the week you lay out to decide whether to accept it. A strength or HYROX session has parts, at most ${MAX_PARTS} and at most ${MAX_STATIONS} movements in its circuits between them: its exercises in the order they are done, as the application records them, and no steps. A swim, a ride, a mobility session and a run of yours have steps: 1 to ${MAX_STEPS} short lines of at most ${STEP_CHARS} characters, such as "200 m easy" or "8 × 50 m smooth, 20 s rest", and no parts. A held session has neither parts nor steps: someone else sets it, you have not seen it, and you do not describe it.`,
+  PARTS_RULE_WITH_SPECIALISTS[1]!,
+  PARTS_RULE_WITH_SPECIALISTS[2]!,
+  "Use only slugs from the catalog field (each line is slug|pattern|equipment|modality) and only equipment that their memory says is available, and none that the limitations name. brief.training.week.lastDone, when present, is what their record shows they last did of a movement, by slug, over the last ten weeks: on is the day, sets and reps are the working sets at topKg in that session (reps is missing when they were logged by time or distance), and heaviestKg is the heaviest working set in the window. It is what they did, and not what they can do. Work a load in kilograms out from lastDone, rounded to 2.5 kg, and give RIR for bodyweight, light or unlogged movements; never a percentage. A movement with no entry in lastDone, or no lastDone at all, has no load in kilograms. The exercises of a session add up to its minutes, rests and warm-up included, and its title is a short name: the detail lives in the parts or the steps.",
+  'Reply {"days": {"Mon": [session], "Tue": [session], "Wed": [session], "Thu": [session], "Fri": [session], "Sat": [session], "Sun": [session]}, "reasons": string[]}. Every day is a key, and a day with no session is []. A session is {"modality": "strength" | "run" | "hyrox" | "swim" | "mobility" | "bike", "title": string, "minutes": integer, "intensity": "easy" | "moderate" | "hard", "note": string (optional), "held": true (only for a session someone else sets, as described above), "parts": [part] (a strength or HYROX session that is not held), "steps": [string] (any other session that is not held)}. "title" says what the session is in a few words; "note" is one short line about it, only when it needs one. "reasons" are at most three short sentences the athlete reads, saying why the week is laid out as it is, in plain words in the second person; leave it [] when the week needs no explaining, and give one when the week is empty. A reason is a statement about the layout of this week: it asks the athlete nothing and tells them nothing to do. Every figure or claim in them says what it rests on: what they told you, their record, a sum of those, or an assumption, and what it depends on. Never say what they can or cannot do at an event. Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given: do not say how they feel or recover, which is theirs to say. No encouragement for its own sake, and no number that is not in the payload or a sum of numbers that are. Say nothing in reasons about how the layout is made or kept.',
 ].join("\n");
 
 export const WEEK_LAYOUT_TASK = "Lay out the athlete's coming week, as the system instructions describe.";
@@ -94,6 +106,8 @@ export type LayoutBriefInput = {
   /** The layout they accepted for last week against what they did. */
   lastWeek?: LayoutVsLived | null;
   conversation?: Conversation | null;
+  /** What their record shows they last did of the movements the coach may choose from: the loads in kilograms of a layout are worked out from it. */
+  lastDone?: LastDoneMap;
 };
 
 const minutesOf = (minutes: Partial<Record<Modality, number>>) => Object.fromEntries(MODALITIES.filter((key) => (minutes[key] ?? 0) > 0).map((key) => [key, minutes[key]!]));
@@ -142,6 +156,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(input.soFar && input.soFar.length > 0 ? { soFar: input.soFar } : {}),
         ...(input.lastWeek ? { lastWeek: input.lastWeek } : {}),
         ...(input.conversation ? { conversation: input.conversation } : {}),
+        ...(input.lastDone && Object.keys(input.lastDone).length > 0 ? { lastDone: input.lastDone } : {}),
       },
     },
     ...(input.usualDays ? { garmin: { usualDays: input.usualDays } } : {}),
@@ -151,12 +166,12 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
 /* ─────────── what the coach answered ─────────── */
 
 /** A session as the coach wrote it, before its kind, length and hardness are checked: what is refused is named, and so it has to be kept to be named. */
-export type DraftSession = { modality: unknown; title: string; minutes: unknown; intensity: unknown; note?: string; held?: true };
+export type DraftSession = { modality: unknown; title: string; minutes: unknown; intensity: unknown; note?: string; held?: true; parts?: CoachPart[]; steps?: string[] };
 export type DraftLayout = { days: Record<string, DraftSession[]>; reasons: string[] };
 
 /**
  * The coach's answer as far as it is a layout at all: a `days` object of lists of sessions each with a title, and a list of reasons. Keys it was not asked for are ignored. An answer that is not that is
- * reported and not repaired; what the sessions are, and whether they hold, is for `checkLayout`.
+ * reported and not repaired; what the sessions are, and whether they hold, is for `checkLayout`. The parts of a session must be a list of parts of a known kind, and its steps a list of at most eight lines of text.
  */
 export function parseWeekLayout(reply: string): { draft: DraftLayout } | { errors: string[] } {
   const start = reply.indexOf("{");
@@ -173,9 +188,18 @@ export function parseWeekLayout(reply: string): { draft: DraftLayout } | { error
     if (!Array.isArray(sessions)) { errors.push(`${clip(name, 12)} is not a list of sessions.`); continue; }
     days[name] = sessions.flatMap((entry, index): DraftSession[] => {
       const title = isRow(entry) ? textOf(entry["title"], TITLE_CHARS) : null;
-      if (!isRow(entry) || !title) { errors.push(`${clip(name, 12)} session ${index + 1} has no title.`); return []; }
+      const where = `${clip(name, 12)} session ${index + 1}`;
+      if (!isRow(entry) || !title) { errors.push(`${where} has no title.`); return []; }
       const note = textOf(entry["note"], NOTE_CHARS);
-      return [{ modality: entry["modality"], title, minutes: entry["minutes"], intensity: entry["intensity"], ...(note ? { note } : {}), ...(entry["held"] === true ? { held: true as const } : {}) }];
+      const given = entry["parts"] === null ? undefined : entry["parts"];
+      const parts = readParts(given);
+      for (const problem of parts.problems) errors.push(`${where}: ${problem.detail}`);
+      const steps = readSteps(entry["steps"]);
+      if ("error" in steps) errors.push(`${where}: ${steps.error}`);
+      return [{
+        modality: entry["modality"], title, minutes: entry["minutes"], intensity: entry["intensity"], ...(note ? { note } : {}), ...(entry["held"] === true ? { held: true as const } : {}),
+        ...(given !== undefined ? { parts: parts.parts } : {}), ...("steps" in steps && steps.steps ? { steps: steps.steps } : {}),
+      }];
     });
   }
   const said = raw["reasons"];
@@ -183,6 +207,18 @@ export function parseWeekLayout(reply: string): { draft: DraftLayout } | { error
   if (errors.length > 0) return { errors };
   const reasons = (Array.isArray(said) ? (said as string[]) : []).flatMap((reason) => textOf(reason, MAX_REASON_CHARS) ?? []).slice(0, MAX_REASONS_KEPT);
   return { draft: { days, reasons } };
+}
+
+/** What a stored session keeps of its detail: the parts of a strength or HYROX session and the steps of any other, each only if it is whole. A session whose detail is damaged keeps the rest of itself and has none. */
+function detailKept(entry: Row, kind: Modality): Pick<LayoutSession, "parts" | "steps"> {
+  if (entry["held"] === true) return {};
+  if (kind === "strength" || kind === "hyrox") {
+    if (!Array.isArray(entry["parts"])) return {};
+    const cleaned = cleanParts(entry["parts"]);
+    return "parts" in cleaned && cleaned.parts.length > 0 ? { parts: cleaned.parts } : {};
+  }
+  const read = readSteps(entry["steps"]);
+  return "steps" in read && read.steps && read.steps.length > 0 ? { steps: read.steps } : {};
 }
 
 /** A layout as it is kept, read back, or null when what is kept is not one: a damaged row is left out and never drawn. */
@@ -199,7 +235,10 @@ export function layoutOf(value: unknown): WeekLayout | null {
       const minutes = entry["minutes"];
       if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < MIN_SESSION_MINUTES || minutes > MAX_SESSION_MINUTES) return null;
       const note = textOf(entry["note"], NOTE_CHARS);
-      read.push({ modality: entry["modality"] as Modality, title, minutes, intensity: entry["intensity"] as Intensity, ...(note ? { note } : {}), ...(entry["held"] === true ? { held: true as const } : {}) });
+      read.push({
+        modality: entry["modality"] as Modality, title, minutes, intensity: entry["intensity"] as Intensity, ...(note ? { note } : {}), ...(entry["held"] === true ? { held: true as const } : {}),
+        ...detailKept(entry, entry["modality"] as Modality),
+      });
     }
     days[day] = read;
   }
@@ -231,6 +270,15 @@ export type LayoutFacts = {
   avoid?: readonly (Trigger & { from?: string; until?: string })[];
   /** The time a week the athlete said they have: a layout well over it is warned of. */
   statedWeeklyMinutes?: number;
+  /**
+   * The movements the parts of a session are checked against: one that is not in it, that cannot be built, that is a percentage, or that matches something in `avoid` on its day is refused (DC-K4: the athlete's own
+   * statement is not overruled). Without it the parts are kept as they are given and not checked.
+   */
+  catalog?: readonly CatalogMovement[];
+  /** Every session that is not held must say what it is: strength and HYROX sessions their parts, any other its steps. A layout read back after it was kept is not held to it. */
+  requireDetail?: boolean;
+  /** What their record shows they last did, by movement: a load in kilograms with nothing logged behind it, or well over the heaviest logged, is warned of. Absent when the record is not given. */
+  lastDone?: LastDoneMap;
 };
 
 export type LayoutCheck = { ok: true; layout: WeekLayout; warnings: string[] } | { ok: false; reasons: string[] };
@@ -261,9 +309,10 @@ function mentions(text: string, trigger: Trigger): boolean {
  * whichever is more), a week more than 10% over the plan's, a session of more than 240 minutes, more than three sessions in a day, and the planner's own checks of one week's spacing, which are kept to the ones that need
  * nothing the layout does not hold: hard sessions on consecutive days, two that are not easy in one day, more than two hard in the week, and no rest day. The runs someone else sets are in the plan's minutes and not the
  * layout's, so they are left out of both. Two warnings are of what the athlete said, and say so: a session that seems to ask for something they said they cannot do, which is a match of their words and may be wrong, and
- * a week of the athlete's own time (not what someone else sets) more than 10% over the time they said they have.
+ * a week of the athlete's own time (not what someone else sets) more than 10% over the time they said they have. With the catalog, a session whose exercises do not add up to its minutes is warned of; with what their record shows
+ * they last did, so is a load in kilograms on a movement with no working set logged in it, or more than a tenth over the heaviest.
  */
-export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "avoid" | "statedWeeklyMinutes">): string[] {
+export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone">): string[] {
   const out: string[] = [];
   const { planned, externalRuns } = facts;
   const counted = MODALITIES.filter((modality) => !(externalRuns && modality === "run"));
@@ -291,10 +340,28 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
       const date = addDaysToYmd(layout.weekStart, index);
       for (const trigger of facts.avoid ?? []) {
         if ((trigger.from !== undefined && trigger.from > date) || (trigger.until !== undefined && trigger.until < date)) continue;
-        if (mentions(session.title, trigger) || (session.note !== undefined && mentions(session.note, trigger))) out.push(`${day}: "${session.title}" may ask for ${trigger.label}, which the athlete said they cannot do.`);
+        const words = [session.title, ...(session.note !== undefined ? [session.note] : []), ...(session.steps ?? []), ...partTexts(session.parts ?? [])];
+        if (words.some((text) => mentions(text, trigger))) out.push(`${day}: "${session.title}" may ask for ${trigger.label}, which the athlete said they cannot do.`);
       }
     }
   });
+  const catalog = facts.catalog;
+  if (catalog) {
+    const names = new Map(catalog.map((entry) => [entry.slug, entry.displayName]));
+    const name = (slug: string): string => names.get(slug) ?? readableSlug(slug);
+    for (const day of DAYS) {
+      for (const session of layout.days[day]) {
+        if (!session.parts) continue;
+        for (const finding of checkSessionPartsOf(session, day, catalog, [])) {
+          if (finding.level === "warn" && finding.code === "length_mismatch") out.push(`${day}, "${session.title}": the exercises add up to about ${estimateMinutes(session.parts, catalog)} min, and the session says ${session.minutes} ${CONVENTION}.`);
+        }
+      }
+    }
+    if (facts.lastDone) {
+      const parts = DAYS.flatMap((day) => layout.days[day].flatMap((session) => session.parts ?? []));
+      for (const load of loadWarnings(parts, facts.lastDone, name, LAST_DONE_WEEKS, CONVENTION)) out.push(load);
+    }
+  }
   const spacing = new Set(["hard_back_to_back", "heavy_double", "many_hard_sessions", "no_rest_day"]);
   const week: CoachPlan = {
     goalAssessment: "", assumptions: [], questions: [], phases: [], lifestyle: [], monitoring: [],
@@ -308,11 +375,55 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
   return out;
 }
 
+/** The most a layout's sessions come to as text: the layout is kept in one row of the proposals' table with what the conventions said of it, and that row has 64 KB. */
+export const MAX_LAYOUT_BYTES = 36_000;
+
+/**
+ * What a session that is not held is, held to what can be built and to what the athlete stated. Refused, with the session named: a kind that has the other kind's detail, one with none when detail is required, a part
+ * that is not in the form asked for, more parts or circuit movements than a session may have, and what the checks of a session's parts fail (an unknown movement, one that cannot be built, a percentage, and a movement that
+ * matches something the athlete said they cannot do, on a day it holds for: DC-K4, their statement is not overruled). What the checks only warn of is for `layoutWarnings`.
+ */
+function detailOf(session: DraftSession, kind: Modality, minutes: number, where: string, date: string, facts: LayoutFacts, reasons: string[]): Pick<LayoutSession, "parts" | "steps"> {
+  const catalog = facts.catalog;
+  if (!catalog) return { ...(session.parts ? { parts: session.parts } : {}), ...(session.steps ? { steps: session.steps } : {}) };
+  const required = facts.requireDetail === true;
+  if (kind === "strength" || kind === "hyrox") {
+    if (session.steps !== undefined && session.steps.length > 0) reasons.push(`${where}: a ${kind} session has steps, and its exercises go in parts.`);
+    if (!session.parts || session.parts.length === 0) {
+      if (required) reasons.push(`${where}: no exercises.`);
+      return {};
+    }
+    const cleaned = cleanParts(session.parts);
+    if ("problem" in cleaned) { reasons.push(`${where}: ${cleaned.problem}.`); return {}; }
+    const triggers = (facts.avoid ?? []).filter((trigger) => (trigger.from === undefined || trigger.from <= date) && (trigger.until === undefined || trigger.until >= date));
+    for (const finding of checkSessionPartsOf({ modality: kind, title: session.title, minutes, parts: cleaned.parts }, where, catalog, triggers)) {
+      if (finding.level !== "fail") continue;
+      reasons.push(finding.code === "limitation" && finding.slug ? `${finding.where}: ${finding.slug} is something the athlete said they cannot do.` : `${finding.where}: ${finding.code}: ${finding.detail}`);
+    }
+    // A run or a ride written into a session of another kind is still a run or a ride on the day they said they cannot.
+    const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]));
+    for (const part of cleaned.parts) {
+      if (part.kind !== "cardio") continue;
+      const doing = cardioModality(bySlug.get(part.slug)?.modality);
+      if ((doing === "run" || doing === "bike") && unavailableOn(facts.unavailable, doing, date)) reasons.push(`${where}: ${doing === "run" ? "a run" : "a ride"} on a day the athlete said they cannot do it.`);
+    }
+    return { parts: cleaned.parts };
+  }
+  if (session.parts !== undefined && session.parts.length > 0) reasons.push(`${where}: a ${kind} session has parts, and what to do goes in steps.`);
+  const steps = session.steps ?? [];
+  if (steps.length === 0) {
+    if (required) reasons.push(`${where}: no steps.`);
+    return {};
+  }
+  return { steps };
+}
+
 /**
  * Holds the coach's layout to what the athlete stated and to what can be read at all, and warns, with a note that it has no source, where it is far from the plan's week or its spacing breaks a convention. Refused:
  * a day, kind or hardness that does not exist; minutes that are not a whole number from 5 to 480; more than six sessions in a day; a session before the athlete's own day; one on a day or of a kind they said they cannot
- * train; one longer than a limit they gave; a run written when someone else sets their runs; and a layout with no session and no reason, which is all that is left of an answer that says nothing. A session is held only
- * where something is held (`heldOn`); the flag is left off anywhere else. An athlete's own statement is not overruled; a convention is only said to be one (DC-K4).
+ * train; one longer than a limit they gave; a run written when someone else sets their runs; a layout with no session and no reason, which is all that is left of an answer that says nothing; and what `detailOf` refuses of
+ * what a session is. A session is held only where something is held (`heldOn`); the flag is left off anywhere else, and a held session keeps no detail, since what someone else sets is not seen. An athlete's own statement
+ * is not overruled; a convention is only said to be one (DC-K4).
  */
 export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck {
   const reasons: string[] = [];
@@ -347,11 +458,13 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
       const limit = limitOn(facts.sessionLimits, kind, day);
       if (limit !== null && minutesOk && (minutes as number) > limit) reasons.push(`${where}: a ${kind} session of ${minutes as number} min, the athlete can fit in ${limit}.`);
       if (facts.externalRuns && kind === "run" && !held) reasons.push(`${where}: a run was written, and the athlete's runs are set elsewhere.`);
-      if (intensityOk && minutesOk) built.push({ modality: kind, title: session.title, minutes: minutes as number, intensity: intensity as Intensity, ...(session.note ? { note: session.note } : {}), ...(held ? { held: true as const } : {}) });
+      const detail = held ? {} : detailOf(session, kind, typeof minutes === "number" ? minutes : 0, where, date, facts, reasons);
+      if (intensityOk && minutesOk) built.push({ modality: kind, title: session.title, minutes: minutes as number, intensity: intensity as Intensity, ...(session.note ? { note: session.note } : {}), ...(held ? { held: true as const } : {}), ...detail });
     });
     days[day] = built;
   }
   if (DAYS.every((day) => days[day].length === 0) && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The layout has no sessions and no reason for it.");
+  if (reasons.length === 0 && JSON.stringify(days).length > MAX_LAYOUT_BYTES) reasons.push("The layout is too long to keep.");
   if (reasons.length > 0) return { ok: false, reasons };
   const layout: WeekLayout = { weekStart: facts.weekStart, days, reasons: draft.reasons };
   return { ok: true, layout, warnings: layoutWarnings(layout, facts) };
@@ -382,11 +495,18 @@ export function statedFactsOf(head: { unavailable: readonly Unavailable[]; facts
   };
 }
 
+/** The movements a layout's sessions use, each once. */
+export function layoutSlugs(layout: WeekLayout): string[] {
+  return [...new Set(DAYS.flatMap((day) => layout.days[day].flatMap((session) => (session.parts ? slugsOfParts(session.parts) : []))))];
+}
+
 /**
  * Whether a layout still holds what the athlete has stated since, for the days from `from`: accepting it and showing it as open both ask. Which days their runs are on and the days that have gone by are not held against it.
+ * With the catalog, what they said they cannot do holds for the parts of its sessions too, from the day given at the earliest.
  */
-export function layoutFits(layout: WeekLayout, head: Parameters<typeof statedFactsOf>[0], intake: Record<string, unknown>, from: string): boolean {
-  return checkLayout(layout, { weekStart: layout.weekStart, ...statedFactsOf(head, intake, from) }).ok;
+export function layoutFits(layout: WeekLayout, head: Parameters<typeof statedFactsOf>[0], intake: Record<string, unknown>, from: string, catalog?: readonly CatalogMovement[]): boolean {
+  const avoid = avoidFromIntake(intake, from).map((trigger) => ({ ...trigger, from: trigger.from !== undefined && trigger.from > from ? trigger.from : from }));
+  return checkLayout(layout, { weekStart: layout.weekStart, ...statedFactsOf(head, intake, from), ...(catalog ? { catalog, avoid } : {}) }).ok;
 }
 
 /**

@@ -1,6 +1,9 @@
 import type { Day, Intensity, Modality } from "@/lib/coach/plan-eval";
+import { readableSlug } from "@/lib/coach/layout-detail";
+import type { LastDoneMap } from "@/lib/coach/last-done";
 import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
+import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
 import type { WeekLayout } from "@/lib/coach/week-layout";
 
 /**
@@ -271,7 +274,31 @@ export type PreviewView = {
 
 /* ─────────── the week laid out ─────────── */
 
-export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; note: string | null };
+/** What a movement of a session shows: its dose, its load and rest when the coach gave them, and what the athlete's record shows they last did of it. */
+export type MovementRowView = {
+  kind: "movement";
+  name: string;
+  /** "3 × 8", "3 × 30 s", "2 × 40 m"; in a circuit, "10 reps", "30 s" or "40 m". */
+  dose: string;
+  /** "35 kg" or "RIR 2"; none for bodyweight work. */
+  load: string | null;
+  /** "2 min", "90 s". */
+  rest: string | null;
+  role: "main" | "accessory" | "tendon";
+  note: string | null;
+  /** "3 × 8 at 32.5 kg, 23 Nov". */
+  last: string | null;
+};
+export type CircuitRowView = { kind: "circuit"; name: string; rounds: number; rows: MovementRowView[] };
+export type CardioRowView = { kind: "cardio"; name: string; intensity: string; intervals: { label: string; effort: string; length: string }[]; repeats: number; note: string | null };
+export type PartRowView = MovementRowView | CircuitRowView | CardioRowView;
+/** What a session is, as it is drawn: its exercises, or the lines of what to do; none for a session someone else sets. */
+export type SessionDetailView = { kind: "parts"; rows: PartRowView[] } | { kind: "steps"; lines: string[] } | null;
+
+/** The name of a movement to read, from its slug, when the catalog has one. */
+export type MovementName = (slug: string) => string | undefined;
+
+export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; note: string | null; detail: SessionDetailView };
 export type LayoutDayView = { day: Day; dateLabel: string; sessions: LayoutSessionView[] };
 export type WeekLayoutView = {
   /** "Week of 25 Jan". */
@@ -279,6 +306,8 @@ export type WeekLayoutView = {
   /** The minutes of all the sessions of the week. */
   total: number;
   days: LayoutDayView[];
+  /** Some session of the week says what it is. */
+  hasDetail: boolean;
   reasons: string[];
   /** What the conventions said of the layout, each with a note that it has no source. */
   warnings: string[];
@@ -289,25 +318,91 @@ export type WeekLayoutView = {
 
 const WEEK_DAYS: readonly Day[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-/** The coach's layout of a week as the card draws it: the seven days in order with their sessions, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
-export function weekLayoutView(layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[] }, status: WeekLayoutView["status"], day: DayLabel): WeekLayoutView {
-  const days = WEEK_DAYS.map((name, index): LayoutDayView => ({
-    day: name,
+/** A length of time as it is read: "45 s", "90 s", "2 min", "2 min 30 s". */
+export function durationText(seconds: number): string {
+  const whole = Math.round(seconds);
+  if (whole % 60 === 0) return `${whole / 60} min`;
+  return whole < 120 ? `${whole} s` : `${Math.floor(whole / 60)} min ${whole % 60} s`;
+}
+/** A distance as it is read: "400 m", "1.5 km". */
+export const distanceText = (metres: number): string => (metres >= 1000 && metres % 100 === 0 ? `${metres / 1000} km` : `${metres} m`);
+const countText = (value: number | string | undefined): string => String(value ?? "").trim().replace(/\s*[-–]\s*/, "–");
+const kgText = (kg: number): string => String(Math.round(kg * 100) / 100);
+
+/** A load as it is read: kilograms or RIR; nothing for bodyweight, and nothing for words that are neither. */
+function loadText(load: string | undefined): string | null {
+  const text = load?.trim() ?? "";
+  const rir = /^RIR\s+(\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?)$/i.exec(text);
+  if (rir) return `RIR ${rir[1]!.replace(/,/g, ".").replace(/\s*[-–]\s*/, "–")}`;
+  const kg = /^(\d+(?:[.,]\d+)?)\s*kg$/i.exec(text);
+  return kg ? `${kg[1]!.replace(",", ".")} kg` : null;
+}
+
+const INTENSITY_LABEL: Record<string, string> = { z2: "Zone 2", threshold: "Threshold", vo2: "VO2", alactic: "Alactic" };
+
+/** What the page draws of a session's exercises: display-ready rows, with the names of the movements and what the athlete last did of each. */
+export function partRowsOf(parts: readonly CoachPart[], context: { name?: MovementName; lastDone?: LastDoneMap; day: DayLabel }): PartRowView[] {
+  const nameOf = (slug: string): string => context.name?.(slug) ?? readableSlug(slug);
+  const lastOf = (slug: string): string | null => {
+    const done = context.lastDone !== undefined && Object.prototype.hasOwnProperty.call(context.lastDone, slug) ? context.lastDone[slug] : undefined;
+    if (!done) return null;
+    const did = done.reps !== undefined ? `${done.sets} × ${done.reps}` : `${done.sets} ${done.sets === 1 ? "set" : "sets"}`;
+    return `${did} at ${kgText(done.topKg)} kg, ${context.day(done.on)}`;
+  };
+  const row = (part: PartMovement, circuit: boolean): MovementRowView => {
+    const amount = part.seconds ? durationText(part.seconds) : part.metres ? distanceText(part.metres) : circuit ? `${countText(part.reps)} ${countText(part.reps) === "1" ? "rep" : "reps"}` : countText(part.reps);
+    return {
+      kind: "movement", name: nameOf(part.slug), dose: circuit ? amount : `${countText(part.sets)} × ${amount}`, load: loadText(part.load),
+      rest: part.restSeconds ? durationText(part.restSeconds) : null, role: part.role ?? "accessory", note: part.notes?.trim() || null, last: lastOf(part.slug),
+    };
+  };
+  return parts.map((part): PartRowView => {
+    if (part.kind === "movement") return row(part, false);
+    if (part.kind === "circuit") return { kind: "circuit", name: part.name, rounds: part.rounds, rows: part.movements.map((station) => row(station, true)) };
+    return {
+      kind: "cardio", name: nameOf(part.slug), intensity: INTENSITY_LABEL[part.intensity] ?? part.intensity, repeats: part.repeats ?? 1, note: part.notes?.trim() || null,
+      intervals: part.intervals.map((interval) => ({ label: interval.label, effort: interval.effort, length: interval.seconds ? durationText(interval.seconds) : distanceText(interval.metres ?? 0) })),
+    };
+  });
+}
+
+/** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
+export function weekLayoutView(
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+): WeekLayoutView {
+  const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
+  const days = WEEK_DAYS.map((entry, index): LayoutDayView => ({
+    day: entry,
     dateLabel: day(addDays(layout.weekStart, index)),
-    sessions: layout.days[name].map((session) => ({
+    sessions: layout.days[entry].map((session) => ({
       modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, note: session.note ?? null,
+      detail: session.parts && session.parts.length > 0 ? { kind: "parts" as const, rows: partRowsOf(session.parts, context) } : session.steps && session.steps.length > 0 ? { kind: "steps" as const, lines: [...session.steps] } : null,
     })),
   }));
   return {
     title: `Week of ${day(layout.weekStart)}`,
     total: days.reduce((sum, entry) => sum + entry.sessions.reduce((inDay, session) => inDay + session.minutes, 0), 0),
     days,
+    hasDetail: days.some((entry) => entry.sessions.some((session) => session.detail !== null)),
     reasons: [...layout.reasons],
     warnings: [...extra.warnings],
     unmatched: [...extra.unmatched],
     status,
   };
 }
+
+/** The sessions of a layout that say what they are, each by its day and place in the day: what the card can open. */
+export function detailKeysOf(week: WeekLayoutView): string[] {
+  return week.days.flatMap((entry) => entry.sessions.flatMap((session, index) => (session.detail ? [`${entry.day}-${index}`] : [])));
+}
+/** One session opened, or closed when it was open. */
+export function toggleKey(open: ReadonlySet<string>, key: string): Set<string> {
+  const next = new Set(open);
+  if (!next.delete(key)) next.add(key);
+  return next;
+}
+/** Every session opened, or all closed when they were all open. */
+export const toggleAll = (open: ReadonlySet<string>, keys: readonly string[]): Set<string> => (keys.length > 0 && keys.every((key) => open.has(key)) ? new Set() : new Set(keys));
 
 export type ThreadItem =
   | { kind: "divider"; id: string; label: string; tone?: "accent" }

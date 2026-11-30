@@ -13,3 +13,7 @@ export function seedCatalog(): CatalogMovement[] {
     ...(movement.secondaryMuscles ? { secondaryMuscles: movement.secondaryMuscles } : {}),
   }));
 }
+
+let cached: CatalogMovement[] | null = null;
+/** The seeded catalog, built once: for what is read on every request. It is not to be changed. */
+export const sharedSeedCatalog = (): readonly CatalogMovement[] => (cached ??= seedCatalog());

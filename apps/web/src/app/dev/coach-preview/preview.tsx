@@ -43,6 +43,7 @@ function initial(scenario: Scenario): State {
     case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
+    case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("accepted") }] };
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
     default: return base;
   }

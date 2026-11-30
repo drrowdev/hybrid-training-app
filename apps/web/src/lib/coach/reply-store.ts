@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Because } from "./accepted-roadmap";
 import { MODEL_CALL_TOPIC } from "./coach-store";
 import type { RoadmapState } from "./coach-state";
+import { lastDoneOf, type LastDoneMap } from "./last-done";
 import type { PreviewRecord } from "./reply-view";
 import type { EventDose, RoadmapCandidate } from "./roadmap-candidate";
 import type { Redraw } from "./season-redraw";
@@ -42,6 +43,10 @@ export type StoredWeekProposal = {
   /** Figures the layout's reasons state that were not in what the coach was given. */
   unmatched: string[];
   because: Because;
+  /** What the athlete's record showed they last did of the movements the layout uses, as the coach was given it: what the page shows beside them. */
+  lastDone: LastDoneMap;
+  /** The layout says what each of its sessions is. A layout kept before it did is not shown to be accepted: the week is laid out again. */
+  detail: boolean;
 };
 
 export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null };
@@ -150,6 +155,7 @@ export function parseWeekProposal(row: unknown): StoredWeekProposal | null {
   return {
     id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], weekStart: layout.weekStart, layout,
     warnings: strings(item["warnings"]), unmatched: strings(item["unmatched"]), because: becauseOf(item["because"]),
+    lastDone: lastDoneOf(item["lastDone"]), detail: item["detail"] === true,
   };
 }
 
@@ -180,7 +186,7 @@ export type ReplyStore = {
    * Keeps a layout the coach proposes for a week and what asking for it cost, and marks the layouts it replaces that are still open as superseded. What is kept for the week is read again just before this is written: when the
    * athlete has accepted one, or one is open for this plan, nothing is written and that one is returned with `already`, and what asking cost is counted all the same.
    */
-  keepWeek(kept: { layout: WeekLayout; basis: string; warnings: readonly string[]; unmatched?: readonly string[]; because?: Because; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
+  keepWeek(kept: { layout: WeekLayout; basis: string; warnings: readonly string[]; unmatched?: readonly string[]; because?: Because; lastDone?: LastDoneMap; detail?: boolean; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** Keeps a change the coach proposes for the note given and what asking for it cost, and marks the ones it replaces that are still open as superseded. */
   keepSeason(kept: { noteId: string; proposal: SeasonProposal; costUsd: number }): Promise<{ proposalId: string }>;
   /** Keeps the words, what the coach made of them and what it cost, and says which proposal was made, if one was. */
@@ -288,8 +294,8 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       return data ? parseWeekProposal(data) : null;
     },
 
-    async keepWeek({ layout, basis, warnings, unmatched = [], because = {}, costUsd }) {
-      const items = [{ kind: "week", weekStart: layout.weekStart, basis, layout, warnings, unmatched, because }];
+    async keepWeek({ layout, basis, warnings, unmatched = [], because = {}, lastDone = {}, detail = false, costUsd }) {
+      const items = [{ kind: "week", weekStart: layout.weekStart, basis, layout, warnings, unmatched, because, lastDone, detail }];
       if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       const EVER = "1970-01-01T00:00:00Z";
       // What stands for the week: the layout the athlete accepted, else one still open for this plan.

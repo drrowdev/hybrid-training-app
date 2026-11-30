@@ -157,7 +157,7 @@ export function estimateMinutes(parts: readonly CoachPart[], catalog: readonly C
   return Math.round(seconds / 60);
 }
 
-export type PartFinding = { level: "fail" | "warn"; code: string; where: string; detail: string };
+export type PartFinding = { level: "fail" | "warn"; code: string; where: string; detail: string; /** The movement a finding is about, when it is about one. */ slug?: string };
 
 const LOAD_BEARING: ReadonlySet<PlanSession["modality"]> = new Set(["strength", "hyrox", "run"]);
 const LENGTH_LOW = 0.5;
@@ -168,47 +168,60 @@ function slugsOf(parts: readonly CoachPart[]): string[] {
 }
 
 /**
+ * Checks one session's parts against the catalog, the athlete's limitations and the session's own minutes. `where` says which session in every finding. The coach's choice of exercises is
+ * judged here, in code, not on its say-so.
+ */
+export function checkSessionPartsOf(
+  session: Pick<PlanSession, "modality" | "title" | "minutes" | "race" | "external"> & { parts?: unknown },
+  where: string, catalog: readonly CatalogMovement[], triggers: readonly Trigger[],
+): PartFinding[] {
+  const findings: PartFinding[] = [];
+  const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]));
+  let counter = 0;
+  const newId = () => `part-${++counter}`;
+  const add = (level: PartFinding["level"], code: string, detail: string, slug?: string) => findings.push({ level, code, where, detail, ...(slug ? { slug } : {}) });
+  const read = readParts(session.parts);
+  for (const problem of read.problems) add("fail", problem.code, problem.detail);
+  if (read.parts.length === 0) {
+    if (LOAD_BEARING.has(session.modality) && read.problems.length === 0 && !session.race && !session.external) add("warn", "parts_missing", session.title.slice(0, 80));
+    return findings;
+  }
+  if (session.modality === "swim") add("warn", "swim_has_parts", "Swims are planned in the swimming module.");
+  const converted = partsToAuthored(read.parts, catalog, newId);
+  for (const problem of converted.problems) add("fail", problem.code, problem.detail);
+  if (converted.problems.length === 0 && converted.parts.length > 0) {
+    try { compileAuthoredWorkout({ id: where, name: session.title, weekday: 0, parts: converted.parts }, catalog); }
+    catch (error) { add("fail", "cannot_compile", error instanceof Error ? error.message : "The session could not be built."); }
+  }
+  for (const entry of read.parts.flatMap((part) => part.kind === "movement" ? [part] : part.kind === "circuit" ? part.movements : [])) {
+    if (entry.load?.includes("%")) add("fail", "percent_load", `${entry.slug}: ${entry.load}. Give the load in kilograms.`);
+  }
+  for (const slug of slugsOf(read.parts)) {
+    const entry = bySlug.get(slug);
+    if (!entry) continue;
+    const hit = triggeredBy({ slug, pattern: entry.pattern, ...(entry.primaryRegion ? { primaryRegion: entry.primaryRegion } : {}),
+      ...(entry.primaryMuscles ? { primaryMuscles: entry.primaryMuscles } : {}), ...(entry.secondaryMuscles ? { secondaryMuscles: entry.secondaryMuscles } : {}) }, triggers);
+    if (hit) add("fail", "limitation", `${slug} matches "${hit.label}".`, slug);
+  }
+  const estimate = estimateMinutes(read.parts, catalog);
+  if (estimate < session.minutes * LENGTH_LOW || estimate > session.minutes * LENGTH_HIGH) {
+    add("warn", "length_mismatch", `Parts add up to about ${estimate} min, the session says ${session.minutes}.`);
+  }
+  return findings;
+}
+
+/**
  * Checks every session's parts against the catalog, the athlete's limitations and the session's
  * own minutes. The coach's choice of exercises is judged here, in code, not on its say-so.
  */
 export function checkSessionParts(plan: CoachPlan, catalog: readonly CatalogMovement[], triggers: readonly Trigger[], weekStarts?: readonly string[]): PartFinding[] {
   const findings: PartFinding[] = [];
-  const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]));
-  let counter = 0;
-  const newId = () => `part-${++counter}`;
   const weeks = plan.detailedWeeks.filter((week) => !weekStarts || weekStarts.includes(week.weekStart));
   for (const week of weeks) {
     for (const [day, sessions] of Object.entries(week.days) as [Day, PlanSession[]][]) {
       sessions.forEach((session, index) => {
         const where = `${week.weekStart} ${day}${sessions.length > 1 ? ` #${index + 1}` : ""} ${session.modality}`;
-        const add = (level: PartFinding["level"], code: string, detail: string) => findings.push({ level, code, where, detail });
-        const read = readParts(session.parts);
-        for (const problem of read.problems) add("fail", problem.code, problem.detail);
-        if (read.parts.length === 0) {
-          if (LOAD_BEARING.has(session.modality) && read.problems.length === 0 && !session.race && !session.external) add("warn", "parts_missing", session.title.slice(0, 80));
-          return;
-        }
-        if (session.modality === "swim") add("warn", "swim_has_parts", "Swims are planned in the swimming module.");
-        const converted = partsToAuthored(read.parts, catalog, newId);
-        for (const problem of converted.problems) add("fail", problem.code, problem.detail);
-        if (converted.problems.length === 0 && converted.parts.length > 0) {
-          try { compileAuthoredWorkout({ id: where, name: session.title, weekday: 0, parts: converted.parts }, catalog); }
-          catch (error) { add("fail", "cannot_compile", error instanceof Error ? error.message : "The session could not be built."); }
-        }
-        for (const entry of read.parts.flatMap((part) => part.kind === "movement" ? [part] : part.kind === "circuit" ? part.movements : [])) {
-          if (entry.load?.includes("%")) add("fail", "percent_load", `${entry.slug}: ${entry.load}. Give the load in kilograms.`);
-        }
-        for (const slug of slugsOf(read.parts)) {
-          const entry = bySlug.get(slug);
-          if (!entry) continue;
-          const hit = triggeredBy({ slug, pattern: entry.pattern, ...(entry.primaryRegion ? { primaryRegion: entry.primaryRegion } : {}),
-            ...(entry.primaryMuscles ? { primaryMuscles: entry.primaryMuscles } : {}), ...(entry.secondaryMuscles ? { secondaryMuscles: entry.secondaryMuscles } : {}) }, triggers);
-          if (hit) add("fail", "limitation", `${slug} matches "${hit.label}".`);
-        }
-        const estimate = estimateMinutes(read.parts, catalog);
-        if (estimate < session.minutes * LENGTH_LOW || estimate > session.minutes * LENGTH_HIGH) {
-          add("warn", "length_mismatch", `Parts add up to about ${estimate} min, the session says ${session.minutes}.`);
-        }
+        findings.push(...checkSessionPartsOf(session, where, catalog, triggers));
       });
     }
   }

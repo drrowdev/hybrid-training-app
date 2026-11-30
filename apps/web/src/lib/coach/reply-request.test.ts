@@ -485,6 +485,21 @@ describe("accepting the coach's layout of a week", () => {
     expect(await applyRequest(harmless.deps, { proposalId: harmless.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
   });
 
+  it("is stale when an exercise in it is now something they said they cannot do, which only the catalog can tell, and is accepted when they said nothing", async () => {
+    const squatting: WeekLayout = { ...layout, days: { ...layout.days, Mon: [{ modality: "strength", title: "strength session", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "back-squat-high-bar", role: "main", sets: 3, reps: "5", load: "RIR 2", restSeconds: 150 }] }] } };
+    const laidOutSquatting = async () => {
+      const context = await setup();
+      const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
+      const { proposalId } = await context.replies.keepWeek({ layout: squatting, basis: `${head}:${WEEK}`, warnings: [], detail: true, costUsd: 0 });
+      return { ...context, proposalId, deps: { ...context.deps, today: "2027-01-17" } };
+    };
+    const told = await laidOutSquatting();
+    await told.store.saveState({ intake: { ...intake, avoid: [{ label: "squats", patterns: ["squat"], provenance: "reported" }] } });
+    expect(await applyRequest(told.deps, { proposalId: told.proposalId })).toEqual({ status: 200, body: { kind: "stale", reason: "stated" } });
+    const untold = await laidOutSquatting();
+    expect(await applyRequest(untold.deps, { proposalId: untold.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+  });
+
   it("is not stale for the plan's reason when the plan moved and the athlete's words changed as well: the plan's is the one said", async () => {
     const moved = await laidOut();
     await moved.store.saveState({ intake: { ...intake, unavailable: [{ from: "2027-01-21", until: "2027-01-21", provenance: "reported" }] } });

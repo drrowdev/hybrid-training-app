@@ -9,7 +9,10 @@ import { runScheduledWeek, type ScheduledWeekDeps } from "./scheduled-week";
 import { syntheticExport } from "./synthetic-athlete";
 
 const env = { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "secret-key" };
-const session = (modality: string, minutes: number, intensity = "moderate") => ({ modality, title: `${modality} session`, minutes, intensity });
+const detail = (modality: string, minutes: number) => modality === "strength"
+  ? { parts: Array.from({ length: Math.ceil((minutes * 0.9 * 60) / (4 * 160)) }, () => ({ kind: "movement", slug: "bench-press-flat", sets: 4, reps: "8", load: "RIR 2", restSeconds: 120 })) }
+  : { steps: ["10 min easy", "Steady in the middle", "10 min easy"] };
+const session = (modality: string, minutes: number, intensity = "moderate") => ({ modality, title: `${modality} session`, minutes, intensity, ...detail(modality, minutes) });
 const LAYOUT = JSON.stringify({ days: { Mon: [session("strength", 60)], Tue: [session("swim", 40, "easy")], Wed: [session("run", 45)], Thu: [session("strength", 65)], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")], Sun: [] }, reasons: [] });
 const answered = (text = LAYOUT): CoachResult => ({ text, inputTokens: 1, outputTokens: 1, costUsd: 0.1, requestId: null, manifest: {} as CoachResult["manifest"] });
 

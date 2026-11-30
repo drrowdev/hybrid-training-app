@@ -357,7 +357,7 @@ describe("the coach's layout of the week", () => {
     weekStart: "2027-01-18", reasons: ["One.", "Two.", "Three."],
     days: { Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" }], Tue: [], Wed: [{ modality: "run", title: "Run", minutes: 45, intensity: "hard", held: true }], Thu: [], Fri: [], Sat: [], Sun: [] },
   };
-  const laid = (over: Partial<StoredWeekProposal> = {}): StoredWeekProposal => ({ id: "w1", createdAt: "2027-01-17T19:10:00Z", status: "pending", basis: BASIS, weekStart: "2027-01-18", layout, warnings: ["Too much (a convention with no source)."], unmatched: ["40"], because: {}, ...over });
+  const laid = (over: Partial<StoredWeekProposal> = {}): StoredWeekProposal => ({ id: "w1", createdAt: "2027-01-17T19:10:00Z", status: "pending", basis: BASIS, weekStart: "2027-01-18", layout, warnings: ["Too much (a convention with no source)."], unmatched: ["40"], because: {}, lastDone: {}, detail: true, ...over });
   const page = (weekProposals: StoredWeekProposal[], over: Partial<CoachPageInput> = {}) =>
     coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", conversation: { replies: [], proposals: [], nothings: [], weekProposals }, ...over }));
   const week = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "week") as { id: string; week: WeekLayoutView } | undefined);
@@ -378,12 +378,36 @@ describe("the coach's layout of the week", () => {
     const view = week(page([laid()]))!.week;
     expect(view.days.map((entry) => entry.day)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
     expect(view.days.map((entry) => entry.dateLabel)).toEqual(["01-18", "01-19", "01-20", "01-21", "01-22", "01-23", "01-24"]);
-    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: null }]);
+    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: null, detail: null }]);
     expect(view.days[2]!.sessions[0]).toMatchObject({ held: true });
     expect(view.total).toBe(105);
     expect(view.reasons).toEqual(["One.", "Two.", "Three."]);
     expect(view.warnings).toEqual(["Too much (a convention with no source)."]);
     expect(view.unmatched).toEqual(["40"]);
+  });
+
+  it("is drawn with what each session is, the names of the movements from the catalog and what the athlete last did of them, in their own date format", () => {
+    const detailed: WeekLayout = { ...layout, days: { ...layout.days, Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "8", load: "32.5 kg", restSeconds: 120 }, { kind: "movement", slug: "face-pull", sets: 3, reps: 12, load: "RIR 2" }] }] } };
+    const done = { "bench-press-flat": { on: "2027-01-11", sets: 3, reps: 8, topKg: 32.5, heaviestKg: 35 } };
+    const view = week(page([laid({ layout: detailed, lastDone: done })], { movementName: (slug) => (slug === "bench-press-flat" ? "Bench press" : undefined) }))!.week;
+    expect(view.hasDetail).toBe(true);
+    expect(view.days[0]!.sessions[0]!.detail).toEqual({ kind: "parts", rows: [
+      { kind: "movement", name: "Bench press", dose: "3 × 8", load: "32.5 kg", rest: "2 min", role: "main", note: null, last: "3 × 8 at 32.5 kg, 01-11" },
+      { kind: "movement", name: "Face pull", dose: "3 × 12", load: "RIR 2", rest: null, role: "accessory", note: null, last: null },
+    ] });
+  });
+
+  it("is not offered open when it was made before layouts said what each session is, and the week can be laid out again; one accepted or declined is shown as before", () => {
+    const old = laid({ detail: false });
+    expect(week(page([old]))).toBeUndefined();
+    expect(page([old]).thread.some((item) => item.kind === "notice")).toBe(false);
+    expect(page([old]).canPlan).toBe(true);
+    // Varying one input: the same layout with the marker is open, and the week is held.
+    expect(week(page([laid()]))?.week.status).toBe("open");
+    expect(page([laid()]).canPlan).toBe(false);
+    expect(week(page([laid({ detail: false, status: "approved" })]))?.week).toMatchObject({ status: "accepted", hasDetail: false });
+    expect(week(page([laid({ detail: false, status: "rejected" })]))?.week.status).toBe("dismissed");
+    expect(page([laid({ detail: false, status: "approved" })]).canPlan).toBe(false);
   });
 
   it("says the plan has changed, and offers nothing to accept, when it no longer holds: another revision, another week or one already found stale", () => {

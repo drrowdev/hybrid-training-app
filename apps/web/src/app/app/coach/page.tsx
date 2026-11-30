@@ -10,6 +10,7 @@ import { headOf } from "@/lib/coach/accepted-roadmap";
 import { coachPageOf } from "@/lib/coach/page-model";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
+import { sharedSeedCatalog } from "@/lib/coach/seed-catalog";
 import { layoutFits } from "@/lib/coach/week-layout";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 
@@ -35,6 +36,8 @@ export default async function CoachRoute() {
   // The layouts of the week are read apart too, for the same reason.
   const weekProposals = await replies.weekProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_week_read_failed" })); return []; });
 
+  const catalog = sharedSeedCatalog();
+  const names = new Map(catalog.map((entry) => [entry.slug, entry.displayName]));
   const model = coachPageOf({
     state: { roadmap: state?.roadmap ?? null, shared: state?.shared ?? false },
     notes,
@@ -48,7 +51,8 @@ export default async function CoachRoute() {
     now: new Date(),
     conversation: { ...conversation, seasonProposals, weekProposals },
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
-    weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today) : true),
+    weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog) : true),
+    movementName: (slug) => names.get(slug),
   });
 
   return <CoachLive model={model} />;

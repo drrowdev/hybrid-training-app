@@ -9,6 +9,7 @@ import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readReply } from "./rep
 import type { ReplyStore, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
 import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view";
 import { reviseFromProposal, stateWith } from "./season-proposal";
+import { sharedSeedCatalog } from "./seed-catalog";
 import { layoutFits, weekBasisOf } from "./week-layout";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 import type { DayLabel } from "@/components/coach/coach-view";
@@ -162,7 +163,7 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   if (deps.today && addDaysToYmd(proposal.weekStart, 6) < deps.today) return stale();
   // The days before today are not held against it: they were the coming days when it was laid out. What the athlete has stated since is: when it no longer fits, it is final as stale and the page says so in its own line.
   const from = deps.today ?? proposal.weekStart;
-  if (!layoutFits(proposal.layout, head, state.intake, from)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
+  if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog())) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
   if (await deps.replies.decide(proposal.id, "approved")) return reply(200, "applied");
   return reply(200, "decided", { status: (await deps.replies.weekProposal(proposal.id))?.status ?? "approved" });
 }
