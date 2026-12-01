@@ -186,7 +186,10 @@ function logItem(proposal: StoredLogProposal, saved: StoredSaved | undefined, la
   return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_LOG };
 }
 
-/** The athlete's words and what came of each, one group for each: the change to look at, what was applied or dismissed, or in a line why nothing changes; and the workout they told, to save or leave. `at` is when they said it. */
+/**
+ * The athlete's words and what came of each, one group for each: the change to look at, what was applied or dismissed, or in a line why nothing changes; and the workout they told, to save or leave. `at` is when they said it.
+ * The page has the newest at the top, so what came of the words is above them, as the coach at work is above the words just sent, and the words are the last of their group.
+ */
 export function conversationGroups(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): { at: string; items: ThreadItem[] }[] {
   const undos = undosOf(conversation);
   return conversation.replies.map((reply): { at: string; items: ThreadItem[] } => {
@@ -196,23 +199,23 @@ export function conversationGroups(conversation: Conversation, basis: string | n
       return item ? [item] : [];
     });
     const proposal = conversation.proposals.find((entry) => entry.statementId === reply.id);
-    const group = (items: ThreadItem[]) => ({ at: reply.recordedAt, items });
+    const group = (came: ThreadItem[]) => ({ at: reply.recordedAt, items: [...came, said] });
     if (proposal) {
-      if (proposal.status === "approved") return group([said, { kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) }, ...workout]);
-      if (proposal.status === "rejected") return group([said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout]);
-      if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return group([said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) }, ...workout]);
-      return group([said, { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_REPLY }, ...workout]);
+      if (proposal.status === "approved") return group([{ kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) }, ...workout]);
+      if (proposal.status === "rejected") return group([{ kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout]);
+      if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return group([{ kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) }, ...workout]);
+      return group([{ kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_REPLY }, ...workout]);
     }
     const nothing = conversation.nothings.find((entry) => entry.statementId === reply.id);
     if (nothing) {
       const lines = nothing.lines.length > 0 ? nothing.lines : [{ tone: "ok" as const, text: NOTHING_CHANGES }];
-      return group([said, ...lines.map((line, i): ThreadItem => ({ kind: "notice", id: `nothing-${nothing.id}-${i}`, tone: line.tone === "warn" ? "warn" : "plain", text: line.text })), ...workout]);
+      return group([...lines.map((line, i): ThreadItem => ({ kind: "notice", id: `nothing-${nothing.id}-${i}`, tone: line.tone === "warn" ? "warn" : "plain", text: line.text })), ...workout]);
     }
-    return group([said, ...workout]);
+    return group(workout);
   });
 }
 
-/** The athlete's words and what came of each, in the order they were said. */
+/** The athlete's words and what came of each, the groups in the order they were said. */
 export function conversationItems(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): ThreadItem[] {
   return conversationGroups(conversation, basis, labels, context).flatMap((group) => group.items);
 }
