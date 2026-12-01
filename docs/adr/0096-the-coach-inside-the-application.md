@@ -141,6 +141,14 @@ refusal by a check of the weeks (the weeks are held to the bounds first, and non
 a crash on an answer that was well-formed and not a season, with the cost lost, and a preview that could differ from what is applied on
 another day; both are fixed and have tests.
 
+**A reply moves the weeks by what was said, and nothing else.** A reply is worked out against the season as it stands, and a fact the athlete's words did not change is the season's own, not the record's of the day (`toldFacts`
+in `reply.ts`: what the words changed is read from the record, the rest is kept as the season held it, in the order it kept it). Before this, a reply took every fact from the record as it was then, so that the length of the runs another
+coach sets, which follows the last eight weeks of runs on the watch, differed from the season's after any new run, and a note that changed no week was shown as a plan change under the title "Note", with four weeks and Apply and no reason. The
+card on the owner's record on 1 December showed 495 to 455 minutes for the week of 30 November, and +30, +5 and no change for the three after it. Those were not the effect of the words. A second cause made them what they were: patching a
+fact into a season that had been carried forward worked the weeks out again without the week the season carries on from (`level`), which gave those figures for any change at all. Both are fixed: a note, or any change that moves no fact the season
+holds, is only what the athlete told the coach, and a change that moves a fact moves the weeks it moves (a test varies only whether the record has moved, and the weeks and facts come out the same). The week's note still takes in what the record has shown since, as
+before. Checked on the owner's record and head: the same note that gave the card above is now only a note, and re-working the head out from its own facts gives its stored weeks.
+
 **Held back, with the reason said.** A reply is not worked out against a season that a week has gone by since: a real run showed the
 carry-forward mixing into the preview (400 to 495 minutes), so once a week of the season is over, which is when its note
 can be written, the reply stops with "A week has gone by since the last note. Write this week's note first." before the

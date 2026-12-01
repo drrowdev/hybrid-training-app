@@ -210,9 +210,9 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   if (change.facts.start < head.facts.start) needs.push(`the plan now starts ${change.facts.start}, before ${head.facts.start}`);
   if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
 
-  // What the athlete can change is taken from the change; everything else the revision was worked out from stays as it was.
+  // What the athlete can change is taken from the change; everything else the revision was worked out from stays as it was, the week the plan carries on from included.
   const facts: RoadmapFacts = {
-    start: head.facts.start, events: head.facts.events, recent: head.facts.recent, held: change.facts.held ?? {},
+    start: head.facts.start, events: head.facts.events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.level ? { level: head.facts.level } : {}),
     ...(change.facts.maxWeeklyMinutes !== undefined ? { maxWeeklyMinutes: change.facts.maxWeeklyMinutes } : {}),
     ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}), ...(change.facts.longRideShare !== undefined ? { longRideShare: change.facts.longRideShare } : {}),
   };

@@ -25,9 +25,10 @@ function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
     }),
   };
 }
-export function roadmapFor(intake: Record<string, unknown>): RoadmapState {
-  const built = athleteSkeleton(raw, intake, { asOf: AS_OF });
-  const accepted = acceptCandidate(proposalFrom(built), { at: AS_OF, facts: roadmapFactsOf(built), baseline: built.skeleton, unavailable: built.unavailable });
+export function roadmapFor(intake: Record<string, unknown>, options: { externalRuns?: boolean; raw?: Record<string, unknown> } = {}): RoadmapState {
+  const { raw: record = raw, ...skeletonOptions } = options;
+  const built = athleteSkeleton(record, intake, { asOf: AS_OF, ...skeletonOptions });
+  const accepted = acceptCandidate(proposalFrom(built), { at: AS_OF, facts: roadmapFactsOf(built, skeletonOptions), baseline: built.skeleton, unavailable: built.unavailable });
   if (!accepted.accepted) throw new Error(`refused: ${accepted.reasons.join("; ")}`);
   return { roadmap: accepted.roadmap, assumptions: [], tradeoffs: [] };
 }

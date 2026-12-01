@@ -885,6 +885,20 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(headOf(revised.roadmap).skeleton.weeks.map((week) => week.total)).toEqual(totals(true));
   });
 
+  it("keeps the week a roadmap that was carried on works from when a change is patched in, so that a change that moves no week moves none", () => {
+    const original = first();
+    const facts = after(original, 7, (index) => (index === 6 ? 0.2 : 1));
+    const carried = taken(rebase(original, facts));
+    const head = headOf(carried);
+    expect(head.facts.level).toBeDefined();
+    const patched = patchRoadmap(carried, { id: "time", base: head.id, at: facts.start, facts: head.facts, unavailable: [], statedWeeklyMinutes: 3000 });
+    if (!patched.committed) throw new Error(patched.detail.join("; "));
+    const next = headOf(patched.roadmap);
+    expect(next.cause.kind).toBe("facts");
+    expect(next.facts.level).toEqual(head.facts.level);
+    expect(next.skeleton.weeks.map((week) => week.total)).toEqual(head.skeleton.weeks.map((week) => week.total));
+  });
+
   it("climbs back from where the athlete was after weeks lived light, and never above what the plan was going to ask", () => {
     const original = first();
     const light = (index: number) => (index >= 5 && index <= 6 ? 0.5 : 1);

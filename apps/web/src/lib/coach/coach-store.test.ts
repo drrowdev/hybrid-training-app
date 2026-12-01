@@ -36,15 +36,17 @@ describe("what the coach keeps for an athlete", () => {
   it("gives the day to one request: a second finds the run that has it, running or done, and a failed run does not hold the day", async () => {
     const { client, tables } = fakeClient();
     const store = coachStore(client, A);
-    const first = await store.claim("2026-12-07");
+    // The stand-in's clock starts at midnight on 1 December 2026: a run is lost only after STALE_RUN_MS on that clock, not on the machine's.
+    const now = new Date(Date.UTC(2026, 11, 1, 0, 10));
+    const first = await store.claim("2026-12-07", now);
     expect(first.claimed).toBe(true);
-    const second = await store.claim("2026-12-07");
+    const second = await store.claim("2026-12-07", now);
     expect(second).toMatchObject({ claimed: false, run: { forDay: "2026-12-07", status: "running", note: null } });
-    expect((await coachStore(client, B).claim("2026-12-07")).claimed).toBe(true);
-    expect((await store.claim("2026-12-14")).claimed).toBe(true);
+    expect((await coachStore(client, B).claim("2026-12-07", now)).claimed).toBe(true);
+    expect((await store.claim("2026-12-14", now)).claimed).toBe(true);
     if (!first.claimed) throw new Error("expected a claim");
     await store.fail(first.id, "timeout", 0);
-    expect((await store.claim("2026-12-07")).claimed).toBe(true);
+    expect((await store.claim("2026-12-07", now)).claimed).toBe(true);
     expect(tables["coach_runs"]!.filter((row) => row["user_id"] === A && row["for_day"] === "2026-12-07").map((row) => row["status"])).toEqual(["failed", "running"]);
   });
 
