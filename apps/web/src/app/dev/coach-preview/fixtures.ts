@@ -223,6 +223,6 @@ export const workoutLog: WorkoutLog = {
 
 export const workoutLogFixture = (status: WorkoutLogView["status"] = "open", watch = false) => workoutLogView(
   workoutLog,
-  { unmatched: ["Zercher squat"], warnings: logWarnings(workoutLog.exercises, weekLastDone, (slug) => LOG_NAMES[slug] ?? slug) },
+  { unmatched: ["Zercher squat 3 \u00d7 5 \u00b7 60 kg"], incomplete: ["Face pulls"], warnings: logWarnings(workoutLog.exercises, weekLastDone, (slug) => LOG_NAMES[slug] ?? slug) },
   status, { today: TODAY, day, name: (slug) => LOG_NAMES[slug], time: (iso) => iso.slice(11, 16), ...(watch ? { watch: { modality: "strength", startedAt: "2026-11-24T17:32:00.000Z", minutes: 58 } } : {}) },
 );

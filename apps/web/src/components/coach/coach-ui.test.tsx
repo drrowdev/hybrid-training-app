@@ -294,7 +294,14 @@ describe("WorkoutLogCard", () => {
     expect(html).toContain("20 min \u00b7 7.4 km");
     expect(html).toContain("Swim");
     expect(html).toContain("32 min \u00b7 1.5 km");
-    expect(html).toMatch(/data-testid="coach-log-unmatched"[^>]*>[^<]*Zercher squat/);
+    expect(html).toMatch(/data-testid="coach-log-unmatched"[^>]*>[^<]*Not in the library, added to the notes: [^<]*Zercher squat 3 \u00d7 5 \u00b7 60 kg/);
+    expect(html).toMatch(/data-testid="coach-log-incomplete"[^>]*>[^<]*No sets or minutes, added to the notes: [^<]*Face pulls/);
+  });
+
+  it("has no line for what is not saved when everything is", () => {
+    const html = card("open", false, { notInLibrary: [], incomplete: [] });
+    expect(html).not.toContain("coach-log-unmatched");
+    expect(html).not.toContain("coach-log-incomplete");
   });
 
   it("shows what the checks said as a warning line, and each of them", () => {

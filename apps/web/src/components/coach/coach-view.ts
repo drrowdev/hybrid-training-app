@@ -420,8 +420,10 @@ export type WorkoutLogView = {
   /** "Today", or the day as the athlete reads it. */
   dateLabel: string;
   rows: (LogExerciseRowView | LogCardioRowView)[];
-  /** What they said of what is not saved, in their words. */
-  notSaved: string[];
+  /** What they said of what is not a movement of the library, each with its figures. */
+  notInLibrary: string[];
+  /** What is a movement of the library and has no sets, reps or minutes. */
+  incomplete: string[];
   warnings: string[];
   /** The watch activity the saved workout was taken to be: "strength 17:32, 58 min". */
   watch: string | null;
@@ -468,7 +470,7 @@ const minutesText = (minutes: number): string => String(Math.round(minutes * 10)
  * A workout the athlete told the coach as the card draws it: what each exercise is called in the app, its sets, the cardio, what is not saved, and what the checks said. `time` is the athlete's own clock for the watch activity's start.
  */
 export function workoutLogView(
-  log: WorkoutLog, extra: { unmatched: readonly string[]; warnings: readonly string[] }, status: WorkoutLogView["status"],
+  log: WorkoutLog, extra: { unmatched: readonly string[]; incomplete: readonly string[]; warnings: readonly string[] }, status: WorkoutLogView["status"],
   context: { today: string; day: DayLabel; name?: MovementName; time?: (iso: string) => string; watch?: SavedWatch | null; undoable?: boolean },
 ): WorkoutLogView {
   const nameOf = (slug: string): string => context.name?.(slug) ?? readableSlug(slug);
@@ -480,7 +482,8 @@ export function workoutLogView(
       ...log.exercises.map((exercise): LogExerciseRowView => ({ kind: "exercise", name: nameOf(exercise.slug), sets: setsText(exercise.sets), rpe: rpeText(exercise.sets) })),
       ...log.cardio.map((entry): LogCardioRowView => ({ kind: "cardio", name: entry.slug === null ? SWIM_NAME : nameOf(entry.slug), text: [`${minutesText(entry.minutes)} min`, ...(entry.km !== null ? [`${entry.km} km`] : [])].join(" \u00b7 ") })),
     ],
-    notSaved: [...extra.unmatched],
+    notInLibrary: [...extra.unmatched],
+    incomplete: [...extra.incomplete],
     warnings: [...extra.warnings],
     watch: watch ? `${WATCH_KIND[watch.modality] ?? watch.modality} ${context.time?.(watch.startedAt) ?? watch.startedAt.slice(11, 16)}, ${watch.minutes} min` : null,
     status,

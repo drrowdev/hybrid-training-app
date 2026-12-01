@@ -73,8 +73,10 @@ export type StoredLogProposal = {
   /** What the workout is, apart from its title and notes: told twice, the same workout has the same hash. */
   hash: string;
   log: WorkoutLog;
-  /** What they said of what is not saved, in their words. */
+  /** What they said of what is not a movement of the library, each with its figures, as it is written into the notes of the workout. */
   unmatched: string[];
+  /** What is a movement of the library and has no sets, reps or minutes. */
+  incomplete: string[];
   warnings: string[];
 };
 
@@ -209,7 +211,7 @@ export function parseLogProposal(row: unknown): StoredLogProposal | null {
   if (!log) return null;
   return {
     id: row["id"], statementId: text(item["statementId"]), createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], hash: item["hash"], log,
-    unmatched: strings(item["unmatched"]), warnings: strings(item["warnings"]),
+    unmatched: strings(item["unmatched"]), incomplete: strings(item["incomplete"]), warnings: strings(item["warnings"]),
   };
 }
 
@@ -253,7 +255,7 @@ export type ReplyStore = {
    * Keeps a workout the athlete told the coach, and what reading it cost. What is kept for the same workout is read again just before this is written: when one is open or was saved, nothing is written and that one is returned with
    * `already`, and what reading it cost is counted all the same. A workout declined or found stale is a proposal of its own when it is told again.
    */
-  keepLog(kept: { log: WorkoutLog; unmatched: readonly string[]; warnings: readonly string[]; statementId: string; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
+  keepLog(kept: { log: WorkoutLog; unmatched: readonly string[]; incomplete: readonly string[]; warnings: readonly string[]; statementId: string; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** Keeps what came of saving a workout: the session it is and the watch activity it was taken to be. */
   keepSaved(saved: StoredSaved): Promise<void>;
   /** What came of saving workouts since the day given, newest first. */
@@ -443,9 +445,9 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       return data ? parseLogProposal(data) : null;
     },
 
-    async keepLog({ log, unmatched, warnings, statementId, costUsd }) {
+    async keepLog({ log, unmatched, incomplete, warnings, statementId, costUsd }) {
       const hash = workoutHashOf(log);
-      const items = [{ kind: "log", statementId, hash, log, unmatched, warnings }];
+      const items = [{ kind: "log", statementId, hash, log, unmatched, incomplete, warnings }];
       if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       const EVER = "1970-01-01T00:00:00Z";
       // A workout the athlete put back is not saved, and told again it is a card of its own.

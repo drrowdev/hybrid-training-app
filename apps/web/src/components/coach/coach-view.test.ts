@@ -472,7 +472,7 @@ describe("a workout the athlete told the coach, as the card shows it", () => {
   const set = (reps: number | null, kg: number | null, over: Record<string, number | null> = {}) => ({ reps, kg, seconds: null, metres: null, rpe: null, ...over });
   const view = (over: Partial<Parameters<typeof workoutLogView>[0]> = {}, status: "open" | "saved" | "dismissed" = "open", context: Partial<Parameters<typeof workoutLogView>[3]> = {}) => workoutLogView(
     { date: "2026-11-30", time: null, title: "Lower body", exercises: [{ slug: "back-squat-high-bar", sets: [set(5, 100), set(5, 100), set(5, 100)] }], cardio: [], notes: null, ...over },
-    { unmatched: ["zercher squats"], warnings: ["A warning."] }, status, { today: "2026-11-30", day: (ymd) => `on ${ymd.slice(5)}`, name: (slug) => (slug === "back-squat-high-bar" ? "Back squat" : undefined), ...context },
+    { unmatched: ["zercher squats 3 \u00d7 5"], incomplete: ["face pulls"], warnings: ["A warning."] }, status, { today: "2026-11-30", day: (ymd) => `on ${ymd.slice(5)}`, name: (slug) => (slug === "back-squat-high-bar" ? "Back squat" : undefined), ...context },
   );
 
   it("reads equal sets as a count, sets of one load that differ as doses, and sets of other loads each with its own", () => {
@@ -497,7 +497,7 @@ describe("a workout the athlete told the coach, as the card shows it", () => {
   it("has a row for each exercise under the name the app gives it and for each cardio entry, the day as Today or as it is read, and what is not saved and what the checks said", () => {
     const shown = view({ cardio: [{ slug: "bike-outdoor-easy", modality: "bike", minutes: 20, km: 7.4 }, { slug: "run-easy-z2", modality: "run", minutes: 31.5, km: null }] });
     expect(shown).toEqual({
-      title: "Lower body", dateLabel: "Today", status: "open", watch: null, notSaved: ["zercher squats"], warnings: ["A warning."],
+      title: "Lower body", dateLabel: "Today", status: "open", watch: null, notInLibrary: ["zercher squats 3 \u00d7 5"], incomplete: ["face pulls"], warnings: ["A warning."],
       rows: [
         { kind: "exercise", name: "Back squat", sets: "3 \u00d7 5 \u00b7 100 kg", rpe: null }, { kind: "cardio", name: "Bike outdoor easy", text: "20 min \u00b7 7.4 km" }, { kind: "cardio", name: "Run easy z2", text: "31.5 min" },
       ],

@@ -71,7 +71,7 @@ const press = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
     ...opts,
   });
 
-const pull = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
+export const pull = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
   m(slug, name, {
     pattern: "pull",
     primaryRegion: "shoulder_scapular",
@@ -122,7 +122,7 @@ const carry = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
     ...opts,
   });
 
-const biceps = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
+export const biceps = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
   m(slug, name, {
     primaryRegion: "elbow_forearm",
     secondaryRegions: ["shoulder_scapular"],
@@ -141,7 +141,7 @@ const triceps = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =
     ...opts,
   });
 
-const delt = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
+export const delt = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
   m(slug, name, {
     primaryRegion: "shoulder_scapular",
     primaryMuscles: ["side_delts"],
@@ -158,7 +158,7 @@ const legIso = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
     ...opts,
   });
 
-const core = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
+export const core = (slug: string, name: string, opts: MoveOpts = {}): NewMovement =>
   m(slug, name, {
     primaryRegion: "lumbar_trunk",
     primaryMuscles: ["abs"],

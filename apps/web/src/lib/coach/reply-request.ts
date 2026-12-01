@@ -165,7 +165,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
       // Changes the season could not take go with the workout as the line that says so, kept with the words.
       const { statementId } = await deps.replies.keep(beside.length > 0 ? { ...kept, reading: "nothing", lines: beside } : { ...kept, reading: "words" });
       owed -= costUsd;
-      const made = await deps.replies.keepLog({ log: checked.log, unmatched: checked.unmatched, warnings: checked.warnings, statementId, costUsd: workoutCost });
+      const made = await deps.replies.keepLog({ log: checked.log, unmatched: checked.unmatched, incomplete: checked.incomplete, warnings: checked.warnings, statementId, costUsd: workoutCost });
       return reply(200, "log", made.already ? { already: true, status: made.status } : {});
     }
 
@@ -182,7 +182,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
     }
     owed -= costUsd + withWorkout;
     if (checked) {
-      await deps.replies.keepLog({ log: checked.log, unmatched: checked.unmatched, warnings: checked.warnings, statementId, costUsd: workoutCost });
+      await deps.replies.keepLog({ log: checked.log, unmatched: checked.unmatched, incomplete: checked.incomplete, warnings: checked.warnings, statementId, costUsd: workoutCost });
     }
     return proposalId ? reply(200, "previewed", { proposalId }) : reply(200, "nothing");
   } catch {
