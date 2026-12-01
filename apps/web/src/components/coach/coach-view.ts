@@ -272,7 +272,9 @@ export type PreviewView = {
   ahead: AheadView | null;
   /** One figure worth stating, as a label and its value: "Week of 7 Dec", "445 → 295 min". */
   fact: { label: string; value: string } | null;
-  status: "open" | "applied" | "dismissed";
+  status: "open" | "applied" | "undone" | "dismissed";
+  /** An applied change that can be put back. */
+  undoable?: true;
 };
 
 /* ─────────── the week laid out ─────────── */
@@ -423,7 +425,9 @@ export type WorkoutLogView = {
   warnings: string[];
   /** The watch activity the saved workout was taken to be: "strength 17:32, 58 min". */
   watch: string | null;
-  status: "open" | "saved" | "dismissed";
+  status: "open" | "saved" | "removed" | "dismissed";
+  /** A saved workout that can be removed again. */
+  undoable?: true;
 };
 
 const doseText = (set: LoggedSet): string => (set.reps !== null ? String(set.reps) : set.seconds !== null ? durationText(set.seconds) : set.metres !== null ? distanceText(set.metres) : "");
@@ -465,7 +469,7 @@ const minutesText = (minutes: number): string => String(Math.round(minutes * 10)
  */
 export function workoutLogView(
   log: WorkoutLog, extra: { unmatched: readonly string[]; warnings: readonly string[] }, status: WorkoutLogView["status"],
-  context: { today: string; day: DayLabel; name?: MovementName; time?: (iso: string) => string; watch?: SavedWatch | null },
+  context: { today: string; day: DayLabel; name?: MovementName; time?: (iso: string) => string; watch?: SavedWatch | null; undoable?: boolean },
 ): WorkoutLogView {
   const nameOf = (slug: string): string => context.name?.(slug) ?? readableSlug(slug);
   const watch = context.watch ?? null;
@@ -480,6 +484,7 @@ export function workoutLogView(
     warnings: [...extra.warnings],
     watch: watch ? `${WATCH_KIND[watch.modality] ?? watch.modality} ${context.time?.(watch.startedAt) ?? watch.startedAt.slice(11, 16)}, ${watch.minutes} min` : null,
     status,
+    ...(context.undoable && status === "saved" ? { undoable: true as const } : {}),
   };
 }
 
@@ -606,7 +611,7 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
   }
 }
 
-export type ApplyOutcome = { applied: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
+export type ApplyOutcome = { applied: boolean; undoable?: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
 
 /** What the page does with the server's answer to applying a change: it says Applied only when it was, and otherwise shows what the server kept, or says it could not read the training. */
 export function applyOutcomeOf(status: number, body: unknown): ApplyOutcome {
@@ -614,13 +619,28 @@ export function applyOutcomeOf(status: number, body: unknown): ApplyOutcome {
   const warn = (text: string): ApplyOutcome => ({ applied: false, notice: { tone: "warn", text } });
   if (status === 401) return warn("Sign in again.");
   switch (answer["kind"]) {
-    case "applied": return { applied: true, notice: null };
+    case "applied": return { applied: true, notice: null, undoable: answer["undoable"] === true };
     case "blocked": return typeof answer["reason"] === "string" ? warn(answer["reason"]) : { applied: false, notice: null };
     case "stale":
     case "decided":
     case "gone": return { applied: false, notice: null };
     case "failed": return warn(replyFailureText(typeof answer["code"] === "string" ? answer["code"] : null, ""));
     default: return warn("Couldn't apply that. Try again.");
+  }
+}
+
+export type UndoOutcome = { undone: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
+
+/** What the page does with the server's answer to putting a change back: it says it is undone only when it was, and otherwise says in one line why it was not. */
+export function undoOutcomeOf(status: number, body: unknown): UndoOutcome {
+  const answer = record(body);
+  const warn = (text: string): UndoOutcome => ({ undone: false, notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "undone": return { undone: true, notice: null };
+    case "changed": return warn("The plan has changed since, so this can't be undone.");
+    case "cannot": return warn("This can't be undone.");
+    default: return warn("Couldn't undo that. Try again.");
   }
 }
 

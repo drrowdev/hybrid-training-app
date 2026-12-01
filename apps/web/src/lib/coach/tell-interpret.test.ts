@@ -1,7 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { parseTells, TELL_SYSTEM } from "./tell-interpret";
+import { parseTells, tellBrief, TELL_SYSTEM } from "./tell-interpret";
 
 const reply = (over: Record<string, unknown> = {}) => JSON.stringify({ changes: [], unclear: [], ...over });
+
+describe("exercises the athlete names with no sets, reps or loads, as the interpreter reads them", () => {
+  it("is a workout they did when the reply says so, and a question for them when the reply is unsure which it is", () => {
+    expect(parseTells(reply({ did: true }))).toEqual({ tells: [], unclear: [], did: true });
+    const question = "Did you do these or are you planning them, and what sets, reps and weights?";
+    expect(parseTells(reply({ unclear: [question] }))).toEqual({ tells: [], unclear: [question], did: false });
+  });
+
+  it("is told to the interpreter as a workout they did, and as one question when they only name exercises and nothing says whether they did them", () => {
+    expect(TELL_SYSTEM).toMatch(/exercises they say they did, with or without sets, reps or loads/);
+    expect(TELL_SYSTEM).toMatch(/nothing that says whether they did them or want to do them, leave "did" out and put ONE short question under "unclear"/);
+  });
+});
+
+describe("what the interpreter is given of what was said before", () => {
+  const state = { events: [], sessionLimits: [], avoid: [] };
+
+  it("is the same brief byte for byte without earlier words", () => {
+    const plain = tellBrief("Thanks", "2026-12-01", state, "Why?");
+    expect(JSON.stringify(tellBrief("Thanks", "2026-12-01", state, "Why?", []))).toBe(JSON.stringify(plain));
+    expect(JSON.stringify(tellBrief("Thanks", "2026-12-01", state, "Why?", undefined))).toBe(JSON.stringify(plain));
+    expect(plain.training).not.toHaveProperty("earlier");
+  });
+
+  it("holds the earlier words with their day and the coach's questions, oldest first, and no question where there was none", () => {
+    const brief = tellBrief("100, 80", "2026-12-01", state, undefined, [{ on: "2026-11-30", said: "squat, bench", asked: ["Did you do these?", "What weights?"] }, { on: "2026-12-01", said: "my knee hurts", asked: [] }]);
+    expect((brief.training as { earlier: unknown }).earlier).toEqual([{ on: "2026-11-30", said: "squat, bench", coachAsked: ["Did you do these?", "What weights?"] }, { on: "2026-12-01", said: "my knee hurts" }]);
+  });
+
+  it("tells the interpreter to read an answer with the words it answers, to take changes from the new words only, and to ignore earlier words otherwise", () => {
+    expect(TELL_SYSTEM).toMatch(/read it together with the earlier words it answers, and a change is only what the words they say now hold/);
+    expect(TELL_SYSTEM).toMatch(/When what they say now is about something else, ignore earlier/);
+  });
+});
 
 describe("a workout the athlete says they did, as the interpreter reads it", () => {
   it("is read as one only when the reply says so, and is not one when the reply says nothing of it or says anything else", () => {

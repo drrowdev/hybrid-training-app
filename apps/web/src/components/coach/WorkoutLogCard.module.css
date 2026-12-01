@@ -1,5 +1,6 @@
 .card { padding: 16px 18px 18px; }
 .card[data-status="dismissed"] { opacity: 0.5; }
+.card[data-status="removed"] { opacity: 0.6; }
 
 .head {
   display: flex;

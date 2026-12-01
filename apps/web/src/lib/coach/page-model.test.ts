@@ -3,7 +3,7 @@ import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_REPLY, STALE_SEASON, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
-import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
+import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
@@ -602,5 +602,57 @@ describe("a workout the athlete told the coach, on the page", () => {
     const later = { ...reply("b"), recordedAt: "2027-01-26T19:05:00Z" };
     expect(after(page({ replies: [reply("a"), later], proposals: [change], nothings: [], logProposals: [workout("a"), workout("b")] })).map((item) => item.id)).toEqual(["reply-b", "l-b", "reply-a", "p-a", "l-a"]);
     expect(after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("other")] })).map((item) => item.id)).toEqual(["reply-a"]);
+  });
+});
+
+describe("what the athlete can put back, on the page", () => {
+  const BASIS = "r1:abc";
+  const preview: PreviewRecord = { title: "Plan change", lines: [{ tone: "ok", text: "No strength 7 Dec" }], blocked: null, ahead: null, fact: null };
+  const reply = (id: string): StoredReply => ({ id, recordedAt: "2027-01-26T19:00:00Z", text: `words ${id}`, noteId: "n1", questionId: null, quote: null });
+  const change = (statementId: string): StoredProposal => ({ id: `p-${statementId}`, statementId, createdAt: "2027-01-26T19:00:01Z", status: "approved", basis: BASIS, tells: [{ kind: "note", text: "x" }], preview });
+  const set = { reps: 5, kg: 80, seconds: null, metres: null, rpe: null };
+  const workout = (statementId: string, status: StoredLogProposal["status"] = "approved"): StoredLogProposal => ({
+    id: `l-${statementId}`, statementId, createdAt: "2027-01-26T19:00:01Z", status, basis: "log:2027-01-26", hash: "h", unmatched: [], warnings: [],
+    log: { date: "2027-01-26", time: null, title: "Chest", exercises: [{ slug: "bench-press-flat", sets: [set] }], cardio: [], notes: null },
+  });
+  const season = (over: Partial<StoredSeasonProposal> = {}): StoredSeasonProposal => ({ id: "s1", createdAt: "2027-01-26T18:01:00Z", status: "approved", basis: "r2:abc", noteId: "n1", suggestion: "Hold the week.", because: {}, candidate: { id: "c", phases: [] }, preview, ...over });
+  const undone = (proposalId: string): StoredUndone => ({ proposalId, statementId: null, sessionId: null, recordedAt: "2027-01-26T20:00:00Z" });
+  const page = (conversation: Conversation) => coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation, basis: BASIS, today: "2027-01-26" }));
+  const itemOf = (model: ReturnType<typeof coachPageOf>, id: string) => model.thread.find((item) => item.id === id) as { preview?: { status: string; undoable?: true }; log?: { status: string; undoable?: true } };
+
+  it("is an applied change with a way to put it back only when one was kept, and undone once it was", () => {
+    const base = { replies: [reply("a")], proposals: [change("a")], nothings: [] };
+    expect(itemOf(page(base), "p-a").preview).toMatchObject({ status: "applied" });
+    expect(itemOf(page(base), "p-a").preview).not.toHaveProperty("undoable");
+    expect(itemOf(page({ ...base, undoable: ["p-a"] }), "p-a").preview).toMatchObject({ status: "applied", undoable: true });
+    const back = itemOf(page({ ...base, undoable: ["p-a"], undone: [undone("p-a")] }), "p-a").preview!;
+    expect(back.status).toBe("undone");
+    expect(back).not.toHaveProperty("undoable");
+  });
+
+  it("is a change that is still open, or was declined, with no way to put it back whatever is kept", () => {
+    const open = { replies: [reply("a")], proposals: [{ ...change("a"), status: "pending" as const }], nothings: [], undoable: ["p-a"] };
+    expect(itemOf(page(open), "p-a").preview).toMatchObject({ status: "open" });
+    expect(itemOf(page(open), "p-a").preview).not.toHaveProperty("undoable");
+    expect(itemOf(page({ ...open, proposals: [{ ...change("a"), status: "rejected" as const }] }), "p-a").preview!.status).toBe("dismissed");
+  });
+
+  it("is a change to the season under the note put back the same way", () => {
+    const base = { replies: [], proposals: [], nothings: [], seasonProposals: [season()] };
+    expect(itemOf(page({ ...base, undoable: ["s1"] }), "s1").preview).toMatchObject({ status: "applied", undoable: true });
+    expect(itemOf(page({ ...base, undoable: ["s1"], undone: [undone("s1")] }), "s1").preview!.status).toBe("undone");
+    expect(itemOf(page(base), "s1").preview).not.toHaveProperty("undoable");
+  });
+
+  it("is a saved workout with a way to remove it when its session is known, and removed once it was", () => {
+    const base = { replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a")] };
+    expect(itemOf(page(base), "l-a").log).toMatchObject({ status: "saved" });
+    expect(itemOf(page(base), "l-a").log).not.toHaveProperty("undoable");
+    const known = { ...base, saved: [{ proposalId: "l-a", sessionId: "s1", watch: null }] };
+    expect(itemOf(page(known), "l-a").log).toMatchObject({ status: "saved", undoable: true });
+    const gone = itemOf(page({ ...known, undone: [undone("l-a")] }), "l-a").log!;
+    expect(gone.status).toBe("removed");
+    expect(gone).not.toHaveProperty("undoable");
+    expect(itemOf(page({ ...known, logProposals: [workout("a", "pending")] }), "l-a").log).not.toHaveProperty("undoable");
   });
 });

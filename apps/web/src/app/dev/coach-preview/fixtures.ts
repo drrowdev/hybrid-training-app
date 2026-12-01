@@ -1,5 +1,5 @@
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
-import { aheadView, lastWeekView, seasonView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type ThreadItem, type WeekLayoutView } from "@/components/coach/coach-view";
+import { aheadView, lastWeekView, seasonView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type ThreadItem, type WeekLayoutView, type WorkoutLogView } from "@/components/coach/coach-view";
 import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
@@ -221,7 +221,7 @@ export const workoutLog: WorkoutLog = {
   cardio: [{ slug: "bike-outdoor-easy", modality: "bike", minutes: 20, km: 7.4 }, { slug: null, modality: "swim", minutes: 32, km: 1.5 }],
 };
 
-export const workoutLogFixture = (status: "open" | "saved" | "dismissed" = "open", watch = false) => workoutLogView(
+export const workoutLogFixture = (status: WorkoutLogView["status"] = "open", watch = false) => workoutLogView(
   workoutLog,
   { unmatched: ["Zercher squat"], warnings: logWarnings(workoutLog.exercises, weekLastDone, (slug) => LOG_NAMES[slug] ?? slug) },
   status, { today: TODAY, day, name: (slug) => LOG_NAMES[slug], time: (iso) => iso.slice(11, 16), ...(watch ? { watch: { modality: "strength", startedAt: "2026-11-24T17:32:00.000Z", minutes: 58 } } : {}) },

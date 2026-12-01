@@ -7,7 +7,7 @@ import type { CoachPageModel } from "@/lib/coach/page-model";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, outcomeOf, replyOutcomeOf, weekOutcomeOf } from "./coach-view";
+import { applyOutcomeOf, outcomeOf, replyOutcomeOf, undoOutcomeOf, weekOutcomeOf } from "./coach-view";
 import { liveThread, type LiveNotice } from "./live-thread";
 
 /** How often the page asks for what the coach has kept while a note is being written and this device did not ask for it. */
@@ -40,7 +40,8 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
   const [sent, setSent] = useState<Sent | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
-  const [closed, setClosed] = useState<ReadonlyMap<string, "applied" | "dismissed">>(new Map());
+  const [closed, setClosed] = useState<ReadonlyMap<string, "applied" | "dismissed" | "undone">>(new Map());
+  const [undoable, setUndoable] = useState<ReadonlySet<string>>(new Set());
   const notices = useRef(0);
 
   // A note that arrives ends the wait and answers any line about the last attempt.
@@ -126,7 +127,19 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     const answer = await post("/api/coach/apply", { proposalId });
     const outcome = applyOutcomeOf(answer.status, answer.body);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
-    if (outcome.applied) setClosed((current) => new Map(current).set(proposalId, "applied"));
+    if (outcome.applied) {
+      setClosed((current) => new Map(current).set(proposalId, "applied"));
+      if (outcome.undoable) setUndoable((current) => new Set(current).add(proposalId));
+    }
+    refresh();
+  };
+
+  const undo = async (proposalId: string): Promise<void> => {
+    setNotice(null);
+    const answer = await post("/api/coach/undo", { proposalId });
+    const outcome = undoOutcomeOf(answer.status, answer.body);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.undone) setClosed((current) => new Map(current).set(proposalId, "undone"));
     refresh();
   };
 
@@ -138,7 +151,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     });
   };
 
-  const thread = liveThread(model.thread, { sent, sending, refreshing, working: busy || planning, notice, dismissed, closed });
+  const thread = liveThread(model.thread, { sent, sending, refreshing, working: busy || planning, notice, dismissed, closed, undoable });
   const writing = busy || model.writing;
   return (
     <CoachPage
@@ -156,6 +169,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onReadImage: (image) => readImage(image, model.resumes),
         onApply: apply,
         onNotNow: notNow,
+        onUndo: undo,
         onDismissSuggestion: (noteId) => {
           setDismissed((current) => new Set(current).add(noteId));
           void dismissCoachSuggestion(noteId);

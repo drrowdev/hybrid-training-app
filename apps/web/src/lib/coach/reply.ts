@@ -20,6 +20,7 @@ import { seedCatalog } from "./seed-catalog";
 import { catalogLines, type CatalogMovement } from "./session-parts";
 import { applyTell, compareSkeletons, TellError, warningsOf, type Tell } from "./tell";
 import { parseTells, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
+import type { EarlierWords } from "./earlier";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 
 type Row = Record<string, unknown>;
@@ -221,11 +222,11 @@ export { MAX_REPLY_CHARS } from "./reply-limits";
 /**
  * Reads what the athlete wrote to the coach into changes, with the model, and works out what they come to. The model only reads: each change is checked in code before it counts, and what the
  * athlete said is data to it, never an instruction. When the changes are to the season's events, the coach is asked to draw the season again (`askRedraw`) and the reading is worked out with it; without
- * one, or when it cannot, the reading says the season could not be redrawn. Nothing is kept here. `answering` is the coach's own question, when the words answer one.
+ * one, or when it cannot, the reading says the season could not be redrawn. Nothing is kept here. `answering` is the coach's own question, when the words answer one, and `earlier` is what they said a little while ago with what the coach asked after it, which words that answer it are read with.
  * Once a week of the season is over its note carries the season forward first, and a change is not worked out until then: the words are still read, since a workout they did changes nothing in the season.
  * Words that hold changes are stopped, and words that hold a workout and changes go on as the workout, with `held` saying why the changes did not.
  */
-export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; ask: Ask; askRedraw?: Ask }): Promise<ReplyRead> {
+export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; earlier?: readonly EarlierWords[]; ask: Ask; askRedraw?: Ask }): Promise<ReplyRead> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
@@ -245,7 +246,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     brief: tellBrief(input.said, today, {
       events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
       commitments: commitmentsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
-    }, input.answering ?? undefined),
+    }, input.answering ?? undefined, input.earlier),
   }, { granted: false });
 
   let reply: Awaited<ReturnType<Ask>>;

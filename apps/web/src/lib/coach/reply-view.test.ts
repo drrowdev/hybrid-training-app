@@ -152,4 +152,12 @@ describe("what a reading shows", () => {
     expect(view.ahead?.weeks).toHaveLength(4);
     expect(previewViewOf({ ...record, ahead: null }, "applied", day)).toMatchObject({ status: "applied", ahead: null });
   });
+
+  it("can be put back only once it is applied, and only when it was asked to be offered", () => {
+    const record = previewRecordOf(considered({ taken: [{ kind: "weekly-hours", hours: 8 }], ahead }), [], day);
+    expect(previewViewOf(record, "applied", day, true).undoable).toBe(true);
+    for (const shown of [previewViewOf(record, "applied", day), previewViewOf(record, "applied", day, false), previewViewOf(record, "open", day, true), previewViewOf(record, "dismissed", day, true), previewViewOf(record, "undone", day, true)]) {
+      expect(shown).not.toHaveProperty("undoable");
+    }
+  });
 });

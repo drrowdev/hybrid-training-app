@@ -3,14 +3,16 @@
 import { useState, type CSSProperties, type ReactElement } from "react";
 import { IconCheck, IconWarn } from "./CoachIcons";
 import type { WorkoutLogView } from "./coach-view";
+import { UndoButton } from "./UndoButton";
 import thread from "./CoachThread.module.css";
 import styles from "./WorkoutLogCard.module.css";
 
 /** A workout the athlete told the coach, to save or to leave: the exercises as the app names them, their sets, and what the checks said. Saving writes it as a session of their own. */
-export function WorkoutLogCard({ log, onSave, onNotNow }: {
+export function WorkoutLogCard({ log, onSave, onNotNow, onUndo }: {
   log: WorkoutLogView;
   onSave: () => void | Promise<void>;
   onNotNow: () => void;
+  onUndo?: () => void | Promise<void>;
 }): ReactElement {
   const [pending, setPending] = useState(false);
 
@@ -64,9 +66,11 @@ export function WorkoutLogCard({ log, onSave, onNotNow }: {
       {log.status === "saved" && (
         <div className={thread.done}>
           <span className={thread.tick}><IconCheck /></span>
-          Saved
+          <span>Saved</span>
+          {log.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-log-undo" />}
         </div>
       )}
+      {log.status === "removed" && <div className={thread.undone} data-testid="coach-log-removed">Removed</div>}
     </article>
   );
 }

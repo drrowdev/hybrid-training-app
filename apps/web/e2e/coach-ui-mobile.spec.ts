@@ -51,6 +51,14 @@ test.describe("@mobile coach page", () => {
     await page.getByTestId("coach-apply").click();
     await expect(preview).toHaveAttribute("data-status", "applied");
     await expect(page.getByTestId("coach-apply")).toHaveCount(0);
+
+    const undo = page.getByTestId("coach-undo");
+    await expect(undo).toBeVisible();
+    expect((await undo.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    await undo.click();
+    await expect(preview).toHaveAttribute("data-status", "undone");
+    await expect(page.getByTestId("coach-undo")).toHaveCount(0);
+    await expect(page.getByTestId("coach-undone")).toBeVisible();
   });
 
   test("a change the plan cannot carry offers no Apply", async ({ page }) => {

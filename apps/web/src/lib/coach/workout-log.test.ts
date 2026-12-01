@@ -35,12 +35,13 @@ describe("reading the workout the athlete told", () => {
         ],
         cardio: [{ name: "easy ride", slug: "bike-outdoor-easy", modality: null, minutes: 20, km: 7.4 }],
       },
+      ask: [],
     });
   });
 
   it("reads a swim as cardio of its own kind with no slug, and reports a modality that is not one", () => {
     const swim = { name: "swim", slug: null, modality: "swim", minutes: 32, km: 1.5 };
-    expect(parseWorkoutLog(reply({ date: TODAY, title: "Swim", exercises: [], cardio: [swim] }))).toEqual({ draft: { date: TODAY, time: null, title: "Swim", notes: null, exercises: [], cardio: [swim] } });
+    expect(parseWorkoutLog(reply({ date: TODAY, title: "Swim", exercises: [], cardio: [swim] }))).toEqual({ draft: { date: TODAY, time: null, title: "Swim", notes: null, exercises: [], cardio: [swim] }, ask: [] });
     expect(parseWorkoutLog(reply({ date: TODAY, title: "Swim", exercises: [], cardio: [{ ...swim, modality: "swimming" }] }))).toEqual({ errors: ["cardio[0].modality is not \"swim\" or null"] });
   });
 
@@ -302,5 +303,53 @@ describe("what the reader is given", () => {
     expect(WORKOUT_LOG_SYSTEM).toContain("never a catalog movement");
     expect(WORKOUT_LOG_SYSTEM).toContain("(1500 m is 1.5)");
     expect(WORKOUT_LOG_SYSTEM).not.toMatch(/sleep|HRV|heart rate|stress/i);
+  });
+
+  it("is the same brief byte for byte without earlier words, and holds them, dated and with the coach's questions, when there are some", () => {
+    const plain = JSON.stringify({ kind: "workout-log", training: { said: "squats 3x5", today: TODAY, recent: [] } });
+    expect(JSON.stringify(workoutLogBrief("squats 3x5", TODAY, {}))).toBe(plain);
+    expect(JSON.stringify(workoutLogBrief("squats 3x5", TODAY, {}, []))).toBe(plain);
+    const brief = workoutLogBrief("100, 80", TODAY, {}, [{ on: "2026-11-23", said: "squat, bench", asked: [] }, { on: "2026-11-24", said: "squat, bench again", asked: ["What weights?"] }]);
+    expect(brief.training).toMatchObject({ said: "100, 80", earlier: [{ on: "2026-11-23", said: "squat, bench" }, { on: "2026-11-24", said: "squat, bench again", coachAsked: ["What weights?"] }] });
+    expect((brief.training as { earlier: object[] }).earlier[0]).not.toHaveProperty("coachAsked");
+  });
+});
+
+describe("what the reader asks the athlete", () => {
+  const swim = { name: "swim", slug: null, modality: "swim", minutes: 32, km: 1.5 };
+  const asked = (ask: unknown) => parseWorkoutLog(reply({ date: TODAY, title: "Swim", exercises: [], cardio: [swim], ask }));
+
+  it("is a list of at most three short questions, trimmed, and none when the reply holds no list or an empty one", () => {
+    expect(asked(["  What weights?  ", "How long?"])).toMatchObject({ ask: ["What weights?", "How long?"] });
+    for (const none of [undefined, null, []]) expect(asked(none), JSON.stringify(none)).toMatchObject({ ask: [] });
+    expect(asked(["a", "b", "c"])).toMatchObject({ ask: ["a", "b", "c"] });
+    expect(asked(["x".repeat(160)])).toMatchObject({ ask: ["x".repeat(160)] });
+  });
+
+  it.each([
+    ["more than three questions", ["a", "b", "c", "d"]], ["a question that is too long", ["x".repeat(161)]], ["a question that is empty", ["a", "  "]],
+    ["a question that is not text", ["a", 5]], ["a list that is not one", "What weights?"], ["an object", { question: "What weights?" }],
+  ])("is not read with %s, and nothing is repaired", (_what, ask) => {
+    expect(asked(ask)).toEqual({ errors: [expect.stringMatching(/^ask is not a list of at most 3 questions of 1 to 160 characters/)] });
+  });
+
+  it("tells the reader to ask what a log of this workout lacks, once, and never to fill in a number", () => {
+    expect(WORKOUT_LOG_SYSTEM).toContain('"ask":[string]');
+    expect(WORKOUT_LOG_SYSTEM).toMatch(/Ask at most once about a workout: when brief\.training\.earlier shows the coach already asked/);
+    expect(WORKOUT_LOG_SYSTEM).toMatch(/Never fill in a number they did not give/);
+  });
+});
+
+describe("a workout of exercises with no sets, reps, time or distance", () => {
+  const bare = (slug: string | null, name = "squats") => ({ name, slug, sets: [set({ reps: null, kg: null })] });
+
+  it("is said to lack the reps when that is all that keeps every exercise from being saved, and not otherwise", () => {
+    expect(check(draft({ exercises: [bare(SQUAT), bare("bench-press-flat", "bench")] }))).toMatchObject({ ok: false, kind: "unmatched", noReps: true });
+    expect(check(draft({ exercises: [bare(SQUAT), bare(null, "zercher")] }))).not.toHaveProperty("noReps");
+    expect(check(draft({ exercises: [bare(SQUAT)], cardio: [{ name: "run", slug: null, modality: null, minutes: null, km: null }] }))).not.toHaveProperty("noReps");
+  });
+
+  it("is saved for the exercises that have reps, and the others are not saved", () => {
+    expect(check(draft({ exercises: [bare(SQUAT), { name: "bench", slug: "bench-press-flat", sets: [set()] }] }))).toMatchObject({ ok: true, unmatched: ["squats"], log: { exercises: [{ slug: "bench-press-flat" }] } });
   });
 });

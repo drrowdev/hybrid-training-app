@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   const result = await applyRequest({
     today: todayYmd(profile?.timezone ?? "UTC"),
     store: coachStore(admin, user.id),
-    replies: replyStore(own, admin, user.id),
+    replies: replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY),
     readExport: async () => {
       const built = await buildPersonalExport(own, user);
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };

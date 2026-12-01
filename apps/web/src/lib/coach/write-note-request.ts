@@ -45,12 +45,16 @@ const ANSWERED_LIMIT = 6;
 const ANSWERED_READ = 30;
 const ANSWERED_DAYS = 120;
 
-/** What the athlete answered to the changes the coach proposed before, so that it does not propose again one they declined. A proposal still open, or one the plan has moved past, is no answer. */
+/** What the athlete answered to the changes the coach proposed before, so that it does not propose again one they declined. A proposal still open, or one the plan has moved past, is no answer. One they accepted and then put back is declined. */
 async function answeredChanges(replies: ReplyStore): Promise<AnsweredChange[]> {
   const since = new Date(Date.now() - ANSWERED_DAYS * 86_400_000).toISOString();
-  const kept = await replies.seasonProposals(since, ANSWERED_READ, ["approved", "rejected"]).catch(() => []);
+  const [kept, putBack] = await Promise.all([
+    replies.seasonProposals(since, ANSWERED_READ, ["approved", "rejected"]).catch(() => []),
+    replies.undone(since, ANSWERED_READ).catch(() => []),
+  ]);
+  const taken = new Set(putBack.map((entry) => entry.proposalId));
   // One that could not be applied was never the athlete's to answer.
-  return kept.filter((entry) => entry.preview.blocked === null).slice(-ANSWERED_LIMIT).map((entry): AnsweredChange => ({ proposedOn: entry.createdAt.slice(0, 10), change: entry.suggestion, answer: entry.status === "approved" ? "accepted" : "declined" }));
+  return kept.filter((entry) => entry.preview.blocked === null).slice(-ANSWERED_LIMIT).map((entry): AnsweredChange => ({ proposedOn: entry.createdAt.slice(0, 10), change: entry.suggestion, answer: entry.status === "approved" && !taken.has(entry.id) ? "accepted" : "declined" }));
 }
 
 /** How many of the layouts the athlete accepted are read for a note, newest first: the note reads the one for the week gone by. */
@@ -73,7 +77,23 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
   try {
     const notes = await store.notes(EARLIER_NOTES);
     const since = conversationSince(notes) ?? new Date(Date.now() - WORDS_DAYS * 86_400_000).toISOString();
-    return conversationOf(notes, await replies.replies(since, WORDS_READ), timezone ? localDay(timezone) : undefined);
+    // What the athlete put back is not carried into the next note: the plan is as it was before they said it, and a workout they removed was not done as saved. A message that came to two things, a change to the plan and a workout, is
+    // left out only when everything that was applied from it was put back.
+    const [said, putBack, proposed, logged] = await Promise.all([
+      replies.replies(since, WORDS_READ),
+      replies.undone(since, WORDS_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_undone_unread" })); return []; }),
+      replies.proposals(since, WORDS_READ).catch(() => []),
+      replies.logProposals(since, WORDS_READ).catch(() => []),
+    ]);
+    const back = new Set(putBack.map((entry) => entry.proposalId));
+    const applied = new Map<string, { all: number; back: number }>();
+    for (const entry of [...proposed, ...logged]) {
+      if (entry.status !== "approved" || !entry.statementId) continue;
+      const tally = applied.get(entry.statementId) ?? { all: 0, back: 0 };
+      applied.set(entry.statementId, { all: tally.all + 1, back: tally.back + (back.has(entry.id) ? 1 : 0) });
+    }
+    const taken = new Set([...applied].flatMap(([statementId, tally]) => (tally.back === tally.all ? [statementId] : [])));
+    return conversationOf(notes, said.filter((reply) => !taken.has(reply.id)), timezone ? localDay(timezone) : undefined);
   } catch {
     console.warn(JSON.stringify({ event: "coach_conversation_unread" }));
     return null;
