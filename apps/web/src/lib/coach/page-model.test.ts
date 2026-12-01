@@ -231,16 +231,16 @@ describe("what the athlete has written since the newest note", () => {
   // What was written since the note is above it: the newest first, each message with what came of it.
   const after = (model: ReturnType<typeof coachPageOf>) => model.thread.slice(0, model.thread.findIndex((item) => item.id.startsWith("day-")));
 
-  it("is the words and what came of each, above the note, the newest first", () => {
+  it("is the words and what came of each, above the note, the newest first, with what came of the words above them", () => {
     const model = page({ replies: [reply("a", { quote: "Why?" }), reply("b", { recordedAt: "2027-01-26T19:01:00Z" }), reply("c", { recordedAt: "2027-01-26T19:02:00Z" })], proposals: [proposal("a"), proposal("b", { status: "approved" })], nothings: [nothing("c", [{ tone: "ask", text: "When does it start?" }])] });
     expect(after(model).map((item) => [item.kind, item.id])).toEqual([
-      ["athlete", "reply-c"], ["notice", "nothing-o-c-0"], ["athlete", "reply-b"], ["preview", "p-b"], ["athlete", "reply-a"], ["preview", "p-a"],
+      ["notice", "nothing-o-c-0"], ["athlete", "reply-c"], ["preview", "p-b"], ["athlete", "reply-b"], ["preview", "p-a"], ["athlete", "reply-a"],
     ]);
     expect(after(model).find((item) => item.id === "reply-a")).toMatchObject({ kind: "athlete", text: "words a", quote: "Why?" });
   });
 
   it("is a change still to be decided only while the plan is what it was worked out from, and applied or dismissed once it was", () => {
-    const status = (over: Partial<StoredProposal>) => (after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] }))[1] as { preview: { status: string } }).preview.status;
+    const status = (over: Partial<StoredProposal>) => (after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] }))[0] as { preview: { status: string } }).preview.status;
     expect(status({})).toBe("open");
     expect(status({ status: "approved" })).toBe("applied");
     expect(status({ status: "rejected" })).toBe("dismissed");
@@ -248,9 +248,9 @@ describe("what the athlete has written since the newest note", () => {
 
   it("says the plan has changed, and offers nothing to apply, when what it was worked out from has moved on", () => {
     for (const over of [{ basis: "r2:abc" }, { status: "stale" as const }, { status: "superseded" as const }]) {
-      expect(after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] })).map((item) => item.kind), JSON.stringify(over)).toEqual(["athlete", "notice"]);
+      expect(after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] })).map((item) => item.kind), JSON.stringify(over)).toEqual(["notice", "athlete"]);
     }
-    expect(after(page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { basis: null }))[1]).toMatchObject({ kind: "notice", text: STALE_REPLY });
+    expect(after(page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { basis: null }))[0]).toMatchObject({ kind: "notice", text: STALE_REPLY });
   });
 
   it("says in a line why nothing changes, and that nothing does when there is no reason to give", () => {
@@ -287,9 +287,18 @@ describe("what the athlete has written since the newest note", () => {
     expect(kinds(page({ replies: [reply("a")], proposals: [], nothings: [] }))).toEqual(["athlete", "divider", "note"]);
   });
 
+  it("reads from the top as the newest first throughout: the card made from an answer, the answer, the question the coach asked, and the words it asked about", () => {
+    const first = reply("a", { text: "Yesterday I did\nBar muscle-ups 5x3\nMeadow Row with 20kg plate" });
+    const answer = reply("b", { text: "10 reps per side", recordedAt: "2027-01-26T19:05:00Z" });
+    const set = { reps: 10, kg: 20, seconds: null, metres: null, rpe: null };
+    const card: StoredLogProposal = { id: "l-b", statementId: "b", createdAt: "2027-01-26T19:05:01Z", status: "pending", basis: "log:2027-01-26", hash: "h", unmatched: ["Bar muscle-ups"], warnings: [], log: { date: "2027-01-26", time: null, title: "Strength workout", exercises: [{ slug: "meadows-row", sets: [set] }], cardio: [], notes: null } };
+    const model = page({ replies: [first, answer], proposals: [], nothings: [nothing("a", [{ tone: "ask", text: "How many sets and reps did you do for Meadow Row?" }])], logProposals: [card] });
+    expect(after(model).map((item) => [item.kind, item.id])).toEqual([["log", "l-b"], ["athlete", "reply-b"], ["notice", "nothing-o-a-0"], ["athlete", "reply-a"]]);
+  });
+
   it("is shown when no note has been written yet", () => {
     const model = page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { notes: [], seen: null });
-    expect(model.thread.map((item) => item.kind)).toEqual(["athlete", "preview"]);
+    expect(model.thread.map((item) => item.kind)).toEqual(["preview", "athlete"]);
   });
 
   it("leaves the thread as it was when there is no conversation to show", () => {
@@ -560,8 +569,8 @@ describe("a workout the athlete told the coach, on the page", () => {
   // What was written since the note is above it: the newest first, each message with what came of it.
   const after = (model: ReturnType<typeof coachPageOf>) => model.thread.slice(0, model.thread.findIndex((item) => item.id.startsWith("day-")));
 
-  it("is the card after the words, with what each exercise is called in the app, its sets, what is not saved, what the checks said and the day", () => {
-    const [said, card] = after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a")] }));
+  it("is the card above the words, with what each exercise is called in the app, its sets, what is not saved, what the checks said and the day", () => {
+    const [card, said] = after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a")] }));
     expect(said).toMatchObject({ kind: "athlete", id: "reply-a" });
     expect(card).toEqual({
       kind: "log", id: "l-a", log: {
@@ -572,7 +581,7 @@ describe("a workout the athlete told the coach, on the page", () => {
   });
 
   it("is open, saved or dismissed as it was decided, and names an earlier day as the athlete reads it", () => {
-    const card = (over: Partial<StoredLogProposal>, conversation: Partial<Conversation> = {}) => after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", over)], ...conversation }))[1] as { log: { status: string; dateLabel: string } } | undefined;
+    const card = (over: Partial<StoredLogProposal>, conversation: Partial<Conversation> = {}) => after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", over)], ...conversation })).find((item) => item.kind === "log") as { log: { status: string; dateLabel: string } } | undefined;
     expect(card({ status: "approved" })?.log.status).toBe("saved");
     expect(card({ status: "rejected" })?.log.status).toBe("dismissed");
     expect(card({ log: { ...workout("a").log, date: "2027-01-24" } })?.log.dateLabel).toBe("on 2027-01-24");
@@ -580,27 +589,27 @@ describe("a workout the athlete told the coach, on the page", () => {
   });
 
   it("says it can no longer be saved when it was found stale, and offers nothing to save", () => {
-    expect(after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", { status: "stale" })] })).map((item) => [item.kind, (item as { text?: string }).text])).toEqual([["athlete", "words a"], ["notice", STALE_LOG]]);
+    expect(after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", { status: "stale" })] })).map((item) => [item.kind, (item as { text?: string }).text])).toEqual([["notice", STALE_LOG], ["athlete", "words a"]]);
   });
 
   it("is open whatever the plan has become, since saving it does not touch the plan", () => {
     for (const basis of [null, "r2:other"]) {
-      expect((after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a")] }, { basis }))[1] as { log: { status: string } }).log.status, String(basis)).toBe("open");
+      expect((after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a")] }, { basis }))[0] as { log: { status: string } }).log.status, String(basis)).toBe("open");
     }
   });
 
   it("shows what the watch said of it only once it is saved, on the athlete's own clock", () => {
     const watch = { modality: "strength", startedAt: "2027-01-26T17:32:00.000Z", minutes: 58 };
-    const logs = (status: StoredLogProposal["status"]) => (after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", { status })], saved: [saved("l-a", watch)] }, { labels: { ...labels, time: (iso) => `at ${iso.slice(11, 16)}` } }))[1] as { log: { watch: string | null } }).log.watch;
+    const logs = (status: StoredLogProposal["status"]) => (after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", { status })], saved: [saved("l-a", watch)] }, { labels: { ...labels, time: (iso) => `at ${iso.slice(11, 16)}` } }))[0] as { log: { watch: string | null } }).log.watch;
     expect(logs("approved")).toBe("strength at 17:32, 58 min");
     expect(logs("pending")).toBeNull();
-    expect((after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", { status: "approved" })], saved: [saved("l-a")] }))[1] as { log: { watch: string | null } }).log.watch).toBeNull();
+    expect((after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", { status: "approved" })], saved: [saved("l-a")] }))[0] as { log: { watch: string | null } }).log.watch).toBeNull();
   });
 
-  it("comes after the change the same words came to, and each card is for the words it was made from; the later words are first", () => {
+  it("is above the change the same words came to, and each card is for the words it was made from; the later words are first", () => {
     const change: StoredProposal = { id: "p-a", statementId: "a", createdAt: "2027-01-26T19:00:01Z", status: "pending", basis: BASIS, tells: [{ kind: "note", text: "x" }], preview: { title: "Note", lines: [], blocked: null, ahead: null, fact: null } };
     const later = { ...reply("b"), recordedAt: "2027-01-26T19:05:00Z" };
-    expect(after(page({ replies: [reply("a"), later], proposals: [change], nothings: [], logProposals: [workout("a"), workout("b")] })).map((item) => item.id)).toEqual(["reply-b", "l-b", "reply-a", "p-a", "l-a"]);
+    expect(after(page({ replies: [reply("a"), later], proposals: [change], nothings: [], logProposals: [workout("a"), workout("b")] })).map((item) => item.id)).toEqual(["l-b", "reply-b", "p-a", "l-a", "reply-a"]);
     expect(after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("other")] })).map((item) => item.id)).toEqual(["reply-a"]);
   });
 });
