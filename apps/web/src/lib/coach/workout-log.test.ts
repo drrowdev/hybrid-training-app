@@ -121,17 +121,86 @@ describe("checking the workout against what a workout can be", () => {
     expect(checkWorkoutLog(draft({ date: "2026-11-31" }), facts)).toMatchObject({ ok: false, kind: "refused" });
   });
 
-  it("does not save what is not in the catalog, shows it in their words, and saves the rest (DC-K4: shown, not blocked)", () => {
+  it("does not save what is not in the catalog or has no figures, says which, and saves the rest (DC-K4: shown, not blocked)", () => {
     const checked = check(draft({
       exercises: [
         { name: "zercher squats", slug: null, sets: [set()] }, { name: "bent squats", slug: "not-a-movement", sets: [set()] }, { name: "no reps", slug: SQUAT, sets: [set({ reps: null })] }, { name: "squats", slug: SQUAT, sets: [set()] },
       ],
       cardio: [{ name: "swim", slug: "swim-easy", minutes: 30, km: 1 }, { name: "ride", slug: "bike-outdoor-easy", minutes: null, km: 20 }, { name: "run", slug: "run-easy-z2", minutes: 30, km: 5 }, { name: "mystery", slug: null, minutes: 30, km: null }],
     }));
-    expect(checked).toMatchObject({ ok: true, unmatched: ["zercher squats", "bent squats", "no reps", "swim", "ride", "mystery"] });
+    expect(checked).toMatchObject({ ok: true, unmatched: ["zercher squats 3 \u00d7 5 \u00b7 100 kg", "bent squats 3 \u00d7 5 \u00b7 100 kg", "swim 30 min 1 km", "mystery 30 min"], incomplete: ["no reps", "ride 20 km"] });
     if (!checked.ok) return;
     expect(checked.log.exercises.map((entry) => entry.slug)).toEqual([SQUAT]);
     expect(checked.log.cardio).toEqual([{ slug: "run-easy-z2", modality: "run", minutes: 30, km: 5 }]);
+  });
+
+  it("writes what is not saved into the notes with its figures, ahead of what the model noted, and leaves the notes alone when all of it is saved", () => {
+    const notes = (workout: WorkoutLogDraft) => { const checked = check(workout); return checked.ok ? checked.log.notes : "refused"; };
+    const muscleUps = { name: "Bar muscle-ups", slug: null, sets: [set({ count: 5, reps: 3, kg: null })] };
+    expect(notes(draft({ notes: "Felt strong", exercises: [muscleUps, { name: "Face pulls", slug: SQUAT, sets: [set({ reps: null })] }, ...draft().exercises] }))).toBe("Not in the movement library: Bar muscle-ups 5 \u00d7 3. No sets or minutes given: Face pulls. Felt strong");
+    expect(notes(draft({ notes: "Felt strong" }))).toBe("Felt strong");
+    expect(notes(draft())).toBeNull();
+    expect(notes(draft({ exercises: [muscleUps, ...draft().exercises] }))).toBe("Not in the movement library: Bar muscle-ups 5 \u00d7 3.");
+  });
+
+  it("is changed by one input: the same exercise is in the notes when the library has no slug for it, and saved as sets when it has", () => {
+    const named = (slug: string | null) => check(draft({ exercises: [...draft().exercises, { name: "Meadows row", slug, sets: [set({ count: 3, reps: 10, kg: 20 })] }] }));
+    expect(named("meadows-row")).toMatchObject({ ok: true, unmatched: [], log: { notes: null, exercises: [{ slug: SQUAT }, { slug: "meadows-row" }] } });
+    expect(named(null)).toMatchObject({ ok: true, unmatched: ["Meadows row 3 \u00d7 10 \u00b7 20 kg"], log: { notes: "Not in the movement library: Meadows row 3 \u00d7 10 \u00b7 20 kg.", exercises: [{ slug: SQUAT }] } });
+  });
+
+  it("saves the four movements the library lacked once they are in it, each with its sets", () => {
+    const named = (slug: string | null) => check(draft({ exercises: [
+      { name: "Bar muscle-ups", slug: slug && "bar-muscle-up", sets: [set({ count: 5, reps: 3, kg: null })] },
+      { name: "LU Raises", slug: slug && "lu-raise", sets: [set({ count: 3, reps: 10, kg: 5 })] },
+      { name: "GHD half-moon rotations", slug: slug && "ghd-half-moon-rotation", sets: [set({ count: 3, reps: 8, kg: null })] },
+      { name: "Reverse curls", slug: slug && "reverse-curl-db", sets: [set({ count: 3, reps: 12, kg: 10 })] },
+    ] }));
+    expect(named(null)).toMatchObject({ ok: false, kind: "unmatched" });
+    const saved = named("in-library");
+    expect(saved).toMatchObject({ ok: true, unmatched: [], incomplete: [], log: { notes: null, exercises: [{ slug: "bar-muscle-up" }, { slug: "lu-raise" }, { slug: "ghd-half-moon-rotation" }, { slug: "reverse-curl-db" }] } });
+  });
+
+  it("keeps what is not saved when the notes are too long, and cuts the model's own note first", () => {
+    const long = "x".repeat(480);
+    const checked = check(draft({ notes: long, exercises: [{ name: "Lu raises", slug: null, sets: [set({ count: 4, reps: 8, kg: 5 })] }, ...draft().exercises] }));
+    const notes = checked.ok ? checked.log.notes ?? "" : "";
+    expect(notes.length).toBeLessThanOrEqual(500);
+    expect(notes.startsWith("Not in the movement library: Lu raises 4 \u00d7 8 \u00b7 5 kg.")).toBe(true);
+    expect(notes.endsWith("\u2026")).toBe(true);
+    const many = check(draft({ exercises: [...Array.from({ length: 30 }, (_, i) => ({ name: `Unknown movement number ${i}`, slug: null, sets: [set()] })), ...draft().exercises] }));
+    const manyNotes = many.ok ? many.log.notes ?? "" : "";
+    expect(manyNotes.length).toBeLessThanOrEqual(500);
+    expect(manyNotes).toMatch(/^Not in the movement library: Unknown movement number 0 3 \u00d7 5 \u00b7 100 kg, /);
+    expect(manyNotes.endsWith(" kg\u2026")).toBe(true);
+  });
+
+  it("is cut at 501 characters and not at 500", () => {
+    const lead = "Not in the movement library: Lu raises 4 \u00d7 8 \u00b7 5 kg. ";
+    const told = (pad: number) => { const checked = check(draft({ notes: "x".repeat(pad), exercises: [{ name: "Lu raises", slug: null, sets: [set({ count: 4, reps: 8, kg: 5 })] }, ...draft().exercises] })); return checked.ok ? checked.log.notes ?? "" : ""; };
+    expect(told(500 - lead.length)).toHaveLength(500);
+    expect(told(500 - lead.length).endsWith("\u2026")).toBe(false);
+    expect(told(501 - lead.length)).toHaveLength(53);
+    expect(told(501 - lead.length).endsWith("kg.\u2026")).toBe(true);
+    const unbroken = check(draft({ notes: "x".repeat(600) }));
+    expect(unbroken.ok && unbroken.log.notes).toHaveLength(500);
+  });
+
+  it("says in which line an exercise without sets, a swim without minutes and an exercise the library lacks each go", () => {
+    const bare = { name: "face pulls", slug: "face-pull", sets: [set({ reps: null, kg: null })] };
+    const gap = { name: "zercher", slug: null, sets: [set({ reps: null, kg: null })] };
+    const swim = { name: "swim", slug: null, modality: "swim" as const, minutes: null, km: 1.5 };
+    const checked = check(draft({ exercises: [bare, gap, ...draft().exercises], cardio: [swim, { name: "ride", slug: "bike-outdoor-easy", minutes: 20, km: null }] }));
+    expect(checked).toMatchObject({ ok: true, unmatched: ["zercher"], incomplete: ["face pulls", "swim 1.5 km"] });
+    expect(checked.ok && checked.log.cardio).toEqual([{ slug: "bike-outdoor-easy", modality: "bike", minutes: 20, km: null }]);
+    expect(check(draft({ exercises: [bare, gap] }))).toMatchObject({ ok: false, reasons: ["2 entries matched nothing in the catalog"] });
+  });
+
+  it("does not change what the workout is: the hash is the same with or without what is not saved, and the same whatever the notes", () => {
+    const withGaps = check(draft({ exercises: [...draft().exercises, { name: "Lu raises", slug: null, sets: [set()] }] }));
+    const without = check(draft());
+    expect(withGaps.ok && without.ok).toBe(true);
+    if (withGaps.ok && without.ok) expect(workoutHashOf(withGaps.log)).toBe(workoutHashOf(without.log));
   });
 
   it("saves a swim as cardio with no movement, with the minutes and the kilometres, and not what the model said of its slug; a swim with no minutes, or one filed as a cardio movement, is not saved", () => {
@@ -160,7 +229,7 @@ describe("checking the workout against what a workout can be", () => {
 
   it("does not save a cardio movement as sets, in their words, and saves it as cardio when it is there; a strength movement under cardio is not saved either", () => {
     const checked = check(draft({ exercises: [{ name: "easy ride", slug: "bike-outdoor-easy", sets: [set({ count: 1, reps: null, kg: null, metres: 7400 })] }, { name: "row", slug: "row-erg", sets: [set({ count: 1, reps: null, kg: null, metres: 500 })] }, { name: "squats", slug: SQUAT, sets: [set()] }] }));
-    expect(checked).toMatchObject({ ok: true, unmatched: ["easy ride", "row"] });
+    expect(checked).toMatchObject({ ok: true, unmatched: ["easy ride 7.4 km", "row 500 m"] });
     expect(checked.ok && checked.log.exercises.map((entry) => entry.slug)).toEqual([SQUAT]);
     expect(check(draft({ exercises: [{ name: "easy ride", slug: "bike-outdoor-easy", sets: [set({ count: 1, reps: null, kg: null, metres: 7400 })] }] }))).toMatchObject({ ok: false, kind: "unmatched" });
     expect(check(draft({ exercises: [], cardio: [{ name: "squats", slug: SQUAT, minutes: 20, km: null }] }))).toMatchObject({ ok: false, kind: "unmatched" });
@@ -288,7 +357,7 @@ describe("a workout that is kept and read back", () => {
     expect(logProblems(log, catalog.filter((entry) => entry.slug !== SQUAT))).toEqual(["exercises[0] is not in the catalog"]);
     const checked = check(draft(), RECORD, catalog.filter((entry) => entry.slug !== SQUAT));
     expect(checked).toMatchObject({ ok: false, kind: "unmatched" });
-    expect(check(draft({ exercises: [...draft().exercises, { name: "plank", slug: "plank", sets: [set({ reps: null, kg: null, seconds: 30 })] }] }), RECORD, catalog.filter((entry) => entry.slug !== SQUAT))).toMatchObject({ ok: true, unmatched: ["squats"] });
+    expect(check(draft({ exercises: [...draft().exercises, { name: "plank", slug: "plank", sets: [set({ reps: null, kg: null, seconds: 30 })] }] }), RECORD, catalog.filter((entry) => entry.slug !== SQUAT))).toMatchObject({ ok: true, unmatched: ["squats 3 \u00d7 5 \u00b7 100 kg"] });
   });
 });
 
@@ -349,7 +418,7 @@ describe("a workout of exercises with no sets, reps, time or distance", () => {
     expect(check(draft({ exercises: [bare(SQUAT)], cardio: [{ name: "run", slug: null, modality: null, minutes: null, km: null }] }))).not.toHaveProperty("noReps");
   });
 
-  it("is saved for the exercises that have reps, and the others are not saved", () => {
-    expect(check(draft({ exercises: [bare(SQUAT), { name: "bench", slug: "bench-press-flat", sets: [set()] }] }))).toMatchObject({ ok: true, unmatched: ["squats"], log: { exercises: [{ slug: "bench-press-flat" }] } });
+  it("is saved for the exercises that have reps, and the others are said to have none", () => {
+    expect(check(draft({ exercises: [bare(SQUAT), { name: "bench", slug: "bench-press-flat", sets: [set()] }] }))).toMatchObject({ ok: true, unmatched: [], incomplete: ["squats"], log: { exercises: [{ slug: "bench-press-flat" }] } });
   });
 });

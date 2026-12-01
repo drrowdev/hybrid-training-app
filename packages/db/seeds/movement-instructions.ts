@@ -12,6 +12,7 @@
  */
 
 import { LIBRARY_ADDITION_INSTRUCTIONS } from "./movement-instructions-library-additions";
+import { LIBRARY_ADDITION_INSTRUCTIONS_2 } from "./movement-instructions-library-additions-2";
 
 export type MovementInstructionSeed = {
   slug: string;
@@ -3412,4 +3413,5 @@ export const MOVEMENT_INSTRUCTIONS: MovementInstructionSeed[] = [
     commonMistakes: ["Bending at the hips to shorten the lever."],
   },
   ...LIBRARY_ADDITION_INSTRUCTIONS,
+  ...LIBRARY_ADDITION_INSTRUCTIONS_2,
 ];

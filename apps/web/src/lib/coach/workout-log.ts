@@ -1,3 +1,4 @@
+import { setsText } from "@/components/coach/coach-view";
 import { addDaysToYmd } from "../dates";
 import { earlierOf, type EarlierWords } from "./earlier";
 import { LAST_DONE_KEPT, LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
@@ -157,7 +158,7 @@ export function parseWorkoutLog(reply: string): { draft: WorkoutLogDraft; ask: s
 export type LogFacts = { today: string; catalog: readonly CatalogMovement[]; lastDone: LastDoneMap; name?: (slug: string) => string | undefined };
 
 export type CheckedLog =
-  | { ok: true; log: WorkoutLog; /** What they said of an exercise that is not saved, in their words. */ unmatched: string[]; warnings: string[] }
+  | { ok: true; log: WorkoutLog; /** What they said of an exercise or cardio entry that is not a movement of the library, each with its figures. */ unmatched: string[]; /** What is a movement of the library and has no sets, reps or minutes. */ incomplete: string[]; warnings: string[] }
   /** `refused`: what was read is out of bounds or not a workout; `unmatched`: it is well formed and none of it is in the catalog. `reasons` hold counts and codes, never the athlete's words. */
   | { ok: false; kind: "refused" | "unmatched"; reasons: string[]; /** Nothing is saved only because every cardio entry has no minutes. */ noMinutes?: true; /** Nothing is saved only because no exercise has reps, a time or a distance. */ noReps?: true };
 
@@ -168,6 +169,25 @@ const kgText = (kg: number): string => String(Math.round(kg * 100) / 100);
 const dayInWindow = (date: string, today: string): boolean => isCalendarDay(date) && date <= today && date >= addDaysToYmd(today, -LOG_WINDOW_DAYS);
 
 const sizeOf = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).length;
+
+/** What a cardio entry the athlete told is, as a line: its name in their words and the minutes and kilometres they gave. */
+const cardioLine = (entry: DraftCardio): string => [entry.name, entry.minutes !== null ? `${entry.minutes} min` : null, entry.km !== null ? `${entry.km} km` : null].filter((part) => part !== null).join(" ");
+
+/**
+ * The notes a saved workout carries: what is not saved as sets or cardio, so that nothing the athlete told is lost from the record of the day, then what the model noted. Null when there is nothing to say, so that a workout with
+ * all its exercises in the library has the notes it always had. What does not fit is cut at the last whole entry and ends in an ellipsis, so that it is the model's note that is cut first.
+ */
+function notesOf(notes: string | null, unmatched: readonly string[], incomplete: readonly string[]): string | null {
+  const left = (label: string, entries: readonly string[]): string | null => (entries.length > 0 ? `${label}: ${entries.join(", ")}.` : null);
+  const joined = [left("Not in the movement library", unmatched), left("No sets or minutes given", incomplete), notes].filter((part): part is string => part !== null).join(" ");
+  if (joined === "") return null;
+  if (joined.length <= NOTES_CHARS) return joined;
+  const cut = joined.slice(0, NOTES_CHARS - 1);
+  const comma = cut.lastIndexOf(", ");
+  const stop = cut.lastIndexOf(". ");
+  const end = Math.max(comma, stop >= 0 ? stop + 1 : -1);
+  return `${end > 0 ? cut.slice(0, end) : cut}\u2026`;
+}
 
 /** The heaviest load of each movement among the sets of a log. */
 function heaviestOf(exercises: readonly LoggedExercise[]): Map<string, number> {
@@ -192,8 +212,9 @@ export function logWarnings(exercises: readonly LoggedExercise[], done: LastDone
 
 /**
  * Holds a draft to what a workout can be and works out what is saved of it. Refused, with the reason in `reasons` and nothing else kept: no exercise or cardio entry, a day outside the window, a figure out of bounds, too many
- * exercises or sets, or a log too large to keep. Not refused: an exercise that is not a catalog movement or is one of the cardio movements, a cardio entry that is not a swim or one of the app's cardio movements or has no minutes, and a set with no reps, time or distance
- * go to `unmatched`, in their words, and are not saved. The sets are expanded from groups and the rest is the athlete's: no number is filled in. Pure.
+ * exercises or sets, or a log too large to keep. Not refused: an exercise that is not a catalog movement or is one of the cardio movements, or a cardio entry that is not a swim or one of the app's cardio movements, goes to `unmatched`, and an exercise
+ * with no set that holds a rep, a time or a distance, or a cardio entry with no minutes, to `incomplete`. Neither is saved as sets or cardio: each is written into the notes of the workout with the figures the athlete gave, so that nothing they told is lost from their record
+ * of the day. The sets are expanded from groups and the rest is the athlete's: no number is filled in. Pure.
  */
 export function checkWorkoutLog(draft: WorkoutLogDraft, facts: LogFacts): CheckedLog {
   const refused: string[] = [];
@@ -223,6 +244,7 @@ export function checkWorkoutLog(draft: WorkoutLogDraft, facts: LogFacts): Checke
   const bySlug = new Map(facts.catalog.map((entry) => [entry.slug, entry]));
   const nameOf = (slug: string): string => facts.name?.(slug) ?? bySlug.get(slug)?.displayName ?? readableSlug(slug);
   const unmatched: string[] = [];
+  const incomplete: string[] = [];
   const exercises: LoggedExercise[] = [];
   // Whether the only thing keeping every exercise from being saved is that no set of it has reps, a time or a distance.
   let onlyFiguresMissing = draft.exercises.length > 0 && draft.cardio.length === 0;
@@ -233,7 +255,8 @@ export function checkWorkoutLog(draft: WorkoutLogDraft, facts: LogFacts): Checke
     const sets = exercise.sets.flatMap((set) => Array.from({ length: set.count }, (): LoggedSet => ({ reps: set.reps, kg: set.kg, seconds: set.seconds, metres: set.metres, rpe: set.rpe })));
     // A set that holds no reps, time or distance is not a set the app can record.
     const noFigures = sets.some((set) => set.reps === null && set.seconds === null && set.metres === null);
-    if (!known || noFigures) unmatched.push(exercise.name);
+    if (!known) unmatched.push(noFigures ? exercise.name : `${exercise.name} ${setsText(sets)}`);
+    else if (noFigures) incomplete.push(exercise.name);
     else exercises.push({ slug: exercise.slug!, sets });
     if (!known || !noFigures) onlyFiguresMissing = false;
   }
@@ -242,19 +265,21 @@ export function checkWorkoutLog(draft: WorkoutLogDraft, facts: LogFacts): Checke
     const modality = entry.slug !== null ? bySlug.get(entry.slug)?.modality ?? null : null;
     if (entry.modality === "swim") {
       // A swim has no catalog movement: a slug the model gave with it is not kept, unless it names one of the cardio movements, which a swim is not.
-      if (entry.minutes === null || cardioModality(modality) !== null) unmatched.push(entry.name);
+      if (entry.minutes === null) incomplete.push(cardioLine(entry));
+      else if (cardioModality(modality) !== null) unmatched.push(cardioLine(entry));
       else cardio.push({ slug: null, modality: "swim", minutes: entry.minutes, km: entry.km });
-    } else if (entry.slug === null || cardioModality(modality) === null || entry.minutes === null) unmatched.push(entry.name);
+    } else if (entry.slug === null || cardioModality(modality) === null) unmatched.push(cardioLine(entry));
+    else if (entry.minutes === null) incomplete.push(cardioLine(entry));
     else cardio.push({ slug: entry.slug, modality: modality as CardioModality, minutes: entry.minutes, km: entry.km });
   }
   if (exercises.length + cardio.length === 0) {
     const noMinutes = draft.exercises.length === 0 && draft.cardio.every((entry) => entry.minutes === null);
-    return { ok: false, kind: "unmatched", reasons: [`${unmatched.length} entries matched nothing in the catalog`], ...(noMinutes ? { noMinutes: true as const } : {}), ...(onlyFiguresMissing ? { noReps: true as const } : {}) };
+    return { ok: false, kind: "unmatched", reasons: [`${unmatched.length + incomplete.length} entries matched nothing in the catalog`], ...(noMinutes ? { noMinutes: true as const } : {}), ...(onlyFiguresMissing ? { noReps: true as const } : {}) };
   }
 
-  const log: WorkoutLog = { date: draft.date, time: draft.time, title: draft.title, exercises, cardio, notes: draft.notes };
+  const log: WorkoutLog = { date: draft.date, time: draft.time, title: draft.title, exercises, cardio, notes: notesOf(draft.notes, unmatched, incomplete) };
   if (sizeOf(log) > MAX_LOG_BYTES) return { ok: false, kind: "refused", reasons: [`the log is larger than ${MAX_LOG_BYTES} bytes`] };
-  return { ok: true, log, unmatched, warnings: logWarnings(exercises, facts.lastDone, nameOf) };
+  return { ok: true, log, unmatched, incomplete, warnings: logWarnings(exercises, facts.lastDone, nameOf) };
 }
 
 /** What stops a stored log from being saved as it is: the same bounds as a draft's, and that every movement is in the catalog and every cardio entry is one of the app's. Empty when nothing does. */

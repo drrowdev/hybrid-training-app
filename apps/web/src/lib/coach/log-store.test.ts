@@ -12,7 +12,7 @@ const log = (over: Partial<WorkoutLog> = {}): WorkoutLog => ({
   date: "2026-11-24", time: null, title: "Lower body",
   exercises: [{ slug: "back-squat-high-bar", sets: [1, 2, 3].map(() => ({ reps: 5, kg: 100, seconds: null, metres: null, rpe: null })) }], cardio: [], notes: null, ...over,
 });
-const kept = (over: Record<string, unknown> = {}) => ({ log: log(), unmatched: ["zercher squats"], warnings: ["A warning."], statementId: "statement-1", costUsd: 0.04, ...over });
+const kept = (over: Record<string, unknown> = {}) => ({ log: log(), unmatched: ["zercher squats 3 \u00d7 5"], incomplete: ["face pulls"], warnings: ["A warning."], statementId: "statement-1", costUsd: 0.04, ...over });
 const tell: Tell = { kind: "unavailable", modality: "strength", from: "2026-12-07", until: "2026-12-13" };
 const preview: PreviewRecord = { title: "Plan change", lines: [], blocked: null, fact: null, ahead: null };
 
@@ -26,11 +26,11 @@ describe("a workout the athlete told the coach, as it is kept", () => {
     const { store, tables } = setup();
     const made = await store.keepLog(kept());
     expect(tables["coach_proposals"]).toHaveLength(1);
-    expect(tables["coach_proposals"]![0]).toMatchObject({ user_id: A, basis: "log:2026-11-24", status: "pending", items: [{ kind: "log", statementId: "statement-1", hash: workoutHashOf(log()), log: log(), unmatched: ["zercher squats"], warnings: ["A warning."] }] });
+    expect(tables["coach_proposals"]![0]).toMatchObject({ user_id: A, basis: "log:2026-11-24", status: "pending", items: [{ kind: "log", statementId: "statement-1", hash: workoutHashOf(log()), log: log(), unmatched: ["zercher squats 3 \u00d7 5"], incomplete: ["face pulls"], warnings: ["A warning."] }] });
     expect(String(tables["coach_proposals"]![0]!["digest"])).toMatch(/^[a-f0-9]{64}$/);
     expect(tables["coach_memory"]!.map((row) => [row["kind"], row["source"], row["data"]])).toEqual([["action", "app", { costUsd: 0.04, for: "reply" }]]);
     expect(made).toEqual({ proposalId: tables["coach_proposals"]![0]!["id"] });
-    expect(await store.logProposals(SINCE, 10)).toEqual([expect.objectContaining({ id: made.proposalId, status: "pending", statementId: "statement-1", basis: "log:2026-11-24", log: log(), unmatched: ["zercher squats"], warnings: ["A warning."] })]);
+    expect(await store.logProposals(SINCE, 10)).toEqual([expect.objectContaining({ id: made.proposalId, status: "pending", statementId: "statement-1", basis: "log:2026-11-24", log: log(), unmatched: ["zercher squats 3 \u00d7 5"], incomplete: ["face pulls"], warnings: ["A warning."] })]);
     expect((await store.logProposal(made.proposalId))?.log).toEqual(log());
   });
 
@@ -110,6 +110,15 @@ describe("a workout the athlete told the coach, as it is kept", () => {
     expect(await store.logProposals(SINCE, 10)).toEqual([]);
     expect(await store.weekProposals(SINCE, 10)).toEqual([]);
     expect(await store.proposals(SINCE, 10)).toEqual([]);
+  });
+
+  it("is read with nothing left out when it was kept before there was a line for what has no sets", async () => {
+    const { store, tables } = setup();
+    await store.keepLog(kept());
+    const item = (tables["coach_proposals"]![0]!["items"] as Record<string, unknown>[])[0]!;
+    delete item["incomplete"];
+    expect(parseLogProposal(tables["coach_proposals"]![0])).toMatchObject({ unmatched: ["zercher squats 3 \u00d7 5"], incomplete: [] });
+    expect(await store.logProposals(SINCE, 10)).toEqual([expect.objectContaining({ incomplete: [] })]);
   });
 
   it("does not crowd out the changes the athlete's words came to", async () => {

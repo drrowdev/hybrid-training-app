@@ -42,7 +42,8 @@ export function WorkoutLogCard({ log, onSave, onNotNow, onUndo }: {
         ))}
       </ul>
 
-      {log.notSaved.length > 0 && <p className={thread.unmatched} data-testid="coach-log-unmatched">Not saved: {log.notSaved.join(", ")}</p>}
+      {log.notInLibrary.length > 0 && <p className={thread.unmatched} data-testid="coach-log-unmatched">Not in the library, added to the notes: {log.notInLibrary.join(", ")}</p>}
+      {log.incomplete.length > 0 && <p className={thread.unmatched} data-testid="coach-log-incomplete">No sets or minutes, added to the notes: {log.incomplete.join(", ")}</p>}
       {log.warnings.length > 0 && (
         <ul className={`${thread.lines} ${styles.warnings}`}>
           {log.warnings.map((warning, i) => (

@@ -291,7 +291,7 @@ describe("what the athlete has written since the newest note", () => {
     const first = reply("a", { text: "Yesterday I did\nBar muscle-ups 5x3\nMeadow Row with 20kg plate" });
     const answer = reply("b", { text: "10 reps per side", recordedAt: "2027-01-26T19:05:00Z" });
     const set = { reps: 10, kg: 20, seconds: null, metres: null, rpe: null };
-    const card: StoredLogProposal = { id: "l-b", statementId: "b", createdAt: "2027-01-26T19:05:01Z", status: "pending", basis: "log:2027-01-26", hash: "h", unmatched: ["Bar muscle-ups"], warnings: [], log: { date: "2027-01-26", time: null, title: "Strength workout", exercises: [{ slug: "meadows-row", sets: [set] }], cardio: [], notes: null } };
+    const card: StoredLogProposal = { id: "l-b", statementId: "b", createdAt: "2027-01-26T19:05:01Z", status: "pending", basis: "log:2027-01-26", hash: "h", unmatched: ["Bar muscle-ups"], incomplete: [], warnings: [], log: { date: "2027-01-26", time: null, title: "Strength workout", exercises: [{ slug: "meadows-row", sets: [set] }], cardio: [], notes: null } };
     const model = page({ replies: [first, answer], proposals: [], nothings: [nothing("a", [{ tone: "ask", text: "How many sets and reps did you do for Meadow Row?" }])], logProposals: [card] });
     expect(after(model).map((item) => [item.kind, item.id])).toEqual([["log", "l-b"], ["athlete", "reply-b"], ["notice", "nothing-o-a-0"], ["athlete", "reply-a"]]);
   });
@@ -562,7 +562,7 @@ describe("a workout the athlete told the coach, on the page", () => {
   const workout = (statementId: string | null, over: Partial<StoredLogProposal> = {}): StoredLogProposal => ({
     id: `l-${statementId}`, statementId, createdAt: "2027-01-26T19:00:01Z", status: "pending", basis: "log:2027-01-26", hash: "h",
     log: { date: "2027-01-26", time: null, title: "Chest", exercises: [{ slug: "bench-press-flat", sets: [set(5, 80), set(5, 80), set(5, 80)] }], cardio: [{ slug: "bike-outdoor-easy", modality: "bike", minutes: 20, km: 7.4 }], notes: null },
-    unmatched: ["zercher squat"], warnings: ["Bench press: 80 kg, and no logged sets of it in the last 10 weeks."], ...over,
+    unmatched: ["zercher squat 3 \u00d7 5"], incomplete: ["face pulls"], warnings: ["Bench press: 80 kg, and no logged sets of it in the last 10 weeks."], ...over,
   });
   const saved = (proposalId: string, watch: StoredSaved["watch"] = null): StoredSaved => ({ proposalId, sessionId: "s1", watch });
   const page = (conversation: Conversation, over: Partial<CoachPageInput> = {}) => coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation, basis: BASIS, today: "2027-01-26", movementName: (slug) => (slug === "bench-press-flat" ? "Bench press" : undefined), ...over }));
@@ -574,7 +574,7 @@ describe("a workout the athlete told the coach, on the page", () => {
     expect(said).toMatchObject({ kind: "athlete", id: "reply-a" });
     expect(card).toEqual({
       kind: "log", id: "l-a", log: {
-        title: "Chest", dateLabel: "Today", status: "open", watch: null, notSaved: ["zercher squat"], warnings: ["Bench press: 80 kg, and no logged sets of it in the last 10 weeks."],
+        title: "Chest", dateLabel: "Today", status: "open", watch: null, notInLibrary: ["zercher squat 3 \u00d7 5"], incomplete: ["face pulls"], warnings: ["Bench press: 80 kg, and no logged sets of it in the last 10 weeks."],
         rows: [{ kind: "exercise", name: "Bench press", sets: "3 \u00d7 5 \u00b7 80 kg", rpe: null }, { kind: "cardio", name: "Bike outdoor easy", text: "20 min \u00b7 7.4 km" }],
       },
     });
@@ -586,6 +586,7 @@ describe("a workout the athlete told the coach, on the page", () => {
     expect(card({ status: "rejected" })?.log.status).toBe("dismissed");
     expect(card({ log: { ...workout("a").log, date: "2027-01-24" } })?.log.dateLabel).toBe("on 2027-01-24");
     expect(card({ status: "superseded" })).toBeUndefined();
+    expect(after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", { status: "superseded" })] })).map((item) => item.kind)).toEqual(["athlete"]);
   });
 
   it("says it can no longer be saved when it was found stale, and offers nothing to save", () => {
@@ -621,7 +622,7 @@ describe("what the athlete can put back, on the page", () => {
   const change = (statementId: string): StoredProposal => ({ id: `p-${statementId}`, statementId, createdAt: "2027-01-26T19:00:01Z", status: "approved", basis: BASIS, tells: [{ kind: "note", text: "x" }], preview });
   const set = { reps: 5, kg: 80, seconds: null, metres: null, rpe: null };
   const workout = (statementId: string, status: StoredLogProposal["status"] = "approved"): StoredLogProposal => ({
-    id: `l-${statementId}`, statementId, createdAt: "2027-01-26T19:00:01Z", status, basis: "log:2027-01-26", hash: "h", unmatched: [], warnings: [],
+    id: `l-${statementId}`, statementId, createdAt: "2027-01-26T19:00:01Z", status, basis: "log:2027-01-26",     hash: "h", unmatched: [], incomplete: [], warnings: [],
     log: { date: "2027-01-26", time: null, title: "Chest", exercises: [{ slug: "bench-press-flat", sets: [set] }], cardio: [], notes: null },
   });
   const season = (over: Partial<StoredSeasonProposal> = {}): StoredSeasonProposal => ({ id: "s1", createdAt: "2027-01-26T18:01:00Z", status: "approved", basis: "r2:abc", noteId: "n1", suggestion: "Hold the week.", because: {}, candidate: { id: "c", phases: [] }, preview, ...over });

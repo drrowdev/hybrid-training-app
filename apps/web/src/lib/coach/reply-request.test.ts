@@ -600,9 +600,19 @@ describe("a workout the athlete tells the coach", () => {
 
     expect(tables["coach_memory"]!.filter((row) => row["kind"] === "statement").map((row) => row["data"])).toEqual([{ text: TOLD }]);
     expect(tables["coach_proposals"]).toHaveLength(1);
-    expect(tables["coach_proposals"]![0]).toMatchObject({ basis: `log:${DAY}`, status: "pending", items: [{ kind: "log", statementId: tables["coach_memory"]![0]!["id"], log: { date: DAY, title: "Chest", exercises: [{ slug: "bench-press-flat" }] }, unmatched: ["zercher squat"] }] });
+    expect(tables["coach_proposals"]![0]).toMatchObject({ basis: `log:${DAY}`, status: "pending", items: [{ kind: "log", statementId: tables["coach_memory"]![0]!["id"], log: { date: DAY, title: "Chest", exercises: [{ slug: "bench-press-flat" }], notes: "Not in the movement library: zercher squat 3 \u00d7 5 \u00b7 90 kg." }, unmatched: ["zercher squat 3 \u00d7 5 \u00b7 90 kg"], incomplete: [] }] });
     // What the plan holds is not asked of and not written: both reads are counted.
     expect(costs(tables)).toEqual([0.02, 0.03]);
+  });
+
+  it("keeps what has no sets beside what is not in the library, in the card and in the notes it will save, alone and beside a change", async () => {
+    const bare = workout({ exercises: [{ name: "bench", slug: "bench-press-flat", sets: [set()] }, { name: "face pulls", slug: "face-pull", sets: [set({ reps: null, kg: null })] }, { name: "zercher squat", slug: null, sets: [set({ kg: 90 })] }] });
+    const keptItem = (tables: Record<string, Record<string, unknown>[]>) => (logRows(tables)[0]!["items"] as { unmatched: string[]; incomplete: string[]; log: { notes: string } }[])[0]!;
+    for (const said of [undefined, interpreted([trip])]) {
+      const { deps, tables } = await telling({ ...(said ? { said } : {}), workout: bare });
+      await tellRequest(deps, { text: TOLD });
+      expect(keptItem(tables)).toMatchObject({ unmatched: ["zercher squat 3 \u00d7 5 \u00b7 90 kg"], incomplete: ["face pulls"], log: { notes: "Not in the movement library: zercher squat 3 \u00d7 5 \u00b7 90 kg. No sets or minutes given: face pulls." } });
+    }
   });
 
   it("changes nothing in the plan, what they told the coach or the season", async () => {

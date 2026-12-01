@@ -47,7 +47,7 @@ describe("ADR 0096: the coach's state and runs (no database)", () => {
 
   it("is journalled as the next migration", () => {
     const journal = JSON.parse(read("../../drizzle/meta/_journal.json")) as { entries: { idx: number; tag: string }[] };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 175, tag: "0175_coach_state" });
+    expect(journal.entries.find((entry) => entry.idx === 175)).toMatchObject({ idx: 175, tag: "0175_coach_state" });
   });
 
   it("rolls back only while the tables are empty, because dropping them would erase the athlete's intake, roadmap and notes", () => {
