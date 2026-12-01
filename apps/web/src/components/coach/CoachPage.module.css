@@ -166,6 +166,76 @@
   box-shadow: 0 0 0 3px var(--cp-accent-soft);
 }
 .composer[data-off="true"] { opacity: 0.6; }
+.composer[data-attach="true"] { padding-left: 5px; }
+.attach {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cp-text-muted);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+.attach:hover:not(:disabled) {
+  background: var(--cp-surface-soft);
+  color: var(--cp-text);
+}
+.attach:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.imageChip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 0 0 0 10px;
+  border: 1px solid var(--cp-border);
+  border-radius: 10px;
+  background: var(--cp-surface);
+  font-size: 12.5px;
+  color: var(--cp-text-soft);
+  animation: rise 0.3s var(--coach-ease);
+}
+.imageChip[data-tone="warn"] {
+  border-left: 2px solid var(--cp-warning);
+  color: var(--cp-text);
+}
+.imageChip img {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--cp-border);
+}
+.imageChip span {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.imageChip button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--cp-text-muted);
+  cursor: pointer;
+}
+.imageChip button:hover {
+  background: var(--cp-surface-soft);
+  color: var(--cp-text);
+}
 .composer textarea {
   flex: 1;
   min-width: 0;
@@ -208,7 +278,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .status[data-tone="busy"] i,
-  .quoteChip { animation: none; }
+  .quoteChip,
+  .imageChip { animation: none; }
   .spin,
   .spinSoft { animation-duration: 1.6s; }
 }

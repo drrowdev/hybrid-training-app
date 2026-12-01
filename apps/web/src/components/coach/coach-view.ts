@@ -624,6 +624,31 @@ export function applyOutcomeOf(status: number, body: unknown): ApplyOutcome {
   }
 }
 
+export type ImageOutcome = { ok: true; text: string } | { ok: false; notice: string };
+
+/** What the page does with the server's answer to an image: the words read from it go in the field, or one line says why they did not. */
+export function imageOutcomeOf(status: number, body: unknown, resumes: string): ImageOutcome {
+  const answer = record(body);
+  const fail = (notice: string): ImageOutcome => ({ ok: false, notice });
+  if (status === 401) return fail("Sign in again.");
+  switch (answer["kind"]) {
+    case "read": return typeof answer["text"] === "string" && answer["text"].trim() !== "" ? { ok: true, text: answer["text"] } : fail("There's no workout in that image.");
+    case "nothing": return fail("There's no workout in that image.");
+    case "too_long": return fail("That's too much to read at once. Crop it to part of the plan.");
+    case "too_large": return fail("That image is too large.");
+    case "invalid": return fail("Couldn't read that image.");
+    case "failed":
+      switch (answer["code"]) {
+        case "over_budget": return fail(`Monthly limit reached. Replies resume ${resumes}.`);
+        case "timeout": return fail("That took too long. Try again.");
+        default: return fail("Couldn't read that image. Try again.");
+      }
+    case "not_set_up": return fail("The coach isn't connected.");
+    case "no_coach": return fail("There's no coach here.");
+    default: return fail("Couldn't read that image. Try again.");
+  }
+}
+
 /* ─────────── small helpers the components share ─────────── */
 
 export const splitWords = (text: string): string[] => text.split(/\s+/).filter(Boolean);

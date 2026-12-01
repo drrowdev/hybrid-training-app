@@ -30,6 +30,10 @@ export function IconClose({ size = 14 }: { size?: number }): ReactElement {
   return <svg width={size} height={size} viewBox="0 0 24 24" strokeWidth="2.4" {...base}><path d="M6 6l12 12M18 6 6 18" /></svg>;
 }
 
+export function IconImage({ size = 20 }: { size?: number }): ReactElement {
+  return <svg width={size} height={size} viewBox="0 0 24 24" strokeWidth="1.9" {...base}><rect x="3" y="4.5" width="18" height="15" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m4 17 5-4.5 3.5 3L16 12l4 4.5" /></svg>;
+}
+
 /** The Coach tab: a diamond with the × in it, like the orb. */
 export function IconCoach({ size = 22 }: { size?: number }): ReactElement {
   return <svg width={size} height={size} viewBox="0 0 24 24" strokeWidth="2" {...base}><path d="M12 2.5 21.5 12 12 21.5 2.5 12Z" /><path d="M9 9l6 6M15 9l-6 6" /></svg>;

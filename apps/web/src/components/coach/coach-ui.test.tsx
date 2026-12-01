@@ -6,6 +6,7 @@ import { CoachLive } from "./CoachLive";
 import { CoachNote } from "./CoachNote";
 import { CoachOrb } from "./CoachOrb";
 import { CoachPage, type CoachPageProps } from "./CoachPage";
+import { ImageChip } from "./CoachComposer";
 import { CoachSettingsCard } from "./CoachSettingsCard";
 import { CoachTeaser } from "./CoachTeaser";
 import { CoachThread } from "./CoachThread";
@@ -392,6 +393,36 @@ describe("CoachPage", () => {
     expect(page({ status: { tone: "limit", text: "x" } })).toContain('data-tone="limit"');
     expect(page()).toContain('data-testid="coach-season"');
     expect(page({ season: null })).not.toContain('data-testid="coach-season"');
+  });
+
+  it("offers a way to add an image only where an image can be read, and not while the coach is off", () => {
+    const readable = { onWrite: noop, onSend: noop, onDismissSuggestion: noop, onReadImage: async () => ({ ok: false as const, notice: "x" }) };
+    expect(page()).not.toContain('data-testid="coach-attach"');
+    expect(page({ handlers: readable })).toContain('data-testid="coach-attach"');
+    expect(page({ handlers: readable })).toContain('type="file"');
+    expect(page({ handlers: readable })).toMatch(/<button[^>]*data-testid="coach-attach"[^>]*>/);
+    expect(page({ handlers: readable }).match(/<button[^>]*data-testid="coach-attach"[^>]*>/)?.[0]).not.toContain("disabled");
+    expect(page({ handlers: readable, enabled: false }).match(/<button[^>]*data-testid="coach-attach"[^>]*>/)?.[0]).toContain("disabled");
+  });
+});
+
+describe("what the athlete sees of an image they added", () => {
+  const chip = (reading: { preview: string } | null, notice: string | null) => renderToStaticMarkup(<ImageChip reading={reading} notice={notice} onClose={noop} />);
+
+  it("shows the image while it is being read, with a way to cancel it", () => {
+    const html = chip({ preview: "blob:x" }, null);
+    expect(html).toContain('data-testid="coach-image-reading"');
+    expect(html).toContain('src="blob:x"');
+    expect(html).toContain('aria-label="Cancel"');
+  });
+
+  it("says in one line why it was not read, with a way to dismiss it, and shows nothing when there is nothing to show", () => {
+    const html = chip(null, "That image is too large.");
+    expect(html).toContain('data-testid="coach-image-notice"');
+    expect(html).toContain("That image is too large.");
+    expect(html).toContain('aria-label="Dismiss"');
+    expect(chip(null, null)).toBe("");
+    expect(chip({ preview: "blob:x" }, "ignored")).not.toContain('data-testid="coach-image-notice"');
   });
 });
 
