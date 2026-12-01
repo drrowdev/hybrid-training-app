@@ -64,3 +64,51 @@ describe("reading a workout the athlete told", () => {
     expect(ask).not.toHaveBeenCalled();
   });
 });
+
+describe("a workout the reader needs to know more of", () => {
+  const bare = (over: Record<string, unknown> = {}) => workout({ exercises: [{ name: "bench", slug: "bench-press-flat", sets: [{ count: 1, reps: 5, kg: null, seconds: null, metres: null, rpe: null }] }], ask: ["What weight did you use for the bench?"], ...over });
+  const said = "bench 1x5";
+  const COACH_ASKED = ["Which sets, reps and weights?"];
+
+  it("is a question for the athlete and no workout, with what the reading cost", async () => {
+    const ask = asking(bare(), 0.04);
+    expect(await readWorkoutLog({ raw, said, ask })).toEqual({ status: "asking", ask: ["What weight did you use for the bench?"], costUsd: 0.04 });
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("is a workout and not a question, for the same reading, when the coach asked about the last words already", async () => {
+    const reading = bare();
+    expect(await readWorkoutLog({ raw, said, ask: asking(reading), earlier: [{ on: TODAY, said: "bench", asked: [] }] })).toMatchObject({ status: "asking" });
+    const read = await readWorkoutLog({ raw, said, ask: asking(reading, 0.05), earlier: [{ on: TODAY, said: "bench", asked: COACH_ASKED }] });
+    expect(read).toMatchObject({ status: "read", costUsd: 0.05, checked: { ok: true, log: { exercises: [{ slug: "bench-press-flat" }] } } });
+  });
+
+  it("asks again only when what the coach asked is not about the last words: a question put before something else they said is no question about these", async () => {
+    const earlier = [{ on: TODAY, said: "bench", asked: COACH_ASKED }, { on: TODAY, said: "my knee hurts", asked: [] }];
+    expect(await readWorkoutLog({ raw, said, ask: asking(bare()), earlier })).toMatchObject({ status: "asking" });
+    expect(await readWorkoutLog({ raw, said, ask: asking(bare()), earlier: [...earlier].reverse() })).toMatchObject({ status: "read" });
+  });
+
+  it("is a workout as it always was when it asks nothing, whether or not there are earlier words", async () => {
+    for (const earlier of [undefined, [], [{ on: TODAY, said: "bench", asked: COACH_ASKED }]]) {
+      expect(await readWorkoutLog({ raw, said, ask: asking(workout({ ask: [] })), ...(earlier ? { earlier } : {}) }), JSON.stringify(earlier)).toMatchObject({ status: "read", checked: { ok: true } });
+    }
+  });
+
+  it("is not read when the questions are not of the shape, and the reading is still counted", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const ask of [["a", "b", "c", "d"], ["x".repeat(161)], "What weight?", [""]]) {
+      expect(await readWorkoutLog({ raw, said, ask: asking(bare({ ask }), 0.03) }), JSON.stringify(ask)).toEqual({ status: "failed", code: "not_read", costUsd: 0.03 });
+    }
+  });
+
+  it("is told what they said before and what the coach asked after it, and nothing else of the conversation", async () => {
+    const ask = asking(workout());
+    await readWorkoutLog({ raw, said: "100, 80", ask, earlier: [{ on: "2027-01-16", said: "squat, bench", asked: COACH_ASKED }] });
+    const sent = JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: Record<string, unknown> } };
+    expect(sent.brief.training["earlier"]).toEqual([{ on: "2027-01-16", said: "squat, bench", coachAsked: COACH_ASKED }]);
+    const plain = asking(workout());
+    await readWorkoutLog({ raw, said: "100, 80", ask: plain });
+    expect(JSON.parse(plain.mock.calls[0]![0].prepared.body).brief.training).not.toHaveProperty("earlier");
+  });
+});

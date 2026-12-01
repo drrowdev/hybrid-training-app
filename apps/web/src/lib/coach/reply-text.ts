@@ -5,3 +5,4 @@ export const WEEK_GONE_BY = "A week has gone by since the last note. Write this 
 export const NO_WORKOUT = "Couldn't read a workout from that.";
 export const NO_MATCH = "Couldn't match any of that to an exercise.";
 export const NO_MINUTES = "Add how long it took and send it again.";
+export const NO_REPS = "Add the sets and reps and send it again.";

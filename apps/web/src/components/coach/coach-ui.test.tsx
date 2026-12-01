@@ -13,6 +13,7 @@ import { CoachThread } from "./CoachThread";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
 import type { CoachPageModel } from "@/lib/coach/page-model";
+import type { PreviewView, WorkoutLogView } from "./coach-view";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/app/coach", useRouter: () => ({ refresh: () => {} }) }));
 vi.mock("@/lib/coach/actions", () => ({ markCoachSeen: async () => {}, dismissCoachSuggestion: async () => {}, setCoachSharing: async () => ({ ok: true }) }));
@@ -21,8 +22,8 @@ const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 const note = (over = {}) =>
   renderToStaticMarkup(<CoachNote note={noteView(over)} revealing={false} onSkip={noop} onAnswer={noop} onDismissSuggestion={noop} />);
-const preview = (kind: "travel" | "answer" | "blocked", status: "open" | "applied" | "dismissed" = "open") =>
-  renderToStaticMarkup(<ChangePreview preview={{ ...previewView(kind), status }} onApply={noop} onNotNow={noop} />);
+const preview = (kind: "travel" | "answer" | "blocked", status: PreviewView["status"] = "open", over: Partial<PreviewView> = {}, onUndo?: () => void) =>
+  renderToStaticMarkup(<ChangePreview preview={{ ...previewView(kind), status, ...over }} onApply={noop} onNotNow={noop} {...(onUndo ? { onUndo } : {})} />);
 
 describe("CoachNote", () => {
   it("draws a bar for each modality that had minutes and for each week ahead", () => {
@@ -93,6 +94,17 @@ describe("ChangePreview", () => {
 
   it("has no figure when there are no weeks to show", () => {
     expect(count(preview("answer"), 'data-testid="coach-week"')).toBe(0);
+  });
+
+  it("offers Undo on a change that was applied and can be put back, and says Undone once it was, with nothing to press", () => {
+    expect(preview("travel", "applied", { undoable: true }, noop)).toContain('data-testid="coach-undo"');
+    for (const html of [preview("travel", "applied", {}, noop), preview("travel", "applied", { undoable: true }), preview("travel", "open", { undoable: true }, noop)]) expect(html).not.toContain('data-testid="coach-undo"');
+    const undone = preview("travel", "undone", { undoable: true }, noop);
+    expect(undone).toContain('data-testid="coach-undone"');
+    expect(undone).toContain("Undone");
+    expect(undone).not.toContain('data-testid="coach-undo"');
+    expect(undone).not.toContain('data-testid="coach-apply"');
+    expect(undone).toContain('data-status="undone"');
   });
 });
 
@@ -265,7 +277,8 @@ describe("WeekLayoutCard", () => {
 });
 
 describe("WorkoutLogCard", () => {
-  const card = (status: "open" | "saved" | "dismissed" = "open", watch = false) => renderToStaticMarkup(<WorkoutLogCard log={workoutLogFixture(status, watch)} onSave={noop} onNotNow={noop} />);
+  const card = (status: WorkoutLogView["status"] = "open", watch = false, over: Partial<WorkoutLogView> = {}, onUndo?: () => void) =>
+    renderToStaticMarkup(<WorkoutLogCard log={{ ...workoutLogFixture(status, watch), ...over }} onSave={noop} onNotNow={noop} {...(onUndo ? { onUndo } : {})} />);
 
   it("draws the title and the day, a row for each exercise and cardio entry with its sets, and what is not saved", () => {
     const html = card();
@@ -306,6 +319,24 @@ describe("WorkoutLogCard", () => {
     expect(card("saved", true)).toMatch(/data-testid="coach-log-watch"[^>]*>[^<]*17:32[^<]*58/);
     expect(count(card("saved", false), 'data-testid="coach-log-watch"')).toBe(0);
     expect(count(card("open"), 'data-testid="coach-log-watch"')).toBe(0);
+  });
+
+  it("offers Undo on a saved workout that can be removed, and says Removed once it was, with nothing to press", () => {
+    expect(card("saved", false, { undoable: true }, noop)).toContain('data-testid="coach-log-undo"');
+    for (const html of [card("saved", false, {}, noop), card("saved", false, { undoable: true }), card("open", false, { undoable: true }, noop)]) expect(html).not.toContain('data-testid="coach-log-undo"');
+    const removed = card("removed", false, { undoable: true }, noop);
+    expect(removed).toContain('data-testid="coach-log-removed"');
+    expect(removed).not.toContain('data-testid="coach-log-undo"');
+    expect(removed).not.toContain('data-testid="coach-log-save"');
+    expect(removed).toContain('data-status="removed"');
+  });
+
+  it("is put back through the thread's handler, for the card it is on", () => {
+    const items = [{ kind: "log" as const, id: "l1", log: { ...workoutLogFixture("saved"), undoable: true as const } }, { kind: "preview" as const, id: "p1", preview: { ...previewView("travel"), status: "applied" as const, undoable: true as const } }];
+    const html = renderToStaticMarkup(<CoachThread items={items} handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop, onUndo: noop }} />);
+    expect(html).toContain('data-testid="coach-log-undo"');
+    expect(html).toContain('data-testid="coach-undo"');
+    expect(renderToStaticMarkup(<CoachThread items={items} handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop }} />)).not.toContain("coach-undo");
   });
 
   it("is the card of the thread, under the coach's orb, and is saved through the thread's handlers", () => {

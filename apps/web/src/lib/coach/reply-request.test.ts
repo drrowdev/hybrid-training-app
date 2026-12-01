@@ -33,7 +33,7 @@ async function setup(options: { shared?: boolean; hasState?: boolean } = {}) {
   const store = coachStore(fake.client, A);
   if (options.hasState !== false) await store.saveState({ intake, roadmap, shared: options.shared ?? true });
   fake.tables["coach_runs"]!.push({ id: "note-1", user_id: A, kind: "week_note", for_day: "2026-12-10", status: "done", output: storedNote(), cost_usd: 0.05, error: null, created_at: "2027-01-17T18:00:00.000Z", finished_at: "x" });
-  const replies = replyStore(fake.client, fake.client, A);
+  const replies = replyStore(fake.client, fake.client, A, "test-key");
   const ask = vi.fn<NonNullable<ReplyDeps["ask"]>>(async () => answer(reading([trip])));
   const readExport = vi.fn(async () => ({ ok: true as const, payload: raw }));
   const deps: ReplyDeps = { store, replies, readExport, env: ENV, day: (ymd) => `d:${ymd.slice(5)}`, ask };
@@ -204,7 +204,7 @@ describe("applying a change the athlete was shown", () => {
     const { deps, tables, proposalId, store } = await proposed();
     const before = await store.state();
     const result = await applyRequest(deps, { proposalId });
-    expect(result).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(result).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     const after = (await store.state())!;
     expect(headOf(after.roadmap!.roadmap).id).not.toBe(headOf(before!.roadmap!.roadmap).id);
     expect(after.roadmap!.roadmap.revisions).toHaveLength(before!.roadmap!.roadmap.revisions.length + 1);
@@ -220,7 +220,7 @@ describe("applying a change the athlete was shown", () => {
     const made = await tellRequest(context.deps, { text: "My runs this week are Wednesday and Saturday" });
     expect(made.body).toEqual({ kind: "previewed", proposalId: expect.any(String) });
     const before = (await context.store.state())!;
-    expect(await applyRequest(context.deps, { proposalId: idOf(made) })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest(context.deps, { proposalId: idOf(made) })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     const after = (await context.store.state())!;
     expect(after.intake["toldRuns"]).toEqual(told.map((run) => ({ ...run, provenance: "reported" })));
     expect(JSON.stringify(after.roadmap)).toBe(JSON.stringify(before.roadmap));
@@ -256,7 +256,7 @@ describe("applying a change the athlete was shown", () => {
   it("is applied even when it cannot be marked as decided afterwards", async () => {
     const { deps, replies, proposalId, store } = await proposed();
     const undecided = { ...replies, decide: async () => { throw new Error("database is down"); } };
-    expect(await applyRequest({ ...deps, replies: undecided }, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest({ ...deps, replies: undecided }, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     expect(JSON.stringify((await store.state())!.intake)).toContain(trip.from);
   });
 
@@ -329,7 +329,7 @@ describe("a reply that moves an event", () => {
     const { deps, tables, ask, store } = await moving();
     const proposalId = idOf(await tellRequest(deps, { text: MOVED }));
     const before = (await store.state())!;
-    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     const after = (await store.state())!;
     expect(ask).toHaveBeenCalledTimes(2);
     expect(((after.intake["goals"] as { events: { date: string }[] }).events).map((event) => event.date)).toEqual(["2027-04-23", "2027-06-06"]);
@@ -845,7 +845,7 @@ describe("saving a workout the athlete was shown", () => {
   it("writes it as a session of their own once they say so, marks it approved, and asks no model", async () => {
     const { deps, db, tables, proposalId, ask } = await shownACard();
     const calls = ask.mock.calls.length;
-    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     expect(ask.mock.calls.length).toBe(calls);
     expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
     expect(db.sessions.size).toBe(1);
@@ -860,7 +860,7 @@ describe("saving a workout the athlete was shown", () => {
     const swum = JSON.stringify({ date: DAY, time: null, title: "Swim", exercises: [], cardio: [{ name: "swim", slug: null, modality: "swim", minutes: 32, km: 1.5 }], notes: null });
     const { deps, db, tables, proposalId } = await shownACard(raw, swum);
     expect(tables["coach_proposals"]![0]).toMatchObject({ items: [{ log: { exercises: [], cardio: [{ slug: null, modality: "swim", minutes: 32, km: 1.5 }] }, unmatched: [] }] });
-    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     expect([...db.cardio.values()]).toEqual([expect.objectContaining({ movementId: null, modality: "swim", durationSec: 1920, distanceKm: 1.5 })]);
     expect([...db.sessions.values()][0]).toMatchObject({ title: "Swim", completed: true, durationMin: 32 });
     expect(db.sets.size).toBe(0);
@@ -900,7 +900,7 @@ describe("saving a workout the athlete was shown", () => {
     expect(tables["coach_memory"]!.filter((row) => row["topic"] === "workout-saved")).toEqual([]);
     expect(db.sessions.size).toBe(1);
     expect([...db.sessions.values()][0]!.completed).toBe(false);
-    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     expect(db.sessions.size).toBe(1);
     expect(db.sets.size).toBe(3);
     expect([...db.sessions.values()][0]!.completed).toBe(true);
@@ -944,9 +944,9 @@ describe("saving a workout the athlete was shown", () => {
 
   it("is saved even when it could not be marked approved afterwards, and the next save writes nothing more", async () => {    const { deps, db, replies, proposalId } = await shownACard();
     const lost = { ...deps, replies: { ...replies, decide: async () => { throw new Error("boom"); } } };
-    expect(await applyRequest(lost, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest(lost, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     const calls = db.sessions.size + db.sets.size + db.cardio.size;
-    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     expect(db.sessions.size + db.sets.size + db.cardio.size).toBe(calls);
   });
 

@@ -19,6 +19,8 @@ export type ThreadHandlers = {
   /** Absent where there are no changes to apply. */
   onApply?: (previewId: string) => void | Promise<void>;
   onNotNow?: (previewId: string) => void;
+  /** Absent where nothing can be put back. */
+  onUndo?: (previewId: string) => void | Promise<void>;
 };
 
 function Row({ orb, children }: { orb: { state: OrbState; attention?: boolean } | null; children: ReactNode }): ReactElement {
@@ -99,7 +101,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "preview":
       return (
         <Row orb={{ state: "idle" }}>
-          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} />
+          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} />
         </Row>
       );
     case "week":
@@ -111,7 +113,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "log":
       return (
         <Row orb={{ state: "idle" }}>
-          <WorkoutLogCard log={item.log} onSave={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} />
+          <WorkoutLogCard log={item.log} onSave={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} />
         </Row>
       );
     case "notice":

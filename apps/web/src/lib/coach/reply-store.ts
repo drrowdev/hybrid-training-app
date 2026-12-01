@@ -11,6 +11,7 @@ import type { SeasonProposal } from "./season-proposal";
 import { phasesOf, sayingsOf } from "./season-state";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
+import { isSealed, readUndoPlan, sealOf, type UndoPlan } from "./undo";
 import { acceptedLayoutOf, layoutOf, type WeekLayout } from "./week-layout";
 import { readStoredLog, type WorkoutLog } from "./workout-log";
 import { workoutHashOf } from "./workout-hash";
@@ -61,6 +62,8 @@ export type StoredProposal = {
 export const SAVED_TOPIC = "workout-saved";
 
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
+/** What the athlete said a little while ago and what the coach asked them after it. */
+export type StoredEarlier = { said: string; at: string; asked: string[] };
 
 /** A workout the athlete told the coach, as it is kept: what was read of it, what is not saved of it and what the checks said of it. Saved only when the athlete says so. */
 export type StoredLogProposal = {
@@ -79,6 +82,14 @@ export type StoredLogProposal = {
 export type SavedWatch = { modality: string; startedAt: string; minutes: number };
 /** What came of saving a workout: the session it is, and the watch activity it was linked to, when it was. */
 export type StoredSaved = { proposalId: string; sessionId: string; watch: SavedWatch | null };
+
+/** What the coach keeps of a change the athlete applied, so that it can be put back, and of one they put back. */
+export const UNDO_TOPIC = "coach-undo";
+export const UNDONE_TOPIC = "coach-undone";
+/** How to put a change back: the proposal it came of, the words it came of, and what it moved. */
+export type StoredUndo = { proposalId: string; statementId: string | null; plan: UndoPlan };
+/** A change the athlete put back: a workout is the session it was saved as, which is in the Trash. */
+export type StoredUndone = { proposalId: string; statementId: string | null; sessionId: string | null; recordedAt: string };
 
 /** What a reply is kept as: the words, and either what they come to or why they come to nothing. `words`: only the words, for a reply that is kept with a workout. */
 export type KeptReply = {
@@ -223,6 +234,11 @@ export type ReplyStore = {
   proposals(since: string, limit: number): Promise<StoredProposal[]>;
   /** The latest of what came of what they wrote when it came to nothing to apply, since then, oldest first. */
   nothings(since: string, limit: number): Promise<StoredNothing[]>;
+  /**
+   * What the athlete said in the last `hours` hours up to `now`, the last `limit` statements, oldest first, each with what the coach asked after it: the questions among the lines kept of what came of it, whether it came to nothing or to a
+   * change. Only their words and the coach's questions: what the coach answered, proposed or read of them is not given.
+   */
+  earlier(now: Date, hours?: number, limit?: number): Promise<StoredEarlier[]>;
   proposal(id: string): Promise<StoredProposal | null>;
   /** The latest of the changes to the season the coach proposed in its notes since the day given, oldest first; only those with one of the statuses given, when some are. */
   seasonProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredSeasonProposal[]>;
@@ -242,6 +258,20 @@ export type ReplyStore = {
   keepSaved(saved: StoredSaved): Promise<void>;
   /** What came of saving workouts since the day given, newest first. */
   saved(since: string, limit: number): Promise<StoredSaved[]>;
+  /** What came of saving the workout of this proposal, or null when it was not saved. */
+  savedFor(proposalId: string): Promise<StoredSaved | null>;
+  /** Keeps how to put a change the athlete applied back. */
+  keepUndo(undo: StoredUndo): Promise<void>;
+  /** How to put the change of this proposal back, or null when it was not kept. */
+  undoFor(proposalId: string): Promise<StoredUndo | null>;
+  /** The proposals since the day given whose change can be put back. */
+  undoable(since: string, limit: number): Promise<string[]>;
+  /** Keeps that the athlete put a change back. */
+  keepUndone(undone: { proposalId: string; statementId: string | null; sessionId: string | null }): Promise<void>;
+  /** The changes the athlete put back since the day given, newest first. */
+  undone(since: string, limit: number): Promise<StoredUndone[]>;
+  /** Whether the athlete put the change of this proposal back. */
+  wasUndone(proposalId: string): Promise<boolean>;
   /**
    * Keeps a layout the coach proposes for a week and what asking for it cost, and marks the layouts it replaces that are still open as superseded. What is kept for the week is read again just before this is written: when the
    * athlete has accepted one, or one is open for this plan, nothing is written and that one is returned with `already`, and what asking cost is counted all the same.
@@ -267,9 +297,16 @@ function fail(what: string): never {
  * What the coach keeps of the conversation: the athlete's words and what the coach made of them, in the athlete's own ledger and proposals (ADR 0088), written with the athlete's own client. The
  * one thing the athlete's client may not write is the state itself, which is the server's, and which is changed only if it is still as it was read.
  */
-export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: string): ReplyStore {
+export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: string, sealKey?: string): ReplyStore {
   const entry = (kind: "statement" | "observation" | "action", topic: string, data: Row, id?: string) =>
     own.from("coach_memory").insert({ ...(id ? { id } : {}), user_id: userId, kind, topic, source: kind === "statement" ? "athlete" : "app", data });
+
+  /** The plan a ledger row holds and the proposal it is for, when the server sealed it: a row the athlete wrote with their own client is not one. */
+  const sealedPlanOf = (data: Row): { proposalId: string; plan: UndoPlan } | null => {
+    const proposalId = text(data["proposalId"]);
+    const plan = readUndoPlan(data);
+    return proposalId && plan && isSealed(sealKey, proposalId, plan, data["seal"]) ? { proposalId, plan } : null;
+  };
 
   const keepCost = async (costUsd: number, purpose: "reply" | "season" | "week" = "reply"): Promise<void> => {
     if (!(costUsd > 0)) return;
@@ -308,6 +345,18 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         const statementId = text(row["data"]["statementId"]);
         return statementId ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], lines: linesOf(row["data"]["lines"]) }] : [];
       });
+    },
+
+    async earlier(now, hours = 12, limit = 3) {
+      const since = new Date(now.getTime() - hours * 3_600_000).toISOString();
+      const [said, nothings, proposals] = await Promise.all([this.replies(since, limit), this.nothings(since, limit), this.proposals(since, limit)]);
+      const asked = new Map<string, string[]>();
+      const add = (statementId: string | null, lines: PreviewRecord["lines"]) => {
+        if (statementId) asked.set(statementId, [...(asked.get(statementId) ?? []), ...lines.filter((line) => line.tone === "ask").map((line) => line.text)]);
+      };
+      for (const entry of nothings) add(entry.statementId, entry.lines);
+      for (const entry of proposals) add(entry.statementId, entry.preview.lines);
+      return said.filter((entry) => Date.parse(entry.recordedAt) <= now.getTime()).map((entry) => ({ said: entry.text, at: entry.recordedAt, asked: asked.get(entry.id) ?? [] }));
     },
 
     async proposal(id) {
@@ -399,13 +448,15 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const items = [{ kind: "log", statementId, hash, log, unmatched, warnings }];
       if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       const EVER = "1970-01-01T00:00:00Z";
+      // A workout the athlete put back is not saved, and told again it is a card of its own.
+      const putBack = new Set((await this.undone(EVER, 200)).map((entry) => entry.proposalId));
       // What stands for the workout: a card still open for it, or the one that was saved.
-      const standing = (rows: readonly StoredLogProposal[]) => rows.filter((entry) => entry.hash === hash && (entry.status === "pending" || entry.status === "approved")).at(-1);
+      const standing = (rows: readonly StoredLogProposal[]) => rows.filter((entry) => entry.hash === hash && (entry.status === "pending" || (entry.status === "approved" && !putBack.has(entry.id)))).at(-1);
       const found = async (entry: StoredLogProposal) => { await keepCost(costUsd); return { proposalId: entry.id, already: true as const, status: entry.status }; };
       const kept = await this.logProposals(EVER, 50);
       const there = standing(kept);
       if (there) return found(there);
-      const finished = kept.filter((entry) => entry.hash === hash && ["rejected", "stale", "superseded"].includes(entry.status)).map((entry) => entry.id);
+      const finished = kept.filter((entry) => entry.hash === hash && (["rejected", "stale", "superseded"].includes(entry.status) || putBack.has(entry.id))).map((entry) => entry.id);
       const made = await own.from("coach_proposals").insert({ user_id: userId, digest: logDigestOf(hash, finished), basis: `log:${log.date}`, items }).select("id").single();
       if (made.error || !isRow(made.data)) {
         // A request for the same workout wrote it first: that one stands.
@@ -426,6 +477,61 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         .eq("user_id", userId).eq("kind", "observation").eq("topic", SAVED_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
       return (data ?? []).flatMap((row) => { const saved = savedOf(row); return saved ? [saved] : []; });
+    },
+
+    async savedFor(proposalId) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", SAVED_TOPIC).eq("data->>proposalId", proposalId).order("recorded_at", { ascending: false }).limit(1);
+      if (error) return fail("conversation");
+      return (data ?? []).flatMap((row) => { const saved = savedOf(row); return saved ? [saved] : []; })[0] ?? null;
+    },
+
+    async keepUndo(undo) {
+      // Without the server's key the record could not be told from one the athlete wrote, so none is kept.
+      if (!sealKey) return fail("conversation");
+      const made = await entry("observation", UNDO_TOPIC, { proposalId: undo.proposalId, statementId: undo.statementId, ...undo.plan, seal: sealOf(sealKey, undo.proposalId, undo.plan) });
+      if (made.error) return fail("conversation");
+    },
+
+    async undoFor(proposalId) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", UNDO_TOPIC).eq("data->>proposalId", proposalId).order("recorded_at", { ascending: false }).limit(5);
+      if (error) return fail("conversation");
+      for (const row of data ?? []) {
+        const kept = isRow(row) && isRow(row["data"]) ? row["data"] : null;
+        const sealed = kept ? sealedPlanOf(kept) : null;
+        if (kept && sealed) return { proposalId, statementId: text(kept["statementId"]), plan: sealed.plan };
+      }
+      return null;
+    },
+
+    async undoable(since, limit) {
+      const { data, error } = await own.from("coach_memory").select("id, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", UNDO_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return (data ?? []).flatMap((row) => { const sealed = isRow(row) && isRow(row["data"]) ? sealedPlanOf(row["data"]) : null; return sealed ? [sealed.proposalId] : []; });
+    },
+
+    async keepUndone(undone) {
+      const made = await entry("observation", UNDONE_TOPIC, { proposalId: undone.proposalId, statementId: undone.statementId, sessionId: undone.sessionId });
+      if (made.error) return fail("conversation");
+    },
+
+    async wasUndone(proposalId) {
+      const { data, error } = await own.from("coach_memory").select("id")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", UNDONE_TOPIC).eq("data->>proposalId", proposalId).limit(1);
+      if (error) return fail("conversation");
+      return (data ?? []).length > 0;
+    },
+
+    async undone(since, limit) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", UNDONE_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return (data ?? []).flatMap((row): StoredUndone[] => {
+        if (!isRow(row) || !isRow(row["data"]) || typeof row["recorded_at"] !== "string" || typeof row["data"]["proposalId"] !== "string") return [];
+        return [{ proposalId: row["data"]["proposalId"], statementId: text(row["data"]["statementId"]), sessionId: text(row["data"]["sessionId"]), recordedAt: row["recorded_at"] }];
+      });
     },
 
     async keep(reply) {

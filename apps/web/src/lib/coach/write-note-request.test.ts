@@ -394,6 +394,20 @@ describe("a change the coach proposes in its note", () => {
     expect(tables["coach_proposals"]!.some((row) => row["status"] === "pending")).toBe(true);
     expect(calls[0]!.body).not.toContain("Still open.");
   });
+  it("tells the coach a change the athlete accepted and then put back as one they declined", async () => {
+    const { deps, replies, calls } = await setup(null);
+    const keep = async (noteId: string, suggestion: string) => (await replies.keepSeason({ noteId, proposal: { basis: `r1:${noteId}`, suggestion, because: { coachSuggested: suggestion }, candidate: { id: "c", phases: JSON.parse(candidateJson).phases }, preview: { title: "Proposed change", lines: [], blocked: null, ahead: null, fact: null } }, costUsd: 0 })).proposalId;
+    const first = await keep("n1", "Ease the first phase.");
+    await replies.decide(first, "approved");
+    await replies.keepUndone({ proposalId: first, statementId: null, sessionId: null });
+    const kept = await keep("n2", "Hold the week.");
+    await replies.decide(kept, "approved");
+    await writeNoteRequest(deps);
+    expect(JSON.parse(calls[0]!.body).brief.training.weekly.answeredChanges).toEqual([
+      { proposedOn: expect.any(String), change: "Ease the first phase.", answer: "declined" },
+      { proposedOn: expect.any(String), change: "Hold the week.", answer: "accepted" },
+    ]);
+  });
 });
 
 describe("the coach's record of the week it laid out, in the note that reviews it", () => {

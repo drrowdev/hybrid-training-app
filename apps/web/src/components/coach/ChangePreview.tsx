@@ -5,13 +5,15 @@ import { AheadBars } from "./CoachFigures";
 import { IconAsk, IconCheck, IconWarn } from "./CoachIcons";
 import { useInView, useReducedMotion } from "./coach-motion";
 import { aheadCaption, type PreviewView } from "./coach-view";
+import { UndoButton } from "./UndoButton";
 import styles from "./CoachThread.module.css";
 
 /** A change the coach would make: what it understood, what it still needs to know, the weeks before and after, and the choice to apply it. */
-export function ChangePreview({ preview, onApply, onNotNow }: {
+export function ChangePreview({ preview, onApply, onNotNow, onUndo }: {
   preview: PreviewView;
   onApply: () => void | Promise<void>;
   onNotNow: () => void;
+  onUndo?: () => void | Promise<void>;
 }): ReactElement {
   const [pending, setPending] = useState(false);
   const reduced = useReducedMotion();
@@ -63,9 +65,11 @@ export function ChangePreview({ preview, onApply, onNotNow }: {
       {preview.status === "applied" && (
         <div className={styles.done}>
           <span className={styles.tick}><IconCheck /></span>
-          Applied
+          <span>Applied</span>
+          {preview.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-undo" />}
         </div>
       )}
+      {preview.status === "undone" && <div className={styles.undone} data-testid="coach-undone">Undone</div>}
     </article>
   );
 }

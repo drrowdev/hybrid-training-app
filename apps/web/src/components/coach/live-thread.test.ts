@@ -41,4 +41,34 @@ describe("the thread as it is drawn while something is in flight", () => {
     expect((liveThread([suggestion], { ...base, dismissed: new Set(["n1"]) })[0] as { note: { suggestion: { dismissed: boolean } } }).note.suggestion.dismissed).toBe(true);
     expect((liveThread([suggestion], base)[0] as { note: { suggestion: { dismissed: boolean } } }).note.suggestion.dismissed).toBe(false);
   });
+
+  it("shows a change that was just applied with a way to put it back only when the server said there is one, and puts it back when the athlete does", () => {
+    const log = { kind: "log", id: "l", log: { status: "open" } } as unknown as ThreadItem;
+    const preview = { kind: "preview", id: "p", preview: { status: "open" } } as unknown as ThreadItem;
+    const closed = new Map<string, "applied" | "dismissed" | "undone">([["l", "applied"], ["p", "applied"]]);
+    const plain = liveThread([log, preview], { ...base, closed });
+    expect((plain[0] as { log: object }).log).not.toHaveProperty("undoable");
+    expect((plain[1] as { preview: object }).preview).not.toHaveProperty("undoable");
+    const kept = liveThread([log, preview], { ...base, closed, undoable: new Set(["l"]) });
+    expect((kept[0] as { log: { undoable?: true } }).log.undoable).toBe(true);
+    expect((kept[1] as { preview: object }).preview).not.toHaveProperty("undoable");
+    const both = liveThread([log, preview], { ...base, closed, undoable: new Set(["l", "p"]) });
+    expect((both[1] as { preview: { status: string; undoable?: true } }).preview).toMatchObject({ status: "applied", undoable: true });
+
+    const saved = { kind: "log", id: "l", log: { status: "saved", undoable: true } } as unknown as ThreadItem;
+    const applied = { kind: "preview", id: "p", preview: { status: "applied", undoable: true } } as unknown as ThreadItem;
+    const back = liveThread([saved, applied], { ...base, closed: new Map([["l", "undone"], ["p", "undone"]]) });
+    expect((back[0] as { log: { status: string } }).log.status).toBe("removed");
+    expect((back[1] as { preview: { status: string } }).preview.status).toBe("undone");
+  });
+
+  it("puts back only what was applied: a card still open, or one declined, is not changed by an undo", () => {
+    const open = { kind: "preview", id: "p", preview: { status: "open" } } as unknown as ThreadItem;
+    const openLog = { kind: "log", id: "o", log: { status: "open" } } as unknown as ThreadItem;
+    const dismissed = { kind: "log", id: "l", log: { status: "dismissed" } } as unknown as ThreadItem;
+    const shown = liveThread([open, dismissed, openLog], { ...base, closed: new Map([["p", "undone"], ["l", "undone"], ["o", "undone"]]) });
+    expect((shown[0] as { preview: { status: string } }).preview.status).toBe("open");
+    expect((shown[1] as { log: { status: string } }).log.status).toBe("dismissed");
+    expect((shown[2] as { log: { status: string } }).log.status).toBe("open");
+  });
 });

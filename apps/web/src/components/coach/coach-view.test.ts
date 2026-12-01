@@ -21,6 +21,7 @@ import {
   partRowsOf,
   toggleAll,
   toggleKey,
+  undoOutcomeOf,
   rpeText,
   setsText,
   workoutLogView,
@@ -436,7 +437,8 @@ describe("what the page does with the answer to applying a change", () => {
   const apply = (status: number, body: unknown) => applyOutcomeOf(status, body);
 
   it("says Applied only when it was, and otherwise shows what the server kept", () => {
-    expect(apply(200, { kind: "applied" })).toEqual({ applied: true, notice: null });
+    expect(apply(200, { kind: "applied" })).toEqual({ applied: true, undoable: false, notice: null });
+    expect(apply(200, { kind: "applied", undoable: true })).toEqual({ applied: true, undoable: true, notice: null });
     for (const kind of ["stale", "decided", "gone"]) expect(apply(200, { kind }), kind).toEqual({ applied: false, notice: null });
     expect(apply(200, { kind: "blocked" })).toEqual({ applied: false, notice: null });
   });
@@ -447,6 +449,22 @@ describe("what the page does with the answer to applying a change", () => {
     expect(apply(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
     expect(apply(200, { kind: "blocked", reason: "A week has gone by since the last note. Write this week's note first." })).toEqual(warn("A week has gone by since the last note. Write this week's note first."));
     for (const answer of [null, "x", { kind: "surprise" }]) expect(apply(500, answer)).toEqual(warn("Couldn't apply that. Try again."));
+  });
+});
+
+describe("what the page does with the answer to putting a change back", () => {
+  const warn = (text: string) => ({ undone: false, notice: { tone: "warn", text } });
+
+  it("says it is undone only when it was", () => {
+    expect(undoOutcomeOf(200, { kind: "undone" })).toEqual({ undone: true, notice: null });
+    for (const kind of ["changed", "cannot", "failed", "surprise"]) expect(undoOutcomeOf(200, { kind }).undone, kind).toBe(false);
+  });
+
+  it("says in one line why it was not: the plan has moved on, there is nothing to put back, or it did not work", () => {
+    expect(undoOutcomeOf(200, { kind: "changed" })).toEqual(warn("The plan has changed since, so this can't be undone."));
+    expect(undoOutcomeOf(200, { kind: "cannot" })).toEqual(warn("This can't be undone."));
+    expect(undoOutcomeOf(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
+    for (const answer of [null, "x", { kind: "failed", code: "not_kept" }, { kind: "surprise" }]) expect(undoOutcomeOf(503, answer)).toEqual(warn("Couldn't undo that. Try again."));
   });
 });
 
@@ -502,6 +520,11 @@ describe("a workout the athlete told the coach, as the card shows it", () => {
     expect(view({}, "saved").watch).toBeNull();
   });
 
+  it("can be removed again only when it is saved and the page knows it can", () => {
+    expect(view({}, "saved", { undoable: true })).toMatchObject({ status: "saved", undoable: true });
+    for (const shown of [view({}, "saved"), view({}, "saved", { undoable: false }), view({}, "open", { undoable: true }), view({}, "dismissed", { undoable: true })]) expect(shown).not.toHaveProperty("undoable");
+  });
+
   it("is told by the page that a workout told twice is already above or already saved", () => {
     const out = (body: unknown) => replyOutcomeOf(200, body, "1 Dec");
     expect(out({ kind: "log" })).toEqual({ sent: true, notice: null });
@@ -512,7 +535,7 @@ describe("a workout the athlete told the coach, as the card shows it", () => {
   });
 
   it("is told by the page that it could not be saved, with a way forward, and that it is saved when it is", () => {
-    expect(applyOutcomeOf(200, { kind: "applied" })).toEqual({ applied: true, notice: null });
+    expect(applyOutcomeOf(200, { kind: "applied" })).toEqual({ applied: true, undoable: false, notice: null });
     expect(applyOutcomeOf(503, { kind: "failed", code: "not_kept" })).toMatchObject({ applied: false, notice: { tone: "warn", text: expect.any(String) } });
     expect(applyOutcomeOf(200, { kind: "decided", status: "approved" })).toEqual({ applied: false, notice: null });
   });

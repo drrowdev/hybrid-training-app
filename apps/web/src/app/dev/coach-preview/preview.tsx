@@ -101,12 +101,25 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     setState((s) => ({
       ...s,
       items: s.items.map((item) => {
-        if (item.kind === "preview" && item.id === previewId) return { ...item, preview: { ...item.preview, status } };
+        const undoable = status === "applied" ? { undoable: true as const } : {};
+        if (item.kind === "preview" && item.id === previewId) return { ...item, preview: { ...item.preview, status, ...undoable } };
         if (item.kind === "week" && item.id === previewId) return { ...item, week: { ...item.week, status: status === "applied" ? "accepted" as const : "dismissed" as const } };
-        if (item.kind === "log" && item.id === previewId) return { ...item, log: { ...item.log, status: status === "applied" ? "saved" as const : "dismissed" as const } };
+        if (item.kind === "log" && item.id === previewId) return { ...item, log: { ...item.log, status: status === "applied" ? "saved" as const : "dismissed" as const, ...undoable } };
         return item;
       }),
     }));
+
+  const undo = async (previewId: string) => {
+    await new Promise((resolve) => later(600, () => resolve(null)));
+    setState((s) => ({
+      ...s,
+      items: s.items.map((item) => {
+        if (item.kind === "preview" && item.id === previewId) return { ...item, preview: { ...item.preview, status: "undone" as const } };
+        if (item.kind === "log" && item.id === previewId) return { ...item, log: { ...item.log, status: "removed" as const } };
+        return item;
+      }),
+    }));
+  };
 
   const plan = () => {
     if (state.planning || state.writing) return;
@@ -153,6 +166,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
         onDismissSuggestion: () => setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "note" && item.note.suggestion ? { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } } : item)) })),
         onApply: apply,
         onNotNow: (previewId) => setPreview(previewId, "dismissed"),
+        onUndo: undo,
       }}
     />
   );

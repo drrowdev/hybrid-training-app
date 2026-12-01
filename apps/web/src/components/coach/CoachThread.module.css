@@ -49,6 +49,7 @@
   font-size: 15px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .quote {
   display: block;
@@ -344,6 +345,27 @@
   animation: pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .preview[data-status="dismissed"] { opacity: 0.5; }
+.preview[data-status="undone"] { opacity: 0.6; }
+
+.undo {
+  margin-left: auto;
+  min-height: 44px;
+  min-width: 72px;
+}
+.undoSpin {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--cp-text) 25%, transparent);
+  border-top-color: var(--cp-text);
+  animation: spin 0.7s linear infinite;
+}
+.undone {
+  margin-top: 16px;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--cp-text-muted);
+}
 
 .off { padding: 18px; }
 .offHead {

@@ -3,15 +3,18 @@ import { headOf } from "./accepted-roadmap";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
 import { CoachConfigError } from "./config";
 import { storedLedger, type CoachStore } from "./coach-store";
+import type { EarlierWords } from "./earlier";
+import { localDate, profileTimeZone } from "./effort-facts";
 import { isRunId } from "./ids";
 import { watchRulesFromIntake } from "./intake";
 import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readReply } from "./reply";
 import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
-import { NO_MATCH, NO_MINUTES, NO_WORKOUT } from "./reply-text";
+import { NO_MATCH, NO_MINUTES, NO_REPS, NO_WORKOUT } from "./reply-text";
 import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view";
 import { reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
+import { undoPlanOf, type Held } from "./undo";
 import { layoutFits, weekBasisOf } from "./week-layout";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
 import { saveWorkout, type WorkoutWriter } from "./workout-save";
@@ -31,6 +34,7 @@ export type ReplyDeps = {
   /** The athlete's own date format, for the words kept of what a change says. */
   day: DayLabel;
   ask?: (config: AzureConfig, call: Parameters<Ask>[0], deps: ProviderDeps) => ReturnType<Ask>;
+  now?: () => Date;
 };
 
 /** The id of a question, as the page names them: q0, q1, … with no leading zero. */
@@ -45,6 +49,13 @@ const workoutConfig = (env: ReplyDeps["env"]): AzureConfig => ({ ...coachConfigF
 
 /** The least of the request that is left for reading a workout: it is a short call, and is not asked for when less is left. */
 const MIN_WORKOUT_MS = 20_000;
+
+/** What the athlete said in the last hours and what the coach asked them after it, each with the day they said it on where they live. When it cannot be read the words are read as they are, with nothing earlier. */
+async function earlierWordsOf(replies: ReplyStore, now: Date, raw: Record<string, unknown>): Promise<EarlierWords[]> {
+  const zone = profileTimeZone(raw);
+  const kept = await replies.earlier(now).catch(() => []);
+  return kept.map((entry) => ({ on: localDate(entry.at, zone), said: entry.said, asked: entry.asked }));
+}
 
 /**
  * Reads what the athlete wrote to the coach, works out what it comes to and keeps both for the page to show. Nothing is changed in the athlete's plan: a change is applied only when they say so.
@@ -79,6 +90,8 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
 
   const exported = await deps.readExport();
   if (!exported.ok) return reply(503, "failed", { code: "export" });
+  // What they said a little while ago and what the coach asked after it, so that an answer is read with the question it answers. Without it the words are read as they always were.
+  const earlier = await earlierWordsOf(deps.replies, (deps.now ?? (() => new Date()))(), exported.payload);
 
   // What the model costs is counted as it is billed, and not from what comes back: a reply that was paid for and then refused has a cost and no result.
   let billed = 0;
@@ -93,7 +106,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
   // Whatever goes wrong in the reading, what the model was billed is kept: a reply paid for and then lost to an error has a cost and no result.
   let read: Awaited<ReturnType<typeof readReply>>;
   try {
-    read = await readReply({ raw: exported.payload, state, said, answering: quote, ask, askRedraw });
+    read = await readReply({ raw: exported.payload, state, said, answering: quote, earlier, ask, askRedraw });
   } catch {
     await deps.replies.keepCost(billed).catch(() => undefined);
     return reply(200, "failed", { code: "error" });
@@ -122,15 +135,17 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
     const before = billed;
     const askWorkout: Ask = (call) => (deps.ask ?? askCoach)({ ...workoutConfig(deps.env), timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, left) }, call, { ledger });
     try {
-      workout = left < MIN_WORKOUT_MS ? { status: "failed", code: "timeout", costUsd: 0 } : await readWorkoutLog({ raw: exported.payload, said, ask: askWorkout });
+      workout = left < MIN_WORKOUT_MS ? { status: "failed", code: "timeout", costUsd: 0 } : await readWorkoutLog({ raw: exported.payload, said, earlier, ask: askWorkout });
     } catch {
       workout = { status: "failed", code: "error", costUsd: 0 };
     }
     workoutCost = Math.max(workout.costUsd, billed - before);
   }
   const checked = workout?.status === "read" && workout.checked.ok ? workout.checked : null;
+  // What the reader needs to know before it can write the workout down is asked of the athlete, and no workout is made of the words until they answer.
+  const asking = workout?.status === "asking" ? workout.ask.map((text) => ({ tone: "ask" as const, text })) : [];
   // Why no workout came of what they said, as one line: it holds none of their words.
-  const noWorkout = workout !== null && checked === null ? [{ tone: "warn" as const, text: workout.status === "read" && !workout.checked.ok && workout.checked.kind === "unmatched" ? (workout.checked.noMinutes ? NO_MINUTES : NO_MATCH) : NO_WORKOUT }] : [];
+  const noWorkout = asking.length > 0 ? asking : workout !== null && checked === null ? [{ tone: "warn" as const, text: workout.status === "read" && !workout.checked.ok && workout.checked.kind === "unmatched" ? (workout.checked.noMinutes ? NO_MINUTES : workout.checked.noReps ? NO_REPS : NO_MATCH) : NO_WORKOUT }] : [];
   // Only a workout: nothing they said changes the plan, and the line the plan's reading would give is not the answer to it. What was refused of the rest stands beside the words.
   const onlyWorkout = read.did && considered.taken.length === 0;
   // What the words left open, and why the changes in them were not taken, stand beside the words: the athlete is told of them when a workout is all that came of it.
@@ -216,9 +231,17 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   const kept = await deps.replies.keepTold({ intake: considered.told, roadmap: considered.revised, expectedUpdatedAt: state.updatedAt });
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab, and the page shows an open proposal against a changed plan as stale on its own.
   if (!kept) return reply(200, "stale");
+  const undoable = await keepUndoOf(deps.replies, id, proposal.statementId, state, { intake: considered.told, roadmap: considered.revised ?? state.roadmap });
   // What they told the coach is kept by now: that it could not be marked as decided does not undo it.
   await deps.replies.decide(id, "approved").catch(() => false);
-  return reply(200, "applied");
+  return reply(200, "applied", { undoable });
+}
+
+/** Keeps how to put a change back, and says whether it can be: a change that moved nothing it could take back, or whose record was not kept, is applied all the same. */
+async function keepUndoOf(replies: ReplyStore, proposalId: string, statementId: string | null, before: Held, after: Held): Promise<boolean> {
+  const plan = undoPlanOf(before, after);
+  if (!plan) return false;
+  return replies.keepUndo({ proposalId, statementId, plan }).then(() => true, () => false);
 }
 
 /**
@@ -250,10 +273,10 @@ async function applyLog(deps: ApplyDeps, proposal: StoredLogProposal): Promise<R
     return reply(200, "stale");
   }
   // What the workout was taken to be is kept for the card, and a failure to keep it does not undo the save.
-  await deps.replies.keepSaved({ proposalId: proposal.id, sessionId: saved.sessionId, watch: saved.watch }).catch(() => undefined);
+  const keptSaved = await deps.replies.keepSaved({ proposalId: proposal.id, sessionId: saved.sessionId, watch: saved.watch }).then(() => true, () => false);
   const decided = await deps.replies.decide(proposal.id, "approved").catch(() => null);
   if (decided === false) return reply(200, "decided", { status: (await deps.replies.logProposal(proposal.id).catch(() => null))?.status ?? "approved" });
-  return reply(200, "applied");
+  return reply(200, "applied", { undoable: keptSaved });
 }
 
 /**
@@ -295,9 +318,11 @@ async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?
   // The day it was proposed, and not today: what is kept is what was shown.
   const revised = reviseFromProposal(state.roadmap, proposal, proposal.createdAt.slice(0, 10));
   if (!revised.committed) return revised.reason === "stale" ? stale() : reply(200, "blocked", { reason: NOT_HELD });
-  const kept = await deps.replies.keepTold({ intake: state.intake, roadmap: stateWith(state.roadmap, revised.roadmap, proposal.candidate), expectedUpdatedAt: state.updatedAt });
+  const next = stateWith(state.roadmap, revised.roadmap, proposal.candidate);
+  const kept = await deps.replies.keepTold({ intake: state.intake, roadmap: next, expectedUpdatedAt: state.updatedAt });
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab.
   if (!kept) return reply(200, "stale");
+  const undoable = await keepUndoOf(deps.replies, proposal.id, null, state, { intake: state.intake, roadmap: next });
   await deps.replies.decide(proposal.id, "approved").catch(() => false);
-  return reply(200, "applied");
+  return reply(200, "applied", { undoable });
 }

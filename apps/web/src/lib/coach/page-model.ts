@@ -1,9 +1,9 @@
 import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
-import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type ThreadItem } from "@/components/coach/coach-view";
+import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
-import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
+import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
 import type { ToldRun } from "./told-runs";
 import { acceptedLayoutOf, weekBasisOf, type WeekLayout } from "./week-layout";
@@ -121,7 +121,15 @@ export type Conversation = {
   replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[]; seasonProposals?: readonly StoredSeasonProposal[]; weekProposals?: readonly StoredWeekProposal[];
   /** The workouts they told the coach, and what came of saving them. */
   logProposals?: readonly StoredLogProposal[]; saved?: readonly StoredSaved[];
+  /** The proposals whose change the athlete can put back, and the changes they have. */
+  undoable?: readonly string[]; undone?: readonly StoredUndone[];
 };
+
+type Undos = { undoable: ReadonlySet<string>; undone: ReadonlySet<string> };
+const undosOf = (conversation: Conversation | undefined): Undos => ({ undoable: new Set(conversation?.undoable ?? []), undone: new Set((conversation?.undone ?? []).map((entry) => entry.proposalId)) });
+/** An applied change as the page draws it: applied, with the choice to put it back, or put back. */
+const appliedView = (record: StoredProposal["preview"], id: string, day: CoachLabels["day"], undos: Undos) =>
+  undos.undone.has(id) ? previewViewOf(record, "undone", day) : previewViewOf(record, "applied", day, undos.undoable.has(id));
 
 /** What the page shows of a workout that can no longer be saved. */
 export const STALE_LOG = "That workout can't be saved.";
@@ -160,19 +168,19 @@ function weekItem(proposal: StoredWeekProposal, basis: string | null, today: str
 }
 
 /** A change the coach proposed in a note: the change to look at, what was accepted or declined, or in a line that it no longer holds. One that a newer note replaced is not shown. */
-function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels): ThreadItem | null {
+function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos): ThreadItem | null {
   if (proposal.status === "superseded") return null;
-  if (proposal.status === "approved") return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "applied", labels.day) };
+  if (proposal.status === "approved") return { kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) };
   if (proposal.status === "rejected") return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) };
   if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) };
   return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_SEASON };
 }
 
 /** What a workout is shown as: the card to look at and save, what was saved or declined, or in a line that it can no longer be saved. One that a newer card replaced is not shown. */
-function logItem(proposal: StoredLogProposal, saved: StoredSaved | undefined, labels: CoachLabels, context: { today: string; name?: MovementName }): ThreadItem | null {
+function logItem(proposal: StoredLogProposal, saved: StoredSaved | undefined, labels: CoachLabels, context: { today: string; name?: MovementName }, undos: Undos): ThreadItem | null {
   if (proposal.status === "superseded") return null;
-  const view = (status: "open" | "saved" | "dismissed", watch = false) => workoutLogView(proposal.log, proposal, status, { today: context.today, day: labels.weekday, ...(context.name ? { name: context.name } : {}), ...(labels.time ? { time: labels.time } : {}), ...(watch && saved ? { watch: saved.watch } : {}) });
-  if (proposal.status === "approved") return { kind: "log", id: proposal.id, log: view("saved", true) };
+  const view = (status: WorkoutLogView["status"], watch = false) => workoutLogView(proposal.log, proposal, status, { today: context.today, day: labels.weekday, ...(context.name ? { name: context.name } : {}), ...(labels.time ? { time: labels.time } : {}), ...(watch && saved ? { watch: saved.watch } : {}), undoable: saved !== undefined });
+  if (proposal.status === "approved") return { kind: "log", id: proposal.id, log: undos.undone.has(proposal.id) ? view("removed") : view("saved", true) };
   if (proposal.status === "rejected") return { kind: "log", id: proposal.id, log: view("dismissed") };
   if (proposal.status === "pending") return { kind: "log", id: proposal.id, log: view("open") };
   return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_LOG };
@@ -180,16 +188,17 @@ function logItem(proposal: StoredLogProposal, saved: StoredSaved | undefined, la
 
 /** The athlete's words and what came of each, one group for each: the change to look at, what was applied or dismissed, or in a line why nothing changes; and the workout they told, to save or leave. `at` is when they said it. */
 export function conversationGroups(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): { at: string; items: ThreadItem[] }[] {
+  const undos = undosOf(conversation);
   return conversation.replies.map((reply): { at: string; items: ThreadItem[] } => {
     const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote };
     const workout = (conversation.logProposals ?? []).filter((entry) => entry.statementId === reply.id).flatMap((entry) => {
-      const item = logItem(entry, conversation.saved?.find((one) => one.proposalId === entry.id), labels, context);
+      const item = logItem(entry, conversation.saved?.find((one) => one.proposalId === entry.id), labels, context, undos);
       return item ? [item] : [];
     });
     const proposal = conversation.proposals.find((entry) => entry.statementId === reply.id);
     const group = (items: ThreadItem[]) => ({ at: reply.recordedAt, items });
     if (proposal) {
-      if (proposal.status === "approved") return group([said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "applied", labels.day) }, ...workout]);
+      if (proposal.status === "approved") return group([said, { kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) }, ...workout]);
       if (proposal.status === "rejected") return group([said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout]);
       if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return group([said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) }, ...workout]);
       return group([said, { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_REPLY }, ...workout]);
@@ -271,7 +280,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     // A question the athlete has answered since is shown as answered.
     const answered = new Set((input.conversation?.replies ?? []).flatMap((reply) => (reply.noteId === newest.id && reply.questionId ? [reply.questionId] : [])));
     const proposal = input.conversation?.seasonProposals?.filter((entry) => entry.noteId === newest.id).at(-1);
-    const proposed = proposal ? seasonItem(proposal, input.basis ?? null, labels) : null;
+    const proposed = proposal ? seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation)) : null;
     items.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed, answered, proposed !== null), reveal: unread, unread });
     if (proposed) items.push(proposed);
     groups.push({ at: newest.createdAt, items });

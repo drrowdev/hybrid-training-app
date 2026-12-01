@@ -88,8 +88,8 @@ export function previewRecordOf(considered: Considered, unclear: readonly string
 }
 
 /** A kept reading as the page draws it, with the weeks drawn from their minutes. */
-export function previewViewOf(record: PreviewRecord, status: PreviewView["status"], day: DayLabel): PreviewView {
-  return { title: record.title, lines: record.lines, blocked: record.blocked, ahead: record.ahead ? aheadView([...record.ahead], day) : null, fact: record.fact, status };
+export function previewViewOf(record: PreviewRecord, status: PreviewView["status"], day: DayLabel, undoable = false): PreviewView {
+  return { title: record.title, lines: record.lines, blocked: record.blocked, ahead: record.ahead ? aheadView([...record.ahead], day) : null, fact: record.fact, status, ...(undoable && status === "applied" ? { undoable: true as const } : {}) };
 }
 
 /** What is said back when a reply holds nothing to apply: why, when there is a why, and otherwise that nothing changes. */

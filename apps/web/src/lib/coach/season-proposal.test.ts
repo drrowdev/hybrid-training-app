@@ -12,6 +12,7 @@ import { parseSeasonProposal, replyStore } from "./reply-store";
 import { weekChanges } from "./revision-reader";
 import { CHECK_REASON, PROPOSAL_TASK_ADDENDUM, proposeSeason, refusalText, refusedProposal, reviseFromProposal, stateWith, type SeasonProposal } from "./season-proposal";
 import { syntheticExport } from "./synthetic-athlete";
+import { undoRequest } from "./undo-request";
 import { writeWeekNote, type Ask } from "./week-run";
 
 const A = "user-a";
@@ -274,7 +275,7 @@ async function kept() {
   const store = coachStore(fake.client, A);
   const state = await carried();
   await store.saveState({ intake, roadmap: state.roadmap!, shared: true });
-  const replies = replyStore(fake.client, fake.client, A);
+  const replies = replyStore(fake.client, fake.client, A, "test-key");
   const made = await proposeSeason({ raw, state: (await store.state())!, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
   if (made.status !== "proposed") throw new Error("not proposed");
   const deps: Pick<ReplyDeps, "store" | "replies" | "readExport"> = { store, replies, readExport: async () => ({ ok: false }) };
@@ -346,7 +347,7 @@ describe("accepting a change the coach proposed", () => {
     const { keep, deps, store, tables } = await kept();
     const before = (await store.state())!;
     const { proposalId } = await keep();
-    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     const after = (await store.state())!;
     expect(after.roadmap!.roadmap.revisions).toHaveLength(before.roadmap!.roadmap.revisions.length + 1);
     // Kept as of the day it was proposed, not the day it was accepted.
@@ -416,7 +417,7 @@ describe("accepting a change the coach proposed", () => {
     expect(JSON.stringify(tables["coach_state"]![0]!["roadmap"])).toBe(roadmapBefore);
     expect(tables["coach_proposals"]![0]!["status"]).toBe("stale");
     const second = await keep("note-2", { ...(await kept()).proposal });
-    expect(await applyRequest({ ...deps, today: addDaysToYmd(start, 5) }, { proposalId: second.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest({ ...deps, today: addDaysToYmd(start, 5) }, { proposalId: second.proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
   });
 
   it("is stale, and keeps nothing, when the state cannot say when it was last changed", async () => {
@@ -448,7 +449,25 @@ describe("accepting a change the coach proposed", () => {
     const { keep, deps, store } = await kept();
     const { proposalId } = await keep();
     const undecided = { ...deps, replies: { ...deps.replies, decide: async () => { throw new Error("database is down"); } } };
-    expect(await applyRequest(undecided, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(await applyRequest(undecided, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     expect(headOf((await store.state())!.roadmap!.roadmap).because).toEqual({ coachSuggested: CHANGE });
+  });
+
+  it("is put back to the season as it was, with what was said of it, while nothing has changed since, and is not once something has", async () => {
+    const { keep, deps, store, tables } = await kept();
+    const { proposalId } = await keep();
+    const before = (await store.state())!;
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
+    expect(tables["coach_memory"]!.filter((row) => row["topic"] === "coach-undo").map((row) => row["data"])).toEqual([expect.objectContaining({ proposalId, statementId: null, set: {}, remove: [], season: { head: headOf(before.roadmap!.roadmap).id, assumptions: before.roadmap!.assumptions, tradeoffs: before.roadmap!.tradeoffs } })]);
+    const undoDeps = { store: deps.store, replies: deps.replies, removeSession: async () => true };
+    const applied = (await store.state())!;
+    await store.saveState({ intake: { ...applied.intake, toldRuns: [{ date: "2026-12-02", text: "5 km", provenance: "reported" }] } });
+    expect(await undoRequest(undoDeps, { proposalId })).toEqual({ status: 200, body: { kind: "changed" } });
+    await store.saveState({ intake: applied.intake });
+    expect(await undoRequest(undoDeps, { proposalId })).toEqual({ status: 200, body: { kind: "undone" } });
+    const after = (await store.state())!;
+    expect(JSON.stringify(after.roadmap)).toBe(JSON.stringify(before.roadmap));
+    expect(after.intake).toEqual(before.intake);
+    expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved" });
   });
 });
