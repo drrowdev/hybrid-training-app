@@ -338,6 +338,25 @@ describe("WorkoutLogCard", () => {
     expect(removed).toContain('data-status="removed"');
   });
 
+  it("offers Edit, between Save and Not now, only on an open workout that can be changed", () => {
+    const editable = (status: WorkoutLogView["status"], onEdit?: () => Promise<"replaced">) =>
+      renderToStaticMarkup(<WorkoutLogCard log={workoutLogFixture(status)} onSave={noop} onNotNow={noop} {...(onEdit ? { onEdit } : {})} />);
+    const open = editable("open", async () => "replaced");
+    expect(open).toContain('data-testid="coach-log-edit"');
+    expect(open.indexOf('data-testid="coach-log-save"')).toBeLessThan(open.indexOf('data-testid="coach-log-edit"'));
+    expect(open.indexOf('data-testid="coach-log-edit"')).toBeLessThan(open.indexOf('data-testid="coach-log-not-now"'));
+    expect(editable("open")).not.toContain('data-testid="coach-log-edit"');
+    for (const status of ["saved", "removed", "dismissed"] as const) expect(editable(status, async () => "replaced"), status).not.toContain('data-testid="coach-log-edit"');
+    expect(renderToStaticMarkup(<WorkoutLogCard log={{ ...workoutLogFixture("open"), edit: undefined }} onSave={noop} onNotNow={noop} onEdit={async () => "replaced"} />)).not.toContain('data-testid="coach-log-edit"');
+    expect(open).not.toContain('data-testid="coach-log-form"');
+  });
+
+  it("gives the thread's Edit the card it is on", () => {
+    const html = renderToStaticMarkup(<CoachThread items={[{ kind: "log", id: "l1", log: workoutLogFixture() }]} handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop, onEdit: async () => "replaced" }} />);
+    expect(html).toContain('data-testid="coach-log-edit"');
+    expect(renderToStaticMarkup(<CoachThread items={[{ kind: "log", id: "l1", log: workoutLogFixture() }]} handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop }} />)).not.toContain('data-testid="coach-log-edit"');
+  });
+
   it("is put back through the thread's handler, for the card it is on", () => {
     const items = [{ kind: "log" as const, id: "l1", log: { ...workoutLogFixture("saved"), undoable: true as const } }, { kind: "preview" as const, id: "p1", preview: { ...previewView("travel"), status: "applied" as const, undoable: true as const } }];
     const html = renderToStaticMarkup(<CoachThread items={items} handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop, onUndo: noop }} />);

@@ -7,7 +7,8 @@ import { CoachNote } from "./CoachNote";
 import { CoachOrb, type OrbState } from "./CoachOrb";
 import { IconChevron, IconWarn } from "./CoachIcons";
 import { useReducedMotion } from "./coach-motion";
-import { revealMs, splitWords, type ThreadItem } from "./coach-view";
+import { revealMs, splitWords, type EditOutcome, type ThreadItem } from "./coach-view";
+import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import styles from "./CoachThread.module.css";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
@@ -21,6 +22,8 @@ export type ThreadHandlers = {
   onNotNow?: (previewId: string) => void;
   /** Absent where nothing can be put back. */
   onUndo?: (previewId: string) => void | Promise<void>;
+  /** Absent where a workout cannot be changed before it is saved. */
+  onEdit?: (previewId: string, edit: WorkoutEdit) => Promise<EditOutcome["result"]>;
 };
 
 function Row({ orb, children }: { orb: { state: OrbState; attention?: boolean } | null; children: ReactNode }): ReactElement {
@@ -113,7 +116,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "log":
       return (
         <Row orb={{ state: "idle" }}>
-          <WorkoutLogCard log={item.log} onSave={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} />
+          <WorkoutLogCard log={item.log} onSave={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} {...(handlers.onEdit ? { onEdit: (edit: WorkoutEdit) => handlers.onEdit!(item.id, edit) } : {})} />
         </Row>
       );
     case "notice":

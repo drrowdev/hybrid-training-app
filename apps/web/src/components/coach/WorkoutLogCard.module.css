@@ -68,12 +68,105 @@
   color: var(--cp-text-muted);
 }
 
+/* the figures of an open workout, as fields */
+.edit { display: block; }
+.block {
+  padding: 10px 0 8px;
+  border-top: 1px solid var(--cp-border);
+}
+.block:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.blockHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.blockHead .name { font-weight: 600; }
+.setRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 4px;
+}
+.setNo {
+  flex: none;
+  width: 16px;
+  font: 500 12px var(--cp-font-mono);
+  color: var(--cp-text-muted);
+  text-align: right;
+}
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.input {
+  width: 72px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--cp-border-strong);
+  border-radius: 10px;
+  background: var(--cp-surface);
+  color: var(--cp-text);
+  font: 600 14px var(--cp-font-mono);
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.input::-webkit-outer-spin-button,
+.input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.input:focus-visible {
+  outline: none;
+  border-color: var(--cp-accent);
+  box-shadow: 0 0 0 3px var(--cp-accent-soft);
+}
+.input:invalid:not(:placeholder-shown) { border-color: var(--cp-danger); }
+.dateInput.input {
+  width: auto;
+  flex: none;
+  font-size: 12.5px;
+}
+.unit {
+  font: 500 12px var(--cp-font-mono);
+  color: var(--cp-text-muted);
+}
+.iconBtn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cp-text-muted);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+.iconBtn:hover:not(:disabled) { background: var(--cp-surface-soft); color: var(--cp-text); }
+.iconBtn:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 1px; }
+.iconBtn:disabled { opacity: 0.35; cursor: not-allowed; }
+.addSet {
+  min-height: 44px;
+  margin-top: 2px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
 /* a phone: the figures sit under the name, and nothing is wider than the card */
 @media (max-width: 480px) {
   .card { padding: 14px 14px 16px; }
   .row { grid-template-columns: minmax(0, 1fr); }
   .figures { text-align: left; }
   .effort { grid-column: 1; }
+  .input { width: 64px; padding: 0 8px; }
+  .head { flex-wrap: wrap; }
 }
 
 @keyframes rowin {

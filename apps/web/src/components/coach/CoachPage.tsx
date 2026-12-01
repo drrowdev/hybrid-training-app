@@ -21,6 +21,7 @@ export type CoachPageHandlers = {
   onApply?: ThreadHandlers["onApply"];
   onNotNow?: ThreadHandlers["onNotNow"];
   onUndo?: ThreadHandlers["onUndo"];
+  onEdit?: ThreadHandlers["onEdit"];
 };
 
 export type CoachPageProps = {
@@ -95,7 +96,7 @@ export function CoachPage({ status, writing, planning = false, thread, season, e
           <CoachThread
             listRef={list}
             items={thread}
-            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo }}
+            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit }}
           />
         </div>
 

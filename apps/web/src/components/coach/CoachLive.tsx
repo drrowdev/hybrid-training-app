@@ -4,10 +4,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactElement } from "react";
 import { dismissCoachReply, dismissCoachSuggestion, markCoachSeen } from "@/lib/coach/actions";
 import type { CoachPageModel } from "@/lib/coach/page-model";
+import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, outcomeOf, replyOutcomeOf, undoOutcomeOf, weekOutcomeOf } from "./coach-view";
+import { applyOutcomeOf, editOutcomeOf, outcomeOf, replyOutcomeOf, undoOutcomeOf, weekOutcomeOf, type EditOutcome } from "./coach-view";
 import { liveThread, type LiveNotice } from "./live-thread";
 
 /** How often the page asks for what the coach has kept while a note is being written and this device did not ask for it. */
@@ -143,6 +144,15 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     refresh();
   };
 
+  const edit = async (proposalId: string, change: WorkoutEdit): Promise<EditOutcome["result"]> => {
+    setNotice(null);
+    const answer = await post("/api/coach/edit", { proposalId, edit: change });
+    const outcome = editOutcomeOf(answer.status, answer.body);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.result !== "failed") refresh();
+    return outcome.result;
+  };
+
   const notNow = (proposalId: string): void => {
     setClosed((current) => new Map(current).set(proposalId, "dismissed"));
     dismissCoachReply(proposalId).then(refresh, () => {
@@ -170,6 +180,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onApply: apply,
         onNotNow: notNow,
         onUndo: undo,
+        onEdit: edit,
         onDismissSuggestion: (noteId) => {
           setDismissed((current) => new Set(current).add(noteId));
           void dismissCoachSuggestion(noteId);

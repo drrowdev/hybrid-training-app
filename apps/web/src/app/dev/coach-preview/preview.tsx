@@ -9,7 +9,8 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, BASE_TOTALS, earlier, noteView, previewView, season, SCENARIOS, weekLayoutFixture, workoutLogFixture, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, weekLayoutFixture, workoutLogFixture, type Scenario } from "./fixtures";
+import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 type State = {
   items: ThreadItem[];
@@ -121,6 +122,12 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     }));
   };
 
+  const edit = async (previewId: string, change: WorkoutEdit): Promise<"replaced"> => {
+    await new Promise((resolve) => later(600, () => resolve(null)));
+    setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "log" && item.id === previewId ? { ...item, log: editedWorkoutLogFixture(change) } : item)) }));
+    return "replaced";
+  };
+
   const plan = () => {
     if (state.planning || state.writing) return;
     const typing = id("typing");
@@ -167,6 +174,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
         onApply: apply,
         onNotNow: (previewId) => setPreview(previewId, "dismissed"),
         onUndo: undo,
+        onEdit: edit,
       }}
     />
   );

@@ -4,6 +4,7 @@ import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
 import { logWarnings, type WorkoutLog } from "@/lib/coach/workout-log";
+import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
@@ -221,8 +222,16 @@ export const workoutLog: WorkoutLog = {
   cardio: [{ slug: "bike-outdoor-easy", modality: "bike", minutes: 20, km: 7.4 }, { slug: null, modality: "swim", minutes: 32, km: 1.5 }],
 };
 
-export const workoutLogFixture = (status: WorkoutLogView["status"] = "open", watch = false) => workoutLogView(
-  workoutLog,
-  { unmatched: ["Zercher squat 3 \u00d7 5 \u00b7 60 kg"], incomplete: ["Face pulls"], warnings: logWarnings(workoutLog.exercises, weekLastDone, (slug) => LOG_NAMES[slug] ?? slug) },
+export const workoutLogFixture = (status: WorkoutLogView["status"] = "open", watch = false, log: WorkoutLog = workoutLog) => workoutLogView(
+  log,
+  { unmatched: ["Zercher squat 3 \u00d7 5 \u00b7 60 kg"], incomplete: ["Face pulls"], warnings: logWarnings(log.exercises, weekLastDone, (slug) => LOG_NAMES[slug] ?? slug) },
   status, { today: TODAY, day, name: (slug) => LOG_NAMES[slug], time: (iso) => iso.slice(11, 16), ...(watch ? { watch: { modality: "strength", startedAt: "2026-11-24T17:32:00.000Z", minutes: 58 } } : {}) },
 );
+
+/** The told workout with an athlete's changes made, as the card shows it once the server has made it a card of its own. */
+export const editedWorkoutLogFixture = (edit: WorkoutEdit): WorkoutLogView => workoutLogFixture("open", false, {
+  ...workoutLog,
+  date: edit.date,
+  exercises: workoutLog.exercises.flatMap((exercise, i) => (edit.exercises[i] ? [{ slug: exercise.slug, sets: edit.exercises[i]!.map((set) => ({ ...set })) }] : [])),
+  cardio: workoutLog.cardio.flatMap((entry, i) => (edit.cardio[i] ? [{ ...entry, minutes: edit.cardio[i]!.minutes, km: edit.cardio[i]!.km }] : [])),
+});
