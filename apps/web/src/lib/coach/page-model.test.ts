@@ -576,8 +576,20 @@ describe("a workout the athlete told the coach, on the page", () => {
       kind: "log", id: "l-a", log: {
         title: "Chest", dateLabel: "Today", status: "open", watch: null, notInLibrary: ["zercher squat 3 \u00d7 5"], incomplete: ["face pulls"], warnings: ["Bench press: 80 kg, and no logged sets of it in the last 10 weeks."],
         rows: [{ kind: "exercise", name: "Bench press", sets: "3 \u00d7 5 \u00b7 80 kg", rpe: null }, { kind: "cardio", name: "Bike outdoor easy", text: "20 min \u00b7 7.4 km" }],
+        edit: {
+          date: "2027-01-26", earliest: "2027-01-12", latest: "2027-01-26",
+          exercises: [{ name: "Bench press", sets: [0, 1, 2].map(() => ({ reps: 5, kg: 80, seconds: null, metres: null, rpe: null })) }], cardio: [{ name: "Bike outdoor easy", minutes: 20, km: 7.4 }],
+        },
       },
     });
+  });
+
+  it("shows the changed workout in the place of the one it replaced, which is not shown, with the words under it", () => {
+    const changed = workout("a", { id: "l-a2", createdAt: "2027-01-26T19:05:00Z" });
+    const [card, said, ...rest] = after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", { status: "superseded" }), changed] }));
+    expect(card).toMatchObject({ kind: "log", id: "l-a2", log: { status: "open" } });
+    expect(said).toMatchObject({ kind: "athlete", id: "reply-a" });
+    expect(rest).toEqual([]);
   });
 
   it("is open, saved or dismissed as it was decided, and names an earlier day as the athlete reads it", () => {

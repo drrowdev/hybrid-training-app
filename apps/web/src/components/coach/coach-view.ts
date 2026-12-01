@@ -1,5 +1,7 @@
 import type { Day, Intensity, Modality } from "@/lib/coach/plan-eval";
+import { addDaysToYmd } from "@/lib/dates";
 import { readableSlug } from "@/lib/coach/layout-detail";
+import { LOG_WINDOW_DAYS } from "@/lib/coach/log-bounds";
 import type { LastDoneMap } from "@/lib/coach/last-done";
 import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SavedWatch } from "@/lib/coach/reply-store";
@@ -8,6 +10,7 @@ import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
 import { toldRunOn, type ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
 import type { LoggedSet, WorkoutLog } from "@/lib/coach/workout-log";
+import type { EditedSet } from "@/lib/coach/workout-edit";
 
 /**
  * What the coach page shows, and the pure functions that work it out from the weeks, phases and events the coach holds. Nothing here reads the database or the date: the page is given
@@ -430,6 +433,17 @@ export type WorkoutLogView = {
   status: "open" | "saved" | "removed" | "dismissed";
   /** A saved workout that can be removed again. */
   undoable?: true;
+  /** What the card's fields start from when the athlete changes a workout that is still open. */
+  edit?: EditableLog;
+};
+
+/** An open workout as the card's fields take it: each exercise and cardio entry in the order of the stored workout, under the name the app gives it, and the days the workout can be moved to. */
+export type EditableLog = {
+  date: string;
+  earliest: string;
+  latest: string;
+  exercises: { name: string; sets: EditedSet[] }[];
+  cardio: { name: string; minutes: number; km: number | null }[];
 };
 
 const doseText = (set: LoggedSet): string => (set.reps !== null ? String(set.reps) : set.seconds !== null ? durationText(set.seconds) : set.metres !== null ? distanceText(set.metres) : "");
@@ -488,6 +502,11 @@ export function workoutLogView(
     watch: watch ? `${WATCH_KIND[watch.modality] ?? watch.modality} ${context.time?.(watch.startedAt) ?? watch.startedAt.slice(11, 16)}, ${watch.minutes} min` : null,
     status,
     ...(context.undoable && status === "saved" ? { undoable: true as const } : {}),
+    ...(status === "open" ? { edit: {
+      date: log.date, earliest: addDaysToYmd(context.today, -LOG_WINDOW_DAYS), latest: context.today,
+      exercises: log.exercises.map((exercise) => ({ name: nameOf(exercise.slug), sets: exercise.sets.map((set): EditedSet => ({ reps: set.reps, kg: set.kg, seconds: set.seconds, metres: set.metres, rpe: set.rpe })) })),
+      cardio: log.cardio.map((entry) => ({ name: entry.slug === null ? SWIM_NAME : nameOf(entry.slug), minutes: entry.minutes, km: entry.km })),
+    } } : {}),
   };
 }
 
@@ -633,6 +652,24 @@ export function applyOutcomeOf(status: number, body: unknown): ApplyOutcome {
 }
 
 export type UndoOutcome = { undone: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
+
+/** How an edit of a workout card came out: it was replaced by a new card, it changed nothing, or it was not made and the athlete is still editing. */
+export type EditOutcome = { result: "replaced" | "unchanged" | "failed"; notice: { tone: "plain" | "warn"; text: string } | null };
+
+/** What the page does with the server's answer to a change of a workout card: the new card takes the place of the old, or one line says why it did not. Only a figure the checks refuse is told to the athlete, since only that blocks them. */
+export function editOutcomeOf(status: number, body: unknown): EditOutcome {
+  const answer = record(body);
+  const warn = (text: string): EditOutcome => ({ result: "failed", notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "edited": return { result: "replaced", notice: answer["already"] === true ? { tone: "plain", text: answer["status"] === "approved" ? "That workout is already saved." : "That workout is already above." } : null };
+    case "unchanged":
+    case "decided":
+    case "gone": return { result: "unchanged", notice: null };
+    case "refused": return warn("Check the figures and try again.");
+    default: return warn("Couldn't update that. Try again.");
+  }
+}
 
 /** What the page does with the server's answer to putting a change back: it says it is undone only when it was, and otherwise says in one line why it was not. */
 export function undoOutcomeOf(status: number, body: unknown): UndoOutcome {

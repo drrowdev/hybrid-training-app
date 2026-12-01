@@ -255,7 +255,7 @@ export type ReplyStore = {
    * Keeps a workout the athlete told the coach, and what reading it cost. What is kept for the same workout is read again just before this is written: when one is open or was saved, nothing is written and that one is returned with
    * `already`, and what reading it cost is counted all the same. A workout declined or found stale is a proposal of its own when it is told again.
    */
-  keepLog(kept: { log: WorkoutLog; unmatched: readonly string[]; incomplete: readonly string[]; warnings: readonly string[]; statementId: string; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
+  keepLog(kept: { log: WorkoutLog; unmatched: readonly string[]; incomplete: readonly string[]; warnings: readonly string[]; statementId: string | null; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** Keeps what came of saving a workout: the session it is and the watch activity it was taken to be. */
   keepSaved(saved: StoredSaved): Promise<void>;
   /** What came of saving workouts since the day given, newest first. */

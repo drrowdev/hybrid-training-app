@@ -22,6 +22,7 @@ import {
   toggleAll,
   toggleKey,
   undoOutcomeOf,
+  editOutcomeOf,
   rpeText,
   setsText,
   workoutLogView,
@@ -470,7 +471,7 @@ describe("what the page does with the answer to putting a change back", () => {
 
 describe("a workout the athlete told the coach, as the card shows it", () => {
   const set = (reps: number | null, kg: number | null, over: Record<string, number | null> = {}) => ({ reps, kg, seconds: null, metres: null, rpe: null, ...over });
-  const view = (over: Partial<Parameters<typeof workoutLogView>[0]> = {}, status: "open" | "saved" | "dismissed" = "open", context: Partial<Parameters<typeof workoutLogView>[3]> = {}) => workoutLogView(
+  const view = (over: Partial<Parameters<typeof workoutLogView>[0]> = {}, status: "open" | "removed" | "dismissed" | "saved" = "open", context: Partial<Parameters<typeof workoutLogView>[3]> = {}) => workoutLogView(
     { date: "2026-11-30", time: null, title: "Lower body", exercises: [{ slug: "back-squat-high-bar", sets: [set(5, 100), set(5, 100), set(5, 100)] }], cardio: [], notes: null, ...over },
     { unmatched: ["zercher squats 3 \u00d7 5"], incomplete: ["face pulls"], warnings: ["A warning."] }, status, { today: "2026-11-30", day: (ymd) => `on ${ymd.slice(5)}`, name: (slug) => (slug === "back-squat-high-bar" ? "Back squat" : undefined), ...context },
   );
@@ -501,8 +502,34 @@ describe("a workout the athlete told the coach, as the card shows it", () => {
       rows: [
         { kind: "exercise", name: "Back squat", sets: "3 \u00d7 5 \u00b7 100 kg", rpe: null }, { kind: "cardio", name: "Bike outdoor easy", text: "20 min \u00b7 7.4 km" }, { kind: "cardio", name: "Run easy z2", text: "31.5 min" },
       ],
+      edit: {
+        date: "2026-11-30", earliest: "2026-11-16", latest: "2026-11-30",
+        exercises: [{ name: "Back squat", sets: [0, 1, 2].map(() => ({ reps: 5, kg: 100, seconds: null, metres: null, rpe: null })) }],
+        cardio: [{ name: "Bike outdoor easy", minutes: 20, km: 7.4 }, { name: "Run easy z2", minutes: 31.5, km: null }],
+      },
     });
     expect(view({ date: "2026-11-27" }).dateLabel).toBe("on 11-27");
+  });
+
+  it("holds what the card's fields start from only while the workout is open, with the days it can be moved to, a swim named as the card names it, and the effort kept", () => {
+    const open = view({ exercises: [{ slug: "back-squat-high-bar", sets: [set(5, 100, { rpe: 8 })] }], cardio: [{ slug: null, modality: "swim", minutes: 32, km: 1.5 }] });
+    expect(open.edit).toEqual({
+      date: "2026-11-30", earliest: "2026-11-16", latest: "2026-11-30",
+      exercises: [{ name: "Back squat", sets: [{ reps: 5, kg: 100, seconds: null, metres: null, rpe: 8 }] }], cardio: [{ name: "Swim", minutes: 32, km: 1.5 }],
+    });
+    for (const status of ["saved", "removed", "dismissed"] as const) expect(view({}, status).edit, status).toBeUndefined();
+    expect(view({ date: "2026-11-27" }).edit).toMatchObject({ date: "2026-11-27", earliest: "2026-11-16", latest: "2026-11-30" });
+  });
+
+  it("says how a change of a card came out: the changed card takes its place, nothing changed leaves it, and a figure that is refused is the one thing said", () => {
+    const warn = (text: string) => ({ result: "failed", notice: { tone: "warn", text } });
+    expect(editOutcomeOf(200, { kind: "edited", proposalId: "p2" })).toEqual({ result: "replaced", notice: null });
+    expect(editOutcomeOf(200, { kind: "edited", proposalId: "p2", already: true, status: "approved" })).toEqual({ result: "replaced", notice: { tone: "plain", text: "That workout is already saved." } });
+    expect(editOutcomeOf(200, { kind: "edited", proposalId: "p2", already: true, status: "pending" })).toEqual({ result: "replaced", notice: { tone: "plain", text: "That workout is already above." } });
+    for (const kind of ["unchanged", "decided", "gone"]) expect(editOutcomeOf(200, { kind }), kind).toEqual({ result: "unchanged", notice: null });
+    expect(editOutcomeOf(200, { kind: "refused" })).toEqual(warn("Check the figures and try again."));
+    expect(editOutcomeOf(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
+    for (const answer of [null, "x", { kind: "failed", code: "not_kept" }, { kind: "surprise" }]) expect(editOutcomeOf(503, answer)).toEqual(warn("Couldn't update that. Try again."));
   });
 
   it("is a row named Swim for a swim, with its minutes and distance like the other cardio, and a watch swim is named as one", () => {

@@ -61,6 +61,36 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByTestId("coach-undone")).toBeVisible();
   });
 
+  test("a told workout can be changed before it is saved, with fields and buttons a thumb can hit", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=log`);
+    const card = page.getByTestId("coach-log");
+    await expect(card).toBeVisible();
+    await until(
+      () => page.getByTestId("coach-log-edit").click(),
+      () => expect(page.getByTestId("coach-log-form")).toBeVisible({ timeout: 1_000 }),
+    );
+    await expect(page.getByTestId("coach-log-save")).toHaveCount(0);
+    for (const control of [...(await page.getByTestId("coach-log-field").all()), ...(await card.getByRole("button").all()), page.getByTestId("coach-log-day")]) {
+      expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await page.getByRole("spinbutton", { name: /set 1, reps/ }).first().fill("8");
+    await page.getByRole("button", { name: /^Remove Dumbbell walking lunge$/ }).click();
+    await page.getByTestId("coach-log-done").click();
+    await expect(page.getByTestId("coach-log-form")).toHaveCount(0);
+    await expect(card).toContainText("8, 2 \u00d7 5 \u00b7 100 kg");
+    await expect(page.getByTestId("coach-log-row")).toHaveCount(5);
+    await expect(page.getByTestId("coach-log-save")).toBeVisible();
+
+    await page.getByTestId("coach-log-edit").click();
+    await page.getByRole("spinbutton", { name: /set 1, reps/ }).first().fill("501");
+    await page.getByTestId("coach-log-done").click();
+    await expect(page.getByTestId("coach-log-form")).toBeVisible();
+    await page.getByTestId("coach-log-cancel").click();
+    await expect(card).toContainText("8, 2 \u00d7 5 \u00b7 100 kg");
+  });
+
   test("a change the plan cannot carry offers no Apply", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=blocked`);
     await expect(page.getByTestId("coach-preview")).toBeVisible();

@@ -3,6 +3,7 @@ import { addDaysToYmd } from "../dates";
 import { earlierOf, type EarlierWords } from "./earlier";
 import { LAST_DONE_KEPT, LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
 import { LOAD_SLACK, readableSlug } from "./layout-detail";
+import { KG, KM, LOG_WINDOW_DAYS, MAX_CARDIO, MAX_EXERCISES, MAX_SETS_PER_EXERCISE, METRES, MINUTES, REPS, RPE, SECONDS } from "./log-bounds";
 import type { SpecialistBrief } from "./outbound";
 import { RISE_WARN_NOTE } from "./rise";
 import { cardioModality, type CatalogMovement } from "./session-parts";
@@ -14,10 +15,7 @@ import { isCalendarDay } from "./tell";
  */
 
 /** How far back a workout can be told, in days. A workout is never in the future. */
-export const LOG_WINDOW_DAYS = 14;
-export const MAX_EXERCISES = 40;
-export const MAX_CARDIO = 10;
-export const MAX_SETS_PER_EXERCISE = 30;
+export { LOG_WINDOW_DAYS, MAX_EXERCISES, MAX_CARDIO, MAX_SETS_PER_EXERCISE };
 /** The most a log takes when it is kept, as JSON: a long one is refused before anything is kept. */
 export const MAX_LOG_BYTES = 36_000;
 const TITLE_CHARS = 80;
@@ -26,14 +24,6 @@ const NOTES_CHARS = 500;
 /** What the reader may ask the athlete about a workout: a few short questions. */
 export const MAX_ASK = 3;
 export const ASK_CHARS = 160;
-const RPE = { min: 1, max: 10 };
-const REPS = { min: 1, max: 500 };
-const KG = { min: 0, max: 1000 };
-const SECONDS = { min: 1, max: 7200 };
-const METRES = { min: 1, max: 50_000 };
-// The longest a cardio entry can be is the longest the app's own cardio log takes: ten hours.
-const MINUTES = { min: 1, max: 600 };
-const KM = { min: 0, max: 1000 };
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 
