@@ -1,0 +1,66 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CoachProviderError, type CoachResult } from "./provider";
+import { raw } from "./reply-fixtures";
+import type { Ask } from "./week-run";
+import { readWorkoutLog } from "./workout-log-request";
+import { WORKOUT_LOG_SYSTEM } from "./workout-log";
+
+const TODAY = "2027-01-17";
+const answer = (text: string, costUsd = 0.03): CoachResult => ({ text, inputTokens: 1, outputTokens: 1, costUsd, requestId: null, manifest: {} as CoachResult["manifest"] });
+const workout = (over: Record<string, unknown> = {}) => JSON.stringify({
+  date: TODAY, time: null, title: "Chest", exercises: [{ name: "bench", slug: "bench-press-flat", sets: [{ count: 3, reps: 5, kg: 80, seconds: null, metres: null, rpe: null }] }], cardio: [], notes: null, ...over,
+});
+const asking = (text: string, costUsd = 0.03) => vi.fn<Ask>(async () => answer(text, costUsd));
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("reading a workout the athlete told", () => {
+  it("asks once, with their words, the catalog and the movements they logged lately, and sends nothing from the watch or the health record", async () => {
+    const ask = asking(workout());
+    const read = await readWorkoutLog({ raw, said: "bench 3x5 at 80", ask });
+    expect(ask).toHaveBeenCalledTimes(1);
+    const call = ask.mock.calls[0]![0];
+    expect(call.system).toBe(WORKOUT_LOG_SYSTEM);
+    const sent = JSON.parse(call.prepared.body) as { catalog: string[]; brief: { kind: string; training: Record<string, unknown> }; garmin: unknown; biometrics: unknown; memory: unknown[]; limitations: { shared: boolean } };
+    expect(sent.brief).toMatchObject({ kind: "workout-log", training: { said: "bench 3x5 at 80", today: TODAY } });
+    expect(sent.brief.training["recent"]).toEqual(expect.arrayContaining(["bench-press-flat"]));
+    expect(sent.catalog.some((line) => line.startsWith("bench-press-flat|"))).toBe(true);
+    expect(sent).toMatchObject({ garmin: null, biometrics: null, memory: [], limitations: { shared: false } });
+    expect(call.prepared.manifest.tiers).toEqual(["training"]);
+    expect(call.prepared.body).not.toMatch(/sleep|hrv|resting/i);
+    expect(read).toMatchObject({ status: "read", costUsd: 0.03, checked: { ok: true, log: { date: TODAY, exercises: [{ slug: "bench-press-flat" }] } } });
+  });
+
+  it("is worked out against the athlete's record: a load the record does not back comes back as a warning", async () => {
+    const read = await readWorkoutLog({ raw, said: "bench 3x5 at 800", ask: asking(workout({ exercises: [{ name: "bench", slug: "bench-press-flat", sets: [{ count: 3, reps: 5, kg: 800, seconds: null, metres: null, rpe: null }] }] })) });
+    expect(read).toMatchObject({ status: "read", checked: { ok: true, warnings: [expect.stringContaining("800 kg, over 10% above the heaviest set logged in 10 weeks")] } });
+  });
+
+  it("reports what it cost on every path, and says why when it failed", async () => {
+    expect(await readWorkoutLog({ raw, said: "x", ask: vi.fn<Ask>(async () => { throw new CoachProviderError("timeout", "slow"); }) })).toEqual({ status: "failed", code: "timeout", costUsd: 0 });
+    expect(await readWorkoutLog({ raw, said: "x", ask: vi.fn<Ask>(async () => { throw new Error("boom"); }) })).toEqual({ status: "failed", code: "error", costUsd: 0 });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await readWorkoutLog({ raw, said: "x", ask: asking("no json", 0.04) })).toEqual({ status: "failed", code: "not_read", costUsd: 0.04 });
+    expect(await readWorkoutLog({ raw, said: "x", ask: asking(workout({ date: "2027-02-01" }), 0.05) })).toMatchObject({ status: "read", costUsd: 0.05, checked: { ok: false, kind: "refused" } });
+    expect(await readWorkoutLog({ raw, said: "x", ask: asking(workout({ exercises: [{ name: "zercher", slug: null, sets: [{ count: 1, reps: 5, kg: 80, seconds: null, metres: null, rpe: null }] }] }), 0.06) })).toMatchObject({ status: "read", costUsd: 0.06, checked: { ok: false, kind: "unmatched" } });
+  });
+
+  it("says in the log, with counts and codes and none of their words, why no workout came of it", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const said = "Zercher squats 5x5 at 90 for Marit";
+    await readWorkoutLog({ raw, said, ask: asking(workout({ title: "Marit's legs", date: "2027-02-01", exercises: [{ name: "Zercher squats", slug: null, sets: [{ count: 5, reps: 5, kg: 90, seconds: null, metres: null, rpe: null }] }] })) });
+    await readWorkoutLog({ raw, said, ask: asking(workout({ exercises: [{ name: "Zercher squats", slug: null, sets: [{ count: 5, reps: 5, kg: 90, seconds: null, metres: null, rpe: null }] }] })) });
+    await readWorkoutLog({ raw, said, ask: asking(`{"date": "${TODAY}", "title": "Zercher squats", "exercises": "x", "cardio": []}`) });
+    const lines = error.mock.calls.map((call) => String(call[0]));
+    expect(lines).toHaveLength(3);
+    expect(lines.map((line) => JSON.parse(line).event)).toEqual(["coach_log_refused", "coach_log_refused", "coach_log_refused"]);
+    expect(lines.map((line) => JSON.parse(line).kind)).toEqual(["refused", "unmatched", "not_read"]);
+    expect(lines.join("")).not.toMatch(/Zercher|Marit|squat/i);
+  });
+
+  it("asks nothing when the export holds no day to work from", async () => {
+    const ask = asking(workout());
+    expect(await readWorkoutLog({ raw: { ...raw, exported_at: undefined }, said: "x", ask })).toEqual({ status: "failed", code: "no_date", costUsd: 0 });
+    expect(ask).not.toHaveBeenCalled();
+  });
+});

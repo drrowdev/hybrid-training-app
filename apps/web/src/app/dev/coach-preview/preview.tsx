@@ -9,7 +9,7 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, BASE_TOTALS, earlier, noteView, previewView, season, SCENARIOS, weekLayoutFixture, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, BASE_TOTALS, earlier, noteView, previewView, season, SCENARIOS, weekLayoutFixture, workoutLogFixture, type Scenario } from "./fixtures";
 
 type State = {
   items: ThreadItem[];
@@ -44,6 +44,8 @@ function initial(scenario: Scenario): State {
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
     case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("accepted") }] };
+    case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };
+    case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
     default: return base;
   }
@@ -83,6 +85,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     const preview = id("preview");
     const quote = state.items.flatMap((item) => (item.kind === "note" ? item.note.questions : [])).find((question) => question.id === questionId)?.text ?? null;
     const kind = questionId ? "answer" : /move|postpone|resched|later|earlier/i.test(text) ? "blocked" : "travel";
+    const workout = !questionId && /\b(squat|bench|deadlift|lifted|rode|ran)\b/i.test(text);
     setState((s) => ({
       ...s,
       items: [
@@ -91,7 +94,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
         { kind: "typing", id: typing },
       ],
     }));
-    later(1900, () => setState((s) => ({ ...s, items: [...s.items.filter((item) => item.id !== typing), { kind: "preview", id: preview, preview: previewView(kind) }] })));
+    later(1900, () => setState((s) => ({ ...s, items: [...s.items.filter((item) => item.id !== typing), workout ? { kind: "log", id: preview, log: workoutLogFixture() } : { kind: "preview", id: preview, preview: previewView(kind) }] })));
   };
 
   const setPreview = (previewId: string, status: "applied" | "dismissed") =>
@@ -100,6 +103,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
       items: s.items.map((item) => {
         if (item.kind === "preview" && item.id === previewId) return { ...item, preview: { ...item.preview, status } };
         if (item.kind === "week" && item.id === previewId) return { ...item, week: { ...item.week, status: status === "applied" ? "accepted" as const : "dismissed" as const } };
+        if (item.kind === "log" && item.id === previewId) return { ...item, log: { ...item.log, status: status === "applied" ? "saved" as const : "dismissed" as const } };
         return item;
       }),
     }));

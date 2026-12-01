@@ -21,6 +21,9 @@ import {
   partRowsOf,
   toggleAll,
   toggleKey,
+  rpeText,
+  setsText,
+  workoutLogView,
   weekLayoutView,
   weekOutcomeOf,
   type SeasonInput,
@@ -432,5 +435,73 @@ describe("what the page does with the answer to applying a change", () => {
     expect(apply(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
     expect(apply(200, { kind: "blocked", reason: "A week has gone by since the last note. Write this week's note first." })).toEqual(warn("A week has gone by since the last note. Write this week's note first."));
     for (const answer of [null, "x", { kind: "surprise" }]) expect(apply(500, answer)).toEqual(warn("Couldn't apply that. Try again."));
+  });
+});
+
+describe("a workout the athlete told the coach, as the card shows it", () => {
+  const set = (reps: number | null, kg: number | null, over: Record<string, number | null> = {}) => ({ reps, kg, seconds: null, metres: null, rpe: null, ...over });
+  const view = (over: Partial<Parameters<typeof workoutLogView>[0]> = {}, status: "open" | "saved" | "dismissed" = "open", context: Partial<Parameters<typeof workoutLogView>[3]> = {}) => workoutLogView(
+    { date: "2026-11-30", time: null, title: "Lower body", exercises: [{ slug: "back-squat-high-bar", sets: [set(5, 100), set(5, 100), set(5, 100)] }], cardio: [], notes: null, ...over },
+    { unmatched: ["zercher squats"], warnings: ["A warning."] }, status, { today: "2026-11-30", day: (ymd) => `on ${ymd.slice(5)}`, name: (slug) => (slug === "back-squat-high-bar" ? "Back squat" : undefined), ...context },
+  );
+
+  it("reads equal sets as a count, sets of one load that differ as doses, and sets of other loads each with its own", () => {
+    expect(setsText([set(5, 100), set(5, 100), set(5, 100)])).toBe("3 \u00d7 5 \u00b7 100 kg");
+    expect(setsText([set(5, 100)])).toBe("5 \u00b7 100 kg");
+    expect(setsText([set(5, 100), set(5, 100), set(4, 100)])).toBe("2 \u00d7 5, 4 \u00b7 100 kg");
+    expect(setsText([set(5, 100), set(5, 100), set(3, 110)])).toBe("2 \u00d7 5 \u00b7 100 kg, 3 \u00b7 110 kg");
+    expect(setsText([set(5, 100), set(5, 110)])).toBe("5 \u00b7 100 kg, 5 \u00b7 110 kg");
+    expect(setsText([set(5, null), set(5, null), set(4, null)])).toBe("2 \u00d7 5, 4");
+    expect(setsText([set(5, 82.5)])).toBe("5 \u00b7 82.5 kg");
+  });
+
+  it("reads a time or a distance where there are no reps, and the effort as a figure or a range", () => {
+    expect(setsText([set(null, null, { seconds: 45 }), set(null, null, { seconds: 45 })])).toBe("2 \u00d7 45 s");
+    expect(setsText([set(null, 60, { metres: 20 })])).toBe("20 m \u00b7 60 kg");
+    expect(setsText([set(null, null, { seconds: 120 })])).toBe("2 min");
+    expect(rpeText([set(5, 100)])).toBeNull();
+    expect(rpeText([set(5, 100, { rpe: 8 }), set(5, 100, { rpe: 8 })])).toBe("RPE 8");
+    expect(rpeText([set(5, 100, { rpe: 7 }), set(5, 100), set(5, 100, { rpe: 9 })])).toBe("RPE 7\u20139");
+  });
+
+  it("has a row for each exercise under the name the app gives it and for each cardio entry, the day as Today or as it is read, and what is not saved and what the checks said", () => {
+    const shown = view({ cardio: [{ slug: "bike-outdoor-easy", modality: "bike", minutes: 20, km: 7.4 }, { slug: "run-easy-z2", modality: "run", minutes: 31.5, km: null }] });
+    expect(shown).toEqual({
+      title: "Lower body", dateLabel: "Today", status: "open", watch: null, notSaved: ["zercher squats"], warnings: ["A warning."],
+      rows: [
+        { kind: "exercise", name: "Back squat", sets: "3 \u00d7 5 \u00b7 100 kg", rpe: null }, { kind: "cardio", name: "Bike outdoor easy", text: "20 min \u00b7 7.4 km" }, { kind: "cardio", name: "Run easy z2", text: "31.5 min" },
+      ],
+    });
+    expect(view({ date: "2026-11-27" }).dateLabel).toBe("on 11-27");
+  });
+
+  it("is a row named Swim for a swim, with its minutes and distance like the other cardio, and a watch swim is named as one", () => {
+    const shown = view({ exercises: [], cardio: [{ slug: null, modality: "swim", minutes: 32, km: 1.5 }, { slug: "run-easy-z2", modality: "run", minutes: 30, km: 5 }] });
+    expect(shown.rows).toEqual([{ kind: "cardio", name: "Swim", text: "32 min \u00b7 1.5 km" }, { kind: "cardio", name: "Run easy z2", text: "30 min \u00b7 5 km" }]);
+    expect(view({}, "saved", { watch: { modality: "swim", startedAt: "2026-11-30T17:32:00.000Z", minutes: 40 } }).watch).toBe("swim 17:32, 40 min");
+  });
+
+  it("says what the watch said of a saved workout, on the athlete's own clock, and nothing when it said none", () => {
+    const watch = { modality: "strength", startedAt: "2026-11-30T17:32:00.000Z", minutes: 58 };
+    expect(view({}, "saved", { watch, time: () => "5:32 PM" }).watch).toBe("strength 5:32 PM, 58 min");
+    expect(view({}, "saved", { watch }).watch).toBe("strength 17:32, 58 min");
+    expect(view({}, "saved", { watch: { ...watch, modality: "bike" } }).watch).toBe("ride 17:32, 58 min");
+    expect(view({}, "saved", { watch: null }).watch).toBeNull();
+    expect(view({}, "saved").watch).toBeNull();
+  });
+
+  it("is told by the page that a workout told twice is already above or already saved", () => {
+    const out = (body: unknown) => replyOutcomeOf(200, body, "1 Dec");
+    expect(out({ kind: "log" })).toEqual({ sent: true, notice: null });
+    const above = out({ kind: "log", already: true, status: "pending" });
+    const saved = out({ kind: "log", already: true, status: "approved" });
+    for (const outcome of [above, saved]) expect(outcome).toMatchObject({ sent: true, notice: { tone: "plain", text: expect.any(String) } });
+    expect(above.notice!.text).not.toBe(saved.notice!.text);
+  });
+
+  it("is told by the page that it could not be saved, with a way forward, and that it is saved when it is", () => {
+    expect(applyOutcomeOf(200, { kind: "applied" })).toEqual({ applied: true, notice: null });
+    expect(applyOutcomeOf(503, { kind: "failed", code: "not_kept" })).toMatchObject({ applied: false, notice: { tone: "warn", text: expect.any(String) } });
+    expect(applyOutcomeOf(200, { kind: "decided", status: "approved" })).toEqual({ applied: false, notice: null });
   });
 });

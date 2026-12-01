@@ -1,7 +1,6 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { classifyActivity, GARMIN_MODALITIES, garminModality, SAME_SESSION_MINUTES, type GarminModality, type WatchRule } from "./garmin-modality";
-import { baselineWeekMinutes, fusedWeeklyLoad } from "./load-fusion";
-import { sessionsInCoachSummary } from "./training-summary";
+import { baselineWeekMinutes, fusedWeeklyLoad, watchLinks } from "./load-fusion";
 
 export { garminModality, SAME_SESSION_MINUTES, type GarminModality };
 
@@ -75,8 +74,7 @@ function view(row: Row, inApp: boolean, rules: readonly WatchRule[] | undefined,
 }
 
 /**
- * Pure: reads the Garmin sections of a personal export. Watch activities that start within
- * {@link SAME_SESSION_MINUTES} of a session the coach summary counts are that session. The weekly load
+ * Pure: reads the Garmin sections of a personal export. A watch activity that is a session the coach summary counts ({@link watchLinks}) is that session. The weekly load
  * is the app and the watch together, so nothing is counted twice and the coach has one series to read.
  * Returns null when the export holds no Garmin data.
  */
@@ -88,18 +86,13 @@ export function garminSummaryFromExport(raw: Record<string, unknown>, rules?: re
   const asOf = exportedAt.slice(0, 10);
   const timeZone = isRow(raw["profile"]) && typeof raw["profile"]["timezone"] === "string" ? (raw["profile"]["timezone"] as string) : "UTC";
 
-  const starts = sessionsInCoachSummary(raw).map((session) => Date.parse(text(session, "performed_at") ?? "")).filter(Number.isFinite);
-  const windowMs = SAME_SESSION_MINUTES * 60_000;
-  const matched = (row: Row) => {
-    const at = Date.parse(text(row, "started_at") ?? "");
-    return Number.isFinite(at) && starts.some((start) => Math.abs(start - at) <= windowMs);
-  };
+  const linked = watchLinks(raw, rules).activities;
 
   const from = mondayOfYmd(addDaysToYmd(asOf, -(GARMIN_SUMMARY_WEEKS - 1) * 7));
   const recentFrom = addDaysToYmd(asOf, -ACTIVITY_DAYS);
   const recent: GarminActivityView[] = [];
   for (const row of activities) {
-    const entry = view(row, matched(row), rules, timeZone);
+    const entry = view(row, linked.has(row), rules, timeZone);
     if (!entry || entry.date > asOf || entry.date < from) continue;
     if (entry.date > recentFrom) recent.push(entry);
   }

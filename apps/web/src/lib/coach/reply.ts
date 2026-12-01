@@ -181,20 +181,25 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
 }
 
 export type ReplyRead =
-  /** Nothing was asked of the model: the athlete has not chosen to share, there is no roadmap, or the export has no date. */
-  | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "week_gone_by" }
+  /** Nothing was asked of the model: the athlete has not chosen to share, there is no roadmap, or the export has no date. `week_gone_by` is the exception: the words were read first, and `costUsd` is what the model was billed for them. */
+  | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "week_gone_by"; costUsd?: number }
   /** The model was asked and no reading came of it. */
   | { status: "failed"; code: string; costUsd: number }
-  /** `costUsd` is what the reading and, when the events changed, the redrawing of the season cost. `redraw` is the season as the coach drew it, when the reading holds it to be applied. */
-  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; redraw?: Redraw };
+  /**
+   * `costUsd` is what the reading and, when the events changed, the redrawing of the season cost. `redraw` is the season as the coach drew it, when the reading holds it to be applied. `held` is why the changes
+   * the words hold were not taken, when a workout they did is all that goes on: the season is a week behind, which a workout does not touch.
+   */
+  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw };
 
 /** The most of what the athlete writes that is read in one reply. */
-export const MAX_REPLY_CHARS = 1000;
+export const MAX_REPLY_CHARS = 2000;
 
 /**
  * Reads what the athlete wrote to the coach into changes, with the model, and works out what they come to. The model only reads: each change is checked in code before it counts, and what the
  * athlete said is data to it, never an instruction. When the changes are to the season's events, the coach is asked to draw the season again (`askRedraw`) and the reading is worked out with it; without
  * one, or when it cannot, the reading says the season could not be redrawn. Nothing is kept here. `answering` is the coach's own question, when the words answer one.
+ * Once a week of the season is over its note carries the season forward first, and a change is not worked out until then: the words are still read, since a workout they did changes nothing in the season.
+ * Words that hold changes are stopped, and words that hold a workout and changes go on as the workout, with `held` saying why the changes did not.
  */
 export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; ask: Ask; askRedraw?: Ask }): Promise<ReplyRead> {
   const { raw, state, ask } = input;
@@ -205,7 +210,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
 
   const externalRuns = runSourceFromIntake(state.intake) !== undefined;
   const head = headOf(state.roadmap.roadmap);
-  if (noteWritable(head, today)) return { status: "stopped", reason: "week_gone_by" };
+  const behind = noteWritable(head, today);
   const before = skeletonOf(raw, state.intake, { asOf: today, externalRuns });
   if (!before) return { status: "stopped", reason: "no_history" };
   const memory = intakeToLedger(state.intake, today);
@@ -227,8 +232,13 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   }
   const read = parseTells(reply.text);
   if ("errors" in read) return { status: "failed", code: "not_read", costUsd: reply.costUsd };
+  if (behind && read.tells.length > 0) {
+    // What changes the plan waits for the week's note. A workout they told with it goes on, and nothing of the plan is worked out for the changes.
+    if (!read.did) return { status: "stopped", reason: "week_gone_by", costUsd: reply.costUsd };
+    return { status: "read", considered: consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: [], today }), unclear: read.unclear, costUsd: reply.costUsd, did: true, held: WEEK_GONE_BY };
+  }
   const considered = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: read.tells, today });
-  if (!considered.redraw || !input.askRedraw) return { status: "read", considered, unclear: read.unclear, costUsd: reply.costUsd };
+  if (!considered.redraw || !input.askRedraw) return { status: "read", considered, unclear: read.unclear, costUsd: reply.costUsd, did: read.did };
 
   // Whatever goes wrong in drawing the season again leaves the reading as it was: blocked, and with what the calls cost counted.
   let costUsd = reply.costUsd;
@@ -237,12 +247,12 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
     if (redrawn.status === "redrawn") {
       const drawn = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: read.tells, today, redraw: redrawn.redraw });
-      return { status: "read", considered: drawn, unclear: read.unclear, costUsd, ...(drawn.effect === "revision" && drawn.digest ? { redraw: { ...redrawn.redraw, digest: drawn.digest } } : {}) };
+      return { status: "read", considered: drawn, unclear: read.unclear, costUsd, did: read.did, ...(drawn.effect === "revision" && drawn.digest ? { redraw: { ...redrawn.redraw, digest: drawn.digest } } : {}) };
     }
   } catch {
     // The reading stands as it is.
   }
-  return { status: "read", considered, unclear: read.unclear, costUsd };
+  return { status: "read", considered, unclear: read.unclear, costUsd, did: read.did };
 }
 
 export type ReplyApply =

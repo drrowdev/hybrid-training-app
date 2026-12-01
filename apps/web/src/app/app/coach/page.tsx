@@ -35,6 +35,11 @@ export default async function CoachRoute() {
   const seasonProposals = await replies.seasonProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_season_read_failed" })); return []; });
   // The layouts of the week are read apart too, for the same reason.
   const weekProposals = await replies.weekProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_week_read_failed" })); return []; });
+  // So are the workouts they told the coach, and what came of saving them.
+  const [logProposals, saved] = await Promise.all([
+    replies.logProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_log_read_failed" })); return []; }),
+    replies.saved(since, 50).catch(() => { console.error(JSON.stringify({ event: "coach_saved_read_failed" })); return []; }),
+  ]);
 
   const catalog = sharedSeedCatalog();
   const names = new Map(catalog.map((entry) => [entry.slug, entry.displayName]));
@@ -49,7 +54,7 @@ export default async function CoachRoute() {
     dismissed,
     labels: coachLabels(profile ?? null),
     now: new Date(),
-    conversation: { ...conversation, seasonProposals, weekProposals },
+    conversation: { ...conversation, seasonProposals, weekProposals, logProposals, saved },
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
     weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog) : true),
     movementName: (slug) => names.get(slug),

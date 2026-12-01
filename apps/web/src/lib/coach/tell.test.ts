@@ -52,7 +52,7 @@ describe("what the athlete tells the coach", () => {
     expect(cleared["availability"]).toBeUndefined();
     expect(() => applyTell(INTAKE, { kind: "clear-weekly-hours" }, TODAY)).toThrow("no weekly time limit");
     expect(describeTell({ kind: "clear-weekly-hours" })).toContain("no limit");
-    expect(parseTells(JSON.stringify({ changes: [{ kind: "clear-weekly-hours" }], unclear: [] }))).toEqual({ tells: [{ kind: "clear-weekly-hours" }], unclear: [] });
+    expect(parseTells(JSON.stringify({ changes: [{ kind: "clear-weekly-hours" }], unclear: [] }))).toEqual({ tells: [{ kind: "clear-weekly-hours" }], unclear: [], did: false });
   });
   it("takes the level of what the coach says an event asks that they want to be built towards, replaces it, takes it back, and refuses an event that is not there", () => {
     const withRide = applyTell(INTAKE, RIDE, TODAY);
@@ -71,7 +71,7 @@ describe("what the athlete tells the coach", () => {
 
   it("is read from the athlete's words, and a level that is not one of the three is reported and not taken", () => {
     const reply = (change: unknown) => JSON.stringify({ changes: [change], unclear: [] });
-    expect(parseTells(reply({ kind: "build-to", date: "2027-07-09", level: "minimum" }))).toEqual({ tells: [{ kind: "build-to", date: "2027-07-09", level: "minimum" }], unclear: [] });
+    expect(parseTells(reply({ kind: "build-to", date: "2027-07-09", level: "minimum" }))).toEqual({ tells: [{ kind: "build-to", date: "2027-07-09", level: "minimum" }], unclear: [], did: false });
     const refused = parseTells(reply({ kind: "build-to", date: "2027-07-09", level: "most" }));
     expect("tells" in refused && refused.tells).toEqual([]);
     expect("unclear" in refused && refused.unclear[0]).toContain("a level to build towards");

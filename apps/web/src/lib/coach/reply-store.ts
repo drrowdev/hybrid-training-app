@@ -12,6 +12,8 @@ import { phasesOf, sayingsOf } from "./season-state";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 import { acceptedLayoutOf, layoutOf, type WeekLayout } from "./week-layout";
+import { readStoredLog, type WorkoutLog } from "./workout-log";
+import { workoutHashOf } from "./workout-hash";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -55,9 +57,30 @@ export type StoredProposal = {
   /** The season the coach drew again for the events the reply changed, which applying it works out again against the season as it stands. */
   redraw?: Redraw;
 };
+/** What the coach kept of saving a workout, as what the app recorded. */
+export const SAVED_TOPIC = "workout-saved";
+
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
 
-/** What a reply is kept as: the words, and either what they come to or why they come to nothing. */
+/** A workout the athlete told the coach, as it is kept: what was read of it, what is not saved of it and what the checks said of it. Saved only when the athlete says so. */
+export type StoredLogProposal = {
+  id: string; statementId: string | null; createdAt: string; status: ProposalStatus;
+  /** `log:` and the day it was done. */
+  basis: string;
+  /** What the workout is, apart from its title and notes: told twice, the same workout has the same hash. */
+  hash: string;
+  log: WorkoutLog;
+  /** What they said of what is not saved, in their words. */
+  unmatched: string[];
+  warnings: string[];
+};
+
+/** The watch activity a saved workout was taken to be, as the coach's load counts it. */
+export type SavedWatch = { modality: string; startedAt: string; minutes: number };
+/** What came of saving a workout: the session it is, and the watch activity it was linked to, when it was. */
+export type StoredSaved = { proposalId: string; sessionId: string; watch: SavedWatch | null };
+
+/** What a reply is kept as: the words, and either what they come to or why they come to nothing. `words`: only the words, for a reply that is kept with a workout. */
 export type KeptReply = {
   text: string;
   noteId: string | null;
@@ -67,6 +90,7 @@ export type KeptReply = {
 } & (
   | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord; redraw?: Redraw }
   | { reading: "nothing"; lines: PreviewRecord["lines"] }
+  | { reading: "words" }
 );
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
@@ -165,6 +189,30 @@ export function parseWeekProposal(row: unknown): StoredWeekProposal | null {
  */
 const weekDigestOf = (basis: string, weekStart: string, finished: readonly string[]): string => createHash("sha256").update(JSON.stringify({ kind: "week", basis, weekStart, finished: [...finished].sort() })).digest("hex");
 
+/** A kept workout read back, or null when the row is not one: it is left out and never offered. */
+export function parseLogProposal(row: unknown): StoredLogProposal | null {
+  if (!isRow(row) || typeof row["id"] !== "string" || typeof row["basis"] !== "string" || typeof row["created_at"] !== "string" || !STATUSES.includes(String(row["status"]))) return null;
+  const item = Array.isArray(row["items"]) ? row["items"][0] : null;
+  if (!isRow(item) || item["kind"] !== "log" || typeof item["hash"] !== "string") return null;
+  const log = readStoredLog(item["log"]);
+  if (!log) return null;
+  return {
+    id: row["id"], statementId: text(item["statementId"]), createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], hash: item["hash"], log,
+    unmatched: strings(item["unmatched"]), warnings: strings(item["warnings"]),
+  };
+}
+
+/** A workout's digest says what it is and what has become of the cards before it for the same workout, and not what it is called or when it was told: told twice, the same workout meets the table's one row to a digest, and told again after the athlete declined it, it is a proposal of its own. */
+const logDigestOf = (hash: string, finished: readonly string[]): string => createHash("sha256").update(JSON.stringify({ kind: "log", hash, finished: [...finished].sort() })).digest("hex");
+
+function savedOf(row: unknown): StoredSaved | null {
+  if (!isRow(row) || !isRow(row["data"])) return null;
+  const { proposalId, sessionId, watch } = row["data"];
+  if (typeof proposalId !== "string" || typeof sessionId !== "string") return null;
+  const found = isRow(watch) && typeof watch["modality"] === "string" && typeof watch["startedAt"] === "string" && typeof watch["minutes"] === "number" && Number.isFinite(watch["minutes"]) ? { modality: watch["modality"], startedAt: watch["startedAt"], minutes: watch["minutes"] } : null;
+  return { proposalId, sessionId, watch: found };
+}
+
 /** Postgres's code for a unique index refusing a second row. */
 const UNIQUE_VIOLATION = "23505";
 
@@ -182,6 +230,18 @@ export type ReplyStore = {
   /** The latest of the layouts the coach proposed for a week since the day given, oldest first; only those with one of the statuses given, when some are. */
   weekProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredWeekProposal[]>;
   weekProposal(id: string): Promise<StoredWeekProposal | null>;
+  /** The latest of the workouts the athlete told the coach since the day given, oldest first; only those with one of the statuses given, when some are. */
+  logProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredLogProposal[]>;
+  logProposal(id: string): Promise<StoredLogProposal | null>;
+  /**
+   * Keeps a workout the athlete told the coach, and what reading it cost. What is kept for the same workout is read again just before this is written: when one is open or was saved, nothing is written and that one is returned with
+   * `already`, and what reading it cost is counted all the same. A workout declined or found stale is a proposal of its own when it is told again.
+   */
+  keepLog(kept: { log: WorkoutLog; unmatched: readonly string[]; warnings: readonly string[]; statementId: string; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
+  /** Keeps what came of saving a workout: the session it is and the watch activity it was taken to be. */
+  keepSaved(saved: StoredSaved): Promise<void>;
+  /** What came of saving workouts since the day given, newest first. */
+  saved(since: string, limit: number): Promise<StoredSaved[]>;
   /**
    * Keeps a layout the coach proposes for a week and what asking for it cost, and marks the layouts it replaces that are still open as superseded. What is kept for the week is read again just before this is written: when the
    * athlete has accepted one, or one is open for this plan, nothing is written and that one is returned with `already`, and what asking cost is counted all the same.
@@ -232,9 +292,11 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
 
     async proposals(since, limit) {
       const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at")
-        .eq("user_id", userId).gte("created_at", since)        .order("created_at", { ascending: false }).limit(limit);
+        // The changes the athlete's words came to have no kind of their own: the coach's other proposals, which share the table, cannot crowd them out of the limit.
+        .eq("user_id", userId).is("items->0->>kind", null).gte("created_at", since)
+        .order("created_at", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
-              return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseProposal(row); return proposal ? [proposal] : []; });
+      return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseProposal(row); return proposal ? [proposal] : []; });
     },
 
     async nothings(since, limit) {
@@ -318,6 +380,54 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       return { proposalId: String(made.data["id"]) };
     },
 
+    async logProposals(since, limit, only) {
+      // Chosen in the query by the kind of the first item, as for the layouts: the athlete's replies and the coach's other proposals share the table and cannot crowd the workouts out of the limit.
+      const logs = own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("items->0->>kind", "log").gte("created_at", since);
+      const { data, error } = await (only ? logs.in("status", [...only]) : logs).order("created_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseLogProposal(row); return proposal ? [proposal] : []; });
+    },
+
+    async logProposal(id) {
+      const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
+      if (error) return fail("conversation");
+      return data ? parseLogProposal(data) : null;
+    },
+
+    async keepLog({ log, unmatched, warnings, statementId, costUsd }) {
+      const hash = workoutHashOf(log);
+      const items = [{ kind: "log", statementId, hash, log, unmatched, warnings }];
+      if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
+      const EVER = "1970-01-01T00:00:00Z";
+      // What stands for the workout: a card still open for it, or the one that was saved.
+      const standing = (rows: readonly StoredLogProposal[]) => rows.filter((entry) => entry.hash === hash && (entry.status === "pending" || entry.status === "approved")).at(-1);
+      const found = async (entry: StoredLogProposal) => { await keepCost(costUsd); return { proposalId: entry.id, already: true as const, status: entry.status }; };
+      const kept = await this.logProposals(EVER, 50);
+      const there = standing(kept);
+      if (there) return found(there);
+      const finished = kept.filter((entry) => entry.hash === hash && ["rejected", "stale", "superseded"].includes(entry.status)).map((entry) => entry.id);
+      const made = await own.from("coach_proposals").insert({ user_id: userId, digest: logDigestOf(hash, finished), basis: `log:${log.date}`, items }).select("id").single();
+      if (made.error || !isRow(made.data)) {
+        // A request for the same workout wrote it first: that one stands.
+        const first = made.error?.code === UNIQUE_VIOLATION ? standing(await this.logProposals(EVER, 50)) : undefined;
+        return first ? found(first) : fail("conversation");
+      }
+      await keepCost(costUsd);
+      return { proposalId: String(made.data["id"]) };
+    },
+
+    async keepSaved(saved) {
+      const made = await entry("observation", SAVED_TOPIC, { proposalId: saved.proposalId, sessionId: saved.sessionId, watch: saved.watch });
+      if (made.error) return fail("conversation");
+    },
+
+    async saved(since, limit) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", SAVED_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return (data ?? []).flatMap((row) => { const saved = savedOf(row); return saved ? [saved] : []; });
+    },
+
     async keep(reply) {
       const statementId = randomUUID();
       // A season drawn again is as large as a season proposal can be, and a long one is refused here before anything is written, and not by the database.
@@ -332,7 +442,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         }).select("id").single();
         if (made.error || !isRow(made.data)) return fail("conversation");
         proposalId = String(made.data["id"]);
-      } else {
+      } else if (reply.reading === "nothing") {
         const made = await entry("observation", READING_TOPIC, { statementId, lines: reply.lines });
         if (made.error) return fail("conversation");
       }

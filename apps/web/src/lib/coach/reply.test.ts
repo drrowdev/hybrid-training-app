@@ -226,6 +226,16 @@ describe("the season drawn again for an event that moved", () => {
     expect(await read(undefined)).toMatchObject({ status: "read", costUsd: 0.01, considered: { effect: "blocked", blocked: REDRAW_FAILED, redraw: true } });
   });
 
+  it("says a workout was told with the change, whether the season was drawn again, could not be drawn, or was not asked for", async () => {
+    const told = (did: boolean) => asking(JSON.stringify({ changes: moveHyrox, unclear: [], ...(did ? { did: true } : {}) }));
+    for (const did of [true, false]) {
+      expect(await read(asking(hyroxRedraw()), { ask: told(did) }), `drawn, did ${did}`).toMatchObject({ status: "read", did, redraw: expect.anything() });
+      expect(await read(asking("no answer here"), { ask: told(did) }), `not usable, did ${did}`).toMatchObject({ status: "read", did });
+      expect(await read(vi.fn<Ask>(async () => { throw new CoachProviderError("timeout", "slow"); }), { ask: told(did) }), `failed, did ${did}`).toMatchObject({ status: "read", did });
+      expect(await read(undefined, { ask: told(did) }), `not asked, did ${did}`).toMatchObject({ status: "read", did });
+    }
+  });
+
   it("is not asked for when what the athlete said moves no event, when it leaves no event, or until they have chosen to share", async () => {
     const askRedraw = asking(hyroxRedraw());
     expect(await read(askRedraw, { ask: asking(reading([trip])) })).toMatchObject({ considered: { effect: "revision", redraw: false } });
@@ -306,13 +316,40 @@ describe("reading what the athlete wrote", () => {
     expect(body.brief.training).not.toHaveProperty("answering");
   });
 
-  it("is read in the middle of the season's first week, and not asked of the model once that week is over", async () => {
-    const ask = asking(reading([trip]));
+  it("is read in the middle of the season's first week, and stopped once that week is over: it is read first, and what the model was billed for it is carried", async () => {
+    const ask = asking(reading([trip]), 0.02);
     const midweek = await read(ask, { raw: syntheticExport({ asOf: "2027-01-20" }) });
     expect(midweek.status === "read" && midweek.considered.effect).toBe("revision");
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(await read(ask, { raw: syntheticExport({ asOf: "2027-01-24" }) })).toEqual({ status: "stopped", reason: "week_gone_by" });
-    expect(ask).toHaveBeenCalledTimes(1);
+    expect(await read(ask, { raw: syntheticExport({ asOf: "2027-01-24" }) })).toEqual({ status: "stopped", reason: "week_gone_by", costUsd: 0.02 });
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("is changed by one input: the same words are a change to the season in its first week and are stopped when that week is over", async () => {
+    const outcomes = await Promise.all(["2027-01-23", "2027-01-24"].map((asOf) => read(asking(reading([trip]), 0.02), { raw: syntheticExport({ asOf }) })));
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(["read", "stopped"]);
+  });
+
+  it("goes on with a workout they did when the season is a week behind, and changes nothing in it", async () => {
+    const ask = asking(JSON.stringify({ changes: [], unclear: ["Which day?"], did: true }), 0.02);
+    const outcome = await read(ask, { raw: syntheticExport({ asOf: "2027-01-24" }) });
+    expect(outcome).toMatchObject({ status: "read", did: true, costUsd: 0.02, considered: { effect: "none", taken: [], refused: [], revised: null } });
+    expect(outcome.status === "read" && outcome.held).toBeUndefined();
+  });
+
+  it("goes on with the workout and stops the changes, saying why, when the words hold both and the season is a week behind", async () => {
+    const both = JSON.stringify({ changes: [trip], unclear: [], did: true });
+    const behind = await read(asking(both, 0.02), { raw: syntheticExport({ asOf: "2027-01-24" }) });
+    expect(behind).toMatchObject({ status: "read", did: true, held: WEEK_GONE_BY, costUsd: 0.02, considered: { effect: "none", taken: [], revised: null } });
+    // The same words in the season's first week are the change and the workout.
+    const ahead = await read(asking(both, 0.02), { raw: syntheticExport({ asOf: "2027-01-20" }) });
+    expect(ahead).toMatchObject({ status: "read", did: true, considered: { effect: "revision" } });
+    expect(ahead.status === "read" && ahead.held).toBeUndefined();
+  });
+
+  it("reads words that hold nothing for the season as nothing, when it is a week behind", async () => {
+    const outcome = await read(asking(reading([], ["Which day?"])), { raw: syntheticExport({ asOf: "2027-01-24" }) });
+    expect(outcome).toMatchObject({ status: "read", did: false, considered: { effect: "none" }, unclear: ["Which day?"] });
   });
 
   it("gives the model the question an answer answers", async () => {
@@ -334,7 +371,6 @@ describe("reading what the athlete wrote", () => {
     expect(await read(ask, { state: state({ roadmap: null }) })).toEqual({ status: "stopped", reason: "no_roadmap" });
     expect(await read(ask, { raw: {} })).toEqual({ status: "stopped", reason: "no_date" });
     expect(await read(ask, { raw: { exported_at: raw["exported_at"] } })).toEqual({ status: "stopped", reason: "no_history" });
-    expect(await read(ask, { raw: syntheticExport({ asOf: "2027-01-24" }) })).toEqual({ status: "stopped", reason: "week_gone_by" });
     expect(ask).not.toHaveBeenCalled();
   });
 

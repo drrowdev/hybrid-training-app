@@ -7,12 +7,14 @@ import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provi
 import { REDRAW_FAILED } from "./reply";
 import { applyRequest, tellRequest, type ReplyDeps } from "./reply-request";
 import { hyroxRedraw, intake, moveHyrox, raw, REASON, roadmap, unusableRedraws, weeks } from "./reply-fixtures";
-import { WEEK_GONE_BY } from "./reply-text";
+import { NO_MATCH, NO_MINUTES, NO_WORKOUT, WEEK_GONE_BY } from "./reply-text";
 import { replyStore } from "./reply-store";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { syntheticExport } from "./synthetic-athlete";
 import type { Tell } from "./tell";
 import type { WeekLayout } from "./week-layout";
+import { fakeWorkoutWriter } from "./workout-fake";
+import { WORKOUT_LOG_SYSTEM } from "./workout-log";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 
 const A = "user-a";
@@ -83,6 +85,15 @@ describe("a reply to the coach", () => {
     expect(observation["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 2 hours a week: Hours a week are between 3 and 40." }, { tone: "ask", text: "When do you leave?" }] });
   });
 
+  it("is kept as words, with nothing to say of them, when the reading holds neither a change nor a question", async () => {
+    const { deps, tables, ask } = await setup();
+    ask.mockResolvedValue(answer(reading([])));
+    expect(await tellRequest(deps, { text: "Thanks" })).toEqual({ status: 200, body: { kind: "nothing" } });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(tables["coach_memory"]!.filter((row) => row["kind"] === "statement")).toHaveLength(1);
+    expect(tables["coach_proposals"]).toHaveLength(0);
+  });
+
   it("is a change that cannot be applied yet, shown with why, and not offered", async () => {
     const { deps, tables, ask } = await setup();
     ask.mockResolvedValue(answer(reading([{ kind: "remove-event", date: "2027-04-16" }])));
@@ -114,12 +125,18 @@ describe("a reply to the coach", () => {
 
   it("asks nothing and keeps nothing for words that are empty, too long or not words", async () => {
     const { deps, tables, ask, readExport } = await setup();
-    for (const body of [{}, { text: "" }, { text: "   " }, { text: 7 }, { text: "x".repeat(1001) }, null, "text", []]) {
+    for (const body of [{}, { text: "" }, { text: "   " }, { text: 7 }, { text: "x".repeat(2001) }, null, "text", []]) {
       expect((await tellRequest(deps, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect(ask).not.toHaveBeenCalled();
     expect(readExport).not.toHaveBeenCalled();
     expect(tables["coach_memory"]).toHaveLength(0);
+  });
+
+  it("takes words up to 2000 characters, which a workout told in full can take", async () => {
+    const { deps } = await setup();
+    expect((await tellRequest(deps, { text: "x".repeat(1500) })).status).toBe(200);
+    expect((await tellRequest(deps, { text: "x".repeat(2000) })).status).toBe(200);
   });
 
   it("asks nothing when the athlete has no coach, has not chosen to share, or the model is not set up", async () => {
@@ -527,5 +544,429 @@ describe("accepting the coach's layout of a week", () => {
     const theirs = { store: coachStore(client, "user-b"), replies: replyStore(client, client, "user-b"), readExport: async () => ({ ok: true as const, payload: raw }) };
     expect(await applyRequest(theirs, { proposalId })).toEqual({ status: 404, body: { kind: "gone" } });
     expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+});
+
+describe("a workout the athlete tells the coach", () => {
+  const TOLD = "Bench 3 sets of 5 at 80, and a zercher squat";
+  const DAY = "2027-01-17";
+  const set = (over: Record<string, unknown> = {}) => ({ count: 3, reps: 5, kg: 80, seconds: null, metres: null, rpe: null, ...over });
+  const workout = (over: Record<string, unknown> = {}) => JSON.stringify({
+    date: DAY, time: null, title: "Chest", exercises: [{ name: "bench", slug: "bench-press-flat", sets: [set()] }, { name: "zercher squat", slug: null, sets: [set({ kg: 90 })] }], cardio: [], notes: null, ...over,
+  });
+  const interpreted = (changes: unknown[] = [], did = true) => JSON.stringify({ changes, unclear: [], ...(did ? { did: true } : {}) });
+  const billing = async (call: { day: string }, providerDeps: ProviderDeps, result: CoachResult) => { await providerDeps.ledger.addUsd(call.day, result.costUsd); return result; };
+  const costs = (tables: Record<string, Record<string, unknown>[]>) => tables["coach_memory"]!.filter((row) => row["kind"] === "action").map((row) => (row["data"] as { costUsd: number }).costUsd);
+  const logRows = (tables: Record<string, Record<string, unknown>[]>) => tables["coach_proposals"]!.filter((row) => (row["items"] as { kind?: string }[])[0]?.kind === "log");
+
+  /** The words are read by the interpreter first, which says whether they hold a workout, and the workout is read by the reader second; each is billed as it is asked. */
+  async function telling(options: { said?: string; workout?: string | Error; cost?: number; unbilled?: boolean } = {}) {
+    const context = await setup();
+    context.ask.mockImplementation(async (_config, call, providerDeps) => {
+      if (call.system !== WORKOUT_LOG_SYSTEM) return billing(call, providerDeps, answer(options.said ?? interpreted(), 0.02));
+      // A call that was paid for and then failed has a cost and no result.
+      if (options.workout instanceof Error) { await providerDeps.ledger.addUsd(call.day, options.cost ?? 0.03); throw options.workout; }
+      if (options.unbilled) return answer(options.workout ?? workout(), options.cost ?? 0.03);
+      return billing(call, providerDeps, answer(options.workout ?? workout(), options.cost ?? 0.03));
+    });
+    return context;
+  }
+
+  it("is read into a card of its own, and the browser is told that and nothing of what was said or read", async () => {
+    const { deps, tables, ask } = await telling();
+    const result = await tellRequest(deps, { text: TOLD });
+    expect(result).toEqual({ status: 200, body: { kind: "log" } });
+    expect(shown(result.body)).not.toMatch(/bench|zercher|Chest/i);
+    expect(ask).toHaveBeenCalledTimes(2);
+    const [config, call] = ask.mock.calls[1]!;
+    expect(call.system).toBe(WORKOUT_LOG_SYSTEM);
+    expect(config).toMatchObject({ deployment: "gpt-6-2-sol", reasoningEffort: "medium" });
+    expect(config.timeoutMs).toBeLessThanOrEqual(120_000);
+    expect(JSON.parse(call.prepared.body)).toMatchObject({ garmin: null, biometrics: null, brief: { kind: "workout-log", training: { said: TOLD, today: DAY } } });
+
+    expect(tables["coach_memory"]!.filter((row) => row["kind"] === "statement").map((row) => row["data"])).toEqual([{ text: TOLD }]);
+    expect(tables["coach_proposals"]).toHaveLength(1);
+    expect(tables["coach_proposals"]![0]).toMatchObject({ basis: `log:${DAY}`, status: "pending", items: [{ kind: "log", statementId: tables["coach_memory"]![0]!["id"], log: { date: DAY, title: "Chest", exercises: [{ slug: "bench-press-flat" }] }, unmatched: ["zercher squat"] }] });
+    // What the plan holds is not asked of and not written: both reads are counted.
+    expect(costs(tables)).toEqual([0.02, 0.03]);
+  });
+
+  it("changes nothing in the plan, what they told the coach or the season", async () => {
+    const { deps, tables } = await telling();
+    const before = JSON.stringify(tables["coach_state"]);
+    await tellRequest(deps, { text: TOLD });
+    expect(JSON.stringify(tables["coach_state"])).toBe(before);
+    expect(tables["coach_runs"]!.map((row) => row["id"])).toEqual(["note-1"]);
+    expect(tables["coach_memory"]!.filter((row) => row["kind"] === "observation")).toEqual([]);
+  });
+
+  it("is asked of the reader only when the interpreter says it holds a workout", async () => {
+    const { deps, tables, ask } = await telling({ said: interpreted([trip], false) });
+    expect((await tellRequest(deps, { text: SAID })).body.kind).toBe("previewed");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(logRows(tables)).toEqual([]);
+  });
+
+  it("is the same card when it is told twice, and the second says so and keeps the words", async () => {
+    const { deps, tables } = await telling();
+    await tellRequest(deps, { text: TOLD });
+    expect(await tellRequest(deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log", already: true, status: "pending" } });
+    expect(logRows(tables)).toHaveLength(1);
+    expect(tables["coach_memory"]!.filter((row) => row["kind"] === "statement")).toHaveLength(2);
+    expect(costs(tables)).toEqual([0.02, 0.03, 0.02, 0.03]);
+  });
+
+  it("is a card of its own when it is another workout the same day", async () => {
+    const { deps, tables, ask } = await telling();
+    await tellRequest(deps, { text: TOLD });
+    ask.mockImplementation(async (_config, call, providerDeps) => (call.system === WORKOUT_LOG_SYSTEM ? billing(call, providerDeps, answer(workout({ title: "Evening", exercises: [{ name: "bench", slug: "bench-press-flat", sets: [set({ count: 2, reps: 8 })] }] }), 0.03)) : billing(call, providerDeps, answer(interpreted(), 0.02))));
+    expect((await tellRequest(deps, { text: "And bench again in the evening" })).body).toEqual({ kind: "log" });
+    expect(logRows(tables)).toHaveLength(2);
+  });
+
+  it("keeps what the reading left open as lines beside the words and the card, and nothing when it left none open", async () => {
+    const open = JSON.stringify({ changes: [{ kind: "teleport" }], unclear: ["When is the race?"], did: true });
+    const { deps, tables } = await telling({ said: open });
+    expect(await tellRequest(deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
+    const statement = tables["coach_memory"]!.find((row) => row["kind"] === "statement")!["id"];
+    const lines = tables["coach_memory"]!.filter((row) => row["kind"] === "observation").flatMap((row) => (row["data"] as { statementId: string; lines: { tone: string }[] }).lines.map((line) => ({ ...line, statementId: (row["data"] as { statementId: string }).statementId })));
+    expect(lines.map((line) => [line.tone, line.statementId])).toEqual([["ask", statement], ["ask", statement]]);
+    expect(logRows(tables)).toHaveLength(1);
+    // With a card that could not be made the lines are kept with the line that says so.
+    const refused = await telling({ said: open, workout: workout({ date: "2027-03-01" }) });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await tellRequest(refused.deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "nothing" } });
+    expect(refused.tables["coach_memory"]!.filter((row) => row["kind"] === "observation").map((row) => (row["data"] as { lines: { tone: string; text: string }[] }).lines.map((line) => line.tone))).toEqual([["ask", "ask", "warn"]]);
+    vi.restoreAllMocks();
+    // And none when it left none open.
+    const none = await telling();
+    await tellRequest(none.deps, { text: TOLD });
+    expect(none.tables["coach_memory"]!.filter((row) => row["kind"] === "observation")).toEqual([]);
+  });
+
+  it("is a card beside the change when the same words hold both, and each is kept as it always was", async () => {
+    const { deps, tables } = await telling({ said: interpreted([trip]) });
+    const result = await tellRequest(deps, { text: `${TOLD}. I'm away that week` });
+    expect(result.body).toEqual({ kind: "previewed", proposalId: tables["coach_proposals"]!.find((row) => (row["items"] as { tells?: unknown }[])[0]!.tells)!["id"] });
+    const statement = tables["coach_memory"]!.find((row) => row["kind"] === "statement")!["id"];
+    expect(tables["coach_proposals"]).toHaveLength(2);
+    expect(tables["coach_proposals"]!.map((row) => (row["items"] as { statementId: string }[])[0]!.statementId)).toEqual([statement, statement]);
+    expect(costs(tables)).toEqual([0.02, 0.03]);
+  });
+
+  it("says no workout could be read, with the change it holds, when only the workout could not be read", async () => {
+    const { deps, tables } = await telling({ said: interpreted([trip]), workout: workout({ date: "2027-03-01" }) });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await tellRequest(deps, { text: TOLD })).body.kind).toBe("previewed");
+    expect((tables["coach_proposals"]![0]!["items"] as { preview: { lines: { tone: string; text: string }[] } }[])[0]!.preview.lines.at(-1)).toEqual({ tone: "warn", text: NO_WORKOUT });
+    expect(logRows(tables)).toEqual([]);
+    expect(costs(tables)).toEqual([0.05]);
+    vi.restoreAllMocks();
+  });
+
+  it("keeps nothing but the words and a line, and counts both calls, when what was read is not a workout the checks take; and logs why without their words", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const [what, text, line, kind] of [
+      ["a day that has not come", workout({ date: "2027-03-01" }), NO_WORKOUT, "refused"],
+      ["a load out of bounds", workout({ exercises: [{ name: "bench", slug: "bench-press-flat", sets: [set({ kg: 5000 })] }] }), NO_WORKOUT, "refused"],
+      ["a swim whose metres were written as kilometres", workout({ exercises: [], cardio: [{ name: "swim", slug: null, modality: "swim", minutes: 32, km: 1500 }] }), NO_WORKOUT, "refused"],
+      ["exercises none of which is in the catalog", workout({ exercises: [{ name: "zercher squat", slug: null, sets: [set()] }] }), NO_MATCH, "unmatched"],
+      ["a swim told by its distance only", workout({ exercises: [], cardio: [{ name: "swim", slug: null, modality: "swim", minutes: null, km: 1.5 }] }), NO_MINUTES, "unmatched"],
+    ] as const) {
+      error.mockClear();
+      const { deps, tables } = await telling({ workout: text });
+      expect(await tellRequest(deps, { text: TOLD }), what).toEqual({ status: 200, body: { kind: "nothing" } });
+      expect(logRows(tables), what).toEqual([]);
+      expect(tables["coach_memory"]!.filter((row) => row["kind"] === "observation").map((row) => (row["data"] as { lines: unknown[] }).lines), what).toEqual([[{ tone: "warn", text: line }]]);
+      expect(costs(tables), what).toEqual([0.05]);
+      const lines = error.mock.calls.map((call) => String(call[0]));
+      expect(lines.map((entry) => JSON.parse(entry)).map((entry) => [entry.event, entry.kind]), what).toEqual([["coach_log_refused", kind]]);
+      expect(lines.join(""), what).not.toMatch(/bench|zercher|Chest|squat/i);
+    }
+  });
+
+  it("names the failure and keeps nothing of the words when the reader fails or answers in a shape that is not a workout, and still counts what it cost", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const slow = await telling({ workout: new CoachProviderError("timeout", "slow") });
+    expect(await tellRequest(slow.deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "failed", code: "timeout" } });
+    expect(slow.tables["coach_memory"]!.filter((row) => row["kind"] !== "action")).toEqual([]);
+    expect(costs(slow.tables)).toEqual([0.05]);
+    const lost = await telling({ workout: "no json here" });
+    expect(await tellRequest(lost.deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "failed", code: "not_read" } });
+    expect(lost.tables["coach_proposals"]).toHaveLength(0);
+    expect(costs(lost.tables)).toEqual([0.05]);
+    vi.restoreAllMocks();
+  });
+
+  it("is not read when too little of the request is left, and says it took too long", async () => {
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValueOnce(0).mockReturnValue(REQUEST_BUDGET_MS - 5000);
+      const late = await telling();
+      expect(await tellRequest(late.deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "failed", code: "timeout" } });
+      expect(late.ask).toHaveBeenCalledTimes(1);
+      expect(costs(late.tables)).toEqual([0.02]);
+      clock.mockReset();
+      clock.mockReturnValueOnce(0).mockReturnValue(REQUEST_BUDGET_MS - 60_000);
+      const enough = await telling();
+      await tellRequest(enough.deps, { text: TOLD });
+      expect(enough.ask.mock.calls[1]![0].timeoutMs).toBe(60_000);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("counts what the reader says it cost when the ledger was not told of it", async () => {
+    const { deps, tables } = await telling({ unbilled: true });
+    expect(await tellRequest(deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
+    expect(costs(tables)).toEqual([0.02, 0.03]);
+  });
+
+  it("is a card, with what was refused of the rest beside the words, when the words hold a change that cannot be taken and a workout", async () => {
+    const { deps, tables } = await telling({ said: interpreted([{ kind: "weekly-hours", hours: 2 }]) });
+    expect(await tellRequest(deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
+    expect(logRows(tables)).toHaveLength(1);
+    expect(tables["coach_proposals"]).toHaveLength(1);
+    const lines = tables["coach_memory"]!.filter((row) => row["kind"] === "observation").flatMap((row) => (row["data"] as { lines: { tone: string }[] }).lines);
+    expect(lines.map((line) => line.tone)).toEqual(["warn"]);
+    expect(costs(tables)).toEqual([0.02, 0.03]);
+  });
+
+  it("counts both calls when the card could not be kept", async () => {
+    const { deps, tables, failing } = await telling();
+    failing.add("coach_proposals");
+    expect(await tellRequest(deps, { text: TOLD })).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
+    expect(costs(tables)).toEqual([0.02, 0.03]);
+  });
+
+  describe("when a week of the plan has ended and its note is not written", () => {
+    const BEHIND = syntheticExport({ asOf: "2027-01-24" });
+    const AHEAD = syntheticExport({ asOf: "2027-01-20" });
+    const exportOf = (context: { readExport: { mockResolvedValue: (value: never) => unknown } }, payload: Record<string, unknown>) => context.readExport.mockResolvedValue({ ok: true as const, payload } as never);
+    const states = (tables: Record<string, Record<string, unknown>[]>) => JSON.stringify([tables["coach_state"], tables["coach_runs"]]);
+
+    it("is made all the same, and nothing else changes: what they told the coach and the season are as they were", async () => {
+      const context = await telling({ workout: workout({ date: "2027-01-24" }) });
+      exportOf(context, BEHIND);
+      const before = states(context.tables);
+      expect(await tellRequest(context.deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
+      expect(logRows(context.tables)).toHaveLength(1);
+      expect(states(context.tables)).toBe(before);
+      expect(context.tables["coach_memory"]!.filter((row) => row["kind"] === "observation")).toEqual([]);
+      expect(costs(context.tables)).toEqual([0.02, 0.03]);
+    });
+
+    it("still stops a change, as before: the words stay in the field, nothing is kept of them, and what the model was billed is counted", async () => {
+      const context = await telling({ said: interpreted([trip], false) });
+      exportOf(context, BEHIND);
+      const before = states(context.tables);
+      expect(await tellRequest(context.deps, { text: SAID })).toEqual({ status: 200, body: { kind: "stopped", reason: "week_gone_by" } });
+      expect(context.ask).toHaveBeenCalledTimes(1);
+      expect(context.tables["coach_memory"]!.filter((row) => row["kind"] !== "action")).toEqual([]);
+      expect(context.tables["coach_proposals"]).toHaveLength(0);
+      expect(states(context.tables)).toBe(before);
+      expect(costs(context.tables)).toEqual([0.02]);
+    });
+
+    it("makes the card and stops the change, with the line that says so beside the words, when the words hold both", async () => {
+      const context = await telling({ said: interpreted([trip]), workout: workout({ date: "2027-01-24" }) });
+      exportOf(context, BEHIND);
+      const before = states(context.tables);
+      expect(await tellRequest(context.deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
+      expect(context.tables["coach_proposals"]).toHaveLength(1);
+      expect(logRows(context.tables)).toHaveLength(1);
+      expect(states(context.tables)).toBe(before);
+      const statement = context.tables["coach_memory"]!.find((row) => row["kind"] === "statement")!["id"];
+      expect(context.tables["coach_memory"]!.filter((row) => row["kind"] === "observation").map((row) => row["data"])).toEqual([{ statementId: statement, lines: [{ tone: "warn", text: WEEK_GONE_BY }] }]);
+      expect((context.tables["coach_proposals"]![0]!["items"] as { statementId: string }[])[0]!.statementId).toBe(statement);
+      expect(costs(context.tables)).toEqual([0.02, 0.03]);
+    });
+
+    it("keeps what the reading left open beside the line that says the change was not taken, when the words hold both", async () => {
+      const said = JSON.stringify({ changes: [trip], unclear: ["Which day?"], did: true });
+      const context = await telling({ said, workout: workout({ date: "2027-01-24" }) });
+      exportOf(context, BEHIND);
+      expect(await tellRequest(context.deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
+      const lines = context.tables["coach_memory"]!.filter((row) => row["kind"] === "observation").flatMap((row) => (row["data"] as { lines: { tone: string; text: string }[] }).lines);
+      expect(lines.map((line) => line.tone)).toEqual(["ask", "warn"]);
+      expect(lines[1]!.text).toBe(WEEK_GONE_BY);
+    });
+
+    it("is changed by one input: the same words are the change and the workout while the first week is on, and only the workout once it is over", async () => {
+      const ahead = await telling({ said: interpreted([trip]), workout: workout({ date: "2027-01-20" }) });
+      exportOf(ahead, AHEAD);
+      expect((await tellRequest(ahead.deps, { text: TOLD })).body.kind).toBe("previewed");
+      expect(ahead.tables["coach_proposals"]).toHaveLength(2);
+      const behind = await telling({ said: interpreted([trip]), workout: workout({ date: "2027-01-24" }) });
+      exportOf(behind, BEHIND);
+      expect((await tellRequest(behind.deps, { text: TOLD })).body.kind).toBe("log");
+      expect(behind.tables["coach_proposals"]).toHaveLength(1);
+      // And words with a change and no workout are the change before and are stopped after.
+      const change = async (payload: Record<string, unknown>) => { const context = await telling({ said: interpreted([trip], false) }); exportOf(context, payload); return (await tellRequest(context.deps, { text: SAID })).body.kind; };
+      expect([await change(AHEAD), await change(BEHIND)]).toEqual(["previewed", "stopped"]);
+    });
+  });
+});
+
+describe("saving a workout the athlete was shown", () => {
+  const TOLD = "Bench 3 sets of 5 at 80, and 20 minutes easy on the bike";
+  const DAY = "2027-01-17";
+  const NOW = new Date("2027-01-17T16:00:00.000Z");
+  const told = JSON.stringify({
+    date: DAY, time: null, title: "Chest", cardio: [{ name: "bike", slug: "bike-outdoor-easy", minutes: 20, km: 7.4 }], notes: null,
+    exercises: [{ name: "bench", slug: "bench-press-flat", sets: [{ count: 3, reps: 5, kg: 80, seconds: null, metres: null, rpe: null }] }],
+  });
+
+  async function shownACard(payload: Record<string, unknown> = raw, workout: string = told) {
+    const context = await setup();
+    context.ask.mockImplementation(async (_config, call) => answer(call.system === WORKOUT_LOG_SYSTEM ? workout : JSON.stringify({ changes: [], unclear: [], did: true })));
+    await tellRequest(context.deps, { text: TOLD });
+    const proposalId = context.tables["coach_proposals"]![0]!["id"] as string;
+    const writer = fakeWorkoutWriter();
+    context.readExport.mockImplementation(async () => ({ ok: true as const, payload }));
+    const deps = { ...context.deps, workouts: writer.writer, now: () => NOW };
+    return { ...context, ...writer, proposalId, deps };
+  }
+
+  it("writes it as a session of their own once they say so, marks it approved, and asks no model", async () => {
+    const { deps, db, tables, proposalId, ask } = await shownACard();
+    const calls = ask.mock.calls.length;
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(ask.mock.calls.length).toBe(calls);
+    expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
+    expect(db.sessions.size).toBe(1);
+    const [[sessionId, session]] = [...db.sessions];
+    expect(session).toMatchObject({ title: "Chest", completed: true, entryId: proposalId, durationMin: null });
+    expect([...db.sets.values()].map((set) => [set.sessionId, set.reps, set.weightKg])).toEqual([[sessionId, 5, 80], [sessionId, 5, 80], [sessionId, 5, 80]]);
+    expect(db.cardio.size).toBe(1);
+    expect(tables["coach_memory"]!.filter((row) => row["topic"] === "workout-saved").map((row) => row["data"])).toEqual([{ proposalId, sessionId, watch: null }]);
+  });
+
+  it("writes a swim they told as a free session with one cardio block and no movement, with the kilometres the reader wrote from the metres, and completes it", async () => {
+    const swum = JSON.stringify({ date: DAY, time: null, title: "Swim", exercises: [], cardio: [{ name: "swim", slug: null, modality: "swim", minutes: 32, km: 1.5 }], notes: null });
+    const { deps, db, tables, proposalId } = await shownACard(raw, swum);
+    expect(tables["coach_proposals"]![0]).toMatchObject({ items: [{ log: { exercises: [], cardio: [{ slug: null, modality: "swim", minutes: 32, km: 1.5 }] }, unmatched: [] }] });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect([...db.cardio.values()]).toEqual([expect.objectContaining({ movementId: null, modality: "swim", durationSec: 1920, distanceKm: 1.5 })]);
+    expect([...db.sessions.values()][0]).toMatchObject({ title: "Swim", completed: true, durationMin: 32 });
+    expect(db.sets.size).toBe(0);
+  });
+
+  it("writes nothing before they say so, and nothing of the plan, what they told the coach or the season when they do", async () => {
+    const { deps, db, tables, proposalId } = await shownACard();
+    expect(db.calls).toEqual([]);
+    const before = JSON.stringify([tables["coach_state"], tables["coach_runs"]]);
+    await applyRequest(deps, { proposalId });
+    expect(JSON.stringify([tables["coach_state"], tables["coach_runs"]])).toBe(before);
+  });
+
+  it("is saved once: asked again it is already saved, and nothing more is written", async () => {
+    const { deps, db, proposalId } = await shownACard();
+    await applyRequest(deps, { proposalId });
+    const calls = db.calls.length;
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "approved" } });
+    expect(db.calls.length).toBe(calls);
+    expect(db.sessions.size).toBe(1);
+  });
+
+  it("is taken to be the watch activity of its kind when there is one that day, and the card says so", async () => {
+    const payload = { ...raw, sessions: [], garmin_activities: [{ garmin_activity_id: 1, started_at: "2027-01-17T15:10:00Z", sport: "strength_training", duration_s: 3480 }] };
+    const { deps, db, tables, proposalId } = await shownACard(payload);
+    await applyRequest(deps, { proposalId });
+    expect([...db.sessions.values()][0]).toMatchObject({ performedAt: "2027-01-17T15:10:00.000Z", durationMin: 58 });
+    expect(tables["coach_memory"]!.find((row) => row["topic"] === "workout-saved")!["data"]).toMatchObject({ watch: { modality: "strength", startedAt: "2027-01-17T15:10:00.000Z", minutes: 58 } });
+  });
+
+  it("is left open when it could not be written, and the next save finishes it without writing the session twice", async () => {
+    const { deps, db, fail, tables, proposalId } = await shownACard();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    fail("addSets");
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+    expect(tables["coach_memory"]!.filter((row) => row["topic"] === "workout-saved")).toEqual([]);
+    expect(db.sessions.size).toBe(1);
+    expect([...db.sessions.values()][0]!.completed).toBe(false);
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(db.sessions.size).toBe(1);
+    expect(db.sets.size).toBe(3);
+    expect([...db.sessions.values()][0]!.completed).toBe(true);
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+    vi.restoreAllMocks();
+  });
+
+  it("is the answer to a save another tab decided first, and writes nothing more", async () => {
+    const { deps, replies, proposalId } = await shownACard();
+    const raced = { ...deps, replies: { ...replies, decide: async (id: string) => { await replies.decide(id, "rejected"); return false; } } };
+    expect(await applyRequest(raced, { proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "rejected" } });
+  });
+
+  it("is left open and says it could not be saved when the writing throws", async () => {
+    const { deps, writer, tables, proposalId } = await shownACard();
+    const broken = { ...deps, workouts: { ...writer, movements: async () => { throw new Error("boom"); } } };
+    expect(await applyRequest(broken, { proposalId })).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+
+  it("is the answer to a save another tab decided first, and writes nothing more", async () => {
+    const { deps, replies, proposalId } = await shownACard();
+    const raced = { ...deps, replies: { ...replies, decide: async (id: string) => { await replies.decide(id, "rejected"); return false; } } };
+    expect(await applyRequest(raced, { proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "rejected" } });
+  });
+
+  it("is left open and says it could not be saved when the writing throws", async () => {
+    const { deps, writer, tables, proposalId } = await shownACard();
+    const broken = { ...deps, workouts: { ...writer, movements: async () => { throw new Error("boom"); } } };
+    expect(await applyRequest(broken, { proposalId })).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+
+  it("is the watch activity of its kind by what the athlete said of the watch's sports", async () => {
+    const payload = { ...raw, sessions: [], garmin_activities: [{ garmin_activity_id: 1, started_at: "2027-01-17T15:10:00Z", sport: "indoor_cardio", duration_s: 3480 }] };
+    const { deps, store, db, proposalId } = await shownACard(payload);
+    await store.saveState({ intake: { ...intake, watchClassification: [{ provenance: "reported", sport: "indoor_cardio", otherwise: "strength", classes: [] }] } });
+    await applyRequest(deps, { proposalId });
+    expect([...db.sessions.values()][0]).toMatchObject({ performedAt: "2027-01-17T15:10:00.000Z", durationMin: 58 });
+  });
+
+  it("is saved even when it could not be marked approved afterwards, and the next save writes nothing more", async () => {    const { deps, db, replies, proposalId } = await shownACard();
+    const lost = { ...deps, replies: { ...replies, decide: async () => { throw new Error("boom"); } } };
+    expect(await applyRequest(lost, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    const calls = db.sessions.size + db.sets.size + db.cardio.size;
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    expect(db.sessions.size + db.sets.size + db.cardio.size).toBe(calls);
+  });
+
+  it("is stale, and nothing is written, when what was kept no longer holds to the bounds", async () => {
+    const { deps, db, tables, proposalId } = await shownACard();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    ((tables["coach_proposals"]![0]!["items"] as { log: { exercises: { sets: { kg: number }[] }[] } }[])[0]!.log.exercises[0]!.sets[0]!).kg = 5000;
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("stale");
+    expect(db.calls).toEqual([]);
+    vi.restoreAllMocks();
+  });
+
+  it("is not saved when the athlete declined it, and stays declined", async () => {
+    const { deps, db, replies, tables, proposalId } = await shownACard();
+    await replies.decide(proposalId, "rejected");
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "rejected" } });
+    expect(db.calls).toEqual([]);
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("rejected");
+  });
+
+  it("says it could not be saved, and writes nothing, when the export cannot be read or there is nothing to write with", async () => {
+    const { deps, db, readExport, proposalId } = await shownACard();
+    expect(await applyRequest({ ...deps, workouts: undefined }, { proposalId })).toEqual({ status: 503, body: { kind: "not_set_up" } });
+    readExport.mockResolvedValue({ ok: false } as never);
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 503, body: { kind: "failed", code: "export" } });
+    expect(db.calls).toEqual([]);
+  });
+
+  it("is not found by another athlete's request, which reads its own athlete's rows", async () => {
+    const { client, proposalId, tables, db, writer } = await shownACard();
+    const theirs = { store: coachStore(client, "user-b"), replies: replyStore(client, client, "user-b"), readExport: async () => ({ ok: true as const, payload: raw }), workouts: writer };
+    expect(await applyRequest(theirs, { proposalId })).toEqual({ status: 404, body: { kind: "gone" } });
+    expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+    expect(db.calls).toEqual([]);
   });
 });

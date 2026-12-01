@@ -1,11 +1,12 @@
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
-import { aheadView, lastWeekView, seasonView, weekLayoutView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type ThreadItem, type WeekLayoutView } from "@/components/coach/coach-view";
+import { aheadView, lastWeekView, seasonView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type ThreadItem, type WeekLayoutView } from "@/components/coach/coach-view";
 import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { WeekLayout } from "@/lib/coach/week-layout";
+import { logWarnings, type WorkoutLog } from "@/lib/coach/workout-log";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-accepted", "plan", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-accepted", "log", "log-saved", "plan", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -198,3 +199,23 @@ const MOVEMENT_NAMES: Record<string, string> = {
 
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false): WeekLayoutView =>
   weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength is 120 min in the layout against 150 in the plan week (a convention with no source)."], unmatched: [], lastDone: weekLastDone }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+
+const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES, "bike-outdoor-easy": "Outdoor Bike \u2014 Easy" };
+
+/** A workout told to the coach: equal sets, sets of one load that differ, sets of two loads, bodyweight sets with no load, a heavier last set than the record backs, and a ride. */
+export const workoutLog: WorkoutLog = {
+  date: "2026-11-24", time: null, title: "Lower body", notes: null,
+  exercises: [
+    { slug: "back-squat-high-bar", sets: [1, 2, 3].map(() => ({ reps: 5, kg: 100, seconds: null, metres: null, rpe: 8 })) },
+    { slug: "hip-thrust-bb", sets: [8, 8, 6].map((reps, i) => ({ reps, kg: i < 2 ? 100 : 120, seconds: null, metres: null, rpe: null })) },
+    { slug: "walking-lunge-db", sets: [1, 2, 3].map(() => ({ reps: 10, kg: 24, seconds: null, metres: null, rpe: null })) },
+    { slug: "pull-up-overhand", sets: [5, 5, 4].map((reps) => ({ reps, kg: null, seconds: null, metres: null, rpe: null })) },
+  ],
+  cardio: [{ slug: "bike-outdoor-easy", modality: "bike", minutes: 20, km: 7.4 }, { slug: null, modality: "swim", minutes: 32, km: 1.5 }],
+};
+
+export const workoutLogFixture = (status: "open" | "saved" | "dismissed" = "open", watch = false) => workoutLogView(
+  workoutLog,
+  { unmatched: ["Zercher squat"], warnings: logWarnings(workoutLog.exercises, weekLastDone, (slug) => LOG_NAMES[slug] ?? slug) },
+  status, { today: TODAY, day, name: (slug) => LOG_NAMES[slug], time: (iso) => iso.slice(11, 16), ...(watch ? { watch: { modality: "strength", startedAt: "2026-11-24T17:32:00.000Z", minutes: 58 } } : {}) },
+);
