@@ -280,6 +280,13 @@ describe("what the athlete has written since the newest note", () => {
     expect(model.thread[0]).toMatchObject({ id: "failed-f" });
   });
 
+  it("keeps what the page says of itself at the same moment in the order it was made, the later first, and puts words with no time it can read last", () => {
+    const off = page({ replies: [], proposals: [], nothings: [] }, { state: { roadmap: roadmap(), shared: false }, latest: run("f", "failed", "2027-01-26T20:00:00Z", "timeout") });
+    expect(off.thread.slice(0, 2).map((item) => item.id)).toEqual(["off", "failed-f"]);
+    expect(kinds(page({ replies: [reply("a", { recordedAt: "not a time" })], proposals: [], nothings: [] }))).toEqual(["divider", "note", "athlete"]);
+    expect(kinds(page({ replies: [reply("a")], proposals: [], nothings: [] }))).toEqual(["athlete", "divider", "note"]);
+  });
+
   it("is shown when no note has been written yet", () => {
     const model = page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { notes: [], seen: null });
     expect(model.thread.map((item) => item.kind)).toEqual(["athlete", "preview"]);

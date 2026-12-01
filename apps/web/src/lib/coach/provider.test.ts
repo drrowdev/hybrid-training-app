@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { assembleCoachContext } from "./context";
 import { prepareModelPayload, type ModelInput } from "./outbound";
 import {
-  askCoach, CoachProviderError, MAX_TASK_CHARS, memoryLedger, type AzureConfig, type CoachCall, type ProviderErrorCode, type Send, type SendResponse,
+  askCoach, CoachProviderError, MAX_IMAGE_BASE64_CHARS, MAX_TASK_CHARS, memoryLedger, type AzureConfig, type CoachCall, type ProviderErrorCode, type Send, type SendResponse,
 } from "./provider";
 
 const context = assembleCoachContext({
@@ -167,5 +167,58 @@ describe("coach provider", () => {
     };
     expect(await code(askCoach(config, callWith(), { send: fakeSend(cut).send, ledger }))).toBe("bad_response");
     expect(await ledger.spentUsd("2026-11-22")).toBeGreaterThan(0.04);
+  });
+});
+
+describe("coach provider with an image", () => {
+  const PNG = "iVBORw0KGgo=";
+  const raw = async (call: CoachCall, withConfig: AzureConfig = config) => {
+    const bodies: string[] = [];
+    const send: Send = async (request) => { bodies.push(request.body); return ok(); };
+    await askCoach(withConfig, call, { send, ledger: memoryLedger() });
+    return bodies[0]!;
+  };
+
+  it("sends a request with no image exactly as it always was: the text as the whole input", async () => {
+    const call = callWith();
+    expect(await raw(call)).toBe(JSON.stringify({
+      model: "gpt-6-2-astra", instructions: "You are the coach.", input: `Review the week.\n\nAthlete context:\n${call.prepared.body}`, store: false, max_output_tokens: 4000, reasoning: { effort: "xhigh" },
+    }));
+  });
+
+  it("sends the image beside the same text, as a data URL of the type it is, and stores nothing", async () => {
+    const call = callWith({ image: { mime: "image/jpeg", base64: PNG } });
+    const sent = JSON.parse(await raw(call)) as Record<string, unknown>;
+    expect(sent).toMatchObject({ model: "gpt-6-2-astra", instructions: "You are the coach.", store: false, max_output_tokens: 4000, reasoning: { effort: "xhigh" } });
+    expect(sent["input"]).toEqual([{
+      role: "user",
+      content: [{ type: "input_text", text: `Review the week.\n\nAthlete context:\n${call.prepared.body}` }, { type: "input_image", image_url: `data:image/jpeg;base64,${PNG}` }],
+    }]);
+  });
+
+  it("refuses an image that is not a type it sends, not base64, empty, or longer than it sends, and sends nothing for it", async () => {
+    const { send, seen } = fakeSend();
+    const ledger = memoryLedger();
+    const refused = (image: unknown) => code(askCoach(config, callWith({ image: image as CoachCall["image"] }), { send, ledger }));
+    expect(await refused({ mime: "image/gif", base64: PNG })).toBe("bad_image");
+    expect(await refused({ mime: "image/png", base64: "data:image/png;base64,AAAAAA" })).toBe("bad_image");
+    expect(await refused({ mime: "image/png", base64: "AA=A" })).toBe("bad_image");
+    expect(await refused({ mime: "image/png", base64: "AAA" })).toBe("bad_image");
+    expect(await refused({ mime: "image/png", base64: "" })).toBe("bad_image");
+    expect(await refused({ mime: "image/png", base64: "A".repeat(MAX_IMAGE_BASE64_CHARS + 4) })).toBe("bad_image");
+    expect(seen).toHaveLength(0);
+    expect(await ledger.spentUsd("2026-11-22")).toBe(0);
+    for (const mime of ["image/png", "image/jpeg", "image/webp"] as const) await askCoach(config, callWith({ image: { mime, base64: PNG } }), { send, ledger });
+    await askCoach(config, callWith({ image: { mime: "image/png", base64: "A".repeat(MAX_IMAGE_BASE64_CHARS) } }), { send, ledger });
+    expect(seen).toHaveLength(4);
+  });
+
+  it("counts an image in the worst case the day's cap is held against", async () => {
+    const { send, seen } = fakeSend(ok(), ok());
+    // The worst case of this call is $0.0485 as text, and an image adds an allowance worth $0.0072 to it.
+    const between = { ...config, dailyCapUsd: 0.052 };
+    await askCoach(between, callWith(), { send, ledger: memoryLedger() });
+    expect(await code(askCoach(between, callWith({ image: { mime: "image/png", base64: PNG } }), { send, ledger: memoryLedger() }))).toBe("over_budget");
+    expect(seen).toHaveLength(1);
   });
 });

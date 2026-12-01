@@ -5,13 +5,15 @@ import { useEffect, useRef, useState, useTransition, type ReactElement } from "r
 import { dismissCoachReply, dismissCoachSuggestion, markCoachSeen } from "@/lib/coach/actions";
 import type { CoachPageModel } from "@/lib/coach/page-model";
 import { CoachPage } from "./CoachPage";
+import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, outcomeOf, replyOutcomeOf, weekOutcomeOf, type ThreadItem } from "./coach-view";
+import { applyOutcomeOf, outcomeOf, replyOutcomeOf, weekOutcomeOf } from "./coach-view";
+import { liveThread, type LiveNotice } from "./live-thread";
 
 /** How often the page asks for what the coach has kept while a note is being written and this device did not ask for it. */
 const POLL_MS = 6000;
 
-type Notice = { id: number; tone: "plain" | "warn"; text: string };
+type Notice = LiveNotice;
 type Sent = { text: string; quote: string | null };
 
 const post = async (url: string, body?: unknown): Promise<{ status: number; body: unknown }> => {
@@ -136,18 +138,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     });
   };
 
-  const thread: ThreadItem[] = model.thread.map((item) => {
-    if (item.kind === "note" && item.note.suggestion && dismissed.has(item.id)) return { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } };
-    const decided = item.kind === "preview" || item.kind === "week" || item.kind === "log" ? closed.get(item.id) : undefined;
-    if (item.kind === "week" && decided && item.week.status === "open") return { ...item, week: { ...item.week, status: decided === "applied" ? "accepted" : "dismissed" } };
-    if (item.kind === "log" && decided && item.log.status === "open") return { ...item, log: { ...item.log, status: decided === "applied" ? "saved" : "dismissed" } };
-    return item.kind === "preview" && decided && item.preview.status === "open" ? { ...item, preview: { ...item.preview, status: decided } } : item;
-  });
-  // What was just sent is shown at once, and until the server shows it back.
-  if (sent && (sending || refreshing)) thread.push({ kind: "athlete", id: "sending", text: sent.text, quote: sent.quote });
-  if ((busy || sending || planning) && !thread.some((item) => item.kind === "typing")) thread.push({ kind: "typing", id: "typing" });
-  if (notice && !thread.some((item) => item.kind === "notice" && item.text === notice.text)) thread.push({ kind: "notice", id: `notice-${notice.id}`, tone: notice.tone, text: notice.text });
-
+  const thread = liveThread(model.thread, { sent, sending, refreshing, working: busy || planning, notice, dismissed, closed });
   const writing = busy || model.writing;
   return (
     <CoachPage
@@ -162,6 +153,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onWrite: () => void write(),
         onPlan: () => void plan(),
         onSend: send,
+        onReadImage: (image) => readImage(image, model.resumes),
         onApply: apply,
         onNotNow: notNow,
         onDismissSuggestion: (noteId) => {

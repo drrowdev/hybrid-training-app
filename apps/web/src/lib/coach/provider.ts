@@ -31,6 +31,17 @@ export type AzureConfig = {
   maxRetries?: number;
 };
 
+/** The image types the model is sent: what the application has recognised from the bytes, never what a browser declared. */
+export const IMAGE_MIMES = ["image/png", "image/jpeg", "image/webp"] as const;
+export type CoachImageMime = (typeof IMAGE_MIMES)[number];
+export type CoachImage = { mime: CoachImageMime; base64: string };
+
+/** What an image adds to the worst-case estimate of a request, in input tokens: a replaceable allowance, well over the few hundred a small screenshot measured at. */
+export const IMAGE_TOKEN_ESTIMATE = 3000;
+/** The longest image the provider sends, as base64 characters: about 3.9 MB of image. */
+export const MAX_IMAGE_BASE64_CHARS = 5 * 1024 * 1024;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
 export type CoachCall = {
   /** Written by the application, never by the athlete. */
   system: string;
@@ -40,6 +51,8 @@ export type CoachCall = {
   /** The calendar day the spend counts against. */
   day: string;
   identity?: readonly string[];
+  /** An image for the model to read with the task. It goes with this request alone, and is not kept. */
+  image?: CoachImage;
 };
 
 export type CoachResult = {
@@ -51,7 +64,7 @@ export type CoachResult = {
   manifest: OutboundManifest;
 };
 
-export type ProviderErrorCode = "not_prepared" | "payload_changed" | "insecure_endpoint" | "over_budget" | "task_too_long" | "http" | "timeout" | "bad_response";
+export type ProviderErrorCode = "not_prepared" | "payload_changed" | "insecure_endpoint" | "over_budget" | "task_too_long" | "bad_image" | "http" | "timeout" | "bad_response";
 
 /** The longest task the provider sends. Longer material belongs in the payload, as data. */
 export const MAX_TASK_CHARS = 4000;
@@ -119,9 +132,13 @@ export async function askCoach(config: AzureConfig, call: CoachCall, deps: Provi
 
   const system = call.system;
   if (call.task.length > MAX_TASK_CHARS) throw new CoachProviderError("task_too_long", "The task is longer than the provider sends; put long material in the payload.");
+  const { image } = call;
+  if (image && (!(IMAGE_MIMES as readonly string[]).includes(image.mime) || image.base64.length > MAX_IMAGE_BASE64_CHARS || image.base64.length % 4 !== 0 || !BASE64.test(image.base64))) {
+    throw new CoachProviderError("bad_image", "The image is not one the provider sends.");
+  }
   const task = scrubText(call.task, call.identity ?? [], MAX_TASK_CHARS);
   const input = `${task}\n\nAthlete context:\n${prepared.body}`;
-  const estimatedInput = Math.ceil((Buffer.byteLength(input) + Buffer.byteLength(system)) / BYTES_PER_TOKEN);
+  const estimatedInput = Math.ceil((Buffer.byteLength(input) + Buffer.byteLength(system)) / BYTES_PER_TOKEN) + (image ? IMAGE_TOKEN_ESTIMATE : 0);
   const worstCase = cost(config, estimatedInput, config.maxOutputTokens);
   if ((await deps.ledger.spentUsd(call.day)) + worstCase > config.dailyCapUsd) {
     throw new CoachProviderError("over_budget", "The daily spend cap would be exceeded.");
@@ -129,8 +146,11 @@ export async function askCoach(config: AzureConfig, call: CoachCall, deps: Provi
 
   const send = deps.send ?? nodeSend;
   const sleep = deps.sleep ?? ((millis: number) => new Promise<void>((resolve) => setTimeout(resolve, millis)));
+  const modelInput = image
+    ? [{ role: "user", content: [{ type: "input_text", text: input }, { type: "input_image", image_url: `data:${image.mime};base64,${image.base64}` }] }]
+    : input;
   const body = JSON.stringify({
-    model: config.deployment, instructions: system, input, store: false, max_output_tokens: config.maxOutputTokens,
+    model: config.deployment, instructions: system, input: modelInput, store: false, max_output_tokens: config.maxOutputTokens,
     ...(config.reasoningEffort ? { reasoning: { effort: config.reasoningEffort } } : {}),
   });
   const attempts = (config.maxRetries ?? 2) + 1;

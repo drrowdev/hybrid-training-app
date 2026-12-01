@@ -21,7 +21,7 @@ import { weekRead } from "./week-read";
 export const NOTE_WEEKS = 4;
 
 /** The model call, with its configuration and its spend limit already applied. */
-export type Ask = (call: Pick<CoachCall, "system" | "task" | "prepared" | "day">) => Promise<CoachResult>;
+export type Ask = (call: Pick<CoachCall, "system" | "task" | "prepared" | "day" | "image">) => Promise<CoachResult>;
 
 export type WeekNoteResult =
   /** The week was carried forward and the coach wrote its note: both are to be kept together. */

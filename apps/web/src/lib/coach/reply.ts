@@ -216,7 +216,7 @@ export type ReplyRead =
   | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw };
 
 /** The most of what the athlete writes that is read in one reply. */
-export const MAX_REPLY_CHARS = 2000;
+export { MAX_REPLY_CHARS } from "./reply-limits";
 
 /**
  * Reads what the athlete wrote to the coach into changes, with the model, and works out what they come to. The model only reads: each change is checked in code before it counts, and what the

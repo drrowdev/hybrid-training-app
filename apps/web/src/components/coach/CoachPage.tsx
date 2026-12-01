@@ -6,7 +6,7 @@ import { CoachOrb } from "./CoachOrb";
 import { CoachThread, type ThreadHandlers } from "./CoachThread";
 import { SeasonTimeline } from "./SeasonTimeline";
 import { useReducedMotion } from "./coach-motion";
-import type { SeasonView, StatusTone, ThreadItem } from "./coach-view";
+import type { ImageOutcome, SeasonView, StatusTone, ThreadItem } from "./coach-view";
 import styles from "./CoachPage.module.css";
 
 export type CoachPageHandlers = {
@@ -15,6 +15,8 @@ export type CoachPageHandlers = {
   onPlan?: () => void;
   /** The athlete sent a message; `questionId` is the question it answers, if it answers one. Without it there is no field to write in and no Answer button. */
   onSend?: (message: { text: string; questionId: string | null }) => void | Promise<boolean>;
+  /** Absent where an image cannot be read: there is then no way to add one. */
+  onReadImage?: (image: Blob) => Promise<ImageOutcome>;
   onDismissSuggestion: ThreadHandlers["onDismissSuggestion"];
   onApply?: ThreadHandlers["onApply"];
   onNotNow?: ThreadHandlers["onNotNow"];
@@ -107,6 +109,7 @@ export function CoachPage({ status, writing, planning = false, thread, season, e
               quote={quote?.text ?? null}
               focusKey={focusKey}
               onClearQuote={() => setQuote(null)}
+              {...(handlers.onReadImage ? { onReadImage: handlers.onReadImage } : {})}
               onSend={async (text) => {
                 const asked = quote;
                 setQuote(null);
