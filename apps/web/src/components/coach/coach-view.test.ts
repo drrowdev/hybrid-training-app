@@ -321,9 +321,21 @@ describe("the week laid out as the card shows it", () => {
   });
 
   it("carries each session's kind, its label, minutes, hardness, whether someone else sets it and its note, and the week's minutes", () => {
-    expect(view().days[0]!.sessions[0]).toEqual({ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: "Heavy.", detail: null });
+    expect(view().days[0]!.sessions[0]).toEqual({ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: "Heavy.", told: null, detail: null });
     expect(view().days[2]!.sessions[0]).toMatchObject({ held: true, note: null });
     expect(view().total).toBe(155);
+  });
+
+  it("gives a run someone else sets what the athlete told of it, on the day of it, and no other session", () => {
+    const withTold = (toldRuns: { date: string; text: string }[]) => weekLayoutView(layout, { warnings: [], unmatched: [], toldRuns }, "open", day);
+    const toldOf = (week: ReturnType<typeof withTold>) => week.days.flatMap((entry) => entry.sessions.map((session) => [entry.day, session.told] as const)).filter(([, told]) => told !== null);
+    // The same layout with and without what they told.
+    expect(toldOf(withTold([]))).toEqual([]);
+    expect(toldOf(withTold([{ date: "2027-01-20", text: "2 km easy, 6 \u00d7 400 m" }]))).toEqual([["Wed", "2 km easy, 6 \u00d7 400 m"]]);
+    // A run told for another day is on no session of this week, and a session that is not a run someone else sets is given nothing on the day told.
+    expect(toldOf(withTold([{ date: "2027-01-27", text: "next week" }, { date: "2027-01-17", text: "last week" }, { date: "2027-01-21", text: "a swim day" }, { date: "2027-01-18", text: "a lifting day" }]))).toEqual([]);
+    const own: WeekLayout = { ...layout, days: { ...layout.days, Wed: [{ modality: "run", title: "Run", minutes: 45, intensity: "easy" }, { modality: "strength", title: "Class", minutes: 45, intensity: "easy", held: true }] } };
+    expect(toldOf(weekLayoutView(own, { warnings: [], unmatched: [], toldRuns: [{ date: "2027-01-20", text: "2 km easy" }] }, "open", day))).toEqual([]);
   });
 
   it("shows the coach's reasons as they are kept, and all of what the conventions said, the figures not matched and the status it is given", () => {

@@ -135,15 +135,16 @@ describe("a stored note as the page shows it", () => {
 });
 
 describe("the coach page", () => {
-  it("shows the newest note unread until it has been opened, and the earlier ones oldest first", () => {
+  it("shows the newest note unread until it has been opened, and the earlier ones after it, newest first", () => {
     const notes = [done("c", "2027-01-26"), done("b", "2027-01-19"), done("a", "2027-01-12")];
     const unread = coachPageOf(input({ notes }));
-    expect(kinds(unread)).toEqual(["divider", "earlier", "earlier", "divider", "note"]);
-    expect(unread.thread.filter((item) => item.kind === "earlier").map((item) => item.id)).toEqual(["earlier-a", "earlier-b"]);
-    expect(unread.thread.at(-1)).toMatchObject({ kind: "note", id: "c", reveal: true, unread: true });
+    expect(kinds(unread)).toEqual(["divider", "note", "divider", "earlier", "earlier"]);
+    expect(unread.thread.filter((item) => item.kind === "earlier").map((item) => item.id)).toEqual(["earlier-b", "earlier-a"]);
+    const newest = (model: ReturnType<typeof coachPageOf>) => model.thread.find((item) => item.kind === "note");
+    expect(newest(unread)).toMatchObject({ kind: "note", id: "c", reveal: true, unread: true });
     expect(unread.latestNoteId).toBe("c");
-    expect(coachPageOf(input({ notes, seen: "c" })).thread.at(-1)).toMatchObject({ reveal: false, unread: false });
-    expect(coachPageOf(input({ notes, seen: "b" })).thread.at(-1)).toMatchObject({ reveal: true });
+    expect(newest(coachPageOf(input({ notes, seen: "c" })))).toMatchObject({ reveal: false, unread: false });
+    expect(newest(coachPageOf(input({ notes, seen: "b" })))).toMatchObject({ reveal: true });
   });
 
   it("says the week the newest note is about, and that there is none yet", () => {
@@ -161,7 +162,7 @@ describe("the coach page", () => {
     expect(on.enabled).toBe(true);
     expect(off).toMatchObject({ enabled: false, status: { tone: "off", text: "Coach is off" } });
     expect(kinds(on)).not.toContain("off");
-    expect(kinds(off)).toEqual(["divider", "note", "off"]);
+    expect(kinds(off)).toEqual(["off", "divider", "note"]);
   });
 
   it("is writing only while the newest run is running and recent, and a run lost long ago is not", () => {
@@ -176,7 +177,7 @@ describe("the coach page", () => {
     const old = done("c", "2027-01-19");
     const failed = run("f", "failed", "2027-01-26T18:00:00Z", "timeout");
     const model = coachPageOf(input({ notes: [old], latest: failed }));
-    expect(model.thread.at(-1)).toEqual({ kind: "notice", id: "failed-f", tone: "warn", text: "That took too long. Try again." });
+    expect(model.thread[0]).toEqual({ kind: "notice", id: "failed-f", tone: "warn", text: "That took too long. Try again." });
     expect(kinds(coachPageOf(input({ notes: [{ ...old, createdAt: "2027-01-26T19:00:00Z" }], latest: failed })))).not.toContain("notice");
   });
 
@@ -227,14 +228,15 @@ describe("what the athlete has written since the newest note", () => {
   const proposal = (statementId: string | null, over: Partial<StoredProposal> = {}): StoredProposal => ({ id: `p-${statementId}`, statementId, createdAt: "2027-01-26T19:00:01Z", status: "pending", basis: BASIS, tells: [{ kind: "note", text: "x" }], preview, ...over });
   const nothing = (statementId: string, lines: StoredNothing["lines"]): StoredNothing => ({ id: `o-${statementId}`, statementId, recordedAt: "2027-01-26T19:00:01Z", lines });
   const page = (conversation: Conversation, over: Partial<CoachPageInput> = {}) => coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation, basis: BASIS, ...over }));
-  const after = (model: ReturnType<typeof coachPageOf>) => model.thread.slice(model.thread.findIndex((item) => item.kind === "note") + 1);
+  // What was written since the note is above it: the newest first, each message with what came of it.
+  const after = (model: ReturnType<typeof coachPageOf>) => model.thread.slice(0, model.thread.findIndex((item) => item.id.startsWith("day-")));
 
-  it("is the words and what came of each, after the note, in the order they were written", () => {
-    const model = page({ replies: [reply("a", { quote: "Why?" }), reply("b"), reply("c")], proposals: [proposal("a"), proposal("b", { status: "approved" })], nothings: [nothing("c", [{ tone: "ask", text: "When does it start?" }])] });
+  it("is the words and what came of each, above the note, the newest first", () => {
+    const model = page({ replies: [reply("a", { quote: "Why?" }), reply("b", { recordedAt: "2027-01-26T19:01:00Z" }), reply("c", { recordedAt: "2027-01-26T19:02:00Z" })], proposals: [proposal("a"), proposal("b", { status: "approved" })], nothings: [nothing("c", [{ tone: "ask", text: "When does it start?" }])] });
     expect(after(model).map((item) => [item.kind, item.id])).toEqual([
-      ["athlete", "reply-a"], ["preview", "p-a"], ["athlete", "reply-b"], ["preview", "p-b"], ["athlete", "reply-c"], ["notice", "nothing-o-c-0"],
+      ["athlete", "reply-c"], ["notice", "nothing-o-c-0"], ["athlete", "reply-b"], ["preview", "p-b"], ["athlete", "reply-a"], ["preview", "p-a"],
     ]);
-    expect(after(model)[0]).toMatchObject({ kind: "athlete", text: "words a", quote: "Why?" });
+    expect(after(model).find((item) => item.id === "reply-a")).toMatchObject({ kind: "athlete", text: "words a", quote: "Why?" });
   });
 
   it("is a change still to be decided only while the plan is what it was worked out from, and applied or dismissed once it was", () => {
@@ -252,8 +254,8 @@ describe("what the athlete has written since the newest note", () => {
   });
 
   it("says in a line why nothing changes, and that nothing does when there is no reason to give", () => {
-    const lines = after(page({ replies: [reply("a"), reply("b")], proposals: [], nothings: [nothing("a", [{ tone: "ask", text: "One" }, { tone: "ask", text: "Two" }]), nothing("b", [])] }));
-    expect(lines.filter((item) => item.kind === "notice").map((item) => (item as { text: string }).text)).toEqual(["One", "Two", NOTHING_CHANGES]);
+    const lines = after(page({ replies: [reply("a"), reply("b", { recordedAt: "2027-01-26T19:01:00Z" })], proposals: [], nothings: [nothing("a", [{ tone: "ask", text: "One" }, { tone: "ask", text: "Two" }]), nothing("b", [])] }));
+    expect(lines.filter((item) => item.kind === "notice").map((item) => (item as { text: string }).text)).toEqual([NOTHING_CHANGES, "One", "Two"]);
   });
 
   it("marks what was not taken as a warning and what the coach needs to know as plain", () => {
@@ -272,10 +274,10 @@ describe("what the athlete has written since the newest note", () => {
     expect(answered(page({ replies: [reply("a")], proposals: [], nothings: [] }))[0]!.answered).toBe(false);
   });
 
-  it("is after the note and before what the page says of a failed run, a reached limit or a note being written", () => {
+  it("is above the note and below what the page says of a failed run, a reached limit or a note being written", () => {
     const model = page({ replies: [reply("a")], proposals: [], nothings: [] }, { latest: run("f", "failed", "2027-01-26T20:00:00Z", "timeout") });
-    expect(model.thread.map((item) => item.kind).slice(-3)).toEqual(["note", "athlete", "notice"]);
-    expect(model.thread.at(-1)).toMatchObject({ id: "failed-f" });
+    expect(model.thread.map((item) => item.kind).slice(0, 4)).toEqual(["notice", "athlete", "divider", "note"]);
+    expect(model.thread[0]).toMatchObject({ id: "failed-f" });
   });
 
   it("is shown when no note has been written yet", () => {
@@ -323,11 +325,11 @@ describe("a change the coach proposed in its note", () => {
     expect(kinds(page([season({ status: "superseded" })]))).toEqual(["divider", "note"]);
   });
 
-  it("is shown only for the newest note, and is before what the athlete wrote to it", () => {
+  it("is under the note it answers, and below what the athlete wrote since", () => {
     expect(kinds(page([season({ noteId: "older" })]))).toEqual(["divider", "note"]);
     const reply: StoredReply = { id: "a", recordedAt: "2027-01-26T19:00:00Z", text: "words", noteId: "n1", questionId: null, quote: null };
     const model = coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", basis: BASIS, conversation: { replies: [reply], proposals: [], nothings: [], seasonProposals: [season()] } }));
-    expect(kinds(model)).toEqual(["divider", "note", "preview", "athlete"]);
+    expect(kinds(model)).toEqual(["athlete", "divider", "note", "preview"]);
   });
 
   it("leaves the note's own advice as it was while the change is the card's", () => {
@@ -362,8 +364,8 @@ describe("the coach's layout of the week", () => {
     coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", conversation: { replies: [], proposals: [], nothings: [], weekProposals }, ...over }));
   const week = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "week") as { id: string; week: WeekLayoutView } | undefined);
 
-  it("is under the note it follows, open while the plan's first week is the one it was laid out for", () => {
-    expect(kinds(page([laid()]))).toEqual(["divider", "note", "week"]);
+  it("is above the note it follows, open while the plan's first week is the one it was laid out for", () => {
+    expect(kinds(page([laid()]))).toEqual(["week", "divider", "note"]);
     expect(week(page([laid()]))).toMatchObject({ id: "w1", week: { status: "open", title: "Week of 01-18" } });
   });
 
@@ -378,12 +380,21 @@ describe("the coach's layout of the week", () => {
     const view = week(page([laid()]))!.week;
     expect(view.days.map((entry) => entry.day)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
     expect(view.days.map((entry) => entry.dateLabel)).toEqual(["01-18", "01-19", "01-20", "01-21", "01-22", "01-23", "01-24"]);
-    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: null, detail: null }]);
+    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: null, told: null, detail: null }]);
     expect(view.days[2]!.sessions[0]).toMatchObject({ held: true });
     expect(view.total).toBe(105);
     expect(view.reasons).toEqual(["One.", "Two.", "Three."]);
     expect(view.warnings).toEqual(["Too much (a convention with no source)."]);
     expect(view.unmatched).toEqual(["40"]);
+  });
+
+  it("shows what the athlete told of a run someone else sets on the run of its day, whether the layout is open, accepted or declined, and nothing when they told none", () => {
+    const toldRuns = [{ date: "2027-01-20", text: "2 km conversational, 6 \u00d7 400 m repeats" }, { date: "2027-01-23", text: "9 km conversational" }];
+    const told = (model: ReturnType<typeof coachPageOf>) => week(model)?.week.days.flatMap((entry) => entry.sessions.map((session) => session.told));
+    for (const status of ["pending", "approved", "rejected"] as const) {
+      expect(told(page([laid({ status })], { toldRuns })), status).toEqual([null, "2 km conversational, 6 \u00d7 400 m repeats"]);
+      expect(told(page([laid({ status })])), status).toEqual([null, null]);
+    }
   });
 
   it("is drawn with what each session is, the names of the movements from the catalog and what the athlete last did of them, in their own date format", () => {
@@ -416,8 +427,8 @@ describe("the coach's layout of the week", () => {
       expect(model.thread.filter((item) => item.kind === "notice" && item.text === STALE_WEEK), JSON.stringify([over, extra])).toHaveLength(1);
       expect(week(model)).toBeUndefined();
     }
-    // Where the plan is the one it was laid out for, the line comes straight after the note.
-    expect(kinds(page([laid({ basis: "r2:2027-01-18" })])).slice(-2)).toEqual(["note", "notice"]);
+    // Where the plan is the one it was laid out for, the line is where the layout would be: above the note it follows.
+    expect(kinds(page([laid({ basis: "r2:2027-01-18" })])).slice(0, 2)).toEqual(["notice", "divider"]);
   });
 
   it("shows nothing, no card and no line, for a layout nobody answered whose week is over, whatever the plan is", () => {
@@ -465,13 +476,15 @@ describe("the coach's layout of the week", () => {
     expect(week(page([laid({ id: "declined", status: "rejected" }), laid({ id: "open", createdAt: later })]))?.id).toBe("open");
   });
 
-  it("is shown when no note has been written yet, and is after a change the coach proposed in the note and before what the athlete wrote", () => {
+  it("is shown when no note has been written yet, and is placed by when it was made among a change the coach proposed in the note and what the athlete wrote", () => {
     expect(kinds(coachPageOf(input({ notes: [], today: "2027-01-17", conversation: { replies: [], proposals: [], nothings: [], weekProposals: [laid()] } })))).toEqual(["week"]);
     const preview: PreviewRecord = { title: "Proposed change", lines: [], blocked: null, ahead: null, fact: null };
     const season: StoredSeasonProposal = { id: "s1", createdAt: "2027-01-17T18:01:00Z", status: "pending", basis: "r1:abc", noteId: "n1", suggestion: "Hold.", because: {}, candidate: { id: "c", phases: [] }, preview };
-    const reply: StoredReply = { id: "a", recordedAt: "2027-01-17T21:00:00Z", text: "words", noteId: "n1", questionId: null, quote: null };
-    const model = coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", basis: "r1:abc", conversation: { replies: [reply], proposals: [], nothings: [], seasonProposals: [season], weekProposals: [laid()] } }));
-    expect(kinds(model)).toEqual(["divider", "note", "preview", "week", "athlete"]);
+    const reply = (recordedAt: string): StoredReply => ({ id: "a", recordedAt, text: "words", noteId: "n1", questionId: null, quote: null });
+    const model = (recordedAt: string) => coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", basis: "r1:abc", conversation: { replies: [reply(recordedAt)], proposals: [], nothings: [], seasonProposals: [season], weekProposals: [laid()] } }));
+    // Written after the layout was made, the words are the newest; written before, the layout is.
+    expect(kinds(model("2027-01-17T21:00:00Z"))).toEqual(["athlete", "week", "divider", "note", "preview"]);
+    expect(kinds(model("2027-01-17T19:00:00Z"))).toEqual(["week", "athlete", "divider", "note", "preview"]);
   });
 
   it("leaves the thread as it was when there is no layout", () => {
@@ -537,7 +550,8 @@ describe("a workout the athlete told the coach, on the page", () => {
   });
   const saved = (proposalId: string, watch: StoredSaved["watch"] = null): StoredSaved => ({ proposalId, sessionId: "s1", watch });
   const page = (conversation: Conversation, over: Partial<CoachPageInput> = {}) => coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", conversation, basis: BASIS, today: "2027-01-26", movementName: (slug) => (slug === "bench-press-flat" ? "Bench press" : undefined), ...over }));
-  const after = (model: ReturnType<typeof coachPageOf>) => model.thread.slice(model.thread.findIndex((item) => item.kind === "note") + 1);
+  // What was written since the note is above it: the newest first, each message with what came of it.
+  const after = (model: ReturnType<typeof coachPageOf>) => model.thread.slice(0, model.thread.findIndex((item) => item.id.startsWith("day-")));
 
   it("is the card after the words, with what each exercise is called in the app, its sets, what is not saved, what the checks said and the day", () => {
     const [said, card] = after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a")] }));
@@ -576,9 +590,10 @@ describe("a workout the athlete told the coach, on the page", () => {
     expect((after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("a", { status: "approved" })], saved: [saved("l-a")] }))[1] as { log: { watch: string | null } }).log.watch).toBeNull();
   });
 
-  it("comes after the change the same words came to, and each card is for the words it was made from", () => {
+  it("comes after the change the same words came to, and each card is for the words it was made from; the later words are first", () => {
     const change: StoredProposal = { id: "p-a", statementId: "a", createdAt: "2027-01-26T19:00:01Z", status: "pending", basis: BASIS, tells: [{ kind: "note", text: "x" }], preview: { title: "Note", lines: [], blocked: null, ahead: null, fact: null } };
-    expect(after(page({ replies: [reply("a"), reply("b")], proposals: [change], nothings: [], logProposals: [workout("a"), workout("b")] })).map((item) => item.id)).toEqual(["reply-a", "p-a", "l-a", "reply-b", "l-b"]);
+    const later = { ...reply("b"), recordedAt: "2027-01-26T19:05:00Z" };
+    expect(after(page({ replies: [reply("a"), later], proposals: [change], nothings: [], logProposals: [workout("a"), workout("b")] })).map((item) => item.id)).toEqual(["reply-b", "l-b", "reply-a", "p-a", "l-a"]);
     expect(after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("other")] })).map((item) => item.id)).toEqual(["reply-a"]);
   });
 });

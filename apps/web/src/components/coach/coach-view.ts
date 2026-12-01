@@ -5,6 +5,7 @@ import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SavedWatch } from "@/lib/coach/reply-store";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
+import { toldRunOn, type ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
 import type { LoggedSet, WorkoutLog } from "@/lib/coach/workout-log";
 
@@ -300,7 +301,8 @@ export type SessionDetailView = { kind: "parts"; rows: PartRowView[] } | { kind:
 /** The name of a movement to read, from its slug, when the catalog has one. */
 export type MovementName = (slug: string) => string | undefined;
 
-export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; note: string | null; detail: SessionDetailView };
+/** `told` is what the athlete said of a run that someone else sets, on the day of it. */
+export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; note: string | null; told: string | null; detail: SessionDetailView };
 export type LayoutDayView = { day: Day; dateLabel: string; sessions: LayoutSessionView[] };
 export type WeekLayoutView = {
   /** "Week of 25 Jan". */
@@ -370,7 +372,7 @@ export function partRowsOf(parts: readonly CoachPart[], context: { name?: Moveme
 
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[] }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => ({
@@ -378,6 +380,7 @@ export function weekLayoutView(
     dateLabel: day(addDays(layout.weekStart, index)),
     sessions: layout.days[entry].map((session) => ({
       modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, note: session.note ?? null,
+      told: session.held === true && session.modality === "run" ? toldRunOn(extra.toldRuns ?? [], addDays(layout.weekStart, index)) : null,
       detail: session.parts && session.parts.length > 0 ? { kind: "parts" as const, rows: partRowsOf(session.parts, context) } : session.steps && session.steps.length > 0 ? { kind: "steps" as const, lines: [...session.steps] } : null,
     })),
   }));

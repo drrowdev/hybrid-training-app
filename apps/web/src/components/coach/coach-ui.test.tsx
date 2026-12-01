@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlier, noteView, previewView, season, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
+import { earlier, noteView, previewView, season, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
 import { ChangePreview } from "./ChangePreview";
 import { CoachLive } from "./CoachLive";
 import { CoachNote } from "./CoachNote";
@@ -197,6 +197,20 @@ describe("WeekLayoutCard", () => {
       expect(toggles(held)).toHaveLength(6);
       expect(count(held, 'data-held="true"')).toBe(2);
       expect(panels(held)).toHaveLength(6);
+    });
+
+    it("shows what the athlete told of a run someone else sets on that run, open or accepted, and on no other session, with nothing to open", () => {
+      for (const status of ["open", "accepted"] as const) {
+        const html = renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture(status, true)} onAccept={noop} onNotNow={noop} />);
+        expect(count(html, 'data-testid="coach-layout-told"'), status).toBe(toldRuns.length);
+        for (const run of toldRuns) expect(html).toContain(run.text);
+        const told = html.split('data-testid="coach-layout-session"').slice(1).filter((session) => session.includes('data-testid="coach-layout-told"'));
+        expect(told).toHaveLength(toldRuns.length);
+        for (const session of told) expect(session).toContain('data-held="true"');
+        expect(toggles(html)).toHaveLength(6);
+      }
+      expect(count(card(), 'data-testid="coach-layout-told"')).toBe(0);
+      expect(count(renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture("open", true)} onAccept={noop} onNotNow={noop} />), 'data-held="true"')).toBe(2);
     });
 
     it("has one control for all of them, which shows all while they are closed and hides all while they are open", () => {

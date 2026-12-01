@@ -5,6 +5,7 @@ import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
+import type { ToldRun } from "./told-runs";
 import { acceptedLayoutOf, weekBasisOf, type WeekLayout } from "./week-layout";
 import type { Modality } from "./plan-eval";
 import type { SkeletonKind } from "./progression-skeleton";
@@ -111,6 +112,8 @@ export type CoachPageInput = {
   weekFits?: (layout: WeekLayout) => boolean;
   /** The name of a movement from its slug, for a layout's exercises: the catalog's display name; a readable form of the slug when it is not given or has none. */
   movementName?: MovementName;
+  /** The runs the athlete told the coach that someone else sets, shown on the run of their day in a layout of the week. */
+  toldRuns?: readonly ToldRun[];
 };
 
 /** What the athlete wrote and what the coach made of it, as it is kept. */
@@ -142,8 +145,8 @@ export const LAYOUT_NO_LONGER_FITS = "This layout no longer fits what you told t
  * A layout of a week the coach proposed: the layout to look at, what was accepted or declined, or in a line why it is not open. One that a newer layout replaced is not shown, and nor is one left unanswered, or found stale,
  * for a week that is over: the note for that week says what happened in it. The line for a plan that has changed is not the line for words of the athlete's that the layout no longer fits.
  */
-function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, name?: MovementName): ThreadItem | null {
-  const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, proposal, status, labels.day, name) });
+function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[] }): ThreadItem | null {
+  const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, { ...proposal, toldRuns: context.toldRuns }, status, labels.day, context.name) });
   const line = (text: string): ThreadItem => ({ kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text });
   if (proposal.status === "superseded") return null;
   if (proposal.status === "approved") return shown("accepted");
@@ -175,28 +178,47 @@ function logItem(proposal: StoredLogProposal, saved: StoredSaved | undefined, la
   return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_LOG };
 }
 
-/** The athlete's words and what came of each: the change to look at, what was applied or dismissed, or in a line why nothing changes; and the workout they told, to save or leave. */
-export function conversationItems(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): ThreadItem[] {
-  return conversation.replies.flatMap((reply): ThreadItem[] => {
+/** The athlete's words and what came of each, one group for each: the change to look at, what was applied or dismissed, or in a line why nothing changes; and the workout they told, to save or leave. `at` is when they said it. */
+export function conversationGroups(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): { at: string; items: ThreadItem[] }[] {
+  return conversation.replies.map((reply): { at: string; items: ThreadItem[] } => {
     const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote };
     const workout = (conversation.logProposals ?? []).filter((entry) => entry.statementId === reply.id).flatMap((entry) => {
       const item = logItem(entry, conversation.saved?.find((one) => one.proposalId === entry.id), labels, context);
       return item ? [item] : [];
     });
     const proposal = conversation.proposals.find((entry) => entry.statementId === reply.id);
+    const group = (items: ThreadItem[]) => ({ at: reply.recordedAt, items });
     if (proposal) {
-      if (proposal.status === "approved") return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "applied", labels.day) }, ...workout];
-      if (proposal.status === "rejected") return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout];
-      if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return [said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) }, ...workout];
-      return [said, { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_REPLY }, ...workout];
+      if (proposal.status === "approved") return group([said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "applied", labels.day) }, ...workout]);
+      if (proposal.status === "rejected") return group([said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout]);
+      if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return group([said, { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) }, ...workout]);
+      return group([said, { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_REPLY }, ...workout]);
     }
     const nothing = conversation.nothings.find((entry) => entry.statementId === reply.id);
     if (nothing) {
       const lines = nothing.lines.length > 0 ? nothing.lines : [{ tone: "ok" as const, text: NOTHING_CHANGES }];
-      return [said, ...lines.map((line, i): ThreadItem => ({ kind: "notice", id: `nothing-${nothing.id}-${i}`, tone: line.tone === "warn" ? "warn" : "plain", text: line.text })), ...workout];
+      return group([said, ...lines.map((line, i): ThreadItem => ({ kind: "notice", id: `nothing-${nothing.id}-${i}`, tone: line.tone === "warn" ? "warn" : "plain", text: line.text })), ...workout]);
     }
-    return [said, ...workout];
+    return group([said, ...workout]);
   });
+}
+
+/** The athlete's words and what came of each, in the order they were said. */
+export function conversationItems(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): ThreadItem[] {
+  return conversationGroups(conversation, basis, labels, context).flatMap((group) => group.items);
+}
+
+/** What belongs together on the page, and when it happened: the coach's own state is always the newest, and the earlier notes the oldest. */
+type Group = { at: string; items: ThreadItem[] };
+const NOW = "now";
+const LONG_AGO = "";
+const instant = (at: string): number => (at === NOW ? Infinity : at === LONG_AGO ? -Infinity : Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infinity);
+
+/** The groups with the newest first: a note, the layout of a week, a message with what came of it, each is one group and keeps its own order inside; groups made at the same moment keep the later one first. */
+export function newestFirst(groups: readonly Group[]): ThreadItem[] {
+  return groups.map((group, index) => ({ group, index }))
+    .sort((a, b) => (instant(b.group.at) === instant(a.group.at) ? b.index - a.index : instant(b.group.at) > instant(a.group.at) ? 1 : -1))
+    .flatMap(({ group }) => group.items);
 }
 
 export type CoachPageModel = {
@@ -234,36 +256,41 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const overdue = enabled && weekEnds !== null && weekEnds < input.today && !(newest && newest.note.asOf >= weekEnds);
   const failed = latest && latest.status === "failed" && (!newest || Date.parse(latest.createdAt) > Date.parse(newest.createdAt)) ? latest : null;
 
-  const thread: ThreadItem[] = [];
-  const earlier = notes.slice(1, 1 + EARLIER).reverse();
+  // The thread is made of groups, each with when it happened, and shows the newest first: what was said and what came of it stay together in the order they came.
+  const groups: Group[] = [];
+  const earlier = notes.slice(1, 1 + EARLIER);
   if (earlier.length > 0) {
-    thread.push({ kind: "divider", id: "earlier", label: "Earlier" });
-    for (const run of earlier) thread.push({ kind: "earlier", id: `earlier-${run.id}`, eyebrow: `Week of ${labels.day(weekOf(run.note))}`, answered: 0, text: paragraphsOf(run.note.summary).join(" ") });
+    groups.push({
+      at: LONG_AGO,
+      items: [{ kind: "divider", id: "earlier", label: "Earlier" }, ...earlier.map((run): ThreadItem => ({ kind: "earlier", id: `earlier-${run.id}`, eyebrow: `Week of ${labels.day(weekOf(run.note))}`, answered: 0, text: paragraphsOf(run.note.summary).join(" ") }))],
+    });
   }
   if (newest) {
     const unread = input.seen !== newest.id;
-    thread.push({ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) });
+    const items: ThreadItem[] = [{ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) }];
     // A question the athlete has answered since is shown as answered.
     const answered = new Set((input.conversation?.replies ?? []).flatMap((reply) => (reply.noteId === newest.id && reply.questionId ? [reply.questionId] : [])));
     const proposal = input.conversation?.seasonProposals?.filter((entry) => entry.noteId === newest.id).at(-1);
     const proposed = proposal ? seasonItem(proposal, input.basis ?? null, labels) : null;
-    thread.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed, answered, proposed !== null), reveal: unread, unread });
-    if (proposed) thread.push(proposed);
+    items.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed, answered, proposed !== null), reveal: unread, unread });
+    if (proposed) items.push(proposed);
+    groups.push({ at: newest.createdAt, items });
   }
-  // The layout of the week that follows the note, under it. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for.
+  // The layout of the week that follows the note. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for.
   const fits = input.weekFits ?? (() => true);
   const since = (input.conversation?.weekProposals ?? []).filter((entry) => entry.status !== "superseded" && (!newest || entry.createdAt >= newest.createdAt));
   const laidFor = since.at(-1)?.weekStart;
   const laid = laidFor === undefined ? undefined : acceptedLayoutOf(since, laidFor) ?? since.filter((entry) => entry.weekStart === laidFor).at(-1);
-  const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, input.movementName) : null;
-  if (laidItem) thread.push(laidItem);
+  const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [] }) : null;
+  if (laid && laidItem) groups.push({ at: laid.createdAt, items: [laidItem] });
   // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
-  if (input.conversation) thread.push(...conversationItems(input.conversation, input.basis ?? null, labels, { today: input.today, ...(input.movementName ? { name: input.movementName } : {}) }));
-  if (failed) thread.push({ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) });
-  else if (limitReached && enabled) thread.push({ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) });
-  else if (overdue && !writing) thread.push({ kind: "notice", id: "overdue", tone: "plain", text: NOTE_OVERDUE });
-  if (writing) thread.push({ kind: "typing", id: "typing" });
-  if (!enabled) thread.push({ kind: "off", id: "off" });
+  if (input.conversation) groups.push(...conversationGroups(input.conversation, input.basis ?? null, labels, { today: input.today, ...(input.movementName ? { name: input.movementName } : {}) }));
+  if (failed) groups.push({ at: NOW, items: [{ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) }] });
+  else if (limitReached && enabled) groups.push({ at: NOW, items: [{ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) }] });
+  else if (overdue && !writing) groups.push({ at: NOW, items: [{ kind: "notice", id: "overdue", tone: "plain", text: NOTE_OVERDUE }] });
+  if (writing) groups.push({ at: NOW, items: [{ kind: "typing", id: "typing" }] });
+  if (!enabled) groups.push({ at: NOW, items: [{ kind: "off", id: "off" }] });
+  const thread = newestFirst(groups);
 
   const status: CoachPageModel["status"] = writing ? { tone: "busy", text: "Writing note" }
     : !enabled ? { tone: "off", text: "Coach is off" }

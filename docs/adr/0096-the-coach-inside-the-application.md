@@ -60,6 +60,8 @@ as a message, with what the athlete did against the plan, the weeks ahead agains
 one suggestion; the season sits beside it, under it on a phone, as the weekly volume over the phases with the events along
 it; one field writes to the coach. A card on Today carries the first sentence of a note not yet read.
 
+**Newest first.** The thread is a list of groups, each with when it happened: the week's note with the change the coach proposed in it, the layout of the week, and each message of the athlete's with what came of it (its card, its line, the workout it made). The page shows the groups with the newest at the top and keeps what is inside a group in the order it came; the earlier notes are one group at the bottom, newest first, and the page's own lines (a failed run, the limit, a note being written, the coach being off) are above everything. When a new group arrives the page scrolls to the top. The composer stays at the bottom of the screen.
+
 **The switch to share is in Settings and nowhere else.** It sits with the month's spend. The Coach tab shows a card with
 a link to Settings when the coach is off and never a control, so nothing about sharing stays on screen while the athlete
 reads. The page shows no provider or region, no narration of what the coach is doing, and no reassurance about what did
@@ -561,6 +563,16 @@ update has no policy, so the idempotence its migration describes does not hold u
 
 Not verified: the work the framework runs after a session is completed (the region ledger, the stress load of a planned session, training-max suggestions: TypeScript over the API, which the rehearsal
 does not run; a free session has no planned session to stamp), and the first Save on the hosted database, which the owner does while watching. PostgREST, to run those, did not start on the machine used.
+
+## The runs they told
+
+**A run someone else sets is shown where it is, and never planned from.** The athlete's runs are set elsewhere (Runna), so the week's layout holds each as a run set elsewhere with no detail, and until now what the athlete told the coach about them ("this week Wednesday is 2 km conversational, 6 × 400 m repeats, 2 km conversational, Saturday 9 km") was kept as a note that nothing on the page showed. The reader of a reply gains one more kind of change, `runs`: the runs set for them on given days, each a day and their words (`told-runs.ts`; at most 14 in one telling; a day from 7 days before today to 21 after; 1 to 160 characters; a day told again replaces the earlier one; a day more than 21 days before today is dropped when runs are next told). The model works the day out from today and the weekday they named and writes the text in their words; code checks each entry and refuses a bad one with its reason like any other change, so one bad entry does not sink the others. A run they did is a workout to log, not `runs`; a plan, a wish, an event or a feeling is neither.
+
+**Intake only.** The runs are kept in the intake as `toldRuns` and change no fact the season is worked out from, so a reply that holds only runs is a change of what the athlete told the coach and no week moves (`effect: intake`, tested through `consider`, with the roadmap as it was). The card says "Runs", with a line for each day, and Apply keeps them. The week card reads `toldRuns` when it is drawn (`toldRunOn`, the one place): a held session on a day they told a run for shows their words under its title, on a layout that is open and on one already accepted. A held session on a day they told nothing for looks as before, and so does a session that is not held. No new layout is asked for and nothing is planned from the words: what a held run is stays with whoever sets it.
+
+**Checked** with the real model on the owner's record on 1 December: the owner's own sentence five times in five (Wednesday 2 December and Saturday 5 December, their words, no figure that is not in them), four more tuned phrasings and five held out (a date form, "next week", a 3 mile tempo and a 10 mile long run in miles, a single run "tomorrow") all with the right days, and seven controls that made no `runs` change (a run they did, an event, a knee, a question, a maybe, a run they did of Runna's, a complaint about Runna's runs); 22 messages, 22 as expected, about $0.51. In a browser: telling the runs makes the card, Apply keeps them, and the accepted layout shows them on Wednesday and Saturday, on a desktop and a phone (17 steps); 65 mutants over the new code, all caught.
+
+**Limits.** A told run is shown and never planned from, and the athlete tells it each week: the coach does not read Runna. A day with no run told shows none. The text is theirs and is not checked against anything.
 
 ## Not built yet
 
