@@ -213,6 +213,20 @@ describe("applying a change the athlete was shown", () => {
     expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
   });
 
+  it("keeps the runs they told with what they told the coach and changes no week of the season, asking no model", async () => {
+    const context = await setup();
+    const told = [{ date: "2027-01-20", text: "2 km conversational, 6 \u00d7 400 m repeats" }, { date: "2027-01-23", text: "9 km conversational" }];
+    context.ask.mockResolvedValue(answer(reading([{ kind: "runs", runs: told }])));
+    const made = await tellRequest(context.deps, { text: "My runs this week are Wednesday and Saturday" });
+    expect(made.body).toEqual({ kind: "previewed", proposalId: expect.any(String) });
+    const before = (await context.store.state())!;
+    expect(await applyRequest(context.deps, { proposalId: idOf(made) })).toEqual({ status: 200, body: { kind: "applied" } });
+    const after = (await context.store.state())!;
+    expect(after.intake["toldRuns"]).toEqual(told.map((run) => ({ ...run, provenance: "reported" })));
+    expect(JSON.stringify(after.roadmap)).toBe(JSON.stringify(before.roadmap));
+    expect(context.ask).toHaveBeenCalledTimes(1);
+  });
+
   it("is applied once: asked again it is already decided, and nothing more is kept", async () => {
     const { deps, proposalId, store } = await proposed();
     await applyRequest(deps, { proposalId });

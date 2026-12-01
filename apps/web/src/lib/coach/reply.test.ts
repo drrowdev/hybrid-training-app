@@ -63,6 +63,23 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
     expect((considered.told["goals"] as Record<string, unknown>)["constraints"]).toEqual([expect.objectContaining({ text: "long runs are on Sundays" })]);
   });
 
+  it("is only what the athlete told the coach when what they told is the runs set for them, with a note or without one, and the season and its weeks are as they were", () => {
+    const runs: Tell = { kind: "runs", runs: [{ date: addDaysToYmd(AS_OF, 2), text: "2 km conversational, 6 \u00d7 400 m repeats, 2 km conversational" }, { date: addDaysToYmd(AS_OF, 5), text: "9 km conversational" }] };
+    for (const tells of [[runs], [note, runs]]) {
+      const considered = consider({ raw, intake, roadmap, tells, today: AS_OF });
+      expect(considered).toMatchObject({ effect: "intake", revised: null, ahead: [], refused: [], taken: tells });
+      expect(considered.told["toldRuns"]).toEqual([expect.objectContaining({ date: addDaysToYmd(AS_OF, 2) }), expect.objectContaining({ date: addDaysToYmd(AS_OF, 5) })]);
+      expect(applyReply({ raw, state: state(), tells, basis: considered.basis })).toMatchObject({ status: "ready" });
+    }
+  });
+
+  it("takes the runs that can be taken and refuses the ones that cannot, each by itself", () => {
+    const far: Tell = { kind: "runs", runs: [{ date: addDaysToYmd(AS_OF, 60), text: "10 km" }] };
+    const runs: Tell = { kind: "runs", runs: [{ date: addDaysToYmd(AS_OF, 1), text: "easy" }] };
+    const considered = consider({ raw, intake, roadmap, tells: [far, runs, note], today: AS_OF });
+    expect(considered).toMatchObject({ effect: "intake", taken: [runs, note], refused: [{ tell: far, reason: expect.any(String) }] });
+  });
+
   describe("the facts a reply works the season out from", () => {
     const base = { start: "2027-01-18", events: [], recent: [] };
     const head = { ...base, held: { run: 90, swim: 30 }, maxWeeklyMinutes: 600, maxLongRideMinutes: 240, longRideShare: 0.5 };
@@ -92,6 +109,11 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
       expect(heldRun(moved)).not.toBe(heldRun(raw));
       expect(consider({ raw, intake: runner, roadmap: season, tells: [note], today: AS_OF })).toMatchObject({ effect: "intake", revised: null, ahead: [] });
       expect(consider({ raw: moved, intake: runner, roadmap: season, tells: [note], today: AS_OF })).toMatchObject({ effect: "intake", revised: null, ahead: [] });
+    });
+
+    it("changes no week for the runs they told, whatever the record has shown since", () => {
+      const runs: Tell = { kind: "runs", runs: [{ date: addDaysToYmd(AS_OF, 3), text: "6 km conversational" }] };
+      for (const record of [raw, moved]) expect(consider({ raw: record, intake: runner, roadmap: season, tells: [runs], today: AS_OF })).toMatchObject({ effect: "intake", revised: null, ahead: [] });
     });
 
     it("moves the weeks by what was told and nothing else, whatever the record has shown since", () => {

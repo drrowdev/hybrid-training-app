@@ -3,6 +3,7 @@ import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
 import type { CatalogMovement } from "./session-parts";
+import { TOLD_RUN_DAYS_AHEAD, TOLD_RUN_DAYS_BACK, TOLD_RUN_KEEP_DAYS, TOLD_RUN_TEXT_MAX, TOLD_RUNS_MAX, toldRunsOf, type ToldRun } from "./told-runs";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,6 +26,8 @@ export type Tell =
   /** Dates on which a kind of training, or any, cannot be done. What falls in them is not made up. */
   | { kind: "unavailable"; modality?: Modality; from: string; until: string }
   | { kind: "clear-unavailable"; modality?: Modality; from: string; until: string }
+  /** The runs someone else, or an app, sets for them on days to come, in their words, each on its day. Shown on the week, never planned from. */
+  | { kind: "runs"; runs: ToldRun[] }
   | { kind: "note"; text: string };
 
 /** What a tell says, in plain words, for the athlete to check before it is kept. */
@@ -42,6 +45,7 @@ export function describeTell(tell: Tell): string {
     case "clear-limit": return `no limit on ${tell.modality} sessions${days(tell.days)}`;
     case "avoid": return `cannot do ${tell.label}${tell.from ? ` from ${tell.from}` : ""}${tell.until ? ` until ${tell.until}` : ""} (${[...(tell.slugs ?? []), ...(tell.patterns ?? [])].join(", ")})`;
     case "clear-avoid": return `can do ${tell.label} again`;
+    case "runs": return `runs set for them: ${tell.runs.map((run) => `${run.date} ${run.text}`).join("; ")}`;
     case "note": return `note: ${tell.text}`;
   }
 }
@@ -171,6 +175,21 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       if (!Number.isFinite(tell.maxMinutes) || tell.maxMinutes < SESSION_MINUTES_RANGE.min || tell.maxMinutes > SESSION_MINUTES_RANGE.max) throw new TellError(`A session limit is between ${SESSION_MINUTES_RANGE.min} and ${SESSION_MINUTES_RANGE.max} minutes.`);
       next["sessionLimits"] = [...kept, { modality: tell.modality, maxMinutes: Math.round(tell.maxMinutes), ...(days.length > 0 && days.length < 7 ? { days } : {}), ...stamp }];
     }
+  } else if (tell.kind === "runs") {
+    if (tell.runs.length < 1 || tell.runs.length > TOLD_RUNS_MAX) throw new TellError(`Runs are told between 1 and ${TOLD_RUNS_MAX} at a time.`);
+    const [first, last] = [addDays(today, -TOLD_RUN_DAYS_BACK), addDays(today, TOLD_RUN_DAYS_AHEAD)];
+    // A day told twice in one telling is the last of them, as a day told again later is.
+    const told = new Map<string, string>();
+    for (const run of tell.runs) {
+      const text = run.text.trim();
+      if (!isCalendarDay(run.date)) throw new TellError(`${run.date} is not a day, as YYYY-MM-DD.`);
+      if (run.date < first || run.date > last) throw new TellError(`A run can be told for ${first} to ${last}, and ${run.date} is not in them.`);
+      if (text === "" || text.length > TOLD_RUN_TEXT_MAX) throw new TellError(`The run on ${run.date} is told in 1 to ${TOLD_RUN_TEXT_MAX} characters.`);
+      told.set(run.date, text);
+    }
+    const oldest = addDays(today, -TOLD_RUN_KEEP_DAYS);
+    next["toldRuns"] = [...toldRunsOf(next).filter((run) => run.date >= oldest && !told.has(run.date)), ...[...told].map(([date, text]) => ({ date, text }))]
+      .sort((a, b) => a.date.localeCompare(b.date)).map((run) => ({ date: run.date, text: run.text, provenance: "reported" }));
   } else {
     const text = tell.text.trim();
     if (text === "") throw new TellError("The note is empty.");

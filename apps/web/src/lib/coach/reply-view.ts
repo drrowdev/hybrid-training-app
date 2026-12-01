@@ -39,8 +39,15 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "clear-unavailable": return `${kind(tell.modality)[0]!.toUpperCase()}${kind(tell.modality).slice(1)} again ${span(tell.from, tell.until)}`;
     case "avoid": return `No ${tell.label}${tell.from ? ` from ${day(tell.from)}` : ""}${tell.until ? ` until ${day(tell.until)}` : ""}`;
     case "clear-avoid": return `${tell.label[0]!.toUpperCase()}${tell.label.slice(1)} again`;
+    case "runs": return `Runs: ${tell.runs.map((run) => `${day(run.date)}: ${run.text}`).join("; ")}`;
     case "note": return `Remember: ${tell.text.replace(ISO, (iso) => day(iso))}`;
   }
+}
+
+/** The lines a change is shown as: one for each run they told, and one for any other change. */
+export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
+  const day = labelled(dayLabel);
+  return tell.kind === "runs" ? tell.runs.map((run) => `Run ${day(run.date)}: ${run.text}`) : [tellLine(tell, dayLabel)];
 }
 
 /** The one week that changes most of the weeks ahead, as a label and its minutes before and after. */
@@ -58,7 +65,7 @@ export function readingLines(considered: Considered, unclear: readonly string[],
   const day = labelled(dayLabel);
   const dated = (text: string) => text.replace(ISO, (iso) => day(iso));
   return [
-    ...considered.taken.map((tell) => ({ tone: "ok" as const, text: tellLine(tell, day) })),
+    ...considered.taken.flatMap((tell) => tellLines(tell, day).map((text) => ({ tone: "ok" as const, text }))),
     ...considered.reasons.map((text) => ({ tone: "ok" as const, text: dated(text) })),
     ...(considered.scope ? [{ tone: "ok" as const, text: dated(considered.scope) }] : []),
     ...considered.refused.map(({ tell, reason }) => ({ tone: "warn" as const, text: `${tellLine(tell, day)}: ${dated(reason)}` })),
@@ -69,9 +76,10 @@ export function readingLines(considered: Considered, unclear: readonly string[],
 
 /** What a reading that holds something to apply, or something that cannot be applied, shows. */
 export function previewRecordOf(considered: Considered, unclear: readonly string[], day: DayLabel): PreviewRecord {
-  const onlyNotes = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "note");
+  const onlyNotes = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "note" || tell.kind === "runs");
+  const onlyRuns = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "runs");
   return {
-    title: considered.effect === "blocked" ? "Can't apply yet" : onlyNotes ? "Note" : "Plan change",
+    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : "Plan change",
     lines: readingLines(considered, unclear, day),
     blocked: considered.blocked,
     ahead: considered.ahead.length > 0 ? considered.ahead : null,

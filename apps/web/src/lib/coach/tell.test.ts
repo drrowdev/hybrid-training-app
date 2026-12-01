@@ -97,3 +97,70 @@ describe("what the athlete tells the coach", () => {
     expect(warningsOf({ ...compareSkeletons(before, before), firstWeekShare: -22 })).toEqual(["The first week changes by -22%."]);
   });
 });
+
+describe("the runs the athlete tells the coach that someone else sets", () => {
+  const day = (offset: number) => new Date(Date.parse(`${TODAY}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+  const run = (date: string, text = "5 km easy") => ({ date, text });
+  const told = (runs: { date: string; text: string }[], intake: Record<string, unknown> = INTAKE) => applyTell(intake, { kind: "runs", runs }, TODAY);
+
+  it("keeps each run on its day, oldest first, as the athlete reported it, and nothing else of the record changes", () => {
+    const frozen = structuredClone(INTAKE);
+    const result = told([run(day(4), "9 km conversational"), run(day(1), " 2 km, 6 \u00d7 400 m, 2 km ")]);
+    expect(INTAKE).toEqual(frozen);
+    expect(result["toldRuns"]).toEqual([{ date: day(1), text: "2 km, 6 \u00d7 400 m, 2 km", provenance: "reported" }, { date: day(4), text: "9 km conversational", provenance: "reported" }]);
+    expect({ ...result, toldRuns: undefined }).toEqual({ ...INTAKE, toldRuns: undefined });
+  });
+
+  it("takes 14 runs and refuses none, and 15", () => {
+    const days = (count: number) => Array.from({ length: count }, (_, i) => run(day(i)));
+    expect(told(days(14))["toldRuns"]).toHaveLength(14);
+    expect(told(days(1))["toldRuns"]).toHaveLength(1);
+    expect(() => told(days(15))).toThrow(TellError);
+    expect(() => told([])).toThrow(TellError);
+  });
+
+  it("takes the days from a week back to three weeks ahead, and refuses the day before and the day after", () => {
+    expect(told([run(day(-7))])["toldRuns"]).toHaveLength(1);
+    expect(told([run(day(21))])["toldRuns"]).toHaveLength(1);
+    expect(() => told([run(day(-8))])).toThrow(TellError);
+    expect(() => told([run(day(22))])).toThrow(TellError);
+  });
+
+  it.each(["2026-02-30", "2026-12-32", "2026-11-31", "Wednesday", "12/2/2026", ""])("refuses %j as a day", (date) => {
+    expect(() => told([run(date)])).toThrow(TellError);
+  });
+
+  it("takes a text of 1 to 160 characters after it is trimmed, and refuses an empty one and a longer one", () => {
+    expect(told([run(day(1), "x")])["toldRuns"]).toEqual([expect.objectContaining({ text: "x" })]);
+    expect(told([run(day(1), `  ${"x".repeat(160)}  `)])["toldRuns"]).toEqual([expect.objectContaining({ text: "x".repeat(160) })]);
+    expect(() => told([run(day(1), "x".repeat(161))])).toThrow(TellError);
+    expect(() => told([run(day(1), `${"x".repeat(160)}  y`)])).toThrow(TellError);
+    expect(() => told([run(day(1), "")])).toThrow(TellError);
+    expect(() => told([run(day(1), "   ")])).toThrow(TellError);
+  });
+
+  it("refuses all of it when one run is not one it can take, and keeps nothing", () => {
+    expect(() => told([run(day(1)), run(day(40))])).toThrow(TellError);
+  });
+
+  it("replaces what was told for a day, in the record and in the same telling", () => {
+    const first = told([run(day(1), "old"), run(day(2), "kept")]);
+    const again = told([run(day(1), "new")], first);
+    expect(again["toldRuns"]).toEqual([expect.objectContaining({ date: day(1), text: "new" }), expect.objectContaining({ date: day(2), text: "kept" })]);
+    expect(told([run(day(1), "first"), run(day(1), "second")])["toldRuns"]).toEqual([expect.objectContaining({ date: day(1), text: "second" })]);
+    expect(told([run(day(1), "same")], told([run(day(1), "same")]))["toldRuns"]).toEqual(told([run(day(1), "same")])["toldRuns"]);
+  });
+
+  it("drops what was told for a day more than 21 days back when runs are told again, and keeps the 21st", () => {
+    const old = { ...INTAKE, toldRuns: [{ date: day(-22), text: "gone", provenance: "reported" }, { date: day(-21), text: "kept", provenance: "reported" }] };
+    expect((told([run(day(1))], old)["toldRuns"] as { text: string }[]).map((entry) => entry.text)).toEqual(["kept", "5 km easy"]);
+    // What was stored in a shape that is not a run is not carried over.
+    expect((told([run(day(1))], { ...INTAKE, toldRuns: [{ date: "soon", text: "x" }, 5, { date: day(2) }] })["toldRuns"] as unknown[]).length).toBe(1);
+  });
+
+  it("is read back from a kept change as the interpreter reads one, and says what it holds", () => {
+    const tell: Tell = { kind: "runs", runs: [run(day(1), "2 km easy")] };
+    expect(parseTells(JSON.stringify({ changes: [tell] }))).toEqual({ tells: [tell], unclear: [], did: false });
+    expect(describeTell(tell)).toContain(`${day(1)} 2 km easy`);
+  });
+});

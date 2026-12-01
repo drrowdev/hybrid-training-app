@@ -119,6 +119,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }
                         {session.detail && <span className={styles.chev}><IconChevron size={14} /></span>}
                       </span>
                       {session.note && <span className={styles.note}>{session.note}</span>}
+                      {session.told && <span className={styles.note} data-testid="coach-layout-told">{session.told}</span>}
                     </>
                   );
                   return (

@@ -11,6 +11,7 @@ import { coachPageOf } from "@/lib/coach/page-model";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
 import { sharedSeedCatalog } from "@/lib/coach/seed-catalog";
+import { toldRunsOf } from "@/lib/coach/told-runs";
 import { layoutFits } from "@/lib/coach/week-layout";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 
@@ -58,6 +59,7 @@ export default async function CoachRoute() {
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
     weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog) : true),
     movementName: (slug) => names.get(slug),
+    toldRuns: state ? toldRunsOf(state.intake) : [],
   });
 
   return <CoachLive model={model} />;

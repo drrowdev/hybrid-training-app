@@ -138,7 +138,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
   }
 }
 
-/** The conversation, oldest first: notes, what the athlete said, and the changes the coach proposes. */
+/** The conversation, newest first: notes, what the athlete said, and the changes the coach proposes. */
 export function CoachThread({ items, handlers, listRef }: { items: ThreadItem[]; handlers: ThreadHandlers; listRef?: Ref<HTMLDivElement> }): ReactElement {
   return (
     <div ref={listRef} className={styles.thread} role="log" aria-live="polite" aria-label="Conversation with your coach" data-testid="coach-thread">

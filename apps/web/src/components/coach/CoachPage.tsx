@@ -42,17 +42,14 @@ export function CoachPage({ status, writing, planning = false, thread, season, e
   const [focusKey, setFocusKey] = useState(0);
   const list = useRef<HTMLDivElement | null>(null);
 
-  const lastId = thread[thread.length - 1]?.id;
-  const lastKind = thread[thread.length - 1]?.kind;
-  const scrolledTo = useRef(lastId);
+  const newestId = thread[0]?.id;
+  const scrolledTo = useRef(newestId);
   useEffect(() => {
-    if (scrolledTo.current === lastId) return;
-    scrolledTo.current = lastId;
-    // A new note is read from its top; anything else is the end of the conversation.
-    list.current?.lastElementChild?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: lastKind === "note" ? "start" : "end" });
-    // Only a new last entry scrolls; its kind is read when it arrives.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastId, reduced]);
+    if (scrolledTo.current === newestId) return;
+    scrolledTo.current = newestId;
+    // The newest is at the top of the conversation.
+    list.current?.firstElementChild?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+  }, [newestId, reduced]);
 
   const onAnswer = (noteId: string, questionId: string) => {
     const note = thread.find((item) => item.kind === "note" && item.id === noteId);

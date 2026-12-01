@@ -1,6 +1,7 @@
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 import { aheadView, lastWeekView, seasonView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type ThreadItem, type WeekLayoutView } from "@/components/coach/coach-view";
 import type { LastDoneMap } from "@/lib/coach/last-done";
+import type { ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
 import { logWarnings, type WorkoutLog } from "@/lib/coach/workout-log";
 
@@ -197,8 +198,14 @@ const MOVEMENT_NAMES: Record<string, string> = {
   "sled-push-heavy": "Heavy sled push", "farmer-carry-db": "Dumbbell farmer carry", "row-erg": "Rowing erg",
 };
 
+/** What the athlete told of the two runs someone else sets in the week of 30 November. */
+export const toldRuns: ToldRun[] = [
+  { date: "2026-12-02", text: "2 km conversational, 6 \u00d7 400 m repeats, 2 km conversational" },
+  { date: "2026-12-05", text: "9 km conversational" },
+];
+
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false): WeekLayoutView =>
-  weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength is 120 min in the layout against 150 in the plan week (a convention with no source)."], unmatched: [], lastDone: weekLastDone }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+  weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength is 120 min in the layout against 150 in the plan week (a convention with no source)."], unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES, "bike-outdoor-easy": "Outdoor Bike \u2014 Easy" };
 

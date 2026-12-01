@@ -3,7 +3,7 @@ import type { AheadWeekInput } from "@/components/coach/coach-view";
 import type { Considered } from "./reply";
 import { coachLabels } from "./labels";
 import { NOT_HELD } from "./reply";
-import { previewRecordOf, previewViewOf, readingLines, tellLine } from "./reply-view";
+import { previewRecordOf, previewViewOf, readingLines, tellLine, tellLines } from "./reply-view";
 import type { Tell } from "./tell";
 
 const day = (ymd: string) => `d:${ymd.slice(5)}`;
@@ -38,13 +38,44 @@ describe("what a change says to the athlete", () => {
   it("names every kind of change", () => {
     const tells: Tell[] = [
       { kind: "remove-event", date: "2027-04-16" }, { kind: "weekly-hours", hours: 12 }, { kind: "clear-weekly-hours" }, { kind: "build-to", date: "2027-04-16", level: "none" },
-      { kind: "clear-limit", modality: "run" }, { kind: "clear-unavailable", modality: "swim", from: "2027-01-01", until: "2027-01-02" }, { kind: "clear-avoid", label: "burpees" }, { kind: "note", text: "Sundays" },
+      { kind: "clear-limit", modality: "run" }, { kind: "clear-unavailable", modality: "swim", from: "2027-01-01", until: "2027-01-02" }, { kind: "clear-avoid", label: "burpees" }, { kind: "note", text: "Sundays" }, { kind: "runs", runs: [{ date: "2027-01-20", text: "5 km easy" }] },
     ];
     for (const tell of tells) expect(says(tell), tell.kind).toMatch(/\S/);
     expect(says({ kind: "clear-avoid", label: "burpees" })).toBe("Burpees again");
     expect(says({ kind: "note", text: "Sundays" })).toBe("Remember: Sundays");
     // A note the coach wrote from their words may carry dates, which are shown in their format.
     expect(says({ kind: "note", text: "In Lisbon from 2026-12-14 through 2026-12-20" })).toBe("Remember: In Lisbon from d:12-14 through d:12-20");
+  });
+});
+
+describe("the runs they told", () => {
+  const runs: Tell = { kind: "runs", runs: [{ date: "2026-12-02", text: "2 km conversational, 6 \u00d7 400 m repeats" }, { date: "2026-12-05", text: "9 km conversational" }] };
+
+  it("are a line for each run on its day in the athlete's date format, in their words, and no raw date", () => {
+    const lines = tellLines(runs, day);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("d:12-02: 2 km conversational, 6 \u00d7 400 m repeats");
+    expect(lines[1]).toContain("d:12-05: 9 km conversational");
+    for (const line of lines) expect(line).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(readingLines(considered({ effect: "intake", taken: [runs, { kind: "note", text: "Sundays" }] }), [], day).map((line) => line.text)).toEqual([...lines, "Remember: Sundays"]);
+    // Any other change is the one line it was.
+    expect(tellLines({ kind: "note", text: "Sundays" }, day)).toEqual([tellLine({ kind: "note", text: "Sundays" }, day)]);
+  });
+
+  it("are said as one line, with each run on its day and none left out, when the change is shown with why it was refused", () => {
+    const line = tellLine(runs, day);
+    expect(line).toContain("d:12-02: 2 km conversational, 6 \u00d7 400 m repeats");
+    expect(line).toContain("d:12-05: 9 km conversational");
+    expect(line).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  it("are the title of a reading that holds only them, a note's when notes are told with them, and a plan change when anything else is", () => {
+    const title = (taken: Tell[]) => previewRecordOf(considered({ effect: "intake", taken }), [], day).title;
+    const note: Tell = { kind: "note", text: "Sundays" };
+    expect(new Set([title([runs]), title([note]), title([runs, note]), title([runs, { kind: "weekly-hours", hours: 12 }])]).size).toBe(3);
+    expect(title([runs, note])).toBe(title([note]));
+    expect(title([runs, { kind: "weekly-hours", hours: 12 }])).toBe(title([{ kind: "weekly-hours", hours: 12 }]));
+    expect(title([runs])).not.toBe(title([{ kind: "weekly-hours", hours: 12 }]));
   });
 });
 

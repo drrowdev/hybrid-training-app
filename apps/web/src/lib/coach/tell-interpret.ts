@@ -21,6 +21,7 @@ export const TELL_SYSTEM = [
   "- clear-avoid: label, as they said it before, when they can do it again.",
   "- unavailable: modality (strength, run, hyrox, swim, mobility or bike; leave it out when they can do no training at all), from and until (YYYY-MM-DD, both days included): dates on which they cannot do that kind of training, for a class that is cancelled, a pool that is closed, a trip, an illness. A class they attend is the kind of training brief.training.state.commitments says it is. What falls in those dates is dropped, not moved. For a period with no end given, put the missing end under unclear.",
   "- clear-unavailable: modality, from and until as in unavailable, when they can do it again.",
+  "- runs: runs, a list of {date, text} (date as YYYY-MM-DD): the runs someone else or an app sets for them, as they listed them for days to come, by weekday or by date. Give ONE runs change for the whole list, with each run's date worked out from today and the day they named, and its text in their own words, short, with no figure in it that they did not give. Leave out a run whose date you cannot work out and say so under unclear, and a day for which they said nothing of the run beyond that there is one. A run they already did is did and not runs, and a plan of their own or a feeling about a run is neither.",
   "- note: text, for what they want the coach to remember that none of the kinds above holds: one short plain statement of the fact, such as \"Lisbon 14 to 20 December, hotel gym only\", that never calls them \"the athlete\" or says \"their\".",
   "A message may hold several changes, and a change that is only a feeling or a question holds none. Work out dates from today. Never invent a number or a date they did not give: put what is missing under unclear as one short sentence each, and leave the change out. Use the kinds exactly, in lowercase.",
     'Set "did": true only when they report a specific workout or activity they did, today or in the last 14 days: exercises with sets, reps or loads, or a run, ride or swim with a duration or distance. Never set it for how they feel, a plan, a question, or an answer about why something happened. A report of what they did is not a change by itself: leave it out of changes, as a note too, and only give a change for what else they said, such as an injury or a period to avoid.',
@@ -111,6 +112,17 @@ function readChange(row: Row): Tell | string {
       return { kind, from, until, ...(modality !== undefined ? { modality: modality as Modality } : {}) };
     }
     case "clear-avoid": { const label = text(row["label"]); return label ? { kind, label } : "what to allow again needs a name"; }
+    case "runs": {
+      if (!Array.isArray(row["runs"]) || row["runs"].length === 0) return "runs need a list of the days and what each run is";
+      const runs: { date: string; text: string }[] = [];
+      for (const entry of row["runs"]) {
+        const date = isRow(entry) ? text(entry["date"]) : undefined;
+        const body = isRow(entry) ? text(entry["text"]) : undefined;
+        if (!date || !body) return "a run needs its day and what it is";
+        runs.push({ date, text: body });
+      }
+      return { kind, runs };
+    }
     case "note": { const body = text(row["text"]); return body ? { kind, text: body } : "a note is empty"; }
     default: return `${String(kind)} is not something the coach can take`;
   }
