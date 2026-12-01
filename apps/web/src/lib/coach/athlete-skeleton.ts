@@ -106,10 +106,10 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
 
 /**
  * What the athlete's facts are now, as a change to the roadmap's head: named by the head and the facts, so that the same facts sent again to the same
- * head are the same change.
+ * head are the same change. `facts` may set which facts the change holds, for a change that takes only some of what the record shows now.
  */
-export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean } = {}): RoadmapChange {
-  const facts = roadmapFactsOf(built, options);
+export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean; facts?: (facts: RoadmapFacts) => RoadmapFacts } = {}): RoadmapChange {
+  const facts = options.facts ? options.facts(roadmapFactsOf(built, options)) : roadmapFactsOf(built, options);
   const stated = built.availability.stated ? built.availability.weeklyMinutes : undefined;
   const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, stated ?? null, built.unavailable])}`;
   return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton };

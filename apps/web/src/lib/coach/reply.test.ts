@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
+import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
 import type { CoachState } from "./coach-state";
 import { CoachProviderError, type CoachResult } from "./provider";
-import { applyReply, basisOf, consider, NO_EVENT, NOT_ENOUGH_TRAINING, readReply, REDRAW_FAILED } from "./reply";
+import { applyReply, basisOf, consider, NO_EVENT, NOT_ENOUGH_TRAINING, readReply, REDRAW_FAILED, toldFacts } from "./reply";
 import { AS_OF, events, hyroxRedraw, intake, intakeOf, moveHyrox, raw, REASON, roadmap, roadmapFor, unusableRedraws, weeks } from "./reply-fixtures";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
@@ -60,6 +61,55 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
     expect(considered.revised).toBeNull();
     expect(considered.ahead).toEqual([]);
     expect((considered.told["goals"] as Record<string, unknown>)["constraints"]).toEqual([expect.objectContaining({ text: "long runs are on Sundays" })]);
+  });
+
+  describe("the facts a reply works the season out from", () => {
+    const base = { start: "2027-01-18", events: [], recent: [] };
+    const head = { ...base, held: { run: 90, swim: 30 }, maxWeeklyMinutes: 600, maxLongRideMinutes: 240, longRideShare: 0.5 };
+
+    it("are the season's own for what the words did not change, and the record's for what they did", () => {
+      const record = { ...base, held: { run: 120, swim: 30, mobility: 20 }, maxWeeklyMinutes: 600, maxLongRideMinutes: 300, longRideShare: 0.6 };
+      expect(toldFacts(head, record, record)).toEqual({ ...head, held: { run: 90, swim: 30 } });
+      const words = { ...record, held: { ...record.held, swim: 45 }, maxWeeklyMinutes: 360, maxLongRideMinutes: 180, longRideShare: 0.4 };
+      expect(toldFacts(head, record, words)).toEqual({ ...base, held: { run: 90, swim: 45 }, maxWeeklyMinutes: 360, maxLongRideMinutes: 180, longRideShare: 0.4 });
+    });
+
+    it("drop a limit the words took away and a held minute they took to nothing", () => {
+      const record = { ...base, held: { run: 90, swim: 30 }, maxWeeklyMinutes: 600, maxLongRideMinutes: 240, longRideShare: 0.5 };
+      const words = { ...base, held: { run: 90, swim: 0 } };
+      expect(toldFacts(head, record, words)).toEqual({ ...base, held: { run: 90 } });
+    });
+  });
+
+  describe("when the runs another coach sets have moved since the season was written", () => {
+    const runner = { ...intake, runSchedule: { source: "Runna", days: ["Wed", "Sat"], provenance: "reported" }, commitments: [{ modality: "mobility", minutesPerWeek: 75, held: true, provenance: "reported" }] };
+    const season = roadmapFor(runner, { externalRuns: true });
+    const run = (day: string, minutes: number) => ({ started_at: `${day}T07:00:00Z`, sport: "running", duration_s: minutes * 60, distance_m: minutes * 160, summary: {} });
+    const moved = { ...raw, garmin_activities: [...(raw["garmin_activities"] as Record<string, unknown>[]), run("2027-01-06", 95), run("2027-01-13", 95), run("2027-01-09", 95), run("2027-01-16", 95)] };
+    const heldRun = (record: Record<string, unknown>) => roadmapFactsOf(athleteSkeleton(record, runner, { asOf: AS_OF, externalRuns: true }), { externalRuns: true }).held?.run;
+
+    it("changes no week for a note: what the record has shown since is for the week's note to take in", () => {
+      expect(heldRun(moved)).not.toBe(heldRun(raw));
+      expect(consider({ raw, intake: runner, roadmap: season, tells: [note], today: AS_OF })).toMatchObject({ effect: "intake", revised: null, ahead: [] });
+      expect(consider({ raw: moved, intake: runner, roadmap: season, tells: [note], today: AS_OF })).toMatchObject({ effect: "intake", revised: null, ahead: [] });
+    });
+
+    it("moves the weeks by what was told and nothing else, whatever the record has shown since", () => {
+      const asTold = consider({ raw, intake: runner, roadmap: season, tells: [trip], today: AS_OF });
+      const later = consider({ raw: moved, intake: runner, roadmap: season, tells: [trip], today: AS_OF });
+      expect(asTold.effect).toBe("revision");
+      expect(later.ahead).toEqual(asTold.ahead);
+      expect(headOf(later.revised!.roadmap).facts.held).toEqual(headOf(season.roadmap).facts.held);
+      expect(headOf(later.revised!.roadmap).skeleton.weeks.map((week) => week.total)).toEqual(headOf(asTold.revised!.roadmap).skeleton.weeks.map((week) => week.total));
+    });
+
+    it("reads a fact the words changed from the record as it is, and keeps the rest of the season's", () => {
+      const told = consider({ raw: moved, intake: runner, roadmap: season, tells: [{ kind: "weekly-hours", hours: 6 }], today: AS_OF });
+      expect(told.effect).toBe("revision");
+      const facts = headOf(told.revised!.roadmap).facts;
+      expect(facts.maxWeeklyMinutes).toBe(360);
+      expect(facts.held).toEqual(headOf(season.roadmap).facts.held);
+    });
   });
 
   it("needs the season drawn again when it adds, removes or moves an event, or the level an event is built towards, and says it could not be until that is given", () => {

@@ -2,18 +2,18 @@ import { createHash } from "node:crypto";
 import { addDaysToYmd } from "../dates";
 import type { AheadWeekInput } from "@/components/coach/coach-view";
 import { headOf, patchRoadmap, reviseRoadmap, type Revision } from "./accepted-roadmap";
-import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
+import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { commitmentsFromIntake, intakeToLedger, runSourceFromIntake } from "./intake";
 import { prepareModelPayload } from "./outbound";
-import { MODALITIES } from "./progression-eval";
+import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CoachProviderError } from "./provider";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
-import { stableId } from "./roadmap-candidate";
+import { stableId, type RoadmapFacts } from "./roadmap-candidate";
 import { redrawSeason, type Redraw } from "./season-redraw";
 import { CHECK_REASON, redrawFacts, scopeLine, stateWith } from "./season-state";
 import { seedCatalog } from "./seed-catalog";
@@ -44,6 +44,30 @@ function skeletonOf(raw: Row, intake: Row, options: { asOf: string; externalRuns
 
 let catalog: CatalogMovement[] | null = null;
 const movementCatalog = (): CatalogMovement[] => (catalog ??= seedCatalog());
+
+/**
+ * The facts a reply works the season out from: those the season was written from, with only what the athlete's words changed in them. What the record has shown since, which is the length and days of the runs
+ * another coach sets and how much of a week the longest ride was, is for the week's note to take in, so that a reply moves the weeks by what was said and by nothing else. A fact the words did not change is the
+ * season's own, and one they did is read from the record as it is today.
+ */
+export function toldFacts(head: RoadmapFacts, before: RoadmapFacts, after: RoadmapFacts): RoadmapFacts {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  // The season's own held minutes, in the order it kept them, with only the ones the words changed read from the record.
+  const held: Partial<ModalityMinutes> = { ...(head.held ?? {}) };
+  for (const key of MODALITIES) {
+    if (same(before.held?.[key], after.held?.[key])) continue;
+    const minutes = after.held?.[key];
+    if (minutes !== undefined && minutes > 0) held[key] = minutes;
+    else delete held[key];
+  }
+  const kept = <Key extends "maxWeeklyMinutes" | "maxLongRideMinutes" | "longRideShare">(key: Key): Partial<Pick<RoadmapFacts, Key>> => {
+    const value = same(before[key], after[key]) ? head[key] : after[key];
+    return (value === undefined ? {} : { [key]: value }) as Partial<Pick<RoadmapFacts, Key>>;
+  };
+  const { maxWeeklyMinutes: _a, maxLongRideMinutes: _b, longRideShare: _c, held: _d, ...rest } = after;
+  void [_a, _b, _c, _d];
+  return { ...rest, held, ...kept("maxWeeklyMinutes"), ...kept("maxLongRideMinutes"), ...kept("longRideShare") };
+}
 
 /** JSON with its keys in order, so that the same facts are the same text whichever order a database returned them in. */
 function canonical(value: unknown): string {
@@ -148,7 +172,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const warnings = warningsOf(compareSkeletons(before.skeleton, after.skeleton));
   const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn() };
 
-  const change = roadmapChangeOf(after, head.id, today, { externalRuns });
+  const change = roadmapChangeOf(after, head.id, today, { externalRuns, facts: (facts) => toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
   const patched = patchRoadmap(roadmap.roadmap, change);
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
