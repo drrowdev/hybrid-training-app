@@ -413,6 +413,15 @@ describe("the coach's layout of the week", () => {
     }
   });
 
+  it("shows the days gone by when a layout was made from the middle of the week as what the athlete did on them, whether it is open, accepted or declined, and a layout made before they were kept as it was", () => {
+    const midweek = { from: "2027-01-19", days: [{ date: "2027-01-18", did: { strength: 63 } }] };
+    const doneOf = (model: ReturnType<typeof coachPageOf>) => week(model)?.week.days.map((entry) => entry.done);
+    for (const status of ["pending", "approved", "rejected"] as const) {
+      expect(doneOf(page([laid({ status, done: midweek })]))?.slice(0, 3), status).toEqual([[{ modality: "strength", label: "Strength", minutes: 63 }], null, null]);
+      expect(doneOf(page([laid({ status })]))?.every((entry) => entry === null), status).toBe(true);
+    }
+  });
+
   it("is drawn with what each session is, the names of the movements from the catalog and what the athlete last did of them, in their own date format", () => {
     const detailed: WeekLayout = { ...layout, days: { ...layout.days, Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "8", load: "32.5 kg", restSeconds: 120 }, { kind: "movement", slug: "face-pull", sets: 3, reps: 12, load: "RIR 2" }] }] } };
     const done = { "bench-press-flat": { on: "2027-01-11", sets: 3, reps: 8, topKg: 32.5, heaviestKg: 35 } };

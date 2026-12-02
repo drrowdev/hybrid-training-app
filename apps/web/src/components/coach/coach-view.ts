@@ -3,6 +3,7 @@ import { addDaysToYmd } from "@/lib/dates";
 import { readableSlug } from "@/lib/coach/layout-detail";
 import { LOG_WINDOW_DAYS } from "@/lib/coach/log-bounds";
 import type { LastDoneMap } from "@/lib/coach/last-done";
+import type { DoneBefore } from "@/lib/coach/done-before";
 import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SavedWatch } from "@/lib/coach/reply-store";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
@@ -308,7 +309,11 @@ export type MovementName = (slug: string) => string | undefined;
 
 /** `told` is what the athlete said of a run that someone else sets, on the day of it. */
 export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; note: string | null; told: string | null; detail: SessionDetailView };
-export type LayoutDayView = { day: Day; /** The day's date, as the server holds it. */ date: string; dateLabel: string; sessions: LayoutSessionView[] };
+export type LayoutDayView = {
+  day: Day; /** The day's date, as the server holds it. */ date: string; dateLabel: string; sessions: LayoutSessionView[];
+  /** What the athlete had done on the day, for a day that was gone when the layout was made: none when nothing is logged. Null for a day the layout covers. */
+  done: { modality: Modality; label: string; minutes: number }[] | null;
+};
 /** What accepting a week asks first: a program it would replace, and the sessions already planned on the days it adds to, with the schedule they were read from. */
 export type WeekReviewView = { replaces: string | null; replacesBlockId: string | null; overlaps: { date: string; title: string }[]; revision: string };
 /** What accepting a week did to the plan: the sessions added to it, none when the page was not told which, and what of the week is not in it, by kind. */
@@ -316,7 +321,7 @@ export type WeekWrittenView = { added: { date: string; title: string }[] | null;
 export type WeekLayoutView = {
   /** "Week of 25 Jan". */
   title: string;
-  /** The minutes of all the sessions of the week. */
+  /** The minutes of all the sessions of the week, with what the athlete had done on the days gone when the layout was made. */
   total: number;
   days: LayoutDayView[];
   /** Some session of the week says what it is. */
@@ -385,13 +390,19 @@ export function partRowsOf(parts: readonly CoachPart[], context: { name?: Moveme
 
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[] }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => ({
     day: entry,
     date: addDays(layout.weekStart, index),
     dateLabel: day(addDays(layout.weekStart, index)),
+    done: extra.done && addDays(layout.weekStart, index) < extra.done.from
+      ? MODALITIES.flatMap(({ key, label }) => {
+        const minutes = extra.done!.days.find((entry) => entry.date === addDays(layout.weekStart, index))?.did[key];
+        return minutes ? [{ modality: key, label, minutes }] : [];
+      })
+      : null,
     sessions: layout.days[entry].map((session) => ({
       modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, note: session.note ?? null,
       told: session.held === true && session.modality === "run" ? toldRunOn(extra.toldRuns ?? [], addDays(layout.weekStart, index)) : null,
@@ -400,7 +411,7 @@ export function weekLayoutView(
   }));
   return {
     title: `Week of ${day(layout.weekStart)}`,
-    total: days.reduce((sum, entry) => sum + entry.sessions.reduce((inDay, session) => inDay + session.minutes, 0), 0),
+    total: days.reduce((sum, entry) => sum + entry.sessions.reduce((inDay, session) => inDay + session.minutes, 0) + (entry.done ?? []).reduce((inDay, session) => inDay + session.minutes, 0), 0),
     days,
     hasDetail: days.some((entry) => entry.sessions.some((session) => session.detail !== null)),
     reasons: [...layout.reasons],

@@ -46,6 +46,19 @@ describe("the coach's layout of a week as it is kept", () => {
     expect(await store.weekProposal(made.proposalId)).toMatchObject({ layout: detailed, lastDone, detail: true });
   });
 
+  it("is kept with what the athlete had done on the days of the week before it began, and read back with it; one kept without has none, and one with what is not that has none", async () => {
+    const { store, tables } = setup();
+    const done = { from: "2027-01-20", days: [{ date: "2027-01-18", did: { strength: 63 } }] };
+    const made = await store.keepWeek({ ...kept(), done });
+    expect(tables["coach_proposals"]![0]).toMatchObject({ items: [{ kind: "week", done }] });
+    expect(await store.weekProposal(made.proposalId)).toMatchObject({ done });
+    const item = (tables["coach_proposals"]![0]!["items"] as Record<string, unknown>[])[0]!;
+    item["done"] = { from: "soon", days: [] };
+    expect((await store.weekProposals(SINCE, 10))[0]!.done).toBeUndefined();
+    delete item["done"];
+    expect(await store.weekProposals(SINCE, 10)).toEqual([expect.not.objectContaining({ done: expect.anything() })]);
+  });
+
   it("is read as one that says nothing of what its sessions are, with no record, when it was kept before they did", async () => {
     const { store, tables } = setup();
     await store.keepWeek(kept());

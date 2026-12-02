@@ -240,6 +240,16 @@ describe("laying out the coming week on request", () => {
       await weekLayoutRequest(monday.deps);
       expect(warningsOf(monday.tables)).toEqual(expect.arrayContaining(["Strength is 60 min in the layout against 125 in the plan week (a convention with no source)."]));
     });
+
+    it("keeps with the layout what they did on the days before it, for the card to show, and keeps nothing for a week that has not begun", async () => {
+      const doneOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { done?: unknown }[])[0]!.done;
+      const midweek = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(remaining) });
+      await weekLayoutRequest(midweek.deps);
+      expect(doneOf(midweek.tables)).toEqual({ from: "2027-01-20", days: [{ date: "2027-01-18", did: { strength: 65 } }, { date: "2027-01-19", did: { swim: 40 } }] });
+      const coming = await setup();
+      await weekLayoutRequest(coming.deps);
+      expect(doneOf(coming.tables)).toBeUndefined();
+    });
   });
 
   it("lists the figures in the coach's reasons that are in neither what it was given nor the layout", async () => {

@@ -154,6 +154,7 @@
   border-style: dashed;
   background: transparent;
 }
+.session[data-done="true"] .what { color: var(--cp-text-soft); }
 .note {
   flex: 1 0 100%;
   font-size: 12.5px;
