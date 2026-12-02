@@ -21,8 +21,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
-import { classifyCardio } from "@/lib/cardio/classify-cardio";
-import { readZoneConfig } from "@/lib/stats/hr-zones";
+import { linkStamp } from "@/lib/sessions/link-core";
 import { prescriptionItemsHaveStrength } from "@/lib/sessions/strength-prescribed";
 
 export type LinkableActivity = {
@@ -166,45 +165,11 @@ export async function linkActivityToPlanned(
     .maybeSingle();
   if (!session) return { error: "Activity not found." };
 
-  const { data: log } = await supabase
-    .from("cardio_logs")
-    .select("avg_hr_bpm, max_hr_bpm, duration_sec")
-    .eq("session_id", sessionId)
-    .order("block_index", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  // Classify for load attribution (modality + ESL), mirroring the auto-linker.
-  let modality: string | null = null;
-  let esl: number | null = null;
-  if (log && (log.duration_sec as number) > 0) {
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("intake")
-      .eq("id", user.id)
-      .maybeSingle();
-    const bands = readZoneConfig((profile?.intake as Record<string, unknown> | null) ?? null);
-    const hrMax = bands ? Math.round(bands.z4Max / 0.9) : null;
-    const classification = classifyCardio({
-      avgHrBpm: (log.avg_hr_bpm as number | null) ?? null,
-      maxHrBpm: (log.max_hr_bpm as number | null) ?? null,
-      durationSec: log.duration_sec as number,
-      hrMax,
-      userAge: null,
-    });
-    if (classification) {
-      modality = classification.kind;
-      esl = classification.effectiveStressLoad;
-    }
-  }
+  const stamp = await linkStamp(supabase, user.id, sessionId);
 
   const { error: updErr } = await supabase
     .from("planned_sessions")
-    .update({
-      completed_session_id: sessionId,
-      ...(modality != null ? { session_modality: modality } : {}),
-      ...(esl != null ? { effective_stress_load: esl } : {}),
-    })
+    .update({ completed_session_id: sessionId, ...stamp })
     .eq("id", plannedId)
     .eq("user_id", user.id);
   if (updErr) return { error: "Couldn't link the activity. Please try again." };

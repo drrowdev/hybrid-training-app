@@ -3,6 +3,7 @@ import { createClient, getAuthUser } from "@/lib/supabase/server";
 import { signOut } from "@/lib/auth/actions";
 import { AppShell } from "@/components/shell/AppShell";
 import { PullToRefresh } from "@/components/shell/PullToRefresh";
+import { WatchMatch } from "@/components/coach/WatchMatch";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { needsOnboarding } from "@/lib/onboarding/gate";
 import { loadPaletteIndices } from "@/lib/cmd-k/indices";
@@ -56,6 +57,7 @@ export default async function AppLayout({
   return (
     <CommandPaletteProvider indices={paletteIndices}>
       <PullToRefresh />
+      {coach ? <WatchMatch /> : null}
       <AppShell
         signOutAction={signOut}
         displayName={profile?.display_name ?? null}
