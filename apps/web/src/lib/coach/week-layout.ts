@@ -19,7 +19,7 @@ import type { Trigger } from "./triggers";
 
 /**
  * The coach's layout of the coming week: which sessions, on which day, how long and how hard, and what each session is. It is a proposal the athlete accepts or declines and, accepted, the coach's own record of the week,
- * which the next layout and the next note read against what the athlete did. It writes nothing to the athlete's programs or to what Today shows.
+ * which the next layout and the next note read against what the athlete did. Accepting it adds its strength and HYROX sessions to the athlete's plan where the writer is on (`week-writer.ts`); it writes nothing else.
  */
 export type LayoutSession = {
   modality: Modality;

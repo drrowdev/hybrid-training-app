@@ -156,6 +156,40 @@ describe("WeekLayoutCard", () => {
     expect(count(html, 'data-held="true"')).toBe(0);
   });
 
+  it("asks before it replaces a program or goes on a day that has something planned, and only then, with a button that says what it does", () => {
+    const base = weekLayoutFixture("open");
+    const date = base.days[1]!.date;
+    const replacing = card("open", { review: { revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "b1", overlaps: [{ date, title: "Easy swim" }] } });
+    expect(replacing).toContain("This replaces your current program, Hybrid block.");
+    expect(replacing).toContain("Already planned on these days:");
+    expect(replacing).toContain(`${base.days[1]!.dateLabel} · Easy swim`);
+    expect(replacing).toContain('data-testid="coach-layout-confirm"');
+    expect(replacing).toContain("Replace and add");
+    expect(replacing).toContain('data-testid="coach-layout-cancel"');
+    expect(replacing).not.toContain('data-testid="coach-layout-accept"');
+    const planned = card("open", { review: { revision: "a".repeat(32), replaces: null, replacesBlockId: null, overlaps: [{ date, title: "Easy swim" }] } });
+    expect(planned).toContain("Add anyway");
+    expect(planned).not.toContain("This replaces");
+    // Varying one input: with nothing to ask the card is as it was.
+    const plain = card("open");
+    expect(plain).toContain('data-testid="coach-layout-accept"');
+    expect(plain).not.toContain('data-testid="coach-layout-review"');
+    expect(plain).not.toContain('data-testid="coach-layout-confirm"');
+    // A week that is already accepted asks nothing.
+    const accepted = card("accepted", { review: { revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "b1", overlaps: [] } });
+    expect(accepted).not.toContain('data-testid="coach-layout-review"');
+    expect(accepted).not.toContain('data-testid="coach-layout-confirm"');
+  });
+
+  it("says what an accepted week added to the plan and what it did not, once it is accepted", () => {
+    const written = { added: [{ date: "2027-01-19", title: "Lift" }], notAdded: [{ modality: "run" as const, count: 2 }] };
+    const html = card("accepted", { written });
+    expect(html).toContain("Added to your plan: 1 workout");
+    expect(html).toContain("Not in your plan: 2 runs");
+    expect(card("accepted")).not.toContain('data-testid="coach-layout-written"');
+    expect(card("open", { written })).not.toContain('data-testid="coach-layout-written"');
+  });
+
   it("marks a session someone else sets, and only that one", () => {
     expect(count(renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture("open", true)} onAccept={noop} onNotNow={noop} />), 'data-held="true"')).toBe(2);
   });

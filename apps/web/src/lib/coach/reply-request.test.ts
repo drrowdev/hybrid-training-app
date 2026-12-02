@@ -13,6 +13,7 @@ import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { syntheticExport } from "./synthetic-athlete";
 import type { Tell } from "./tell";
 import type { WeekLayout } from "./week-layout";
+import type { WeekWriteOutcome, WeekWriter } from "./week-write";
 import { fakeWorkoutWriter } from "./workout-fake";
 import { WORKOUT_LOG_SYSTEM } from "./workout-log";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
@@ -467,6 +468,68 @@ describe("accepting the coach's layout of a week", () => {
     const { deps, proposalId } = await laidOut();
     await applyRequest(deps, { proposalId });
     expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "approved" } });
+  });
+
+  describe("with a writer for the athlete's plan", () => {
+    const written = { status: "written" as const, added: [{ date: "2027-01-18", title: "strength session" }], notAdded: [{ modality: "run" as const, count: 1 }] };
+    const writing = async (outcome: WeekWriteOutcome | ((call: number) => WeekWriteOutcome), over: { basis?: string; today?: string } = {}) => {
+      const context = await laidOut(over);
+      let calls = 0;
+      const write = vi.fn<WeekWriter["write"]>(async () => (typeof outcome === "function" ? outcome(calls++) : outcome));
+      return { ...context, write, deps: { ...context.deps, weeks: { write } } };
+    };
+
+    it("adds the week to the plan first, tells the page what was added, and then marks it approved", async () => {
+      const { deps, write, proposalId, tables } = await writing(written);
+      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { added: written.added, notAdded: written.notAdded } } });
+      expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17" });
+      expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+    });
+
+    it("leaves it pending, and says what to confirm, when the athlete is asked first; confirming adds it and passes only what the athlete confirmed", async () => {
+      const review = { status: "review" as const, revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "5f6c1f1e-8a52-4c4e-9b0e-1f0f2d3f9b11", overlaps: [{ date: "2027-01-19", title: "Easy swim" }] };
+      const { deps, write, proposalId, tables } = await writing((call) => (call === 0 ? review : written));
+      expect(await applyRequest(deps, { proposalId })).toEqual({
+        status: 200, body: { kind: "review", revision: review.revision, replaces: "Hybrid block", replacesBlockId: review.replacesBlockId, overlaps: review.overlaps },
+      });
+      expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+      const confirm = { replaceBlockId: review.replacesBlockId, acceptOverlap: true, revision: review.revision };
+      expect((await applyRequest(deps, { proposalId, confirm: { ...confirm, other: "x" } })).body.kind).toBe("applied");
+      expect(write).toHaveBeenLastCalledWith({ proposalId, layout, today: "2027-01-17", confirm });
+      expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+    });
+
+    it("does not take a confirmation that is not one: a block that is not an id, an overlap not accepted outright, a revision that is not text", async () => {
+      const { deps, write, proposalId } = await writing(written);
+      await applyRequest(deps, { proposalId, confirm: { replaceBlockId: "latest", acceptOverlap: "yes", revision: "latest" } });
+      expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17", confirm: {} });
+    });
+
+    it("is not marked, and says it could not be added, when the write failed; asking again tries again", async () => {
+      const { deps, write, proposalId, tables } = await writing((call) => (call === 0 ? { status: "failed" } : written));
+      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 503, body: { kind: "failed", code: "not_written" } });
+      expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+      expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+      expect(write).toHaveBeenCalledTimes(2);
+    });
+
+    it("is accepted and writes nothing when the account cannot take a program of the coach's", async () => {
+      const { deps, proposalId, tables } = await writing({ status: "off" });
+      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+      expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+    });
+
+    it("is not written when it is stale, declined or already decided: the writer is not asked", async () => {
+      const stale = await writing(written, { today: "2027-01-25" });
+      expect(await applyRequest(stale.deps, { proposalId: stale.proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+      const declined = await writing(written);
+      await declined.replies.decide(declined.proposalId, "rejected");
+      expect(await applyRequest(declined.deps, { proposalId: declined.proposalId })).toEqual({ status: 200, body: { kind: "decided", status: "rejected" } });
+      const stated = await writing(written);
+      await stated.store.saveState({ intake: { ...intake, unavailable: [{ from: "2027-01-21", until: "2027-01-21", provenance: "reported" }] } });
+      expect(await applyRequest(stated.deps, { proposalId: stated.proposalId })).toEqual({ status: 200, body: { kind: "stale", reason: "stated" } });
+      expect([stale.write, declined.write, stated.write].map((write) => write.mock.calls.length)).toEqual([0, 0, 0]);
+    });
   });
 
   it("is not accepted when the athlete declined it, and stays declined", async () => {

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { CoachPlan, PlanSession } from "./plan-eval";
-import { COACH_PROGRAM_ID, coachProgramInstance, planToProgram } from "./coach-program";
+import type { CoachPlan, Day, PlanSession } from "./plan-eval";
+import { COACH_PROGRAM_ID, coachProgramInstance, planToProgram, weekToRows } from "./coach-program";
 import { seedCatalog } from "./seed-catalog";
 import type { CoachPart } from "./session-parts";
+import type { LayoutSession, WeekLayout } from "./week-layout";
 
 const catalog = seedCatalog();
 const lift: CoachPart[] = [
@@ -104,5 +105,66 @@ describe("coach-owned program from a plan", () => {
     const plan = { ...planOf(week1), goalAssessment: "Keep the base." };
     expect(coachProgramInstance(plan)).toEqual({ version: 1, goalAssessment: "Keep the base.", phases: [], detailedWeeks: plan.detailedWeeks });
     expect(COACH_PROGRAM_ID).toBe("coach");
+  });
+});
+
+describe("the sessions of one accepted week", () => {
+  const laid = (days: Partial<Record<Day, LayoutSession[]>>, weekStart = "2027-01-18"): WeekLayout => ({
+    weekStart, reasons: [], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [], ...days },
+  });
+  const made = (modality: LayoutSession["modality"], title: string, extra: Partial<LayoutSession> = {}): LayoutSession => ({ modality, title, minutes: 45, intensity: "moderate", ...extra });
+  const options = { today, catalog, weekIndex: 3, proposalId: "proposal-1" };
+
+  it("writes a strength or HYROX session that has exercises, as a workout of the program, and says which layout wrote it", () => {
+    const { rows, skipped } = weekToRows(laid({ Mon: [made("strength", "Full body", { parts: lift })], Sat: [made("hyrox", "Carry practice", { parts: stations })] }), options);
+    expect(skipped).toEqual([]);
+    expect(rows.map((row) => [row.ref, row.date, row.week_index, row.day_index, row.slot])).toEqual([
+      ["coach:2027-01-18:Mon:single", "2027-01-18", 3, 0, "single"],
+      ["coach:2027-01-18:Sat:single", "2027-01-23", 3, 5, "single"],
+    ]);
+    expect(rows[0]!.prescription.meta?.coachSession).toEqual({ weekStart: "2027-01-18", day: "Mon", minutes: 45, intensity: "moderate", modality: "strength", proposalId: "proposal-1" });
+    expect(rows[0]!.prescription.programRef).toBe(rows[0]!.ref);
+    expect(rows[0]!.prescription.items).toHaveLength(6);
+  });
+
+  it("leaves out what the coach's program does not carry, and says what each was: a run, ride or mobility session with steps, a swim, and one set elsewhere", () => {
+    const { rows, skipped } = weekToRows(laid({
+      Mon: [made("run", "Easy run", { steps: ["40 min easy"] })], Tue: [made("swim", "Easy swim", { steps: ["Easy"] })], Wed: [made("bike", "Long ride", { steps: ["2 h"] })],
+      Thu: [made("run", "Runna run", { held: true })], Fri: [made("mobility", "Mobility", { steps: ["20 min"] })], Sat: [made("strength", "Lift", { parts: lift })],
+    }), options);
+    expect(rows.map((row) => row.title)).toEqual(["Lift"]);
+    expect(skipped.map((entry) => [entry.title, entry.modality, entry.reason])).toEqual([
+      ["Easy run", "run", "no_parts"], ["Easy swim", "swim", "swim"], ["Long ride", "bike", "no_parts"], ["Runna run", "run", "external"], ["Mobility", "mobility", "no_parts"],
+    ]);
+  });
+
+  it("does not write a day that has gone, and writes today", () => {
+    const week = laid({ Mon: [made("strength", "Monday", { parts: lift })], Tue: [made("strength", "Tuesday", { parts: lift })], Wed: [made("strength", "Wednesday", { parts: lift })] });
+    const { rows, skipped } = weekToRows(week, { ...options, today: "2027-01-19" });
+    expect(rows.map((row) => row.title)).toEqual(["Tuesday", "Wednesday"]);
+    expect(skipped).toEqual([{ date: "2027-01-18", title: "Monday", modality: "strength", reason: "past" }]);
+  });
+
+  it("puts a day's two workouts in the morning and the evening, counting only those that are written, and leaves a third out", () => {
+    const week = laid({ Mon: [made("run", "Runna run", { held: true }), made("strength", "Lift", { parts: lift })], Wed: [made("strength", "First", { parts: lift }), made("hyrox", "Second", { parts: stations }), made("strength", "Third", { parts: lift })] });
+    const { rows, skipped } = weekToRows(week, options);
+    expect(rows.map((row) => [row.title, row.slot])).toEqual([["Lift", "single"], ["First", "am"], ["Second", "pm"]]);
+    expect(rows.map((row) => row.ref)).toEqual(["coach:2027-01-18:Mon:single", "coach:2027-01-18:Wed:am", "coach:2027-01-18:Wed:pm"]);
+    expect(skipped.map((entry) => [entry.title, entry.reason])).toEqual([["Runna run", "external"], ["Third", "cannot_build"]]);
+  });
+
+  it("leaves out only the session it cannot build, and names it: an exercise that is not in the catalog does not stop the rest of the week", () => {
+    const unknown: CoachPart[] = [{ kind: "movement", slug: "not-a-movement", sets: 3, reps: "5" }];
+    const { rows, skipped } = weekToRows(laid({ Mon: [made("strength", "Made up", { parts: unknown })], Tue: [made("strength", "Lift", { parts: lift })] }), options);
+    expect(rows.map((row) => row.title)).toEqual(["Lift"]);
+    expect(skipped).toEqual([{ date: "2027-01-18", title: "Made up", modality: "strength", reason: "cannot_build" }]);
+    // Varying one input: the same session with a movement the catalog has is written.
+    expect(weekToRows(laid({ Mon: [made("strength", "Made up", { parts: lift })] }), options).rows).toHaveLength(1);
+  });
+
+  it("leaves out a session whose parts are not parts, and says it could not be built and not that it had no exercises", () => {
+    const { rows, skipped } = weekToRows(laid({ Mon: [made("strength", "Odd", { parts: [{ kind: "mystery" }] as unknown as CoachPart[] })], Tue: [made("strength", "Lift", { parts: lift })] }), options);
+    expect(rows.map((row) => row.title)).toEqual(["Lift"]);
+    expect(skipped.map((entry) => [entry.title, entry.reason])).toEqual([["Odd", "cannot_build"]]);
   });
 });

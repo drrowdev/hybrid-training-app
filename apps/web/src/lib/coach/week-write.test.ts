@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import { weekToRows } from "./coach-program";
+import { seedCatalog } from "./seed-catalog";
+import type { CoachPart } from "./session-parts";
+import type { LayoutSession, WeekLayout } from "./week-layout";
+import { daysPerWeekOf, notAddedOf, planWeekWrite, type StoredWeekRow, type WriteBlock } from "./week-write";
+
+const catalog = seedCatalog();
+const lift: CoachPart[] = [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "75%", restSeconds: 150 }];
+const other: CoachPart[] = [{ kind: "movement", slug: "leg-press-45", sets: 3, reps: "8-10", load: "RIR 2" }];
+const made = (title: string, parts?: CoachPart[], extra: Partial<LayoutSession> = {}): LayoutSession => ({ modality: parts ? "strength" : "run", title, minutes: 45, intensity: "moderate", ...(parts ? { parts } : { steps: ["40 min easy"] }), ...extra });
+const week = (days: Partial<WeekLayout["days"]>, weekStart = "2027-01-18"): WeekLayout => ({
+  weekStart, reasons: [], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [], ...days },
+});
+const FIRST = "2027-01-18";
+const block = (over: Partial<WriteBlock> = {}): WriteBlock => ({ id: "block-1", startedOn: FIRST, weeks: 1, ...over });
+
+/** What the database holds of a week already written: the rows the layout makes, with the columns the athlete's own use of them sets. */
+const stored = (layout: WeekLayout, weekIndex: number, today: string, over: (title: string) => Partial<StoredWeekRow> = () => ({})): StoredWeekRow[] =>
+  weekToRows(layout, { today, catalog, weekIndex }).rows.map((row, index) => ({
+    id: `row-${weekIndex}-${index}`, week_index: row.week_index, day_index: row.day_index, slot: row.slot, role: row.role, prescription: row.prescription,
+    completed_session_id: null, skipped_at: null, planned_at: null, notes: null, ...over(row.title),
+  }));
+
+const decide = (input: Partial<Parameters<typeof planWeekWrite>[0]> & { layout: WeekLayout }) =>
+  planWeekWrite({ block: null, existing: [], today: "2027-01-17", catalog, ...input });
+const planOf = (decision: ReturnType<typeof planWeekWrite>) => {
+  if (decision.status !== "plan") throw new Error(`not a plan: ${decision.status}`);
+  return decision.plan;
+};
+
+describe("what accepting a week does to the coach's program", () => {
+  it("starts the program with the first week accepted, on that week's Monday", () => {
+    const plan = planOf(decide({ layout: week({ Mon: [made("Full body", lift)], Wed: [made("Run", undefined)], Thu: [made("Lift", other), made("Second", lift)] }) }));
+    expect(plan).toMatchObject({ mode: "create", startedOn: FIRST, weekIndex: 0, weeks: 1, kept: 0, trainingDays: [0, 3], twoADay: true });
+    expect(plan.insertions.map((row) => [row.title, row.week_index, row.slot])).toEqual([["Full body", 0, "single"], ["Lift", 0, "am"], ["Second", 0, "pm"]]);
+    expect(plan.deletions).toEqual([]);
+    expect(plan.skipped.map((entry) => [entry.title, entry.reason])).toEqual([["Run", "no_parts"]]);
+  });
+
+  it("adds a later week to the program in its own week, counted from the Monday the program starts, and extends the program to hold it", () => {
+    const plan = planOf(decide({ layout: week({ Tue: [made("Lift", lift)] }, "2027-02-01"), block: block(), existing: stored(week({ Mon: [made("Full body", lift)] }), 0, "2027-01-17"), today: "2027-01-25" }));
+    expect(plan).toMatchObject({ mode: "update", weekIndex: 2, weeks: 3, kept: 0, trainingDays: [0, 1], twoADay: false });
+    expect(plan.insertions.map((row) => [row.week_index, row.day_index, row.ref])).toEqual([[2, 1, "coach:2027-02-01:Tue:single"]]);
+    expect(plan.deletions).toEqual([]);
+  });
+
+  it("does not shorten a program that is longer than the week it adds to", () => {
+    expect(planOf(decide({ layout: week({ Tue: [made("Lift", lift)] }, "2027-01-25"), block: block({ weeks: 6 }), today: "2027-01-25" })).weeks).toBe(6);
+  });
+
+  it("does not write a week from before the program began, which has no week of its own in it", () => {
+    expect(decide({ layout: week({ Mon: [made("Full body", lift)] }, "2027-01-11"), block: block() })).toEqual({ status: "before_start", skipped: [] });
+  });
+
+  it("writes nothing, and starts no program, for a week with nothing the app can run", () => {
+    expect(decide({ layout: week({ Mon: [made("Run", undefined)], Tue: [made("Ride", undefined, { modality: "bike" })] }) })).toMatchObject({ status: "nothing" });
+  });
+
+  describe("accepting a week again", () => {
+    const before = week({ Mon: [made("Full body", lift)], Wed: [made("Upper", lift)], Fri: [made("Lower", other)] });
+    const again = week({ Mon: [made("Full body", lift)], Wed: [made("Upper, changed", other)], Sat: [made("Added", lift)] });
+
+    it("replaces the sessions the athlete has not touched and keeps the ones they have, once, from today on (DC-K4: the athlete's own change is not overruled)", () => {
+      const rows = stored(before, 0, "2027-01-17", (title) => (title === "Upper" ? { completed_session_id: "session-1" } : {}));
+      const plan = planOf(decide({ layout: again, block: block(), existing: rows, today: "2027-01-18" }));
+      // Monday is today and untouched, so it follows the layout; Wednesday was started and stays; Friday is not in the layout any more.
+      expect(plan.deletions.map((row) => row.id)).toEqual(["row-0-0", "row-0-2"]);
+      expect(plan.insertions.map((row) => row.title)).toEqual(["Full body", "Added"]);
+      expect(plan.kept).toBe(1);
+      // The training days are those the program has once the week is in it: Friday's session is gone with its row.
+      expect(plan.trainingDays).toEqual([0, 2, 5]);
+    });
+
+    it("keeps each way the athlete has made a session their own: skipped, moved to a time, written on, or changed", () => {
+      const own: ((title: string) => Partial<StoredWeekRow>)[] = [
+        () => ({ skipped_at: "2027-01-18T07:00:00Z" }), () => ({ planned_at: "2027-01-19T07:00:00Z" }), () => ({ notes: "Felt heavy" }),
+        () => ({ prescription: { ...stored(before, 0, "2027-01-17")[0]!.prescription, userEdited: true } }),
+      ];
+      for (const mark of own) {
+        const plan = planOf(decide({ layout: again, block: block(), existing: stored(before, 0, "2027-01-17", (title) => (title === "Full body" ? mark(title) : {})), today: "2027-01-17" }));
+        expect(plan.deletions.map((row) => row.id)).not.toContain("row-0-0");
+        expect(plan.insertions.map((row) => row.title)).not.toContain("Full body");
+      }
+      // Varying one input: the same session, untouched, follows the layout.
+      const untouched = planOf(decide({ layout: again, block: block(), existing: stored(before, 0, "2027-01-17"), today: "2027-01-17" }));
+      expect(untouched.deletions.map((row) => row.id)).toContain("row-0-0");
+    });
+
+    it("does not touch a day that has gone, or a week other than this one", () => {
+      const rows = [...stored(before, 0, "2027-01-17"), ...stored(week({ Tue: [made("Next week", lift)] }, "2027-01-25"), 1, "2027-01-17")];
+      const plan = planOf(decide({ layout: again, block: block({ weeks: 2 }), existing: rows, today: "2027-01-20" }));
+      // Monday has gone and stays; Wednesday is today and Friday is ahead, and both follow the layout.
+      expect(plan.deletions.map((row) => row.id)).toEqual(["row-0-1", "row-0-2"]);
+      expect(plan.deletions.every((row) => row.week_index === 0)).toBe(true);
+      expect(plan.insertions.map((row) => row.title)).toEqual(["Upper, changed", "Added"]);
+      expect(plan.kept).toBe(1);
+    });
+
+    it("writes nothing when everything it would write is already there and is the athlete's", () => {
+      expect(decide({ layout: before, block: block(), existing: stored(before, 0, "2027-01-17"), today: "2027-01-17" })).toMatchObject({ status: "plan" });
+      const marked = stored(before, 0, "2027-01-17", () => ({ planned_at: "2027-01-19T07:00:00Z" }));
+      expect(decide({ layout: before, block: block(), existing: marked, today: "2027-01-17" })).toMatchObject({ status: "nothing" });
+    });
+  });
+});
+
+describe("what of a week is not in the plan", () => {
+  it("says nothing of training days a week for a single day, which the database does not take", () => {
+    expect(daysPerWeekOf([3])).toBeNull();
+    expect(daysPerWeekOf([])).toBeNull();
+    expect(daysPerWeekOf([1, 3])).toBe(2);
+    expect(daysPerWeekOf([0, 1, 2, 3, 4, 5, 6])).toBe(7);
+  });
+
+  it("counts the sessions left out by kind, and not the days that had gone, which were never on offer", () => {
+    const { skipped } = weekToRows(week({
+      Mon: [made("Run", undefined)], Tue: [made("Run two", undefined), made("Swim", undefined, { modality: "swim" })], Wed: [made("Ride", undefined, { modality: "bike" }), made("Runna", undefined, { held: true })], Thu: [made("Lift", lift)],
+    }), { today: "2027-01-19", catalog, weekIndex: 0 });
+    expect(notAddedOf(skipped)).toEqual([{ modality: "bike", count: 1 }, { modality: "run", count: 2 }, { modality: "swim", count: 1 }]);
+  });
+});

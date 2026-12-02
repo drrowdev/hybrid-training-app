@@ -16,6 +16,7 @@ import { reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { undoPlanOf, type Held } from "./undo";
 import { layoutFits, weekBasisOf } from "./week-layout";
+import type { WeekWriteConfirm, WeekWriter } from "./week-write";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
 import { saveWorkout, type WorkoutWriter } from "./workout-save";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
@@ -196,8 +197,23 @@ export type ApplyDeps = Pick<ReplyDeps, "store" | "replies" | "readExport"> & {
   today?: string;
   /** Writes a workout as the app's own logger does; a workout cannot be saved without it. */
   workouts?: WorkoutWriter;
+  /** Writes an accepted week into the athlete's plan. Without it accepting a week writes nothing. */
+  weeks?: WeekWriter;
   now?: () => Date;
 };
+
+/** What the athlete confirmed of a week that asked: the program to replace, the sessions already planned, and the schedule they were shown. Only what is shaped like one is taken. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function confirmOf(body: unknown): WeekWriteConfirm | undefined {
+  const raw = typeof body === "object" && body !== null ? (body as Record<string, unknown>)["confirm"] : undefined;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const { replaceBlockId, acceptOverlap, revision } = raw as Record<string, unknown>;
+  return {
+    ...(typeof replaceBlockId === "string" && UUID.test(replaceBlockId) ? { replaceBlockId } : {}),
+    ...(acceptOverlap === true ? { acceptOverlap: true } : {}),
+    ...(typeof revision === "string" && /^[a-f0-9]{32}$/.test(revision) ? { revision } : {}),
+  };
+}
 
 /**
  * Applies a proposal the athlete was shown. What it comes to is worked out again from the state as it is now, and it is kept only if that is what they were shown and the state has not changed
@@ -210,7 +226,7 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   const season = await deps.replies.seasonProposal(id);
   if (season) return applySeason(deps, season);
   const week = await deps.replies.weekProposal(id);
-  if (week) return applyWeek(deps, week);
+  if (week) return applyWeek(deps, week, confirmOf(body));
   const workout = await deps.replies.logProposal(id);
   if (workout) return applyLog(deps, workout);
   const proposal = await deps.replies.proposal(id);
@@ -280,11 +296,12 @@ async function applyLog(deps: ApplyDeps, proposal: StoredLogProposal): Promise<R
 }
 
 /**
- * Accepts the coach's layout of a week. Nothing of the athlete's is written: no program, session or day they see changes, and no state is kept. Accepting marks the proposal approved, which is the coach's own record of the week, read
- * against what they did by the next layout and the next note. It is accepted only while the week is not over, the plan's first week is still this one on the revision it was laid out for, and what the athlete has stated since
+ * Accepts the coach's layout of a week. Accepting marks the proposal approved, which is the coach's own record of the week, read against what they did by the next layout and the next note, and, where a writer is
+ * given, adds the week's strength and HYROX sessions to the athlete's plan first: only what the athlete confirms replaces a program or goes on a day that has something planned, and a week that could not be written is
+ * not marked, so that accepting it again tries again. It is accepted only while the week is not over, the plan's first week is still this one on the revision it was laid out for, and what the athlete has stated since
  * still holds it (a day or kind they cannot train, a limit on a session, runs set elsewhere); otherwise it is stale.
  */
-async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string }, proposal: StoredWeekProposal): Promise<ReplyRequest> {
+async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string; weeks?: WeekWriter }, proposal: StoredWeekProposal, confirm?: WeekWriteConfirm): Promise<ReplyRequest> {
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
@@ -296,7 +313,14 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   // The days before today are not held against it: they were the coming days when it was laid out. What the athlete has stated since is: when it no longer fits, it is final as stale and the page says so in its own line.
   const from = deps.today ?? proposal.weekStart;
   if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog())) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
-  if (await deps.replies.decide(proposal.id, "approved")) return reply(200, "applied");
+  const written = deps.weeks ? await deps.weeks.write({ proposalId: proposal.id, layout: proposal.layout, today: from, ...(confirm ? { confirm } : {}) }) : null;
+  if (written?.status === "review") {
+    return reply(200, "review", { revision: written.revision, replaces: written.replaces, replacesBlockId: written.replacesBlockId, overlaps: written.overlaps });
+  }
+  if (written?.status === "failed") return reply(503, "failed", { code: "not_written" });
+  if (await deps.replies.decide(proposal.id, "approved")) {
+    return reply(200, "applied", written?.status === "written" ? { written: { added: written.added, notAdded: written.notAdded } } : {});
+  }
   return reply(200, "decided", { status: (await deps.replies.weekProposal(proposal.id))?.status ?? "approved" });
 }
 

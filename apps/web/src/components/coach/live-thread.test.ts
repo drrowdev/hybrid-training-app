@@ -62,6 +62,20 @@ describe("the thread as it is drawn while something is in flight", () => {
     expect((back[1] as { preview: { status: string } }).preview.status).toBe("undone");
   });
 
+  it("shows a week that asks to be confirmed only while it is open, and what an accepted week added only once it is accepted", () => {
+    const review = { revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "b1", overlaps: [] };
+    const written = { added: [{ date: "2027-01-19", title: "Lift" }], notAdded: [] };
+    const open = { kind: "week", id: "w", week: { status: "open" } } as unknown as ThreadItem;
+    const accepted = { kind: "week", id: "w", week: { status: "accepted" } } as unknown as ThreadItem;
+    const state = { ...base, reviews: new Map([["w", review]]), written: new Map([["w", written]]) };
+    expect((liveThread([open], state)[0] as { week: object }).week).toEqual({ status: "open", review });
+    expect((liveThread([accepted], state)[0] as { week: object }).week).toEqual({ status: "accepted", written });
+    // Just accepted, before the server shows it back: accepted, with what was added, and no longer asking.
+    expect((liveThread([open], { ...state, closed: new Map([["w", "applied"]]) })[0] as { week: object }).week).toEqual({ status: "accepted", written });
+    expect((liveThread([open], { ...state, closed: new Map([["w", "dismissed"]]) })[0] as { week: object }).week).toEqual({ status: "dismissed" });
+    expect(liveThread([open], base)).toEqual([open]);
+  });
+
   it("puts back only what was applied: a card still open, or one declined, is not changed by an undo", () => {
     const open = { kind: "preview", id: "p", preview: { status: "open" } } as unknown as ThreadItem;
     const openLog = { kind: "log", id: "o", log: { status: "open" } } as unknown as ThreadItem;

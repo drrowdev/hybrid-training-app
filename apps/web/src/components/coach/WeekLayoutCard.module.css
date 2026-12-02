@@ -307,6 +307,34 @@
 }
 .reasons p { margin: 0; }
 .warnings { margin-top: 12px; }
+.review {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--cp-border);
+  border-radius: 10px;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+.review p { margin: 0; }
+.review ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--cp-text-soft);
+}
+.written {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 0 36px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--cp-text-soft);
+}
+.written p { margin: 0; }
 
 /* a phone: each day is its own block, the name above its sessions */
 @media (max-width: 480px) {

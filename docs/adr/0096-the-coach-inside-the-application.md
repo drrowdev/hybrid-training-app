@@ -456,10 +456,9 @@ which day, how long and how hard, to the plan's minutes by modality or with a re
 /api/cron/coach-week` (Sundays 19:10 UTC, after the note, and only for a week that has not begun) and by the button *Plan this week* on the
 page (any week that is not over, and again after a decline). It is a proposal like the season's: a `coach_proposals` row whose `items[0].kind`
 is `week` (read with the JSON path `items->0->>kind`), shown as a card with the days, the coach's reasons (at most three) and what the
-conventions said of it, to accept or to leave. **Accepting marks the row approved and nothing else**: no planned session, program, Today
-entry or roadmap is written. The existing path for writing sessions (ADR 0091) replaces the hybrid program, has not been run on a hosted
-database and covers strength, running and HYROX only, so the layout is kept as the coach's record of the week until that path has been
-rehearsed against a copy of the real database and the owner approves it.
+conventions said of it, to accept or to leave. **Accepting marks the row approved**, which is the coach's own record of the week, and, where the
+deployment has switched the writer on (below), adds the week's strength and HYROX sessions to the athlete's plan first. A layout is not a
+program on its own: no roadmap or Today entry is written by it.
 
 **The cadence is the note's.** The coach changes the plan at the weekly note, and between notes only what the athlete tells it changes it.
 A layout is made once for a week, a declined one is not asked for again by the schedule, an open one is superseded when a newer is made, and one made for a plan that has since moved, or for a week that is over, is found stale and not shown as open. The next note and the next layout are given
@@ -631,11 +630,26 @@ does not run; a free session has no planned session to stamp), and the first Sav
 
 **Limits.** An exercise cannot be added or swapped on the card, nor its title or time changed. A set keeps the kind it had (reps, time or distance). A card that was saved or declined has no Edit; a saved workout is removed with Undo and told again. The page shows the card it replaced for as long as the page takes to read back.
 
+## Adding an accepted week to the plan
+
+**The owner's choice:** "Accept writes them, with a review step only when needed." Accepting a layout adds its sessions to the athlete's own plan, in one rolling program of the coach's (ADR 0091's `coach` program: hybrid kind, `program_id` and family `coach`, one planned session per session, identity `coach:<week>:<day>:<am|pm|single>`). No migration: the writer calls the schedule commit the app's own programs use (`independent_program_schedule_commit`: `primary-create`, then `primary-update`), so the account lock, the snapshot revision, the overlap check, the receipt and row-level security are the real ones. `POST /api/coach/apply` does it, behind `COACH_WRITE_WEEKS=1` on the deployment; without it accepting a week marks it as before.
+
+**What is written.** Only a session the app can run: a strength or HYROX session that has exercises (`weekToRows`, converting its parts with the same rules as the program builder). A run, ride, mobility session or swim carries steps and no exercises, a swim is the swimming module's, a session set elsewhere (the athlete's Runna runs) is not the coach's to write, and a day that has gone is not written; a session whose exercise is not in the library or is ruled out by one of the athlete's limitations is left out and counted, and does not stop the rest of the week. A day's written sessions are one (`single`) or two (`am`, `pm`); a third is left out. The card says what it did: "Added to your plan: 3 workouts" and "Not in your plan: 3 runs, 1 ride".
+
+**One program, rolling.** The first accepted week starts the program on that week's Monday. A later week is added to it at its own week index and the program is extended to hold it. Accepting a week again replaces only the sessions the athlete has not touched, from today on (`planWeekWrite` over `planForwardOnlyRewrite`): a session they started, skipped, moved to a time, wrote on or changed (`prescriptionCarriesUserState`) stays as it is, a day that has gone stays, and no other week is touched (DC-K4: the athlete's own change is not overruled). A week from before the program's first is not written. The database's delete predicate repeats this, so a row that changed since it was read rolls the whole write back. A program settles when every session in it is done or skipped, as any program does; the next accepted week then starts a new one.
+
+**When it asks.** Only when the athlete's say is needed: a program of the same kind that is not the coach's would be replaced (the finished program the owner has now), or sessions are already planned on a day the week goes on. The server answers `review` and decides nothing; the card shows what is replaced and what is already planned, with *Replace and add* or *Add anyway* and *Cancel*, and the confirmation names the program and the schedule revision it was shown, so a schedule that has changed since asks again. Anything that stops it (an account the independent programs do not cover, the switch off) leaves the week accepted and writes nothing. A write that failed does not mark the week, so accepting it again tries again; the request id is the proposal's, so a write that was made is not made twice, and the card is told it was.
+
+**What the coach reads.** The coach's own program is not one of the athlete's programs: it is left out of `program` facts, of `programDays` (the layout being laid out would be read against itself) and of the two-a-days setting (which holds what the weeks came to, not a choice). Its planned sessions are in the upcoming sessions the coach summary counts, as any planned session is.
+
+**Limits.** A written week cannot be undone from the coach page; remove the sessions in the plan. A day with nothing written in a week of the program reads as a planned rest day in the places the app shows that (the week strip, the swim setup), because the program has a week with no session on it. A single training day is left out of `days_per_week`, which the database takes as two to seven (the paste-in path of ADR 0091 had the same limit and now follows it).
+
+**Evidence.** `packages/db/integration-tests/coach-week-write-rehearsal.ts` runs the app's own writer against a throwaway Postgres built from the repository's migrations (not part of CI): the review, a replacement only on the athlete's word, the week as the coach's program with its dates and loads under the database's own triggers, a request made twice, a later week, a week accepted again with a started session kept, sessions already on a day, a schedule changed between the read and the write (refused, nothing written), a limitation, a settled program, and another athlete's rows. It found the `days_per_week` limit above. Enabling the writer on the hosted deployment is a decision of its own.
+
 ## Not built yet
 
 The first roadmap written in the application, and an event the athlete names without its priority (a bare answer such as "B" has no
-question for it to answer). Writing an accepted layout into planned sessions
-(ADR 0091 is paste-in only and has not been applied to a hosted database; it needs a rehearsal on a copy of the real database and the owner's approval). Trimming old roadmap revisions.
+question for it to answer). Writing a run, a ride or a mobility session of the coach's into the plan (they carry steps and no exercises, so they are in the layout and not in the plan). Undoing the writing of a week. Trimming old roadmap revisions.
 Importing a workout or a program from chat text or a Word file is next.
 
 ## Evidence
