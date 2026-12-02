@@ -21,14 +21,11 @@
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { movements } from "../src/schema/movements.ts";
-import { SEED_MOVEMENTS } from "../seeds/movements.ts";
 import type { WeekLayout } from "../../../apps/web/src/lib/coach/week-layout.ts";
 import type { CoachPart } from "../../../apps/web/src/lib/coach/session-parts.ts";
+import { asClient, prepare } from "./coach-rehearsal-support.ts";
 
 // The app's modules are CommonJS to Node, whose named imports do not see through to what they export: they are read from the module itself.
 const app = async <T>(path: string): Promise<T> => { const loaded = (await import(path)) as { default?: T } & T; return loaded.default ?? loaded; };
@@ -40,109 +37,6 @@ const { programFactsFromExport } = await app<typeof import("../../../apps/web/sr
 const DATABASE = "coach_week_rehearsal";
 const json = JSON.stringify;
 type Row = Record<string, unknown>;
-
-/** A database with the app's own schema: synthetic Supabase auth, every migration in journal order, and the seeded movements. */
-async function prepare(adminUrl: string): Promise<string> {
-  const admin = new URL(adminUrl);
-  assert.equal(admin.hostname, "127.0.0.1", "the rehearsal only runs against a local database");
-  const root = postgres(adminUrl, { max: 1, onnotice: () => {} });
-  await root.unsafe(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
-  // The roles the migrations make belong to the server and not to the database: a second run starts from none.
-  await root.unsafe("DROP ROLE IF EXISTS swim_writer");
-  await root.unsafe(`CREATE DATABASE ${DATABASE} ENCODING 'UTF8' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'`);
-  await root.end();
-  admin.pathname = `/${DATABASE}`;
-  const url = admin.toString();
-  const database = postgres(url, { max: 2, onnotice: () => {} });
-  await database.unsafe(`
-    DO $roles$ BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
-    END $roles$;
-    CREATE SCHEMA auth;
-    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;
-    CREATE TABLE auth.users (id uuid PRIMARY KEY);
-    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
-      SELECT (NULLIF(current_setting('request.jwt.claims', true),'')::jsonb->>'sub')::uuid
-    $$;
-    GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
-    GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role;
-  `);
-  const journal: { entries: { tag: string }[] } = JSON.parse(readFileSync(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8"));
-  // Each migration is run whole, in one transaction, as the repository's own rehearsals run them.
-  for (const entry of journal.entries) {
-    const source = readFileSync(new URL(`../drizzle/${entry.tag}.sql`, import.meta.url), "utf8");
-    try {
-      await database.begin((tx) => tx.unsafe(source));
-    } catch (error) {
-      throw new Error(`migration ${entry.tag} did not apply: ${(error as Error).message}`);
-    }
-  }
-  // Some migrations seed movements of their own: what is there stays, and the rest of the catalog is added to it.
-  await drizzle(database).insert(movements).values(SEED_MOVEMENTS).onConflictDoNothing();
-  await database.end();
-  return url;
-}
-
-/** What PostgREST does for a request, in a transaction: the role of the athlete, and their id where `auth.uid()` reads it. */
-function asClient(database: postgres.Sql, userId: string | null): SupabaseClient {
-  const run = async (query: string, params: unknown[]): Promise<{ rows: Row[]; error: { message: string; code?: string } | null }> => {
-    try {
-      const rows = await database.begin(async (tx) => {
-        await tx.unsafe(`SET LOCAL ROLE ${userId ? "authenticated" : "anon"}`);
-        await tx`SELECT set_config('request.jwt.claims', ${json(userId ? { sub: userId, role: "authenticated" } : { role: "anon" })}, true)`;
-        return tx.unsafe(query, params as never[]);
-      });
-      // What PostgREST sends is JSON.
-      return { rows: JSON.parse(json(rows)) as Row[], error: null };
-    } catch (error) {
-      const failure = error as { message: string; code?: string };
-      if (process.env.COACH_WEEK_VERBOSE) console.error(`  sql error (${userId ? "athlete" : "signed out"}): ${failure.code ?? ""} ${failure.message}`);
-      return { rows: [], error: { message: failure.message, ...(failure.code ? { code: failure.code } : {}) } };
-    }
-  };
-  const from = (table: string) => {
-    let op: "select" | "update" = "select";
-    let columns = "*";
-    let returning: string | null = null;
-    let payload: Row = {};
-    let shape: "many" | "maybe" = "many";
-    const where: string[] = [];
-    const params: unknown[] = [];
-    const bind = (value: unknown): string => { params.push(value); return `$${params.length}`; };
-    const execute = async () => {
-      let query: string;
-      if (op === "update") {
-        const keys = Object.keys(payload);
-        query = `UPDATE public.${table} SET ${keys.map((key) => `${key} = ${bind(payload[key])}`).join(", ")}${where.length ? ` WHERE ${where.join(" AND ")}` : ""}${returning ? ` RETURNING ${returning}` : ""}`;
-      } else {
-        query = `SELECT ${columns} FROM public.${table}${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
-      }
-      const { rows, error } = await run(query, params);
-      if (error) return { data: null, error };
-      if (shape === "maybe") return rows.length <= 1 ? { data: rows[0] ?? null, error: null } : { data: null, error: { message: "more than one row", code: "PGRST116" } };
-      return { data: op === "select" || returning ? rows : null, error: null };
-    };
-    const api = {
-      select(cols = "*") { if (op === "select") columns = cols; else returning = cols; return api; },
-      update(row: Row) { op = "update"; payload = row; return api; },
-      is(column: string, value: null) { where.push(`${column} IS ${value === null ? "NULL" : String(value)}`); return api; },
-      in(column: string, values: unknown[]) { where.push(`${column} = ANY(${bind(values)}::text[])`); return api; },
-      eq(column: string, value: unknown) { where.push(`${column} = ${bind(value)}`); return api; },
-      maybeSingle: () => { shape = "maybe"; return execute(); },
-      then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => execute().then(resolve, reject),
-    };
-    return api;
-  };
-  // What PostgREST answers for a function that returns one value is that value.
-  const rpc = async (name: string, args: Row = {}) => {
-    const keys = Object.keys(args);
-    const { rows, error } = await run(`SELECT public.${name}(${keys.map((key, i) => `${key} => $${i + 1}`).join(", ")}) AS value`, keys.map((key) => args[key]));
-    return { data: error ? null : rows[0]?.["value"] ?? null, error };
-  };
-  return { from, rpc } as unknown as SupabaseClient;
-}
 
 const lift = (slug: string, extra: Partial<Extract<CoachPart, { kind: "movement" }>> = {}): CoachPart => ({ kind: "movement", slug, role: "accessory", sets: 3, reps: "8", ...extra });
 const BENCH: CoachPart[] = [lift("bench-press-flat", { role: "main", reps: "5", load: "75%", restSeconds: 150 }), lift("leg-press-45", { load: "RIR 2" })];
@@ -161,7 +55,7 @@ const LAYOUT1 = weekOf(WEEK1, {
 });
 const TODAY = "2026-12-02";
 
-const url = await prepare(process.env.COACH_WEEK_ADMIN_URL ?? "");
+const url = await prepare(process.env.COACH_WEEK_ADMIN_URL ?? "", DATABASE);
 // Dates are text, as PostgREST sends them.
 const database = postgres(url, { max: 6, onnotice: () => {}, types: { date: { to: 1082, from: [1082], serialize: (value: unknown) => String(value), parse: (value: string) => value } } });
 const say = (line: string) => console.log(line);

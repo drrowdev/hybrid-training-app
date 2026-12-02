@@ -79,7 +79,7 @@ type Context = {
  * out: sessions linked to a Strava activity and cardio that came from Strava. Sets the athlete typed
  * in themselves stay, because they are not Strava data.
  */
-const fromStrava = (row: Row): boolean => row["strava_activity_id"] != null || row["external_source"] === "strava";
+export const fromStrava = (row: Row): boolean => row["strava_activity_id"] != null || row["external_source"] === "strava";
 
 function read(raw: Record<string, unknown>): Context {
   const table = (name: string) => rows.parse(raw[name] ?? []);

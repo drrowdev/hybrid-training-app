@@ -19,13 +19,42 @@ export type LoadWeek = {
 export type FusedSession = { date: string; day: string; modality: GarminModality; minutes: number };
 
 /** The watch sport an app cardio modality is: the app's `cardio_logs.modality` for the sports the watch records. */
-const APP_CARDIO_AS_WATCH: Record<string, GarminModality> = { run: "run", bike: "bike", row: "row", swim: "swim", walk: "walk" };
+export const APP_CARDIO_AS_WATCH: Record<string, GarminModality> = { run: "run", bike: "bike", row: "row", swim: "swim", walk: "walk" };
 
 /** Which app sessions are a watch activity, and which watch activities are an app session. */
 export type WatchLinks = { sessions: ReadonlySet<string>; activities: ReadonlySet<Row> };
 
 /** How a session is named in {@link WatchLinks}: its id. */
 const sessionKey = (session: Row, index: number): string => text(session, "id") ?? `#${index}`;
+
+/** A session of the app that is cardio of one watch sport and nothing else: the sport, and the seconds of it. */
+export type CardioOnlySession = { key: string; id: string; performedAt: string; sport: GarminModality; seconds: number };
+
+/** The sessions of the app that hold cardio of one watch sport and no sets, the ones a watch activity of that sport can be. */
+export function cardioOnlySessions(raw: Record<string, unknown>): CardioOnlySession[] {
+  const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
+  const cardio = new Map<string, { sports: Set<GarminModality | null>; seconds: number }>();
+  for (const row of rowsOf(raw["cardio_logs"])) {
+    const id = text(row, "session_id");
+    const seconds = num(row, "duration_sec");
+    if (!id || seconds === null) continue;
+    const entry = cardio.get(id) ?? { sports: new Set(), seconds: 0 };
+    entry.sports.add(APP_CARDIO_AS_WATCH[text(row, "modality") ?? ""] ?? null);
+    entry.seconds += seconds;
+    cardio.set(id, entry);
+  }
+  const out: CardioOnlySession[] = [];
+  sessionsInCoachSummary(raw).forEach((session, index) => {
+    const id = text(session, "id");
+    const performedAt = text(session, "performed_at");
+    const entry = id ? cardio.get(id) : undefined;
+    if (!id || !performedAt || hasSets.has(id) || !entry || entry.sports.size !== 1 || entry.seconds <= 0) return;
+    const sport = [...entry.sports][0];
+    if (!sport) return;
+    out.push({ key: sessionKey(session, index), id, performedAt, sport, seconds: entry.seconds });
+  });
+  return out;
+}
 
 /**
  * The one place an app session and a watch activity are taken to be the same session. First, an app session that starts within {@link SAME_SESSION_MINUTES} of a watch activity's start. Second, an app session of cardio only
@@ -49,36 +78,17 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
     if (startsOf.some((start) => Math.abs(start - watchStarts[index]!) <= window)) linkedActivities.add(activity);
   });
 
-  const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
-  const cardio = new Map<string, { sports: Set<GarminModality | null>; seconds: number }>();
-  for (const row of rowsOf(raw["cardio_logs"])) {
-    const id = text(row, "session_id");
-    const seconds = num(row, "duration_sec");
-    if (!id || seconds === null) continue;
-    const entry = cardio.get(id) ?? { sports: new Set(), seconds: 0 };
-    entry.sports.add(APP_CARDIO_AS_WATCH[text(row, "modality") ?? ""] ?? null);
-    entry.seconds += seconds;
-    cardio.set(id, entry);
-  }
-
   const pairs: { key: string; activity: Row; ratio: number }[] = [];
-  sessions.forEach((session, index) => {
-    const key = sessionKey(session, index);
-    const id = text(session, "id");
-    const performedAt = text(session, "performed_at");
-    const entry = id ? cardio.get(id) : undefined;
-    if (!id || !performedAt || hasSets.has(id) || !entry || entry.sports.size !== 1 || entry.seconds <= 0) return;
-    const sport = [...entry.sports][0];
-    if (!sport) return;
+  for (const { key, performedAt, sport, seconds: ownSeconds } of cardioOnlySessions(raw)) {
     const day = localDate(performedAt, timeZone);
     for (const activity of activities) {
       const startedAt = text(activity, "started_at")!;
       const seconds = num(activity, "duration_s")!;
       if (seconds <= 0 || classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone) !== sport || localDate(startedAt, timeZone) !== day) continue;
-      const ratio = Math.max(seconds, entry.seconds) / Math.min(seconds, entry.seconds);
+      const ratio = Math.max(seconds, ownSeconds) / Math.min(seconds, ownSeconds);
       if (ratio <= SAME_ACTIVITY_DURATION_RATIO) pairs.push({ key, activity, ratio });
     }
-  });
+  }
   pairs.sort((a, b) => a.ratio - b.ratio);
   for (const { key, activity } of pairs) {
     if (linkedSessions.has(key) || linkedActivities.has(activity)) continue;
