@@ -484,6 +484,9 @@ describe("what the page does with the answer to putting a change back", () => {
 
   it("says it is undone only when it was", () => {
     expect(undoOutcomeOf(200, { kind: "undone" })).toEqual({ undone: true, notice: null });
+    // A workout that came back as a card says so; anything else in its place is not a card.
+    expect(undoOutcomeOf(200, { kind: "undone", returned: "p2" })).toEqual({ undone: true, returned: true, notice: null });
+    for (const returned of [undefined, null, 3, true]) expect(undoOutcomeOf(200, { kind: "undone", returned })).not.toHaveProperty("returned");
     for (const kind of ["changed", "cannot", "failed", "surprise"]) expect(undoOutcomeOf(200, { kind }).undone, kind).toBe(false);
   });
 

@@ -42,7 +42,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
   const [sent, setSent] = useState<Sent | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
-  const [closed, setClosed] = useState<ReadonlyMap<string, "applied" | "dismissed" | "undone">>(new Map());
+  const [closed, setClosed] = useState<ReadonlyMap<string, "applied" | "dismissed" | "undone" | "returned">>(new Map());
   const [undoable, setUndoable] = useState<ReadonlySet<string>>(new Set());
   const [reviews, setReviews] = useState<ReadonlyMap<string, WeekReviewView>>(new Map());
   const [written, setWritten] = useState<ReadonlyMap<string, WeekWrittenView>>(new Map());
@@ -148,7 +148,8 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     const answer = await post("/api/coach/undo", { proposalId });
     const outcome = undoOutcomeOf(answer.status, answer.body);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
-    if (outcome.undone) setClosed((current) => new Map(current).set(proposalId, "undone"));
+    // A workout that came back as a card is drawn as that card when the page is read back, and the one put back is out of the way until then.
+    if (outcome.undone) setClosed((current) => new Map(current).set(proposalId, outcome.returned ? "returned" : "undone"));
     refresh();
   };
 

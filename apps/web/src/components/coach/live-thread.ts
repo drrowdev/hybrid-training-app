@@ -14,7 +14,7 @@ export type LiveState = {
   notice: LiveNotice | null;
   /** Suggestions the athlete dismissed, and cards they have just answered, which the server has not yet shown back. */
   dismissed: ReadonlySet<string>;
-  closed: ReadonlyMap<string, "applied" | "dismissed" | "undone">;
+  closed: ReadonlyMap<string, "applied" | "dismissed" | "undone" | "returned">;
   /** The cards just applied that can be put back, as the server said when it applied them. */
   undoable?: ReadonlySet<string>;
   /** Weeks the server asked the athlete to confirm before adding them to their plan, and what the weeks just accepted added. */
@@ -27,9 +27,13 @@ export type LiveState = {
  * the coach at work and the words just sent come first, in that order, and what the server shows follows.
  */
 export function liveThread(base: readonly ThreadItem[], state: LiveState): ThreadItem[] {
-  const shown = base.map((item): ThreadItem => {
+  // A workout put back that came back as a card is out of the way: the card that stands in its place is drawn when the page is read back.
+  const away = (item: ThreadItem): boolean => item.kind === "log" && state.closed.get(item.id) === "returned" && (item.log.status === "saved" || item.log.status === "removed");
+  const shown = base.filter((item) => !away(item)).map((item): ThreadItem => {
     if (item.kind === "note" && item.note.suggestion && state.dismissed.has(item.id)) return { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } };
-    const decided = item.kind === "preview" || item.kind === "week" || item.kind === "log" ? state.closed.get(item.id) : undefined;
+    const closed = item.kind === "preview" || item.kind === "week" || item.kind === "log" ? state.closed.get(item.id) : undefined;
+    // What a card was just decided as; a workout that came back as a card is not a decision of its own card.
+    const decided = closed === "returned" ? undefined : closed;
     const undoable = state.undoable?.has(item.id) ? { undoable: true as const } : {};
     if (item.kind === "week") {
       const status = decided && decided !== "undone" && item.week.status === "open" ? (decided === "applied" ? "accepted" as const : "dismissed" as const) : item.week.status;

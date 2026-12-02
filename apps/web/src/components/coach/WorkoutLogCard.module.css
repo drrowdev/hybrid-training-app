@@ -1,6 +1,8 @@
 .card { padding: 16px 18px 18px; }
 .card[data-status="dismissed"] { opacity: 0.5; }
-.card[data-status="removed"] { opacity: 0.6; }
+/* A removed workout is dimmed, and what can still be done with it is not. */
+.card[data-status="removed"] > :not(:last-child) { opacity: 0.6; }
+.removedText { color: var(--cp-text-muted); }
 
 .head {
   display: flex;

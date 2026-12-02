@@ -194,7 +194,10 @@ export function conversationGroups(conversation: Conversation, basis: string | n
   const undos = undosOf(conversation);
   return conversation.replies.map((reply): { at: string; items: ThreadItem[] } => {
     const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote };
-    const workout = (conversation.logProposals ?? []).filter((entry) => entry.statementId === reply.id).flatMap((entry) => {
+    const mine = (conversation.logProposals ?? []).filter((entry) => entry.statementId === reply.id);
+    // A workout put back comes back as a card of its own, which stands in its place: the one put back is shown only while there is none.
+    const workout = mine.flatMap((entry, index) => {
+      if (undos.undone.has(entry.id) && index < mine.length - 1) return [];
       const item = logItem(entry, conversation.saved?.find((one) => one.proposalId === entry.id), labels, context, undos);
       return item ? [item] : [];
     });
