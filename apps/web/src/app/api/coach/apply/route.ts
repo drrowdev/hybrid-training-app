@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
 import { applyRequest } from "@/lib/coach/reply-request";
+import { weekWriter } from "@/lib/coach/week-writer";
 import { workoutWriter } from "@/lib/coach/workout-writer";
 import { todayYmd } from "@/lib/dates";
 import { buildPersonalExport } from "@/lib/export/personal-export";
@@ -14,7 +16,8 @@ export const maxDuration = 60;
  * POST /api/coach/apply
  *
  * Applies a proposal the signed-in athlete was shown: what it comes to is worked out again from the state as it is now, and it is kept, with the season, only if that is what they were shown
- * and nothing has changed since. No model is asked. A workout they told the coach is saved here, as a session of their own, and only here.
+ * and nothing has changed since. No model is asked. A workout they told the coach is saved here, as a session of their own, and only here. An accepted week is written into their plan here when
+ * `COACH_WRITE_WEEKS` is `1`.
  */
 export async function POST(request: Request) {
   const { data: { user } } = await getAuthUser();
@@ -32,6 +35,14 @@ export async function POST(request: Request) {
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };
     },
     workouts: workoutWriter(own, user.id, { addCardioBlock, completeSessionResult }),
+    // Off until it is switched on for the deployment: accepting a week then marks it and writes nothing.
+    ...(process.env.COACH_WRITE_WEEKS === "1" ? { weeks: weekWriter(own, user.id) } : {}),
   }, await request.json().catch(() => null));
+  // A week added to their plan changes what Today, the plan and the programs show.
+  if (result.body.kind === "applied" && result.body["written"] !== undefined) {
+    revalidatePath("/app");
+    revalidatePath("/app/plan");
+    revalidatePath("/app/programs");
+  }
   return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

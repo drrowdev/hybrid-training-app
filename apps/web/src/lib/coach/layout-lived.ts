@@ -1,3 +1,4 @@
+import { COACH_PROGRAM_ID } from "@hta/domain";
 import { addDaysToYmd, daysBetweenYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
 import type { GarminModality } from "./garmin-modality";
 import type { FusedSession } from "./load-fusion";
@@ -73,7 +74,7 @@ export type ProgramDays = { family?: string; week: number; days: Partial<Record<
 
 /**
  * The days the athlete's active programs plan sessions on in the week starting `weekStart`, from the app's own planned sessions: a program's week counts from the Monday of its start, and a
- * rest day is no session. Programs that do not reach the week are left out. No free text of the athlete's goes with it.
+ * rest day is no session. Programs that do not reach the week are left out, and so is the coach's own, which is the layout this is read for. No free text of the athlete's goes with it.
  */
 export function programDaysFromExport(raw: Record<string, unknown>, weekStart: string): ProgramDays[] {
   const planned = rowsOf(raw["planned_sessions"]);
@@ -81,7 +82,7 @@ export function programDaysFromExport(raw: Record<string, unknown>, weekStart: s
   for (const block of rowsOf(raw["training_blocks"])) {
     const id = text(block, "id");
     const startedOn = text(block, "started_on");
-    if (block["status"] !== "active" || block["deleted_at"] != null || !id || !startedOn || count(block, "weeks") <= 0) continue;
+    if (block["status"] !== "active" || block["deleted_at"] != null || !id || !startedOn || count(block, "weeks") <= 0 || block["program_id"] === COACH_PROGRAM_ID) continue;
     const offset = daysBetweenYmd(mondayOfYmd(startedOn), weekStart);
     const week = Math.floor(offset / 7);
     if (offset < 0 || week >= count(block, "weeks")) continue;

@@ -2,8 +2,9 @@ import { COACH_PROGRAM_ID, compileAuthoredWorkout } from "@hta/domain";
 import type { Prescription } from "@hta/db";
 import { workoutClassification } from "../programs/classification";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { DAYS, type CoachPlan, type Day } from "./plan-eval";
-import { partsToAuthored, readParts, type CatalogMovement } from "./session-parts";
+import { DAYS, type CoachPlan, type Day, type Modality, type PlanSession } from "./plan-eval";
+import { partsToAuthored, readParts, type CatalogMovement, type CoachPart } from "./session-parts";
+import type { LayoutSession, WeekLayout } from "./week-layout";
 
 export { COACH_PROGRAM_ID };
 const MAX_TITLE = 100;
@@ -48,6 +49,65 @@ export type CoachProgramInstance = {
 
 export function coachProgramInstance(plan: CoachPlan): CoachProgramInstance {
   return { version: 1, goalAssessment: plan.goalAssessment, phases: plan.phases, detailedWeeks: plan.detailedWeeks };
+}
+
+type Place = { weekStart: string; day: Day; dayIndex: number; weekIndex: number; date: string; slot: CoachProgramRow["slot"]; ref: string; title: string; proposalId?: string };
+
+/** One session of the coach's as a workout the app can run: its exercises converted by the app's own range and load rules. A session that cannot be built says why and is not guessed. */
+function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place, catalog: readonly CatalogMovement[]): { row?: CoachProgramRow; issues: CoachProgramIssue[] } {
+  const issues: CoachProgramIssue[] = [];
+  let counter = 0;
+  const converted = partsToAuthored(parts, catalog, () => `${at.ref}#${++counter}`);
+  for (const problem of converted.problems) issues.push({ where: at.ref, code: problem.code, detail: problem.detail });
+  if (converted.problems.length > 0 || converted.parts.length === 0) return { issues };
+  let compiled: ReturnType<typeof compileAuthoredWorkout>;
+  try { compiled = compileAuthoredWorkout({ id: at.ref, name: at.title, weekday: at.dayIndex, parts: converted.parts }, catalog); }
+  catch (error) { return { issues: [...issues, { where: at.ref, code: "cannot_compile", detail: error instanceof Error ? error.message : "The session could not be built." }] }; }
+  const prescription: Prescription = {
+    items: compiled.items,
+    meta: { coachSession: { weekStart: at.weekStart, day: at.day, minutes: session.minutes, intensity: session.intensity, modality: session.modality, ...(at.proposalId ? { proposalId: at.proposalId } : {}) } },
+    programRef: at.ref,
+  };
+  const row: CoachProgramRow = { ref: at.ref, date: at.date, week_index: at.weekIndex, day_index: at.dayIndex, slot: at.slot, title: at.title, prescription, ...workoutClassification(prescription) };
+  return { row, issues };
+}
+
+/** A session of an accepted week the program does not carry, and why. */
+export type WeekSkip = { date: string; title: string; modality: Modality; reason: "swim" | "no_parts" | "past" | "external" | "cannot_build" };
+
+/**
+ * The sessions of one accepted week of the coach's as the rows of its program. Only what is a workout the app can run is written: a strength or HYROX session with exercises. A run, ride, swim or mobility session carries
+ * steps and no exercises, a swim is the swimming module's, a session set elsewhere is not the coach's to write and a day that has gone is not written. A session that cannot be built is left out and named; nothing here
+ * blocks the rest of the week.
+ */
+export function weekToRows(layout: WeekLayout, options: { today: string; catalog: readonly CatalogMovement[]; weekIndex: number; proposalId?: string }): { rows: CoachProgramRow[]; skipped: WeekSkip[] } {
+  const rows: CoachProgramRow[] = [];
+  const skipped: WeekSkip[] = [];
+  DAYS.forEach((day: Day, dayIndex) => {
+    const date = addDaysToYmd(layout.weekStart, dayIndex);
+    const buildable: { session: LayoutSession; parts: CoachPart[]; title: string }[] = [];
+    for (const session of layout.days[day] ?? []) {
+      const title = session.title.trim().slice(0, MAX_TITLE) || `${day} ${session.modality}`;
+      const skip = (reason: WeekSkip["reason"]) => skipped.push({ date, title, modality: session.modality, reason });
+      if (session.held) { skip("external"); continue; }
+      if (session.modality === "swim") { skip("swim"); continue; }
+      if (date < options.today) { skip("past"); continue; }
+      const read = readParts(session.parts);
+      if (read.problems.length > 0) { skip("cannot_build"); continue; }
+      if (read.parts.length === 0) { skip("no_parts"); continue; }
+      if (buildable.length >= MAX_SESSIONS_PER_DAY) { skip("cannot_build"); continue; }
+      buildable.push({ session, parts: read.parts, title });
+    }
+    buildable.forEach(({ session, parts, title }, index) => {
+      const slot = buildable.length === 1 ? "single" : index === 0 ? "am" : "pm";
+      const ref = `coach:${layout.weekStart}:${day}:${slot}`;
+      const built = sessionRow({ modality: session.modality, title, minutes: session.minutes, intensity: session.intensity }, parts,
+        { weekStart: layout.weekStart, day, dayIndex, weekIndex: options.weekIndex, date, slot, ref, title, ...(options.proposalId ? { proposalId: options.proposalId } : {}) }, options.catalog);
+      if (built.row) rows.push(built.row);
+      else skipped.push({ date, title, modality: session.modality, reason: "cannot_build" });
+    });
+  });
+  return { rows, skipped };
 }
 
 /**
@@ -97,19 +157,9 @@ export function planToProgram(plan: CoachPlan, options: { today: string; catalog
           }
           return;
         }
-        let counter = 0;
-        const converted = partsToAuthored(read.parts, catalog, () => `${ref}#${++counter}`);
-        for (const problem of converted.problems) issues.push({ where: ref, code: problem.code, detail: problem.detail });
-        if (converted.problems.length > 0 || converted.parts.length === 0) return;
-        let compiled: ReturnType<typeof compileAuthoredWorkout>;
-        try { compiled = compileAuthoredWorkout({ id: ref, name: title, weekday: dayIndex, parts: converted.parts }, catalog); }
-        catch (error) { issues.push({ where: ref, code: "cannot_compile", detail: error instanceof Error ? error.message : "The session could not be built." }); return; }
-        const prescription: Prescription = {
-          items: compiled.items,
-          meta: { coachSession: { weekStart: week.weekStart, day, minutes: session.minutes, intensity: session.intensity, modality: session.modality } },
-          programRef: ref,
-        };
-        rows.push({ ref, date, week_index: weekIndex, day_index: dayIndex, slot, title, prescription, ...workoutClassification(prescription) });
+        const built = sessionRow(session, read.parts, { weekStart: week.weekStart, day, dayIndex, weekIndex, date, slot, ref, title }, catalog);
+        issues.push(...built.issues);
+        if (built.row) rows.push(built.row);
       });
     });
   });

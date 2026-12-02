@@ -308,7 +308,11 @@ export type MovementName = (slug: string) => string | undefined;
 
 /** `told` is what the athlete said of a run that someone else sets, on the day of it. */
 export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; note: string | null; told: string | null; detail: SessionDetailView };
-export type LayoutDayView = { day: Day; dateLabel: string; sessions: LayoutSessionView[] };
+export type LayoutDayView = { day: Day; /** The day's date, as the server holds it. */ date: string; dateLabel: string; sessions: LayoutSessionView[] };
+/** What accepting a week asks first: a program it would replace, and the sessions already planned on the days it adds to, with the schedule they were read from. */
+export type WeekReviewView = { replaces: string | null; replacesBlockId: string | null; overlaps: { date: string; title: string }[]; revision: string };
+/** What accepting a week did to the plan: the sessions added to it, none when the page was not told which, and what of the week is not in it, by kind. */
+export type WeekWrittenView = { added: { date: string; title: string }[] | null; notAdded: { modality: Modality; count: number }[] };
 export type WeekLayoutView = {
   /** "Week of 25 Jan". */
   title: string;
@@ -323,6 +327,10 @@ export type WeekLayoutView = {
   /** Figures the reasons state that are not in what the coach was given. */
   unmatched: string[];
   status: "open" | "accepted" | "dismissed";
+  /** Set while the athlete is asked to confirm before the week is added to their plan. */
+  review?: WeekReviewView;
+  /** Set once the week was added to their plan. */
+  written?: WeekWrittenView;
 };
 
 const WEEK_DAYS: readonly Day[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -382,6 +390,7 @@ export function weekLayoutView(
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => ({
     day: entry,
+    date: addDays(layout.weekStart, index),
     dateLabel: day(addDays(layout.weekStart, index)),
     sessions: layout.days[entry].map((session) => ({
       modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, note: session.note ?? null,
@@ -633,7 +642,29 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
   }
 }
 
-export type ApplyOutcome = { applied: boolean; undoable?: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
+export type ApplyOutcome = { applied: boolean; undoable?: boolean; review?: WeekReviewView; written?: WeekWrittenView; notice: { tone: "plain" | "warn"; text: string } | null };
+
+const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const datedTitles = (value: unknown): { date: string; title: string }[] =>
+  (Array.isArray(value) ? value : []).flatMap((entry) => (isRow(entry) && typeof entry["date"] === "string" && typeof entry["title"] === "string" ? [{ date: entry["date"], title: entry["title"] }] : []));
+
+/** What the server says of a week it asks the athlete to confirm; null when it does not say enough to confirm against. */
+function reviewOf(answer: Record<string, unknown>): WeekReviewView | null {
+  if (typeof answer["revision"] !== "string") return null;
+  return {
+    revision: answer["revision"], replaces: typeof answer["replaces"] === "string" ? answer["replaces"] : null,
+    replacesBlockId: typeof answer["replacesBlockId"] === "string" ? answer["replacesBlockId"] : null, overlaps: datedTitles(answer["overlaps"]),
+  };
+}
+
+const KINDS: readonly Modality[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
+/** What the server says a week added to the plan. */
+function writtenOf(value: unknown): WeekWrittenView | undefined {
+  if (!isRow(value)) return undefined;
+  const notAdded = (Array.isArray(value["notAdded"]) ? value["notAdded"] : []).flatMap((entry) =>
+    isRow(entry) && KINDS.includes(entry["modality"] as Modality) && typeof entry["count"] === "number" ? [{ modality: entry["modality"] as Modality, count: entry["count"] }] : []);
+  return { added: Array.isArray(value["added"]) ? datedTitles(value["added"]) : null, notAdded };
+}
 
 /** What the page does with the server's answer to applying a change: it says Applied only when it was, and otherwise shows what the server kept, or says it could not read the training. */
 export function applyOutcomeOf(status: number, body: unknown): ApplyOutcome {
@@ -641,14 +672,24 @@ export function applyOutcomeOf(status: number, body: unknown): ApplyOutcome {
   const warn = (text: string): ApplyOutcome => ({ applied: false, notice: { tone: "warn", text } });
   if (status === 401) return warn("Sign in again.");
   switch (answer["kind"]) {
-    case "applied": return { applied: true, notice: null, undoable: answer["undoable"] === true };
+    case "applied": { const written = writtenOf(answer["written"]); return { applied: true, notice: null, undoable: answer["undoable"] === true, ...(written ? { written } : {}) }; }
+    case "review": { const review = reviewOf(answer); return review ? { applied: false, review, notice: null } : warn("Couldn't add that to your plan. Try again."); }
     case "blocked": return typeof answer["reason"] === "string" ? warn(answer["reason"]) : { applied: false, notice: null };
     case "stale":
     case "decided":
     case "gone": return { applied: false, notice: null };
-    case "failed": return warn(replyFailureText(typeof answer["code"] === "string" ? answer["code"] : null, ""));
+    case "failed": return answer["code"] === "not_written" ? warn("Couldn't add that to your plan. Try again.") : warn(replyFailureText(typeof answer["code"] === "string" ? answer["code"] : null, ""));
     default: return warn("Couldn't apply that. Try again.");
   }
+}
+
+const KIND_NOUN: Record<Modality, string> = { strength: "strength session", run: "run", hyrox: "HYROX session", swim: "swim", mobility: "mobility session", bike: "ride" };
+
+/** What of a week is in the plan and what is not, each as a line: "Added to your plan: 3 workouts", "Not in your plan: 3 runs, 1 ride". */
+export function writtenLines(written: WeekWrittenView): string[] {
+  const added = written.added === null ? "Added to your plan" : written.added.length === 0 ? "No workouts added to your plan" : `Added to your plan: ${written.added.length} ${written.added.length === 1 ? "workout" : "workouts"}`;
+  const left = written.notAdded.map((entry) => `${entry.count} ${KIND_NOUN[entry.modality]}${entry.count === 1 ? "" : "s"}`);
+  return [added, ...(left.length > 0 ? [`Not in your plan: ${left.join(", ")}`] : [])];
 }
 
 export type UndoOutcome = { undone: boolean; notice: { tone: "plain" | "warn"; text: string } | null };

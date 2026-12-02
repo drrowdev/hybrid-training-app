@@ -9,8 +9,9 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, weekLayoutFixture, workoutLogFixture, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, type Scenario } from "./fixtures";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
+import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 
 type State = {
   items: ThreadItem[];
@@ -44,7 +45,8 @@ function initial(scenario: Scenario): State {
     case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
-    case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("accepted") }] };
+    case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture() } }] };
+    case "week-review": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };
     case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
@@ -136,10 +138,16 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, items: [...s.items.filter((item) => item.id !== typing), { kind: "week", id: week, week: weekLayoutFixture() }] })));
   };
 
-  const apply = async (previewId: string) => {
+  const apply = async (previewId: string, confirm?: WeekWriteConfirm) => {
     await new Promise((resolve) => later(800, () => resolve(null)));
+    // The week asks first in the review scenario, and is added to the plan once the athlete says so.
+    if (scenario === "week-review" && !confirm && state.items.some((item) => item.kind === "week" && item.id === previewId)) {
+      setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "week" && item.id === previewId ? { ...item, week: { ...item.week, review: weekReviewFixture() } } : item)) }));
+      return;
+    }
     const travel = state.items.some((item) => item.kind === "preview" && item.id === previewId && item.preview.title === "Plan change");
     setPreview(previewId, "applied");
+    if (scenario === "week-review") setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "week" && item.id === previewId ? { ...item, week: { ...item.week, written: weekWrittenFixture() } } : item)) }));
     if (travel) {
       const label = id("d");
       setState((s) => ({ ...s, totals: s.totals.map((total, i) => (i === 1 ? AWAY_TOTAL : total)), items: [...s.items, { kind: "divider", id: label, label: `Week of 7 Dec is now ${AWAY_TOTAL} min`, tone: "accent" }] }));

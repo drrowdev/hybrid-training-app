@@ -9,6 +9,7 @@ import { IconChevron, IconWarn } from "./CoachIcons";
 import { useReducedMotion } from "./coach-motion";
 import { revealMs, splitWords, type EditOutcome, type ThreadItem } from "./coach-view";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
+import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import styles from "./CoachThread.module.css";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
@@ -18,7 +19,7 @@ export type ThreadHandlers = {
   onAnswer?: (noteId: string, questionId: string) => void;
   onDismissSuggestion: (noteId: string) => void;
   /** Absent where there are no changes to apply. */
-  onApply?: (previewId: string) => void | Promise<void>;
+  onApply?: (previewId: string, confirm?: WeekWriteConfirm) => void | Promise<void>;
   onNotNow?: (previewId: string) => void;
   /** Absent where nothing can be put back. */
   onUndo?: (previewId: string) => void | Promise<void>;
@@ -110,7 +111,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "week":
       return (
         <Row orb={{ state: "idle" }}>
-          <WeekLayoutCard week={item.week} onAccept={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} />
+          <WeekLayoutCard week={item.week} onAccept={(confirm) => handlers.onApply?.(item.id, confirm)} onNotNow={() => handlers.onNotNow?.(item.id)} />
         </Row>
       );
     case "log":

@@ -70,6 +70,14 @@ describe("context input from an export", () => {
     expect(contextInputFromExport(exportFixture({ training_blocks: [block(true)] })).profile.allowsTwoADays).toBe(true);
   });
 
+  it("does not take the two-a-days setting from the coach's own program, which holds what its weeks came to and not a choice", () => {
+    const coach = { id: "b", status: "active", deleted_at: null, program_id: "coach", started_on: "2026-10-19", weeks: 2, allows_two_a_days: false };
+    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [coach] }))).toBe(true);
+    expect(twoADaysSetting(exportFixture({ profile: {}, training_blocks: [coach] }))).toBeNull();
+    // Varying one input: the same program under another id is a choice made on it.
+    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [{ ...coach, program_id: "wendler-531" }] }))).toBe(false);
+  });
+
   it("reads a program-builder program as two-a-days only when it holds a day with two sessions", () => {
     const authored = { id: "b", status: "active", deleted_at: null, program_id: "authored", started_on: "2026-10-19", weeks: 6, allows_two_a_days: false };
     const session = (slot: string, day = 0) => ({ block_id: "b", week_index: 0, day_index: day, slot });

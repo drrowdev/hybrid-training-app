@@ -119,6 +119,13 @@ describe("the program he is running, from the app's own record", () => {
     expect(programFactsFromExport({})).toEqual([]);
   });
 
+  it("leaves out the coach's own program, which is what it laid out and not a program the athlete runs", () => {
+    const raw = programExport({ planned: [{ week: 0, done: true }] });
+    expect(programFactsFromExport(raw)).toHaveLength(1);
+    expect(programFactsFromExport({ ...raw, training_blocks: raw.training_blocks.map((block) => ({ ...block, program_id: "coach" })) })).toEqual([]);
+    expect(programFactsFromExport({ ...raw, training_blocks: raw.training_blocks.map((block) => ({ ...block, program_id: "authored" })) })).toHaveLength(1);
+  });
+
   it("counts a program with no week shapes by its sessions and offers no shape and no test", () => {
     const [program] = programFactsFromExport(programExport({ shapes: null, weeks: 4, planned: [{ week: 0, done: true }, { week: 1 }] }))!;
     expect(program!.weeks).toHaveLength(4);

@@ -4,11 +4,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactElement } from "react";
 import { dismissCoachReply, dismissCoachSuggestion, markCoachSeen } from "@/lib/coach/actions";
 import type { CoachPageModel } from "@/lib/coach/page-model";
+import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, editOutcomeOf, outcomeOf, replyOutcomeOf, undoOutcomeOf, weekOutcomeOf, type EditOutcome } from "./coach-view";
+import { applyOutcomeOf, editOutcomeOf, outcomeOf, replyOutcomeOf, undoOutcomeOf, weekOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
 import { liveThread, type LiveNotice } from "./live-thread";
 
 /** How often the page asks for what the coach has kept while a note is being written and this device did not ask for it. */
@@ -43,6 +44,8 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [closed, setClosed] = useState<ReadonlyMap<string, "applied" | "dismissed" | "undone">>(new Map());
   const [undoable, setUndoable] = useState<ReadonlySet<string>>(new Set());
+  const [reviews, setReviews] = useState<ReadonlyMap<string, WeekReviewView>>(new Map());
+  const [written, setWritten] = useState<ReadonlyMap<string, WeekWrittenView>>(new Map());
   const notices = useRef(0);
 
   // A note that arrives ends the wait and answers any line about the last attempt.
@@ -123,14 +126,19 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     return outcome.sent;
   };
 
-  const apply = async (proposalId: string): Promise<void> => {
+  const apply = async (proposalId: string, confirm?: WeekWriteConfirm): Promise<void> => {
     setNotice(null);
-    const answer = await post("/api/coach/apply", { proposalId });
+    const answer = await post("/api/coach/apply", { proposalId, ...(confirm ? { confirm } : {}) });
     const outcome = applyOutcomeOf(answer.status, answer.body);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.review) {
+      setReviews((current) => new Map(current).set(proposalId, outcome.review!));
+      return;
+    }
     if (outcome.applied) {
       setClosed((current) => new Map(current).set(proposalId, "applied"));
       if (outcome.undoable) setUndoable((current) => new Set(current).add(proposalId));
+      if (outcome.written) setWritten((current) => new Map(current).set(proposalId, outcome.written!));
     }
     refresh();
   };
@@ -161,7 +169,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     });
   };
 
-  const thread = liveThread(model.thread, { sent, sending, refreshing, working: busy || planning, notice, dismissed, closed, undoable });
+  const thread = liveThread(model.thread, { sent, sending, refreshing, working: busy || planning, notice, dismissed, closed, undoable, reviews, written });
   const writing = busy || model.writing;
   return (
     <CoachPage

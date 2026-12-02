@@ -193,4 +193,9 @@ describe("the days the athlete's programs plan sessions on", () => {
   it("carries no title or other text of the athlete's", () => {
     expect(JSON.stringify(programDaysFromExport(exported(), "2027-01-11"))).not.toContain("SECRET");
   });
+
+  it("leaves out the coach's own program, which is the layout being laid out and not a program the athlete runs", () => {
+    expect(programDaysFromExport(exported({ training_blocks: [block({ program_id: "coach" })] }), "2027-01-11")).toEqual([]);
+    expect(programDaysFromExport(exported({ training_blocks: [block({ program_id: "authored" })] }), "2027-01-11")).toHaveLength(1);
+  });
 });

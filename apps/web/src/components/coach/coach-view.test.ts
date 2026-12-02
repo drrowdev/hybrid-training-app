@@ -28,6 +28,7 @@ import {
   workoutLogView,
   weekLayoutView,
   weekOutcomeOf,
+  writtenLines,
   type SeasonInput,
 } from "./coach-view";
 import type { WeekLayout } from "@/lib/coach/week-layout";
@@ -447,9 +448,34 @@ describe("what the page does with the answer to applying a change", () => {
   it("says in one line when it could not be applied", () => {
     const warn = (text: string) => ({ applied: false, notice: { tone: "warn", text } });
     expect(apply(503, { kind: "failed", code: "export" })).toEqual(warn("Couldn't read your training. Try again."));
+    expect(apply(503, { kind: "failed", code: "not_written" })).toEqual(warn("Couldn't add that to your plan. Try again."));
     expect(apply(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
     expect(apply(200, { kind: "blocked", reason: "A week has gone by since the last note. Write this week's note first." })).toEqual(warn("A week has gone by since the last note. Write this week's note first."));
     for (const answer of [null, "x", { kind: "surprise" }]) expect(apply(500, answer)).toEqual(warn("Couldn't apply that. Try again."));
+  });
+
+  it("holds an accepted week that asks first as not applied, with what to confirm, and reads nothing else into it", () => {
+    const revision = "a".repeat(32);
+    const asks = { kind: "review", revision, replaces: "Hybrid block", replacesBlockId: "b1", overlaps: [{ date: "2027-01-19", title: "Easy swim" }, { date: 4, title: "x" }, "nope"] };
+    expect(apply(200, asks)).toEqual({ applied: false, notice: null, review: { revision, replaces: "Hybrid block", replacesBlockId: "b1", overlaps: [{ date: "2027-01-19", title: "Easy swim" }] } });
+    expect(apply(200, { kind: "review", revision, overlaps: [] })).toEqual({ applied: false, notice: null, review: { revision, replaces: null, replacesBlockId: null, overlaps: [] } });
+    // Without the schedule it was read from there is nothing to confirm against.
+    expect(apply(200, { kind: "review", replaces: "Hybrid block" })).toEqual({ applied: false, notice: { tone: "warn", text: "Couldn't add that to your plan. Try again." } });
+  });
+
+  it("carries what an accepted week added to the plan, and takes only the kinds the plan has", () => {
+    const written = { added: [{ date: "2027-01-19", title: "Lift" }], notAdded: [{ modality: "run", count: 2 }, { modality: "tennis", count: 1 }, { modality: "swim" }] };
+    expect(apply(200, { kind: "applied", written })).toEqual({ applied: true, undoable: false, notice: null, written: { added: [{ date: "2027-01-19", title: "Lift" }], notAdded: [{ modality: "run", count: 2 }] } });
+    expect(apply(200, { kind: "applied", written: { added: null, notAdded: [] } })).toMatchObject({ written: { added: null, notAdded: [] } });
+    expect(apply(200, { kind: "applied", written: "x" })).not.toHaveProperty("written");
+  });
+
+  it("says what is in the plan and what is not, each as a line", () => {
+    expect(writtenLines({ added: [{ date: "d", title: "a" }, { date: "d", title: "b" }, { date: "d", title: "c" }], notAdded: [{ modality: "run", count: 3 }, { modality: "bike", count: 1 }, { modality: "hyrox", count: 1 }] }))
+      .toEqual(["Added to your plan: 3 workouts", "Not in your plan: 3 runs, 1 ride, 1 HYROX session"]);
+    expect(writtenLines({ added: [{ date: "d", title: "a" }], notAdded: [] })).toEqual(["Added to your plan: 1 workout"]);
+    expect(writtenLines({ added: [], notAdded: [{ modality: "swim", count: 1 }] })).toEqual(["No workouts added to your plan", "Not in your plan: 1 swim"]);
+    expect(writtenLines({ added: null, notAdded: [] })).toEqual(["Added to your plan"]);
   });
 });
 

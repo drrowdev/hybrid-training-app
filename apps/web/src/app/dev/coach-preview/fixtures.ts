@@ -8,7 +8,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-accepted", "log", "log-saved", "plan", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-accepted", "week-review", "log", "log-saved", "plan", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -207,6 +207,17 @@ export const toldRuns: ToldRun[] = [
 
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false): WeekLayoutView =>
   weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength is 120 min in the layout against 150 in the plan week (a convention with no source)."], unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+
+/** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
+export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {
+  const [, tuesday] = weekLayoutFixture().days;
+  return { revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "0b1f5a76-5d4e-4a3b-8f33-2f0c1c1d5a10", overlaps: [{ date: tuesday!.date, title: "Easy swim" }] };
+};
+/** What accepting the week added to the plan: its strength and HYROX sessions, and not the runs, rides and swims. */
+export const weekWrittenFixture = (): NonNullable<WeekLayoutView["written"]> => ({
+  added: [{ date: "2026-12-03", title: "Strength" }, { date: "2026-12-05", title: "HYROX" }],
+  notAdded: [{ modality: "bike", count: 1 }, { modality: "run", count: 2 }, { modality: "swim", count: 1 }],
+});
 
 const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES, "bike-outdoor-easy": "Outdoor Bike \u2014 Easy" };
 

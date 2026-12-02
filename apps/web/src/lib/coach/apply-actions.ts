@@ -13,6 +13,7 @@ import { COACH_PROGRAM_ID, coachProgramInstance, planToProgram, type CoachProgra
 import { parsePlan } from "./plan-eval";
 import { movementsNeedingMax, sessionLines, type SessionLine, type SessionLoads } from "./session-lines";
 import { readParts, type CatalogMovement } from "./session-parts";
+import { daysPerWeekOf } from "./week-write";
 
 const MAX_PLAN_BYTES = 200_000;
 
@@ -138,7 +139,7 @@ export async function applyCoachPlan(
     const name = `Coach plan from ${program.startedOn}`;
     const result = await commitTrainingSchedule(client, "primary-create", {
       p_block: {
-        weeks: program.weeks, days_per_week: program.trainingDays.length, day_index_overrides: { days: program.trainingDays, twoADay: program.twoADay },
+        weeks: program.weeks, days_per_week: daysPerWeekOf(program.trainingDays), day_index_overrides: { days: program.trainingDays, twoADay: program.twoADay },
         cardio_source: "internal", notes: name, program_kind: "hybrid", program_id: COACH_PROGRAM_ID, program_family: COACH_PROGRAM_ID,
         started_on: program.startedOn, allows_two_a_days: program.twoADay, accessory_volume: "medium",
       },

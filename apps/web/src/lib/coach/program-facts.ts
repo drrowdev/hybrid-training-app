@@ -1,4 +1,4 @@
-import { isRepMaxMovementSlug, isSystemLoadMovementSlug, readAuthoredTestRule, resolveTargetLoadKg } from "@hta/domain";
+import { COACH_PROGRAM_ID, isRepMaxMovementSlug, isSystemLoadMovementSlug, readAuthoredTestRule, resolveTargetLoadKg } from "@hta/domain";
 import { addDaysToYmd, currentBlockWeekIndex, mondayOfYmd } from "../dates";
 import { conservativeEstimate } from "../training-maxes/e1rm";
 import { exportDay } from "./effort-facts";
@@ -200,13 +200,13 @@ function testLifts(sessions: readonly Row[], maxes: ReadonlyMap<string, Max>, bo
  * The programs the athlete is running, as the app holds them: which week the date falls in, what each week prescribes, how much of it was completed against the program, and the Test week
  * with what it asks of each main lift against what his sets show. Measured from the record, no verdict. The weeks count from the Monday of the program's start, as the app counts them.
  * A session counts as logged when it is completed in the app against the program and is not one linked to another service; other training reaches the coach from the watch.
- * Carries no free text the athlete wrote.
+ * Carries no free text the athlete wrote. The coach's own program is not in it: it is what the coach laid out, and what it says of the athlete's programs is of the athlete's own.
  */
 export function programFactsFromExport(raw: Record<string, unknown>): ProgramFacts[] {
   const today = exportDay(raw);
   if (!today) return [];
   const profile = isRow(raw["profile"]) ? raw["profile"] : {};
-  const blocks = rowsOf(raw["training_blocks"]).filter((block) => block["status"] === "active" && block["deleted_at"] == null && text(block, "started_on") && count(block, "weeks") > 0);
+  const blocks = rowsOf(raw["training_blocks"]).filter((block) => block["status"] === "active" && block["deleted_at"] == null && block["program_id"] !== COACH_PROGRAM_ID && text(block, "started_on") && count(block, "weeks") > 0);
   if (blocks.length === 0) return [];
   const planned = rowsOf(raw["planned_sessions"]);
   const completed = new Set(rowsOf(raw["sessions"]).filter((session) => session["deleted_at"] == null && session["completed_at"] != null && session["strava_activity_id"] == null).map((session) => text(session, "id")));

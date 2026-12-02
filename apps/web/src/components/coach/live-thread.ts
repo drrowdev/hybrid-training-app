@@ -1,4 +1,4 @@
-import type { ThreadItem } from "./coach-view";
+import type { ThreadItem, WeekReviewView, WeekWrittenView } from "./coach-view";
 
 export type LiveNotice = { id: number; tone: "plain" | "warn"; text: string };
 
@@ -17,6 +17,9 @@ export type LiveState = {
   closed: ReadonlyMap<string, "applied" | "dismissed" | "undone">;
   /** The cards just applied that can be put back, as the server said when it applied them. */
   undoable?: ReadonlySet<string>;
+  /** Weeks the server asked the athlete to confirm before adding them to their plan, and what the weeks just accepted added. */
+  reviews?: ReadonlyMap<string, WeekReviewView>;
+  written?: ReadonlyMap<string, WeekWrittenView>;
 };
 
 /**
@@ -28,7 +31,13 @@ export function liveThread(base: readonly ThreadItem[], state: LiveState): Threa
     if (item.kind === "note" && item.note.suggestion && state.dismissed.has(item.id)) return { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } };
     const decided = item.kind === "preview" || item.kind === "week" || item.kind === "log" ? state.closed.get(item.id) : undefined;
     const undoable = state.undoable?.has(item.id) ? { undoable: true as const } : {};
-    if (item.kind === "week" && decided && decided !== "undone" && item.week.status === "open") return { ...item, week: { ...item.week, status: decided === "applied" ? "accepted" : "dismissed" } };
+    if (item.kind === "week") {
+      const status = decided && decided !== "undone" && item.week.status === "open" ? (decided === "applied" ? "accepted" as const : "dismissed" as const) : item.week.status;
+      const review = status === "open" ? state.reviews?.get(item.id) : undefined;
+      const written = status === "accepted" ? state.written?.get(item.id) : undefined;
+      if (status === item.week.status && !review && !written) return item;
+      return { ...item, week: { ...item.week, status, ...(review ? { review } : {}), ...(written ? { written } : {}) } };
+    }
     if (item.kind === "log" && decided === "undone" && item.log.status === "saved") return { ...item, log: { ...item.log, status: "removed" } };
     if (item.kind === "log" && decided && decided !== "undone" && item.log.status === "open") return { ...item, log: { ...item.log, status: decided === "applied" ? "saved" : "dismissed", ...(decided === "applied" ? undoable : {}) } };
     if (item.kind === "preview" && decided === "undone" && item.preview.status === "applied") return { ...item, preview: { ...item.preview, status: "undone" } };

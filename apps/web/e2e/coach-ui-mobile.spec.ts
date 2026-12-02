@@ -129,6 +129,30 @@ test.describe("@mobile coach page", () => {
     await expect(page.locator(":focus")).toHaveAttribute("data-testid", "coach-note");
   });
 
+  test("a week that asks first shows what it replaces and what is already planned, and adds the week when confirmed", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week-review`);
+    const accept = page.getByTestId("coach-layout-accept");
+    await accept.scrollIntoViewIfNeeded();
+    await until(() => accept.click(), () => expect(page.getByTestId("coach-layout-review")).toBeVisible({ timeout: 1_500 }));
+    await expect(page.getByTestId("coach-layout-replaces")).toHaveText("This replaces your current program, Hybrid block.");
+    await expect(page.getByTestId("coach-layout-overlap")).toHaveCount(1);
+    await expect(page.getByTestId("coach-layout-accept")).toHaveCount(0);
+    for (const control of [page.getByTestId("coach-layout-confirm"), page.getByTestId("coach-layout-cancel")]) {
+      const box = await control.boundingBox();
+      expect(box && box.height >= 43.5 && box.width >= 43.5).toBe(true);
+    }
+    // Cancel leaves the week open and asks again on the next Accept.
+    await page.getByTestId("coach-layout-cancel").click();
+    await expect(page.getByTestId("coach-layout-review")).toHaveCount(0);
+    await expect(page.getByTestId("coach-layout-accept")).toBeVisible();
+    await page.getByTestId("coach-layout-accept").click();
+    await expect(page.getByTestId("coach-layout-review")).toBeVisible();
+    await page.getByTestId("coach-layout-confirm").click();
+    await expect(page.getByTestId("coach-layout")).toHaveAttribute("data-status", "accepted");
+    await expect(page.getByTestId("coach-layout-written")).toHaveText(["Added to your plan: 2 workouts", "Not in your plan: 1 ride, 2 runs, 1 swim"]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
   test("the page does not scroll sideways, and every control meets the 44px touch floor", async ({ page }) => {
     await openReady(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

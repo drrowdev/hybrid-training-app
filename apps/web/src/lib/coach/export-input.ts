@@ -1,3 +1,4 @@
+import { COACH_PROGRAM_ID } from "@hta/domain";
 import { z } from "zod";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import type { CoachContextInput } from "./context";
@@ -18,7 +19,8 @@ export const EXPORT_ROW_CAP = 1000;
  * a day with two sessions.
  */
 export function twoADaysSetting(raw: Record<string, unknown>): boolean | null {
-  const blocks = rows.parse(raw["training_blocks"] ?? []).filter((block) => block.status === "active" && block.deleted_at == null);
+  // The coach's own program holds what its weeks came to, which is not a choice the athlete made.
+  const blocks = rows.parse(raw["training_blocks"] ?? []).filter((block) => block.status === "active" && block.deleted_at == null && block.program_id !== COACH_PROGRAM_ID);
   const planned = rows.parse(raw["planned_sessions"] ?? []);
   const chosen = blocks.flatMap((block) => {
     if (block.program_id !== "authored") return typeof block.allows_two_a_days === "boolean" ? [block.allows_two_a_days] : [];

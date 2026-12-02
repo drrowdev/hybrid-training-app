@@ -2,7 +2,8 @@
 
 import { useId, useState, type CSSProperties, type ReactElement } from "react";
 import { IconCheck, IconChevron, IconWarn } from "./CoachIcons";
-import { detailKeysOf, toggleAll, toggleKey, type MovementRowView, type PartRowView, type SessionDetailView, type WeekLayoutView } from "./coach-view";
+import { detailKeysOf, toggleAll, toggleKey, writtenLines, type MovementRowView, type PartRowView, type SessionDetailView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
+import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import thread from "./CoachThread.module.css";
 import styles from "./WeekLayoutCard.module.css";
 
@@ -62,24 +63,30 @@ function Detail({ detail }: { detail: NonNullable<SessionDetailView> }): ReactEl
  */
 export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }: {
   week: WeekLayoutView;
-  onAccept: () => void | Promise<void>;
+  onAccept: (confirm?: WeekWriteConfirm) => void | Promise<void>;
   onNotNow: () => void;
   defaultOpen?: boolean;
 }): ReactElement {
   const [pending, setPending] = useState(false);
+  const [declined, setDeclined] = useState<WeekReviewView | null>(null);
   const keys = detailKeysOf(week);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(defaultOpen ? keys : []));
   const allOpen = keys.length > 0 && keys.every((key) => open.has(key));
   const uid = useId();
+  const review = week.review && week.review !== declined ? week.review : null;
 
-  const accept = async () => {
+  const accept = async (confirm?: WeekWriteConfirm) => {
     setPending(true);
     try {
-      await onAccept();
+      await onAccept(confirm);
     } finally {
       setPending(false);
     }
   };
+  const confirm = () => review && accept({
+    revision: review.revision, ...(review.replacesBlockId ? { replaceBlockId: review.replacesBlockId } : {}), ...(review.overlaps.length > 0 ? { acceptOverlap: true } : {}),
+  });
+  const labelOf = (date: string) => week.days.find((entry) => entry.date === date)?.dateLabel ?? date;
 
   return (
     <article className={`cp-card cp-card--bracket ${styles.card}`} data-status={week.status} data-testid="coach-layout">
@@ -170,19 +177,44 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }
       )}
       {week.unmatched.length > 0 && <p className={thread.unmatched} data-testid="coach-layout-unmatched">Not matched to your record: {week.unmatched.join(", ")}</p>}
 
+      {week.status === "open" && review && (
+        <div className={styles.review} data-testid="coach-layout-review">
+          {review.replaces && <p data-testid="coach-layout-replaces">This replaces your current program, {review.replaces}.</p>}
+          {review.overlaps.length > 0 && (
+            <>
+              <p>Already planned on these days:</p>
+              <ul>{review.overlaps.map((entry, i) => <li key={i} data-testid="coach-layout-overlap">{labelOf(entry.date)} · {entry.title}</li>)}</ul>
+            </>
+          )}
+        </div>
+      )}
       {week.status === "open" && (
         <div className={thread.actions}>
-          <button type="button" className={`cp-btn primary ${thread.apply}`} data-testid="coach-layout-accept" onClick={accept} disabled={pending}>
-            {pending ? <span className={thread.spin} role="status" aria-label="Accepting" /> : "Accept"}
-          </button>
-          <button type="button" className="cp-btn ghost" data-testid="coach-layout-not-now" onClick={onNotNow} disabled={pending}>Not now</button>
+          {review ? (
+            <>
+              <button type="button" className={`cp-btn primary ${thread.apply}`} data-testid="coach-layout-confirm" onClick={confirm} disabled={pending}>
+                {pending ? <span className={thread.spin} role="status" aria-label="Adding" /> : review.replacesBlockId ? "Replace and add" : "Add anyway"}
+              </button>
+              <button type="button" className="cp-btn ghost" data-testid="coach-layout-cancel" onClick={() => setDeclined(week.review ?? null)} disabled={pending}>Cancel</button>
+            </>
+          ) : (
+            <>
+              <button type="button" className={`cp-btn primary ${thread.apply}`} data-testid="coach-layout-accept" onClick={() => accept()} disabled={pending}>
+                {pending ? <span className={thread.spin} role="status" aria-label="Accepting" /> : "Accept"}
+              </button>
+              <button type="button" className="cp-btn ghost" data-testid="coach-layout-not-now" onClick={onNotNow} disabled={pending}>Not now</button>
+            </>
+          )}
         </div>
       )}
       {week.status === "accepted" && (
-        <div className={thread.done}>
-          <span className={thread.tick}><IconCheck /></span>
-          Accepted
-        </div>
+        <>
+          <div className={thread.done}>
+            <span className={thread.tick}><IconCheck /></span>
+            Accepted
+          </div>
+          {week.written && <div className={styles.written}>{writtenLines(week.written).map((line, i) => <p key={i} data-testid="coach-layout-written">{line}</p>)}</div>}
+        </>
       )}
     </article>
   );
