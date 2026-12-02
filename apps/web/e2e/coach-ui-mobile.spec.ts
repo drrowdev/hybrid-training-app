@@ -149,7 +149,7 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByTestId("coach-layout-review")).toBeVisible();
     await page.getByTestId("coach-layout-confirm").click();
     await expect(page.getByTestId("coach-layout")).toHaveAttribute("data-status", "accepted");
-    await expect(page.getByTestId("coach-layout-written")).toHaveText(["Added to your plan: 2 workouts", "Not in your plan: 1 ride, 2 runs, 1 swim"]);
+    await expect(page.getByTestId("coach-layout-written")).toHaveText(["Added to your plan: 3 workouts", "Not in your plan: 2 runs, 1 swim"]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 

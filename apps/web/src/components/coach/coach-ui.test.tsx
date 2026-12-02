@@ -281,9 +281,12 @@ describe("WeekLayoutCard", () => {
       expect(html).toContain("RIR 2");
       expect(html).toContain("Stations · 5 rounds");
       expect(count(html, 'data-testid="coach-layout-circuit"')).toBe(1);
-      expect(count(html, 'data-testid="coach-layout-cardio"')).toBe(1);
+      expect(count(html, 'data-testid="coach-layout-cardio"')).toBe(2);
       expect(html).toContain("Rowing erg · Threshold · 6 rounds");
       expect(html).toContain("500 m");
+      // A ride is one cardio part with its warm-up, work and cool-down as intervals.
+      expect(html).toContain("Outdoor Bike \u2014 Easy · Zone 2");
+      expect(html).toContain("Steady, conversational");
       expect(html).toContain("200 m easy, any stroke");
       // A main lift is marked as one, and the exercises that are not are not.
       expect(html).toContain('data-role="main"');

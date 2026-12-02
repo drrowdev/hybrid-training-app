@@ -76,8 +76,8 @@ function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place
 export type WeekSkip = { date: string; title: string; modality: Modality; reason: "swim" | "no_parts" | "past" | "external" | "cannot_build" };
 
 /**
- * The sessions of one accepted week of the coach's as the rows of its program. Only what is a workout the app can run is written: a strength or HYROX session with exercises. A run, ride, swim or mobility session carries
- * steps and no exercises, a swim is the swimming module's, a session set elsewhere is not the coach's to write and a day that has gone is not written. A session that cannot be built is left out and named; nothing here
+ * The sessions of one accepted week of the coach's as the rows of its program. Only what is a workout the app can run is written: a strength or HYROX session with exercises, and a ride that is one cardio part. A run, a mobility session or a ride
+ * written as steps carries steps and no exercises, a swim is the swimming module's, a session set elsewhere is not the coach's to write and a day that has gone is not written. A session that cannot be built is left out and named; nothing here
  * blocks the rest of the week.
  */
 export function weekToRows(layout: WeekLayout, options: { today: string; catalog: readonly CatalogMovement[]; weekIndex: number; proposalId?: string }): { rows: CoachProgramRow[]; skipped: WeekSkip[] } {

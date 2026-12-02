@@ -138,6 +138,21 @@ describe("the sessions of one accepted week", () => {
     ]);
   });
 
+  it("writes a ride that is one cardio part as a cardio workout, and leaves out the same ride written as steps (varying only the detail)", () => {
+    const ride: CoachPart[] = [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 5400 }] }];
+    const written = weekToRows(laid({ Sat: [made("bike", "Long ride", { minutes: 90, parts: ride })] }), options);
+    expect(written.skipped).toEqual([]);
+    expect(written.rows).toHaveLength(1);
+    const [row] = written.rows;
+    expect(row!.role).toBe("cardio");
+    expect(row!.prescription.items).toHaveLength(1);
+    expect(row!.prescription.items[0]).toMatchObject({ kind: "cardio_z2", meta: { modality: "bike" } });
+    expect(row!.prescription.meta?.coachSession).toMatchObject({ modality: "bike", minutes: 90 });
+    const asSteps = weekToRows(laid({ Sat: [made("bike", "Long ride", { minutes: 90, steps: ["90 min easy"] })] }), options);
+    expect(asSteps.rows).toEqual([]);
+    expect(asSteps.skipped.map((entry) => entry.reason)).toEqual(["no_parts"]);
+  });
+
   it("does not write a day that has gone, and writes today", () => {
     const week = laid({ Mon: [made("strength", "Monday", { parts: lift })], Tue: [made("strength", "Tuesday", { parts: lift })], Wed: [made("strength", "Wednesday", { parts: lift })] });
     const { rows, skipped } = weekToRows(week, { ...options, today: "2027-01-19" });
