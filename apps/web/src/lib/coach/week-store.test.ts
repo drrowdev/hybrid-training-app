@@ -137,6 +137,40 @@ describe("the coach's layout of a week as it is kept", () => {
       expect((await store.weekProposals(SINCE, 10)).map((entry) => entry.status)).toEqual(["approved"]);
     });
 
+    it("is kept beside the layout the athlete accepted when they ask for the week again, as a proposal of its own, and only then; the cost is counted either way", async () => {
+      const { store, tables } = setup();
+      const first = await store.keepWeek(kept());
+      await store.decide(first.proposalId, "approved");
+      // Not asked for again: the accepted layout stands.
+      expect(await store.keepWeek(kept())).toEqual({ proposalId: first.proposalId, already: true, status: "approved" });
+      expect(tables["coach_proposals"]).toHaveLength(1);
+      // Asked for again.
+      const second = await store.keepWeek({ ...kept(), again: true });
+      expect(second.already).toBeUndefined();
+      expect(second.proposalId).not.toBe(first.proposalId);
+      expect(new Set(tables["coach_proposals"]!.map((row) => row["digest"])).size).toBe(2);
+      expect((await store.weekProposals(SINCE, 10)).map((entry) => entry.status)).toEqual(["approved", "pending"]);
+      // With the new one open, asking again finds it, and the accepted one is not superseded.
+      expect(await store.keepWeek({ ...kept(), again: true })).toEqual({ proposalId: second.proposalId, already: true, status: "pending" });
+      expect(tables["coach_proposals"]).toHaveLength(2);
+      expect(costs(tables)).toHaveLength(4);
+    });
+
+    it("is kept once when the athlete's two requests to ask again meet the table at the same time, and can be asked for again after each is answered", async () => {
+      const { client, store, tables } = setup();
+      const first = await store.keepWeek(kept());
+      await store.decide(first.proposalId, "approved");
+      const [one, other] = await Promise.all([replyStore(client, client, A).keepWeek({ ...kept(), again: true }), replyStore(client, client, A).keepWeek({ ...kept(), again: true })]);
+      expect(tables["coach_proposals"]).toHaveLength(2);
+      expect([one, other].filter((made) => made.already)).toHaveLength(1);
+      const asked = (await store.weekProposals(SINCE, 10)).at(-1)!;
+      await store.decide(asked.id, "approved");
+      const third = await store.keepWeek({ ...kept(), again: true });
+      expect(third.already).toBeUndefined();
+      expect(new Set(tables["coach_proposals"]!.map((row) => row["digest"])).size).toBe(3);
+      expect((await store.weekProposals(SINCE, 10)).map((entry) => entry.status)).toEqual(["approved", "approved", "pending"]);
+    });
+
     it("is asked for again after the athlete declined it, and that is a proposal of its own whatever else was asked for before", async () => {
       const { store, tables } = setup();
       const first = await store.keepWeek(kept());

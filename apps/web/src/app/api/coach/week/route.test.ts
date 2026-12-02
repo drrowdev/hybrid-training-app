@@ -55,6 +55,7 @@ describe("POST /api/coach/week", () => {
     expect((weekLayoutRequest.mock.calls[0]![0] as { timezone?: string; scheduled?: boolean }).timezone).toBe("Europe/Helsinki");
     // A request from the button is not a scheduled one.
     expect((weekLayoutRequest.mock.calls[0]![0] as { scheduled?: boolean }).scheduled).toBeUndefined();
+    expect((weekLayoutRequest.mock.calls[0]![0] as { again?: boolean }).again).toBe(true);
   });
 
   it("passes a refusal or a failure on with its status", async () => {

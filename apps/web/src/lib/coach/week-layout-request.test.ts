@@ -282,6 +282,44 @@ describe("a layout already made for the week", () => {
     expect((await context.replies.weekProposal(declined))?.status).toBe("rejected");
   });
 
+  it("is asked for again when the athlete asked for it after accepting one: a proposal beside the accepted one, which stands until they accept the new one; varying only that they asked, nothing is asked", async () => {
+    const context = await setup();
+    const accepted = await keep(context, "approved");
+    // Not asked for: the accepted layout is the week's.
+    expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "already", status: "approved" } });
+    expect(context.calls).toHaveLength(0);
+    // Asked for: a new layout, kept beside it.
+    expect(await weekLayoutRequest({ ...context.deps, again: true })).toEqual({ status: 200, body: { kind: "made" } });
+    expect(context.calls).toHaveLength(1);
+    expect((await context.replies.weekProposals("1970-01-01T00:00:00Z", 10)).map((entry) => entry.status)).toEqual(["approved", "pending"]);
+    expect((await context.replies.weekProposal(accepted))?.status).toBe("approved");
+    // With the new one open, asking again finds it, and nothing is asked.
+    expect(await weekLayoutRequest({ ...context.deps, again: true })).toEqual({ status: 200, body: { kind: "already", status: "pending" } });
+    expect(context.calls).toHaveLength(1);
+  });
+
+  it("can be asked for again each time the athlete has answered the last: declined, and accepted", async () => {
+    const context = await setup();
+    await keep(context, "approved");
+    const again = { ...context.deps, again: true };
+    expect(await weekLayoutRequest(again)).toEqual({ status: 200, body: { kind: "made" } });
+    const [, first] = await context.replies.weekProposals("1970-01-01T00:00:00Z", 10);
+    await context.replies.decide(first!.id, "rejected");
+    expect(await weekLayoutRequest(again)).toEqual({ status: 200, body: { kind: "made" } });
+    const [, , second] = await context.replies.weekProposals("1970-01-01T00:00:00Z", 10);
+    await context.replies.decide(second!.id, "approved");
+    expect(await weekLayoutRequest(again)).toEqual({ status: 200, body: { kind: "made" } });
+    expect((await context.replies.weekProposals("1970-01-01T00:00:00Z", 10)).map((entry) => entry.status)).toEqual(["approved", "rejected", "approved", "pending"]);
+    expect(context.calls).toHaveLength(3);
+  });
+
+  it("is not asked for again by a schedule, whatever else was asked", async () => {
+    const context = await setup();
+    await keep(context, "approved");
+    expect(await weekLayoutRequest({ ...context.deps, scheduled: true })).toEqual({ status: 200, body: { kind: "already", status: "approved" } });
+    expect(context.calls).toHaveLength(0);
+  });
+
   it("is asked for again when the one open was made for a plan that has moved, and that one is replaced", async () => {
     const context = await setup();
     const old = await keep(context, "pending", "r0:old");

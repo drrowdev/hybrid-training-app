@@ -153,6 +153,18 @@ test.describe("@mobile coach page", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 
+  test("an accepted week can be planned again: the new layout replaces it until it is answered", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week-accepted`);
+    const layout = page.getByTestId("coach-layout");
+    await expect(layout).toHaveAttribute("data-status", "accepted");
+    const plan = page.getByTestId("coach-plan");
+    await expect(plan).toContainText("Plan again");
+    await plan.scrollIntoViewIfNeeded();
+    await until(() => plan.click(), () => expect(layout).toHaveAttribute("data-status", "open", { timeout: 4_000 }));
+    await expect(layout).toHaveCount(1);
+    await expect(page.getByTestId("coach-plan")).toHaveCount(0);
+  });
+
   test("the page does not scroll sideways, and every control meets the 44px touch floor", async ({ page }) => {
     await openReady(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

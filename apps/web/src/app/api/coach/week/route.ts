@@ -14,7 +14,7 @@ export const maxDuration = 180;
 /**
  * POST /api/coach/week
  *
- * Lays out the plan's first week, day by day, for the signed-in athlete, if they have a coach and have chosen to share, and keeps it for them to accept or decline. The athlete's export is read with their own client, so that
+ * Lays out the plan's first week, day by day, for the signed-in athlete, if they have a coach and have chosen to share, and keeps it for them to accept or decline. When they accepted a layout of the week already, asking again lays it out once more as a proposal beside it. The athlete's export is read with their own client, so that
  * row-level security scopes what the coach reads, and the layout is kept with it; only the coach's state and spend are the server's, and every call of the server's client is for this athlete. Nothing the athlete sees of their
  * plan is written.
  */
@@ -34,6 +34,7 @@ export async function POST() {
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };
     },
     env: process.env,
+    again: true,
     ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}),
   });
   return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });

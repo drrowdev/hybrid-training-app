@@ -181,6 +181,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
       season={model.season}
       enabled={model.enabled}
       canPlan={model.canPlan}
+      planAgain={model.planAgain}
       handlers={{
         onWrite: () => void write(),
         onPlan: () => void plan(),
