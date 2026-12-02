@@ -36,11 +36,13 @@ export type CoachPageProps = {
   enabled: boolean;
   /** The week can be laid out: the button for it is shown. */
   canPlan?: boolean;
+  /** The athlete accepted a layout of the week already: laying it out is asking again. */
+  planAgain?: boolean;
   handlers: CoachPageHandlers;
 };
 
 /** The coach page: who it is and what it is doing, the conversation, the season, and the field to write in. It shows what it is given and holds only what the athlete is typing. */
-export function CoachPage({ status, writing, planning = false, thread, season, enabled, canPlan = false, handlers }: CoachPageProps): ReactElement {
+export function CoachPage({ status, writing, planning = false, thread, season, enabled, canPlan = false, planAgain = false, handlers }: CoachPageProps): ReactElement {
   const reduced = useReducedMotion();
   const [quote, setQuote] = useState<{ questionId: string; text: string } | null>(null);
   const [focusKey, setFocusKey] = useState(0);
@@ -77,6 +79,8 @@ export function CoachPage({ status, writing, planning = false, thread, season, e
               <button type="button" className={`cp-btn ${styles.plan}`} data-testid="coach-plan" onClick={handlers.onPlan} disabled={planning || writing}>
                 {planning ? (
                   <><span className={styles.spinSoft} aria-hidden />Planning</>
+                ) : planAgain ? (
+                  <><span className={styles.long}>Plan this week again</span><span className={styles.short}>Plan again</span></>
                 ) : (
                   <><span className={styles.long}>Plan this week</span><span className={styles.short}>Plan week</span></>
                 )}

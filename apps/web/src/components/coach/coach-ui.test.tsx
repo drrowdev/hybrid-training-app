@@ -416,7 +416,7 @@ describe("WorkoutLogCard", () => {
   it("is shown by the page from what was kept, open to save, and one that was saved without the choice", () => {
     const model = (status: "open" | "saved"): CoachPageModel => ({
       status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [{ kind: "log", id: "l1", log: workoutLogFixture(status) }],
-      season: season(), enabled: true, latestNoteId: null, unreadNoteId: null, resumes: "1 Dec", canPlan: false,
+      season: season(), enabled: true, latestNoteId: null, unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false,
     });
     expect(renderToStaticMarkup(<CoachLive model={model("open")} />)).toContain('data-testid="coach-log-save"');
     expect(renderToStaticMarkup(<CoachLive model={model("saved")} />)).not.toContain('data-testid="coach-log-save"');
@@ -548,7 +548,7 @@ describe("CoachLive", () => {
   const model = (over: Partial<CoachPageModel> = {}): CoachPageModel => ({
     status: { tone: "ok", text: "Week of 16 Nov" }, writing: false,
     thread: [{ kind: "note", id: "n1", note: noteView(), reveal: false, unread: false }],
-    season: season(), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", canPlan: false, ...over,
+    season: season(), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, ...over,
   });
   const live = (over: Partial<CoachPageModel> = {}) => renderToStaticMarkup(<CoachLive model={model(over)} />);
 
@@ -560,9 +560,12 @@ describe("CoachLive", () => {
     expect(html).toContain('data-testid="coach-answer"');
   });
 
-  it("shows the button for the week only when the server says the week can be laid out", () => {
+  it("shows the button for the week only when the server says the week can be laid out, and says again when a layout was accepted", () => {
     expect(live({ canPlan: true })).toContain('data-testid="coach-plan"');
     expect(live({ canPlan: false })).not.toContain('data-testid="coach-plan"');
+    expect(live({ canPlan: true })).toContain("Plan this week");
+    expect(live({ canPlan: true })).not.toContain("Plan this week again");
+    expect(live({ canPlan: true, planAgain: true })).toContain("Plan this week again");
   });
 
   it("shows a layout from what was kept, open to accept, and one that was accepted without the choice", () => {

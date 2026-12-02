@@ -250,8 +250,10 @@ export type CoachPageModel = {
   unreadNoteId: string | null;
   /** When notes resume once the month's limit is used. */
   resumes: string;
-  /** The coach is on and the plan has a week that is not over with no layout open or accepted for it: the week can be laid out. */
+  /** The coach is on and the plan has a week that is not over with no layout open for it: the week can be laid out. */
   canPlan: boolean;
+  /** The week can be laid out and the athlete has accepted a layout of it already: laying it out is asking again. */
+  planAgain: boolean;
 };
 
 /** How many earlier notes the thread keeps in view. */
@@ -291,11 +293,16 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     if (proposed) items.push(proposed);
     groups.push({ at: newest.createdAt, items });
   }
-  // The layout of the week that follows the note. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for.
+  // The layout of the week that follows the note. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for. One the athlete
+  // asked for after accepting is the one to look at while it is open, and when they decline it the accepted one stands.
   const fits = input.weekFits ?? (() => true);
   const since = (input.conversation?.weekProposals ?? []).filter((entry) => entry.status !== "superseded" && (!newest || entry.createdAt >= newest.createdAt));
   const laidFor = since.at(-1)?.weekStart;
-  const laid = laidFor === undefined ? undefined : acceptedLayoutOf(since, laidFor) ?? since.filter((entry) => entry.weekStart === laidFor).at(-1);
+  const forWeek = since.filter((entry) => entry.weekStart === laidFor);
+  const accepted = laidFor === undefined ? undefined : acceptedLayoutOf(since, laidFor);
+  const openFor = (entry: StoredWeekProposal): boolean => entry.status === "pending" && weekBasis !== null && entry.basis === weekBasis && entry.detail && fits(entry.layout);
+  const asked = accepted ? forWeek.slice(forWeek.indexOf(accepted) + 1).filter(openFor).at(-1) : undefined;
+  const laid = laidFor === undefined ? undefined : asked ?? accepted ?? forWeek.at(-1);
   const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [] }) : null;
   if (laid && laidItem) groups.push({ at: laid.createdAt, items: [laidItem] });
   // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
@@ -314,10 +321,13 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     : { tone: "ok", text: "No notes yet" };
 
   const seasonInput = seasonInputOf(input.state.roadmap, input.today);
-  // The week can be laid out while it is not over and no layout of it is open or accepted: one the athlete declined, one made for a plan that has moved, one that no longer fits what they told the coach, or one made before layouts said what each session is, can be asked for again.
-  const weekHeld = head !== null && (input.conversation?.weekProposals ?? []).some((entry) => entry.weekStart === head.facts.start && (entry.status === "approved" || (entry.status === "pending" && entry.basis === weekBasis && entry.detail && fits(entry.layout))));
-  const canPlan = enabled && head !== null && weekEnds !== null && weekEnds >= input.today && !weekHeld;
-  return { status, writing, thread, season: seasonInput ? seasonView(seasonInput, labels.day) : null, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan };
+  // The week can be laid out while it is not over and no layout of it is open: one the athlete declined, one made for a plan that has moved, one that no longer fits what they told the coach, or one made before layouts said what each
+  // session is, can be asked for again. When they accepted one, the week can be laid out again, as a proposal beside it.
+  const ofHead = (input.conversation?.weekProposals ?? []).filter((entry) => head !== null && entry.weekStart === head.facts.start);
+  const weekOpen = ofHead.some(openFor);
+  const canPlan = enabled && head !== null && weekEnds !== null && weekEnds >= input.today && !weekOpen;
+  const planAgain = canPlan && ofHead.some((entry) => entry.status === "approved");
+  return { status, writing, thread, season: seasonInput ? seasonView(seasonInput, labels.day) : null, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan, planAgain };
 }
 
 /** The first sentence of a note, for Today. */

@@ -39,6 +39,8 @@ export type WeekRequestDeps = {
    * and asks again for one the athlete declined.
    */
   scheduled?: boolean;
+  /** The athlete asked for the week to be laid out once more after they accepted a layout of it: the accepted one does not stand, and the new one is a proposal beside it that replaces it only when they accept it. */
+  again?: boolean;
 };
 
 /** The layouts kept, newest first up to a year of weeks, are read for the week asked for and the week before it. */
@@ -88,7 +90,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   for (const entry of unfit) await deps.replies.decide(entry.id, "stale").catch(() => false);
   const live = kept.filter((entry) => !unfit.includes(entry));
   // A layout still open for a plan that has since moved is no layout for this one, and a declined one is asked for again by the button and not by a schedule. The week's layout is the one the athlete accepted.
-  const standing = acceptedLayoutOf(live, weekStart)
+  const standing = (deps.again === true ? undefined : acceptedLayoutOf(live, weekStart))
     ?? live.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis).at(-1)
     ?? (deps.scheduled === true ? live.filter((entry) => entry.weekStart === weekStart && entry.status === "rejected").at(-1) : undefined);
   if (standing) return { status: 200, body: { kind: "already", status: standing.status } };
@@ -176,7 +178,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const unmatched = numbersNotGiven({ summary: checked.layout.reasons.join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, layout: checked.layout.days }));
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
     const stored = await deps.replies.keepWeek({
-      layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd,
+      layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}),
       lastDone: lastDoneFor(lastDone, layoutSlugs(checked.layout), LAST_DONE_KEPT),
     });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };

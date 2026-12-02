@@ -23,6 +23,8 @@ type State = {
   totals: number[];
   /** The week can be laid out. */
   canPlan: boolean;
+  /** The week was accepted and can be laid out again. */
+  planAgain: boolean;
   planning: boolean;
 };
 
@@ -37,7 +39,7 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 ];
 
 function initial(scenario: Scenario): State {
-  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS, canPlan: false, planning: false };
+  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS, canPlan: false, planAgain: false, planning: false };
   switch (scenario) {
     case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
     case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
@@ -45,7 +47,7 @@ function initial(scenario: Scenario): State {
     case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
-    case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture() } }] };
+    case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture() } }], canPlan: true, planAgain: true };
     case "week-review": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };
     case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
@@ -135,7 +137,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     const typing = id("typing");
     const week = id("week");
     setState((s) => ({ ...s, planning: true, items: [...s.items, { kind: "typing", id: typing }] }));
-    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, items: [...s.items.filter((item) => item.id !== typing), { kind: "week", id: week, week: weekLayoutFixture() }] })));
+    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, items: [...s.items.filter((item) => item.id !== typing && !(s.planAgain && item.kind === "week")), { kind: "week", id: week, week: weekLayoutFixture() }] })));
   };
 
   const apply = async (previewId: string, confirm?: WeekWriteConfirm) => {
@@ -174,6 +176,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
       season={view}
       enabled={state.enabled}
       canPlan={state.canPlan}
+      planAgain={state.planAgain}
       handlers={{
         onWrite: write,
         onPlan: plan,

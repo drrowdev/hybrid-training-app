@@ -434,7 +434,7 @@ describe("the coach's layout of the week", () => {
     expect(page([laid()]).canPlan).toBe(false);
     expect(week(page([laid({ detail: false, status: "approved" })]))?.week).toMatchObject({ status: "accepted", hasDetail: false });
     expect(week(page([laid({ detail: false, status: "rejected" })]))?.week.status).toBe("dismissed");
-    expect(page([laid({ detail: false, status: "approved" })]).canPlan).toBe(false);
+    expect(page([laid({ detail: false, status: "approved" })]).canPlan).toBe(true);
   });
 
   it("says the plan has changed, and offers nothing to accept, when it no longer holds: another revision, another week or one already found stale", () => {
@@ -482,14 +482,26 @@ describe("the coach's layout of the week", () => {
     expect(week(model)).toMatchObject({ id: "new", week: { status: "open" } });
   });
 
-  it("shows the layout the athlete accepted, as every reader takes it: the latest accepted, and not a later one that is only open", () => {
+  it("shows the layout the athlete accepted, as every reader takes it: the latest accepted, and not a later one that is not open for this plan", () => {
     const later = "2027-01-17T20:00:00Z";
-    const accepted = week(page([laid({ id: "accepted", status: "approved" }), laid({ id: "late", createdAt: later })]));
+    const accepted = week(page([laid({ id: "accepted", status: "approved" }), laid({ id: "stale", createdAt: later, status: "stale" })]));
     expect(accepted).toMatchObject({ id: "accepted", week: { status: "accepted" } });
+    const moved = week(page([laid({ id: "accepted", status: "approved" }), laid({ id: "moved", createdAt: later, basis: "r2:2027-01-18" })]));
+    expect(moved).toMatchObject({ id: "accepted", week: { status: "accepted" } });
     const twice = week(page([laid({ id: "first", status: "approved" }), laid({ id: "second", status: "approved", createdAt: later })]));
     expect(twice?.id).toBe("second");
     // With nothing accepted it is the newest that is shown.
     expect(week(page([laid({ id: "declined", status: "rejected" }), laid({ id: "open", createdAt: later })]))?.id).toBe("open");
+  });
+
+  it("shows the layout the athlete asked for after accepting one while it is open, and the accepted one again when they decline it or it no longer fits", () => {
+    const later = "2027-01-17T20:00:00Z";
+    const asked = (over: Partial<StoredWeekProposal> = {}, input: Partial<CoachPageInput> = {}) => week(page([laid({ id: "accepted", status: "approved" }), laid({ id: "asked", createdAt: later, ...over })], input));
+    expect(asked()).toMatchObject({ id: "asked", week: { status: "open" } });
+    expect(asked({ status: "rejected" })).toMatchObject({ id: "accepted", week: { status: "accepted" } });
+    expect(asked({}, { weekFits: () => false })).toMatchObject({ id: "accepted", week: { status: "accepted" } });
+    // One older than the accepted layout is not asked for after it.
+    expect(week(page([laid({ id: "before", createdAt: "2027-01-17T18:30:00Z" }), laid({ id: "accepted", status: "approved", createdAt: later })]))).toMatchObject({ id: "accepted" });
   });
 
   it("is shown when no note has been written yet, and is placed by when it was made among a change the coach proposed in the note and what the athlete wrote", () => {
@@ -511,21 +523,29 @@ describe("the coach's layout of the week", () => {
   describe("whether the week can be laid out", () => {
     const can = (weekProposals: StoredWeekProposal[], over: Partial<CoachPageInput> = {}) => page(weekProposals, over).canPlan;
 
-    it("can while the plan's first week is not over, with no layout of it open or accepted", () => {
+    it("can while the plan's first week is not over, with no layout of it open, and says it is asking again only when the athlete accepted one", () => {
       expect(can([])).toBe(true);
       expect(can([], { today: "2027-01-24" })).toBe(true);
+      expect(page([]).planAgain).toBe(false);
+      expect(page([laid({ status: "rejected" })]).planAgain).toBe(false);
+      expect(page([laid({ status: "approved" })])).toMatchObject({ canPlan: true, planAgain: true });
     });
 
     it("cannot once the week is over, since its note is then due, or when the coach is off, or with no season", () => {
       expect(can([], { today: "2027-01-25" })).toBe(false);
+      expect(can([laid({ status: "approved" })], { today: "2027-01-25" })).toBe(false);
       expect(can([], { state: { roadmap: roadmap(), shared: false } })).toBe(false);
+      expect(can([laid({ status: "approved" })], { state: { roadmap: roadmap(), shared: false } })).toBe(false);
       expect(can([], { state: { roadmap: null, shared: true } })).toBe(false);
     });
 
-    it("cannot while a layout of the week is open or accepted", () => {
+    it("cannot while a layout of the week is open, and an accepted one does not hold it: the athlete can ask again, and cannot while the new one is open", () => {
       expect(can([laid()])).toBe(false);
-      expect(can([laid({ status: "approved" })])).toBe(false);
-      expect(can([laid({ status: "approved", basis: "r9:2027-01-18" })])).toBe(false);
+      expect(can([laid({ status: "approved" })])).toBe(true);
+      expect(can([laid({ status: "approved", basis: "r9:2027-01-18" })])).toBe(true);
+      expect(page([laid({ id: "accepted", status: "approved" }), laid({ id: "asked", createdAt: "2027-01-17T20:00:00Z" })])).toMatchObject({ canPlan: false, planAgain: false });
+      // Declined, it can be asked for again, and the accepted layout is still the week's.
+      expect(page([laid({ id: "accepted", status: "approved" }), laid({ id: "asked", createdAt: "2027-01-17T20:00:00Z", status: "rejected" })])).toMatchObject({ canPlan: true, planAgain: true });
     });
 
     it("can again when the athlete declined it, when it was made for a plan that has moved, when it was for another week, or when it no longer fits what they told the coach", () => {
@@ -535,8 +555,6 @@ describe("the coach's layout of the week", () => {
       expect(can([laid({ weekStart: "2027-01-11", basis: "r1:2027-01-11", layout: { ...layout, weekStart: "2027-01-11" } })])).toBe(true);
       expect(can([laid()], { weekFits: () => false })).toBe(true);
       expect(can([laid()], { weekFits: () => true })).toBe(false);
-      // An accepted one is not asked for again, whatever they told the coach since.
-      expect(can([laid({ status: "approved" })], { weekFits: () => false })).toBe(false);
     });
   });
 });
