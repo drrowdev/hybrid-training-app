@@ -19,7 +19,7 @@ import type { Trigger } from "./triggers";
 
 /**
  * The coach's layout of the coming week: which sessions, on which day, how long and how hard, and what each session is. It is a proposal the athlete accepts or declines and, accepted, the coach's own record of the week,
- * which the next layout and the next note read against what the athlete did. Accepting it adds its strength and HYROX sessions to the athlete's plan where the writer is on (`week-writer.ts`); it writes nothing else.
+ * which the next layout and the next note read against what the athlete did. Accepting it adds its strength and HYROX sessions, and its rides that are one cardio part, to the athlete's plan where the writer is on (`week-writer.ts`); it writes nothing else.
  */
 export type LayoutSession = {
   modality: Modality;
@@ -29,9 +29,9 @@ export type LayoutSession = {
   note?: string;
   /** Someone else sets this session, as the athlete's runs can be: the layout places it on its day and does not write it. */
   held?: true;
-  /** What a strength or HYROX session is: its exercises, as the app records them. A session someone else sets has none, since what they set is not seen. */
+  /** What a strength or HYROX session is: its exercises, as the app records them; and what a ride is, when it is written so: one cardio part. A session someone else sets has none, since what they set is not seen. */
   parts?: CoachPart[];
-  /** What a swim, a ride, a mobility session or a run of the coach's is: two to eight lines of what to do. */
+  /** What a swim, a mobility session or a run of the coach's is, and a ride that has no cardio part: two to eight lines of what to do. */
   steps?: string[];
 };
 export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[] };
@@ -74,11 +74,11 @@ export const WEEK_LAYOUT_SYSTEM = [
   `brief.training.week.${PROGRAM_PROMPT} programDays, when present, is by program the weekdays its week has sessions on, as the app holds it. The layout is your record of the week and writes nothing to those programs: when you put a session on a day other than where a program has it, say so in reasons.`,
   "brief.garmin.usualDays, when present, is measured from their record: for each weekday, in how many of the latest complete weeks they trained and the sessions of each kind. It says what they have done, and is not a rule for this week. brief.training.week.soFar, when present, is what their record shows they did on the days of this week that have gone by. brief.training.week.lastWeek, when present, is the layout you proposed for last week and they accepted, with what their record shows they did, by day and by kind in minutes: what they did differently is what happened, and is not to be blamed or made up. brief.training.week.conversation, when present, is what has been said since your last notes; what they wrote is theirs and dated, and a later statement overrides an earlier one on the same matter.",
   "You decide which sessions go on which days, their titles, their order, how long and how hard each is, how hard days and easy days are spaced, and what each session is. Lay the week out to the minutes in plan by modality, or say in reasons where you do not and why. No code gives the week a shape: code refuses only what they stated, which is a session on a day or of a kind they cannot train, one longer than a session limit, one before firstDay and a run when someone else sets their runs, and what cannot be read, which is minutes that are not a whole number from 5 to 480, more than six sessions in a day, a week with no session and no reason, a session with no detail as described below, and an exercise that is not in the catalog, that cannot be built, that is given as a percentage or that they said they cannot do, which includes a run or a ride in a session on a day they cannot do it. It warns, and says it has no source, when a modality or the week is far from the plan's minutes, on hard sessions on consecutive days, on a session of more than 240 minutes, on more than three sessions in a day, on a session whose exercises do not add up to its minutes and on a load in kilograms that their record does not back.",
-  `Every session that is not held says what it is, because they read the week you lay out to decide whether to accept it. A strength or HYROX session has parts, at most ${MAX_PARTS} and at most ${MAX_STATIONS} movements in its circuits between them: its exercises in the order they are done, as the application records them, and no steps. A swim, a ride, a mobility session and a run of yours have steps: 1 to ${MAX_STEPS} short lines of at most ${STEP_CHARS} characters, such as "200 m easy" or "8 × 50 m smooth, 20 s rest", and no parts. A held session has neither parts nor steps: someone else sets it, you have not seen it, and you do not describe it.`,
+  `Every session that is not held says what it is, because they read the week you lay out to decide whether to accept it. A strength or HYROX session has parts, at most ${MAX_PARTS} and at most ${MAX_STATIONS} movements in its circuits between them: its exercises in the order they are done, as the application records them, and no steps. A ride has one part and nothing else: a cardio part on a catalog movement whose modality is cycling, with the warm-up, the work and the cool-down of the ride as its intervals (steady riding is one interval of the whole ride), and the seconds of its intervals add up to the minutes of the session; a ride has no steps and no other part. A swim, a mobility session and a run of yours have steps: 1 to ${MAX_STEPS} short lines of at most ${STEP_CHARS} characters, such as "200 m easy" or "8 × 50 m smooth, 20 s rest", and no parts. A held session has neither parts nor steps: someone else sets it, you have not seen it, and you do not describe it.`,
   PARTS_RULE_WITH_SPECIALISTS[1]!,
   PARTS_RULE_WITH_SPECIALISTS[2]!,
   "Use only slugs from the catalog field (each line is slug|pattern|equipment|modality) and only equipment that their memory says is available, and none that the limitations name. brief.training.week.lastDone, when present, is what their record shows they last did of a movement, by slug, over the last ten weeks: on is the day, sets and reps are the working sets at topKg in that session (reps is missing when they were logged by time or distance), and heaviestKg is the heaviest working set in the window. It is what they did, and not what they can do. Work a load in kilograms out from lastDone, rounded to 2.5 kg, and give RIR for bodyweight, light or unlogged movements; never a percentage. A movement with no entry in lastDone, or no lastDone at all, has no load in kilograms. The exercises of a session add up to its minutes, rests and warm-up included, and its title is a short name: the detail lives in the parts or the steps.",
-  'Reply {"days": {"Mon": [session], "Tue": [session], "Wed": [session], "Thu": [session], "Fri": [session], "Sat": [session], "Sun": [session]}, "reasons": string[]}. Every day is a key, and a day with no session is []. A session is {"modality": "strength" | "run" | "hyrox" | "swim" | "mobility" | "bike", "title": string, "minutes": integer, "intensity": "easy" | "moderate" | "hard", "note": string (optional), "held": true (only for a session someone else sets, as described above), "parts": [part] (a strength or HYROX session that is not held), "steps": [string] (any other session that is not held)}. "title" says what the session is in a few words; "note" is one short line about it, only when it needs one. "reasons" are at most three short sentences the athlete reads, saying why the week is laid out as it is, in plain words in the second person; leave it [] when the week needs no explaining, and give one when the week is empty. A reason is a statement about the layout of this week: it asks the athlete nothing and tells them nothing to do. Every figure or claim in them says what it rests on: what they told you, their record, a sum of those, or an assumption, and what it depends on. Never say what they can or cannot do at an event. Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given: do not say how they feel or recover, which is theirs to say. No encouragement for its own sake, and no number that is not in the payload or a sum of numbers that are. Say nothing in reasons about how the layout is made or kept.',
+  'Reply {"days": {"Mon": [session], "Tue": [session], "Wed": [session], "Thu": [session], "Fri": [session], "Sat": [session], "Sun": [session]}, "reasons": string[]}. Every day is a key, and a day with no session is []. A session is {"modality": "strength" | "run" | "hyrox" | "swim" | "mobility" | "bike", "title": string, "minutes": integer, "intensity": "easy" | "moderate" | "hard", "note": string (optional), "held": true (only for a session someone else sets, as described above), "parts": [part] (a strength or HYROX session, or a ride, that is not held), "steps": [string] (a swim, a mobility session or a run that is not held)}. "title" says what the session is in a few words; "note" is one short line about it, only when it needs one. "reasons" are at most three short sentences the athlete reads, saying why the week is laid out as it is, in plain words in the second person; leave it [] when the week needs no explaining, and give one when the week is empty. A reason is a statement about the layout of this week: it asks the athlete nothing and tells them nothing to do. Every figure or claim in them says what it rests on: what they told you, their record, a sum of those, or an assumption, and what it depends on. Never say what they can or cannot do at an event. Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given: do not say how they feel or recover, which is theirs to say. No encouragement for its own sake, and no number that is not in the payload or a sum of numbers that are. Say nothing in reasons about how the layout is made or kept.',
 ].join("\n");
 
 export const WEEK_LAYOUT_TASK = "Lay out the athlete's coming week, as the system instructions describe.";
@@ -209,10 +209,10 @@ export function parseWeekLayout(reply: string): { draft: DraftLayout } | { error
   return { draft: { days, reasons } };
 }
 
-/** What a stored session keeps of its detail: the parts of a strength or HYROX session and the steps of any other, each only if it is whole. A session whose detail is damaged keeps the rest of itself and has none. */
+/** What a stored session keeps of its detail: the parts of a strength or HYROX session, the one cardio part or the steps of a ride, and the steps of any other, each only if it is whole. A session whose detail is damaged keeps the rest of itself and has none. */
 function detailKept(entry: Row, kind: Modality): Pick<LayoutSession, "parts" | "steps"> {
   if (entry["held"] === true) return {};
-  if (kind === "strength" || kind === "hyrox") {
+  if (kind === "strength" || kind === "hyrox" || (kind === "bike" && Array.isArray(entry["parts"]) && entry["parts"].length > 0)) {
     if (!Array.isArray(entry["parts"])) return {};
     const cleaned = cleanParts(entry["parts"]);
     return "parts" in cleaned && cleaned.parts.length > 0 ? { parts: cleaned.parts } : {};
@@ -275,7 +275,7 @@ export type LayoutFacts = {
    * statement is not overruled). Without it the parts are kept as they are given and not checked.
    */
   catalog?: readonly CatalogMovement[];
-  /** Every session that is not held must say what it is: strength and HYROX sessions their parts, any other its steps. A layout read back after it was kept is not held to it. */
+  /** Every session that is not held must say what it is: strength and HYROX sessions their parts, a ride its one cardio part or its steps, any other its steps. A layout read back after it was kept is not held to it. */
   requireDetail?: boolean;
   /** What their record shows they last did, by movement: a load in kilograms with nothing logged behind it, or well over the heaviest logged, is warned of. Absent when the record is not given. */
   lastDone?: LastDoneMap;
@@ -380,13 +380,21 @@ export const MAX_LAYOUT_BYTES = 36_000;
 
 /**
  * What a session that is not held is, held to what can be built and to what the athlete stated. Refused, with the session named: a kind that has the other kind's detail, one with none when detail is required, a part
- * that is not in the form asked for, more parts or circuit movements than a session may have, and what the checks of a session's parts fail (an unknown movement, one that cannot be built, a percentage, and a movement that
+ * that is not in the form asked for, more parts or circuit movements than a session may have, a ride that is not one cardio part on a cycling movement (a ride with steps and no part is read as it was), and what the checks of a session's parts fail (an unknown movement, one that cannot be built, a percentage, and a movement that
  * matches something the athlete said they cannot do, on a day it holds for: DC-K4, their statement is not overruled). What the checks only warn of is for `layoutWarnings`.
  */
 function detailOf(session: DraftSession, kind: Modality, minutes: number, where: string, date: string, facts: LayoutFacts, reasons: string[]): Pick<LayoutSession, "parts" | "steps"> {
   const catalog = facts.catalog;
   if (!catalog) return { ...(session.parts ? { parts: session.parts } : {}), ...(session.steps ? { steps: session.steps } : {}) };
   const required = facts.requireDetail === true;
+  const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]));
+  const triggers = (facts.avoid ?? []).filter((trigger) => (trigger.from === undefined || trigger.from <= date) && (trigger.until === undefined || trigger.until >= date));
+  const refuseFindings = (parts: CoachPart[]): void => {
+    for (const finding of checkSessionPartsOf({ modality: kind, title: session.title, minutes, parts }, where, catalog, triggers)) {
+      if (finding.level !== "fail") continue;
+      reasons.push(finding.code === "limitation" && finding.slug ? `${finding.where}: ${finding.slug} is something the athlete said they cannot do.` : `${finding.where}: ${finding.code}: ${finding.detail}`);
+    }
+  };
   if (kind === "strength" || kind === "hyrox") {
     if (session.steps !== undefined && session.steps.length > 0) reasons.push(`${where}: a ${kind} session has steps, and its exercises go in parts.`);
     if (!session.parts || session.parts.length === 0) {
@@ -395,13 +403,8 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
     }
     const cleaned = cleanParts(session.parts);
     if ("problem" in cleaned) { reasons.push(`${where}: ${cleaned.problem}.`); return {}; }
-    const triggers = (facts.avoid ?? []).filter((trigger) => (trigger.from === undefined || trigger.from <= date) && (trigger.until === undefined || trigger.until >= date));
-    for (const finding of checkSessionPartsOf({ modality: kind, title: session.title, minutes, parts: cleaned.parts }, where, catalog, triggers)) {
-      if (finding.level !== "fail") continue;
-      reasons.push(finding.code === "limitation" && finding.slug ? `${finding.where}: ${finding.slug} is something the athlete said they cannot do.` : `${finding.where}: ${finding.code}: ${finding.detail}`);
-    }
+    refuseFindings(cleaned.parts);
     // A run or a ride written into a session of another kind is still a run or a ride on the day they said they cannot.
-    const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]));
     for (const part of cleaned.parts) {
       if (part.kind !== "cardio") continue;
       const doing = cardioModality(bySlug.get(part.slug)?.modality);
@@ -409,10 +412,23 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
     }
     return { parts: cleaned.parts };
   }
+  // A ride is one cardio part on a cycling movement, so that it can be written to the plan: its warm-up, its work and its cool-down are the intervals of that one part. A ride written as steps is read as it was.
+  if (kind === "bike" && session.parts !== undefined && session.parts.length > 0) {
+    if (session.steps !== undefined && session.steps.length > 0) reasons.push(`${where}: a ride has its detail in one part, and no steps.`);
+    const cleaned = cleanParts(session.parts);
+    if ("problem" in cleaned) { reasons.push(`${where}: ${cleaned.problem}.`); return {}; }
+    const [only] = cleaned.parts;
+    if (cleaned.parts.length !== 1 || only?.kind !== "cardio" || cardioModality(bySlug.get(only.slug)?.modality) !== "bike") {
+      reasons.push(`${where}: a ride is one cardio part on a cycling movement.`);
+      return {};
+    }
+    refuseFindings(cleaned.parts);
+    return { parts: cleaned.parts };
+  }
   if (session.parts !== undefined && session.parts.length > 0) reasons.push(`${where}: a ${kind} session has parts, and what to do goes in steps.`);
   const steps = session.steps ?? [];
   if (steps.length === 0) {
-    if (required) reasons.push(`${where}: no steps.`);
+    if (required) reasons.push(kind === "bike" ? `${where}: no cardio part or steps.` : `${where}: no steps.`);
     return {};
   }
   return { steps };

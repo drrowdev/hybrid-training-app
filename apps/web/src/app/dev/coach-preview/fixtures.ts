@@ -180,7 +180,10 @@ export const weekLayout = (held = false): WeekLayout => ({
       },
       ...(held ? [{ modality: "run" as const, title: "Run", minutes: 40, intensity: "easy" as const, held: true as const }] : []),
     ],
-    Sun: [{ modality: "bike", title: "Long ride", minutes: 70, intensity: "easy", steps: ["10 min easy spin", "50 min steady, conversational", "10 min easy spin"] }],
+    Sun: [{
+      modality: "bike", title: "Long ride", minutes: 70, intensity: "easy",
+      parts: [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Warm-up", effort: "easy", seconds: 600 }, { label: "Steady, conversational", effort: "steady", seconds: 3000 }, { label: "Cool-down", effort: "easy", seconds: 600 }] }],
+    }],
   },
 });
 
@@ -196,7 +199,7 @@ export const weekLastDone: LastDoneMap = {
 const MOVEMENT_NAMES: Record<string, string> = {
   "bench-press-flat": "Bench press", "bench-press-incline": "Incline bench press", "pull-up-overhand": "Pull-up", "lateral-raise-db": "Dumbbell lateral raise", "face-pull": "Face pull",
   "back-squat-high-bar": "High-bar back squat", "hip-thrust-bb": "Barbell hip thrust", "walking-lunge-db": "Dumbbell walking lunge", "calf-raise-standing": "Standing calf raise",
-  "sled-push-heavy": "Heavy sled push", "farmer-carry-db": "Dumbbell farmer carry", "row-erg": "Rowing erg",
+  "sled-push-heavy": "Heavy sled push", "farmer-carry-db": "Dumbbell farmer carry", "row-erg": "Rowing erg", "bike-outdoor-easy": "Outdoor Bike \u2014 Easy",
 };
 
 /** What the athlete told of the two runs someone else sets in the week of 30 November. */
@@ -213,13 +216,13 @@ export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {
   const [, tuesday] = weekLayoutFixture().days;
   return { revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "0b1f5a76-5d4e-4a3b-8f33-2f0c1c1d5a10", overlaps: [{ date: tuesday!.date, title: "Easy swim" }] };
 };
-/** What accepting the week added to the plan: its strength and HYROX sessions, and not the runs, rides and swims. */
+/** What accepting the week added to the plan: its strength and HYROX sessions and its ride, and not the runs and swims. */
 export const weekWrittenFixture = (): NonNullable<WeekLayoutView["written"]> => ({
-  added: [{ date: "2026-12-03", title: "Strength" }, { date: "2026-12-05", title: "HYROX" }],
-  notAdded: [{ modality: "bike", count: 1 }, { modality: "run", count: 2 }, { modality: "swim", count: 1 }],
+  added: [{ date: "2026-12-03", title: "Strength" }, { date: "2026-12-05", title: "HYROX" }, { date: "2026-12-06", title: "Long ride" }],
+  notAdded: [{ modality: "run", count: 2 }, { modality: "swim", count: 1 }],
 });
 
-const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES, "bike-outdoor-easy": "Outdoor Bike \u2014 Easy" };
+const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES };
 
 /** A workout told to the coach: equal sets, sets of one load that differ, sets of two loads, bodyweight sets with no load, a heavier last set than the record backs, and a ride. */
 export const workoutLog: WorkoutLog = {

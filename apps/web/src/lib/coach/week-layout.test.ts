@@ -397,15 +397,16 @@ describe("what the coach is given of the week", () => {
     for (const none of [undefined, {}]) expect(trainingOf(weekLayoutBrief({ ...input, ...(none ? { lastDone: none } : {}) })), JSON.stringify(none)).not.toHaveProperty("lastDone");
   });
 
-  it("asks for what each session is: exercises for strength and HYROX and lines of what to do for the rest, none for one someone else sets, and loads from the record in kilograms and never a percentage", () => {
+  it("asks for what each session is: exercises for strength and HYROX, one cardio part for a ride, lines of what to do for the rest, none for one someone else sets, and loads from the record in kilograms and never a percentage", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A strength or HYROX session has parts, at most 14 and at most 30 movements in its circuits/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A swim, a ride, a mobility session and a run of yours have steps: 1 to 8 short lines/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A ride has one part and nothing else: a cardio part on a catalog movement whose modality is cycling/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A swim, a mobility session and a run of yours have steps: 1 to 8 short lines/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A held session has neither parts nor steps/);
     expect(WEEK_LAYOUT_SYSTEM).toContain(PARTS_RULE_WITH_SPECIALISTS[1]);
     expect(WEEK_LAYOUT_SYSTEM).toContain(PARTS_RULE_WITH_SPECIALISTS[2]);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/slugs from the catalog field/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/Work a load in kilograms out from lastDone, rounded to 2\.5 kg, and give RIR for bodyweight, light or unlogged movements; never a percentage\. A movement with no entry in lastDone, or no lastDone at all, has no load in kilograms/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/"parts": \[part\].*"steps": \[string\]/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/"parts": \[part\] \(a strength or HYROX session, or a ride, that is not held\), "steps": \[string\] \(a swim, a mobility session or a run that is not held\)/);
   });
 });
 
@@ -462,13 +463,63 @@ describe("what each session of a layout is", () => {
       expect(result.layout.days.Wed[0]).not.toHaveProperty("parts");
     });
 
-    it("refuses a strength or HYROX session with no exercises, and a swim, ride, mobility session or run with no steps, naming the day and the session", () => {
+    it("refuses a strength or HYROX session with no exercises, and a swim, mobility session or run with no steps, and a ride with neither a cardio part nor steps, naming the day and the session", () => {
       expect(refused({ ...lined(), Mon: [session("strength", 60)] })).toEqual(["Mon session 1: no exercises."]);
       expect(refused({ ...lined(), Mon: [{ ...session("hyrox", 60), parts: [] }] })).toEqual(["Mon session 1: no exercises."]);
-      for (const kind of ["swim", "bike", "mobility", "run"]) {
+      for (const kind of ["swim", "mobility", "run"]) {
         expect(refused({ ...lined(), Sun: [session(kind, 40, "easy")] }), kind).toEqual(["Sun session 1: no steps."]);
       }
+      expect(refused({ ...lined(), Sun: [session("bike", 40, "easy")] })).toEqual(["Sun session 1: no cardio part or steps."]);
       expect(checked({ ...lined(), Sun: [{ ...session("mobility", 20, "easy"), steps: ["only one"] }] }).ok).toBe(true);
+    });
+
+    describe("a ride", () => {
+      const ride = (minutes: number, over: Record<string, unknown> = {}) => ({ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: minutes * 60 }], ...over });
+      const rideOn = (parts: unknown[], over: Record<string, unknown> = {}) => ({ ...lined(week({ Sat: [] })), Sat: [{ ...session("bike", 90, "easy"), parts, ...over }] });
+
+      it("is one cardio part on a cycling movement, and is kept with only the fields a part has", () => {
+        const result = ok(rideOn([ride(90, { extra: "z".repeat(5000), notes: "Fuel early" })]));
+        expect(result.layout.days.Sat[0]).toMatchObject({ modality: "bike", minutes: 90, parts: [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 5400 }], notes: "Fuel early" }] });
+        expect(result.layout.days.Sat[0]).not.toHaveProperty("steps");
+        expect(result.layout.days.Sat[0]!.parts![0]).not.toHaveProperty("extra");
+      });
+
+      it("keeps its warm-up, work and cool-down as the intervals of the one part", () => {
+        const intervals = [{ label: "Warm-up", effort: "easy", seconds: 900 }, { label: "Tempo", effort: "hard", seconds: 600 }, { label: "Easy", effort: "recovery", seconds: 300 }, { label: "Cool-down", effort: "easy", seconds: 600 }];
+        const result = ok(rideOn([ride(0, { intensity: "threshold", repeats: 3, intervals })], { minutes: 90 }));
+        expect(result.layout.days.Sat[0]!.parts).toHaveLength(1);
+      });
+
+      it("is refused when it is more than one part, a movement that is not cardio, a cardio movement that is not cycling or a movement that is not in the catalog, and says what a ride is", () => {
+        const reasonOf = (parts: unknown[]) => refused(rideOn(parts));
+        const what = ["Sat session 1: a ride is one cardio part on a cycling movement."];
+        expect(reasonOf([ride(45), ride(45)])).toEqual(what);
+        expect(reasonOf([ride(90), bench()])).toEqual(what);
+        expect(reasonOf([bench()])).toEqual(what);
+        expect(reasonOf([{ kind: "movement", slug: "bike-outdoor-easy", sets: 1, reps: "10" }])).toEqual(what);
+        expect(reasonOf([ride(90, { slug: "run-easy-z2" })])).toEqual(what);
+        expect(reasonOf([ride(90, { slug: "no-such-bike" })])).toEqual(what);
+      });
+
+      it("is refused with steps as well as the part, and with a part that is not in the form asked for", () => {
+        expect(refused(rideOn([ride(90)], { steps: ["90 min easy"] }))).toEqual(["Sat session 1: a ride has its detail in one part, and no steps."]);
+        expect(refused(rideOn([{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [] }]))).toEqual(["Sat session 1: part 1 is not in the form asked for."]);
+      });
+
+      it("is read as it was when it is written as steps, and a swim or a run is still held to steps", () => {
+        const result = ok({ ...lined(week({ Sat: [] })), Sat: [{ ...session("bike", 90, "easy"), steps: ["90 min easy"] }] });
+        expect(result.layout.days.Sat[0]).toMatchObject({ steps: ["90 min easy"] });
+        expect(result.layout.days.Sat[0]).not.toHaveProperty("parts");
+        expect(refused({ ...lined(), Sun: [{ ...session("run", 40, "easy"), steps: ["40 min easy"], parts: [ride(40, { slug: "run-easy-z2" })] }] })).toEqual(["Sun session 1: a run session has parts, and what to do goes in steps."]);
+      });
+
+      it("holds to what the athlete said they cannot do, on the day it holds for (DC-K4)", () => {
+        const avoid = [{ label: "indoor trainer", slugs: ["bike-indoor-z2"] }];
+        const days = (slug: string) => rideOn([ride(90, { slug })]);
+        expect(checked(days("bike-outdoor-easy"), { avoid }).ok).toBe(true);
+        expect(refused(days("bike-indoor-z2"), { avoid })).toEqual(["Sat session 1: bike-indoor-z2 is something the athlete said they cannot do."]);
+        expect(refused(days("bike-outdoor-easy"), { unavailable: [{ from: "2027-01-23", until: "2027-01-23", modality: "bike" }] })).toEqual(["Sat session 1: a bike session on a day the athlete said they cannot do it."]);
+      });
     });
 
     it("refuses a strength session that has steps and a swim that has parts, since each has only its own kind of detail", () => {
@@ -615,10 +666,16 @@ describe("what each session of a layout is", () => {
     const kept = (): WeekLayout => ok({ ...lined(), Mon: [{ ...session("strength", 60), parts: padded() }], Wed: [{ ...session("run", 45), steps: ["10 min easy", "30 min steady"] }] }).layout;
     const damaged = (change: (copy: Copy) => void) => { const copy = JSON.parse(JSON.stringify(kept())) as Copy; change(copy); return layoutOf(copy); };
 
-    it("reads back what was kept, parts and steps with it", () => {
+    it("reads back what was kept, parts and steps with it, and a ride's one cardio part", () => {
       const layout = kept();
       expect(layout.days.Mon[0]!.parts![0]).toMatchObject({ slug: "bench-press-flat", load: "80 kg" });
       expect(layoutOf(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
+      const withRide = ok({ ...lined(), Sat: [{ ...session("bike", 90, "easy"), parts: [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 5400 }] }] }] }).layout;
+      expect(layoutOf(JSON.parse(JSON.stringify(withRide)))).toEqual(withRide);
+      expect(layoutOf(JSON.parse(JSON.stringify(withRide)))!.days.Sat[0]).toHaveProperty("parts");
+      // A ride kept as steps, as every ride was before, is read as it was.
+      const asSteps = ok({ ...lined(), Sat: [{ ...session("bike", 90, "easy"), steps: ["90 min easy"] }] }).layout;
+      expect(layoutOf(JSON.parse(JSON.stringify(asSteps)))!.days.Sat[0]).toMatchObject({ steps: ["90 min easy"] });
     });
 
     it("leaves a session whose detail is damaged with its title, minutes and hardness and without its detail, and the rest of the layout as it was", () => {
