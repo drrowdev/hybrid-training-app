@@ -692,7 +692,7 @@ export function writtenLines(written: WeekWrittenView): string[] {
   return [added, ...(left.length > 0 ? [`Not in your plan: ${left.join(", ")}`] : [])];
 }
 
-export type UndoOutcome = { undone: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
+export type UndoOutcome = { undone: boolean; /** The workout came back as a card of its own, which the page shows in place of the one put back. */ returned?: true; notice: { tone: "plain" | "warn"; text: string } | null };
 
 /** How an edit of a workout card came out: it was replaced by a new card, it changed nothing, or it was not made and the athlete is still editing. */
 export type EditOutcome = { result: "replaced" | "unchanged" | "failed"; notice: { tone: "plain" | "warn"; text: string } | null };
@@ -718,7 +718,7 @@ export function undoOutcomeOf(status: number, body: unknown): UndoOutcome {
   const warn = (text: string): UndoOutcome => ({ undone: false, notice: { tone: "warn", text } });
   if (status === 401) return warn("Sign in again.");
   switch (answer["kind"]) {
-    case "undone": return { undone: true, notice: null };
+    case "undone": return { undone: true, notice: null, ...(typeof answer["returned"] === "string" ? { returned: true as const } : {}) };
     case "changed": return warn("The plan has changed since, so this can't be undone.");
     case "cannot": return warn("This can't be undone.");
     default: return warn("Couldn't undo that. Try again.");

@@ -677,4 +677,21 @@ describe("what the athlete can put back, on the page", () => {
     expect(gone).not.toHaveProperty("undoable");
     expect(itemOf(page({ ...known, logProposals: [workout("a", "pending")] }), "l-a").log).not.toHaveProperty("undoable");
   });
+
+  it("is the card a removed workout came back as, and not the removed one, once there is one; the removed one stands while there is none", () => {
+    const base = { replies: [reply("a")], proposals: [], nothings: [], saved: [{ proposalId: "l-a", sessionId: "s1", watch: null }], undone: [undone("l-a")] };
+    const card = (id: string, status: StoredLogProposal["status"]): StoredLogProposal => ({ ...workout("a", status), id });
+    const logIds = (conversation: Conversation) => page(conversation).thread.filter((item) => item.kind === "log").map((item) => [item.id, (item as { log: { status: string } }).log.status]);
+    expect(logIds({ ...base, logProposals: [card("l-a", "approved")] })).toEqual([["l-a", "removed"]]);
+    expect(logIds({ ...base, logProposals: [card("l-a", "approved"), card("l-b", "pending")] })).toEqual([["l-b", "open"]]);
+    // The card it came back as can be saved, put back and come back again: only the last of them is shown, however it stands.
+    const chain = { ...base, undone: [undone("l-a"), undone("l-b")], saved: [...base.saved, { proposalId: "l-b", sessionId: "s2", watch: null }] };
+    expect(logIds({ ...chain, logProposals: [card("l-a", "approved"), card("l-b", "approved"), card("l-c", "pending")] })).toEqual([["l-c", "open"]]);
+    expect(logIds({ ...chain, logProposals: [card("l-a", "approved"), card("l-b", "approved")] })).toEqual([["l-b", "removed"]]);
+    // Varying one input: a workout put back that has a card after it for another message is still shown.
+    const other = { ...card("l-z", "pending"), statementId: "z" };
+    expect(logIds({ ...base, replies: [reply("a"), reply("z")], logProposals: [card("l-a", "approved"), other] }).map(([id]) => id).sort()).toEqual(["l-a", "l-z"]);
+    // A card that was not put back is never hidden by one after it: a declined one and the one told after it are both shown.
+    expect(logIds({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [card("l-a", "rejected"), card("l-b", "pending")] })).toEqual([["l-a", "dismissed"], ["l-b", "open"]]);
+  });
 });

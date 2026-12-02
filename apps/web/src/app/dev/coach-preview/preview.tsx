@@ -118,7 +118,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
       ...s,
       items: s.items.map((item) => {
         if (item.kind === "preview" && item.id === previewId) return { ...item, preview: { ...item.preview, status: "undone" as const } };
-        if (item.kind === "log" && item.id === previewId) return { ...item, log: { ...item.log, status: "removed" as const } };
+        if (item.kind === "log" && item.id === previewId) return { ...item, log: workoutLogFixture() };
         return item;
       }),
     }));

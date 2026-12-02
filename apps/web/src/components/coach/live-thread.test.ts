@@ -76,6 +76,22 @@ describe("the thread as it is drawn while something is in flight", () => {
     expect(liveThread([open], base)).toEqual([open]);
   });
 
+  it("takes a workout that came back as a card out of the way until the page is read back, and does not take one that did not", () => {
+    const saved = { kind: "log", id: "l", log: { status: "saved", undoable: true } } as unknown as ThreadItem;
+    const removed = { kind: "log", id: "r", log: { status: "removed" } } as unknown as ThreadItem;
+    const open = { kind: "log", id: "o", log: { status: "open" } } as unknown as ThreadItem;
+    const week = { kind: "week", id: "w", week: { status: "accepted" } } as unknown as ThreadItem;
+    const returned = new Map<string, "returned">([["l", "returned"], ["r", "returned"], ["o", "returned"], ["w", "returned"]]);
+    expect(ids(liveThread([saved, removed, open, week], { ...base, closed: returned }))).toEqual(["o", "w"]);
+    // What is not put back is not decided by it: an open card stays open and an accepted week stays accepted.
+    const rest = liveThread([open, week], { ...base, closed: returned });
+    expect([(rest[0] as { log: { status: string } }).log.status, (rest[1] as { week: { status: string } }).week.status]).toEqual(["open", "accepted"]);
+    // Varying one input: put back with no card to take its place, the workout is shown as removed.
+    const shown = liveThread([saved], { ...base, closed: new Map([["l", "undone"]]) });
+    expect((shown[0] as { log: { status: string } }).log.status).toBe("removed");
+    expect(ids(liveThread([saved, removed, open], base))).toEqual(["l", "r", "o"]);
+  });
+
   it("puts back only what was applied: a card still open, or one declined, is not changed by an undo", () => {
     const open = { kind: "preview", id: "p", preview: { status: "open" } } as unknown as ThreadItem;
     const openLog = { kind: "log", id: "o", log: { status: "open" } } as unknown as ThreadItem;

@@ -170,7 +170,12 @@ export function WorkoutLogCard({ log, onSave, onNotNow, onUndo, onEdit }: {
           {log.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-log-undo" />}
         </div>
       )}
-      {log.status === "removed" && <div className={thread.undone} data-testid="coach-log-removed">Removed</div>}
+      {log.status === "removed" && (
+        <div className={thread.done}>
+          <span className={styles.removedText} data-testid="coach-log-removed">Removed</span>
+          {onUndo && <UndoButton onUndo={onUndo} testId="coach-log-again" label="Show again" busyLabel="Opening" />}
+        </div>
+      )}
     </article>
   );
 }

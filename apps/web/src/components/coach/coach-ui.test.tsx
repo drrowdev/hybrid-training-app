@@ -362,7 +362,7 @@ describe("WorkoutLogCard", () => {
     expect(count(card("open"), 'data-testid="coach-log-watch"')).toBe(0);
   });
 
-  it("offers Undo on a saved workout that can be removed, and says Removed once it was, with nothing to press", () => {
+  it("offers Undo on a saved workout that can be removed, and says Removed once it was, with a way to show it again", () => {
     expect(card("saved", false, { undoable: true }, noop)).toContain('data-testid="coach-log-undo"');
     for (const html of [card("saved", false, {}, noop), card("saved", false, { undoable: true }), card("open", false, { undoable: true }, noop)]) expect(html).not.toContain('data-testid="coach-log-undo"');
     const removed = card("removed", false, { undoable: true }, noop);
@@ -370,6 +370,11 @@ describe("WorkoutLogCard", () => {
     expect(removed).not.toContain('data-testid="coach-log-undo"');
     expect(removed).not.toContain('data-testid="coach-log-save"');
     expect(removed).toContain('data-status="removed"');
+    expect(removed).toContain('data-testid="coach-log-again"');
+    expect(removed).toContain("Show again");
+    // With nothing to ask of, or on a card that is not removed, there is no such button.
+    expect(card("removed", false, {})).not.toContain('data-testid="coach-log-again"');
+    for (const status of ["open", "saved", "dismissed"] as const) expect(card(status, false, { undoable: true }, noop), status).not.toContain('data-testid="coach-log-again"');
   });
 
   it("offers Edit, between Save and Not now, only on an open workout that can be changed", () => {

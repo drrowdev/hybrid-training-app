@@ -23,6 +23,8 @@ const answer = (text: string): CoachResult => ({ text, inputTokens: 1, outputTok
 const reading = (changes: unknown[]) => JSON.stringify({ changes, unclear: [] });
 const note = (): StoredNote => ({ asOf: "2027-01-17", roadmap: { from: "r1", to: "r2" }, lived: [], ahead: [], summary: "Summary.", questions: [], suggestion: null, numbersNotGiven: [] });
 const idOf = (result: { body: unknown }): string => (result.body as { proposalId: string }).proposalId;
+/** The card a workout put back came back as. */
+const returnedBy = (result: { body: unknown }): string => { const { returned } = result.body as { returned?: unknown }; if (typeof returned !== "string") throw new Error("no card came back"); return returned; };
 
 async function setup() {
   const fake = fakeClient();
@@ -260,11 +262,14 @@ describe("removing a workout the athlete saved", () => {
     expect(removed).toEqual([]);
   });
 
+  const logCards = (tables: Record<string, Record<string, unknown>[]>) => tables["coach_proposals"]!.filter((row) => (row["items"] as { kind?: string }[])[0]?.kind === "log");
+
   it("moves its session to the Trash, keeps that it was put back, and leaves the plan and what they told the coach as they are", async () => {
     const { undoDeps, removed, db, tables, proposalId } = await saved();
     const [sessionId] = [...db.sessions.keys()];
     const state = JSON.stringify(tables["coach_state"]);
-    expect(await undoRequest(undoDeps, { proposalId })).toEqual({ status: 200, body: { kind: "undone" } });
+    const answered = await undoRequest(undoDeps, { proposalId });
+    expect(answered).toEqual({ status: 200, body: { kind: "undone", returned: expect.any(String) } });
     expect(removed).toEqual([sessionId]);
     expect(db.sessions.get(sessionId!)!.deleted).toBe(true);
     expect(tables["coach_memory"]!.filter((row) => row["topic"] === "coach-undone").map((row) => row["data"])).toEqual([{ proposalId, statementId: expect.any(String), sessionId }]);
@@ -272,11 +277,74 @@ describe("removing a workout the athlete saved", () => {
     expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved" });
   });
 
-  it("is removed once: asked again it is already removed, and nothing more is done", async () => {
-    const { undoDeps, removed, proposalId } = await saved();
-    await undoRequest(undoDeps, { proposalId });
-    expect(await undoRequest(undoDeps, { proposalId })).toEqual({ status: 200, body: { kind: "undone" } });
+  it("brings the workout back as a card to save, from the same words and figures, and asks no model and counts no spend", async () => {
+    const { undoDeps, ask, tables, replies, proposalId } = await saved();
+    const calls = ask.mock.calls.length;
+    const spend = () => JSON.stringify(tables["coach_memory"]!.filter((row) => row["kind"] === "action"));
+    const before = spend();
+    const returned = returnedBy(await undoRequest(undoDeps, { proposalId }));
+    expect(returned).not.toBe(proposalId);
+    expect(ask.mock.calls.length).toBe(calls);
+    expect(spend()).toBe(before);
+    const [first, card] = [await replies.logProposal(proposalId), await replies.logProposal(returned)];
+    expect(card).toMatchObject({ status: "pending", statementId: first!.statementId, hash: first!.hash, log: first!.log, unmatched: first!.unmatched, incomplete: first!.incomplete, warnings: first!.warnings });
+    expect(logCards(tables)).toHaveLength(2);
+    expect(await replies.savedFor(returned)).toBeNull();
+  });
+
+  it("keeps on the card what the reading left out and what the checks said, as the first had them", async () => {
+    const context = await setup();
+    const { deps, undoDeps, replies } = context;
+    const log = { date: DAY, time: null, title: "Chest", notes: null, cardio: [], exercises: [{ slug: "bench-press-flat", sets: [{ reps: 5, kg: 80, seconds: null, metres: null, rpe: null }] }] };
+    const made = await replies.keepLog({ log, unmatched: ["Bar muscle-ups 5 \u00d7 3"], incomplete: ["Face pulls"], warnings: ["The last set is heavier than the record backs."], statementId: "statement-1", costUsd: 0 });
+    expect(await applyRequest(deps, { proposalId: made.proposalId })).toMatchObject({ body: { kind: "applied", undoable: true } });
+    const returned = returnedBy(await undoRequest(undoDeps, { proposalId: made.proposalId }));
+    expect(await replies.logProposal(returned)).toMatchObject({
+      status: "pending", statementId: "statement-1", unmatched: ["Bar muscle-ups 5 \u00d7 3"], incomplete: ["Face pulls"], warnings: ["The last set is heavier than the record backs."],
+    });
+  });
+
+  it("saves the card it came back as as a workout of its own, leaving the removed one in the Trash, and can be put back in turn", async () => {
+    const { undoDeps, deps, db, tables, proposalId } = await saved();
+    const returned = returnedBy(await undoRequest(undoDeps, { proposalId }));
+    expect(await applyRequest(deps, { proposalId: returned })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
+    expect([...db.sessions.values()].map((session) => session.deleted)).toEqual([true, false]);
+    const again = returnedBy(await undoRequest(undoDeps, { proposalId: returned }));
+    expect(new Set([proposalId, returned, again]).size).toBe(3);
+    expect(logCards(tables)).toHaveLength(3);
+    expect([...db.sessions.values()].map((session) => session.deleted)).toEqual([true, true]);
+  });
+
+  it("is removed once: asked again it is already removed, says which card stands in its place, and nothing more is done", async () => {
+    const { undoDeps, removed, tables, proposalId } = await saved();
+    const first = await undoRequest(undoDeps, { proposalId });
+    expect(await undoRequest(undoDeps, { proposalId })).toEqual(first);
     expect(removed).toHaveLength(1);
+    expect(logCards(tables)).toHaveLength(2);
+  });
+
+  it("is removed all the same when the card cannot be made, and the card put back can be shown again by asking again", async () => {
+    const { undoDeps, replies, removed, tables, db, proposalId } = await saved();
+    const keeping = { ...undoDeps, replies: { ...replies, keepLog: async () => { throw new Error("database is down"); } } };
+    expect(await undoRequest(keeping, { proposalId })).toEqual({ status: 200, body: { kind: "undone" } });
+    expect(removed).toHaveLength(1);
+    expect([...db.sessions.values()].filter((session) => !session.deleted)).toHaveLength(0);
+    expect(logCards(tables)).toHaveLength(1);
+    // Asked again with the store working, it is a card to save, and nothing is removed twice.
+    const shown = await undoRequest(undoDeps, { proposalId });
+    expect(shown).toEqual({ status: 200, body: { kind: "undone", returned: expect.any(String) } });
+    expect(removed).toHaveLength(1);
+    expect(logCards(tables)).toHaveLength(2);
+    // A card that cannot be made when asked to show it again is an answer that failed, and nothing is changed.
+    const none = await undoRequest({ ...undoDeps, replies: { ...replies, keepLog: async () => { throw new Error("database is down"); } } }, { proposalId });
+    expect(none).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
+  });
+
+  it("makes no card when it could not be marked as put back, which would stand beside the saved one", async () => {
+    const { undoDeps, replies, tables, proposalId } = await saved();
+    const unmarked = { ...undoDeps, replies: { ...replies, keepUndone: async () => { throw new Error("database is down"); } } };
+    expect(await undoRequest(unmarked, { proposalId })).toEqual({ status: 200, body: { kind: "undone" } });
+    expect(logCards(tables)).toHaveLength(1);
   });
 
   it("is left saved, and says so, when the session could not be moved", async () => {
@@ -302,16 +370,15 @@ describe("removing a workout the athlete saved", () => {
     expect(context.removed).toEqual([]);
   });
 
-  it("is a card of its own when told again after it was removed, and is not said to be saved already", async () => {
+  it("is the card it came back as when told again after it was removed, and not a third, nor said to be saved already", async () => {
     const { undoDeps, deps, db, tables, proposalId } = await saved();
-    await undoRequest(undoDeps, { proposalId });
+    const returned = returnedBy(await undoRequest(undoDeps, { proposalId }));
     const again = await tellRequest(deps, { text: TOLD });
-    expect(again.body).toEqual({ kind: "log" });
+    expect(again.body).toEqual({ kind: "log", already: true, status: "pending" });
     const cards = tables["coach_proposals"]!.filter((row) => (row["items"] as { kind?: string }[])[0]?.kind === "log");
     expect(cards).toHaveLength(2);
-    const second = cards.find((row) => row["id"] !== proposalId)!;
-    expect(second["status"]).toBe("pending");
-    expect(await applyRequest(deps, { proposalId: second["id"] as string })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
+    expect(cards.find((row) => row["id"] !== proposalId)!["id"]).toBe(returned);
+    expect(await applyRequest(deps, { proposalId: returned })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     expect([...db.sessions.values()].filter((session) => !session.deleted)).toHaveLength(1);
   });
 
