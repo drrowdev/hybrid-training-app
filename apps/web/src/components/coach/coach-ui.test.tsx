@@ -145,6 +145,20 @@ describe("WeekLayoutCard", () => {
     expect(html.indexOf("Mon")).toBeLessThan(html.indexOf("Sun"));
   });
 
+  it("draws a day gone by as what the athlete did on it, or as nothing logged, and not as a rest day; a day with nothing laid out that is not gone by is still a rest day", () => {
+    const base = weekLayoutFixture("open");
+    const days = base.days.map((entry, index) => (index === 0 ? { ...entry, sessions: [], done: [{ modality: "strength" as const, label: "Strength", minutes: 63 }] } : index === 1 ? { ...entry, sessions: [], done: [] } : entry));
+    const html = card("open", { days });
+    expect(count(html, 'data-testid="coach-layout-done"')).toBe(1);
+    expect(html).toContain("63 min");
+    expect(html).toContain("Done");
+    expect(count(html, "Nothing logged")).toBe(1);
+    expect(count(html, "Rest<")).toBe(count(card(), "Rest<"));
+    expect(count(html, 'data-testid="coach-layout-session"')).toBe(count(card(), 'data-testid="coach-layout-session"') - base.days[0]!.sessions.length - base.days[1]!.sessions.length);
+    // Without what they did, the same days are rest days.
+    expect(card()).not.toContain("Nothing logged");
+  });
+
   it("gives each chip the colour of its kind, its minutes and its hardness", () => {
     const html = card();
     expect(count(html, 'data-modality="strength"')).toBe(2);

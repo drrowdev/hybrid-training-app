@@ -104,13 +104,27 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }
 
       <ol className={styles.days}>
         {week.days.map((entry, k) => (
-          <li key={entry.day} className={styles.day} data-testid="coach-layout-day" data-empty={entry.sessions.length === 0} style={style({ "--k": k })}>
+          <li key={entry.day} className={styles.day} data-testid="coach-layout-day" data-empty={entry.sessions.length === 0 && !entry.done?.length} style={style({ "--k": k })}>
             <div className={styles.name}>
               <span>{entry.day}</span>
               <span>{entry.dateLabel}</span>
             </div>
-            {entry.sessions.length === 0 ? (
-              <div className={styles.rest}>Rest</div>
+            {entry.sessions.length === 0 && entry.done?.length ? (
+              <ul className={styles.sessions}>
+                {entry.done.map((session) => (
+                  <li key={session.modality} className={styles.session} data-testid="coach-layout-done" data-modality={session.modality} data-done="true" style={style({ "--c": `var(--m-${session.modality})` })}>
+                    <div className={styles.row}>
+                      <span className={styles.what}>{session.label}</span>
+                      <span className={styles.meta}>
+                        <span className={styles.min}>{session.minutes} min</span>
+                        <span className={styles.tag}>Done</span>
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : entry.sessions.length === 0 ? (
+              <div className={styles.rest}>{entry.done ? "Nothing logged" : "Rest"}</div>
             ) : (
               <ul className={styles.sessions}>
                 {entry.sessions.map((session, i) => {

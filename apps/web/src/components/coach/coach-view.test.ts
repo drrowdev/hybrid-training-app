@@ -329,6 +329,19 @@ describe("the week laid out as the card shows it", () => {
     expect(view().total).toBe(155);
   });
 
+  it("shows the days that were gone when it was made as what the athlete had done on them, and as nothing logged when they had done nothing, and counts what they did in the week's minutes", () => {
+    const midweek: WeekLayout = { ...layout, days: { ...layout.days, Mon: [] } };
+    const made = (from: string) => weekLayoutView(midweek, { warnings: [], unmatched: [], done: { from, days: [{ date: "2027-01-18", did: { strength: 63, run: 20 } }] } }, "open", day);
+    expect(made("2027-01-20").days.map((entry) => entry.done)).toEqual([
+      [{ modality: "strength", label: "Strength", minutes: 63 }, { modality: "run", label: "Running", minutes: 20 }], [], null, null, null, null, null,
+    ]);
+    expect(made("2027-01-20").total).toBe(95 + 83);
+    // Varying one input: from the day they did it there is nothing gone, and from the week's start nothing either; a layout kept without what they did draws no day as gone.
+    expect(made("2027-01-18").days.every((entry) => entry.done === null)).toBe(true);
+    expect(made("2027-01-18").total).toBe(95);
+    expect(weekLayoutView(midweek, { warnings: [], unmatched: [] }, "open", day).days.every((entry) => entry.done === null)).toBe(true);
+  });
+
   it("gives a run someone else sets what the athlete told of it, on the day of it, and no other session", () => {
     const withTold = (toldRuns: { date: string; text: string }[]) => weekLayoutView(layout, { warnings: [], unmatched: [], toldRuns }, "open", day);
     const toldOf = (week: ReturnType<typeof withTold>) => week.days.flatMap((entry) => entry.sessions.map((session) => [entry.day, session.told] as const)).filter(([, told]) => told !== null);
