@@ -169,7 +169,12 @@ test.describe("authored hybrid guided logger", () => {
 
   test("a weighted pull-up has the app's ramp on its own card, in the added kilograms, and the coach's ramp of it is left out", async ({ page }) => {
     const store = `${STORE}-coach-belt`;
-    const logs = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).sets.map((set: { set_kind: string; weight_kg: number }) => [set.set_kind, set.weight_kg]), store);
+    const logs = () =>
+      page.evaluate(
+        (key): Array<[string, number]> =>
+          JSON.parse(localStorage.getItem(key)!).sets.map((set: { set_kind: string; weight_kg: number }) => [set.set_kind, set.weight_kg]),
+        store,
+      );
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/dev/logger-preview?variant=authored-coach-belt");
     await expect(title(page)).toHaveText("Weighted Pull-up");
@@ -191,6 +196,6 @@ test.describe("authored hybrid guided logger", () => {
     const logged = await logs();
     expect(logged.map(([kind]) => kind)).toEqual([...Array<string>(warmups).fill("warmup"), "main", "main", "main"]);
     expect(logged.slice(warmups).map(([, kg]) => kg)).toEqual([20, 20, 20]);
-    expect(logged.slice(0, warmups).every(([, kg]) => (kg as number) >= 0 && (kg as number) < 20)).toBe(true);
+    expect(logged.slice(0, warmups).every(([, kg]) => kg >= 0 && kg < 20)).toBe(true);
   });
 });
