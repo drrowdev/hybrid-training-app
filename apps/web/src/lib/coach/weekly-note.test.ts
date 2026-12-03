@@ -62,6 +62,8 @@ describe("the weekly note", () => {
     expect(weeklyNoteBrief({ before, head, lived, layout: null }).training).not.toHaveProperty("weekly.layout");
     expect(WEEKLY_NOTE_TASK).toMatch(/what was proposed/);
     expect(WEEKLY_NOTE_TASK).toMatch(/is not blamed/);
+    expect(WEEKLY_NOTE_TASK).toMatch(/sessions lists each session on its own with its kind and minutes, the exercises and sets of a strength or HYROX session/);
+    expect(WEEKLY_NOTE_TASK).toMatch(/the distance, time moving and average heart rate of a cardio session/);
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, layout }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 

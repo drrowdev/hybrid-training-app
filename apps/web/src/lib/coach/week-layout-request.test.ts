@@ -241,7 +241,7 @@ describe("laying out the coming week on request", () => {
       expect(warningsOf(monday.tables)).toEqual(expect.arrayContaining(["Strength: 60 min laid out, and the plan has 125 min this week."]));
     });
 
-    it("keeps with the layout what they did on the days before it, with what each session held, for the card to show, and keeps nothing for a week that has not begun; the coach is given the exercises of a strength session with their sets, and no cardio figures", async () => {
+    it("keeps with the layout what they did on the days before it, with what each session held, for the card to show, and keeps nothing for a week that has not begun; the coach is given each session with its exercises or its cardio figures", async () => {
       const doneOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { done?: { from: string; days: { date: string; sessions: { modality: string; minutes: number; detail?: { exercises?: { slug: string; sets: unknown[] }[]; cardio?: unknown } }[] }[] } }[])[0]!.done;
       const midweek = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(remaining) });
       await weekLayoutRequest(midweek.deps);
@@ -250,13 +250,14 @@ describe("laying out the coming week on request", () => {
       expect(kept.days.map((entry) => [entry.date, entry.sessions.map((entry2) => [entry2.modality, entry2.minutes])])).toEqual([["2027-01-18", [["strength", 65]]], ["2027-01-19", [["swim", 40]]]]);
       expect(kept.days[0]!.sessions[0]!.detail?.exercises?.length).toBeGreaterThan(0);
       expect(kept.days[0]!.sessions[0]!.detail?.exercises?.[0]).toMatchObject({ slug: expect.any(String), sets: expect.any(Array) });
-      const given = midweek.briefOf().training.week["soFar"] as { day: string; did: Record<string, number>; sessions: { modality: string; minutes: number; exercises?: unknown[]; detail?: unknown }[] }[];
+      const given = midweek.briefOf().training.week["soFar"] as { day: string; did: Record<string, number>; sessions: { modality: string; minutes: number; exercises?: unknown[]; cardio?: unknown; detail?: unknown }[] }[];
       expect(given.map((entry) => [entry.day, entry.did, entry.sessions.map((each) => [each.modality, each.minutes])])).toEqual([["Mon", { strength: 65 }, [["strength", 65]]], ["Tue", { swim: 40 }, [["swim", 40]]]]);
       // What the athlete did on Monday is what the coach is given of it: the same exercises and sets the card opens to.
       expect(given[0]!.sessions[0]!.exercises).toEqual(kept.days[0]!.sessions[0]!.detail!.exercises);
       expect(given[0]!.sessions[0]).not.toHaveProperty("detail");
+      expect(given[0]!.sessions[0]).not.toHaveProperty("cardio");
       expect(given[1]!.sessions[0]).not.toHaveProperty("exercises");
-      expect(JSON.stringify(given)).not.toMatch(/cardio|distanceM|avgHr/);
+      expect(given[1]!.sessions[0]).not.toHaveProperty("detail");
       const coming = await setup();
       await weekLayoutRequest(coming.deps);
       expect(doneOf(coming.tables)).toBeUndefined();
@@ -466,7 +467,7 @@ describe("which week it lays out", () => {
     expect(week["days"].filter((entry: { over?: true }) => entry.over)).toHaveLength(2);
     expect(week["soFar"]).toEqual([
       { day: "Mon", date: "2027-01-18", did: { strength: 65 }, sessions: [{ modality: "strength", minutes: 65, exercises: expect.any(Array) }] },
-      { day: "Tue", date: "2027-01-19", did: { swim: 40 }, sessions: [{ modality: "swim", minutes: 40 }] },
+      { day: "Tue", date: "2027-01-19", did: { swim: 40 }, sessions: [{ modality: "swim", minutes: 40, cardio: expect.objectContaining({ seconds: expect.any(Number) }) }] },
     ]);
     const monday = (week["soFar"] as { sessions: { exercises: unknown[] }[] }[])[0]!.sessions[0]!;
     expect(monday.exercises[0]).toMatchObject({ slug: expect.any(String), sets: expect.any(Array) });
@@ -613,6 +614,10 @@ describe("what last week's layout and the conversation add", () => {
     await weekLayoutRequest(context.deps);
     const brief = context.briefOf().training.week["lastWeek"];
     expect(brief).toMatchObject({ weekStart: "2027-01-11", days: [expect.objectContaining({ day: "Mon", did: { strength: 65 } }), expect.anything(), expect.anything(), expect.anything(), expect.anything(), expect.anything()] });
+    // Each session of last week is given as the days of this week are: with the exercises and sets they did.
+    const days = (brief as { days: { day: string; sessions?: { modality: string; minutes: number; exercises?: { slug: string }[] }[] }[] }).days;
+    expect(days[0]!.sessions).toEqual([{ modality: "strength", minutes: 65, exercises: expect.any(Array) }]);
+    expect(days[0]!.sessions![0]!.exercises![0]).toMatchObject({ slug: expect.any(String) });
     expect(context.calls[0]!.body).not.toContain("PRIVATE REASON");
   });
 

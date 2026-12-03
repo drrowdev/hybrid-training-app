@@ -10,6 +10,7 @@ import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { lastDoneFor, lastDoneFromExport, LAST_DONE_KEPT } from "./last-done";
+import { coachSessionOf } from "./done-detail";
 import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, usualTrainingDays } from "./layout-lived";
 import { doneBeforeOf } from "./done-before";
 import { fusedSessionsWithSources } from "./load-fusion";
@@ -115,14 +116,11 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   }
   const unavailable = mergeUnavailable(head.unavailable, athlete.unavailable);
   const sessions = fusedSessionsWithSources(raw, watchRulesFromIntake(state.intake));
-  const lastWeek = acceptedVsLived(live, addDaysToYmd(weekStart, -7), sessions, today);
+  const lastWeek = acceptedVsLived(live, addDaysToYmd(weekStart, -7), sessions, today, raw);
   const conversation = await conversationFor(deps.store, deps.replies, deps.timezone);
-  // What they did on the days gone by, with what each session held, for the card. The coach is given the kind and minutes of each session, and the exercises of a strength or HYROX session with the sets they did: without them it cannot tell what a day already covered.
+  // What they did on the days gone by, with what each session held, for the card. The coach is given each session with its kind and minutes, the exercises and sets of a strength or HYROX session and the figures of a cardio session: without them it cannot tell what a day already covered.
   const doneSoFar = livedSoFar(sessions, weekStart, today, raw);
-  const soFar = doneSoFar.map((entry) => ({
-    ...entry,
-    sessions: entry.sessions.map(({ modality, minutes, detail }) => ({ modality, minutes, ...(detail?.exercises && detail.exercises.length > 0 ? { exercises: detail.exercises } : {}) })),
-  }));
+  const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));
   // The days their runs are on, which a run placed as held has to be on: what they said and what their record shows.
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
 

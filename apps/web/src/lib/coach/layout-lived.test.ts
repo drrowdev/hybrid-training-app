@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
-import { fusedSessions, fusedWeeklyLoad } from "./load-fusion";
+import { fusedSessions, fusedSessionsWithSources, fusedWeeklyLoad } from "./load-fusion";
 import { acceptedVsLived, layoutVsLived, livedSoFar, programDaysFromExport, remainingPlan, USUAL_WEEKS, usualTrainingDays } from "./layout-lived";
 import { datedWeeksByModality } from "./skeleton-plan";
 import { syntheticExport } from "./synthetic-athlete";
@@ -154,12 +154,33 @@ describe("the layout they accepted against what they did", () => {
     const read = layoutVsLived(accepted, sessions, AS_OF)!;
     expect(read.weekStart).toBe(LAST);
     expect(read.days).toHaveLength(7);
-    expect(read.days[0]).toEqual({ day: "Mon", date: "2027-01-11", layout: [{ modality: "strength", title: "strength session", minutes: 60, intensity: "moderate" }], did: { strength: 65 } });
+    expect(read.days[0]).toEqual({ day: "Mon", date: "2027-01-11", layout: [{ modality: "strength", title: "strength session", minutes: 60, intensity: "moderate" }], did: { strength: 65 }, sessions: [{ modality: "strength", minutes: 65 }] });
     // A day they did nothing on that the layout had something for is shown with nothing done, and one they did something on that it did not is shown with nothing laid out.
     expect(read.days[6]).toEqual({ day: "Sun", date: "2027-01-17", layout: [{ modality: "run", title: "Easy run", minutes: 30, intensity: "moderate" }], did: {} });
     expect(read.week).toEqual({ strength: { layout: 115, did: 123 }, run: { layout: 125, did: 90 }, swim: { layout: 80, did: 80 } });
     const unplanned = layoutVsLived(layoutOf(LAST, { Mon: [sess("strength", 60)] }), sessions, AS_OF)!;
-    expect(unplanned.days.find((entry) => entry.day === "Tue")).toEqual({ day: "Tue", date: "2027-01-12", layout: [], did: { swim: 40 } });
+    expect(unplanned.days.find((entry) => entry.day === "Tue")).toEqual({ day: "Tue", date: "2027-01-12", layout: [], did: { swim: 40 }, sessions: [{ modality: "swim", minutes: 40 }] });
+  });
+
+  it("lists each session of a day on its own with what the record holds of it when it is given the record, and not otherwise", () => {
+    const withSources = fusedSessionsWithSources(raw);
+    const monday = layoutVsLived(accepted, withSources, AS_OF, raw)!.days[0]!;
+    expect(monday.sessions).toEqual([{ modality: "strength", minutes: 65, exercises: expect.any(Array) }]);
+    expect(monday.sessions![0]!.exercises![0]).toMatchObject({ slug: expect.any(String), sets: expect.any(Array) });
+    // Varying one input: without the record the same session is its kind and minutes.
+    expect(layoutVsLived(accepted, withSources, AS_OF)!.days[0]!.sessions).toEqual([{ modality: "strength", minutes: 65 }]);
+    // Two runs on a day are two sessions, and a run carries its distance, time and pace.
+    const day = "2027-01-13";
+    const runs = [
+      { garmin_activity_id: 7, started_at: `${day}T05:30:00Z`, sport: "running", duration_s: 1500, distance_m: 5000, summary: { averageHR: 140, movingDuration: 1500 } },
+      { garmin_activity_id: 8, started_at: `${day}T16:00:00Z`, sport: "running", duration_s: 2580, distance_m: 8000, summary: { averageHR: 146, movingDuration: 2580 } },
+    ];
+    const twoRuns = { ...raw, sessions: [], set_logs: [], garmin_activities: runs };
+    const wednesday = layoutVsLived(accepted, fusedSessionsWithSources(twoRuns), AS_OF, twoRuns)!.days.find((entry) => entry.day === "Wed")!;
+    expect(wednesday.sessions).toEqual([
+      { modality: "run", minutes: 43, cardio: { distanceM: 8000, seconds: 2580, avgHr: 146, paceSecPerKm: 323 } },
+      { modality: "run", minutes: 25, cardio: { distanceM: 5000, seconds: 1500, avgHr: 140, paceSecPerKm: 300 } },
+    ]);
   });
 
   it("is, for the week, the minutes by kind the weekly record gives that week", () => {

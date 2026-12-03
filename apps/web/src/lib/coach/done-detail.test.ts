@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { doneDetailOf } from "./done-detail";
+import { coachSessionOf, doneDetailOf } from "./done-detail";
+import type { DoneExercise } from "./done-before";
 import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
 
 type Row = Record<string, unknown>;
@@ -85,6 +86,33 @@ describe("what the record holds of a run, a ride or a swim they did", () => {
   it("is nothing for a kind of session that has no figures to show", () => {
     const export_ = raw({ garmin_activities: [activity(1, { sport: "yoga" })] });
     expect(doneDetailOf(export_, only(export_))).toBeUndefined();
+  });
+});
+
+describe("what the coach is given of a session", () => {
+  const lift = (sets: DoneExercise["sets"], slug = "bench-press-flat"): DoneExercise => ({ slug, sets });
+
+  it("is its kind and minutes, and the exercises of a strength session with their sets, cut to what a session holds", () => {
+    expect(coachSessionOf({ modality: "strength", minutes: 63 })).toEqual({ modality: "strength", minutes: 63 });
+    const detail = { exercises: [lift([{ reps: 8, kg: 30, n: 2 }], "single-leg-rdl-bb")] };
+    expect(coachSessionOf({ modality: "strength", minutes: 63, detail })).toEqual({ modality: "strength", minutes: 63, exercises: detail.exercises });
+    const many = coachSessionOf({ modality: "strength", minutes: 63, detail: { exercises: Array.from({ length: 20 }, (_, index) => lift(Array.from({ length: 15 }, (_, at) => ({ reps: at + 1 })), `movement-${index}`)) } });
+    expect(many.exercises).toHaveLength(14);
+    expect(many.exercises![0]!.sets).toHaveLength(12);
+  });
+
+  it("is a run's distance, time, heart rate and pace per kilometre, and a swim's time per 100 metres, and a ride's figures with no pace", () => {
+    const cardio = { distanceM: 8000, seconds: 2580, avgHr: 146 };
+    expect(coachSessionOf({ modality: "run", minutes: 43, detail: { cardio } }).cardio).toEqual({ ...cardio, paceSecPerKm: 323 });
+    expect(coachSessionOf({ modality: "swim", minutes: 40, detail: { cardio: { distanceM: 1500, seconds: 1800 } } }).cardio).toEqual({ distanceM: 1500, seconds: 1800, secPer100m: 120 });
+    expect(coachSessionOf({ modality: "bike", minutes: 60, detail: { cardio: { distanceM: 20000, seconds: 3600, avgHr: 130 } } }).cardio).toEqual({ distanceM: 20000, seconds: 3600, avgHr: 130 });
+  });
+
+  it("has no pace for a run with no distance or no time, and is not given the card's own detail", () => {
+    expect(coachSessionOf({ modality: "run", minutes: 30, detail: { cardio: { seconds: 1800 } } }).cardio).toEqual({ seconds: 1800 });
+    expect(coachSessionOf({ modality: "run", minutes: 30, detail: { cardio: { distanceM: 5000 } } }).cardio).toEqual({ distanceM: 5000 });
+    expect(coachSessionOf({ modality: "run", minutes: 30, detail: { cardio: { distanceM: 0, seconds: 1800 } } }).cardio).toEqual({ distanceM: 0, seconds: 1800 });
+    expect(coachSessionOf({ modality: "run", minutes: 30, detail: { cardio: { distanceM: 5000, seconds: 1800 } } })).not.toHaveProperty("detail");
   });
 });
 
