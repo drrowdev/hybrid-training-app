@@ -25,9 +25,6 @@ const RIR_LOOSE = 4;
 const PREDICTED_BEYOND = -1.5;
 const PREDICTED_NEAR_LIMIT = 0;
 const PREDICTED_TOO_LIGHT = 6;
-const RAMP_FROM_SHARE = 0.85;
-/** The last lighter set before a working set is at least this share of its weight. */
-const RAMP_STEP_MIN = 0.7;
 /** A carry the athlete has never logged may start at this share of bodyweight per hand. */
 const CARRY_START_SHARE = 0.3;
 const NOTE_MAX = 110;
@@ -124,13 +121,6 @@ function checkSession(entry: Located, context: QualityContext, out: QualityFindi
         if (atHigh < PREDICTED_BEYOND) add("fail", "load", "load_beyond_history", `${movement.slug}: ${kg} kg for ${movement.reps} is about ${Math.abs(Math.round(atHigh))} reps beyond what the athlete has lifted (best estimate ${history.bestE1rmKg} kg).`);
         else if (atHigh < PREDICTED_NEAR_LIMIT) add("warn", "load", "load_near_limit", `${movement.slug}: ${kg} kg for ${movement.reps} is at the athlete's limit (best estimate ${history.bestE1rmKg} kg).`);
         else if (!isRamp && movement.role === "main" && atLow > PREDICTED_TOO_LIGHT && !context.protectedSlugs?.includes(movement.slug)) add("warn", "load", "load_too_light", `${movement.slug}: ${kg} kg for ${movement.reps} leaves about ${Math.round(atLow)} reps in reserve for a main lift (best estimate ${history.bestE1rmKg} kg).`);
-        if (!isRamp && movement.role === "main" && kg >= history.bestE1rmKg * RAMP_FROM_SHARE && !movements.some((other) => other !== movement && other.slug === movement.slug && (parseLoad(other.load).kg ?? Infinity) < kg)) {
-          add("warn", "structure", "no_ramp", `${movement.slug}: ${kg} kg with no lighter set before it.`);
-        }
-      }
-      if (!isRamp && movement.role === "main") {
-        const lighter = movements.filter((other) => other !== movement && other.slug === movement.slug).map((other) => parseLoad(other.load).kg).filter((value): value is number => value !== undefined && value < kg);
-        if (lighter.length > 0 && Math.max(...lighter) < kg * RAMP_STEP_MIN) add("warn", "structure", "ramp_gap", `${movement.slug}: the last lighter set is ${Math.max(...lighter)} kg and the working set ${kg} kg, a jump of ${Math.round((1 - Math.max(...lighter) / kg) * 100)}%.`);
       }
     }
 

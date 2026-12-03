@@ -190,9 +190,10 @@ describe("WeekLayoutCard", () => {
     expect(monday.indexOf("Warm-up")).toBeLessThan(monday.indexOf("Main lifts"));
     expect(monday.indexOf("Main lifts")).toBeLessThan(monday.indexOf("Accessories"));
     expect(monday.indexOf("Accessories")).toBeLessThan(monday.indexOf("Dumbbell lateral raise"));
-    expect(monday.indexOf("Start light and ramp up smoothly.")).toBeLessThan(monday.indexOf("Main lifts"));
-    // What they last did of the bench is under its working set and not under the warm-up of it.
+    expect(monday.indexOf("Keep your elbows straight.")).toBeLessThan(monday.indexOf("Main lifts"));
+    // What they last did of the bench is under its working set; the ramp the app adds before it is not drawn.
     expect(count(monday, "4 × 5 at 77.5 kg")).toBe(1);
+    expect(count(monday, "Bench press")).toBe(1);
   });
 
   it("gives each chip the colour of its kind, its minutes and its hardness", () => {

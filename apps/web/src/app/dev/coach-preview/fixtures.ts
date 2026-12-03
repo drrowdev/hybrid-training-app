@@ -145,7 +145,7 @@ export const weekLayout = (held = false): WeekLayout => ({
     Mon: [{
       modality: "strength", title: "Upper body strength", minutes: 60, intensity: "moderate", note: "Same lifts as last week.",
       parts: [
-        { kind: "movement", slug: "bench-press-flat", role: "warmup", sets: 2, reps: "5", load: "50 kg", restSeconds: 90, notes: "Start light and ramp up smoothly." },
+        { kind: "movement", slug: "scapular-push-up", role: "warmup", sets: 2, reps: "8", restSeconds: 45, notes: "Keep your elbows straight." },
         { kind: "movement", slug: "bench-press-flat", role: "main", sets: 4, reps: "5", load: "80 kg", restSeconds: 180, notes: "Pause on the chest." },
         { kind: "movement", slug: "bench-press-incline", role: "accessory", sets: 3, reps: "8", load: "70 kg", restSeconds: 120 },
         { kind: "movement", slug: "pull-up-overhand", role: "accessory", sets: 3, reps: "6-8", load: "RIR 2", restSeconds: 120 },
@@ -164,7 +164,7 @@ export const weekLayout = (held = false): WeekLayout => ({
     Thu: [{
       modality: "strength", title: "Lower body strength", minutes: 60, intensity: "hard",
       parts: [
-        { kind: "movement", slug: "back-squat-high-bar", role: "warmup", sets: 2, reps: "5", load: "60 kg", restSeconds: 90 },
+        { kind: "movement", slug: "goblet-squat", role: "warmup", sets: 2, reps: "8", load: "RIR 3", restSeconds: 60 },
         { kind: "movement", slug: "back-squat-high-bar", role: "main", sets: 5, reps: "3", load: "120 kg", restSeconds: 210 },
         { kind: "movement", slug: "hip-thrust-bb", role: "accessory", sets: 3, reps: "8", load: "100 kg", restSeconds: 120 },
         { kind: "movement", slug: "walking-lunge-db", role: "accessory", sets: 3, reps: "10", load: "24 kg", restSeconds: 120 },

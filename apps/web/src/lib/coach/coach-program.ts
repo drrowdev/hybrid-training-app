@@ -2,6 +2,7 @@ import { COACH_PROGRAM_ID, compileAuthoredWorkout, isSystemLoadMovementSlug } fr
 import type { Prescription } from "@hta/db";
 import { workoutClassification } from "../programs/classification";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { withoutLiftRamps } from "./layout-detail";
 import { DAYS, type CoachPlan, type Day, type Modality, type PlanSession } from "./plan-eval";
 import { partsToAuthored, readParts, type CatalogMovement, type CoachPart } from "./session-parts";
 import type { LayoutSession, WeekLayout } from "./week-layout";
@@ -60,24 +61,16 @@ type Basis = { recorded?: true; setElsewhere?: true };
 
 /**
  * The items of a session with its warm-up parts as warm-up sets. The builder has no warm-up role, so a warm-up part is built as accessory work and is made a warm-up here, which is what the logger and the plan read:
- * a warm-up set is not one the athlete must log, is not counted as work and is not what a lift was last done at. A warm-up of a lift the session has a main part of takes that part's identity, as the warm-ups the app makes
- * for a main lift do, so that the logger shows it with the lift and the app does not add a ramp of its own to the one the coach wrote. For a movement whose load counts the athlete's bodyweight (weighted pull-up, weighted dip) the
- * warm-up is marked `systemLoad`: a warm-up of that kind without the mark is read as a total and has the bodyweight taken from it, while the kilograms the coach gave are the load added to the belt, as they are on the lift's own sets.
+ * a warm-up set is not one the athlete must log, is not counted as work and is not what a lift was last done at. What is left of the warm-ups once the lifts' own ramps are out (`withoutLiftRamps`) is a drill or an easier version of
+ * a lift, which has its own place in the session. For a movement whose load counts the athlete's bodyweight (weighted pull-up, weighted dip) the warm-up is marked `systemLoad`: a warm-up of that kind without the mark is read as
+ * a total and has the bodyweight taken from it, while the kilograms the coach gave are the load added to the belt, as they are on a lift's own sets.
  */
 function withWarmups(items: Prescription["items"], converted: ReturnType<typeof partsToAuthored>): Prescription["items"] {
   if (converted.warmupIds.size === 0) return items;
-  const mainOf = new Map<string, NonNullable<Prescription["items"][number]["meta"]>>();
-  for (const item of items) {
-    if (item.kind === "main" && !item.circuit && item.meta && !mainOf.has(item.movementId)) mainOf.set(item.movementId, item.meta);
-  }
   return items.map((item) => {
     const partId = item.meta?.authoredPartId;
     if (typeof partId !== "string" || !converted.warmupIds.has(partId)) return item;
-    const main = mainOf.get(item.movementId);
-    return {
-      ...item, kind: "warmup" as const, ...(isSystemLoadMovementSlug(item.movementSlug) ? { systemLoad: true } : {}),
-      meta: { ...item.meta, ...(main ? { authoredPartId: main.authoredPartId, authoredMovementId: main.authoredMovementId } : {}) },
-    };
+    return { ...item, kind: "warmup" as const, ...(isSystemLoadMovementSlug(item.movementSlug) ? { systemLoad: true } : {}) };
   });
 }
 
@@ -85,7 +78,7 @@ function withWarmups(items: Prescription["items"], converted: ReturnType<typeof 
 function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place, catalog: readonly CatalogMovement[], basis: Basis = {}): { row?: CoachProgramRow; issues: CoachProgramIssue[] } {
   const issues: CoachProgramIssue[] = [];
   let counter = 0;
-  const converted = partsToAuthored(parts, catalog, () => `${at.ref}#${++counter}`);
+  const converted = partsToAuthored(withoutLiftRamps(parts), catalog, () => `${at.ref}#${++counter}`);
   for (const problem of converted.problems) issues.push({ where: at.ref, code: problem.code, detail: problem.detail });
   if (converted.problems.length > 0 || converted.parts.length === 0) return { issues };
   let compiled: ReturnType<typeof compileAuthoredWorkout>;

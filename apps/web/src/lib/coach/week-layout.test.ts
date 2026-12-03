@@ -406,7 +406,8 @@ describe("what the coach is given of the week", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/soFar, when present, is what their record shows they did on the days of this week that have gone by: for each day, sessions lists each session on its own with its kind and minutes \(a day with two runs lists two\), and did is the minutes of the day by kind/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A strength or HYROX session lists exercises, each a slug with its working sets: reps, kg and seconds are what was done, and n is how many consecutive sets were the same/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/say nothing of how heavy or hard they were beyond it/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/a movement's role can also be "warmup": the lighter sets that come before a lift's working sets and the drills that prepare for the session/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/a movement's role can also be "warmup": what prepares for the work and is not work itself, which is the drills that get the body ready and an easier version of a lift that comes later in the session/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/Never write warm-up sets of a lift that you also give working sets of: the application adds the athlete's own ramp before every main lift/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/"main" is only the one or two lifts the session is built around, and "accessory" is all the rest, supplemental volume included/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A run, ride, row or swim lists cardio, with only what their record has: distanceM in metres, seconds it moved for, avgHr its average heart rate, and for a run paceSecPerKm and for a swim secPer100m/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/by day and by kind in minutes, and, on each day they did something, sessions listing each session as soFar does/);
