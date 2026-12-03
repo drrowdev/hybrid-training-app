@@ -36,6 +36,7 @@ import {
 } from "./coach-view";
 type MovementRowViewRole = MovementRowView["role"];
 import type { WeekLayout } from "@/lib/coach/week-layout";
+import type { CoachPart } from "@/lib/coach/session-parts";
 import type { DoneSession } from "@/lib/coach/done-before";
 
 const day = (ymd: string) => ymd.slice(5);
@@ -408,14 +409,26 @@ describe("what a session of the week is, as the card draws it", () => {
   const ctx = { day, name: (slug: string) => ({ "bench-press-flat": "Bench press" })[slug as "bench-press-flat"] };
   const rows = (parts: Parameters<typeof partRowsOf>[0], over: Partial<Parameters<typeof partRowsOf>[1]> = {}) => partRowsOf(parts, { ...ctx, ...over });
 
-  it("has no 'last' figure on a warm-up set, which is not what the athlete last did of the movement at its working weight", () => {
+  it("has no 'last' figure on a warm-up set, which is not what the athlete last did of the movement at its working weight (varying only the role)", () => {
+    const done = { "goblet-squat": { on: "2027-01-11", sets: 3, reps: 8, topKg: 24, heaviestKg: 24 } };
+    const lastOf = (role: "warmup" | "accessory") => (rows([
+      { kind: "movement", slug: "goblet-squat", role, sets: 2, reps: 8, load: "RIR 3" },
+      { kind: "movement", slug: "back-squat-high-bar", role: "main", sets: 3, reps: 3, load: "97.5 kg" },
+    ], { lastDone: done })[0] as { last: string | null }).last;
+    expect(lastOf("warmup")).toBeNull();
+    expect(lastOf("accessory")).toBe("3 × 8 at 24 kg, 01-11");
+  });
+
+  it("does not draw the ramp of a lift the session has a main part of, which the application adds, and draws a warm-up of another movement (varying only the movement)", () => {
     const done = { "bench-press-flat": { on: "2027-01-11", sets: 3, reps: 8, topKg: 97.5, heaviestKg: 97.5 } };
-    const [ramp, work] = rows([
-      { kind: "movement", slug: "bench-press-flat", role: "warmup", sets: 3, reps: 4, load: "RIR 6" },
-      { kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: 3, load: "97.5 kg" },
-    ], { lastDone: done }) as { role: string; last: string | null }[];
-    expect([ramp!.role, ramp!.last]).toEqual(["warmup", null]);
-    expect(work!.last).toBe("3 × 8 at 97.5 kg, 01-11");
+    const lift = (slug: string, role: "warmup" | "main" | "accessory"): CoachPart => ({ kind: "movement", slug, role, sets: 3, reps: 4 });
+    const view = (parts: CoachPart[]) => sectionsOf(rows(parts, { lastDone: done }) as PartRowView[]).map((section) => [section.label, section.rows.map((row) => `${(row as { name: string }).name}${(row as { last: string | null }).last ? "*" : ""}`)]);
+    const week = [lift("scapular-push-up", "warmup"), lift("bench-press-flat", "warmup"), lift("bench-press-flat", "main"), lift("pull-up-overhand", "warmup"), lift("weighted-pull-up", "main"), lift("seated-overhead-press", "accessory")];
+    expect(view(week)).toEqual([
+      ["Warm-up", ["Scapular push up", "Pull up overhand"]], ["Main lifts", ["Bench press*", "Weighted pull up"]], ["Accessories", ["Seated overhead press"]],
+    ]);
+    // The same session with its ramp of the bench left as an accessory, as a layout kept from before warm-ups were marked has it, is what it was marked.
+    expect(view([lift("bench-press-flat", "main"), lift("bench-press-flat", "accessory")])).toEqual([["Main lifts", ["Bench press*"]], ["Accessories", ["Bench press*"]]]);
   });
 
   describe("in sections", () => {

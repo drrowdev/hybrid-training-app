@@ -121,6 +121,18 @@ export function movementsOf(parts: readonly CoachPart[]): PartMovement[] {
   return parts.flatMap((part) => (part.kind === "movement" ? [part] : part.kind === "circuit" ? part.movements : []));
 }
 
+/**
+ * The parts of a session as they are shown and written. The application adds the athlete's own warm-up ramp before every main lift at the start of a session, from their warm-up settings, and an accessory needs none, so a warm-up part of
+ * a movement that the session also works is not part of the plan: the ramp is the athlete's and not the coach's, and one the coach wrote would stand in place of the one the athlete chose (or add warm-up sets to a lift whose warm-up they
+ * turned off). What is left of the warm-ups is what has no work of its own in the session: a drill that gets the body ready, or an easier version of a lift that comes later (the bodyweight pull-up before the weighted one). Only what the coach
+ * marked `warmup` is read as one: nothing is inferred from the order of the exercises.
+ */
+export function withoutLiftRamps(parts: readonly CoachPart[]): CoachPart[] {
+  const worked = new Set<string>();
+  for (const part of parts) if (part.kind === "movement" && part.role !== "warmup") worked.add(part.slug);
+  return parts.filter((part) => !(part.kind === "movement" && part.role === "warmup" && worked.has(part.slug)));
+}
+
 /** The slugs a session's parts name, each once. */
 export function slugsOfParts(parts: readonly CoachPart[]): string[] {
   return [...new Set(parts.flatMap((part) => (part.kind === "cardio" ? [part.slug] : part.kind === "movement" ? [part.slug] : part.movements.map((station) => station.slug))))];

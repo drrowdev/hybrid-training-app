@@ -22,6 +22,12 @@ describe("coach task prompts", () => {
     expect(planTask({ ...task, withParts: true })).not.toContain("running specialist");
   });
 
+  it("tells the head coach not to write ramps for a main lift, which the application adds from the athlete's warm-up settings, and not to ask for one", () => {
+    const prompt = coachSystemPrompt(true);
+    expect(prompt).toContain("Do not write ramp sets for a main lift: the application adds the athlete's own warm-up ramp before every main lift when the session starts, from their warm-up settings.");
+    expect(prompt).not.toMatch(/put one or two lighter sets of the same lift|Ramp a heavy lift in two or three sets/);
+  });
+
   it("tells the head coach not to prescribe runs when another coach programs them", () => {
     expect(coachSystemPrompt(true, undefined, true)).toContain(EXTERNAL_RUN_RULES[0]);
     expect(coachSystemPrompt(true, undefined, true)).not.toContain("A running specialist writes each run");

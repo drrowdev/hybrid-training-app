@@ -139,37 +139,43 @@ describe("the sessions of one accepted week", () => {
   });
 
   describe("warm-up sets", () => {
-    const ramp: CoachPart = { kind: "movement", slug: "bench-press-flat", role: "warmup", sets: 2, reps: "8", load: "50%" };
-    const withRole = (role: "warmup" | "accessory"): CoachPart[] => [{ ...ramp, role } as CoachPart, ...lift];
+    const drill: CoachPart = { kind: "movement", slug: "goblet-squat", role: "warmup", sets: 2, reps: "8", load: "RIR 3" };
     const rowOf = (parts: CoachPart[]) => weekToRows(laid({ Mon: [made("strength", "Full body", { parts })] }), options).rows[0]!;
+    const kinds = (parts: CoachPart[]) => rowOf(parts).prescription.items.map((item) => item.kind);
 
-    it("writes the sets of a warm-up part as warm-up sets and leaves the rest of the session as it was built (varying only the role)", () => {
-      const asWarmup = rowOf(withRole("warmup")).prescription.items;
-      const asAccessory = rowOf(withRole("accessory")).prescription.items;
-      expect(asWarmup.map((item) => item.kind)).toEqual(["warmup", "warmup", "main", "main", "main", "accessory", "accessory", "accessory"]);
-      expect(asAccessory.map((item) => item.kind)).toEqual(["accessory", "accessory", "main", "main", "main", "accessory", "accessory", "accessory"]);
-      expect(asWarmup.slice(2)).toEqual(asAccessory.slice(2));
+    it("writes the sets of a drill marked as a warm-up as warm-up sets, wherever it is, and leaves the rest of the session as it was built (varying only the role)", () => {
+      const as = (role: "warmup" | "accessory"): CoachPart[] => [...lift, { ...drill, role } as CoachPart];
+      expect(kinds(as("warmup"))).toEqual(["main", "main", "main", "accessory", "accessory", "accessory", "warmup", "warmup"]);
+      expect(kinds(as("accessory"))).toEqual(["main", "main", "main", "accessory", "accessory", "accessory", "accessory", "accessory"]);
+      expect(rowOf(as("warmup")).prescription.items.slice(0, 6)).toEqual(rowOf(as("accessory")).prescription.items.slice(0, 6));
     });
 
-    it("gives a warm-up of a lift the session has a main part of that part's identity, so the logger shows it with the lift and the app adds no ramp of its own, and a drill its own", () => {
-      const items = rowOf([...withRole("warmup"), { kind: "movement", slug: "goblet-squat", role: "warmup", sets: 1, reps: "10", load: "RIR 5" } as CoachPart]).prescription.items;
-      const warmups = items.filter((item) => item.kind === "warmup");
-      const main = items.find((item) => item.kind === "main")!;
+    it("does not write the ramp the coach gave a lift the session has a main part of, which the application adds from the athlete's own warm-up settings (varying only the movement)", () => {
+      const ramp = (slug: string): CoachPart => ({ kind: "movement", slug, role: "warmup", sets: 2, reps: "8", load: "50%" });
+      const items = (slug: string) => rowOf([ramp(slug), ...lift]).prescription.items;
+      expect(items("bench-press-flat").map((item) => item.kind)).toEqual(["main", "main", "main", "accessory", "accessory", "accessory"]);
+      expect(items("goblet-squat").map((item) => item.kind)).toEqual(["warmup", "warmup", "main", "main", "main", "accessory", "accessory", "accessory"]);
+    });
+
+    it("does not write a warm-up of an accessory the session works, and keeps an easier version of a main lift, which is another movement", () => {
+      const parts: CoachPart[] = [
+        { kind: "movement", slug: "leg-press-45", role: "warmup", sets: 1, reps: "10", load: "RIR 3" },
+        { kind: "movement", slug: "pull-up-overhand", role: "warmup", sets: 2, reps: "4" },
+        { kind: "movement", slug: "weighted-pull-up", role: "main", sets: 3, reps: "4", load: "17.5 kg" },
+        { kind: "movement", slug: "leg-press-45", role: "accessory", sets: 3, reps: "10", load: "RIR 2" },
+      ];
+      const items = rowOf(parts).prescription.items;
+      expect(items.map((item) => `${item.kind} ${item.movementSlug}`)).toEqual([
+        "warmup pull-up-overhand", "warmup pull-up-overhand", "main weighted-pull-up", "main weighted-pull-up", "main weighted-pull-up", "accessory leg-press-45", "accessory leg-press-45", "accessory leg-press-45",
+      ]);
+    });
+
+    it("gives a drill a place of its own, which is not the identity of any lift of the session", () => {
+      const items = rowOf([drill, ...lift]).prescription.items;
       const identity = (item: (typeof items)[number]) => [item.meta?.authoredPartId, item.meta?.authoredMovementId];
-      expect(warmups.slice(0, 2).map(identity)).toEqual([identity(main), identity(main)]);
-      const drill = warmups[2]!;
-      expect(drill.meta?.authoredPartId).toBeTruthy();
-      expect(identity(drill)).not.toEqual(identity(main));
-    });
-
-    it("gives a warm-up of a lift with two main parts the identity of the first, as the app's own ramp is the first's", () => {
-      const heavy: CoachPart = { kind: "movement", slug: "bench-press-flat", role: "main", sets: 2, reps: "3", load: "85%" };
-      const items = rowOf([ramp, heavy, { ...heavy, sets: 3, reps: "8", load: "70%" }]).prescription.items;
-      const mains = items.filter((item) => item.kind === "main");
-      const firstPart = mains[0]!.meta?.authoredPartId;
-      const lastPart = mains[mains.length - 1]!.meta?.authoredPartId;
-      expect(firstPart).not.toBe(lastPart);
-      expect(items.filter((item) => item.kind === "warmup").map((item) => item.meta?.authoredPartId)).toEqual([firstPart, firstPart]);
+      const warmups = items.filter((item) => item.kind === "warmup");
+      expect(new Set(warmups.map((item) => identity(item).join())).size).toBe(1);
+      for (const other of items.filter((item) => item.kind !== "warmup")) expect(identity(other)).not.toEqual(identity(warmups[0]!));
     });
 
     it("marks a warm-up of a movement whose load counts the bodyweight, so its kilograms are the load added to the belt (varying only the movement)", () => {
@@ -180,7 +186,8 @@ describe("the sessions of one accepted week", () => {
     });
 
     it("counts a warm-up as no work in the stress the session is planned at (varying only the role)", () => {
-      expect(rowOf(withRole("warmup")).effective_stress_load).toBeLessThan(rowOf(withRole("accessory")).effective_stress_load!);
+      const as = (role: "warmup" | "accessory"): CoachPart[] => [{ ...drill, role } as CoachPart, ...lift];
+      expect(rowOf(as("warmup")).effective_stress_load).toBeLessThan(rowOf(as("accessory")).effective_stress_load!);
     });
   });
 

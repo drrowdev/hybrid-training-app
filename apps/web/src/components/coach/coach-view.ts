@@ -1,6 +1,6 @@
 import type { Day, Intensity, Modality } from "@/lib/coach/plan-eval";
 import { addDaysToYmd } from "@/lib/dates";
-import { readableSlug } from "@/lib/coach/layout-detail";
+import { withoutLiftRamps, readableSlug } from "@/lib/coach/layout-detail";
 import { LOG_WINDOW_DAYS } from "@/lib/coach/log-bounds";
 import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { DoneBefore, DoneSession } from "@/lib/coach/done-before";
@@ -381,7 +381,7 @@ export function partRowsOf(parts: readonly CoachPart[], context: { name?: Moveme
       rest: part.restSeconds ? durationText(part.restSeconds) : null, role: part.role ?? "accessory", note: part.notes?.trim() || null, last: part.role === "warmup" ? null : lastOf(part.slug),
     };
   };
-  return parts.map((part): PartRowView => {
+  return withoutLiftRamps(parts).map((part): PartRowView => {
     if (part.kind === "movement") return row(part, false);
     if (part.kind === "circuit") return { kind: "circuit", name: part.name, rounds: part.rounds, rows: part.movements.map((station) => row(station, true)) };
     return {

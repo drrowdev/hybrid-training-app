@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import { withoutLiftRamps } from "./layout-detail";
+import type { CoachPart, PartMovement } from "./session-parts";
+
+const part = (slug: string, role?: PartMovement["role"], extra: Partial<PartMovement> = {}): CoachPart => ({ kind: "movement", slug, sets: 3, reps: 5, ...(role ? { role } : {}), ...extra });
+const slugs = (parts: readonly CoachPart[]) => withoutLiftRamps(parts).map((entry) => (entry.kind === "movement" ? `${entry.slug}:${entry.role ?? "accessory"}` : entry.kind));
+const circuit: CoachPart = { kind: "circuit", name: "Carry", rounds: 3, movements: [{ slug: "farmer-carry-db", reps: 1, metres: 30 }] };
+
+describe("the warm-ups of a session that are the coach's and not the application's", () => {
+  it("leaves out a warm-up part of a lift the session has a main part of, wherever it is, and keeps it for a movement the session does not work (varying only the movement)", () => {
+    expect(slugs([part("bench", "warmup"), part("bench", "main"), part("row", "accessory")])).toEqual(["bench:main", "row:accessory"]);
+    expect(slugs([part("bench", "main"), part("bench", "warmup")])).toEqual(["bench:main"]);
+    expect(slugs([part("scapular-push-up", "warmup"), part("bench", "main")])).toEqual(["scapular-push-up:warmup", "bench:main"]);
+  });
+
+  it("leaves out a warm-up part of an accessory the session works, which needs no ramp, and keeps an easier version of a lift, which is another movement", () => {
+    expect(slugs([part("incline", "warmup"), part("incline", "accessory")])).toEqual(["incline:accessory"]);
+    expect(slugs([part("pull-up", "warmup"), part("weighted-pull-up", "main")])).toEqual(["pull-up:warmup", "weighted-pull-up:main"]);
+  });
+
+  it("reads only what the coach marked as a warm-up, and nothing from the order of the exercises", () => {
+    const unmarked = [part("scapular-push-up"), part("bench", "accessory"), part("bench", "main")];
+    expect(withoutLiftRamps(unmarked)).toEqual(unmarked);
+  });
+
+  it("keeps a lift's work that was marked main, accessory or tendon, even when the same lift is also marked as a warm-up", () => {
+    expect(slugs([part("bench", "main"), part("bench", "main"), part("bench", "warmup"), part("copenhagen", "tendon")])).toEqual(["bench:main", "bench:main", "copenhagen:tendon"]);
+  });
+
+  it("keeps circuits and cardio parts, and changes nothing it is given", () => {
+    const cardio: CoachPart = { kind: "cardio", slug: "row-erg", intensity: "z2", intervals: [{ label: "Row", effort: "easy", seconds: 300 }] };
+    const given: CoachPart[] = [cardio, circuit, part("bench", "warmup"), part("bench", "main")];
+    expect(slugs(given)).toEqual(["cardio", "circuit", "bench:main"]);
+    expect(given).toHaveLength(4);
+    expect(withoutLiftRamps([circuit])[0]).toBe(circuit);
+  });
+});

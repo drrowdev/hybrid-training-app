@@ -215,12 +215,14 @@ try {
   assert.deepEqual(limited.notAdded, [{ modality: "strength", count: 1 }]);
   say("limitation: the session with the blocked movement is left out and counted");
 
-  // 8b. A warm-up part is written as warm-up sets, which the database takes as it does any other set: a warm-up of a lift the session has a main part of is the lift's own, so the app's ramp is not added to it. For a movement whose load counts
-  // the bodyweight (weighted pull-up) the warm-up is marked so that its kilograms are the load added to the belt.
+  // 8b. A warm-up part is written as warm-up sets, which the database takes as it does any other set, only for what the session does not work itself: a drill, and an easier version of a lift. The ramp the coach gives a lift the session has a main part
+  // of is not written, since the app adds the athlete's own ramp before every main lift when the session starts, from their warm-up settings; and a warm-up of a movement whose load counts the bodyweight is marked, so that its kilograms are the
+  // load added to the belt.
   const WEEK6 = "2027-01-04";
   const ramped: CoachPart[] = [
+    lift("goblet-squat", { role: "warmup", sets: 2, reps: "8", load: "RIR 3" }), lift("pull-up-overhand", { role: "warmup", sets: 2, reps: "5" }),
     lift("bench-press-flat", { role: "warmup", sets: 2, reps: "8", load: "50%" }), lift("weighted-pull-up", { role: "warmup", sets: 2, reps: "5", load: "10 kg" }),
-    lift("bench-press-flat", { role: "main", reps: "5", load: "75%", restSeconds: 150 }), lift("weighted-pull-up", { role: "main", reps: "5", load: "20 kg" }), lift("pull-up-overhand"),
+    lift("bench-press-flat", { role: "main", reps: "5", load: "75%", restSeconds: 150 }), lift("weighted-pull-up", { role: "main", reps: "5", load: "20 kg" }), lift("chest-supported-row-db"),
   ];
   const rampedWeek = await writer(a).write({ proposalId: randomUUID(), today: TODAY, layout: weekOf(WEEK6, { Mon: [session("strength", "Upper warm", { parts: ramped })] }) });
   assert.ok(rampedWeek.status === "written");
@@ -228,23 +230,29 @@ try {
   type Stored = { kind: string; movementSlug?: string; movementId: string; systemLoad?: boolean; targetWeightKg?: number; meta?: { authoredPartId?: string; authoredMovementId?: string } };
   const stored = (await rowsOf(coach!["id"] as string)).find((row) => row["title"] === "Upper warm")!["prescription"] as { items: Stored[] };
   assert.deepEqual(stored.items.map((item) => `${item.kind} ${item.movementSlug}`), [
-    "warmup bench-press-flat", "warmup bench-press-flat", "warmup weighted-pull-up", "warmup weighted-pull-up",
+    "warmup goblet-squat", "warmup goblet-squat", "warmup pull-up-overhand", "warmup pull-up-overhand",
     "main bench-press-flat", "main bench-press-flat", "main bench-press-flat", "main weighted-pull-up", "main weighted-pull-up", "main weighted-pull-up",
-    "accessory pull-up-overhand", "accessory pull-up-overhand", "accessory pull-up-overhand",
+    "accessory chest-supported-row-db", "accessory chest-supported-row-db", "accessory chest-supported-row-db",
   ]);
+  assert.deepEqual(stored.items.map((item) => item.systemLoad), Array(13).fill(undefined));
   const [benchRow] = await database<{ id: string }[]>`SELECT id FROM public.movements WHERE user_id IS NULL AND slug = 'bench-press-flat'`;
   const [pullUpRow] = await database<{ id: string }[]>`SELECT id FROM public.movements WHERE user_id IS NULL AND slug = 'weighted-pull-up'`;
-  const identityOf = (item: Stored) => [item.meta?.authoredPartId, item.meta?.authoredMovementId];
-  assert.deepEqual(identityOf(stored.items[0]!), identityOf(stored.items[4]!));
-  assert.deepEqual(identityOf(stored.items[2]!), identityOf(stored.items[7]!));
-  assert.deepEqual(stored.items.slice(2, 4).map((item) => [item.systemLoad, item.targetWeightKg]), [[true, 10], [true, 10]]);
-  assert.deepEqual(stored.items.filter((item) => item.kind !== "warmup" || item.movementSlug !== "weighted-pull-up").map((item) => item.systemLoad), Array(11).fill(undefined));
-  const issued = prepareAuthoredWarmups(stored as never, [
+  const warmable = [
     { id: benchRow!.id, slug: "bench-press-flat", equipment: "barbell", oneRmKg: 100, tmKg: 90, loadOptions: { barWeightKg: 20, availablePlateWeightsKg: [1.25] } },
     { id: pullUpRow!.id, slug: "weighted-pull-up", equipment: "bodyweight", oneRmKg: 132, tmKg: 119, loadOptions: { availablePlateWeightsKg: [1.25] } },
-  ], null, 87);
-  assert.equal(issued.items.filter((item) => item.kind === "warmup").length, 4, "the app adds no ramp to a lift the coach gave one for");
-  say("warm-up parts: stored as warm-up sets with the lift's identity, the belt's marked; no second ramp issued");
+  ];
+  const warmups = (scheme: unknown, slug: string) => prepareAuthoredWarmups(stored as never, warmable, scheme, 87).items.filter((item) => item.kind === "warmup" && item.movementSlug === slug).length;
+  assert.equal(warmups(null, "bench-press-flat"), 3, "the lift has the ramp of the athlete's own warm-up settings");
+  assert.ok(warmups(null, "weighted-pull-up") >= 1, "so does the weighted pull-up");
+  assert.equal(warmups({ setCount: 0, percentLadder: [], repLadder: [] }, "bench-press-flat"), 0, "an athlete who turned warm-ups off has none, whatever the coach wrote");
+  assert.equal(warmups(null, "goblet-squat"), 2, "the coach's drill stays");
+
+  // A drill of a movement whose load counts the bodyweight, with no work of its own in the session, is marked.
+  const beltDrill = await writer(a).write({ proposalId: randomUUID(), today: TODAY, layout: weekOf("2027-01-11", { Mon: [session("strength", "Belt drill", { parts: [lift("weighted-pull-up", { role: "warmup", sets: 2, reps: "5", load: "10 kg" }), lift("bench-press-flat", { role: "main", reps: "5", load: "75%" })] })] }) });
+  assert.ok(beltDrill.status === "written");
+  const belt = (await rowsOf(coach!["id"] as string)).find((row) => row["title"] === "Belt drill")!["prescription"] as { items: Stored[] };
+  assert.deepEqual(belt.items.filter((item) => item.kind === "warmup").map((item) => [item.systemLoad, item.targetWeightKg]), [[true, 10], [true, 10]]);
+  say("warm-up parts: a drill stored as warm-up sets, the coach's ramp of a lift left out and the athlete's own settings give it; the belt's drill marked");
 
   // 9. What the coach reads of the athlete's programs does not include its own, and the program is not another athlete's to see or write.
   const raw = {

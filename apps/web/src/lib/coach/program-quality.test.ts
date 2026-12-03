@@ -47,12 +47,6 @@ describe("program quality", () => {
     expect(codes(planOf({ weekStart: "2027-01-11", sessions: [strength([bench({ load: "50 kg" })])] }), ["bench-press-flat"])).not.toContain("warn:load_too_light");
   });
 
-  it("accepts a lighter set before a heavy one as a ramp, and asks for one when there is none", () => {
-    const ramp = bench({ role: "accessory", sets: 2, reps: "5", load: "60 kg" });
-    expect(codes(planOf({ weekStart: "2027-01-11", sessions: [strength([ramp, bench({ load: "90 kg", reps: "3" })])] }))).not.toContain("warn:no_ramp");
-    expect(codes(planOf({ weekStart: "2027-01-11", sessions: [strength([bench({ load: "90 kg", reps: "3" })])] }))).toContain("warn:no_ramp");
-  });
-
   it("does not count a warm-up part as a working set: the same sets as accessory work are a session with too many", () => {
     const drills = (role: "accessory" | "warmup") => strength(Array.from({ length: 7 }, () => ({ kind: "movement", slug: "leg-press-45", role, sets: 5, reps: "8" }) as CoachPart));
     expect(codes(planOf({ weekStart: "2027-01-11", sessions: [drills("accessory")] }))).toContain("warn:session_volume");
@@ -103,10 +97,13 @@ describe("program quality", () => {
     expect(evaluateProgram(kept, { catalog, history: new Map([["db-bench-incline", { slug: "db-bench-incline", sets: 12, bestE1rmKg: 40, lastWeightKg: 30, lastReps: 8, lastOn: "2027-01-05" }]]), races: [] }).map((finding) => finding.code)).not.toContain("logged_lift_dropped");
   });
 
-  it("warns about a big step from the last lighter set to the working set", () => {
+  it("does not ask for a ramp before a heavy lift or judge the step to it, since the application adds the athlete's own ramp (varying only the set before the lift)", () => {
     const ramp = (kg: string): CoachPart => bench({ role: "accessory", sets: 1, reps: "5", load: kg });
-    expect(codes(planOf({ weekStart: "2027-01-11", sessions: [strength([ramp("50 kg"), bench({ load: "85 kg", reps: "3" })])] }))).toContain("warn:ramp_gap");
-    expect(codes(planOf({ weekStart: "2027-01-11", sessions: [strength([ramp("50 kg"), ramp("65 kg"), ramp("75 kg"), bench({ load: "85 kg", reps: "3" })])] }))).not.toContain("warn:ramp_gap");
+    const week = (...parts: CoachPart[]) => codes(planOf({ weekStart: "2027-01-11", sessions: [strength(parts)] }));
+    for (const found of [week(bench({ load: "90 kg", reps: "3" })), week(ramp("50 kg"), bench({ load: "85 kg", reps: "3" })), week(ramp("65 kg"), bench({ load: "85 kg", reps: "3" }))]) {
+      expect(found).not.toContain("warn:no_ramp");
+      expect(found).not.toContain("warn:ramp_gap");
+    }
   });
 
   it("lets a carry the athlete has not logged start light, by bodyweight, and nothing else", () => {
