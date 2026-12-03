@@ -172,10 +172,11 @@ describe("the sessions of one accepted week", () => {
       expect(items.filter((item) => item.kind === "warmup").map((item) => item.meta?.authoredPartId)).toEqual([firstPart, firstPart]);
     });
 
-    it("leaves a warm-up of a movement whose load counts the bodyweight as built (varying only the movement)", () => {
-      const of = (slug: string): CoachPart[] => [{ kind: "movement", slug, role: "warmup", sets: 2, reps: "5", load: "RIR 4" } as CoachPart, ...lift];
-      expect(rowOf(of("goblet-squat")).prescription.items.filter((item) => item.kind === "warmup")).toHaveLength(2);
-      expect(rowOf(of("weighted-pull-up")).prescription.items.filter((item) => item.kind === "warmup")).toHaveLength(0);
+    it("marks a warm-up of a movement whose load counts the bodyweight, so its kilograms are the load added to the belt (varying only the movement)", () => {
+      const of = (slug: string): CoachPart[] => [{ kind: "movement", slug, role: "warmup", sets: 2, reps: "5", load: "10 kg" } as CoachPart, ...lift];
+      const marked = (slug: string) => rowOf(of(slug)).prescription.items.filter((item) => item.kind === "warmup").map((item) => item.systemLoad);
+      expect(marked("goblet-squat")).toEqual([undefined, undefined]);
+      expect(marked("weighted-pull-up")).toEqual([true, true]);
     });
 
     it("counts a warm-up as no work in the stress the session is planned at (varying only the role)", () => {

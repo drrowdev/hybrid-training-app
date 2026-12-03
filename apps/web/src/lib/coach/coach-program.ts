@@ -61,8 +61,8 @@ type Basis = { recorded?: true; setElsewhere?: true };
 /**
  * The items of a session with its warm-up parts as warm-up sets. The builder has no warm-up role, so a warm-up part is built as accessory work and is made a warm-up here, which is what the logger and the plan read:
  * a warm-up set is not one the athlete must log, is not counted as work and is not what a lift was last done at. A warm-up of a lift the session has a main part of takes that part's identity, as the warm-ups the app makes
- * for a main lift do, so that the logger shows it with the lift and the app does not add a ramp of its own to the one the coach wrote. A warm-up of a movement whose load counts the athlete's bodyweight stays as it was built, since a warm-up of that kind is
- * read against the bodyweight the coach did not give a load for.
+ * for a main lift do, so that the logger shows it with the lift and the app does not add a ramp of its own to the one the coach wrote. For a movement whose load counts the athlete's bodyweight (weighted pull-up, weighted dip) the
+ * warm-up is marked `systemLoad`: a warm-up of that kind without the mark is read as a total and has the bodyweight taken from it, while the kilograms the coach gave are the load added to the belt, as they are on the lift's own sets.
  */
 function withWarmups(items: Prescription["items"], converted: ReturnType<typeof partsToAuthored>): Prescription["items"] {
   if (converted.warmupIds.size === 0) return items;
@@ -72,9 +72,12 @@ function withWarmups(items: Prescription["items"], converted: ReturnType<typeof 
   }
   return items.map((item) => {
     const partId = item.meta?.authoredPartId;
-    if (typeof partId !== "string" || !converted.warmupIds.has(partId) || isSystemLoadMovementSlug(item.movementSlug)) return item;
+    if (typeof partId !== "string" || !converted.warmupIds.has(partId)) return item;
     const main = mainOf.get(item.movementId);
-    return { ...item, kind: "warmup" as const, meta: { ...item.meta, ...(main ? { authoredPartId: main.authoredPartId, authoredMovementId: main.authoredMovementId } : {}) } };
+    return {
+      ...item, kind: "warmup" as const, ...(isSystemLoadMovementSlug(item.movementSlug) ? { systemLoad: true } : {}),
+      meta: { ...item.meta, ...(main ? { authoredPartId: main.authoredPartId, authoredMovementId: main.authoredMovementId } : {}) },
+    };
   });
 }
 

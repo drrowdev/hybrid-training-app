@@ -11,13 +11,13 @@ import { authoredCatalog, authoredFixturePrescription, coachFixturePrescription 
 
 const SESSION_ID = "00000000-0000-4000-8000-000000000002";
 const STORAGE_KEY = "hta.synthetic-authored-logs";
-const prescriptions = { authored: authoredFixturePrescription(), coach: coachFixturePrescription() };
+const prescriptions = { authored: authoredFixturePrescription(), coach: coachFixturePrescription(), belt: coachFixturePrescription(true) };
 type CardioLog = { id: string; blockIndex: number; durationSec: number };
 type FixtureLogs = { sets: LoggedSet[]; cardio: CardioLog[] };
 
-export function AuthoredLoggerPreview({ rejectFirst = false, rejectFinal = false, coach = false }: { rejectFirst?: boolean; rejectFinal?: boolean; coach?: boolean }) {
-  const prescription = coach ? prescriptions.coach : prescriptions.authored;
-  const storageKey = coach ? `${STORAGE_KEY}-coach` : STORAGE_KEY;
+export function AuthoredLoggerPreview({ rejectFirst = false, rejectFinal = false, coach = false, belt = false }: { rejectFirst?: boolean; rejectFinal?: boolean; coach?: boolean; belt?: boolean }) {
+  const prescription = belt ? prescriptions.belt : coach ? prescriptions.coach : prescriptions.authored;
+  const storageKey = belt ? `${STORAGE_KEY}-coach-belt` : coach ? `${STORAGE_KEY}-coach` : STORAGE_KEY;
   const [logs, setLogs] = useState<FixtureLogs>({ sets: [], cardio: [] });
   const [ready, setReady] = useState(false);
   const rejected = useRef(false);

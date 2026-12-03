@@ -163,4 +163,24 @@ test.describe("authored hybrid guided logger", () => {
     await log(2);
     expect((await kinds()).slice(5)).toEqual(["warmup", "warmup"]);
   });
+
+  test("a weighted pull-up's warm-up sets are one card with the lift, added kilograms as given, and no second ramp", async ({ page }) => {
+    const store = `${STORE}-coach-belt`;
+    const logs = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).sets.map((set: { set_kind: string; weight_kg: number }) => [set.set_kind, set.weight_kg]), store);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/dev/logger-preview?variant=authored-coach-belt");
+    await expect(title(page)).toHaveText("Weighted Pull-up");
+    await expect(page.getByTestId("movement-focus-card")).toContainText(/warm-up/i);
+    await page.getByTestId("movement-navigator-open").click();
+    const nav = page.getByTestId("movement-navigator");
+    await expect(nav).toHaveAttribute("aria-hidden", "false");
+    await expect(nav.locator('button[data-testid^="movement-navigator-item-"]')).toHaveText([/Weighted Pull-up/, /Cable Row/]);
+    await page.getByTestId("movement-navigator-close").click();
+    for (let i = 0; i < 5; i++) {
+      await expect(logButton(page)).toBeEnabled();
+      await logButton(page).click();
+      await expect.poll(async () => (await logs()).length).toBe(i + 1);
+    }
+    expect(await logs()).toEqual([["warmup", 10], ["warmup", 10], ["main", 20], ["main", 20], ["main", 20]]);
+  });
 });
