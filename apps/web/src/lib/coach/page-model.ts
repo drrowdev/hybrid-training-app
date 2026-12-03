@@ -110,6 +110,8 @@ export type CoachPageInput = {
   basis?: string | null;
   /** Whether a layout of a week still holds what the athlete has told the coach since it was made (`layoutFits`); every layout holds when this is not given. */
   weekFits?: (layout: WeekLayout) => boolean;
+  /** Where a swim the swimming plan sets in a layout meets what they have told the coach since it was made (`layoutConflicts`): said beside the layout's own warnings; none when this is not given. */
+  weekConflicts?: (layout: WeekLayout) => string[];
   /** The name of a movement from its slug, for a layout's exercises: the catalog's display name; a readable form of the slug when it is not given or has none. */
   movementName?: MovementName;
   /** The runs the athlete told the coach that someone else sets, shown on the run of their day in a layout of the week. */
@@ -153,8 +155,9 @@ export const LAYOUT_NO_LONGER_FITS = "This layout no longer fits what you told t
  * A layout of a week the coach proposed: the layout to look at, what was accepted or declined, or in a line why it is not open. One that a newer layout replaced is not shown, and nor is one left unanswered, or found stale,
  * for a week that is over: the note for that week says what happened in it. The line for a plan that has changed is not the line for words of the athlete's that the layout no longer fits.
  */
-function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[] }): ThreadItem | null {
-  const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, { ...proposal, toldRuns: context.toldRuns }, status, labels.day, context.name) });
+function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[]; conflicts: (layout: WeekLayout) => string[] }): ThreadItem | null {
+  const warnings = [...proposal.warnings, ...context.conflicts(proposal.layout).filter((line) => !proposal.warnings.includes(line))];
+  const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, { ...proposal, warnings, toldRuns: context.toldRuns }, status, labels.day, context.name) });
   const line = (text: string): ThreadItem => ({ kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text });
   if (proposal.status === "superseded") return null;
   if (proposal.status === "approved") return shown("accepted");
@@ -303,7 +306,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const openFor = (entry: StoredWeekProposal): boolean => entry.status === "pending" && weekBasis !== null && entry.basis === weekBasis && entry.detail && fits(entry.layout);
   const asked = accepted ? forWeek.slice(forWeek.indexOf(accepted) + 1).filter(openFor).at(-1) : undefined;
   const laid = laidFor === undefined ? undefined : asked ?? accepted ?? forWeek.at(-1);
-  const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [] }) : null;
+  const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [], conflicts: input.weekConflicts ?? (() => []) }) : null;
   if (laid && laidItem) groups.push({ at: laid.createdAt, items: [laidItem] });
   // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
   if (input.conversation) groups.push(...conversationGroups(input.conversation, input.basis ?? null, labels, { today: input.today, ...(input.movementName ? { name: input.movementName } : {}) }));

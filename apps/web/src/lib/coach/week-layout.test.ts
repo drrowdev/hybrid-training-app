@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { PARTS_RULE_WITH_SPECIALISTS } from "./coach-prompts";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
-import { acceptedLayoutOf, checkLayout, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
-import { roadmap } from "./reply-fixtures";
+import { acceptedLayoutOf, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
+import { intake, roadmap } from "./reply-fixtures";
+import { withSwimPlan } from "./swim-plan";
 import { seedCatalog } from "./seed-catalog";
 import { weekLayout } from "@/app/dev/coach-preview/fixtures";
 
@@ -191,6 +192,25 @@ describe("what a layout is held to", () => {
       const tuesday = (over: Record<string, unknown>) => { const checked = checkLayout(swims(over), facts()); return checked.ok ? checked.layout.days.Tue[0] : null; };
       expect(tuesday({ held: undefined })).toEqual({ modality: "swim", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate", steps: ["Warm-up: 100 m freestyle", "Main set: 20 × 50 m freestyle, steady, rest 25 s"] });
       expect(tuesday({ modality: "run" })).toEqual({ modality: "run", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate", steps: ["Warm-up: 100 m freestyle", "Main set: 20 × 50 m freestyle, steady, rest 25 s"] });
+    });
+
+    it("is warned of again against what they told the coach since the layout was kept, and the layout still fits: it would be made again with the same swim", () => {
+      const planned = (checkLayout(swims(), facts()) as { layout: WeekLayout }).layout;
+      const absent = { ...intake, unavailable: [{ from: "2027-01-19", until: "2027-01-19", modality: "swim", provenance: "reported" }] };
+      expect(layoutConflicts(planned, head, absent, "2027-01-17")).toEqual(["Tue: your swim plan has a swim on a day you said you cannot train."]);
+      expect(layoutConflicts(planned, head, intake, "2027-01-17")).toEqual([]);
+      const limited = { ...intake, sessionLimits: [{ modality: "swim", maxMinutes: 30, provenance: "reported" }] };
+      expect(layoutConflicts(planned, head, limited, "2027-01-17")).toEqual(["Tue: your swim plan's swim is 45 min, and you said you can fit in 30."]);
+      expect(layoutFits(planned, head, absent, "2027-01-17")).toBe(true);
+      // A swim the coach wrote on the same day goes stale instead, since it can be written again somewhere else.
+      const own = (checkLayout(drafted(week({ Tue: [session("swim", 40, "easy")] })), facts()) as { layout: WeekLayout }).layout;
+      expect(layoutFits(own, head, absent, "2027-01-17")).toBe(false);
+    });
+
+    it("is not an answer when the coach said nothing of its own: the plan's swims alone are no layout, and with a reason they are", () => {
+      const empty = (reasons: string[]) => withSwimPlan(drafted(week({ Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] }), reasons), { sessions: [{ day: "Tue", date: "2027-01-19", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate", lines: ["Warm-up: 100 m freestyle"] }] });
+      expect(refusedWith(empty([]))).toEqual(["The layout has no sessions and no reason for it."]);
+      expect(checkLayout(empty(["No sessions of mine this week."]), facts()).ok).toBe(true);
     });
 
     it("is never read from what the coach wrote: the mark is not in a reply, and a plain swim with the mark kept off the draft has none", () => {

@@ -1,4 +1,4 @@
-import { formatSwimDistance, type SwimStroke, type SwimWorkout } from "@hta/domain";
+import { formatSwimDistance, SWIM_COURSE_VERSION, type SwimStroke, type SwimWorkout } from "@hta/domain";
 import { SWIM_STROKE_LABEL, swimFocusTitle } from "@/lib/swim/presentation";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { MAX_STEPS, readSteps } from "./layout-detail";
@@ -20,9 +20,10 @@ const EFFORT: Record<string, string> = { easy: "easy", steady: "steady", brisk: 
 const isIssued = (value: unknown): value is SwimWorkout =>
   isRow(value) && value["kind"] === "swim_workout" && Array.isArray(value["sections"]) && isRow(value["snapshot"]) && isRow(value["snapshot"]["course"]) && isRow(value["budget"]);
 
-/** The minutes the swimming plan gives the swim: the time the athlete set for it, else what the plan estimates, else the least it takes (the stated rest and the turnarounds). Never a figure the plan does not hold. */
+/** The minutes the swimming plan gives the swim: the time the athlete set for it, else what the plan estimates, else the least it takes (the stated rest and the turnarounds). Never a figure the plan does not hold: an imported course has no time budget, whatever an older import kept in it. */
 function minutesOf(workout: SwimWorkout): number {
-  const { minutes, accountedMs } = workout.budget;
+  const { accountedMs } = workout.budget;
+  const minutes = workout.snapshot.versions.generator === SWIM_COURSE_VERSION ? null : workout.budget.minutes;
   const raw = minutes ?? (workout.estimatedMs !== null ? Math.ceil(workout.estimatedMs / 60_000) : Math.ceil(accountedMs / 60_000));
   return Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, Number.isFinite(raw) ? raw : MIN_SESSION_MINUTES));
 }

@@ -239,6 +239,16 @@ describe("laying out the coming week on request", () => {
       expect(item.warnings).toContain("Swimming: nothing laid out, and the plan has 80 min this week.");
     });
 
+    it("is not a layout when the coach said nothing of its own: the plan's swims alone are refused and paid for, and with a reason they are made", async () => {
+      const nothing = (reasons: string[]) => async () => result(answer({ Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] }, reasons));
+      const silent = await setup({ export: withPlan(), reply: nothing([]) });
+      expect(await weekLayoutRequest(silent.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+      expect(proposals(silent.tables)).toHaveLength(0);
+      const explained = await setup({ export: withPlan(), reply: nothing(["Nothing of mine this week."]) });
+      expect(await weekLayoutRequest(explained.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(swimsIn(itemOf(explained.tables).layout).map((swim) => swim.day)).toEqual(["Wed", "Sat"]);
+    });
+
     it("is the swims still to come in a week that has begun: today's, and not those of the days that have gone", async () => {
       const remaining = answer({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 60)], Fri: [session("run", 45, "hard")], Sat: [session("run", 45, "easy"), session("swim", 40, "easy")] });
       const midweek = await setup({ export: { ...syntheticExport({ asOf: "2027-01-20" }), ...swimPlanRows({ start: WEEK, weekdays: [1, 3, 5] }) }, reply: async () => result(remaining) });

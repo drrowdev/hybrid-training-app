@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { swimPlanRows } from "./swim-plan-fixtures";
 import { swimPlanWeek, withSwimPlan } from "./swim-plan";
+import { SWIM_COURSE_VERSION } from "@hta/domain";
 import type { DraftLayout } from "./week-layout";
 
 const WEEK = "2027-01-18";
@@ -78,6 +79,9 @@ describe("the swims of the athlete's swimming plan in a week", () => {
     const all = rows({ start: WEEK, weekdays: [2, 5], budget: 60 });
     expect(week(all)!.sessions[0]!.minutes).toBe(60);
     const [tuesday, friday] = all.swim_workouts;
+    // An imported course has no time budget, whatever an older import kept in it.
+    const imported = (workout: typeof tuesday) => ({ ...workout!, definition: { ...workout!.definition, issued: { ...workout!.definition.issued, snapshot: { ...workout!.definition.issued.snapshot, versions: { ...workout!.definition.issued.snapshot.versions, generator: SWIM_COURSE_VERSION } }, budget: { minutes: 60, accountedMs: 25 * 60_000 } } } });
+    expect(week({ ...all, swim_workouts: [imported(tuesday), friday!] })!.sessions.map((swim) => swim.minutes)).toEqual([25, 60]);
     const issued = (workout: typeof tuesday, budget: Record<string, unknown>, estimatedMs: number | null) => ({ ...workout!, definition: { ...workout!.definition, issued: { ...workout!.definition.issued, budget, estimatedMs } } });
     const bounded = week({ ...all, swim_workouts: [issued(tuesday, { minutes: null, accountedMs: 20 * 60_000 + 1 }, null), issued(friday, { minutes: null, accountedMs: 900_000 }, 31 * 60_000)] })!;
     expect(bounded.sessions.map((swim) => swim.minutes)).toEqual([21, 31]);

@@ -316,6 +316,24 @@ function mentions(text: string, trigger: Trigger): boolean {
 }
 
 /**
+ * Where a swim the swimming plan sets meets what the athlete stated: on a day they said they cannot train, or longer than a limit they gave. The swim is the plan's and not the coach's to move, so a layout is not refused for it
+ * (the coach could not answer a refusal) and is warned of, by day (DC-K4: what they said is not overruled, and not hidden). It is read again against what they have said since a layout was kept, since a layout holds the swim as it was.
+ */
+export function planSwimConflicts(layout: WeekLayout, facts: Pick<LayoutFacts, "unavailable" | "sessionLimits">): string[] {
+  const out: string[] = [];
+  DAYS.forEach((day, index) => {
+    const date = addDaysToYmd(layout.weekStart, index);
+    for (const session of layout.days[day]) {
+      if (session.setBy !== "swim_plan") continue;
+      if (unavailableOn(facts.unavailable, "swim", date)) out.push(`${day}: your swim plan has a swim on a day you said you cannot train.`);
+      const limit = limitOn(facts.sessionLimits, "swim", day);
+      if (limit !== null && session.minutes > limit) out.push(`${day}: your swim plan's swim is ${session.minutes} min, and you said you can fit in ${limit}.`);
+    }
+  });
+  return out;
+}
+
+/**
  * The conventions a layout is read against, as warnings and never refusals. Those with no source say so and say both figures: a modality far from the plan week's minutes (by more than 15% of the plan's or 15 minutes,
  * whichever is more), a week more than 10% over the plan's, a session of more than 240 minutes, more than three sessions in a day, and the planner's own checks of one week's spacing, which are kept to the ones that need
  * nothing the layout does not hold: hard sessions on consecutive days, two that are not easy in one day, more than two hard in the week, and no rest day. The runs someone else sets are in the plan's minutes and not the
@@ -352,11 +370,6 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
     for (const session of sessions) {
       if (session.minutes > LONG_SESSION_MINUTES) out.push(`${day}: a ${session.modality} session of ${session.minutes} min, longer than ${LONG_SESSION_MINUTES}.`);
       const date = addDaysToYmd(layout.weekStart, index);
-      if (session.setBy === "swim_plan") {
-        if (unavailableOn(facts.unavailable ?? [], "swim", date)) out.push(`${day}: your swim plan has a swim on a day you said you cannot train.`);
-        const limit = limitOn(facts.sessionLimits ?? [], "swim", day);
-        if (limit !== null && session.minutes > limit) out.push(`${day}: your swim plan's swim is ${session.minutes} min, and you said you can fit in ${limit}.`);
-      }
       for (const trigger of facts.avoid ?? []) {
         if ((trigger.from !== undefined && trigger.from > date) || (trigger.until !== undefined && trigger.until < date)) continue;
         const words = [session.title, ...(session.note !== undefined ? [session.note] : []), ...(session.steps ?? []), ...partTexts(session.parts ?? [])];
@@ -364,6 +377,7 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
       }
     }
   });
+  out.push(...planSwimConflicts(layout, { unavailable: facts.unavailable ?? [], sessionLimits: facts.sessionLimits ?? [] }));
   const catalog = facts.catalog;
   if (catalog) {
     const names = new Map(catalog.map((entry) => [entry.slug, entry.displayName]));
@@ -502,7 +516,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
     });
     days[day] = built;
   }
-  if (DAYS.every((day) => days[day].length === 0) && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The layout has no sessions and no reason for it.");
+  if (DAYS.every((day) => days[day].every((session) => session.setBy === "swim_plan")) && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The layout has no sessions and no reason for it.");
   if (reasons.length === 0 && JSON.stringify(days).length > MAX_LAYOUT_BYTES) reasons.push("The layout is too long to keep.");
   if (reasons.length > 0) return { ok: false, reasons };
   const layout: WeekLayout = { weekStart: facts.weekStart, days, reasons: draft.reasons };
@@ -546,6 +560,11 @@ export function layoutSlugs(layout: WeekLayout): string[] {
 export function layoutFits(layout: WeekLayout, head: Parameters<typeof statedFactsOf>[0], intake: Record<string, unknown>, from: string, catalog?: readonly CatalogMovement[]): boolean {
   const avoid = avoidFromIntake(intake, from).map((trigger) => ({ ...trigger, from: trigger.from !== undefined && trigger.from > from ? trigger.from : from }));
   return checkLayout(layout, { weekStart: layout.weekStart, ...statedFactsOf(head, intake, from), ...(catalog ? { catalog, avoid } : {}) }).ok;
+}
+
+/** Where a swim the swimming plan sets in a kept layout meets what the athlete has stated since (`planSwimConflicts`), for the days from `from`: the layout does not go stale for it, since it would be made again with the same swim, so it is said. */
+export function layoutConflicts(layout: WeekLayout, head: Parameters<typeof statedFactsOf>[0], intake: Record<string, unknown>, from: string): string[] {
+  return planSwimConflicts(layout, statedFactsOf(head, intake, from));
 }
 
 /**
