@@ -251,12 +251,12 @@ describe("a load the record does not back (DC-K4: a warning, never a block)", ()
     return checked.ok ? checked.warnings : null;
   };
 
-  it("warns of a load more than a tenth over the heaviest set logged, with both figures and that the tenth has no source, and not at the tenth or below it", () => {
+  it("warns of a load more than a tenth over the heaviest set logged, with both figures, and not at the tenth or below it", () => {
     const [warning, ...more] = warnings(111)!;
     expect(more).toEqual([]);
     expect(warning).toContain("111 kg");
     expect(warning).toContain("100 kg");
-    expect(warning).toContain("no source");
+    expect(warning).not.toContain("no source");
     expect(warnings(110)).toEqual([]);
     expect(warnings(100)).toEqual([]);
     // Exactly a tenth over is not over it: 22 kg against a heaviest set of 20.

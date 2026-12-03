@@ -138,16 +138,16 @@ export function loadKg(load: string | undefined): number | null {
   return match ? Number(match[1]!.replace(",", ".")) : null;
 }
 
-/** How far over the heaviest working set logged a load in kilograms may be before it is warned of: a convention with no source. */
+/** How far over the heaviest working set logged a load in kilograms may be before it is warned of: a threshold with no source. */
 export const LOAD_SLACK = 0.1;
 
 const kgText = (kg: number): string => String(Math.round(kg * 100) / 100);
 
 /**
  * The loads in kilograms that the athlete's record does not back: for each movement, its heaviest load among the parts given, when the movement has no working set logged in the window or the load is more than a tenth over
- * the heaviest set logged of it. Each line names the movement and both figures. The first is a statement about the record and stands as it is; the second is a convention, and says it has no source. Nothing is said of a load that is not in kilograms.
+ * the heaviest set logged of it. Each line names the movement and both figures, and says nothing of what the load should be.
  */
-export function loadWarnings(parts: readonly CoachPart[], done: LastDoneMap, name: (slug: string) => string, weeks: number, convention: string): string[] {
+export function loadWarnings(parts: readonly CoachPart[], done: LastDoneMap, name: (slug: string) => string, weeks: number): string[] {
   const heaviest = new Map<string, number>();
   for (const movement of movementsOf(parts)) {
     const kg = loadKg(movement.load);
@@ -157,7 +157,7 @@ export function loadWarnings(parts: readonly CoachPart[], done: LastDoneMap, nam
   for (const [slug, kg] of heaviest) {
     const last = Object.prototype.hasOwnProperty.call(done, slug) ? done[slug] : undefined;
     if (!last) out.push(`${name(slug)}: ${kgText(kg)} kg, and no logged sets of it in the last ${weeks} weeks.`);
-    else if (kg > last.heaviestKg * (1 + LOAD_SLACK)) out.push(`${name(slug)}: ${kgText(kg)} kg, over ${LOAD_SLACK * 100}% above the heaviest set logged in ${weeks} weeks, ${kgText(last.heaviestKg)} kg ${convention}.`);
+    else if (kg > last.heaviestKg * (1 + LOAD_SLACK)) out.push(`${name(slug)}: ${kgText(kg)} kg, over ${LOAD_SLACK * 100}% above the heaviest set logged in ${weeks} weeks, ${kgText(last.heaviestKg)} kg.`);
   }
   return out;
 }

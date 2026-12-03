@@ -1,5 +1,6 @@
 import { COACH_PROGRAM_ID } from "@hta/domain";
 import { addDaysToYmd, daysBetweenYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
+import type { DoneSession } from "./done-before";
 import type { GarminModality } from "./garmin-modality";
 import type { FusedSession } from "./load-fusion";
 import { DAYS, type Day, type Intensity, type Modality } from "./plan-eval";
@@ -29,11 +30,26 @@ export function livedByDay(sessions: readonly FusedSession[], from: string, to: 
   return out;
 }
 
-/** What the athlete did on the days of the week already gone by, by kind in minutes: the days before `today` in the week starting `weekStart`, those with something in them. Measured from their record. */
-export function livedSoFar(sessions: readonly FusedSession[], weekStart: string, today: string): { day: Day; date: string; did: Partial<Record<Modality, number>> }[] {
+/**
+ * What the athlete did on the days of the week already gone by: the days before `today` in the week starting `weekStart`, those with something in them. By kind in minutes for the day (`did`), and each session on its own
+ * (`sessions`, by kind and then the longest first, since the record holds no start time): two runs on a day are two runs. Measured from their record.
+ */
+export function livedSoFar(sessions: readonly FusedSession[], weekStart: string, today: string): { day: Day; date: string; did: Partial<Record<Modality, number>>; sessions: DoneSession[] }[] {
   if (today <= weekStart) return [];
-  const lived = livedByDay(sessions, weekStart, addDaysToYmd(today, -1));
-  return [...lived.keys()].sort().map((date) => ({ day: dayOf(date), date, did: Object.fromEntries(MODALITIES.filter((modality) => lived.get(date)![modality]).map((modality) => [modality, Math.round(lived.get(date)![modality]!)])) }));
+  const to = addDaysToYmd(today, -1);
+  const lived = livedByDay(sessions, weekStart, to);
+  const each = new Map<string, DoneSession[]>();
+  for (const session of sessions) {
+    const modality = PLANNED[session.modality];
+    if (!modality || !(session.minutes >= 0.5) || session.day < weekStart || session.day > to) continue;
+    (each.get(session.day) ?? each.set(session.day, []).get(session.day)!).push({ modality, minutes: Math.round(session.minutes) });
+  }
+  const order = (modality: Modality): number => MODALITIES.indexOf(modality);
+  return [...lived.keys()].sort().map((date) => ({
+    day: dayOf(date), date,
+    did: Object.fromEntries(MODALITIES.filter((modality) => lived.get(date)![modality]).map((modality) => [modality, Math.round(lived.get(date)![modality]!)])),
+    sessions: (each.get(date) ?? []).sort((a, b) => order(a.modality) - order(b.modality) || b.minutes - a.minutes),
+  }));
 }
 
 /** How many of the athlete's latest complete weeks their usual days are read over, at most. */

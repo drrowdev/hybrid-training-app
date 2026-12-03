@@ -44,13 +44,13 @@ describe("the day a session was on, where the athlete lives", () => {
 
   it("puts a session near local midnight on the Sunday it was done and in the week that Sunday ends, when it is read against a layout", () => {
     const sundays = late("America/Los_Angeles");
-    expect(livedSoFar(sundays, "2027-01-11", "2027-01-18")).toEqual([{ day: "Sun", date: "2027-01-17", did: { run: 45 } }]);
+    expect(livedSoFar(sundays, "2027-01-11", "2027-01-18")).toEqual([{ day: "Sun", date: "2027-01-17", did: { run: 45 }, sessions: [{ modality: "run", minutes: 45 }] }]);
     expect(livedSoFar(sundays, "2027-01-18", "2027-01-25")).toEqual([]);
     const read = layoutVsLived(accepted, sundays, "2027-01-18")!;
     expect(read.days.find((entry) => entry.day === "Sun")).toMatchObject({ date: "2027-01-17", did: { run: 45 } });
     expect(read.week["run"]).toEqual({ layout: 125, did: 45 });
     // In UTC it would be a Monday run of the week that has begun: the same session read the other way.
-    expect(livedSoFar(late(null), "2027-01-18", "2027-01-25")).toEqual([{ day: "Mon", date: "2027-01-18", did: { run: 45 } }]);
+    expect(livedSoFar(late(null), "2027-01-18", "2027-01-25")).toEqual([{ day: "Mon", date: "2027-01-18", did: { run: 45 }, sessions: [{ modality: "run", minutes: 45 }] }]);
   });
 
   it("is the Sunday they usually train on, and not a Monday of the week to come", () => {
@@ -122,13 +122,30 @@ describe("the days the athlete usually trains on", () => {
 });
 
 describe("what they did on the days of the week already gone by", () => {
-  it("is by day in minutes by kind, for the days before today, and nothing before the week has begun", () => {
+  it("is by day in minutes by kind, and each session on its own, for the days before today, and nothing before the week has begun", () => {
     expect(livedSoFar(sessions, LAST, "2027-01-14")).toEqual([
-      { day: "Mon", date: "2027-01-11", did: { strength: 65 } },
-      { day: "Tue", date: "2027-01-12", did: { swim: 40 } },
-      { day: "Wed", date: "2027-01-13", did: { run: 40 } },
+      { day: "Mon", date: "2027-01-11", did: { strength: 65 }, sessions: [{ modality: "strength", minutes: 65 }] },
+      { day: "Tue", date: "2027-01-12", did: { swim: 40 }, sessions: [{ modality: "swim", minutes: 40 }] },
+      { day: "Wed", date: "2027-01-13", did: { run: 40 }, sessions: [{ modality: "run", minutes: 40 }] },
     ]);
     expect(livedSoFar(sessions, LAST, LAST)).toEqual([]);
+  });
+
+  it("keeps two runs on a day as two sessions, the longest first, with the day's minutes the sum of them", () => {
+    const runs = ["2027-01-13T05:30:00Z", "2027-01-13T16:00:00Z"].map((started_at, index) => ({ garmin_activity_id: 10 + index, started_at, sport: "running", duration_s: (index === 0 ? 25 : 43) * 60 }));
+    const twice = fusedSessions({ ...raw, exported_at: "2027-01-14T18:00:00Z", sessions: [], set_logs: [], garmin_activities: runs });
+    expect(livedSoFar(twice, LAST, "2027-01-14")).toEqual([{ day: "Wed", date: "2027-01-13", did: { run: 68 }, sessions: [{ modality: "run", minutes: 43 }, { modality: "run", minutes: 25 }] }]);
+    // Varying one input: the same minutes in one run are one session.
+    const once = fusedSessions({ ...raw, exported_at: "2027-01-14T18:00:00Z", sessions: [], set_logs: [], garmin_activities: [{ ...runs[0], duration_s: 68 * 60 }] });
+    expect(livedSoFar(once, LAST, "2027-01-14")[0]).toMatchObject({ did: { run: 68 }, sessions: [{ modality: "run", minutes: 68 }] });
+  });
+
+  it("orders the sessions of a day by kind and leaves out what rounds to no minute and kinds the plan has none for", () => {
+    const day = "2027-01-13";
+    const mixed = [
+      { date: day, day, modality: "swim" as const, minutes: 30 }, { date: day, day, modality: "strength" as const, minutes: 20 }, { date: day, day, modality: "walk" as const, minutes: 50 }, { date: day, day, modality: "run" as const, minutes: 0.3 },
+    ];
+    expect(livedSoFar(mixed, LAST, "2027-01-14")[0]!.sessions).toEqual([{ modality: "strength", minutes: 20 }, { modality: "swim", minutes: 30 }]);
   });
 });
 

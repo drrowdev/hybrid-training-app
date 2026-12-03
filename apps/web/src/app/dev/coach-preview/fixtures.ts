@@ -209,7 +209,7 @@ export const toldRuns: ToldRun[] = [
 ];
 
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false): WeekLayoutView =>
-  weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength is 120 min in the layout against 150 in the plan week (a convention with no source)."], unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+  weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength: 120 min laid out, and the plan has 150 min this week."], unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 /** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
 export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {

@@ -398,10 +398,7 @@ export function weekLayoutView(
     date: addDays(layout.weekStart, index),
     dateLabel: day(addDays(layout.weekStart, index)),
     done: extra.done && addDays(layout.weekStart, index) < extra.done.from
-      ? MODALITIES.flatMap(({ key, label }) => {
-        const minutes = extra.done!.days.find((entry) => entry.date === addDays(layout.weekStart, index))?.did[key];
-        return minutes ? [{ modality: key, label, minutes }] : [];
-      })
+      ? (extra.done.days.find((entry) => entry.date === addDays(layout.weekStart, index))?.sessions ?? []).map(({ modality, minutes }) => ({ modality, label: MODALITY_LABEL[modality], minutes }))
       : null,
     sessions: layout.days[entry].map((session) => ({
       modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, note: session.note ?? null,
