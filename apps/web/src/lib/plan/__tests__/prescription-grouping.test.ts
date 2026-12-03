@@ -155,6 +155,7 @@ import {
   describeRowExternalLoad,
   groupByMovementThenKind,
   isSupplementalOnlySection,
+  isWarmupOnlySection,
 } from "../prescription-grouping";
 
 describe("describeRowExternalLoad", () => {
@@ -238,6 +239,16 @@ describe("groupByMovementThenKind", () => {
       item({ kind: "back_off", reps: 8 }),
     ]);
     expect(isSupplementalOnlySection(mixed.movements[0]!)).toBe(false);
+  });
+
+  it("identifies warm-up-only movement sections, which have no work sets of their own", () => {
+    const only = groupByMovementThenKind([item({ kind: "warmup", reps: 8 }), item({ kind: "warmup", reps: 8 })]);
+    expect(isWarmupOnlySection(only.movements[0]!)).toBe(true);
+    const ramp = groupByMovementThenKind([item({ kind: "warmup", reps: 8 }), item({ kind: "main", reps: 5 })]);
+    expect(isWarmupOnlySection(ramp.movements[0]!)).toBe(false);
+    const none = groupByMovementThenKind([item({ kind: "main", reps: 5 })]);
+    expect(isWarmupOnlySection(none.movements[0]!)).toBe(false);
+    expect(isWarmupOnlySection({ ...none.movements[0]!, sets: [], warmups: [] })).toBe(false);
   });
 
   it("groups multi-movement sessions (bodyweight push + pull + squat) by movementId", () => {

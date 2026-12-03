@@ -95,6 +95,13 @@ export function isSupplementalOnlySection(
   );
 }
 
+/** True when a movement has warm-up sets and no working sets: a warm-up drill, or a warm-up of a lift the session has no sets of. */
+export function isWarmupOnlySection(
+  section: MovementPrescriptionSection,
+): boolean {
+  return section.sets.length === 0 && section.warmups.length > 0;
+}
+
 /** Legacy alias — kept so existing imports compile. */
 export type MovementGroupedSections = PlanCardSections;
 

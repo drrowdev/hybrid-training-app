@@ -57,7 +57,7 @@ export function readParts(raw: unknown): { parts: CoachPart[]; problems: PartPro
   return { parts, problems };
 }
 
-type Conversion = { parts: AuthoredWorkoutPart[]; problems: PartProblem[] };
+type Conversion = { parts: AuthoredWorkoutPart[]; problems: PartProblem[]; /** The ids of the converted parts that are warm-ups: the builder has no such role, so they are built as accessory work and marked as warm-ups where the plan is written. */ warmupIds: Set<string> };
 
 const SETS_MAX = 20;
 const REPS_MAX = 500;
@@ -99,10 +99,15 @@ export function partsToAuthored(
     };
   };
 
+  const warmupIds = new Set<string>();
   for (const part of parts) {
     if (part.kind === "movement") {
       const converted = movement(part, false);
-      if (converted) out.push({ id: newId(), kind: "movement", movement: converted });
+      if (converted) {
+        const id = newId();
+        out.push({ id, kind: "movement", movement: converted });
+        if (part.role === "warmup") warmupIds.add(id);
+      }
     } else if (part.kind === "circuit") {
       const stations = part.movements.map((station) => movement(station, true)).filter((entry): entry is AuthoredMovement => entry !== null);
       if (!Number.isInteger(part.rounds) || part.rounds < 1 || part.rounds > 20) problems.push({ code: "bad_rounds", detail: part.name });
@@ -131,7 +136,7 @@ export function partsToAuthored(
       });
     }
   }
-  return { parts: out, problems };
+  return { parts: out, problems, warmupIds };
 }
 
 const SET_WORK_SECONDS = 40;

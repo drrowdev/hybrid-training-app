@@ -134,4 +134,33 @@ test.describe("authored hybrid guided logger", () => {
     await expect(page.getByTestId("cardio-log-duration")).toHaveValue("");
     expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).cardio.length, STORE)).toBe(1);
   });
+
+  test("a coach session's warm-up sets are logged as warm-up sets, the lift's own with the lift", async ({ page }) => {
+    const store = `${STORE}-coach`;
+    const kinds = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).sets.map((set: { set_kind: string }) => set.set_kind), store);
+    const log = async (count: number) => {
+      for (let i = 0; i < count; i++) {
+        const before = (await kinds()).length;
+        await expect(logButton(page)).toBeEnabled();
+        await logButton(page).click();
+        await expect.poll(async () => (await kinds()).length).toBe(before + 1);
+      }
+    };
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/dev/logger-preview?variant=authored-coach");
+    await expect(title(page)).toHaveText("Bench Press");
+    await expect(page.getByTestId("movement-focus-card")).toContainText(/warm-up/i);
+    await page.getByTestId("movement-navigator-open").click();
+    const nav = page.getByTestId("movement-navigator");
+    await expect(nav).toHaveAttribute("aria-hidden", "false");
+    await expect(nav.locator('button[data-testid^="movement-navigator-item-"]')).toHaveText([/Bench Press/, /Band External Rotation/, /Cable Row/]);
+    await page.getByTestId("movement-navigator-close").click();
+    await log(5);
+    expect(await kinds()).toEqual(["warmup", "warmup", "main", "main", "main"]);
+    await expect(title(page)).toHaveText("Band External Rotation");
+    await expect(page.getByTestId("movement-focus-card")).toContainText(/warm-up/i);
+    await page.getByRole("button", { name: /^Increase weight/i }).first().click();
+    await log(2);
+    expect((await kinds()).slice(5)).toEqual(["warmup", "warmup"]);
+  });
 });

@@ -61,6 +61,7 @@ describe("coach session parts", () => {
     expect(converted.problems).toEqual([]);
     const movements = converted.parts.map((part) => (part.kind === "movement" ? part.movement : null));
     expect(movements.map((movement) => [movement?.role, movement?.restSeconds])).toEqual([["accessory", 60], ["accessory", 30], ["main", 180]]);
+    expect(converted.warmupIds).toEqual(new Set([converted.parts[0]!.id, converted.parts[1]!.id]));
     const workout = { id: next(), name: "Monday", weekday: 0, parts: converted.parts };
     const definition: AuthoredProgramDefinition = { version: 2, activity: "hybrid", name: "Coach week", weeks: [{ type: "Build", sets: "3", reps: "5", pct: 75 }], workouts: [workout] };
     expect(authoredProgramSchema.safeParse(definition).success).toBe(true);

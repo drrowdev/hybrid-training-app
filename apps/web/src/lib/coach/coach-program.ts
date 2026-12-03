@@ -1,4 +1,4 @@
-import { COACH_PROGRAM_ID, compileAuthoredWorkout } from "@hta/domain";
+import { COACH_PROGRAM_ID, compileAuthoredWorkout, isSystemLoadMovementSlug } from "@hta/domain";
 import type { Prescription } from "@hta/db";
 import { workoutClassification } from "../programs/classification";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
@@ -58,6 +58,26 @@ type Place = { weekStart: string; day: Day; dayIndex: number; weekIndex: number;
 /** What a row of the program says of the session it is, beyond the coach's own: it records what the athlete did, or stands for a run someone else sets. */
 type Basis = { recorded?: true; setElsewhere?: true };
 
+/**
+ * The items of a session with its warm-up parts as warm-up sets. The builder has no warm-up role, so a warm-up part is built as accessory work and is made a warm-up here, which is what the logger and the plan read:
+ * a warm-up set is not one the athlete must log, is not counted as work and is not what a lift was last done at. A warm-up of a lift the session has a main part of takes that part's identity, as the warm-ups the app makes
+ * for a main lift do, so that the logger shows it with the lift and the app does not add a ramp of its own to the one the coach wrote. A warm-up of a movement whose load counts the athlete's bodyweight stays as it was built, since a warm-up of that kind is
+ * read against the bodyweight the coach did not give a load for.
+ */
+function withWarmups(items: Prescription["items"], converted: ReturnType<typeof partsToAuthored>): Prescription["items"] {
+  if (converted.warmupIds.size === 0) return items;
+  const mainOf = new Map<string, NonNullable<Prescription["items"][number]["meta"]>>();
+  for (const item of items) {
+    if (item.kind === "main" && !item.circuit && item.meta && !mainOf.has(item.movementId)) mainOf.set(item.movementId, item.meta);
+  }
+  return items.map((item) => {
+    const partId = item.meta?.authoredPartId;
+    if (typeof partId !== "string" || !converted.warmupIds.has(partId) || isSystemLoadMovementSlug(item.movementSlug)) return item;
+    const main = mainOf.get(item.movementId);
+    return { ...item, kind: "warmup" as const, meta: { ...item.meta, ...(main ? { authoredPartId: main.authoredPartId, authoredMovementId: main.authoredMovementId } : {}) } };
+  });
+}
+
 /** One session of the coach's as a workout the app can run: its exercises converted by the app's own range and load rules. A session that cannot be built says why and is not guessed. */
 function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place, catalog: readonly CatalogMovement[], basis: Basis = {}): { row?: CoachProgramRow; issues: CoachProgramIssue[] } {
   const issues: CoachProgramIssue[] = [];
@@ -69,7 +89,7 @@ function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place
   try { compiled = compileAuthoredWorkout({ id: at.ref, name: at.title, weekday: at.dayIndex, parts: converted.parts }, catalog); }
   catch (error) { return { issues: [...issues, { where: at.ref, code: "cannot_compile", detail: error instanceof Error ? error.message : "The session could not be built." }] }; }
   const prescription: Prescription = {
-    items: compiled.items,
+    items: withWarmups(compiled.items, converted),
     meta: { coachSession: { weekStart: at.weekStart, day: at.day, minutes: session.minutes, intensity: session.intensity, modality: session.modality, ...basis, ...(at.proposalId ? { proposalId: at.proposalId } : {}) } },
     programRef: at.ref,
   };

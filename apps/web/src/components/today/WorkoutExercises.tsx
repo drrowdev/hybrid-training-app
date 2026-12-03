@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import { authoredLoadDisplay } from "@hta/domain";
 import type { PrescriptionItem } from "@hta/db";
-import { collapseIdenticalSetItems, groupByMovementThenKind, isSupplementalOnlySection, type PrescriptionMovementRow } from "@/lib/plan/prescription-grouping";
+import { collapseIdenticalSetItems, groupByMovementThenKind, isSupplementalOnlySection, isWarmupOnlySection, type PrescriptionMovementRow } from "@/lib/plan/prescription-grouping";
 import { segmentSupersetRows, circuitNameOfRow } from "@/lib/plan/superset-grouping";
 import { extractRoundCircuits, type RoundCircuit } from "@/lib/plan/circuit-rounds";
 import { estimateSessionMinutes } from "@/lib/sessions/estimate-duration";
@@ -148,8 +148,9 @@ export function WorkoutExercises({ items, detailed = false, loadContext, onRemov
   const { circuits, rest } = extractRoundCircuits(items);
   const groups = groupByMovementThenKind(rest);
   const authored = items.some((item) => typeof item.meta?.authoredPartId === "string");
+  // A movement with only warm-up sets is a warm-up and not a main lift: it is under Warm-up, where the working lifts' own warm-up sets are in the detailed view.
   const rows = (supplemental: boolean) => groups.movements.filter((group) =>
-    isSupplementalOnlySection(group) === supplemental && (!detailed || group.sets.length > 0))
+    !isWarmupOnlySection(group) && isSupplementalOnlySection(group) === supplemental && (!detailed || group.sets.length > 0))
     .map((group) => ({ ...group, items: group.sets.length ? group.sets.map((set) => set.item) : group.warmups }));
   const rankOfRows = (list: PrescriptionMovementRow[]) => authored && list.length
     ? Math.min(...list.flatMap((row) => row.items).map((item) => itemRank(items, item)))
@@ -161,6 +162,9 @@ export function WorkoutExercises({ items, detailed = false, loadContext, onRemov
   if (detailed) {
     const warmups = groups.movements.filter((group) => group.warmups.length > 0).map((group) => ({ ...group, items: group.warmups }));
     add(rankOfRows(warmups), <Group key="warmup" title="Warm-up" rows={warmups} detailed />);
+  } else {
+    const drills = groups.movements.filter(isWarmupOnlySection).map((group) => ({ ...group, items: group.warmups }));
+    add(rankOfRows(drills), <Group key="warmup" title="Warm-up" rows={drills} loadContext={loadContext} onRemove={onRemove} />);
   }
   const main = rows(false);
   const supplemental = rows(true);
