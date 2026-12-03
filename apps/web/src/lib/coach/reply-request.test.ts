@@ -482,8 +482,16 @@ describe("accepting the coach's layout of a week", () => {
     it("adds the week to the plan first, tells the page what was added, and then marks it approved", async () => {
       const { deps, write, proposalId, tables } = await writing(written);
       expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { added: written.added, notAdded: written.notAdded } } });
-      expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17" });
+      expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17", rules: [] });
       expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+    });
+
+    it("gives the writer what the athlete has told the coach of how their watch's sports are to be read", async () => {
+      const { deps, write, proposalId, store } = await writing(written);
+      const state = (await store.state())!;
+      await store.saveState({ intake: { ...state.intake, watchClassification: [{ provenance: "reported", sport: "indoor_cardio", otherwise: "strength", classes: [] }] } });
+      expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+      expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17", rules: [{ sport: "indoor_cardio", otherwise: "strength", classes: [] }] });
     });
 
     it("leaves it pending, and says what to confirm, when the athlete is asked first; confirming adds it and passes only what the athlete confirmed", async () => {
@@ -495,14 +503,14 @@ describe("accepting the coach's layout of a week", () => {
       expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
       const confirm = { replaceBlockId: review.replacesBlockId, acceptOverlap: true, revision: review.revision };
       expect((await applyRequest(deps, { proposalId, confirm: { ...confirm, other: "x" } })).body.kind).toBe("applied");
-      expect(write).toHaveBeenLastCalledWith({ proposalId, layout, today: "2027-01-17", confirm });
+      expect(write).toHaveBeenLastCalledWith({ proposalId, layout, today: "2027-01-17", rules: [], confirm });
       expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
     });
 
     it("does not take a confirmation that is not one: a block that is not an id, an overlap not accepted outright, a revision that is not text", async () => {
       const { deps, write, proposalId } = await writing(written);
       await applyRequest(deps, { proposalId, confirm: { replaceBlockId: "latest", acceptOverlap: "yes", revision: "latest" } });
-      expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17", confirm: {} });
+      expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17", rules: [], confirm: {} });
     });
 
     it("is not marked, and says it could not be added, when the write failed; asking again tries again", async () => {

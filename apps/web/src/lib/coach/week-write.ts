@@ -2,7 +2,8 @@ import type { Prescription } from "@hta/db";
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { planForwardOnlyRewrite } from "../platform/forward-rewrite";
 import { prescriptionCarriesUserState } from "../sessions/prescription-mutations";
-import { weekToRows, type CoachProgramRow, type WeekSkip } from "./coach-program";
+import { weekToRows, type CoachProgramRow, type RecordedSession, type WeekSkip } from "./coach-program";
+import type { WatchRule } from "./garmin-modality";
 import type { Modality } from "./plan-eval";
 import type { CatalogMovement } from "./session-parts";
 import type { WeekLayout } from "./week-layout";
@@ -61,20 +62,29 @@ export function planWeekWrite(input: {
   today: string;
   catalog: readonly CatalogMovement[];
   proposalId?: string;
+  /** What the athlete did on the days of the week that have gone, to be recorded in the program. */
+  recorded?: readonly RecordedSession[];
+  /** The movement a run, ride or row is recorded on, by kind. */
+  cardioSlug?: (modality: "run" | "bike" | "row") => string | undefined;
 }): WeekWriteDecision {
   const { layout, block, today } = input;
   const startedOn = block ? mondayOfYmd(block.startedOn) : layout.weekStart;
   const weekIndex = daysBetweenYmd(startedOn, layout.weekStart) / 7;
   if (!Number.isInteger(weekIndex) || weekIndex < 0) return { status: "before_start", skipped: [] };
-  const { rows, skipped } = weekToRows(layout, { today, catalog: input.catalog, weekIndex, ...(input.proposalId ? { proposalId: input.proposalId } : {}) });
-  const days = daysBetweenYmd(startedOn, today);
+  const made = weekToRows(layout, { today, catalog: input.catalog, weekIndex, ...(input.proposalId ? { proposalId: input.proposalId } : {}), ...(input.recorded ? { recorded: input.recorded } : {}), ...(input.cardioSlug ? { cardioSlug: input.cardioSlug } : {}) });
+  const { skipped } = made;
+  // A day that has gone is written only as a record of what was done on it, once: a day that has a session in the program already is left as it is, and nothing here replaces or removes one.
+  const rows = made.rows.filter((row) => row.date >= today);
   const mine = input.existing.filter((row) => row.week_index === weekIndex);
+  const recordedDays = new Set(mine.map((row) => row.day_index));
+  const goneRows = made.rows.filter((row) => row.date < today && !recordedDays.has(row.day_index));
+  const days = daysBetweenYmd(startedOn, today);
   const rewrite = planForwardOnlyRewrite({
     currentWeekIndex: Math.floor(days / 7), currentDayIndex: ((days % 7) + 7) % 7, writeWeeks: weekIndex + 1,
     existingFuture: mine.map((row) => ({ id: row.id, weekIndex: row.week_index, dayIndex: row.day_index, slot: row.slot, role: row.role, programRef: row.prescription.programRef, touched: touched(row) })),
     newSessions: rows.map((row) => ({ weekIndex: row.week_index, dayIndex: row.day_index, slot: row.slot, role: row.role, programRef: row.ref })),
   });
-  const insertions = rewrite.insertIndices.map((index) => rows[index]!);
+  const insertions = [...rewrite.insertIndices.map((index) => rows[index]!), ...goneRows];
   const deletions = mine.filter((row) => rewrite.deleteIds.includes(row.id));
   if (insertions.length === 0 && deletions.length === 0) return { status: "nothing", skipped };
   const left = input.existing.filter((row) => !rewrite.deleteIds.includes(row.id));
@@ -117,7 +127,7 @@ export type WeekWriteConfirm = { replaceBlockId?: string; acceptOverlap?: boolea
 
 /** Writes an accepted week into the athlete's plan, with the athlete's own client. A week is written once, by the proposal it was accepted from. */
 export type WeekWriter = {
-  write(args: { proposalId: string; layout: WeekLayout; today: string; confirm?: WeekWriteConfirm }): Promise<WeekWriteOutcome>;
+  write(args: { proposalId: string; layout: WeekLayout; today: string; confirm?: WeekWriteConfirm; rules?: readonly WatchRule[]; now?: Date }): Promise<WeekWriteOutcome>;
 };
 
 /** What of the layout the plan does not carry, by kind: past days are not counted, since they were not on offer. */

@@ -6,7 +6,8 @@
  * signed-in athletes. It checks that a ride and a run the coach planned are done by the activities of their day and sport, with the figures of the activity and what the session is worth to the plan; that a session that
  * holds anything else than one cardio part, a day still to come, a watch activity under the minimum and an activity of another sport are left alone; that a second pass writes nothing; that a session the athlete logged by
  * hand is the one marked, and no second is made; that a pass that failed part of the way is finished by the next and writes nothing twice, with the minutes a session was left without filled in; that a session put in Trash is
- * not made again; and that another athlete cannot read or write any of it.
+ * not made again; that a week accepted part-way through records the days gone by (a logged lift linked to its row, two Garmin runs marked done by the pass, Runna's run held for its day, nothing written twice when it is
+ * accepted again); and that another athlete cannot read or write any of it.
  *
  * What it runs, and what it does not. Run for real: `weekWriter`, `plannedCardioOf`, `matchWatch`, `runMatch`, `matchWriter`, `workoutWriter`'s `startSession` and `setDuration`, `linkStamp`, `reconcileCompletedProgram`, and the
  * database's own policies, triggers and completion function. The completion the logger's action makes is made here with the same RPC and the same program reconciliation (`completeSessionResult` itself needs the Next
@@ -332,6 +333,54 @@ try {
   assert.equal(await direct.link(second["id"] as string, watchSessionIdOf(9521)), "taken");
   assert.equal(byTitle(await planned(twice), "Long ride")["completed_session_id"], null);
   say("a session already held by a planned session: not held by a second");
+
+  // 8e. A week accepted part-way through records the days gone by: Monday's logged lift is linked to its row, Wednesday's two Garmin runs are marked done by the pass, the run Runna sets for Friday is held for the watch, and accepting again adds nothing twice.
+  const mid = randomUUID();
+  await database`INSERT INTO auth.users(id) VALUES (${mid})`;
+  await database`INSERT INTO public.profiles(id, timezone) VALUES (${mid}, 'Europe/Helsinki') ON CONFLICT (id) DO UPDATE SET timezone = excluded.timezone`;
+  const MID_WEEK = "2026-12-07";
+  const MID_TODAY = "2026-12-10";
+  const MID_NOW = new Date(`${MID_TODAY}T10:00:00Z`);
+  const [benchMovement] = await database<{ id: string }[]>`SELECT id FROM public.movements WHERE user_id IS NULL AND slug = 'bench-press-flat'`;
+  const [lifted] = await database<{ id: string }[]>`INSERT INTO public.sessions(user_id, title, performed_at, completed_at, duration_min) VALUES (${mid}, 'Upper body', '2026-12-07T07:00:00Z', '2026-12-07T08:00:00Z', 60) RETURNING id`;
+  for (const index of [1, 2, 3]) await database`INSERT INTO public.set_logs(session_id, movement_id, set_index, reps, weight_kg) VALUES (${lifted!.id}, ${benchMovement!.id}, ${index}, 5, 90)`;
+  await activity(mid, 9701, "2026-12-09T05:30:00Z", "running", 25, 4_300, [140, 160]);
+  await activity(mid, 9702, "2026-12-09T15:00:00Z", "running", 43, 7_400, [146, 168]);
+  const MID_LAYOUT: WeekLayout = {
+    weekStart: MID_WEEK, reasons: [],
+    days: { ...empty, Thu: [session("strength", "Upper", 45, BENCH)], Fri: [{ modality: "run", title: "Runna run", minutes: 50, intensity: "easy", held: true }] },
+  };
+  const midClient = asClient(database, mid);
+  const midWritten = await weekWriter(midClient, mid).write({ proposalId: randomUUID(), layout: MID_LAYOUT, today: MID_TODAY, rules: [], now: MID_NOW });
+  assert.ok(midWritten.status === "written");
+  assert.deepEqual(midWritten.added!.map((entry) => [entry.date, entry.title]), [["2026-12-10", "Upper"], ["2026-12-11", "Runna run"], ["2026-12-07", "Upper body"], ["2026-12-09", "Running"], ["2026-12-09", "Running"]]);
+  const midRows = await planned(mid);
+  assert.deepEqual(midRows.map((row) => row["title"]), ["Upper body", "Running", "Running", "Upper", "Runna run"]);
+  assert.equal(byTitle(midRows, "Upper body")["completed_session_id"], lifted!.id, "Monday's logged lift is the session its row is done by");
+  assert.equal(byTitle(midRows, "Upper body")["session_modality"], "pure_strength");
+  assert.equal(midRows.filter((row) => row["completed_session_id"] !== null).length, 1);
+  const runnaItems = (byTitle(midRows, "Runna run")["prescription"] as { items: { meta: { modality: string } }[]; meta: { coachSession: Row } });
+  assert.equal(runnaItems.items.length, 1);
+  assert.equal(runnaItems.items[0]!.meta.modality, "run");
+  assert.equal(runnaItems.meta.coachSession["setElsewhere"], true);
+
+  const midPass = await pass(mid, { today: MID_TODAY });
+  assert.ok(midPass.status === "matched");
+  assert.equal(midPass.linked.length, 2);
+  const midAfter = await planned(mid);
+  assert.deepEqual(midAfter.filter((row) => row["title"] === "Running").map((row) => row["completed_session_id"]).sort(), [watchSessionIdOf(9701), watchSessionIdOf(9702)].sort());
+  assert.equal(byTitle(midAfter, "Runna run")["completed_session_id"], null, "the run set for a day to come waits");
+  assert.equal(byTitle(midAfter, "Upper")["completed_session_id"], null);
+  say("accepted mid-week: Monday's lift linked, two Wednesday runs marked done by the pass, Runna's Friday run held for the watch");
+
+  const midAgain = await weekWriter(midClient, mid).write({ proposalId: randomUUID(), layout: MID_LAYOUT, today: MID_TODAY, rules: [], now: MID_NOW });
+  assert.ok(midAgain.status === "written");
+  const midRewritten = await planned(mid);
+  assert.deepEqual(midRewritten.map((row) => row["title"]), ["Upper body", "Running", "Running", "Upper", "Runna run"]);
+  assert.deepEqual(midRewritten.filter((row) => row["completed_session_id"] !== null).map((row) => row["title"]), ["Upper body", "Running", "Running"]);
+  assert.deepEqual(await pass(mid, { today: MID_TODAY }), { status: "none" });
+  assert.equal((await sessionsOf(mid)).length, 3);
+  say("accepted again: each day recorded once, nothing marked twice, no second session");
 
   // 9. Row-level security: another athlete reads and writes none of it, and a pass of theirs touches nothing of A's.
   const theirs = asClient(database, b);

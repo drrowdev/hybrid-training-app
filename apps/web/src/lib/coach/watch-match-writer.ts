@@ -105,23 +105,30 @@ export function matchWriter(own: SupabaseClient, userId: string, logger: Pick<Wo
     },
 
     async link(plannedId, sessionId) {
-      // The minutes come before the link: a session left without them by a pass that failed part of the way is not linked, and the next pass tries again.
-      if (!(await fillMinutes(own, userId, sessionId))) return "failed";
-      // A session that another planned session already holds is not held by this one as well: two passes that paired it differently would otherwise both link it.
-      const holder = await own.from("planned_sessions").select("id").eq("user_id", userId).eq("completed_session_id", sessionId).limit(1);
-      if (holder.error) return "failed";
-      if ((holder.data ?? []).length > 0) return "taken";
-      const updated = await own.from("planned_sessions").update({ completed_session_id: sessionId })
-        .eq("id", plannedId).eq("user_id", userId).is("completed_session_id", null).is("skipped_at", null).select("id");
-      if (updated.error) return "failed";
-      if (!updated.data || updated.data.length === 0) return "taken";
-      // What the session is worth to the plan, and what the program makes of it, are the engine's own work for a finished session that is linked, and are done now and not left to the work that runs after the response:
-      // a failure is logged and not undone, as the logger treats it.
-      await recomputeActualSessionLoad({ supabase: own, sessionId, requireCompleted: false }).catch(logged("coach_watch_match_load"));
-      await reconcileCompletedProgram(own, userId, sessionId).catch(logged("coach_watch_match_program"));
-      return "linked";
+      return linkPlanned(own, userId, plannedId, sessionId);
     },
   };
+}
+
+/**
+ * Marks a planned session done by a session of the athlete's own, with what the session is worth to the plan. The minutes come before the link: a session left without them by a pass that failed part of the way is not linked, and
+ * the next pass tries again. `taken` when the planned session was done, skipped or removed since, or the session is already held by another.
+ */
+export async function linkPlanned(own: SupabaseClient, userId: string, plannedId: string, sessionId: string): Promise<"linked" | "taken" | "failed"> {
+  if (!(await fillMinutes(own, userId, sessionId))) return "failed";
+  // A session that another planned session already holds is not held by this one as well: two passes that paired it differently would otherwise both link it.
+  const holder = await own.from("planned_sessions").select("id").eq("user_id", userId).eq("completed_session_id", sessionId).limit(1);
+  if (holder.error) return "failed";
+  if ((holder.data ?? []).length > 0) return "taken";
+  const updated = await own.from("planned_sessions").update({ completed_session_id: sessionId })
+    .eq("id", plannedId).eq("user_id", userId).is("completed_session_id", null).is("skipped_at", null).select("id");
+  if (updated.error) return "failed";
+  if (!updated.data || updated.data.length === 0) return "taken";
+  // What the session is worth to the plan, and what the program makes of it, are the engine's own work for a finished session that is linked, and are done now and not left to the work that runs after the response:
+  // a failure is logged and not undone, as the logger treats it.
+  await recomputeActualSessionLoad({ supabase: own, sessionId, requireCompleted: false }).catch(logged("coach_watch_match_load"));
+  await reconcileCompletedProgram(own, userId, sessionId).catch(logged("coach_watch_match_program"));
+  return "linked";
 }
 
 const logged = (event: string) => (error: unknown): void => {
