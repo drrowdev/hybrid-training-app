@@ -53,6 +53,22 @@ describe("program quality", () => {
     expect(codes(planOf({ weekStart: "2027-01-11", sessions: [strength([bench({ load: "90 kg", reps: "3" })])] }))).toContain("warn:no_ramp");
   });
 
+  it("does not count a warm-up part as a working set: the same sets as accessory work are a session with too many", () => {
+    const drills = (role: "accessory" | "warmup") => strength(Array.from({ length: 7 }, () => ({ kind: "movement", slug: "leg-press-45", role, sets: 5, reps: "8" }) as CoachPart));
+    expect(codes(planOf({ weekStart: "2027-01-11", sessions: [drills("accessory")] }))).toContain("warn:session_volume");
+    expect(codes(planOf({ weekStart: "2027-01-11", sessions: [drills("warmup")] }))).not.toContain("warn:session_volume");
+  });
+
+  it("does not count the warm-up sets of a squat or a hinge as heavy leg lifting the day before a hard run", () => {
+    const legs = (role: "main" | "warmup") => strength([{ kind: "movement", slug: "leg-press-45", role, sets: 4, reps: "8", load: "RIR 2" }, { kind: "movement", slug: "rdl-bb", role, sets: 3, reps: "8", load: "RIR 3" }]);
+    const week = (lifting: PlanSession): CoachPlan => ({
+      goalAssessment: "x", assumptions: [], questions: [], lifestyle: [], monitoring: [], phases: [],
+      detailedWeeks: [{ weekStart: "2027-01-11", days: { Mon: [lifting], Tue: [{ modality: "run", title: "Run", minutes: 40, intensity: "hard" }] } }],
+    });
+    expect(codes(week(legs("main")))).toContain("warn:legs_before_hard_run");
+    expect(codes(week(legs("warmup")))).not.toContain("warn:legs_before_hard_run");
+  });
+
   it("asks for a cue rather than timing arithmetic", () => {
     expect(codes(planOf({ weekStart: "2027-01-11", sessions: [strength([bench({ notes: "30 s setup and reps per set, 12 min total." })])] }))).toContain("warn:note_not_a_cue");
     expect(codes(planOf({ weekStart: "2027-01-11", sessions: [strength([bench({ notes: "Pause on the chest." })])] }))).not.toContain("warn:note_not_a_cue");

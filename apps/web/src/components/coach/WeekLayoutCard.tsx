@@ -2,7 +2,7 @@
 
 import { useId, useState, type CSSProperties, type ReactElement } from "react";
 import { IconCheck, IconChevron, IconWarn } from "./CoachIcons";
-import { detailKeysOf, toggleAll, toggleKey, writtenLines, type MovementRowView, type PartRowView, type SessionDetailView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
+import { detailKeysOf, sectionsOf, toggleAll, toggleKey, writtenLines, type MovementRowView, type PartRowView, type SessionDetailView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import thread from "./CoachThread.module.css";
 import styles from "./WeekLayoutCard.module.css";
@@ -53,8 +53,20 @@ function Part({ row }: { row: PartRowView }): ReactElement {
 }
 
 function Detail({ detail }: { detail: NonNullable<SessionDetailView> }): ReactElement {
+  const id = useId();
   if (detail.kind === "steps") return <ul className={styles.steps}>{detail.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>;
-  return <ul className={styles.parts}>{detail.rows.map((row, i) => <li key={i}><Part row={row} /></li>)}</ul>;
+  const sections = sectionsOf(detail.rows);
+  if (sections.length === 1 && sections[0]!.label === null) return <ul className={styles.parts}>{detail.rows.map((row, i) => <li key={i}><Part row={row} /></li>)}</ul>;
+  return (
+    <div className={styles.sections}>
+      {sections.map((section, at) => (
+        <div key={at} role={section.label ? "group" : undefined} aria-labelledby={section.label ? `${id}-${at}` : undefined} data-testid={section.label ? "coach-layout-section" : undefined}>
+          {section.label && <div id={`${id}-${at}`} className={styles.sectionHead}>{section.label}</div>}
+          <ul className={styles.parts}>{section.rows.map((row, i) => <li key={i}><Part row={row} /></li>)}</ul>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /**

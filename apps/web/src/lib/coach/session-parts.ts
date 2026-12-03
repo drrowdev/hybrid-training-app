@@ -18,7 +18,8 @@ export type PartMovement = {
   /** "75%" of the athlete's 1RM, "80 kg", or "RIR 2". */
   load?: string;
   restSeconds?: number;
-  role?: "main" | "accessory" | "tendon";
+  /** A warm-up set or drill is what comes before a lift's working sets; it is written to the plan as a warm-up and not as work. */
+  role?: "warmup" | "main" | "accessory" | "tendon";
   notes?: string;
 };
 export type PartInterval = { label: string; effort: AuthoredInterval["effort"]; seconds?: number; metres?: number };
@@ -89,10 +90,11 @@ export function partsToAuthored(
       try { authoredRange(reps, REPS_MAX); } catch { problems.push({ code: "bad_reps", detail: `${part.slug}: ${String(part.reps)}` }); reps = "1"; }
       dose = { kind: "reps", reps };
     }
-    const role = part.role ?? "accessory";
+    // The builder has no warm-up role: a warm-up is built as accessory work, with the rest a warm-up set gets.
+    const kind = part.role ?? "accessory";
     return {
-      id: newId(), movementId: entry.id, role, sets, dose, load,
-      restSeconds: Number.isInteger(part.restSeconds) && part.restSeconds! >= 0 ? part.restSeconds! : restSecondsForKind(role),
+      id: newId(), movementId: entry.id, role: kind === "warmup" ? "accessory" : kind, sets, dose, load,
+      restSeconds: Number.isInteger(part.restSeconds) && part.restSeconds! >= 0 ? part.restSeconds! : restSecondsForKind(kind),
       notes: typeof part.notes === "string" ? part.notes.slice(0, 500) : "",
     };
   };

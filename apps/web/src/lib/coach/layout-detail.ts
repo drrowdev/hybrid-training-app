@@ -14,7 +14,7 @@ type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 const RANGE = /^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?(?:\s*\/\s*(?:side|leg))?$/;
-const ROLES = ["main", "accessory", "tendon"] as const;
+const ROLES = ["warmup", "main", "accessory", "tendon"] as const;
 const INTENSITIES = ["z2", "threshold", "vo2", "alactic"] as const;
 const EFFORTS = ["easy", "steady", "hard", "recovery"] as const;
 

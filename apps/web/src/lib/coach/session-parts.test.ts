@@ -51,6 +51,22 @@ describe("coach session parts", () => {
     expect(compileAuthoredWorkout(workout, catalog).items.length).toBe(3 + 3 + 8 + 1);
   });
 
+  it("builds a warm-up part as the accessory work the builder has, rests it as a warm-up, and still refuses a part that does not fit", () => {
+    const next = ids();
+    const converted = partsToAuthored([
+      { kind: "movement", slug: "bench-press-flat", role: "warmup", sets: 2, reps: "5", load: "RIR 5" },
+      { kind: "movement", slug: "bench-press-flat", role: "warmup", sets: 1, reps: "5", load: "40 kg", restSeconds: 30 },
+      { kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "80 kg" },
+    ], catalog, next);
+    expect(converted.problems).toEqual([]);
+    const movements = converted.parts.map((part) => (part.kind === "movement" ? part.movement : null));
+    expect(movements.map((movement) => [movement?.role, movement?.restSeconds])).toEqual([["accessory", 60], ["accessory", 30], ["main", 180]]);
+    const workout = { id: next(), name: "Monday", weekday: 0, parts: converted.parts };
+    const definition: AuthoredProgramDefinition = { version: 2, activity: "hybrid", name: "Coach week", weeks: [{ type: "Build", sets: "3", reps: "5", pct: 75 }], workouts: [workout] };
+    expect(authoredProgramSchema.safeParse(definition).success).toBe(true);
+    expect(compileAuthoredWorkout(workout, catalog).items.length).toBe(2 + 1 + 3);
+  });
+
   it("reads \"bodyweight\" as no external load, and reports any other words", () => {
     const converted = (load: string) => partsToAuthored([{ kind: "movement", slug: "bench-press-flat", sets: 3, reps: "5", load }], catalog, ids()).problems.map((problem) => problem.code);
     expect(converted("bodyweight")).toEqual([]);
