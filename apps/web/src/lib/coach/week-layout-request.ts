@@ -12,7 +12,7 @@ import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesF
 import { lastDoneFor, lastDoneFromExport, LAST_DONE_KEPT } from "./last-done";
 import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, usualTrainingDays } from "./layout-lived";
 import { doneBeforeOf } from "./done-before";
-import { fusedSessions } from "./load-fusion";
+import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
 import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type SpendLedger } from "./provider";
 import type { ReplyStore, StoredWeekProposal } from "./reply-store";
@@ -114,10 +114,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     return { status: 200, body: { kind: "failed", code: "facts" } };
   }
   const unavailable = mergeUnavailable(head.unavailable, athlete.unavailable);
-  const sessions = fusedSessions(raw, watchRulesFromIntake(state.intake));
+  const sessions = fusedSessionsWithSources(raw, watchRulesFromIntake(state.intake));
   const lastWeek = acceptedVsLived(live, addDaysToYmd(weekStart, -7), sessions, today);
   const conversation = await conversationFor(deps.store, deps.replies, deps.timezone);
-  const soFar = livedSoFar(sessions, weekStart, today);
+  // What they did on the days gone by, with what each session held, for the card; the coach is given the kind and minutes of each and nothing of what was in it.
+  const doneSoFar = livedSoFar(sessions, weekStart, today, raw);
+  const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(({ modality, minutes }) => ({ modality, minutes })) }));
   // The days their runs are on, which a run placed as held has to be on: what they said and what their record shows.
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
 
@@ -178,7 +180,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     delete given["catalog"];
     const unmatched = numbersNotGiven({ summary: checked.layout.reasons.join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, layout: checked.layout.days }));
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
-    const done = doneBeforeOf(soFar, weekStart, today);
+    const done = doneBeforeOf(doneSoFar, weekStart, today);
     const stored = await deps.replies.keepWeek({
       layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}),
       lastDone: lastDoneFor(lastDone, layoutSlugs(checked.layout), LAST_DONE_KEPT),

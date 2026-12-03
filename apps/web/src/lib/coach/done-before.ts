@@ -1,24 +1,69 @@
 import type { Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 
-/** One session of the athlete's record, by the plan's own kinds of training: its kind and minutes. */
-export type DoneSession = { modality: Modality; minutes: number };
+/** Consecutive sets of a movement that were the same, `n` of them: the reps, the load in kilograms and the seconds each had, when it had them. */
+export type DoneSet = { reps?: number; kg?: number; seconds?: number; n?: number };
+export type DoneExercise = { slug: string; sets: DoneSet[] };
+/** What the record holds of a run, a ride or a swim: its distance in metres, the seconds it moved for and the heart rate it averaged. */
+export type DoneCardio = { distanceM?: number; seconds?: number; avgHr?: number };
+/** What the athlete's record holds of a session they did: the exercises with their sets, or the figures of a cardio session. */
+export type DoneDetail = { exercises?: DoneExercise[]; cardio?: DoneCardio };
+
+/** One session of the athlete's record, by the plan's own kinds of training: its kind, its minutes and, when the record holds it, what was done in it. */
+export type DoneSession = { modality: Modality; minutes: number; detail?: DoneDetail };
 
 /**
- * What the athlete had done on the days of a week that were already gone when its layout was made, each session on its own, as the coach was given it. A layout made from the middle of a week has nothing on those days, and
+ * What the athlete had done on the days of a week that were already gone when its layout was made, each session on its own. A layout made from the middle of a week has nothing on those days, and
  * this is kept with it so that the card draws them as what happened: `from` is the first day the layout covers.
  */
 export type DoneBefore = { from: string; days: { date: string; sessions: DoneSession[] }[] };
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 const MAX_SESSIONS_A_DAY = 8;
+const MAX_EXERCISES = 14;
+const MAX_SET_GROUPS = 12;
+/** What the row of a layout can spare for what was done: with more than this the minutes are kept and what was done in each session is not. */
+export const MAX_DONE_BYTES = 9_000;
 
 /** What was done before the layout began, for a layout made after the week began; nothing for one made before it. */
 export function doneBeforeOf(soFar: readonly { date: string; sessions: readonly DoneSession[] }[], weekStart: string, today: string): DoneBefore | undefined {
-  return today > weekStart ? { from: today, days: soFar.map(({ date, sessions }) => ({ date, sessions: sessions.map(({ modality, minutes }) => ({ modality, minutes })) })) } : undefined;
+  if (!(today > weekStart)) return undefined;
+  const days = (detailed: boolean) => soFar.map(({ date, sessions }) => ({ date, sessions: sessions.map(({ modality, minutes, detail }) => ({ modality, minutes, ...(detailed && detail ? { detail } : {}) })) }));
+  const whole: DoneBefore = { from: today, days: days(true) };
+  return JSON.stringify(whole).length <= MAX_DONE_BYTES ? whole : { from: today, days: days(false) };
 }
 
 const whole = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : null);
+const positive = (value: unknown, max: number): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 && value <= max ? Math.round(value * 100) / 100 : null);
+const count = (value: unknown, max: number): number | null => (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max ? value : null);
+const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+function readSet(value: unknown): DoneSet | null {
+  if (!isRow(value)) return null;
+  const reps = count(value["reps"], 999);
+  const kg = positive(value["kg"], 1000);
+  const seconds = positive(value["seconds"], 36_000);
+  const n = count(value["n"], 99);
+  if (reps === null && seconds === null) return null;
+  return { ...(reps !== null ? { reps } : {}), ...(kg !== null ? { kg } : {}), ...(seconds !== null ? { seconds } : {}), ...(n !== null && n > 1 ? { n } : {}) };
+}
+
+function readDetail(value: unknown): DoneDetail | undefined {
+  if (!isRow(value)) return undefined;
+  const exercises = Array.isArray(value["exercises"]) ? value["exercises"].flatMap((entry): DoneExercise[] => {
+    if (!isRow(entry) || typeof entry["slug"] !== "string" || !SLUG.test(entry["slug"]) || !Array.isArray(entry["sets"])) return [];
+    const sets = entry["sets"].flatMap((set): DoneSet[] => { const read = readSet(set); return read ? [read] : []; }).slice(0, MAX_SET_GROUPS);
+    return sets.length > 0 ? [{ slug: entry["slug"], sets }] : [];
+  }).slice(0, MAX_EXERCISES) : [];
+  const cardio = isRow(value["cardio"]) ? value["cardio"] : null;
+  const distanceM = cardio ? positive(cardio["distanceM"], 1_000_000) : null;
+  const seconds = cardio ? positive(cardio["seconds"], 86_400) : null;
+  const avgHr = cardio ? count(typeof cardio["avgHr"] === "number" ? Math.round(cardio["avgHr"]) : null, 250) : null;
+  const read: DoneCardio = { ...(distanceM !== null ? { distanceM } : {}), ...(seconds !== null ? { seconds } : {}), ...(avgHr !== null && avgHr >= 30 ? { avgHr } : {}) };
+  const out: DoneDetail = { ...(exercises.length > 0 ? { exercises } : {}), ...(Object.keys(read).length > 0 ? { cardio: read } : {}) };
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 /**
  * What was kept read back: the days and sessions that are well formed, and nothing when it is not what was kept. A layout kept when the day was one figure for each kind (`did`) reads as one session of each kind.
@@ -35,9 +80,11 @@ export function readDoneBefore(value: unknown): DoneBefore | undefined {
     if (Array.isArray(sessions)) {
       kept = sessions.flatMap((session): DoneSession[] => {
         if (typeof session !== "object" || session === null) return [];
-        const { modality, minutes } = session as Record<string, unknown>;
+        const { modality, minutes, detail } = session as Record<string, unknown>;
         const read = whole(minutes);
-        return MODALITIES.includes(modality as Modality) && read !== null ? [{ modality: modality as Modality, minutes: read }] : [];
+        if (!MODALITIES.includes(modality as Modality) || read === null) return [];
+        const detailed = readDetail(detail);
+        return [{ modality: modality as Modality, minutes: read, ...(detailed ? { detail: detailed } : {}) }];
       });
     } else if (typeof did === "object" && did !== null) {
       kept = MODALITIES.flatMap((modality) => {

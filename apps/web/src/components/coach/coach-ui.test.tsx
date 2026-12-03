@@ -147,7 +147,7 @@ describe("WeekLayoutCard", () => {
 
   it("draws a day gone by as what the athlete did on it, or as nothing logged, and not as a rest day; a day with nothing laid out that is not gone by is still a rest day", () => {
     const base = weekLayoutFixture("open");
-    const days = base.days.map((entry, index) => (index === 0 ? { ...entry, sessions: [], done: [{ modality: "strength" as const, label: "Strength", minutes: 63 }] } : index === 1 ? { ...entry, sessions: [], done: [] } : entry));
+    const days = base.days.map((entry, index) => (index === 0 ? { ...entry, sessions: [], done: [{ modality: "strength" as const, label: "Strength", minutes: 63, detail: null }] } : index === 1 ? { ...entry, sessions: [], done: [] } : entry));
     const html = card("open", { days });
     expect(count(html, 'data-testid="coach-layout-done"')).toBe(1);
     expect(html).toContain("63 min");
@@ -157,6 +157,28 @@ describe("WeekLayoutCard", () => {
     expect(count(html, 'data-testid="coach-layout-session"')).toBe(count(card(), 'data-testid="coach-layout-session"') - base.days[0]!.sessions.length - base.days[1]!.sessions.length);
     // Without what they did, the same days are rest days.
     expect(card()).not.toContain("Nothing logged");
+    // A session the record holds nothing of cannot be opened.
+    expect(count(html, 'data-testid="coach-layout-done-toggle"')).toBe(0);
+  });
+
+  it("opens a session the athlete did to what the record holds of it, one at a time or with all the details, and leaves one that holds nothing as a row", () => {
+    const base = weekLayoutFixture("open");
+    const lifted = { modality: "strength" as const, label: "Strength", minutes: 63, detail: { kind: "steps" as const, lines: ["Bench Press (flat): 3 × 5 at 90 kg", "Weighted Pull-Up: 3 × 4 at 15 kg"] } };
+    const ran = { modality: "run" as const, label: "Running", minutes: 38, detail: null };
+    const days = base.days.map((entry, index) => (index === 0 ? { ...entry, sessions: [], done: [lifted, ran] } : entry));
+    const week = { ...base, days, hasDetail: true };
+    const closed = renderToStaticMarkup(<WeekLayoutCard week={week} onAccept={noop} onNotNow={noop} />);
+    expect(count(closed, 'data-testid="coach-layout-done"')).toBe(2);
+    expect(count(closed, 'data-testid="coach-layout-done-toggle"')).toBe(1);
+    expect(closed).toMatch(/<button[^>]*aria-expanded="false"[^>]*data-testid="coach-layout-done-toggle"/);
+    expect(closed).toMatch(/<div[^>]*hidden=""[^>]*data-testid="coach-layout-done-detail"|<div[^>]*data-testid="coach-layout-done-detail"[^>]*hidden=""/);
+    const open = renderToStaticMarkup(<WeekLayoutCard week={week} onAccept={noop} onNotNow={noop} defaultOpen />);
+    expect(open).toMatch(/<button[^>]*aria-expanded="true"[^>]*data-testid="coach-layout-done-toggle"/);
+    expect(open).toContain("Bench Press (flat): 3 × 5 at 90 kg");
+    expect(open).toContain("Weighted Pull-Up: 3 × 4 at 15 kg");
+    // The button that opens every detail is there for a week whose only detail is of what they did.
+    const onlyDone = { ...week, days: week.days.map((entry) => ({ ...entry, sessions: entry.sessions.map((session) => ({ ...session, detail: null })) })) };
+    expect(renderToStaticMarkup(<WeekLayoutCard week={onlyDone} onAccept={noop} onNotNow={noop} />)).toContain('data-testid="coach-layout-toggle-all"');
   });
 
   it("gives each chip the colour of its kind, its minutes and its hardness", () => {

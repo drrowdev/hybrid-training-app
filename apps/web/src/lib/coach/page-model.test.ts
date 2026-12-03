@@ -417,9 +417,13 @@ describe("the coach's layout of the week", () => {
     const midweek = { from: "2027-01-19", days: [{ date: "2027-01-18", sessions: [{ modality: "strength" as const, minutes: 63 }] }] };
     const doneOf = (model: ReturnType<typeof coachPageOf>) => week(model)?.week.days.map((entry) => entry.done);
     for (const status of ["pending", "approved", "rejected"] as const) {
-      expect(doneOf(page([laid({ status, done: midweek })]))?.slice(0, 3), status).toEqual([[{ modality: "strength", label: "Strength", minutes: 63 }], null, null]);
+      expect(doneOf(page([laid({ status, done: midweek })]))?.slice(0, 3), status).toEqual([[{ modality: "strength", label: "Strength", minutes: 63, detail: null }], null, null]);
       expect(doneOf(page([laid({ status })]))?.every((entry) => entry === null), status).toBe(true);
     }
+    // What the record held of the session is on the card, with the movement named from the library.
+    const lifted = { from: "2027-01-19", days: [{ date: "2027-01-18", sessions: [{ modality: "strength" as const, minutes: 63, detail: { exercises: [{ slug: "bench-press-flat", sets: [{ reps: 5, kg: 90, n: 3 }] }] } }] }] };
+    const named = week(page([laid({ done: lifted })], { movementName: (slug) => (slug === "bench-press-flat" ? "Bench press" : undefined) }));
+    expect(named?.week.days[0]!.done?.[0]!.detail).toEqual({ kind: "steps", lines: ["Bench press: 3 × 5 at 90 kg"] });
   });
 
   it("is drawn with what each session is, the names of the movements from the catalog and what the athlete last did of them, in their own date format", () => {

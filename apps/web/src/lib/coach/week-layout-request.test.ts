@@ -241,11 +241,19 @@ describe("laying out the coming week on request", () => {
       expect(warningsOf(monday.tables)).toEqual(expect.arrayContaining(["Strength: 60 min laid out, and the plan has 125 min this week."]));
     });
 
-    it("keeps with the layout what they did on the days before it, for the card to show, and keeps nothing for a week that has not begun", async () => {
-      const doneOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { done?: unknown }[])[0]!.done;
+    it("keeps with the layout what they did on the days before it, with what each session held, for the card to show, and keeps nothing for a week that has not begun; the coach is given the kind and minutes of each and nothing of what was in it", async () => {
+      const doneOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { done?: { from: string; days: { date: string; sessions: { modality: string; minutes: number; detail?: { exercises?: { slug: string; sets: unknown[] }[]; cardio?: unknown } }[] }[] } }[])[0]!.done;
       const midweek = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(remaining) });
       await weekLayoutRequest(midweek.deps);
-      expect(doneOf(midweek.tables)).toEqual({ from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [{ modality: "strength", minutes: 65 }] }, { date: "2027-01-19", sessions: [{ modality: "swim", minutes: 40 }] }] });
+      const kept = doneOf(midweek.tables)!;
+      expect(kept.from).toBe("2027-01-20");
+      expect(kept.days.map((entry) => [entry.date, entry.sessions.map((entry2) => [entry2.modality, entry2.minutes])])).toEqual([["2027-01-18", [["strength", 65]]], ["2027-01-19", [["swim", 40]]]]);
+      expect(kept.days[0]!.sessions[0]!.detail?.exercises?.length).toBeGreaterThan(0);
+      expect(kept.days[0]!.sessions[0]!.detail?.exercises?.[0]).toMatchObject({ slug: expect.any(String), sets: expect.any(Array) });
+      expect(JSON.stringify(midweek.briefOf().training.week["soFar"])).not.toMatch(/exercises|slug|detail|cardio/);
+      expect(midweek.briefOf().training.week["soFar"]).toEqual([
+        { day: "Mon", date: "2027-01-18", did: { strength: 65 }, sessions: [{ modality: "strength", minutes: 65 }] }, { day: "Tue", date: "2027-01-19", did: { swim: 40 }, sessions: [{ modality: "swim", minutes: 40 }] },
+      ]);
       const coming = await setup();
       await weekLayoutRequest(coming.deps);
       expect(doneOf(coming.tables)).toBeUndefined();
