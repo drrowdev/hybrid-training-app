@@ -46,6 +46,7 @@ export default async function LoggerPreviewPage({
   if (!fixturesEnabled()) notFound();
   const { variant } = await searchParams;
   if (variant === "authored-coach") return <AuthoredLoggerPreview coach />;
+  if (variant === "authored-coach-belt") return <AuthoredLoggerPreview belt />;
   if (variant === "authored" || variant === "authored-reject" || variant === "authored-reject-final") {
     return <AuthoredLoggerPreview rejectFirst={variant === "authored-reject"} rejectFinal={variant === "authored-reject-final"} />;
   }

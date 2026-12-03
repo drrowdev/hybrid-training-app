@@ -64,12 +64,16 @@ function issuedWarmups(prescription: Prescription): Prescription {
 }
 
 /** A session as the coach writes it to the program, with a warm-up of its main lift, a warm-up drill and an accessory, and the warm-ups the app issues at the start of a session. */
-export function coachFixturePrescription(): Prescription {
+export function coachFixturePrescription(belt = false): Prescription {
   const catalog = authoredCatalog.map((movement) => ({
     id: movement.id, slug: movement.slug, displayName: movement.displayName, pattern: movement.pattern,
     modality: authoredCardioModality((movement as { modality?: string }).modality), equipment: movement.equipment ?? undefined,
   }));
-  const parts: CoachPart[] = [
+  const parts: CoachPart[] = belt ? [
+    { kind: "movement", slug: "weighted-pull-up", role: "warmup", sets: 2, reps: "5", load: "10 kg" },
+    { kind: "movement", slug: "weighted-pull-up", role: "main", sets: 3, reps: "5", load: "20 kg", restSeconds: 150 },
+    { kind: "movement", slug: "seated-cable-row", role: "accessory", sets: 3, reps: "10", load: "RIR 2" },
+  ] : [
     { kind: "movement", slug: "bench-press-flat", role: "warmup", sets: 2, reps: "8", load: "50%" },
     { kind: "movement", slug: "band-external-rotation", role: "warmup", sets: 2, reps: "15", load: "RIR 5" },
     { kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "75%", restSeconds: 150 },
