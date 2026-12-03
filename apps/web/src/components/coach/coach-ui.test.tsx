@@ -245,6 +245,19 @@ describe("WeekLayoutCard", () => {
     expect(count(renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture("open", true)} onAccept={noop} onNotNow={noop} />), 'data-held="true"')).toBe(2);
   });
 
+  it("names a swim the swimming plan sets by the plan and opens to its lines, where any other session someone else sets is named as set elsewhere", () => {
+    const week = weekLayoutFixture("open", true);
+    const days = week.days.map((entry) => entry.day === "Tue"
+      ? { ...entry, sessions: [{ modality: "swim" as const, label: "Swimming", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate" as const, held: true, setBy: "swim_plan" as const, note: null, told: null, detail: { kind: "steps" as const, lines: ["Warm-up: 100 m freestyle", "Main set: 20 × 50 m freestyle, steady, rest 25 s"] } }] }
+      : entry);
+    const html = renderToStaticMarkup(<WeekLayoutCard week={{ ...week, days }} onAccept={noop} onNotNow={noop} defaultOpen />);
+    const planned = html.split('data-testid="coach-layout-session"').find((part) => part.includes("Technique &amp; base"))!;
+    expect(planned).toContain(">Swim plan<");
+    expect(planned).not.toContain("Set elsewhere");
+    expect(planned).toContain("Warm-up: 100 m freestyle");
+    expect(html).toContain("Set elsewhere");
+  });
+
   it("offers Accept and Not now while it is open, and neither once it was answered", () => {
     const open = card();
     expect(open).toContain('data-testid="coach-layout-accept"');

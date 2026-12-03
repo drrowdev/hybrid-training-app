@@ -396,7 +396,7 @@ describe("the coach's layout of the week", () => {
     const view = week(page([laid()]))!.week;
     expect(view.days.map((entry) => entry.day)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
     expect(view.days.map((entry) => entry.dateLabel)).toEqual(["01-18", "01-19", "01-20", "01-21", "01-22", "01-23", "01-24"]);
-    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: null, told: null, detail: null }]);
+    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, setBy: null, note: null, told: null, detail: null }]);
     expect(view.days[2]!.sessions[0]).toMatchObject({ held: true });
     expect(view.total).toBe(105);
     expect(view.reasons).toEqual(["One.", "Two.", "Three."]);

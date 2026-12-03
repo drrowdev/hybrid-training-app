@@ -176,6 +176,54 @@ describe("what a layout is held to", () => {
     });
   });
 
+    describe("a swim the swimming plan sets (DC-K4: the athlete's statements are warned of, not overruled, and not refused where the coach cannot answer)", () => {
+      const planned = (over: Record<string, unknown> = {}) => ({ ...session("swim", 45, "moderate", "Technique & base · 1325 m"), held: true, setBy: "swim_plan", steps: ["Warm-up: 100 m freestyle", "Main set: 20 × 50 m freestyle, steady, rest 25 s"], ...over });
+      const swims = (over: Record<string, unknown> = {}): DraftLayout => ({ ...drafted(week({ Tue: [] })), days: { ...drafted(week({ Tue: [] })).days, Tue: [planned(over) as never] } });
+
+      it("is kept held, marked and with its lines, whether or not anything is held in every week or the athlete's runs are set elsewhere", () => {
+        for (const over of [{}, { held: { strength: 60 } }, { held: { swim: 45 } }]) {
+          const checked = checkLayout(swims(), facts(over as Partial<LayoutFacts>));
+          expect(checked.ok && checked.layout.days.Tue[0], JSON.stringify(over)).toMatchObject({ modality: "swim", held: true, setBy: "swim_plan", minutes: 45, steps: ["Warm-up: 100 m freestyle", "Main set: 20 × 50 m freestyle, steady, rest 25 s"] });
+        }
+      });
+
+      it("is the plan's only when it is a held swim: the mark on a run, or on a swim that is not held, sets nothing", () => {
+      const tuesday = (over: Record<string, unknown>) => { const checked = checkLayout(swims(over), facts()); return checked.ok ? checked.layout.days.Tue[0] : null; };
+      expect(tuesday({ held: undefined })).toEqual({ modality: "swim", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate", steps: ["Warm-up: 100 m freestyle", "Main set: 20 × 50 m freestyle, steady, rest 25 s"] });
+      expect(tuesday({ modality: "run" })).toEqual({ modality: "run", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate", steps: ["Warm-up: 100 m freestyle", "Main set: 20 × 50 m freestyle, steady, rest 25 s"] });
+    });
+
+    it("is never read from what the coach wrote: the mark is not in a reply, and a plain swim with the mark kept off the draft has none", () => {
+        const read = parseWeekLayout(answer(week({ Tue: [{ ...session("swim", 40, "easy"), held: true, setBy: "swim_plan", steps: ["200 m easy"] }] })));
+        if (!("draft" in read)) throw new Error("not read");
+        const tuesday = read.draft.days["Tue"]![0]!;
+        expect(tuesday).not.toHaveProperty("setBy");
+        expect(tuesday).toMatchObject({ held: true });
+        // Without the mark the swim is the coach's: held only where something is held, and written with its own detail.
+        const checked = checkLayout(read.draft, facts());
+        expect(checked.ok && checked.layout.days.Tue[0]).toEqual({ modality: "swim", title: "swim session", minutes: 40, intensity: "easy", steps: ["200 m easy"] });
+      });
+
+      it("is not refused on a day the athlete said they cannot train or over a session limit, which the coach could not answer, and the layout says where it meets them", () => {
+        const absent = checkLayout(swims(), facts({ unavailable: [{ from: "2027-01-19", until: "2027-01-19", modality: "swim" }] }));
+        expect(absent).toMatchObject({ ok: true, warnings: ["Tue: your swim plan has a swim on a day you said you cannot train."] });
+        const limited = checkLayout(swims(), facts({ sessionLimits: [{ modality: "swim", maxMinutes: 30, days: ["Tue"] }] }));
+        expect(limited).toMatchObject({ ok: true, warnings: ["Tue: your swim plan's swim is 45 min, and you said you can fit in 30."] });
+        // Varying only the mark: the coach's own swim on the same day and over the same limit is refused.
+        expect(refusedWith(drafted(week({ Tue: [session("swim", 45, "easy")] })), { sessionLimits: [{ modality: "swim", maxMinutes: 30, days: ["Tue"] }] })).toEqual(["Tue session 1: a swim session of 45 min, the athlete can fit in 30."]);
+      });
+
+      it("counts as the athlete's own time against the time they said they have, as a swim of theirs would, where a swim someone else sets does not", () => {
+        const base = week({ Tue: [] });
+        const tight = (draft: DraftLayout, over: Partial<LayoutFacts> = {}) => { const checked = checkLayout(draft, facts({ statedWeeklyMinutes: 300, ...over })); return checked.ok ? checked.warnings.filter((line) => /own time/.test(line)) : ["refused"]; };
+        // The plan's swim is put on the draft by code, so the draft is not read from a reply, which would drop the mark.
+        const days = (tuesday: unknown): DraftLayout => { const rest = drafted({ ...base, Tue: [], Sat: [session("swim", 40, "easy")] }); return { ...rest, days: { ...rest.days, Tue: [tuesday as never] } }; };
+        const own = tight(days(planned({ minutes: 120 })));
+        expect(own).toHaveLength(1);
+        expect(tight(days({ ...session("swim", 120, "easy"), held: true }), { held: { swim: 120 } })).toEqual([]);
+      });
+    });
+
   it("refuses a layout with no session and no reason for it, and accepts an empty week the coach explains", () => {
     expect(refusedWith(drafted({}))).toEqual(["The layout has no sessions and no reason for it."]);
     expect(refusedWith(drafted(week({ Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] })))).toEqual(["The layout has no sessions and no reason for it."]);
@@ -349,6 +397,15 @@ describe("a layout as it is kept", () => {
     expect(layoutOf(copy)).toMatchObject({ days: { Sun: [] }, reasons: expect.any(Array) });
     expect(layoutOf(copy)!.reasons).toHaveLength(MAX_REASONS_KEPT);
   });
+
+  it("keeps the lines of a swim the swimming plan sets, and the mark only on a held swim: the lines of any other held session are not kept", () => {
+    const planned = { modality: "swim", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate", held: true, setBy: "swim_plan", steps: ["Warm-up: 100 m freestyle"] };
+    const copy = (over: Record<string, unknown>, modality = "swim") => layoutOf({ weekStart: WEEK, reasons: [], days: { Tue: [{ ...planned, modality, ...over }] } });
+    expect(copy({})!.days.Tue[0]).toEqual(planned);
+    expect(copy({ held: undefined })!.days.Tue[0]).toEqual({ modality: "swim", title: planned.title, minutes: 45, intensity: "moderate", steps: planned.steps });
+    expect(copy({}, "run")!.days.Tue[0]).toEqual({ modality: "run", title: planned.title, minutes: 45, intensity: "moderate", held: true });
+    expect(copy({ setBy: "someone" })!.days.Tue[0]).toEqual({ modality: "swim", title: planned.title, minutes: 45, intensity: "moderate", held: true });
+  });
 });
 
 describe("what the coach is given of the week", () => {
@@ -385,6 +442,15 @@ describe("what the coach is given of the week", () => {
     expect(trainingOf(brief).runs).toEqual({ setElsewhere: true, by: "the club", days: ["Wed", "Fri"], kinds: { Wed: "quality" } });
     expect(brief.garmin).toEqual({ usualDays: { weeks: 8, days: { Wed: { trainedIn: 6, sessions: { run: 6 } } } } });
     expect(weekLayoutBrief(input).garmin).toBeUndefined();
+  });
+
+  it("gives the coach the swims of the swimming plan, where an active one covers the week: an empty list when it has none left, and nothing at all when none covers it", () => {
+    const sessions = [{ day: "Tue" as const, date: "2027-01-19", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate" as const, lines: ["Warm-up: 100 m freestyle"] }];
+    expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions: [{ day: "Tue", date: "2027-01-19", title: "Technique & base · 1325 m", minutes: 45, lines: ["Warm-up: 100 m freestyle"] }] });
+    expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions: [] } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions: [] });
+    expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: null }))).not.toHaveProperty("swims");
+    expect(trainingOf(weekLayoutBrief(input))).not.toHaveProperty("swims");
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own/);
   });
 
   it("carries last week's accepted layout against what they did, and the conversation, only when there are some", () => {

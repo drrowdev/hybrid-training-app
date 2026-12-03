@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import { swimPlanRows } from "./swim-plan-fixtures";
+import { swimPlanWeek, withSwimPlan } from "./swim-plan";
+import type { DraftLayout } from "./week-layout";
+
+const WEEK = "2027-01-18";
+const rows = (over: Parameters<typeof swimPlanRows>[0] = { start: WEEK }) => swimPlanRows(over);
+const week = (export_: Record<string, unknown>, today = "2027-01-17") => swimPlanWeek(export_, WEEK, today);
+
+describe("the swims of the athlete's swimming plan in a week", () => {
+  it("are the active plan's workouts of the week, each on its day, with what the plan says of it", () => {
+    const plan = week(rows({ start: WEEK, weekdays: [2, 5] }));
+    expect(plan?.sessions.map((swim) => [swim.day, swim.date])).toEqual([["Tue", "2027-01-19"], ["Fri", "2027-01-22"]]);
+    const [first] = plan!.sessions;
+    expect(first).toMatchObject({ minutes: 45, intensity: "moderate", title: "Technique & base · 1325 m" });
+    expect(first!.lines).toEqual([
+      "Warm-up: 100 m freestyle",
+      "Preparation: 4 × 25 m kick, 2 × 25 m freestyle",
+      "Main set: 20 × 50 m freestyle, steady, rest 25 s",
+      "Loosen off: 25 m your choice",
+      "Cool-down: 50 m your choice",
+    ]);
+  });
+
+  it("are in the plan's own units: yards are not turned into metres", () => {
+    const [first] = week(rows({ start: WEEK, unit: "yd" }))!.sessions;
+    expect(first!.title).toMatch(/yd$/);
+    expect(first!.lines.join(" ")).toMatch(/yd/);
+    expect(first!.lines.join(" ")).not.toMatch(/\d m\b/);
+  });
+
+  it("are named by the plan: an imported course by its own title, and the plan's intent for the day is the swim's hardness", () => {
+    const all = rows({ start: WEEK, weekdays: [2, 5] });
+    const [tuesday, friday] = all.swim_workouts;
+    const changed = { ...all, swim_workouts: [
+      { ...tuesday!, definition: { ...tuesday!.definition, courseSource: { title: "Pool intervals" }, intent: "hard" } },
+      { ...friday!, definition: { ...friday!.definition, intent: "recovery" } },
+    ] };
+    const sessions = week(changed)!.sessions;
+    expect(sessions.map((swim) => [swim.title, swim.intensity])).toEqual([["Pool intervals · 1325 m", "hard"], ["Technique & base · 1325 m", "easy"]]);
+    expect(week({ ...all, swim_workouts: [{ ...tuesday!, definition: { ...tuesday!.definition, intent: "unknown" } }] })!.sessions[0]!.intensity).toBe("moderate");
+  });
+
+  it("are none when no active plan covers the week, so that the coach lays the swims out itself: varying only the plan", () => {
+    expect(week({})).toBeNull();
+    expect(week(rows({ start: WEEK, status: "paused" }))).toBeNull();
+    expect(week(rows({ start: WEEK, status: "finished" }))).toBeNull();
+    // A plan that has ended before the week, and one that starts after it.
+    expect(week(rows({ start: "2027-01-04", weeks: 1 }))).toBeNull();
+    expect(week(rows({ start: "2027-01-25", weeks: 1 }))).toBeNull();
+    expect(week(rows({ start: WEEK }))).not.toBeNull();
+  });
+
+  it("are an empty list, and not null, when the plan covers the week and has no swim left in it", () => {
+    const all = rows({ start: WEEK, weekdays: [2, 5] });
+    expect(week(all, "2027-01-23")).toEqual({ sessions: [] });
+    // The plan's own week index decides nothing: only its dates do.
+    expect(week({ ...all, swim_workouts: [] })).toEqual({ sessions: [] });
+  });
+
+  it("leave out a swim that is done, skipped or on a day that has gone, and another plan's", () => {
+    const all = rows({ start: WEEK, weekdays: [1, 3, 5] });
+    const [monday, wednesday, friday] = all.swim_workouts;
+    const changed = { ...all, swim_workouts: [{ ...monday!, status: "completed" }, { ...wednesday!, status: "skipped" }, friday!, { ...friday!, id: "x", plan_id: "another-plan", scheduled_date: "2027-01-20" }] };
+    expect(week(changed)!.sessions.map((swim) => swim.day)).toEqual(["Fri"]);
+    expect(week(rows({ start: WEEK, weekdays: [1, 3, 5] }), "2027-01-20")!.sessions.map((swim) => swim.day)).toEqual(["Wed", "Fri"]);
+    expect(week({ ...all, swim_workouts: [{ ...monday!, status: "started" }] })!.sessions.map((swim) => swim.day)).toEqual(["Mon"]);
+  });
+
+  it("leave out a workout the module wrote that cannot be read, and keep the rest", () => {
+    const all = rows({ start: WEEK, weekdays: [2, 5] });
+    const [tuesday, friday] = all.swim_workouts;
+    const damaged = { ...tuesday!, definition: { ...tuesday!.definition, issued: { kind: "swim_workout", sections: "none" } } };
+    expect(week({ ...all, swim_workouts: [damaged, friday!] })!.sessions.map((swim) => swim.day)).toEqual(["Fri"]);
+  });
+
+  it("say how long from the time the athlete set for the swim, and else from what the plan holds: the least it takes, never a figure it does not hold", () => {
+    const all = rows({ start: WEEK, weekdays: [2, 5], budget: 60 });
+    expect(week(all)!.sessions[0]!.minutes).toBe(60);
+    const [tuesday, friday] = all.swim_workouts;
+    const issued = (workout: typeof tuesday, budget: Record<string, unknown>, estimatedMs: number | null) => ({ ...workout!, definition: { ...workout!.definition, issued: { ...workout!.definition.issued, budget, estimatedMs } } });
+    const bounded = week({ ...all, swim_workouts: [issued(tuesday, { minutes: null, accountedMs: 20 * 60_000 + 1 }, null), issued(friday, { minutes: null, accountedMs: 900_000 }, 31 * 60_000)] })!;
+    expect(bounded.sessions.map((swim) => swim.minutes)).toEqual([21, 31]);
+  });
+});
+
+describe("a layout draft with the swimming plan's swims in it", () => {
+  const plan = week(rows({ start: WEEK, weekdays: [2, 5] }));
+  const draft: DraftLayout = {
+    days: {
+      Mon: [{ modality: "strength", title: "Strength", minutes: 60, intensity: "moderate" }],
+      Tue: [{ modality: "swim", title: "Easy swim", minutes: 40, intensity: "easy", steps: ["200 m easy"] }, { modality: "strength", title: "Upper", minutes: 45, intensity: "moderate" }],
+      Wed: [{ modality: "swim", title: "Another swim", minutes: 30, intensity: "easy", held: true }],
+    },
+    reasons: ["One reason."],
+  };
+
+  it("leaves out every swim the coach wrote and puts the plan's on their days, held, marked, with their lines", () => {
+    const next = withSwimPlan(draft, plan);
+    expect(next.days["Wed"]).toEqual([]);
+    expect(next.days["Mon"]).toEqual(draft.days["Mon"]);
+    expect(next.days["Tue"]!.map((session) => session.title)).toEqual(["Upper", "Technique & base · 1325 m"]);
+    expect(next.days["Tue"]![1]).toMatchObject({ modality: "swim", minutes: 45, held: true, setBy: "swim_plan", steps: plan!.sessions[0]!.lines });
+    expect(next.days["Fri"]).toEqual([expect.objectContaining({ modality: "swim", held: true, setBy: "swim_plan" })]);
+    expect(next.reasons).toEqual(["One reason."]);
+  });
+
+  it("leaves the coach's swims alone when no plan covers the week, and puts none in when the plan has none", () => {
+    expect(withSwimPlan(draft, null)).toBe(draft);
+    const none = withSwimPlan(draft, { sessions: [] });
+    expect(Object.values(none.days).flat().some((session) => session.modality === "swim")).toBe(false);
+  });
+});

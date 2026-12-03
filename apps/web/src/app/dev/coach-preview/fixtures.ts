@@ -8,7 +8,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-accepted", "week-review", "log", "log-saved", "plan", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-swim", "week-accepted", "week-review", "log", "log-saved", "plan", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -135,8 +135,14 @@ export function previewView(kind: "travel" | "answer" | "blocked"): PreviewView 
   };
 }
 
-/** The week of 30 November laid out by day, each session saying what it is; with `held`, the runs are the ones someone else sets, and say nothing of what they are. */
-export const weekLayout = (held = false): WeekLayout => ({
+/** A swim the swimming plan sets: held, marked as the plan's, with the lines the plan has in it. */
+const PLAN_SWIM = {
+  modality: "swim" as const, title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate" as const, held: true as const, setBy: "swim_plan" as const,
+  steps: ["Warm-up: 100 m freestyle", "Preparation: 4 × 25 m kick, 2 × 25 m freestyle", "Main set: 20 × 50 m freestyle, steady, rest 25 s", "Loosen off: 25 m your choice", "Cool-down: 50 m your choice"],
+};
+
+/** The week of 30 November laid out by day, each session saying what it is; with `held`, the runs are the ones someone else sets, and say nothing of what they are; with `swimPlan`, the swims are the swimming plan's, set by it and carrying its lines. */
+export const weekLayout = (held = false, swimPlan = false): WeekLayout => ({
   weekStart: "2026-11-30",
   reasons: held
     ? ["The two runs are on the days they are set for."]
@@ -154,7 +160,7 @@ export const weekLayout = (held = false): WeekLayout => ({
       ],
     }],
     Tue: [
-      { modality: "swim", title: "Easy swim", minutes: 40, intensity: "easy", steps: ["200 m easy, any stroke", "6 × 50 m drills, 20 s rest", "4 × 100 m steady, 15 s rest", "200 m easy"] },
+      swimPlan ? PLAN_SWIM : { modality: "swim", title: "Easy swim", minutes: 40, intensity: "easy", steps: ["200 m easy, any stroke", "6 × 50 m drills, 20 s rest", "4 × 100 m steady, 15 s rest", "200 m easy"] },
       { modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy", steps: ["Hip openers, 2 min each side", "Thoracic rotations, 10 each side", "Calves and ankles, 2 min each side"] },
     ],
     Wed: [{
@@ -171,7 +177,7 @@ export const weekLayout = (held = false): WeekLayout => ({
         { kind: "movement", slug: "calf-raise-standing", role: "tendon", sets: 3, reps: "15", load: "RIR 2", restSeconds: 60 },
       ],
     }],
-    Fri: [],
+    Fri: swimPlan ? [{ ...PLAN_SWIM, title: "Endurance swim · 1500 m", minutes: 50, steps: ["Warm-up: 200 m freestyle", "Main set: 6 × 150 m freestyle, steady, rest 20 s", "Cool-down: 100 m your choice"] }] : [],
     Sat: [
       {
         modality: "hyrox", title: "HYROX stations", minutes: 60, intensity: "hard",
@@ -210,8 +216,8 @@ export const toldRuns: ToldRun[] = [
   { date: "2026-12-05", text: "9 km conversational" },
 ];
 
-export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false): WeekLayoutView =>
-  weekLayoutView(weekLayout(held), { warnings: held ? [] : ["Strength: 120 min laid out, and the plan has 150 min this week."], unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false): WeekLayoutView =>
+  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : ["Strength: 120 min laid out, and the plan has 150 min this week."], unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 /** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
 export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {
