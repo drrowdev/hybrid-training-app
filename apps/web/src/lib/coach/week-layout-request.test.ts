@@ -174,7 +174,7 @@ describe("laying out the coming week on request", () => {
   it("keeps what the conventions said of the layout with it, and says nothing is refused for them", async () => {
     const { deps, tables } = await setup({ reply: async () => result(answer({ Thu: [session("strength", 65, "hard")] })) });
     expect(await weekLayoutRequest(deps)).toEqual({ status: 200, body: { kind: "made" } });
-    expect((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings).toEqual(["Hard sessions on consecutive days around Thu (a convention with no source)."]);
+    expect((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings).toEqual(["Hard sessions on consecutive days around Thu."]);
   });
 
   describe("a session placed as held", () => {
@@ -209,7 +209,7 @@ describe("laying out the coming week on request", () => {
       const squats = answer({ Thu: [{ ...session("strength", 65), title: "Deep squats and rows" }] });
       const told = await setup({ intake: avoid, reply: async () => result(squats) });
       expect(await weekLayoutRequest(told.deps)).toEqual({ status: 200, body: { kind: "made" } });
-      expect(warningsOf(told.tables)).toEqual(['Thu: "Deep squats and rows" may ask for deep squats, which the athlete said they cannot do.']);
+      expect(warningsOf(told.tables)).toEqual(['Thu: "Deep squats and rows" may ask for deep squats, which you said you cannot do.']);
       // Varying one input: without what they said, the same layout has no such warning.
       const untold = await setup({ reply: async () => result(squats) });
       await weekLayoutRequest(untold.deps);
@@ -219,10 +219,10 @@ describe("laying out the coming week on request", () => {
     it("warns, and does not refuse, when the layout is more than a tenth over the time they said they have, with both figures", async () => {
       const told = await setup({ intake: { ...intake, availability: { maxWeeklyMinutes: 250, provenance: "reported" } } });
       expect(await weekLayoutRequest(told.deps)).toEqual({ status: 200, body: { kind: "made" } });
-      expect(warningsOf(told.tables).filter((line) => line.includes("they said they have"))).toEqual(["The layout comes to 295 min of the athlete's own time, and they said they have 250 in a week."]);
+      expect(warningsOf(told.tables).filter((line) => line.includes("you said you have"))).toEqual(["That is 295 min of your own time, and you said you have 250 min in a week."]);
       const plain = await setup();
       await weekLayoutRequest(plain.deps);
-      expect(warningsOf(plain.tables).filter((line) => line.includes("they said they have"))).toEqual([]);
+      expect(warningsOf(plain.tables).filter((line) => line.includes("you said you have"))).toEqual([]);
     });
   });
 
@@ -238,14 +238,14 @@ describe("laying out the coming week on request", () => {
       // Varying one input: the same days laid out when the week is only beginning are far from the plan's week.
       const monday = await setup({ export: syntheticExport({ asOf: "2027-01-18" }), reply: async () => result(remaining) });
       await weekLayoutRequest(monday.deps);
-      expect(warningsOf(monday.tables)).toEqual(expect.arrayContaining(["Strength is 60 min in the layout against 125 in the plan week (a convention with no source)."]));
+      expect(warningsOf(monday.tables)).toEqual(expect.arrayContaining(["Strength: 60 min laid out, and the plan has 125 min this week."]));
     });
 
     it("keeps with the layout what they did on the days before it, for the card to show, and keeps nothing for a week that has not begun", async () => {
       const doneOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { done?: unknown }[])[0]!.done;
       const midweek = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(remaining) });
       await weekLayoutRequest(midweek.deps);
-      expect(doneOf(midweek.tables)).toEqual({ from: "2027-01-20", days: [{ date: "2027-01-18", did: { strength: 65 } }, { date: "2027-01-19", did: { swim: 40 } }] });
+      expect(doneOf(midweek.tables)).toEqual({ from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [{ modality: "strength", minutes: 65 }] }, { date: "2027-01-19", sessions: [{ modality: "swim", minutes: 40 }] }] });
       const coming = await setup();
       await weekLayoutRequest(coming.deps);
       expect(doneOf(coming.tables)).toBeUndefined();
@@ -453,10 +453,22 @@ describe("which week it lays out", () => {
     const week = midweek.briefOf().training.week;
     expect(week["firstDay"]).toBe("Wed");
     expect(week["days"].filter((entry: { over?: true }) => entry.over)).toHaveLength(2);
-    expect(week["soFar"]).toEqual([{ day: "Mon", date: "2027-01-18", did: { strength: 65 } }, { day: "Tue", date: "2027-01-19", did: { swim: 40 } }]);
+    expect(week["soFar"]).toEqual([{ day: "Mon", date: "2027-01-18", did: { strength: 65 }, sessions: [{ modality: "strength", minutes: 65 }] }, { day: "Tue", date: "2027-01-19", did: { swim: 40 }, sessions: [{ modality: "swim", minutes: 40 }] }]);
     // A layout with nothing before the day it is asked on is accepted.
     const accepted = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(answer({ Mon: [], Tue: [] })) });
     expect(await weekLayoutRequest(accepted.deps)).toMatchObject({ body: { kind: "made" } });
+  });
+
+  it("tells the coach each session of the days gone by on its own: two runs on a day are two, and one run of the same minutes is one", async () => {
+    const base = syntheticExport({ asOf: "2027-01-20" });
+    const runs = (durations: number[]) => durations.map((minutes, index) => ({ garmin_activity_id: 900 + index, started_at: `2027-01-19T${index === 0 ? "05:30" : "16:00"}:00Z`, sport: "running", duration_s: minutes * 60 }));
+    const tuesday = async (durations: number[]) => {
+      const context = await setup({ export: { ...base, garmin_activities: [...(base["garmin_activities"] as unknown[]), ...runs(durations)] } });
+      await weekLayoutRequest(context.deps);
+      return (context.briefOf().training.week["soFar"] as { day: string; did: Record<string, number>; sessions: { modality: string; minutes: number }[] }[]).find((entry) => entry.day === "Tue")!;
+    };
+    expect(await tuesday([25, 43])).toMatchObject({ did: { swim: 40, run: 68 }, sessions: [{ modality: "run", minutes: 43 }, { modality: "run", minutes: 25 }, { modality: "swim", minutes: 40 }] });
+    expect(await tuesday([68])).toMatchObject({ did: { swim: 40, run: 68 }, sessions: [{ modality: "run", minutes: 68 }, { modality: "swim", minutes: 40 }] });
   });
 
   it("is, for a schedule, only a week that has not begun", async () => {
@@ -700,7 +712,7 @@ describe("what each session of the layout is", () => {
     expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
     const warnings = itemOf(context.tables).warnings;
     expect(warnings.filter((line) => line.includes("kg"))).toEqual([
-      expect.stringMatching(/120 kg, over 10% above the heaviest set logged in 10 weeks, 87\.5 kg \(a convention with no source\)\.$/),
+      expect.stringMatching(/120 kg, over 10% above the heaviest set logged in 10 weeks, 87\.5 kg\.$/),
       expect.stringMatching(/10 kg, and no logged sets of it in the last 10 weeks\.$/),
     ]);
   });

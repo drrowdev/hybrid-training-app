@@ -48,7 +48,7 @@ describe("the coach's layout of a week as it is kept", () => {
 
   it("is kept with what the athlete had done on the days of the week before it began, and read back with it; one kept without has none, and one with what is not that has none", async () => {
     const { store, tables } = setup();
-    const done = { from: "2027-01-20", days: [{ date: "2027-01-18", did: { strength: 63 } }] };
+    const done = { from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [{ modality: "strength" as const, minutes: 63 }] }] };
     const made = await store.keepWeek({ ...kept(), done });
     expect(tables["coach_proposals"]![0]).toMatchObject({ items: [{ kind: "week", done }] });
     expect(await store.weekProposal(made.proposalId)).toMatchObject({ done });

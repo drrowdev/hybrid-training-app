@@ -329,13 +329,13 @@ describe("the week laid out as the card shows it", () => {
     expect(view().total).toBe(155);
   });
 
-  it("shows the days that were gone when it was made as what the athlete had done on them, and as nothing logged when they had done nothing, and counts what they did in the week's minutes", () => {
+  it("shows the days that were gone when it was made as what the athlete had done on them, each session on its own, and as nothing logged when they had done nothing, and counts what they did in the week's minutes", () => {
     const midweek: WeekLayout = { ...layout, days: { ...layout.days, Mon: [] } };
-    const made = (from: string) => weekLayoutView(midweek, { warnings: [], unmatched: [], done: { from, days: [{ date: "2027-01-18", did: { strength: 63, run: 20 } }] } }, "open", day);
+    const made = (from: string) => weekLayoutView(midweek, { warnings: [], unmatched: [], done: { from, days: [{ date: "2027-01-18", sessions: [{ modality: "strength", minutes: 63 }, { modality: "run", minutes: 25 }, { modality: "run", minutes: 43 }] }] } }, "open", day);
     expect(made("2027-01-20").days.map((entry) => entry.done)).toEqual([
-      [{ modality: "strength", label: "Strength", minutes: 63 }, { modality: "run", label: "Running", minutes: 20 }], [], null, null, null, null, null,
+      [{ modality: "strength", label: "Strength", minutes: 63 }, { modality: "run", label: "Running", minutes: 25 }, { modality: "run", label: "Running", minutes: 43 }], [], null, null, null, null, null,
     ]);
-    expect(made("2027-01-20").total).toBe(95 + 83);
+    expect(made("2027-01-20").total).toBe(95 + 131);
     // Varying one input: from the day they did it there is nothing gone, and from the week's start nothing either; a layout kept without what they did draws no day as gone.
     expect(made("2027-01-18").days.every((entry) => entry.done === null)).toBe(true);
     expect(made("2027-01-18").total).toBe(95);

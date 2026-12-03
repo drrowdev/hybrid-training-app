@@ -5,7 +5,6 @@ import { LAST_DONE_KEPT, LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
 import { LOAD_SLACK, readableSlug } from "./layout-detail";
 import { KG, KM, LOG_WINDOW_DAYS, MAX_CARDIO, MAX_EXERCISES, MAX_SETS_PER_EXERCISE, METRES, MINUTES, REPS, RPE, SECONDS } from "./log-bounds";
 import type { SpecialistBrief } from "./outbound";
-import { RISE_WARN_NOTE } from "./rise";
 import { cardioModality, type CatalogMovement } from "./session-parts";
 import { isCalendarDay } from "./tell";
 
@@ -187,7 +186,7 @@ function heaviestOf(exercises: readonly LoggedExercise[]): Map<string, number> {
 }
 
 /**
- * The loads in kilograms that look like a slip of the keys, for each movement the log saves that has sets logged in the window: a load more than a tenth over the heaviest set logged. It is a convention, and says it has no source. The load is the
+ * The loads in kilograms that look like a slip of the keys, for each movement the log saves that has sets logged in the window: a load more than a tenth over the heaviest set logged. The threshold has no source, and the line states both figures and no verdict. The load is the
  * athlete's own word, so a movement with nothing logged is not warned of. Each line names the movement as the app does and both figures.
  */
 export function logWarnings(exercises: readonly LoggedExercise[], done: LastDoneMap, name: (slug: string) => string): string[] {
@@ -195,7 +194,7 @@ export function logWarnings(exercises: readonly LoggedExercise[], done: LastDone
   for (const [slug, kg] of heaviestOf(exercises)) {
     if (kg <= 0) continue;
     const last = Object.prototype.hasOwnProperty.call(done, slug) ? done[slug] : undefined;
-    if (last && kg > last.heaviestKg * (1 + LOAD_SLACK)) out.push(`${name(slug)}: ${kgText(kg)} kg, over ${LOAD_SLACK * 100}% above the heaviest set logged in ${LAST_DONE_WEEKS} weeks, ${kgText(last.heaviestKg)} kg (the ${LOAD_SLACK * 100}% is ${RISE_WARN_NOTE}).`);
+    if (last && kg > last.heaviestKg * (1 + LOAD_SLACK)) out.push(`${name(slug)}: ${kgText(kg)} kg, over ${LOAD_SLACK * 100}% above the heaviest set logged in ${LAST_DONE_WEEKS} weeks, ${kgText(last.heaviestKg)} kg.`);
   }
   return out;
 }

@@ -111,8 +111,8 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }
             </div>
             {entry.sessions.length === 0 && entry.done?.length ? (
               <ul className={styles.sessions}>
-                {entry.done.map((session) => (
-                  <li key={session.modality} className={styles.session} data-testid="coach-layout-done" data-modality={session.modality} data-done="true" style={style({ "--c": `var(--m-${session.modality})` })}>
+                {entry.done.map((session, i) => (
+                  <li key={i} className={styles.session} data-testid="coach-layout-done" data-modality={session.modality} data-done="true" style={style({ "--c": `var(--m-${session.modality})` })}>
                     <div className={styles.row}>
                       <span className={styles.what}>{session.label}</span>
                       <span className={styles.meta}>

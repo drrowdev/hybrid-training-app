@@ -89,20 +89,20 @@ describe("what a layout is held to", () => {
     expect(checkLayout(drafted(week({ Mon: [session("strength", 5)], Tue: [session("bike", 480, "easy")] })), facts()).ok).toBe(true);
   });
 
-  it("warns, and does not refuse, a session of more than 240 minutes, with both figures and that it is a convention with no source", () => {
+  it("warns, and does not refuse, a session of more than 240 minutes, with both figures", () => {
     const checked = checkLayout(drafted(week({ Sat: [session("bike", 300, "easy")] })), facts());
-    expect(checked.ok && checked.warnings).toEqual(["Sat: a bike session of 300 min, over 240 (a convention with no source)."]);
+    expect(checked.ok && checked.warnings).toEqual(["Sat: a bike session of 300 min, longer than 240."]);
     expect(checkLayout(drafted(week({ Sat: [session("bike", 240, "easy")] })), facts())).toMatchObject({ ok: true, warnings: [] });
   });
 
-  it("refuses more than six sessions in a day, and warns of more than three, as a convention with no source", () => {
+  it("refuses more than six sessions in a day, and warns of more than three", () => {
     const sessions = (count: number) => Array.from({ length: count }, () => session("mobility", 10, "easy"));
     expect(refusedWith(drafted(week({ Mon: sessions(7) })))).toEqual(["Mon has 7 sessions, at most 6."]);
     const six = checkLayout(drafted(week({ Mon: sessions(6) })), facts());
-    expect(six.ok && six.warnings).toEqual(["Mon has 6 sessions, over 3 (a convention with no source)."]);
+    expect(six.ok && six.warnings).toEqual(["Mon has 6 sessions, more than 3."]);
     expect(checkLayout(drafted(week({ Mon: sessions(3) })), facts())).toMatchObject({ ok: true, warnings: [] });
     const four = checkLayout(drafted(week({ Mon: sessions(4) })), facts());
-    expect(four.ok && four.warnings).toEqual(["Mon has 4 sessions, over 3 (a convention with no source)."]);
+    expect(four.ok && four.warnings).toEqual(["Mon has 4 sessions, more than 3."]);
   });
 
   it("refuses a session before the athlete's own day, and none after it", () => {
@@ -206,44 +206,61 @@ describe("what a layout is warned of", () => {
     return checked.warnings;
   };
 
-  it("says a modality is far from the plan week's, with both figures and that the figure has no source, and does not refuse the layout", () => {
+  it("says a modality is far from the plan week's, with both figures, and does not refuse the layout", () => {
     const warnings = warned(week({ Tue: [session("swim", 20, "easy")], Sat: [] }));
-    expect(warnings).toEqual(["Swimming is 20 min in the layout against 80 in the plan week (a convention with no source)."]);
+    expect(warnings).toEqual(["Swimming: 20 min laid out, and the plan has 80 min this week."]);
+  });
+
+  it("says nothing is laid out of a modality the plan has minutes for, and that the plan has none of one it has not", () => {
+    expect(warned(week({ Tue: [], Sat: [] }))).toEqual(["Swimming: nothing laid out, and the plan has 80 min this week."]);
+    expect(warned(week({ Mon: [session("strength", 60), session("mobility", 20, "easy")] }), { planned: { ...planned, mobility: 0 } })).toEqual(["Mobility: 20 min laid out, and the plan has none this week."]);
+  });
+
+  it("says the plan's minutes are what is left of them when the layout is made from the middle of the week, and not otherwise", () => {
+    const days = week({ Mon: [], Tue: [], Wed: [], Thu: [session("swim", 20, "easy")], Sat: [] });
+    const swimming = (today: string) => warned(days, { today }).filter((line) => line.startsWith("Swimming"));
+    expect(swimming("2027-01-18")).toEqual(["Swimming: 20 min laid out, and the plan has 80 min this week."]);
+    expect(swimming("2027-01-20")).toEqual(["Swimming: 20 min laid out, and the plan has 80 min left this week."]);
+    // The days ahead, and not the week, when what is left of the plan is what the layout is over.
+    const ahead = week({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 65)], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")] });
+    const total = (today: string) => warned(ahead, { today, planned: { strength: 60, run: 40, swim: 35 } });
+    expect(total("2027-01-20")).toEqual(["The days ahead come to 150 min, and the plan has 135 min left this week."]);
+    expect(total("2027-01-18")).toEqual(["The week comes to 150 min, and the plan has 135 min this week."]);
   });
 
   it("allows the larger of 15 percent of the plan's minutes and 15 minutes", () => {
     // Strength 125: 15% is 18.75, so 143 is within and 144 is not. HYROX 5: 15 minutes, so 20 is within and 21 is not.
     expect(warned(week({ Thu: [session("strength", 83)] }))).toEqual([]);
-    expect(warned(week({ Thu: [session("strength", 84)] }))).toEqual(["Strength is 144 min in the layout against 125 in the plan week (a convention with no source)."]);
+    expect(warned(week({ Thu: [session("strength", 84)] }))).toEqual(["Strength: 144 min laid out, and the plan has 125 min this week."]);
     expect(warned(week({ Mon: [session("strength", 60), session("hyrox", 20, "easy")] }))).toEqual([]);
-    expect(warned(week({ Mon: [session("strength", 60), session("hyrox", 21, "easy")] }))).toEqual(["HYROX is 21 min in the layout against 5 in the plan week (a convention with no source)."]);
+    expect(warned(week({ Mon: [session("strength", 60), session("hyrox", 21, "easy")] }))).toEqual(["HYROX: 21 min laid out, and the plan has 5 min this week."]);
   });
 
   it("says when the week is over the plan's by more than a tenth, with both totals, though no modality is far from its own", () => {
     // 330 is a tenth over the plan's 300 and 331 is more; each modality here is within its own allowance.
     const days = (strength: number) => week({ Mon: [session("strength", 65), session("hyrox", 20, "easy")], Thu: [session("strength", strength)], Wed: [session("run", 50)], Fri: [session("run", 50, "hard")], Tue: [session("swim", 45, "easy")], Sat: [session("swim", 45, "easy")] });
     expect(warned(days(55))).toEqual([]);
-    expect(warned(days(56))).toEqual(["The layout comes to 331 min against 300 in the plan week (a convention with no source)."]);
+    expect(warned(days(56))).toEqual(["The week comes to 331 min, and the plan has 300 min this week."]);
   });
 
-  it("warns of hard sessions on consecutive days in the week's own days, and says it is a convention", () => {
+  it("warns of hard sessions on consecutive days in the week's own days", () => {
     const warnings = warned(week({ Thu: [session("strength", 65, "hard")] }));
-    expect(warnings).toEqual(["Hard sessions on consecutive days around Thu (a convention with no source)."]);
+    expect(warnings).toEqual(["Hard sessions on consecutive days around Thu."]);
     expect(warned(week({ Thu: [session("strength", 65, "hard")], Fri: [session("run", 45, "moderate")] }))).toEqual([]);
   });
 
   it("warns of more than two hard sessions in the week, two that are not easy in one day, and no rest day, without a date", () => {
     const warnings = warned(week({ Mon: [session("strength", 60, "hard")], Wed: [session("run", 45, "hard")], Fri: [session("run", 45, "hard")], Sun: [session("mobility", 30, "easy")], Tue: [session("swim", 40), session("mobility", 30)] }));
-    expect(warnings).toContain("The week has 3 hard sessions (a convention with no source).");
-    expect(warnings).toContain("The week has no rest day (a convention with no source).");
-    expect(warnings).toContain("Tue pairs two sessions that are not easy (a convention with no source).");
+    expect(warnings).toContain("The week has 3 hard sessions.");
+    expect(warnings).toContain("The week has no rest day.");
+    expect(warnings).toContain("Tue pairs two sessions that are not easy.");
     expect(warnings.join(" ")).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 
   it("reads the runs someone else sets out of the plan's minutes and the layout's, so that leaving them out is no gap", () => {
     const external = week({ Wed: [], Fri: [] });
     expect(warned(external, { externalRuns: true })).toEqual([]);
-    expect(warned(external, { externalRuns: false })).toEqual(["Running is 0 min in the layout against 90 in the plan week (a convention with no source)."]);
+    expect(warned(external, { externalRuns: false })).toEqual(["Running: nothing laid out, and the plan has 90 min this week."]);
   });
 
   it("reads nothing against the plan when the plan week is not given", () => {
@@ -261,14 +278,14 @@ describe("what a layout is warned of", () => {
 
     it("says a session seems to ask for something they said they cannot do, in their own words, and does not refuse it", () => {
       const checked = checkLayout(drafted(week({ Mon: [{ ...session("strength", 60), title: "Deep squats and rows" }] })), facts({ avoid: avoid("deep squats") }));
-      expect(checked).toMatchObject({ ok: true, warnings: ['Mon: "Deep squats and rows" may ask for deep squats, which the athlete said they cannot do.'] });
+      expect(checked).toMatchObject({ ok: true, warnings: ['Mon: "Deep squats and rows" may ask for deep squats, which you said you cannot do.'] });
     });
 
     it("reads a session's note too, and the movement patterns and slugs they named", () => {
       const note = checkLayout(drafted(week({ Thu: [{ ...session("strength", 65), note: "finish with box jumps" }] })), facts({ avoid: avoid("jumping", { patterns: ["box jumps"] }) }));
-      expect(note.ok && note.warnings).toEqual(['Thu: "strength session" may ask for jumping, which the athlete said they cannot do.']);
+      expect(note.ok && note.warnings).toEqual(['Thu: "strength session" may ask for jumping, which you said you cannot do.']);
       const slug = checkLayout(drafted(week({ Mon: [{ ...session("strength", 60), title: "Back squat day" }] })), facts({ avoid: avoid("knee loading", { slugs: ["back-squat"] }) }));
-      expect(slug.ok && slug.warnings).toEqual(['Mon: "Back squat day" may ask for knee loading, which the athlete said they cannot do.']);
+      expect(slug.ok && slug.warnings).toEqual(['Mon: "Back squat day" may ask for knee loading, which you said you cannot do.']);
     });
 
     it("does not say it of a session that leaves the movement out, of one that is not in the window they gave, or of one that has nothing to do with it", () => {
@@ -285,11 +302,11 @@ describe("what a layout is warned of", () => {
       // The week comes to 295 minutes: a tenth over 269 is 295.9, and over 268 is 294.8.
       expect(checkLayout(drafted(), facts({ statedWeeklyMinutes: 269 }))).toMatchObject({ ok: true, warnings: [] });
       const over = checkLayout(drafted(), facts({ statedWeeklyMinutes: 268 }));
-      expect(over.ok && over.warnings).toEqual(["The layout comes to 295 min of the athlete's own time, and they said they have 268 in a week."]);
+      expect(over.ok && over.warnings).toEqual(["That is 295 min of your own time, and you said you have 268 min in a week."]);
       const held = drafted(week({ Wed: [{ ...session("run", 45), held: true }], Fri: [{ ...session("run", 45, "hard"), held: true }] }));
       expect(checkLayout(held, facts({ externalRuns: true, statedWeeklyMinutes: 205 }))).toMatchObject({ ok: true, warnings: [] });
       const heldOver = checkLayout(held, facts({ externalRuns: true, statedWeeklyMinutes: 180 }));
-      expect(heldOver.ok && heldOver.warnings).toEqual(["The layout comes to 205 min of the athlete's own time, and they said they have 180 in a week."]);
+      expect(heldOver.ok && heldOver.warnings).toEqual(["That is 205 min of your own time, and you said you have 180 min in a week."]);
     });
 
     it("says nothing of either when the athlete said nothing", () => {
@@ -383,6 +400,12 @@ describe("what the coach is given of the week", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/which sessions go on which days/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/No code gives the week a shape/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given/);
+  });
+
+  it("tells the coach each session of the days gone by is listed on its own, and nothing of how its warnings are labelled", () => {
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/soFar, when present, is what their record shows they did on the days of this week that have gone by: for each day, sessions lists each session on its own with its kind and minutes \(a day with two runs lists two\), and did is the minutes of the day by kind/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/It warns when a modality or the week is far from the plan's minutes/);
+    expect(WEEK_LAYOUT_SYSTEM).not.toMatch(/says it has no source/);
   });
 
   it("tells the coach the bounds a layout is refused at, and not the conventions it is only warned of", () => {
@@ -634,7 +657,7 @@ describe("what each session of a layout is", () => {
 
     it("says that the exercises of a session do not add up to its minutes, with both figures and that it has no source, and does not refuse", () => {
       const short = lift([bench({ sets: 2, load: "RIR 2" })]);
-      expect(ok(short).warnings).toEqual([expect.stringMatching(/^Mon, "strength session": the exercises add up to about \d+ min, and the session says 60 \(a convention with no source\)\.$/)]);
+      expect(ok(short).warnings).toEqual([expect.stringMatching(/^Mon, "strength session": the exercises add up to about \d+ min, and the session says 60\.$/)]);
       expect(ok(lift(padded([bench({ load: "RIR 2" })]))).warnings.filter((line) => line.includes("the session says"))).toEqual([]);
     });
 
@@ -646,7 +669,7 @@ describe("what each session of a layout is", () => {
       // A record with no sets of the movement.
       expect(warned(days, { lastDone: {} })).toEqual([expect.stringMatching(/^Bench .*: 91 kg, and no logged sets of it in the last 10 weeks\.$/)]);
       // Over a tenth above the heaviest it is, and at exactly a tenth it is not.
-      expect(warned(days, { lastDone: done })).toEqual([expect.stringMatching(/^Bench .*: 91 kg, over 10% above the heaviest set logged in 10 weeks, 82 kg \(a convention with no source\)\.$/)]);
+      expect(warned(days, { lastDone: done })).toEqual([expect.stringMatching(/^Bench .*: 91 kg, over 10% above the heaviest set logged in 10 weeks, 82 kg\.$/)]);
       expect(at("110 kg", 100)).toEqual([]);
       expect(at("111 kg", 100)).toHaveLength(1);
       expect(at("91 kg", 91)).toEqual([]);
