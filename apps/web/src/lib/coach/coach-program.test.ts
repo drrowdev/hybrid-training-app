@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CoachPlan, Day, PlanSession } from "./plan-eval";
-import { COACH_PROGRAM_ID, coachProgramInstance, planToProgram, weekToRows } from "./coach-program";
+import { COACH_PROGRAM_ID, coachProgramInstance, planToProgram, weekToRows, type RecordedSession } from "./coach-program";
 import { seedCatalog } from "./seed-catalog";
 import type { CoachPart } from "./session-parts";
 import type { LayoutSession, WeekLayout } from "./week-layout";
@@ -183,3 +183,77 @@ describe("the sessions of one accepted week", () => {
     expect(skipped.map((entry) => [entry.title, entry.reason])).toEqual([["Odd", "cannot_build"]]);
   });
 });
+
+describe("the days gone by and the runs another app sets", () => {
+  const laid = (days: Partial<Record<Day, LayoutSession[]>>, weekStart = "2027-01-18"): WeekLayout => ({
+    weekStart, reasons: [], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [], ...days },
+  });
+  const made = (modality: LayoutSession["modality"], title: string, extra: Partial<LayoutSession> = {}): LayoutSession => ({ modality, title, minutes: 45, intensity: "moderate", ...extra });
+  const slugOf = (kind: "run" | "bike" | "row") => catalog.find((entry) => entry.modality === kind)?.slug;
+  const options = { today: "2027-01-20", catalog, weekIndex: 3, proposalId: "proposal-1", cardioSlug: slugOf };
+  const done: CoachPart[] = [{ kind: "movement", slug: "bench-press-flat", sets: 3, reps: 5, load: "90 kg" }, { kind: "movement", slug: "leg-press-45", sets: 2, reps: 10 }];
+  const gone = (over: Partial<Extract<RecordedSession, { kind: "cardio" }>> = {}): RecordedSession => ({ kind: "cardio", date: "2027-01-19", modality: "run", minutes: 43, title: "Running", ...over });
+  const lifted = (over: Partial<Extract<RecordedSession, { kind: "strength" }>> = {}): RecordedSession => ({ kind: "strength", date: "2027-01-18", modality: "strength", minutes: 60, title: "Upper", parts: done, sessionId: "session-1", ...over });
+
+  it("holds a place on its day for a run another app sets, one steady interval of its length, and only when a movement is given for it (varying only the movement)", () => {
+    const week = laid({ Thu: [made("run", "Runna run", { held: true, minutes: 50 })] });
+    const held = weekToRows(week, options);
+    expect(held.skipped).toEqual([]);
+    expect(held.rows).toHaveLength(1);
+    const [row] = held.rows;
+    expect([row!.date, row!.slot, row!.role, row!.title]).toEqual(["2027-01-21", "single", "cardio", "Runna run"]);
+    expect(row!.prescription.items).toHaveLength(1);
+    expect(row!.prescription.items[0]).toMatchObject({ meta: { modality: "run" } });
+    expect(row!.prescription.meta?.coachSession).toMatchObject({ modality: "run", minutes: 50, setElsewhere: true });
+    expect(JSON.stringify(row!.prescription.items)).toContain("3000");
+    expect(row!.prescription.meta?.coachSession).not.toHaveProperty("recorded");
+    expect(weekToRows(week, { ...options, cardioSlug: () => undefined }).skipped.map((entry) => entry.reason)).toEqual(["external"]);
+  });
+
+  it("holds no place for what another app sets that is not a run, or for a run on a day that has gone", () => {
+    const week = laid({ Tue: [made("run", "Runna run", { held: true })], Thu: [made("bike", "Their ride", { held: true }), made("mobility", "Their class", { held: true })] });
+    const { rows, skipped } = weekToRows(week, options);
+    expect(rows).toEqual([]);
+    expect(skipped.map((entry) => [entry.title, entry.reason])).toEqual([["Runna run", "external"], ["Their ride", "external"], ["Their class", "external"]]);
+  });
+
+  it("holds a place for a run set elsewhere only while the day has room, counting the sessions before it", () => {
+    const week = laid({ Thu: [made("strength", "First", { parts: lift }), made("strength", "Second", { parts: lift }), made("run", "Runna run", { held: true })] });
+    const { rows, skipped } = weekToRows(week, options);
+    expect(rows.map((row) => [row.title, row.slot])).toEqual([["First", "am"], ["Second", "pm"]]);
+    expect(skipped.map((entry) => [entry.title, entry.reason])).toEqual([["Runna run", "cannot_build"]]);
+  });
+
+  it("records a run the athlete did on a day that has gone as a row of that day, marked as recorded and not planned, and leaves today and later days to the layout", () => {
+    const week = laid({ Tue: [made("strength", "Planned lift", { parts: lift })] });
+    const { rows, skipped } = weekToRows(week, { ...options, recorded: [gone({ date: "2027-01-19" }), gone({ date: "2027-01-20" })] });
+    expect(rows.map((row) => [row.date, row.title, row.slot])).toEqual([["2027-01-19", "Running", "single"]]);
+    expect(rows[0]!.prescription.meta?.coachSession).toMatchObject({ modality: "run", minutes: 43, recorded: true });
+    expect(JSON.stringify(rows[0]!.prescription.items)).toContain("2580");
+    expect(rows[0]!.role).toBe("cardio");
+    expect(skipped).toEqual([{ date: "2027-01-19", title: "Planned lift", modality: "strength", reason: "past" }]);
+    expect(weekToRows(week, { ...options, cardioSlug: () => undefined, recorded: [gone({ date: "2027-01-19" })] }).skipped.map((entry) => entry.reason)).toEqual(["past", "cannot_build"]);
+  });
+
+  it("records a strength session they logged with the sets they did, and says which of their sessions it is", () => {
+    const { rows, skipped } = weekToRows(laid({}), { ...options, recorded: [lifted()] });
+    expect(skipped).toEqual([]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ date: "2027-01-18", title: "Upper", slot: "single", linkSessionId: "session-1" });
+    expect(rows[0]!.prescription.items).toHaveLength(5);
+    expect(rows[0]!.prescription.meta?.coachSession).toMatchObject({ modality: "strength", minutes: 60, recorded: true });
+    expect(weekToRows(laid({}), { ...options, recorded: [gone({ date: "2027-01-18" })] }).rows[0]).not.toHaveProperty("linkSessionId");
+  });
+
+  it("records a ride and a row on the movement of their own kind", () => {
+    const { rows } = weekToRows(laid({}), { ...options, recorded: [gone({ date: "2027-01-18", modality: "bike", title: "Riding" }), gone({ date: "2027-01-19", modality: "row", title: "Rowing" })] });
+    expect(rows.map((row) => [row.title, (row.prescription.items[0] as { meta?: { modality?: string } }).meta?.modality])).toEqual([["Riding", "bike"], ["Rowing", "row"]]);
+  });
+
+  it("puts what was done on one day in the morning and the evening, and leaves a third out", () => {
+    const { rows, skipped } = weekToRows(laid({}), { ...options, recorded: [lifted(), gone({ date: "2027-01-18" }), gone({ date: "2027-01-18", modality: "bike", title: "Riding" })] });
+    expect(rows.map((row) => [row.title, row.slot])).toEqual([["Upper", "am"], ["Running", "pm"]]);
+    expect(skipped.map((entry) => [entry.title, entry.reason])).toEqual([["Riding", "cannot_build"]]);
+  });
+});
+

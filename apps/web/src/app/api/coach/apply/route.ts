@@ -3,6 +3,9 @@ import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
 import { applyRequest } from "@/lib/coach/reply-request";
+import { watchRulesFromIntake } from "@/lib/coach/intake";
+import { runMatch } from "@/lib/coach/watch-match-run";
+import { matchWriter } from "@/lib/coach/watch-match-writer";
 import { weekWriter } from "@/lib/coach/week-writer";
 import { workoutWriter } from "@/lib/coach/workout-writer";
 import { todayYmd } from "@/lib/dates";
@@ -26,8 +29,9 @@ export async function POST(request: Request) {
   const own = await createClient();
   const admin = createAdmin();
   const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
+  const today = todayYmd(profile?.timezone ?? "UTC");
   const result = await applyRequest({
-    today: todayYmd(profile?.timezone ?? "UTC"),
+    today,
     store: coachStore(admin, user.id),
     replies: replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY),
     readExport: async () => {
@@ -40,6 +44,16 @@ export async function POST(request: Request) {
   }, await request.json().catch(() => null));
   // A week added to their plan changes what Today, the plan and the programs show.
   if (result.body.kind === "applied" && result.body["written"] !== undefined) {
+    // The runs and rides of the days gone by that the week now holds are marked done by the activities that did them, so they do not wait for the next time the app is opened.
+    await runMatch({
+      writer: matchWriter(own, user.id, workoutWriter(own, user.id, { addCardioBlock, completeSessionResult })),
+      today,
+      now: new Date(),
+      rules: async () => {
+        const state = await coachStore(admin, user.id).state();
+        return state ? watchRulesFromIntake(state.intake) : [];
+      },
+    }).catch(() => null);
     revalidatePath("/app");
     revalidatePath("/app/plan");
     revalidatePath("/app/programs");

@@ -19,6 +19,9 @@ vi.mock("@/lib/export/personal-export", () => ({ buildPersonalExport: vi.fn() })
 vi.mock("@/lib/sessions/actions", () => ({ addCardioBlock: vi.fn(), completeSessionResult: vi.fn() }));
 const revalidatePath = vi.fn();
 vi.mock("next/cache", () => ({ revalidatePath }));
+const runMatch = vi.fn();
+vi.mock("@/lib/coach/watch-match-run", () => ({ runMatch }));
+vi.mock("@/lib/coach/watch-match-writer", () => ({ matchWriter: () => ({ marker: "match" }) }));
 
 const USER = "11111111-2222-3333-4444-555555555555";
 const post = async (body: unknown) => {
@@ -32,6 +35,8 @@ describe("POST /api/coach/apply", () => {
   beforeEach(() => {
     applyRequest.mockReset();
     applyRequest.mockResolvedValue({ status: 200, body: { kind: "applied" } });
+    runMatch.mockReset();
+    runMatch.mockResolvedValue({ status: "none" });
     weekWriter.mockClear();
     revalidatePath.mockClear();
     getAuthUser.mockResolvedValue({ data: { user: { id: USER } } });
@@ -57,6 +62,19 @@ describe("POST /api/coach/apply", () => {
     expect(revalidatePath).not.toHaveBeenCalled();
     applyRequest.mockResolvedValue({ status: 200, body: { kind: "applied", written: { added: [], notAdded: [] } } });
     await post({ proposalId: "p1" });
+    expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(["/app", "/app/plan", "/app/programs"]);
+  });
+
+  it("marks the recorded runs and rides done by the watch right after a week was added, and still answers when that fails", async () => {
+    process.env["COACH_WRITE_WEEKS"] = "1";
+    await post({ proposalId: "p1" });
+    applyRequest.mockResolvedValue({ status: 200, body: { kind: "review", revision: "a".repeat(32) } });
+    await post({ proposalId: "p1" });
+    expect(runMatch).not.toHaveBeenCalled();
+    applyRequest.mockResolvedValue({ status: 200, body: { kind: "applied", written: { added: [], notAdded: [] } } });
+    runMatch.mockRejectedValue(new Error("down"));
+    expect(await post({ proposalId: "p1" })).toMatchObject({ status: 200, body: { kind: "applied" } });
+    expect(runMatch).toHaveBeenCalledTimes(1);
     expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(["/app", "/app/plan", "/app/programs"]);
   });
 

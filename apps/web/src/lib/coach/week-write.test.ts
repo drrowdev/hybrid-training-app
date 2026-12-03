@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { weekToRows } from "./coach-program";
+import { weekToRows, type RecordedSession } from "./coach-program";
 import { seedCatalog } from "./seed-catalog";
 import type { CoachPart } from "./session-parts";
 import type { LayoutSession, WeekLayout } from "./week-layout";
@@ -102,6 +102,62 @@ describe("what accepting a week does to the coach's program", () => {
       const marked = stored(before, 0, "2027-01-17", () => ({ planned_at: "2027-01-19T07:00:00Z" }));
       expect(decide({ layout: before, block: block(), existing: marked, today: "2027-01-17" })).toMatchObject({ status: "nothing" });
     });
+  });
+});
+
+describe("recording the days gone by when a week is accepted part-way through", () => {
+  const cardioSlug = (kind: "run" | "bike" | "row") => catalog.find((entry) => entry.modality === kind)?.slug;
+  const done: CoachPart[] = [{ kind: "movement", slug: "bench-press-flat", sets: 3, reps: 5, load: "90 kg" }];
+  const monday: RecordedSession = { kind: "strength", date: "2027-01-18", modality: "strength", minutes: 60, title: "Upper", parts: done, sessionId: "session-1" };
+  const tuesday: RecordedSession = { kind: "cardio", date: "2027-01-19", modality: "run", minutes: 43, title: "Running" };
+  const layout = week({ Thu: [made("Lift", lift)] });
+  const TODAY = "2027-01-20";
+
+  it("writes what was done on the days that have gone beside what is ahead, and links the strength session that was done to its row", () => {
+    const plan = planOf(decide({ layout, today: TODAY, recorded: [monday, tuesday], cardioSlug }));
+    expect(plan.insertions.map((row) => [row.date, row.title])).toEqual([["2027-01-21", "Lift"], ["2027-01-18", "Upper"], ["2027-01-19", "Running"]]);
+    expect(plan.insertions.filter((row) => row.linkSessionId !== undefined).map((row) => [row.title, row.linkSessionId])).toEqual([["Upper", "session-1"]]);
+    expect(plan.deletions).toEqual([]);
+    expect(plan.trainingDays).toEqual([0, 1, 3]);
+  });
+
+  it("writes a week with nothing ahead that the app can run when there is something done to record, and writes nothing when there is not", () => {
+    const empty = week({});
+    expect(planOf(decide({ layout: empty, today: TODAY, recorded: [tuesday], cardioSlug })).insertions.map((row) => row.title)).toEqual(["Running"]);
+    expect(decide({ layout: empty, today: TODAY, recorded: [tuesday] })).toMatchObject({ status: "nothing" });
+    expect(decide({ layout: empty, today: TODAY, cardioSlug })).toMatchObject({ status: "nothing" });
+  });
+
+  it("records a day once: accepting the week again adds the day that was not recorded and leaves the one that was, and never removes a recorded row", () => {
+    const first = planOf(decide({ layout, today: TODAY, recorded: [monday], cardioSlug }));
+    const rows: StoredWeekRow[] = first.insertions.map((row, index) => ({
+      id: `row-${index}`, week_index: row.week_index, day_index: row.day_index, slot: row.slot, role: row.role, prescription: row.prescription,
+      completed_session_id: row.linkSessionId ?? null, skipped_at: null, planned_at: null, notes: null,
+    }));
+    const again = planOf(decide({ layout, block: block(), existing: rows, today: TODAY, recorded: [monday, tuesday], cardioSlug }));
+    expect(again.insertions.map((row) => [row.date, row.title])).toEqual([["2027-01-21", "Lift"], ["2027-01-19", "Running"]]);
+    expect(again.deletions.map((row) => row.id)).toEqual(["row-0"]);
+    expect(again.deletions.every((row) => row.day_index === 3)).toBe(true);
+  });
+
+  it("does not record a session on a day that already has one in the program (DC-K4: what the athlete or an earlier week put there stays)", () => {
+    const planned = stored(week({ Mon: [made("Planned lift", lift)] }), 0, "2027-01-17");
+    const plan = planOf(decide({ layout, block: block(), existing: planned, today: TODAY, recorded: [monday, tuesday], cardioSlug }));
+    expect(plan.insertions.map((row) => row.title)).toEqual(["Lift", "Running"]);
+    expect(plan.deletions).toEqual([]);
+  });
+
+  it("writes today's session once, as a session to come, and not again as a day gone by", () => {
+    const plan = planOf(decide({ layout: week({ Wed: [made("Lift", lift)], Thu: [made("Upper", other)] }), today: "2027-01-20", recorded: [monday], cardioSlug }));
+    expect(plan.insertions.map((row) => [row.date, row.title])).toEqual([["2027-01-20", "Lift"], ["2027-01-21", "Upper"], ["2027-01-18", "Upper"]]);
+  });
+
+  it("holds a place for a run another app sets on a day ahead, and only when a movement is given for it", () => {
+    const set = week({ Fri: [made("Runna run", undefined, { held: true })] });
+    const first = planOf(decide({ layout: set, today: TODAY, cardioSlug }));
+    expect(first.insertions.map((row) => [row.date, row.title, row.role])).toEqual([["2027-01-22", "Runna run", "cardio"]]);
+    expect(first.skipped).toEqual([]);
+    expect(decide({ layout: set, today: TODAY })).toMatchObject({ status: "nothing" });
   });
 });
 

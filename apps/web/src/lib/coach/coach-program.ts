@@ -22,6 +22,8 @@ export type CoachProgramRow = {
   session_modality: string;
   effective_stress_load: number;
   prescription: Prescription;
+  /** The session of the athlete's own that this row records: it is marked done by it once written. */
+  linkSessionId?: string;
 };
 
 export type SkippedSession = { date: string; title: string; reason: "swim" | "no_parts" | "past" | "race" | "external" };
@@ -53,8 +55,11 @@ export function coachProgramInstance(plan: CoachPlan): CoachProgramInstance {
 
 type Place = { weekStart: string; day: Day; dayIndex: number; weekIndex: number; date: string; slot: CoachProgramRow["slot"]; ref: string; title: string; proposalId?: string };
 
+/** What a row of the program says of the session it is, beyond the coach's own: it records what the athlete did, or stands for a run someone else sets. */
+type Basis = { recorded?: true; setElsewhere?: true };
+
 /** One session of the coach's as a workout the app can run: its exercises converted by the app's own range and load rules. A session that cannot be built says why and is not guessed. */
-function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place, catalog: readonly CatalogMovement[]): { row?: CoachProgramRow; issues: CoachProgramIssue[] } {
+function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place, catalog: readonly CatalogMovement[], basis: Basis = {}): { row?: CoachProgramRow; issues: CoachProgramIssue[] } {
   const issues: CoachProgramIssue[] = [];
   let counter = 0;
   const converted = partsToAuthored(parts, catalog, () => `${at.ref}#${++counter}`);
@@ -65,7 +70,7 @@ function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place
   catch (error) { return { issues: [...issues, { where: at.ref, code: "cannot_compile", detail: error instanceof Error ? error.message : "The session could not be built." }] }; }
   const prescription: Prescription = {
     items: compiled.items,
-    meta: { coachSession: { weekStart: at.weekStart, day: at.day, minutes: session.minutes, intensity: session.intensity, modality: session.modality, ...(at.proposalId ? { proposalId: at.proposalId } : {}) } },
+    meta: { coachSession: { weekStart: at.weekStart, day: at.day, minutes: session.minutes, intensity: session.intensity, modality: session.modality, ...basis, ...(at.proposalId ? { proposalId: at.proposalId } : {}) } },
     programRef: at.ref,
   };
   const row: CoachProgramRow = { ref: at.ref, date: at.date, week_index: at.weekIndex, day_index: at.dayIndex, slot: at.slot, title: at.title, prescription, ...workoutClassification(prescription) };
@@ -76,20 +81,43 @@ function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place
 export type WeekSkip = { date: string; title: string; modality: Modality; reason: "swim" | "no_parts" | "past" | "external" | "cannot_build" };
 
 /**
- * The sessions of one accepted week of the coach's as the rows of its program. Only what is a workout the app can run is written: a strength or HYROX session with exercises, and a ride that is one cardio part. A run, a mobility session or a ride
- * written as steps carries steps and no exercises, a swim is the swimming module's, a session set elsewhere is not the coach's to write and a day that has gone is not written. A session that cannot be built is left out and named; nothing here
- * blocks the rest of the week.
+ * A session the athlete already did on a day of the week that has gone by, as the program records it: a run, ride or row, which the watch's activity of that day marks done once it is written, and a strength or HYROX
+ * session they logged, whose exercises are what they did and which is marked done by that session.
  */
-export function weekToRows(layout: WeekLayout, options: { today: string; catalog: readonly CatalogMovement[]; weekIndex: number; proposalId?: string }): { rows: CoachProgramRow[]; skipped: WeekSkip[] } {
+export type RecordedSession =
+  | { kind: "cardio"; date: string; modality: "run" | "bike" | "row"; minutes: number; title: string }
+  | { kind: "strength"; date: string; modality: "strength" | "hyrox"; minutes: number; title: string; parts: CoachPart[]; sessionId: string };
+
+/** The part of a run, ride or row the program records or holds a place for: one steady interval of the session's length on the movement chosen for the kind. */
+const cardioPartOf = (slug: string, minutes: number, label: string): CoachPart => ({
+  kind: "cardio", slug, intensity: "z2", intervals: [{ label, effort: "steady", seconds: Math.max(60, Math.round(minutes) * 60) }],
+});
+
+/**
+ * The sessions of one accepted week of the coach's as the rows of its program. Only what is a workout the app can run is written: a strength or HYROX session with exercises, and a ride that is one cardio part. A run, a mobility session or a ride
+ * written as steps carries steps and no exercises, a swim is the swimming module's, and a day that has gone is not written from the layout. A session that cannot be built is left out and named; nothing here blocks the rest of the week.
+ * Two more kinds of row are written when the movement for them is given: a place for a run someone else sets, on the day it is set (`cardioSlug`, one steady interval of the minutes given, which the watch's run of that day marks done), and, for the days that have
+ * gone, what the athlete did on them (`recorded`).
+ */
+export function weekToRows(layout: WeekLayout, options: {
+  today: string; catalog: readonly CatalogMovement[]; weekIndex: number; proposalId?: string;
+  recorded?: readonly RecordedSession[]; cardioSlug?: (modality: "run" | "bike" | "row") => string | undefined;
+}): { rows: CoachProgramRow[]; skipped: WeekSkip[] } {
   const rows: CoachProgramRow[] = [];
   const skipped: WeekSkip[] = [];
   DAYS.forEach((day: Day, dayIndex) => {
     const date = addDaysToYmd(layout.weekStart, dayIndex);
-    const buildable: { session: LayoutSession; parts: CoachPart[]; title: string }[] = [];
+    const buildable: { session: LayoutSession; parts: CoachPart[]; title: string; basis?: Basis; linkSessionId?: string }[] = [];
     for (const session of layout.days[day] ?? []) {
       const title = session.title.trim().slice(0, MAX_TITLE) || `${day} ${session.modality}`;
       const skip = (reason: WeekSkip["reason"]) => skipped.push({ date, title, modality: session.modality, reason });
-      if (session.held) { skip("external"); continue; }
+      if (session.held) {
+        const slug = session.modality === "run" && date >= options.today ? options.cardioSlug?.("run") : undefined;
+        if (!slug) { skip("external"); continue; }
+        if (buildable.length >= MAX_SESSIONS_PER_DAY) { skip("cannot_build"); continue; }
+        buildable.push({ session, parts: [cardioPartOf(slug, session.minutes, "Run set in your other app")], title, basis: { setElsewhere: true } });
+        continue;
+      }
       if (session.modality === "swim") { skip("swim"); continue; }
       if (date < options.today) { skip("past"); continue; }
       const read = readParts(session.parts);
@@ -98,12 +126,23 @@ export function weekToRows(layout: WeekLayout, options: { today: string; catalog
       if (buildable.length >= MAX_SESSIONS_PER_DAY) { skip("cannot_build"); continue; }
       buildable.push({ session, parts: read.parts, title });
     }
-    buildable.forEach(({ session, parts, title }, index) => {
+    for (const done of (options.recorded ?? []).filter((entry) => entry.date === date && date < options.today)) {
+      const title = done.title.trim().slice(0, MAX_TITLE) || `${day} ${done.modality}`;
+      const slug = done.kind === "cardio" ? options.cardioSlug?.(done.modality) : undefined;
+      const parts = done.kind === "strength" ? done.parts : slug ? [cardioPartOf(slug, done.minutes, "Recorded by your watch")] : [];
+      if (parts.length === 0 || buildable.length >= MAX_SESSIONS_PER_DAY) { skipped.push({ date, title, modality: done.modality === "row" ? "hyrox" : done.modality, reason: "cannot_build" }); continue; }
+      const modality: Modality = done.modality === "row" ? "hyrox" : done.modality;
+      buildable.push({
+        session: { modality, title, minutes: done.minutes, intensity: "moderate" }, parts, title, basis: { recorded: true },
+        ...(done.kind === "strength" ? { linkSessionId: done.sessionId } : {}),
+      });
+    }
+    buildable.forEach(({ session, parts, title, basis, linkSessionId }, index) => {
       const slot = buildable.length === 1 ? "single" : index === 0 ? "am" : "pm";
       const ref = `coach:${layout.weekStart}:${day}:${slot}`;
       const built = sessionRow({ modality: session.modality, title, minutes: session.minutes, intensity: session.intensity }, parts,
-        { weekStart: layout.weekStart, day, dayIndex, weekIndex: options.weekIndex, date, slot, ref, title, ...(options.proposalId ? { proposalId: options.proposalId } : {}) }, options.catalog);
-      if (built.row) rows.push(built.row);
+        { weekStart: layout.weekStart, day, dayIndex, weekIndex: options.weekIndex, date, slot, ref, title, ...(options.proposalId ? { proposalId: options.proposalId } : {}) }, options.catalog, basis);
+      if (built.row) rows.push(linkSessionId ? { ...built.row, linkSessionId } : built.row);
       else skipped.push({ date, title, modality: session.modality, reason: "cannot_build" });
     });
   });

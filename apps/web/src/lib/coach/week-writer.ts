@@ -8,11 +8,26 @@ import { commitTrainingSchedule, loadTrainingSchedule, scheduleRequestId, type S
 import { COACH_PROGRAM_ID } from "./coach-program";
 import { slugsOfParts } from "./layout-detail";
 import { DAYS } from "./plan-eval";
+import { readRecord } from "./record-reader";
+import { recordedOf } from "./recorded-facts";
+import { sharedSeedCatalog } from "./seed-catalog";
 import type { CatalogMovement } from "./session-parts";
+import { linkPlanned } from "./watch-match-writer";
 import { daysPerWeekOf, notAddedOf, planWeekWrite, type StoredWeekRow, type WeekWriter, type WeekWritten } from "./week-write";
 
 const NAME = "Coach plan";
 const INSTANCE = { version: 2, source: "coach-weeks" };
+
+/** The kinds of cardio a program records or holds a place for, and the movement each is recorded on: the first movement of the kind in the app's own catalog, by its slug. A named default, and not the coach's choice. */
+const CARDIO_KINDS = ["run", "bike", "row"] as const;
+const cardioDefaults = (): Map<(typeof CARDIO_KINDS)[number], string> => {
+  const out = new Map<(typeof CARDIO_KINDS)[number], string>();
+  for (const entry of [...sharedSeedCatalog()].sort((a, b) => a.slug.localeCompare(b.slug))) {
+    const kind = authoredCardioModality(entry.modality);
+    if (kind && kind !== "ski" && !out.has(kind)) out.set(kind, entry.slug);
+  }
+  return out;
+};
 
 const blockRow = z.object({ id: z.string().uuid(), notes: z.string().nullable(), started_on: z.string(), weeks: z.number(), program_id: z.string().nullable(), program_kind: z.enum(["strength", "running", "hybrid"]).nullable() });
 const plannedRow = z.object({
@@ -28,7 +43,7 @@ const catalogRow = z.object({ id: z.string(), slug: z.string(), display_name: z.
  */
 export function weekWriter(own: SupabaseClient, userId: string): WeekWriter {
   return {
-    async write({ proposalId, layout, today, confirm }) {
+    async write({ proposalId, layout, today, confirm, rules, now }) {
       try {
         const requestId = scheduleRequestId({ kind: "coach-week", proposalId });
         const done = await own.from("engine_override_events").select("id").eq("id", requestId).eq("user_id", userId).maybeSingle();
@@ -45,7 +60,19 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter {
         const target = blocks.find((block) => block.program_kind === "hybrid") ?? null;
         const coach = target && target.program_id === COACH_PROGRAM_ID ? target : null;
 
-        const slugs = [...new Set(DAYS.flatMap((day) => layout.days[day].flatMap((session) => slugsOfParts(session.parts ?? []))))];
+        // What the athlete did on the days of the week that have gone is recorded in the program; a record that cannot be read leaves the week written as it would be without it.
+        const record = today > layout.weekStart ? await readRecord(own, userId, layout.weekStart, now ?? new Date()) : null;
+        const recorded = record ? recordedOf(record.raw, rules, layout.weekStart, today, { linked: record.linked, rejected: record.rejected }) : [];
+        const defaults = cardioDefaults();
+        const cardioKinds = new Set([
+          ...recorded.flatMap((entry) => (entry.kind === "cardio" ? [entry.modality] : [])),
+          ...DAYS.flatMap((day) => layout.days[day].flatMap((session) => (session.held === true && session.modality === "run" ? ["run" as const] : []))),
+        ]);
+        const slugs = [...new Set([
+          ...DAYS.flatMap((day) => layout.days[day].flatMap((session) => slugsOfParts(session.parts ?? []))),
+          ...recorded.flatMap((entry) => (entry.kind === "strength" ? slugsOfParts(entry.parts) : [])),
+          ...[...cardioKinds].flatMap((kind) => (defaults.has(kind) ? [defaults.get(kind)!] : [])),
+        ])];
         const [catalogResult, limitsResult, plannedResult, snapshot] = await Promise.all([
           slugs.length > 0 ? own.from("movements").select(`${CATALOG_SELECT},metadata`).is("user_id", null).in("slug", slugs) : Promise.resolve({ data: [], error: null }),
           own.from("limitations").select("region,kind,resolved_at,affected_muscles,affected_movement_ids,allowed_movement_ids").eq("user_id", userId).is("resolved_at", null),
@@ -63,25 +90,28 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter {
           id: row.id, slug: row.slug, displayName: row.display_name, pattern: row.pattern, modality: authoredCardioModality(row.metadata?.modality),
         }));
         const existing: StoredWeekRow[] = z.array(plannedRow).parse(plannedResult.data);
+        const cardioSlug = (kind: (typeof CARDIO_KINDS)[number]): string | undefined => { const slug = defaults.get(kind); return slug && catalog.some((entry) => entry.slug === slug) ? slug : undefined; };
 
-        const decision = planWeekWrite({ layout, block: coach ? { id: coach.id, startedOn: coach.started_on, weeks: coach.weeks } : null, existing, today, catalog, proposalId });
+        const decision = planWeekWrite({ layout, block: coach ? { id: coach.id, startedOn: coach.started_on, weeks: coach.weeks } : null, existing, today, catalog, proposalId, recorded, cardioSlug });
         if (decision.status !== "plan") return { status: "written", added: [], notAdded: notAddedOf(decision.skipped) };
         const { plan } = decision;
 
+        // A day that has gone holds a row for the session that was done on it, so that session is what that row overlaps: only the days still to come are put to the athlete.
         const advice = trainingScheduleAdvice(snapshot.entries, plan.insertions.map((row) => row.date),
           target ? { source: "primary", programId: target.id, retainExistingOverlaps: coach !== null } : undefined);
+        const ahead = advice.overlaps.filter((entry) => entry.date >= today);
         const replaces = target && !coach ? target : null;
-        const needsReview = replaces !== null || advice.overlaps.length > 0;
-        const confirmed = confirm?.revision === snapshot.revision && (!replaces || confirm?.replaceBlockId === replaces.id) && (advice.overlaps.length === 0 || confirm?.acceptOverlap === true);
+        const needsReview = replaces !== null || ahead.length > 0;
+        const confirmed = confirm?.revision === snapshot.revision && (!replaces || confirm?.replaceBlockId === replaces.id) && (ahead.length === 0 || confirm?.acceptOverlap === true);
         if (needsReview && !confirmed) {
           return {
             status: "review", revision: snapshot.revision, replaces: replaces ? replaces.notes ?? "Current program" : null, replacesBlockId: replaces?.id ?? null,
-            overlaps: advice.overlaps.map((entry) => ({ date: entry.date, title: entry.title })),
+            overlaps: ahead.map((entry) => ({ date: entry.date, title: entry.title })),
           };
         }
 
-        const review: ScheduleReview = { revision: snapshot.revision, requestId, acceptOverlap: confirm?.acceptOverlap === true, ...(replaces ? { replaceBlockId: replaces.id } : {}) };
-        const inserted = plan.insertions.map(({ ref: _ref, date: _date, ...row }) => row);
+        const review: ScheduleReview = { revision: snapshot.revision, requestId, acceptOverlap: confirm?.acceptOverlap === true || (advice.overlaps.length > 0 && ahead.length === 0), ...(replaces ? { replaceBlockId: replaces.id } : {}) };
+        const inserted = plan.insertions.map(({ ref: _ref, date: _date, linkSessionId: _link, ...row }) => row);
         const metadata = { weeks: plan.weeks, days_per_week: daysPerWeekOf(plan.trainingDays), day_index_overrides: { days: plan.trainingDays, twoADay: plan.twoADay }, cardio_source: "internal", notes: NAME };
         const setup = { version: 1, source: "coach-weeks", startedOn: plan.startedOn };
         const result = coach
@@ -98,6 +128,8 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter {
             p_rehab_bindings: [],
           }, review, { kind: "coach-week", proposalId });
         if (result.error) throw new Error("commit", { cause: result.error });
+        // A session of theirs that a recorded row stands for is what marks it done: the row is read back by its place in the program and linked, and a link that fails is left for the athlete to make by hand and does not undo the week.
+        await linkRecorded(own, userId, plan.weekIndex, plan.insertions).catch((error: unknown) => console.error(JSON.stringify({ event: "coach_week_link_failed", detail: error instanceof Error ? error.message.slice(0, 200) : null })));
         const written: WeekWritten = { added: plan.insertions.map((row) => ({ date: row.date, title: row.title })), notAdded: notAddedOf(plan.skipped) };
         return { status: "written", ...written };
       } catch (error) {
@@ -107,4 +139,18 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter {
       }
     },
   };
+}
+
+/** Marks the recorded rows of the week that stand for a session of the athlete's own done by that session. */
+async function linkRecorded(own: SupabaseClient, userId: string, weekIndex: number, rows: readonly { week_index: number; day_index: number; slot: string; linkSessionId?: string }[]): Promise<void> {
+  const links = rows.filter((row) => row.linkSessionId !== undefined);
+  if (links.length === 0) return;
+  const block = await own.from("training_blocks").select("id").eq("user_id", userId).eq("program_id", COACH_PROGRAM_ID).eq("status", "active").is("deleted_at", null).maybeSingle();
+  if (block.error || !block.data) throw new Error("block");
+  const planned = await own.from("planned_sessions").select("id, day_index, slot").eq("user_id", userId).eq("block_id", block.data.id).eq("week_index", weekIndex);
+  if (planned.error) throw new Error("planned");
+  for (const row of links) {
+    const found = (planned.data ?? []).find((entry) => entry.day_index === row.day_index && entry.slot === row.slot);
+    if (found) await linkPlanned(own, userId, String(found.id), row.linkSessionId!);
+  }
 }

@@ -313,7 +313,7 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   // The days before today are not held against it: they were the coming days when it was laid out. What the athlete has stated since is: when it no longer fits, it is final as stale and the page says so in its own line.
   const from = deps.today ?? proposal.weekStart;
   if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog())) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
-  const written = deps.weeks ? await deps.weeks.write({ proposalId: proposal.id, layout: proposal.layout, today: from, ...(confirm ? { confirm } : {}) }) : null;
+  const written = deps.weeks ? await deps.weeks.write({ proposalId: proposal.id, layout: proposal.layout, today: from, rules: watchRulesFromIntake(state.intake), ...(confirm ? { confirm } : {}) }) : null;
   if (written?.status === "review") {
     return reply(200, "review", { revision: written.revision, replaces: written.replaces, replacesBlockId: written.replacesBlockId, overlaps: written.overlaps });
   }
