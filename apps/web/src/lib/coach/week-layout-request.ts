@@ -117,9 +117,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const sessions = fusedSessionsWithSources(raw, watchRulesFromIntake(state.intake));
   const lastWeek = acceptedVsLived(live, addDaysToYmd(weekStart, -7), sessions, today);
   const conversation = await conversationFor(deps.store, deps.replies, deps.timezone);
-  // What they did on the days gone by, with what each session held, for the card; the coach is given the kind and minutes of each and nothing of what was in it.
+  // What they did on the days gone by, with what each session held, for the card. The coach is given the kind and minutes of each session, and the exercises of a strength or HYROX session with the sets they did: without them it cannot tell what a day already covered.
   const doneSoFar = livedSoFar(sessions, weekStart, today, raw);
-  const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(({ modality, minutes }) => ({ modality, minutes })) }));
+  const soFar = doneSoFar.map((entry) => ({
+    ...entry,
+    sessions: entry.sessions.map(({ modality, minutes, detail }) => ({ modality, minutes, ...(detail?.exercises && detail.exercises.length > 0 ? { exercises: detail.exercises } : {}) })),
+  }));
   // The days their runs are on, which a run placed as held has to be on: what they said and what their record shows.
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
 

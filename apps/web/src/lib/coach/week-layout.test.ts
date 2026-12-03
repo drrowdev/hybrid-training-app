@@ -402,8 +402,10 @@ describe("what the coach is given of the week", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given/);
   });
 
-  it("tells the coach each session of the days gone by is listed on its own, and nothing of how its warnings are labelled", () => {
+  it("tells the coach each session of the days gone by is listed on its own, what a strength session lists of what was done, and nothing of how its warnings are labelled", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/soFar, when present, is what their record shows they did on the days of this week that have gone by: for each day, sessions lists each session on its own with its kind and minutes \(a day with two runs lists two\), and did is the minutes of the day by kind/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A strength or HYROX session lists exercises, each a slug with its working sets: reps, kg and seconds are what was done, and n is how many consecutive sets were the same/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/say nothing of how heavy or hard they were beyond it/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/It warns when a modality or the week is far from the plan's minutes/);
     expect(WEEK_LAYOUT_SYSTEM).not.toMatch(/says it has no source/);
   });
