@@ -518,7 +518,7 @@ export function FocusStripLogger({
       : role === "supplemental"
         ? "Supplemental"
         : role === "accessory"
-          ? "Accessory"
+          ? activeOriginal.items.every((item) => item.kind === "warmup") ? "Warm-up" : "Accessory"
           : "Movement";
   const tmKg = activeSwap?.loadContext
     ? activeSwap.loadContext.tmKg ?? undefined

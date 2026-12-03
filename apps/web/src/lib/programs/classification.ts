@@ -5,6 +5,7 @@ import { classifySessionModality, effectiveStressLoad, type ClassifierMovement }
 export function workoutClassification(prescription: Prescription) {
   const movements: ClassifierMovement[] = prescription.items.map((item) => item.kind.startsWith("cardio_")
     ? { kind: "conditioning", cardioBlock: { mode: item.kind === "cardio_z2" ? "z2" : "hiit", durationMinutes: item.durationMin ?? 0 }, estimatedHardSets: 0 }
+    : item.kind === "warmup" ? { kind: "warmup", estimatedHardSets: 0 }
     : { kind: item.kind === "main" ? "main" : "accessory", bucket: item.kind === "main" ? "main" : "accessory", estimatedHardSets: 1 });
   const sessionModality = classifySessionModality({ movements });
   return {

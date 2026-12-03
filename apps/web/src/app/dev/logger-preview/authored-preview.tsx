@@ -7,28 +7,30 @@ import { SessionWorkArea } from "@/components/session/SessionWorkArea";
 import { SessionLoggingStateProvider } from "@/components/session/SessionLoggingState";
 import type { LoggedSet } from "@/components/session/SessionLogClient";
 import type { AddStrengthSetResult } from "@/lib/sessions/actions";
-import { authoredCatalog, authoredFixturePrescription } from "./authored-fixture";
+import { authoredCatalog, authoredFixturePrescription, coachFixturePrescription } from "./authored-fixture";
 
 const SESSION_ID = "00000000-0000-4000-8000-000000000002";
 const STORAGE_KEY = "hta.synthetic-authored-logs";
-const prescription = authoredFixturePrescription();
+const prescriptions = { authored: authoredFixturePrescription(), coach: coachFixturePrescription() };
 type CardioLog = { id: string; blockIndex: number; durationSec: number };
 type FixtureLogs = { sets: LoggedSet[]; cardio: CardioLog[] };
 
-export function AuthoredLoggerPreview({ rejectFirst = false, rejectFinal = false }: { rejectFirst?: boolean; rejectFinal?: boolean }) {
+export function AuthoredLoggerPreview({ rejectFirst = false, rejectFinal = false, coach = false }: { rejectFirst?: boolean; rejectFinal?: boolean; coach?: boolean }) {
+  const prescription = coach ? prescriptions.coach : prescriptions.authored;
+  const storageKey = coach ? `${STORAGE_KEY}-coach` : STORAGE_KEY;
   const [logs, setLogs] = useState<FixtureLogs>({ sets: [], cardio: [] });
   const [ready, setReady] = useState(false);
   const rejected = useRef(false);
   const cardioRejected = useRef(false);
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const stored = localStorage.getItem(storageKey);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- synthetic reloadable fixture, no server or user data
     if (stored) setLogs(JSON.parse(stored) as FixtureLogs);
     setReady(true);
   }, []);
   useEffect(() => {
-    if (ready) localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
-  }, [logs, ready]);
+    if (ready) localStorage.setItem(storageKey, JSON.stringify(logs));
+  }, [logs, ready, storageKey]);
   const addStrengthSet = async (fd: FormData): Promise<AddStrengthSetResult> => {
     const index = Number(fd.get("prescriptionItemIndex"));
     if ((rejectFirst || rejectFinal && index === prescription.items.length - 1) && !rejected.current) {

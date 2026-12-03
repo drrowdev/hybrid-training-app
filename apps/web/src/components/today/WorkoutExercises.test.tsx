@@ -67,6 +67,25 @@ describe("WorkoutExercises detailed view", () => {
     expect(html).toContain("1 × 20s hold");
   });
 
+  it("shows a movement with warm-up sets only under Warm-up and not as a main lift, and keeps a lift's own warm-up sets with it", () => {
+    const html = renderToStaticMarkup(<WorkoutExercises items={[
+      { kind: "warmup", movementId: "d", movementName: "Band Pull-Apart", sets: 1, reps: 15, meta: { authoredPartId: "p0" } },
+      { kind: "warmup", movementId: "b", movementName: "Bench", sets: 1, reps: 8, meta: { authoredPartId: "p1" } },
+      { kind: "main", movementId: "b", movementName: "Bench", sets: 1, reps: 5, percentTm: 75, meta: { authoredPartId: "p1" } },
+      { kind: "accessory", movementId: "a", movementName: "Curl", sets: 1, reps: 10, meta: { authoredPartId: "p2" } },
+    ] as unknown as PrescriptionItem[]} />);
+    expect(html.indexOf("Warm-up")).toBeGreaterThan(-1);
+    expect(html.indexOf("Warm-up")).toBeLessThan(html.indexOf("Band Pull-Apart"));
+    expect(html.indexOf("Band Pull-Apart")).toBeLessThan(html.indexOf("Main lifts"));
+    expect(html.indexOf("Main lifts")).toBeLessThan(html.indexOf("Bench"));
+    expect(html.match(/Band Pull-Apart/g)).toHaveLength(1);
+    const asAccessory = renderToStaticMarkup(<WorkoutExercises items={[
+      { kind: "accessory", movementId: "d", movementName: "Band Pull-Apart", sets: 1, reps: 15, meta: { authoredPartId: "p0" } },
+      { kind: "main", movementId: "b", movementName: "Bench", sets: 1, reps: 5, percentTm: 75, meta: { authoredPartId: "p1" } },
+    ] as unknown as PrescriptionItem[]} />);
+    expect(asAccessory).not.toContain("Warm-up");
+  });
+
   it("lists accessories after the main lifts", () => {
     const html = render([
       { kind: "main", movementId: "b", movementName: "Bench", sets: 1, reps: 5, percentTm: 75 },

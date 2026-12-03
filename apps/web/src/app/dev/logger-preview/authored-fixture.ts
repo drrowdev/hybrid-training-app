@@ -1,6 +1,9 @@
-import { compileAuthoredWorkout, type AuthoredMovement, type AuthoredProgramDefinitionV2 } from "@hta/domain";
+import { authoredCardioModality, compileAuthoredWorkout, type AuthoredMovement, type AuthoredProgramDefinitionV2 } from "@hta/domain";
 import type { Prescription } from "@hta/db";
 import { prepareAuthoredWarmups } from "@/lib/planner/authored-warmups";
+import { weekToRows } from "@/lib/coach/coach-program";
+import type { CoachPart } from "@/lib/coach/session-parts";
+import type { WeekLayout } from "@/lib/coach/week-layout";
 
 export const authoredCatalog = [
   { id: "11000000-0000-4000-8000-000000000001", slug: "bench-press-flat", displayName: "Bench Press", pattern: "press", equipment: "barbell", oneRmKg: 100 },
@@ -50,8 +53,29 @@ export const authoredFixture: AuthoredProgramDefinitionV2 = {
 
 export function authoredFixturePrescription(day = 0, week = 0): Prescription {
   const compiled = compileAuthoredWorkout(authoredFixture.workouts[day]!, authoredCatalog, undefined, authoredFixture.weeks[week], week);
-  return prepareAuthoredWarmups(compiled, authoredCatalog.map((movement) => ({
+  return issuedWarmups(compiled);
+}
+
+function issuedWarmups(prescription: Prescription): Prescription {
+  return prepareAuthoredWarmups(prescription, authoredCatalog.map((movement) => ({
     ...movement, tmKg: movement.oneRmKg == null ? null : movement.oneRmKg * 0.9,
     loadOptions: { barWeightKg: movement.equipment === "barbell" ? 20 : undefined, availablePlateWeightsKg: [1.25] },
   })), null, 87);
+}
+
+/** A session as the coach writes it to the program, with a warm-up of its main lift, a warm-up drill and an accessory, and the warm-ups the app issues at the start of a session. */
+export function coachFixturePrescription(): Prescription {
+  const catalog = authoredCatalog.map((movement) => ({
+    id: movement.id, slug: movement.slug, displayName: movement.displayName, pattern: movement.pattern,
+    modality: authoredCardioModality((movement as { modality?: string }).modality), equipment: movement.equipment ?? undefined,
+  }));
+  const parts: CoachPart[] = [
+    { kind: "movement", slug: "bench-press-flat", role: "warmup", sets: 2, reps: "8", load: "50%" },
+    { kind: "movement", slug: "band-external-rotation", role: "warmup", sets: 2, reps: "15", load: "RIR 5" },
+    { kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "75%", restSeconds: 150 },
+    { kind: "movement", slug: "seated-cable-row", role: "accessory", sets: 3, reps: "10", load: "RIR 2" },
+  ];
+  const layout: WeekLayout = { weekStart: "2026-10-05", reasons: [], days: { Mon: [{ modality: "strength", title: "Upper", minutes: 60, intensity: "moderate", parts }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } };
+  const { rows } = weekToRows(layout, { today: "2026-10-04", catalog, weekIndex: 0 });
+  return issuedWarmups(rows[0]!.prescription);
 }

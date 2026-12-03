@@ -33,6 +33,7 @@ const { weekWriter } = await app<typeof import("../../../apps/web/src/lib/coach/
 const { scheduleRequestId } = await app<typeof import("../../../apps/web/src/lib/schedule/storage.ts")>("../../../apps/web/src/lib/schedule/storage.ts");
 const { programDaysFromExport } = await app<typeof import("../../../apps/web/src/lib/coach/layout-lived.ts")>("../../../apps/web/src/lib/coach/layout-lived.ts");
 const { programFactsFromExport } = await app<typeof import("../../../apps/web/src/lib/coach/program-facts.ts")>("../../../apps/web/src/lib/coach/program-facts.ts");
+const { prepareAuthoredWarmups } = await app<typeof import("../../../apps/web/src/lib/planner/authored-warmups.ts")>("../../../apps/web/src/lib/planner/authored-warmups.ts");
 
 const DATABASE = "coach_week_rehearsal";
 const json = JSON.stringify;
@@ -213,6 +214,24 @@ try {
   assert.deepEqual(limited.added.map((entry) => entry.title), ["Lower"]);
   assert.deepEqual(limited.notAdded, [{ modality: "strength", count: 1 }]);
   say("limitation: the session with the blocked movement is left out and counted");
+
+  // 8b. A warm-up part is written as warm-up sets, which the database takes as it does any other set: a warm-up of a lift the session has a main part of is the lift's own, so the app's ramp is not added to it, and one
+  // of a movement whose load counts the bodyweight stays as accessory work.
+  const WEEK6 = "2027-01-04";
+  const ramped: CoachPart[] = [lift("bench-press-flat", { role: "warmup", sets: 2, reps: "8", load: "50%" }), lift("weighted-pull-up", { role: "warmup", sets: 1, reps: "5", load: "RIR 4" }), lift("bench-press-flat", { role: "main", reps: "5", load: "75%", restSeconds: 150 }), lift("pull-up-overhand")];
+  const rampedWeek = await writer(a).write({ proposalId: randomUUID(), today: TODAY, layout: weekOf(WEEK6, { Mon: [session("strength", "Upper warm", { parts: ramped })] }) });
+  assert.ok(rampedWeek.status === "written");
+  const [coach] = await coachBlock(a);
+  const stored = (await rowsOf(coach!["id"] as string)).find((row) => row["title"] === "Upper warm")!["prescription"] as { items: { kind: string; movementSlug?: string; movementId: string; meta?: { authoredPartId?: string; authoredMovementId?: string } }[] };
+  assert.deepEqual(stored.items.map((item) => `${item.kind} ${item.movementSlug}`), [
+    "warmup bench-press-flat", "warmup bench-press-flat", "accessory weighted-pull-up", "main bench-press-flat", "main bench-press-flat", "main bench-press-flat", "accessory pull-up-overhand", "accessory pull-up-overhand", "accessory pull-up-overhand",
+  ]);
+  const [benchRow] = await database<{ id: string }[]>`SELECT id FROM public.movements WHERE user_id IS NULL AND slug = 'bench-press-flat'`;
+  const identityOf = (item: (typeof stored.items)[number]) => [item.meta?.authoredPartId, item.meta?.authoredMovementId];
+  assert.deepEqual(identityOf(stored.items[0]!), identityOf(stored.items[3]!));
+  const issued = prepareAuthoredWarmups(stored as never, [{ id: benchRow!.id, slug: "bench-press-flat", equipment: "barbell", oneRmKg: 100, tmKg: 90, loadOptions: { barWeightKg: 20, availablePlateWeightsKg: [1.25] } }], null, 87);
+  assert.equal(issued.items.filter((item) => item.kind === "warmup").length, 2, "the app adds no ramp to a lift the coach gave one for");
+  say("warm-up parts: stored as warm-up sets with the lift's identity; no second ramp issued");
 
   // 9. What the coach reads of the athlete's programs does not include its own, and the program is not another athlete's to see or write.
   const raw = {

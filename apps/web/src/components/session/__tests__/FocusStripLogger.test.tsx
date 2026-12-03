@@ -92,6 +92,14 @@ const accessoryB: MovementGroup = {
   slotBuckets: { warmup: [], working: [], accessory: [0] },
 };
 
+const warmupDrill: MovementGroup = {
+  ...accessoryA,
+  movementId: "band-pull-apart",
+  movementName: "Band Pull-Apart",
+  movementSlug: "band-pull-apart",
+  items: [{ ...accessoryA.items[0]!, movementId: "band-pull-apart", movementSlug: "band-pull-apart", movementName: "Band Pull-Apart", kind: "warmup" }],
+};
+
 const rehabGroup: MovementGroup = {
   movementId: "hip-adduction",
   movementName: "Standing Banded Hip Adduction",
@@ -217,6 +225,33 @@ describe("FocusStripLogger", () => {
     expect(html).not.toContain('data-testid="focus-strip-superset-cue"');
     expect(html).toContain('data-testid="focus-strip-reorder"');
     expect(html).toContain('aria-label="Move Curl later"');
+  });
+
+  it("labels a movement of warm-up sets only as a warm-up and one of accessory sets as an accessory (varying only the kind)", () => {
+    const labelOf = (group: MovementGroup) => {
+      const html = renderToStaticMarkup(
+        <FocusStripLogger
+          sessionId="session"
+          groups={[group]}
+          setsByMovement={new Map()}
+          tmBySlug={{}}
+          oneRmBySlug={{}}
+          loggedItemIndices={new Set()}
+          skippedItemIndices={new Set()}
+          loggedSetIdByItemIndex={{}}
+          priorBests={{}}
+          addStrengthSet={addStrengthSet}
+          updateStrengthSet={updateStrengthSet}
+          hapticsEnabled={false}
+          timerSoundEnabled={false}
+          restTimerEnabled={true}
+        />,
+      );
+      return [html.includes("Warm-up"), html.includes("Accessory")];
+    };
+    expect(labelOf(warmupDrill)).toEqual([true, false]);
+    expect(labelOf(accessoryA)).toEqual([false, true]);
+    expect(labelOf({ ...accessoryA, items: [warmupDrill.items[0]!, accessoryA.items[0]!], slotBuckets: { warmup: [0], working: [], accessory: [1] } })[1]).toBe(true);
   });
 
   it("renders granular rehab sets without exposing the tendon label", () => {

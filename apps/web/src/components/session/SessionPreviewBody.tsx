@@ -26,6 +26,7 @@ import {
   collapseIdenticalSetItems,
   groupByMovementThenKind,
   isSupplementalOnlySection,
+  isWarmupOnlySection,
   type PrescriptionMovementRow,
 } from "@/lib/plan/prescription-grouping";
 import {
@@ -133,7 +134,7 @@ export function SessionPreviewBody({
       : makeShouldHideHeading(session.title);
   const isCompact = variant === "compact";
   const mainMovementSections = sections.movements.filter(
-    (section) => !isSupplementalOnlySection(section),
+    (section) => !isSupplementalOnlySection(section) && !isWarmupOnlySection(section),
   );
   const supplementalMovementSections = sections.movements.filter(
     isSupplementalOnlySection,

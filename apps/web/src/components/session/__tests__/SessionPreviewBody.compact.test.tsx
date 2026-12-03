@@ -87,6 +87,15 @@ describe("SessionPreviewBody (compact / Today hero)", () => {
     expect(html).not.toContain("1 × 14 · 1 × 14");
   });
 
+  it("does not list a movement of warm-up sets only under MAIN LIFTS (varying only the kind)", () => {
+    const drill = (kind: "warmup" | "accessory") => accessory({ kind, movementId: "m-drill", movementName: "Band Pull-Apart" });
+    const asWarmup = renderCompact([drill("warmup"), main()]);
+    expect(asWarmup).toContain("Front Squat");
+    expect(asWarmup).not.toContain("Band Pull-Apart");
+    const asAccessory = renderCompact([drill("accessory"), main()]);
+    expect(asAccessory).toContain("Band Pull-Apart");
+  });
+
   it("shows rehab sets × reps instead of the internal tendon kind", () => {
     const html = renderCompact([
       {
