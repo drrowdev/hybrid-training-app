@@ -1,7 +1,7 @@
 import { COACH_PROGRAM_ID } from "@hta/domain";
 import { addDaysToYmd, daysBetweenYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
 import type { DoneSession } from "./done-before";
-import { doneDetailOf } from "./done-detail";
+import { doneDetailOf, coachSessionOf, type CoachSession } from "./done-detail";
 import type { GarminModality } from "./garmin-modality";
 import type { FusedSession, FusedSource } from "./load-fusion";
 import { DAYS, type Day, type Intensity, type Modality } from "./plan-eval";
@@ -31,6 +31,20 @@ export function livedByDay(sessions: readonly FusedSession[], from: string, to: 
   return out;
 }
 
+/** Each session of the days from `from` to `to`, by day: by kind and then the longest first (the record holds no start time), with what the record holds of it when `raw` is given. */
+function sessionsByDay(sessions: readonly FusedSource[], from: string, to: string, raw?: Row): Map<string, DoneSession[]> {
+  const each = new Map<string, DoneSession[]>();
+  for (const session of sessions) {
+    const modality = PLANNED[session.modality];
+    if (!modality || !(session.minutes >= 0.5) || session.day < from || session.day > to) continue;
+    const detail = raw ? doneDetailOf(raw, session) : undefined;
+    (each.get(session.day) ?? each.set(session.day, []).get(session.day)!).push({ modality, minutes: Math.round(session.minutes), ...(detail ? { detail } : {}) });
+  }
+  const order = (modality: Modality): number => MODALITIES.indexOf(modality);
+  for (const list of each.values()) list.sort((a, b) => order(a.modality) - order(b.modality) || b.minutes - a.minutes);
+  return each;
+}
+
 /**
  * What the athlete did on the days of the week already gone by: the days before `today` in the week starting `weekStart`, those with something in them. By kind in minutes for the day (`did`), and each session on its own
  * (`sessions`, by kind and then the longest first, since the record holds no start time): two runs on a day are two runs. Measured from their record.
@@ -39,18 +53,11 @@ export function livedSoFar(sessions: readonly FusedSource[], weekStart: string, 
   if (today <= weekStart) return [];
   const to = addDaysToYmd(today, -1);
   const lived = livedByDay(sessions, weekStart, to);
-  const each = new Map<string, DoneSession[]>();
-  for (const session of sessions) {
-    const modality = PLANNED[session.modality];
-    if (!modality || !(session.minutes >= 0.5) || session.day < weekStart || session.day > to) continue;
-    const detail = raw ? doneDetailOf(raw, session) : undefined;
-    (each.get(session.day) ?? each.set(session.day, []).get(session.day)!).push({ modality, minutes: Math.round(session.minutes), ...(detail ? { detail } : {}) });
-  }
-  const order = (modality: Modality): number => MODALITIES.indexOf(modality);
+  const each = sessionsByDay(sessions, weekStart, to, raw);
   return [...lived.keys()].sort().map((date) => ({
     day: dayOf(date), date,
     did: Object.fromEntries(MODALITIES.filter((modality) => lived.get(date)![modality]).map((modality) => [modality, Math.round(lived.get(date)![modality]!)])),
-    sessions: (each.get(date) ?? []).sort((a, b) => order(a.modality) - order(b.modality) || b.minutes - a.minutes),
+    sessions: each.get(date) ?? [],
   }));
 }
 
@@ -117,7 +124,7 @@ export function programDaysFromExport(raw: Record<string, unknown>, weekStart: s
 }
 
 export type LaidSession = { modality: Modality; title: string; minutes: number; intensity: Intensity; held?: true };
-export type DayVsLived = { day: Day; date: string; layout: LaidSession[]; did: Partial<Record<Modality, number>> };
+export type DayVsLived = { day: Day; date: string; layout: LaidSession[]; did: Partial<Record<Modality, number>>; sessions?: CoachSession[] };
 
 /**
  * The plan week's minutes by kind less what the athlete did on the days of it that have gone by, for a week laid out from the middle of it: the plan's minutes are for the whole week, and the days that remain are
@@ -137,10 +144,11 @@ export type LayoutVsLived = {
   week: Partial<Record<Modality, { layout: number; did: number }>>;
 };
 
-export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSession[], asOf: string): LayoutVsLived | null {
+export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource[], asOf: string, raw?: Row): LayoutVsLived | null {
   if (asOf < layout.weekStart) return null;
   const end = addDaysToYmd(layout.weekStart, 6);
   const lived = livedByDay(sessions, layout.weekStart, end < asOf ? end : asOf);
+  const each = sessionsByDay(sessions, layout.weekStart, end < asOf ? end : asOf, raw);
   const days: DayVsLived[] = [];
   const layoutTotal: Partial<Record<Modality, number>> = {};
   const didTotal: Partial<Record<Modality, number>> = {};
@@ -152,7 +160,11 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSessio
     for (const session of laid) layoutTotal[session.modality] = (layoutTotal[session.modality] ?? 0) + session.minutes;
     for (const modality of MODALITIES) if (did[modality]) didTotal[modality] = (didTotal[modality] ?? 0) + did[modality]!;
     if (laid.length === 0 && Object.keys(did).length === 0) return;
-    days.push({ day, date, layout: laid, did: Object.fromEntries(MODALITIES.filter((modality) => did[modality]).map((modality) => [modality, Math.round(did[modality]!)])) });
+    const done = each.get(date) ?? [];
+    days.push({
+      day, date, layout: laid, did: Object.fromEntries(MODALITIES.filter((modality) => did[modality]).map((modality) => [modality, Math.round(did[modality]!)])),
+      ...(done.length > 0 ? { sessions: done.map(coachSessionOf) } : {}),
+    });
   });
   const week = Object.fromEntries(MODALITIES.flatMap((modality) => {
     const had = layoutTotal[modality] ?? 0;
@@ -163,7 +175,7 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSessio
 }
 
 /** The accepted layout of a week against what they did, taking the layout as every reader does (`acceptedLayoutOf`); nothing when none was accepted for the week. */
-export function acceptedVsLived(kept: readonly { status: string; weekStart: string; layout: WeekLayout }[], weekStart: string, sessions: readonly FusedSession[], asOf: string): LayoutVsLived | null {
+export function acceptedVsLived(kept: readonly { status: string; weekStart: string; layout: WeekLayout }[], weekStart: string, sessions: readonly FusedSource[], asOf: string, raw?: Row): LayoutVsLived | null {
   const accepted = acceptedLayoutOf(kept, weekStart);
-  return accepted ? layoutVsLived(accepted.layout, sessions, asOf) : null;
+  return accepted ? layoutVsLived(accepted.layout, sessions, asOf, raw) : null;
 }

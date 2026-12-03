@@ -419,7 +419,7 @@ describe("the coach's record of the week it laid out, in the note that reviews i
     days: { Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" }], Tue: [], Wed: [], Thu: [], Fri: [{ modality: "run", title: "Long run", minutes: 90, intensity: "hard" }], Sat: [], Sun: [] },
   });
   /** What the note is given of the week gone by, as far as the tests read it. */
-  type Weekly = { layout?: { weekStart: string; days: { day: string; date: string; layout: unknown[]; did: unknown }[]; week: unknown } };
+  type Weekly = { layout?: { weekStart: string; days: { day: string; date: string; layout: unknown[]; did: unknown; sessions?: unknown[] }[]; week: unknown } };
 
   async function setup(keep?: (replies: ReturnType<typeof replyStore>) => Promise<void>, over: (replies: ReturnType<typeof replyStore>) => ReturnType<typeof replyStore> = (replies) => replies) {
     const fake = fakeClient();
@@ -443,7 +443,10 @@ describe("the coach's record of the week it laid out, in the note that reviews i
     expect(await writeNoteRequest(deps)).toMatchObject({ body: { kind: "written" } });
     const given = weekly().layout!;
     expect(given.weekStart).toBe("2027-01-18");
-    expect(given.days.find((entry) => entry.day === "Mon")).toEqual({ day: "Mon", date: "2027-01-18", layout: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" }], did: { strength: 65 } });
+    expect(given.days.find((entry) => entry.day === "Mon")).toEqual({
+      day: "Mon", date: "2027-01-18", layout: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" }], did: { strength: 65 },
+      sessions: [{ modality: "strength", minutes: 65, exercises: expect.any(Array) }],
+    });
     expect(given.days.find((entry) => entry.day === "Fri")!.layout).toEqual([{ modality: "run", title: "Long run", minutes: 90, intensity: "hard" }]);
     expect(given.week).toMatchObject({ strength: { layout: 60 }, run: { layout: 90 } });
     expect(bodies[0]).not.toContain("PRIVATE REASON");

@@ -9,7 +9,7 @@ import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { acceptedVsLived } from "./layout-lived";
 import { describeLived, livedAgainstRoadmap } from "./lived-vs-roadmap";
-import { fusedSessions } from "./load-fusion";
+import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
@@ -64,7 +64,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   // The layout the athlete accepted for the week gone by is the coach's own record of it, set against what they did; a week with none accepted adds nothing.
   const reviewed = account.weeks.at(-1);
-  const layout = reviewed ? acceptedVsLived(input.layouts ?? [], reviewed.weekStart, fusedSessions(raw, watchRulesFromIntake(state.intake)), today) : null;
+  const layout = reviewed ? acceptedVsLived(input.layouts ?? [], reviewed.weekStart, fusedSessionsWithSources(raw, watchRulesFromIntake(state.intake)), today, raw) : null;
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],

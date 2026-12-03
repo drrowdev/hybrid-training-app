@@ -1,4 +1,4 @@
-import type { DoneCardio, DoneDetail, DoneExercise, DoneSet } from "./done-before";
+import type { DoneCardio, DoneDetail, DoneExercise, DoneSession, DoneSet } from "./done-before";
 import type { FusedSource } from "./load-fusion";
 
 type Row = Record<string, unknown>;
@@ -54,6 +54,26 @@ function cardioOf(raw: Row, source: FusedSource): DoneCardio | undefined {
   const hr = logs.length === 1 ? num(logs[0]!, "avg_hr_bpm") : null;
   const out: DoneCardio = { ...(km > 0 ? { distanceM: Math.round(km * 1000) } : {}), ...(seconds > 0 ? { seconds: Math.round(seconds) } : {}), ...(hr !== null && hr >= 30 ? { avgHr: Math.round(hr) } : {}) };
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * What the coach is given of a session they did: its kind and minutes, the exercises of a strength or HYROX session with their sets (at most 14 exercises and 12 groups of sets each, as the card keeps them), and the figures
+ * of a cardio session: distance, the seconds it moved for, average heart rate, and for a run its pace per kilometre and for a swim its time per 100 metres, whichever the record has. Heart rate during a session is the
+ * session's own; sleep, heart rate variability, resting heart rate and stress are not in the record the coach reads (DC-P4).
+ */
+export type CoachSession = { modality: DoneSession["modality"]; minutes: number; exercises?: DoneExercise[]; cardio?: DoneCardio & { paceSecPerKm?: number; secPer100m?: number } };
+
+const MAX_EXERCISES = 14;
+const MAX_SET_GROUPS = 12;
+
+export function coachSessionOf(session: DoneSession): CoachSession {
+  const exercises = (session.detail?.exercises ?? []).slice(0, MAX_EXERCISES).map((exercise) => ({ slug: exercise.slug, sets: exercise.sets.slice(0, MAX_SET_GROUPS) }));
+  const cardio = session.detail?.cardio;
+  const paced = cardio && cardio.distanceM !== undefined && cardio.seconds !== undefined && cardio.distanceM > 0 && cardio.seconds > 0
+    ? session.modality === "run" ? { paceSecPerKm: Math.round(cardio.seconds / (cardio.distanceM / 1000)) }
+      : session.modality === "swim" ? { secPer100m: Math.round(cardio.seconds / (cardio.distanceM / 100)) } : {}
+    : {};
+  return { modality: session.modality, minutes: session.minutes, ...(exercises.length > 0 ? { exercises } : {}), ...(cardio ? { cardio: { ...cardio, ...paced } } : {}) };
 }
 
 /**
