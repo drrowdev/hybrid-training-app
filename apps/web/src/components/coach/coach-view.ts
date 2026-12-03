@@ -3,7 +3,7 @@ import { addDaysToYmd } from "@/lib/dates";
 import { readableSlug } from "@/lib/coach/layout-detail";
 import { LOG_WINDOW_DAYS } from "@/lib/coach/log-bounds";
 import type { LastDoneMap } from "@/lib/coach/last-done";
-import type { DoneBefore } from "@/lib/coach/done-before";
+import type { DoneBefore, DoneSession } from "@/lib/coach/done-before";
 import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SavedWatch } from "@/lib/coach/reply-store";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
@@ -312,8 +312,10 @@ export type LayoutSessionView = { modality: Modality; label: string; title: stri
 export type LayoutDayView = {
   day: Day; /** The day's date, as the server holds it. */ date: string; dateLabel: string; sessions: LayoutSessionView[];
   /** What the athlete had done on the day, for a day that was gone when the layout was made: none when nothing is logged. Null for a day the layout covers. */
-  done: { modality: Modality; label: string; minutes: number }[] | null;
+  done: DoneSessionView[] | null;
 };
+/** A session the athlete had done on a day gone by when the layout was made, with what the record holds of it when it holds any. */
+export type DoneSessionView = { modality: Modality; label: string; minutes: number; detail: SessionDetailView };
 /** What accepting a week asks first: a program it would replace, and the sessions already planned on the days it adds to, with the schedule they were read from. */
 export type WeekReviewView = { replaces: string | null; replacesBlockId: string | null; overlaps: { date: string; title: string }[]; revision: string };
 /** What accepting a week did to the plan: the sessions added to it, none when the page was not told which, and what of the week is not in it, by kind. */
@@ -388,6 +390,34 @@ export function partRowsOf(parts: readonly CoachPart[], context: { name?: Moveme
   });
 }
 
+/** A pace as it is read: "6:12", from the seconds a kilometre or a hundred metres took. */
+const paceText = (seconds: number): string => `${Math.floor(Math.round(seconds) / 60)}:${String(Math.round(seconds) % 60).padStart(2, "0")}`;
+
+/** What the record holds of a session the athlete did, as the lines the card shows when it is opened: each exercise with its sets, or the distance, pace and heart rate of a run, a ride or a swim. */
+function doneLinesOf(session: DoneSession, name?: MovementName): string[] {
+  const detail = session.detail;
+  if (!detail) return [];
+  const lines = (detail.exercises ?? []).map((exercise) => {
+    const sets = exercise.sets.map((set) => `${set.n ?? 1} × ${set.reps !== undefined ? set.reps : durationText(set.seconds ?? 0)}${set.kg !== undefined ? ` at ${kgText(set.kg)} kg` : ""}`);
+    return `${name?.(exercise.slug) ?? readableSlug(exercise.slug)}: ${sets.join(", ")}`;
+  });
+  const cardio = detail.cardio;
+  if (cardio) {
+    const swim = session.modality === "swim";
+    const metres = cardio.distanceM;
+    const distance = metres === undefined ? null : swim || metres < 1000 ? `${metres} m` : `${Math.round(metres / 100) / 10} km`;
+    const paced = metres !== undefined && cardio.seconds !== undefined && (swim || session.modality === "run") ? `${paceText(cardio.seconds / (swim ? metres / 100 : metres / 1000))} ${swim ? "/100 m" : "/km"}` : null;
+    if (distance) lines.push(paced ? `${distance} at ${paced}` : distance);
+    if (cardio.avgHr !== undefined) lines.push(`Average heart rate ${cardio.avgHr} bpm`);
+  }
+  return lines;
+}
+
+function doneViewOf(session: DoneSession, name?: MovementName): DoneSessionView {
+  const lines = doneLinesOf(session, name);
+  return { modality: session.modality, label: MODALITY_LABEL[session.modality], minutes: session.minutes, detail: lines.length > 0 ? { kind: "steps", lines } : null };
+}
+
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
 export function weekLayoutView(
   layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
@@ -398,7 +428,7 @@ export function weekLayoutView(
     date: addDays(layout.weekStart, index),
     dateLabel: day(addDays(layout.weekStart, index)),
     done: extra.done && addDays(layout.weekStart, index) < extra.done.from
-      ? (extra.done.days.find((entry) => entry.date === addDays(layout.weekStart, index))?.sessions ?? []).map(({ modality, minutes }) => ({ modality, label: MODALITY_LABEL[modality], minutes }))
+      ? (extra.done.days.find((entry) => entry.date === addDays(layout.weekStart, index))?.sessions ?? []).map((session) => doneViewOf(session, name))
       : null,
     sessions: layout.days[entry].map((session) => ({
       modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, note: session.note ?? null,
@@ -410,7 +440,7 @@ export function weekLayoutView(
     title: `Week of ${day(layout.weekStart)}`,
     total: days.reduce((sum, entry) => sum + entry.sessions.reduce((inDay, session) => inDay + session.minutes, 0) + (entry.done ?? []).reduce((inDay, session) => inDay + session.minutes, 0), 0),
     days,
-    hasDetail: days.some((entry) => entry.sessions.some((session) => session.detail !== null)),
+    hasDetail: days.some((entry) => entry.sessions.some((session) => session.detail !== null) || (entry.done ?? []).some((session) => session.detail !== null)),
     reasons: [...layout.reasons],
     warnings: [...extra.warnings],
     unmatched: [...extra.unmatched],
@@ -418,9 +448,12 @@ export function weekLayoutView(
   };
 }
 
-/** The sessions of a layout that say what they are, each by its day and place in the day: what the card can open. */
+/** The sessions of a layout that say what they are, and the sessions the athlete did that the record says what was in, each by its day and place in the day: what the card can open. */
 export function detailKeysOf(week: WeekLayoutView): string[] {
-  return week.days.flatMap((entry) => entry.sessions.flatMap((session, index) => (session.detail ? [`${entry.day}-${index}`] : [])));
+  return week.days.flatMap((entry) => [
+    ...(entry.done ?? []).flatMap((session, index) => (session.detail ? [`${entry.day}-done-${index}`] : [])),
+    ...entry.sessions.flatMap((session, index) => (session.detail ? [`${entry.day}-${index}`] : [])),
+  ]);
 }
 /** One session opened, or closed when it was open. */
 export function toggleKey(open: ReadonlySet<string>, key: string): Set<string> {

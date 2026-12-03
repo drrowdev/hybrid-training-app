@@ -1,8 +1,9 @@
 import { COACH_PROGRAM_ID } from "@hta/domain";
 import { addDaysToYmd, daysBetweenYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
 import type { DoneSession } from "./done-before";
+import { doneDetailOf } from "./done-detail";
 import type { GarminModality } from "./garmin-modality";
-import type { FusedSession } from "./load-fusion";
+import type { FusedSession, FusedSource } from "./load-fusion";
 import { DAYS, type Day, type Intensity, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import { acceptedLayoutOf, type WeekLayout } from "./week-layout";
@@ -34,7 +35,7 @@ export function livedByDay(sessions: readonly FusedSession[], from: string, to: 
  * What the athlete did on the days of the week already gone by: the days before `today` in the week starting `weekStart`, those with something in them. By kind in minutes for the day (`did`), and each session on its own
  * (`sessions`, by kind and then the longest first, since the record holds no start time): two runs on a day are two runs. Measured from their record.
  */
-export function livedSoFar(sessions: readonly FusedSession[], weekStart: string, today: string): { day: Day; date: string; did: Partial<Record<Modality, number>>; sessions: DoneSession[] }[] {
+export function livedSoFar(sessions: readonly FusedSource[], weekStart: string, today: string, raw?: Row): { day: Day; date: string; did: Partial<Record<Modality, number>>; sessions: DoneSession[] }[] {
   if (today <= weekStart) return [];
   const to = addDaysToYmd(today, -1);
   const lived = livedByDay(sessions, weekStart, to);
@@ -42,7 +43,8 @@ export function livedSoFar(sessions: readonly FusedSession[], weekStart: string,
   for (const session of sessions) {
     const modality = PLANNED[session.modality];
     if (!modality || !(session.minutes >= 0.5) || session.day < weekStart || session.day > to) continue;
-    (each.get(session.day) ?? each.set(session.day, []).get(session.day)!).push({ modality, minutes: Math.round(session.minutes) });
+    const detail = raw ? doneDetailOf(raw, session) : undefined;
+    (each.get(session.day) ?? each.set(session.day, []).get(session.day)!).push({ modality, minutes: Math.round(session.minutes), ...(detail ? { detail } : {}) });
   }
   const order = (modality: Modality): number => MODALITIES.indexOf(modality);
   return [...lived.keys()].sort().map((date) => ({

@@ -32,6 +32,7 @@ import {
   type SeasonInput,
 } from "./coach-view";
 import type { WeekLayout } from "@/lib/coach/week-layout";
+import type { DoneSession } from "@/lib/coach/done-before";
 
 const day = (ymd: string) => ymd.slice(5);
 
@@ -333,13 +334,49 @@ describe("the week laid out as the card shows it", () => {
     const midweek: WeekLayout = { ...layout, days: { ...layout.days, Mon: [] } };
     const made = (from: string) => weekLayoutView(midweek, { warnings: [], unmatched: [], done: { from, days: [{ date: "2027-01-18", sessions: [{ modality: "strength", minutes: 63 }, { modality: "run", minutes: 25 }, { modality: "run", minutes: 43 }] }] } }, "open", day);
     expect(made("2027-01-20").days.map((entry) => entry.done)).toEqual([
-      [{ modality: "strength", label: "Strength", minutes: 63 }, { modality: "run", label: "Running", minutes: 25 }, { modality: "run", label: "Running", minutes: 43 }], [], null, null, null, null, null,
+      [{ modality: "strength", label: "Strength", minutes: 63, detail: null }, { modality: "run", label: "Running", minutes: 25, detail: null }, { modality: "run", label: "Running", minutes: 43, detail: null }], [], null, null, null, null, null,
     ]);
     expect(made("2027-01-20").total).toBe(95 + 131);
     // Varying one input: from the day they did it there is nothing gone, and from the week's start nothing either; a layout kept without what they did draws no day as gone.
     expect(made("2027-01-18").days.every((entry) => entry.done === null)).toBe(true);
     expect(made("2027-01-18").total).toBe(95);
     expect(weekLayoutView(midweek, { warnings: [], unmatched: [] }, "open", day).days.every((entry) => entry.done === null)).toBe(true);
+  });
+
+  describe("what the record holds of a session they did", () => {
+    const midweek: WeekLayout = { ...layout, days: { ...layout.days, Mon: [], Tue: [] } };
+    const viewOf = (sessions: DoneSession[], name?: (slug: string) => string | undefined) =>
+      weekLayoutView(midweek, { warnings: [], unmatched: [], done: { from: "2027-01-20", days: [{ date: "2027-01-18", sessions }] } }, "open", day, name).days[0]!.done![0]!;
+    const sets = (...entries: { reps?: number; kg?: number; seconds?: number; n?: number }[]) => entries;
+
+    it("is each exercise with its sets, the same sets counted together, by the name the library gives it and else by its slug", () => {
+      const lifted = viewOf([{ modality: "strength", minutes: 63, detail: { exercises: [
+        { slug: "bench-press-flat", sets: sets({ reps: 5, kg: 90, n: 3 }, { reps: 4, kg: 92.5 }) },
+        { slug: "pull-up-weighted", sets: sets({ reps: 4, n: 3 }) },
+        { slug: "plank", sets: sets({ seconds: 45, n: 2 }) },
+      ] } }], (slug) => (slug === "bench-press-flat" ? "Bench Press (flat)" : undefined));
+      expect(lifted.detail).toEqual({ kind: "steps", lines: ["Bench Press (flat): 3 × 5 at 90 kg, 1 × 4 at 92.5 kg", "Pull up weighted: 3 × 4", "Plank: 2 × 45 s"] });
+    });
+
+    it("is the distance, the pace and the heart rate of a run, with the pace per kilometre; a swim in metres with the pace per 100 m; and a ride with no pace", () => {
+      const cardio = (modality: DoneSession["modality"], figures: { distanceM?: number; seconds?: number; avgHr?: number }) => viewOf([{ modality, minutes: 40, detail: { cardio: figures } }]).detail;
+      expect(cardio("run", { distanceM: 5080, seconds: 1900, avgHr: 146 })).toEqual({ kind: "steps", lines: ["5.1 km at 6:14 /km", "Average heart rate 146 bpm"] });
+      expect(cardio("swim", { distanceM: 1500, seconds: 1800 })).toEqual({ kind: "steps", lines: ["1500 m at 2:00 /100 m"] });
+      expect(cardio("bike", { distanceM: 20000, seconds: 3600, avgHr: 130 })).toEqual({ kind: "steps", lines: ["20 km", "Average heart rate 130 bpm"] });
+      expect(cardio("run", { distanceM: 800, seconds: 300 })).toEqual({ kind: "steps", lines: ["800 m at 6:15 /km"] });
+      expect(cardio("run", { avgHr: 150 })).toEqual({ kind: "steps", lines: ["Average heart rate 150 bpm"] });
+      expect(cardio("run", { seconds: 1900 })).toBeNull();
+    });
+
+    it("is nothing for a session the record holds nothing of, and lets the week's details be opened when only what they did has any", () => {
+      expect(viewOf([{ modality: "strength", minutes: 63 }]).detail).toBeNull();
+      const withDetail = weekLayoutView(midweek, { warnings: [], unmatched: [], done: { from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [{ modality: "strength", minutes: 63, detail: { exercises: [{ slug: "bench-press-flat", sets: sets({ reps: 5, kg: 90 }) }] } }] }] } }, "open", day);
+      expect(withDetail.hasDetail).toBe(true);
+      expect(detailKeysOf(withDetail)).toEqual(["Mon-done-0"]);
+      const without = weekLayoutView(midweek, { warnings: [], unmatched: [], done: { from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [{ modality: "strength", minutes: 63 }] }] } }, "open", day);
+      expect(without.hasDetail).toBe(false);
+      expect(detailKeysOf(without)).toEqual([]);
+    });
   });
 
   it("gives a run someone else sets what the athlete told of it, on the day of it, and no other session", () => {

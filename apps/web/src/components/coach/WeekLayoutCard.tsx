@@ -111,17 +111,37 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }
             </div>
             {entry.sessions.length === 0 && entry.done?.length ? (
               <ul className={styles.sessions}>
-                {entry.done.map((session, i) => (
-                  <li key={i} className={styles.session} data-testid="coach-layout-done" data-modality={session.modality} data-done="true" style={style({ "--c": `var(--m-${session.modality})` })}>
-                    <div className={styles.row}>
+                {entry.done.map((session, i) => {
+                  const key = `${entry.day}-done-${i}`;
+                  const expanded = open.has(key);
+                  const panel = `${uid}-${key}`;
+                  const face = (
+                    <>
                       <span className={styles.what}>{session.label}</span>
                       <span className={styles.meta}>
                         <span className={styles.min}>{session.minutes} min</span>
                         <span className={styles.tag}>Done</span>
+                        {session.detail && <span className={styles.chev}><IconChevron size={14} /></span>}
                       </span>
-                    </div>
-                  </li>
-                ))}
+                    </>
+                  );
+                  return (
+                    <li key={i} className={styles.session} data-testid="coach-layout-done" data-modality={session.modality} data-done="true" style={style({ "--c": `var(--m-${session.modality})` })}>
+                      {session.detail ? (
+                        <button type="button" className={`${styles.row} ${styles.toggle}`} aria-expanded={expanded} aria-controls={panel} data-testid="coach-layout-done-toggle" onClick={() => setOpen(toggleKey(open, key))}>
+                          {face}
+                        </button>
+                      ) : (
+                        <div className={styles.row}>{face}</div>
+                      )}
+                      {session.detail && (
+                        <div id={panel} className={styles.detail} hidden={!expanded} data-testid="coach-layout-done-detail">
+                          <Detail detail={session.detail} />
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             ) : entry.sessions.length === 0 ? (
               <div className={styles.rest}>{entry.done ? "Nothing logged" : "Rest"}</div>
