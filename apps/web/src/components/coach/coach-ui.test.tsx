@@ -181,6 +181,20 @@ describe("WeekLayoutCard", () => {
     expect(renderToStaticMarkup(<WeekLayoutCard week={onlyDone} onAccept={noop} onNotNow={noop} />)).toContain('data-testid="coach-layout-toggle-all"');
   });
 
+  it("draws a session that has a warm-up, main lifts and accessories in that order, each under its heading, and a session of one kind with none", () => {
+    const html = renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture()} onAccept={noop} onNotNow={noop} defaultOpen />);
+    // Monday and Thursday have all three; Saturday's stations and the ride have no exercises to group.
+    const headings = [...html.matchAll(/data-testid="coach-layout-section"[^>]*>(?:<div[^>]*>)([^<]+)</g)].map((match) => match[1]);
+    expect(headings).toEqual(["Warm-up", "Main lifts", "Accessories", "Warm-up", "Main lifts", "Accessories"]);
+    const monday = html.slice(html.indexOf("Upper body strength"), html.indexOf("Easy swim"));
+    expect(monday.indexOf("Warm-up")).toBeLessThan(monday.indexOf("Main lifts"));
+    expect(monday.indexOf("Main lifts")).toBeLessThan(monday.indexOf("Accessories"));
+    expect(monday.indexOf("Accessories")).toBeLessThan(monday.indexOf("Dumbbell lateral raise"));
+    expect(monday.indexOf("Start light and ramp up smoothly.")).toBeLessThan(monday.indexOf("Main lifts"));
+    // What they last did of the bench is under its working set and not under the warm-up of it.
+    expect(count(monday, "4 × 5 at 77.5 kg")).toBe(1);
+  });
+
   it("gives each chip the colour of its kind, its minutes and its hardness", () => {
     const html = card();
     expect(count(html, 'data-modality="strength"')).toBe(2);

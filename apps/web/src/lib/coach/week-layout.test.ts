@@ -406,6 +406,8 @@ describe("what the coach is given of the week", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/soFar, when present, is what their record shows they did on the days of this week that have gone by: for each day, sessions lists each session on its own with its kind and minutes \(a day with two runs lists two\), and did is the minutes of the day by kind/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A strength or HYROX session lists exercises, each a slug with its working sets: reps, kg and seconds are what was done, and n is how many consecutive sets were the same/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/say nothing of how heavy or hard they were beyond it/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/a movement's role can also be "warmup": the lighter sets that come before a lift's working sets and the drills that prepare for the session/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/"main" is only the one or two lifts the session is built around, and "accessory" is all the rest, supplemental volume included/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A run, ride, row or swim lists cardio, with only what their record has: distanceM in metres, seconds it moved for, avgHr its average heart rate, and for a run paceSecPerKm and for a swim secPer100m/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/by day and by kind in minutes, and, on each day they did something, sessions listing each session as soFar does/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/It warns when a modality or the week is far from the plan's minutes/);
@@ -488,6 +490,12 @@ describe("what each session of a layout is", () => {
       expect(first).toEqual({ kind: "movement", slug: "bench-press-flat", role: "main", sets: 4, reps: "5", load: "80 kg", restSeconds: 180, notes: "n".repeat(200) });
       expect(result.layout.days.Tue[0]!.steps).toEqual(["10 min easy", "Steady in the middle", "10 min easy"]);
       expect(result.layout.days.Wed[0]).not.toHaveProperty("parts");
+    });
+
+    it("keeps a warm-up as a role a part may have, and refuses a role that is not one", () => {
+      const parts = (role: string) => lined(week({ Mon: [{ ...session("strength", 60), parts: [{ ...bench(), role }, ...exercises(60)] }] }));
+      expect(ok(parts("warmup")).layout.days.Mon[0]!.parts![0]).toMatchObject({ role: "warmup" });
+      expect(checked(parts("cooldown")).ok).toBe(false);
     });
 
     it("refuses a strength or HYROX session with no exercises, and a swim, mobility session or run with no steps, and a ride with neither a cardio part nor steps, naming the day and the session", () => {

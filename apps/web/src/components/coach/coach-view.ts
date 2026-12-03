@@ -293,7 +293,7 @@ export type MovementRowView = {
   load: string | null;
   /** "2 min", "90 s". */
   rest: string | null;
-  role: "main" | "accessory" | "tendon";
+  role: "warmup" | "main" | "accessory" | "tendon";
   note: string | null;
   /** "3 × 8 at 32.5 kg, 23 Nov". */
   last: string | null;
@@ -375,9 +375,10 @@ export function partRowsOf(parts: readonly CoachPart[], context: { name?: Moveme
   };
   const row = (part: PartMovement, circuit: boolean): MovementRowView => {
     const amount = part.seconds ? durationText(part.seconds) : part.metres ? distanceText(part.metres) : circuit ? `${countText(part.reps)} ${countText(part.reps) === "1" ? "rep" : "reps"}` : countText(part.reps);
+    // What they last did of a movement is what they did at the weight of its working sets, so a warm-up set of it does not carry that.
     return {
       kind: "movement", name: nameOf(part.slug), dose: circuit ? amount : `${countText(part.sets)} × ${amount}`, load: loadText(part.load),
-      rest: part.restSeconds ? durationText(part.restSeconds) : null, role: part.role ?? "accessory", note: part.notes?.trim() || null, last: lastOf(part.slug),
+      rest: part.restSeconds ? durationText(part.restSeconds) : null, role: part.role ?? "accessory", note: part.notes?.trim() || null, last: part.role === "warmup" ? null : lastOf(part.slug),
     };
   };
   return parts.map((part): PartRowView => {
@@ -388,6 +389,31 @@ export function partRowsOf(parts: readonly CoachPart[], context: { name?: Moveme
       intervals: part.intervals.map((interval) => ({ label: interval.label, effort: interval.effort, length: interval.seconds ? durationText(interval.seconds) : distanceText(interval.metres ?? 0) })),
     };
   });
+}
+
+/** A set of a session's exercises under one heading. */
+export type PartSectionView = { label: string | null; rows: PartRowView[] };
+
+/**
+ * A session's exercises as the app shows a workout elsewhere: warm-up, main lifts and accessories, each under its heading and in the order the coach wrote them. The headings are for a session that has more than one of them: a session
+ * of one kind is its exercises in the coach's order and no headings. A station circuit or a cardio part has no role, so it stays with the exercise before it (or, at the start, the one after it): a row-erg warm-up opens the warm-up.
+ */
+export function sectionsOf(rows: readonly PartRowView[]): PartSectionView[] {
+  const groups: Record<"warmup" | "main" | "accessories", PartRowView[]> = { warmup: [], main: [], accessories: [] };
+  const present = new Set<keyof typeof groups>();
+  let current: keyof typeof groups | null = null;
+  const pending: PartRowView[] = [];
+  for (const row of rows) {
+    if (row.kind === "movement") {
+      current = row.role === "warmup" ? "warmup" : row.role === "main" ? "main" : "accessories";
+      present.add(current);
+      groups[current].push(...pending.splice(0), row);
+    } else if (current) groups[current].push(row);
+    else pending.push(row);
+  }
+  if (present.size < 2) return rows.length > 0 ? [{ label: null, rows: [...rows] }] : [];
+  return ([["Warm-up", groups.warmup], ["Main lifts", groups.main], ["Accessories", groups.accessories]] as const)
+    .filter(([, list]) => list.length > 0).map(([label, list]) => ({ label, rows: [...list] }));
 }
 
 /** A pace as it is read: "6:12", from the seconds a kilometre or a hundred metres took. */

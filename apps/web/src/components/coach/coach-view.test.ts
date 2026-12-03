@@ -19,6 +19,7 @@ import {
   distanceText,
   durationText,
   partRowsOf,
+  sectionsOf,
   toggleAll,
   toggleKey,
   undoOutcomeOf,
@@ -29,8 +30,11 @@ import {
   weekLayoutView,
   weekOutcomeOf,
   writtenLines,
+  type MovementRowView,
+  type PartRowView,
   type SeasonInput,
 } from "./coach-view";
+type MovementRowViewRole = MovementRowView["role"];
 import type { WeekLayout } from "@/lib/coach/week-layout";
 import type { DoneSession } from "@/lib/coach/done-before";
 
@@ -403,6 +407,44 @@ describe("the week laid out as the card shows it", () => {
 describe("what a session of the week is, as the card draws it", () => {
   const ctx = { day, name: (slug: string) => ({ "bench-press-flat": "Bench press" })[slug as "bench-press-flat"] };
   const rows = (parts: Parameters<typeof partRowsOf>[0], over: Partial<Parameters<typeof partRowsOf>[1]> = {}) => partRowsOf(parts, { ...ctx, ...over });
+
+  it("has no 'last' figure on a warm-up set, which is not what the athlete last did of the movement at its working weight", () => {
+    const done = { "bench-press-flat": { on: "2027-01-11", sets: 3, reps: 8, topKg: 97.5, heaviestKg: 97.5 } };
+    const [ramp, work] = rows([
+      { kind: "movement", slug: "bench-press-flat", role: "warmup", sets: 3, reps: 4, load: "RIR 6" },
+      { kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: 3, load: "97.5 kg" },
+    ], { lastDone: done }) as { role: string; last: string | null }[];
+    expect([ramp!.role, ramp!.last]).toEqual(["warmup", null]);
+    expect(work!.last).toBe("3 × 8 at 97.5 kg, 01-11");
+  });
+
+  describe("in sections", () => {
+    const move = (name: string, role: MovementRowViewRole): PartRowView => ({ kind: "movement", name, dose: "3 × 5", load: null, rest: null, role, note: null, last: null });
+    const cardio: PartRowView = { kind: "cardio", name: "Row erg", intensity: "Zone 2", repeats: 1, note: null, intervals: [{ label: "Warm-up", effort: "easy", length: "5 min" }] };
+    const circuit: PartRowView = { kind: "circuit", name: "Carry", rounds: 3, rows: [] };
+    const names = (sections: ReturnType<typeof sectionsOf>) => sections.map((section) => [section.label, section.rows.map((row) => row.name)]);
+
+    it("puts warm-up, main lifts and accessories under their headings, each in the order the coach wrote it, even when the coach interleaved them", () => {
+      const sections = sectionsOf([move("Scap push-up", "warmup"), move("Bench ramp", "warmup"), move("Bench", "main"), move("Pull-up ramp", "warmup"), move("Weighted pull-up", "main"), move("Row", "accessory"), move("Calf raise", "tendon")]);
+      expect(names(sections)).toEqual([
+        ["Warm-up", ["Scap push-up", "Bench ramp", "Pull-up ramp"]], ["Main lifts", ["Bench", "Weighted pull-up"]], ["Accessories", ["Row", "Calf raise"]],
+      ]);
+    });
+
+    it("leaves out a heading for what the session has none of, and has no headings for a session of one kind, which stays in the coach's order", () => {
+      expect(names(sectionsOf([move("Bench", "main"), move("Row", "accessory")]))).toEqual([["Main lifts", ["Bench"]], ["Accessories", ["Row"]]]);
+      expect(names(sectionsOf([move("Scap push-up", "warmup"), move("Bench", "main")]))).toEqual([["Warm-up", ["Scap push-up"]], ["Main lifts", ["Bench"]]]);
+      expect(sectionsOf([move("Row", "accessory"), move("Curl", "accessory")])).toEqual([{ label: null, rows: [move("Row", "accessory"), move("Curl", "accessory")] }]);
+      expect(sectionsOf([move("Bench", "main"), circuit])).toEqual([{ label: null, rows: [move("Bench", "main"), circuit] }]);
+      expect(sectionsOf([])).toEqual([]);
+    });
+
+    it("keeps a circuit or a cardio part with the exercise before it, and one at the start with the exercise after it", () => {
+      expect(names(sectionsOf([cardio, move("Bench ramp", "warmup"), move("Bench", "main"), move("Row", "accessory"), circuit]))).toEqual([
+        ["Warm-up", ["Row erg", "Bench ramp"]], ["Main lifts", ["Bench"]], ["Accessories", ["Row", "Carry"]],
+      ]);
+    });
+  });
 
   it("is a movement with its dose, load, rest, role and note, named from the catalog, and from its slug when the catalog has no name", () => {
     expect(rows([

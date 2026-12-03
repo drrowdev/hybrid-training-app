@@ -207,6 +207,14 @@
   padding: 0;
 }
 .parts { display: grid; gap: 10px; }
+.sections { display: grid; gap: 16px; }
+.sectionHead {
+  margin-bottom: 8px;
+  font: 600 11px var(--cp-font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cp-text-soft);
+}
 .stations { display: grid; gap: 8px; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--cp-border); }
 .move {
   display: grid;

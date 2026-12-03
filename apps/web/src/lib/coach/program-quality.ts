@@ -106,7 +106,7 @@ function checkSession(entry: Located, context: QualityContext, out: QualityFindi
     const sets = movement.circuit ? 1 : Number(movement.sets ?? 1);
     const reps = repsOf(movement.reps);
     const history = context.history.get(movement.slug);
-    const isRamp = kg !== undefined && ((maxKg.get(movement.slug) ?? 0) > kg || movements.some((other) => other.slug === movement.slug && parseLoad(other.load).rir !== undefined));
+    const isRamp = movement.role === "warmup" || (kg !== undefined && ((maxKg.get(movement.slug) ?? 0) > kg || movements.some((other) => other.slug === movement.slug && parseLoad(other.load).rir !== undefined)));
     if (!isRamp && !movement.circuit) workingSets += Number.isFinite(sets) ? sets : 0;
 
     if (rir !== undefined && rir > RIR_MAX) add("fail", "intensity", "rir_too_far", `${movement.slug}: RIR ${rir}. Nobody can judge more than ${RIR_MAX} reps in reserve; give a weight for a ramp or warm-up set.`);
@@ -287,7 +287,7 @@ function checkSpecificity(weeks: readonly PlanWeek[], recovery: ReadonlySet<stri
 function checkInterference(week: PlanWeek, nextWeek: PlanWeek | undefined, context: QualityContext, out: QualityFinding[]): void {
   const heavyLegs = (entry: Located) => entry.session.modality === "strength" && movementsOf(entry.session).reduce((sum, movement) => {
     const pattern = context.catalog.find((item) => item.slug === movement.slug)?.pattern;
-    return !movement.circuit && (pattern === "squat" || pattern === "hinge") && movement.role !== "accessory" ? sum + Number(movement.sets ?? 0) : sum;
+    return !movement.circuit && (pattern === "squat" || pattern === "hinge") && movement.role !== "accessory" && movement.role !== "warmup" ? sum + Number(movement.sets ?? 0) : sum;
   }, 0) >= HEAVY_LEG_SETS;
   const demanding = (entry: Located) => entry.session.modality === "run" && (entry.session.intensity === "hard" || entry.session.minutes >= LONG_RUN_MINUTES);
   DAYS.forEach((day, index) => {
