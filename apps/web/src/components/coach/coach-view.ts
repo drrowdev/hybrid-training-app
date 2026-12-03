@@ -307,8 +307,8 @@ export type SessionDetailView = { kind: "parts"; rows: PartRowView[] } | { kind:
 /** The name of a movement to read, from its slug, when the catalog has one. */
 export type MovementName = (slug: string) => string | undefined;
 
-/** `told` is what the athlete said of a run that someone else sets, on the day of it. */
-export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; note: string | null; told: string | null; detail: SessionDetailView };
+/** `told` is what the athlete said of a run that someone else sets, on the day of it. `setBy` is the swimming plan, for a swim it sets. */
+export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; setBy: "swim_plan" | null; note: string | null; told: string | null; detail: SessionDetailView };
 export type LayoutDayView = {
   day: Day; /** The day's date, as the server holds it. */ date: string; dateLabel: string; sessions: LayoutSessionView[];
   /** What the athlete had done on the day, for a day that was gone when the layout was made: none when nothing is logged. Null for a day the layout covers. */
@@ -457,7 +457,7 @@ export function weekLayoutView(
       ? (extra.done.days.find((entry) => entry.date === addDays(layout.weekStart, index))?.sessions ?? []).map((session) => doneViewOf(session, name))
       : null,
     sessions: layout.days[entry].map((session) => ({
-      modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, note: session.note ?? null,
+      modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, setBy: session.setBy ?? null, note: session.note ?? null,
       told: session.held === true && session.modality === "run" ? toldRunOn(extra.toldRuns ?? [], addDays(layout.weekStart, index)) : null,
       detail: session.parts && session.parts.length > 0 ? { kind: "parts" as const, rows: partRowsOf(session.parts, context) } : session.steps && session.steps.length > 0 ? { kind: "steps" as const, lines: [...session.steps] } : null,
     })),

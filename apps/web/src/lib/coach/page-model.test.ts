@@ -392,11 +392,23 @@ describe("the coach's layout of the week", () => {
     expect(week(page([laid({ status: "approved" })], { today: "2027-02-20" }))?.week.status).toBe("accepted");
   });
 
+  it("says where a swim the swimming plan sets meets what the athlete told the coach since, beside the layout's own warnings and once, and the layout stays open", () => {
+    const planned: WeekLayout = { ...layout, days: { ...layout.days, Tue: [{ modality: "swim", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate", held: true, setBy: "swim_plan", steps: ["Warm-up: 100 m freestyle"] }] } };
+    const said = "Tue: your swim plan has a swim on a day you said you cannot train.";
+    const conflicts = (candidate: WeekLayout) => (candidate === planned ? [said, "Tue: your swim plan's swim is 45 min, and you said you can fit in 30."] : []);
+    const model = page([laid({ layout: planned, warnings: ["Too much (a convention with no source).", said] })], { weekConflicts: conflicts });
+    expect(week(model)?.week).toMatchObject({ status: "open", warnings: ["Too much (a convention with no source).", said, "Tue: your swim plan's swim is 45 min, and you said you can fit in 30."] });
+    // Varying only what is given: with nothing to say the stored warnings are the layout's.
+    expect(week(page([laid({ layout: planned, warnings: ["Too much (a convention with no source)."] })]))?.week.warnings).toEqual(["Too much (a convention with no source)."]);
+    // An accepted layout says it too.
+    expect(week(page([laid({ layout: planned, status: "approved" })], { weekConflicts: conflicts }))?.week.warnings).toContain(said);
+  });
+
   it("is the seven days in order with their sessions, and the reasons the coach gave and what the conventions said", () => {
     const view = week(page([laid()]))!.week;
     expect(view.days.map((entry) => entry.day)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
     expect(view.days.map((entry) => entry.dateLabel)).toEqual(["01-18", "01-19", "01-20", "01-21", "01-22", "01-23", "01-24"]);
-    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: null, told: null, detail: null }]);
+    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, setBy: null, note: null, told: null, detail: null }]);
     expect(view.days[2]!.sessions[0]).toMatchObject({ held: true });
     expect(view.total).toBe(105);
     expect(view.reasons).toEqual(["One.", "Two.", "Three."]);

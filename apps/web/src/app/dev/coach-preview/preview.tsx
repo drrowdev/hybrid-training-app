@@ -47,6 +47,7 @@ function initial(scenario: Scenario): State {
     case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
+    case "week-swim": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }] };
     case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture() } }], canPlan: true, planAgain: true };
     case "week-review": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };

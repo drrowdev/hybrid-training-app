@@ -7,6 +7,7 @@ import { CoachProviderError, type CoachResult } from "./provider";
 import { replyStore } from "./reply-store";
 import { seedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
+import { swimPlanRows } from "./swim-plan-fixtures";
 import { syntheticExport } from "./synthetic-athlete";
 import { WEEK_LAYOUT_SYSTEM, type WeekLayout } from "./week-layout";
 import { weekLayoutRequest, type WeekRequestDeps } from "./week-layout-request";
@@ -198,6 +199,70 @@ describe("laying out the coming week on request", () => {
       const swim = await setup({ reply: async () => result(answer({ Tue: [{ ...session("swim", 40, "easy"), held: true }] })) });
       expect(await weekLayoutRequest(swim.deps)).toEqual({ status: 200, body: { kind: "made" } });
       for (const context of [own, swim]) expect(JSON.stringify(proposals(context.tables)[0]!["items"])).not.toContain('"held"');
+    });
+  });
+
+  describe("the athlete's swimming plan", () => {
+    const WEEK_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const withPlan = (over: Parameters<typeof swimPlanRows>[0] = { start: WEEK, weekdays: [3, 6] }) => ({ ...raw, ...swimPlanRows(over) });
+    const itemOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { layout: WeekLayout; warnings: string[] }[])[0]!;
+    const swimsIn = (layout: WeekLayout) => WEEK_DAYS.flatMap((day) => layout.days[day as keyof WeekLayout["days"]].filter((entry) => entry.modality === "swim").map((entry) => ({ day, entry })));
+
+    it("sets the week's swims: the coach is told them, a swim it writes is left out, and each of the plan's is on its day with its lines and no refusal", async () => {
+      const planned = await setup({ export: withPlan() });
+      expect(await weekLayoutRequest(planned.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(planned.briefOf().training.week["swims"]).toMatchObject({ setBy: "the athlete's swimming plan", sessions: [{ day: "Wed", date: "2027-01-20", minutes: 45 }, { day: "Sat", date: "2027-01-23", minutes: 45 }] });
+      // The coach wrote swims on Tuesday and Saturday: neither is kept, and the plan's are on Wednesday and Saturday.
+      const swims = swimsIn(itemOf(planned.tables).layout);
+      expect(swims.map((swim) => swim.day)).toEqual(["Wed", "Sat"]);
+      expect(swims[0]!.entry).toMatchObject({ held: true, setBy: "swim_plan", title: "Technique & base · 1325 m", steps: expect.arrayContaining(["Warm-up: 100 m freestyle"]) });
+      expect(swims.every((swim) => swim.entry.title !== "swim session")).toBe(true);
+    });
+
+    it("changes nothing when no active plan covers the week, varying only the plan: the coach's own swims stand and it is told none", async () => {
+      for (const over of [{ start: "2027-01-04", weeks: 1 }, { start: WEEK, weekdays: [3, 6], status: "paused" }]) {
+        const own = await setup({ export: withPlan(over) });
+        expect(await weekLayoutRequest(own.deps)).toEqual({ status: 200, body: { kind: "made" } });
+        expect(own.briefOf().training.week).not.toHaveProperty("swims");
+        expect(swimsIn(itemOf(own.tables).layout).map((swim) => swim.entry.title)).toEqual(["swim session", "swim session"]);
+      }
+    });
+
+    it("is a week with no swim when the plan covers it and has none left, and the plan's minutes are the week's swimming against the plan's: the shortfall is warned of", async () => {
+      const done = withPlan({ start: WEEK, weekdays: [3, 6] });
+      const none = { ...done, swim_workouts: [] };
+      const context = await setup({ export: none });
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(context.briefOf().training.week["swims"]).toEqual({ setBy: "the athlete's swimming plan", sessions: [] });
+      const item = itemOf(context.tables);
+      expect(swimsIn(item.layout)).toEqual([]);
+      expect(item.warnings).toContain("Swimming: nothing laid out, and the plan has 80 min this week.");
+    });
+
+    it("is not a layout when the coach said nothing of its own: the plan's swims alone are refused and paid for, and with a reason they are made", async () => {
+      const nothing = (reasons: string[]) => async () => result(answer({ Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] }, reasons));
+      const silent = await setup({ export: withPlan(), reply: nothing([]) });
+      expect(await weekLayoutRequest(silent.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+      expect(proposals(silent.tables)).toHaveLength(0);
+      const explained = await setup({ export: withPlan(), reply: nothing(["Nothing of mine this week."]) });
+      expect(await weekLayoutRequest(explained.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(swimsIn(itemOf(explained.tables).layout).map((swim) => swim.day)).toEqual(["Wed", "Sat"]);
+    });
+
+    it("is the swims still to come in a week that has begun: today's, and not those of the days that have gone", async () => {
+      const remaining = answer({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 60)], Fri: [session("run", 45, "hard")], Sat: [session("run", 45, "easy"), session("swim", 40, "easy")] });
+      const midweek = await setup({ export: { ...syntheticExport({ asOf: "2027-01-20" }), ...swimPlanRows({ start: WEEK, weekdays: [1, 3, 5] }) }, reply: async () => result(remaining) });
+      expect(await weekLayoutRequest(midweek.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect((midweek.briefOf().training.week["swims"] as { sessions: { day: string }[] }).sessions.map((swim) => swim.day)).toEqual(["Wed", "Fri"]);
+      expect(swimsIn(itemOf(midweek.tables).layout).map((swim) => swim.day)).toEqual(["Wed", "Fri"]);
+    });
+
+    it("is not refused when it has a swim on a day the athlete said they cannot train, and the layout says so", async () => {
+      // Saturday: the coach put nothing else there, and its own swim on it is left out for the plan's.
+      const context = await setup({ export: withPlan({ start: WEEK, weekdays: [3, 6] }), intake: { ...intake, unavailable: [{ from: "2027-01-23", until: "2027-01-23", provenance: "reported" }] } });
+      const made = await weekLayoutRequest(context.deps);
+      expect(made).toEqual({ status: 200, body: { kind: "made" } });
+      expect(itemOf(context.tables).warnings).toContain("Sat: your swim plan has a swim on a day you said you cannot train.");
     });
   });
 

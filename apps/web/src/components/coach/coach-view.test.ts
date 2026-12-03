@@ -330,9 +330,16 @@ describe("the week laid out as the card shows it", () => {
   });
 
   it("carries each session's kind, its label, minutes, hardness, whether someone else sets it and its note, and the week's minutes", () => {
-    expect(view().days[0]!.sessions[0]).toEqual({ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, note: "Heavy.", told: null, detail: null });
+    expect(view().days[0]!.sessions[0]).toEqual({ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, setBy: null, note: "Heavy.", told: null, detail: null });
     expect(view().days[2]!.sessions[0]).toMatchObject({ held: true, note: null });
     expect(view().total).toBe(155);
+  });
+
+  it("says a swim is the swimming plan's, with its lines, and no other held session is", () => {
+    const planned: WeekLayout = { ...layout, days: { ...layout.days, Tue: [{ modality: "swim", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate", held: true, setBy: "swim_plan", steps: ["Warm-up: 100 m freestyle"] }] } };
+    const built = weekLayoutView(planned, { warnings: [], unmatched: [] }, "open", day);
+    expect(built.days[1]!.sessions[0]).toMatchObject({ held: true, setBy: "swim_plan", detail: { kind: "steps", lines: ["Warm-up: 100 m freestyle"] } });
+    expect(built.days[2]!.sessions[0]).toMatchObject({ held: true, setBy: null, detail: null });
   });
 
   it("shows the days that were gone when it was made as what the athlete had done on them, each session on its own, and as nothing logged when they had done nothing, and counts what they did in the week's minutes", () => {

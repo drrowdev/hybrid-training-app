@@ -127,6 +127,8 @@ export function weekToRows(layout: WeekLayout, options: {
     for (const session of layout.days[day] ?? []) {
       const title = session.title.trim().slice(0, MAX_TITLE) || `${day} ${session.modality}`;
       const skip = (reason: WeekSkip["reason"]) => skipped.push({ date, title, modality: session.modality, reason });
+      // The swimming plan already holds this swim: it is neither added to the program nor left out of it.
+      if (session.setBy === "swim_plan") continue;
       if (session.held) {
         const slug = session.modality === "run" && date >= options.today ? options.cardioSlug?.("run") : undefined;
         if (!slug) { skip("external"); continue; }

@@ -19,6 +19,7 @@ import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type 
 import type { ReplyStore, StoredWeekProposal } from "./reply-store";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
+import { swimPlanWeek, withSwimPlan } from "./swim-plan";
 import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { numbersNotGiven } from "./weekly-note";
 import type { Ask } from "./week-run";
@@ -123,6 +124,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));
   // The days their runs are on, which a run placed as held has to be on: what they said and what their record shows.
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
+  // The swims of their own swimming plan, when an active one covers the week: the swimming module sets them, and the week is laid out around them.
+  const swimPlan = swimPlanWeek(raw, weekStart, today);
 
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
@@ -135,6 +138,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits,
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake) } } : {}),
+      ...(swimPlan ? { swimPlan } : {}),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart), soFar, lastWeek, conversation,
       lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
     }),
@@ -159,7 +163,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       return { status: 200, body: { kind: "failed", code: "not_read" } };
     }
     // The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
-    const checked = checkLayout(read.draft, {
+    const checked = checkLayout(withSwimPlan(read.draft, swimPlan), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
       catalog, requireDetail: true, lastDone,
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),

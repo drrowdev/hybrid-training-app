@@ -138,6 +138,13 @@ describe("the sessions of one accepted week", () => {
     ]);
   });
 
+  it("leaves a swim the swimming plan sets out of the program and out of what it names as left out, since the plan already holds it; a swim the coach wrote is still named", () => {
+    const planned = made("swim", "Technique & base · 1325 m", { held: true, setBy: "swim_plan", steps: ["Warm-up: 100 m freestyle"] });
+    const { rows, skipped } = weekToRows(laid({ Tue: [planned], Fri: [made("swim", "Easy swim", { steps: ["Easy"] })], Sat: [made("strength", "Lift", { parts: lift })] }), options);
+    expect(rows.map((row) => row.title)).toEqual(["Lift"]);
+    expect(skipped.map((entry) => [entry.title, entry.reason])).toEqual([["Easy swim", "swim"]]);
+  });
+
   describe("warm-up sets", () => {
     const drill: CoachPart = { kind: "movement", slug: "goblet-squat", role: "warmup", sets: 2, reps: "8", load: "RIR 3" };
     const rowOf = (parts: CoachPart[]) => weekToRows(laid({ Mon: [made("strength", "Full body", { parts })] }), options).rows[0]!;
