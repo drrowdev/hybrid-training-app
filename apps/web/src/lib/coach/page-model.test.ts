@@ -5,6 +5,7 @@ import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_REPLY, STALE_SEASON, STALE_SWIM, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { storedSwimPlan } from "./swim-proposal-fixtures";
+import type { SwimResultCandidate } from "./swim-result-match";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
@@ -761,6 +762,32 @@ describe("the coach's swimming plan, on the page", () => {
       expect(can([proposal({ ask: ["Q?"] })])).toBe(false);
       for (const over of [{ status: "rejected" as const }, { status: "stale" as const }, { status: "superseded" as const }, { basis: "r2:other" }]) expect(can([proposal({ plan: swim, ...over })]), JSON.stringify(over)).toBe(true);
     });
+  });
+});
+
+describe("the watch swims the athlete can record, on the page", () => {
+  const candidate = (id: string, startedAt: string, over: Partial<SwimResultCandidate> = {}): SwimResultCandidate => ({
+    activityId: id, workoutId: `w-${id}`, workoutRevision: 2, startedAt, swumOn: startedAt.slice(0, 10), plannedOn: startedAt.slice(0, 10), lengths: 16, metres: 400, plannedLengths: 16, timeMs: 520_000, ...over,
+  });
+  const page = (swimResults?: SwimResultCandidate[], over: Partial<CoachPageInput> = {}) =>
+    coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-22", ...(swimResults ? { swimResults } : {}), ...over }));
+  const cards = (model: ReturnType<typeof coachPageOf>) => model.thread.filter((item) => item.kind === "swim-result");
+
+  it("is a card for each swim, the newest first, drawn with the day it was swum, what the watch recorded and the swim of the plan it is recorded as", () => {
+    const model = page([candidate("1", "2027-01-19T07:00:00Z"), candidate("2", "2027-01-21T07:00:00Z", { lengths: 14, metres: 350, plannedLengths: 16, plannedOn: "2027-01-20", timeMs: 1_385_000 })]);
+    expect(cards(model)).toEqual([
+      { kind: "swim-result", id: "swim-result-2", result: { activityId: "2", workoutId: "w-2", dayLabel: "Thu 01-21", done: "14 lengths \u00b7 350 m \u00b7 23:05", planned: "Planned Wed 01-20, 16 lengths" } },
+      { kind: "swim-result", id: "swim-result-1", result: { activityId: "1", workoutId: "w-1", dayLabel: "Tue 01-19", done: "16 lengths \u00b7 400 m \u00b7 8:40", planned: "Planned 16 lengths" } },
+    ]);
+  });
+
+  it("is above the notes, since it is the one thing to do, and is nothing with no swims to record or with the coach off: varying only that", () => {
+    const model = page([candidate("1", "2027-01-19T07:00:00Z")]);
+    expect(kinds(model)[0]).toBe("swim-result");
+    expect(kinds(model)).toContain("note");
+    expect(cards(page())).toEqual([]);
+    expect(cards(page([]))).toEqual([]);
+    expect(cards(page([candidate("1", "2027-01-19T07:00:00Z")], { state: { roadmap: roadmap(), shared: false } }))).toEqual([]);
   });
 });
 

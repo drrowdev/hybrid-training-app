@@ -218,6 +218,48 @@ test.describe("@mobile coach page", () => {
     await expect(accept).toHaveCount(0);
   });
 
+  test("a watch swim card reads on a phone: nothing runs off the side, the effort and both buttons can be hit with a thumb, and the buttons sit above the composer and the tab bar", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-result`);
+    const card = page.getByTestId("coach-swim-result").first();
+    await expect(card).toBeVisible();
+    await expect(async () => {
+      expect(await page.evaluate(() => {
+        const found: string[] = [];
+        for (const node of document.querySelectorAll<HTMLElement>('[data-testid="coach-swim-result"]')) {
+          const edge = node.getBoundingClientRect();
+          node.querySelectorAll<HTMLElement>("*").forEach((child) => {
+            const box = child.getBoundingClientRect();
+            if (box.width === 0 || box.height === 0) return;
+            if (box.right > edge.right + 0.5 || box.left < edge.left - 0.5) found.push(`outside ${child.tagName} ${child.getAttribute("data-testid") ?? child.textContent?.slice(0, 20)}`);
+            if (child.tagName === "BUTTON" && (box.height < 43.5 || box.width < 43.5)) found.push(`small ${child.getAttribute("data-testid")} ${Math.round(box.width)}x${Math.round(box.height)}`);
+          });
+          if (node.scrollWidth > node.clientWidth) found.push(`scrolls ${node.scrollWidth}>${node.clientWidth}`);
+        }
+        return found;
+      })).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+
+    const record = card.getByTestId("coach-swim-result-record");
+    const skip = card.getByTestId("coach-swim-result-skip");
+    await record.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    await expect(async () => {
+      const bar = (await page.getByTestId("bottom-tabbar").boundingBox())!;
+      const composer = (await page.getByTestId("coach-composer").boundingBox())!;
+      for (const button of [record, skip]) {
+        const box = (await button.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(Math.min(bar.y, composer.y));
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      }
+    }).toPass({ timeout: 5_000 });
+
+    const seven = card.getByTestId("coach-swim-effort-7");
+    await until(() => seven.click(), () => expect(seven).toHaveAttribute("aria-pressed", "true", { timeout: 1_000 }));
+    await record.click();
+    await expect(page.getByTestId("coach-swim-result")).toHaveCount(1, { timeout: 5_000 });
+  });
+
   test("the questions the coach asks about the swims can be answered with a thumb, and an answer quotes its question", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");

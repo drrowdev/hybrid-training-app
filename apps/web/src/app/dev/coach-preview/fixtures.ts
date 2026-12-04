@@ -1,5 +1,5 @@
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
-import { aheadView, lastWeekView, seasonView, swimAskView, swimPlanView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type SwimAskView, type SwimPlanView, type ThreadItem, type WeekLayoutView, type WorkoutLogView } from "@/components/coach/coach-view";
+import { aheadView, lastWeekView, seasonView, swimAskView, swimPlanView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type SwimAskView, type SwimPlanView, type SwimResultView, type ThreadItem, type WeekLayoutView, type WorkoutLogView } from "@/components/coach/coach-view";
 import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { ToldRun } from "@/lib/coach/told-runs";
@@ -9,7 +9,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-swim", "week-accepted", "week-review", "swim", "swim-ask", "swim-accepted", "log", "log-saved", "plan", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-swim", "week-accepted", "week-review", "swim", "swim-ask", "swim-accepted", "swim-result", "log", "log-saved", "plan", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -283,6 +283,12 @@ export const swimPlanFixture = (status: SwimPlanView["status"] = "open", over: P
 
 /** What the coach asks instead of a plan when it cannot choose one without the answers. */
 export const swimAskFixture = (): SwimAskView => swimAskView(["How far can you swim without stopping, in metres or pool lengths?", "Which strokes do you swim, and do you use any equipment?"]);
+
+/** Two swims of the watch to record as swims of the plan: one on the day it was planned for and as long as planned, and one swum a day later and shorter. */
+export const swimResultFixtures = (): SwimResultView[] => [
+  { activityId: "21000000002", workoutId: "8d1b8a3e-3f0a-4a63-9d1c-0f0a0f1b2c02", workoutRevision: 2, startedAt: "2026-11-22T08:10:00Z", swumOn: "2026-11-22", plannedOn: "2026-11-21", lengths: 36, metres: 900, plannedLengths: 40, timeMs: 1_385_000 },
+  { activityId: "21000000001", workoutId: "8d1b8a3e-3f0a-4a63-9d1c-0f0a0f1b2c01", workoutRevision: 2, startedAt: "2026-11-19T07:05:00Z", swumOn: "2026-11-19", plannedOn: "2026-11-19", lengths: 40, metres: 1000, plannedLengths: 40, timeMs: 1_542_000 },
+].map((candidate) => swimResultView(candidate, day));
 
 /** A workout told to the coach: equal sets, sets of one load that differ, sets of two loads, bodyweight sets with no load, a heavier last set than the record backs, and a ride. */
 export const workoutLog: WorkoutLog = {

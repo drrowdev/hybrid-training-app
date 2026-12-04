@@ -11,6 +11,8 @@ import { coachPageOf } from "@/lib/coach/page-model";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
 import { swimAskAnswered } from "@/lib/coach/swim-ask";
+import { swimResultCandidates } from "@/lib/coach/swim-result-match";
+import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
 import { sharedSeedCatalog } from "@/lib/coach/seed-catalog";
 import { toldRunsOf } from "@/lib/coach/told-runs";
 import { layoutConflicts, layoutFits } from "@/lib/coach/week-layout";
@@ -44,6 +46,13 @@ export default async function CoachRoute() {
   // The swimming module holds one active plan: while the athlete has one that has not ended, or swimming cannot be read, none is proposed.
   const swimPlans = await supabase.from("swim_plans").select("id, ends_on").eq("user_id", user.id).eq("status", "active");
   const swimPlanActive = swimPlans.error ? true : (swimPlans.data ?? []).some((plan) => typeof plan.ends_on === "string" && plan.ends_on >= today);
+  // The swims of the watch the athlete can record as swims of their plan: read only where recording is switched on and the coach is, and a swim that cannot be read is not offered.
+  const swimWritable = process.env.COACH_WRITE_WEEKS === "1";
+  const swimResults = state?.shared && swimWritable
+    ? await swimResultFacts(supabase, user.id, today, profile?.timezone ?? "UTC", settledSwims(replies, new Date()))
+      .then((facts) => (facts ? swimResultCandidates({ ...facts, today }) : []))
+      .catch(() => { console.error(JSON.stringify({ event: "coach_swim_results_read_failed" })); return []; })
+    : [];
   // So are the workouts they told the coach, and what came of saving them, and what they can put back or have.
   const [logProposals, saved, undoable, undone] = await Promise.all([
     replies.logProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_log_read_failed" })); return []; }),
@@ -68,7 +77,8 @@ export default async function CoachRoute() {
     conversation: { ...conversation, seasonProposals, weekProposals, swimProposals, logProposals, saved, undoable, undone },
     swimPlanActive,
     swimAskAnswered: swimAskIsAnswered,
-    swimWritable: process.env.COACH_WRITE_WEEKS === "1",
+    swimWritable,
+    swimResults,
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
     weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog) : true),
     weekConflicts: (layout) => (state?.roadmap ? layoutConflicts(layout, headOf(state.roadmap.roadmap), state.intake, today) : []),

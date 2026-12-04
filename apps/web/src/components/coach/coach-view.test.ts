@@ -18,6 +18,8 @@ import {
   swimAskView,
   swimOutcomeOf,
   swimPlanView,
+  swimResultOutcomeOf,
+  swimResultView,
   detailKeysOf,
   distanceText,
   durationText,
@@ -431,6 +433,40 @@ describe("what the page does with the answer to a request for a swimming plan", 
   it("says to sign in again for a signed-out answer, and that the coach is not there when it is not", () => {
     expect(out(401, { kind: "signed_out" })).toEqual({ refresh: false, notice: { tone: "warn", text: "Sign in again." } });
     for (const kind of ["not_set_up", "no_coach"]) expect(out(200, { kind })).toMatchObject({ refresh: false, notice: { tone: "warn" } });
+  });
+});
+
+describe("a watch swim as the card draws it", () => {
+  const candidate = { activityId: "1", workoutId: "w1", workoutRevision: 2, startedAt: "2027-01-19T07:00:00Z", swumOn: "2027-01-19", plannedOn: "2027-01-19", lengths: 16, metres: 400, plannedLengths: 18, timeMs: 520_000 };
+
+  it("says the day it was swum, the lengths and metres the watch recorded and the time spent swimming, and the planned lengths without a day when it is the day it was swum", () => {
+    expect(swimResultView(candidate, day)).toEqual({ activityId: "1", workoutId: "w1", dayLabel: "Tue 01-19", done: "16 lengths \u00b7 400 m \u00b7 8:40", planned: "Planned 18 lengths" });
+  });
+
+  it("names the day of the swim of the plan when it is another day, and rounds metres and the time to the whole", () => {
+    const view = swimResultView({ ...candidate, plannedOn: "2027-01-18", metres: 365.76, timeMs: 3_725_600 }, day);
+    expect(view.planned).toBe("Planned Mon 01-18, 18 lengths");
+    expect(view.done).toBe("16 lengths \u00b7 366 m \u00b7 62:06");
+  });
+});
+
+describe("what the page does with the answer to recording a watch swim", () => {
+  it("reads the thread again, and says a swim was recorded and that one changed, and nothing for one put aside", () => {
+    expect(swimResultOutcomeOf(200, { kind: "recorded" })).toEqual({ refresh: true, notice: { tone: "plain", text: "Swim recorded." } });
+    expect(swimResultOutcomeOf(200, { kind: "declined" })).toEqual({ refresh: true, notice: null });
+    expect(swimResultOutcomeOf(409, { kind: "changed" })).toEqual({ refresh: true, notice: { tone: "warn", text: "That swim changed." } });
+  });
+
+  it("says what the swimming module says when it refuses the swim, and a line with a way forward for anything else, and leaves the page as it was", () => {
+    expect(swimResultOutcomeOf(422, { kind: "refused", message: "Clear your limitation first." })).toEqual({ refresh: false, notice: { tone: "warn", text: "Clear your limitation first." } });
+    const failed = { refresh: false, notice: { tone: "warn", text: "Couldn't record that swim. Try again." } };
+    for (const body of [{ kind: "failed" }, { kind: "refused" }, { kind: "refused", message: "" }, { kind: "surprise" }, null, "garbage"]) expect(swimResultOutcomeOf(500, body), JSON.stringify(body)).toEqual(failed);
+    expect(swimResultOutcomeOf(0, null)).toEqual(failed);
+  });
+
+  it("says to sign in again for a signed-out answer, and that the coach is not connected when it is not", () => {
+    expect(swimResultOutcomeOf(401, { kind: "signed_out" })).toEqual({ refresh: false, notice: { tone: "warn", text: "Sign in again." } });
+    expect(swimResultOutcomeOf(503, { kind: "not_set_up" })).toEqual({ refresh: false, notice: { tone: "warn", text: "The coach isn't connected." } });
   });
 });
 

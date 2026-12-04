@@ -18,8 +18,8 @@ export type LoadWeek = {
  */
 export type FusedSession = { date: string; day: string; modality: GarminModality; minutes: number };
 
-/** The watch sport an app cardio modality is: the app's `cardio_logs.modality` for the sports the watch records. */
-export const APP_CARDIO_AS_WATCH: Record<string, GarminModality> = { run: "run", bike: "bike", row: "row", swim: "swim", walk: "walk" };
+/** The watch sport an app cardio modality is: the app's `cardio_logs.modality` for the sports the watch records. The swimming module keeps a swim as `swimming`; `swim` is what older swims were kept as. */
+export const APP_CARDIO_AS_WATCH: Record<string, GarminModality> = { run: "run", bike: "bike", row: "row", swim: "swim", swimming: "swim", walk: "walk" };
 
 /** Which app sessions are a watch activity, and which watch activities are an app session; and the app session each of those activities is. */
 export type WatchLinks = { sessions: ReadonlySet<string>; activities: ReadonlySet<Row>; sessionOf: ReadonlyMap<Row, Row> };
