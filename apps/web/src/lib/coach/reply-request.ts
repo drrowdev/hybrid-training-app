@@ -9,11 +9,13 @@ import { isRunId } from "./ids";
 import { watchRulesFromIntake } from "./intake";
 import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readReply } from "./reply";
-import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredWeekProposal } from "./reply-store";
+import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
 import { NO_MATCH, NO_MINUTES, NO_REPS, NO_WORKOUT } from "./reply-text";
 import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view";
 import { reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
+import type { SwimWriter } from "./swim-writer";
+import { SWIM_GENERATOR_VERSION } from "@hta/engine";
 import { undoPlanOf, type Held } from "./undo";
 import { layoutFits, weekBasisOf } from "./week-layout";
 import type { WeekWriteConfirm, WeekWriter } from "./week-write";
@@ -199,6 +201,8 @@ export type ApplyDeps = Pick<ReplyDeps, "store" | "replies" | "readExport"> & {
   workouts?: WorkoutWriter;
   /** Writes an accepted week into the athlete's plan. Without it accepting a week writes nothing. */
   weeks?: WeekWriter;
+  /** Writes an accepted swimming plan through the swimming module. Without it accepting a swimming plan writes nothing and is not marked. */
+  swims?: SwimWriter;
   now?: () => Date;
 };
 
@@ -227,6 +231,8 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   if (season) return applySeason(deps, season);
   const week = await deps.replies.weekProposal(id);
   if (week) return applyWeek(deps, week, confirmOf(body));
+  const swim = await deps.replies.swimProposal(id);
+  if (swim) return applySwim(deps, swim);
   const workout = await deps.replies.logProposal(id);
   if (workout) return applyLog(deps, workout);
   const proposal = await deps.replies.proposal(id);
@@ -322,6 +328,29 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
     return reply(200, "applied", written?.status === "written" ? { written: { added: written.added, notAdded: written.notAdded } } : {});
   }
   return reply(200, "decided", { status: (await deps.replies.weekProposal(proposal.id))?.status ?? "approved" });
+}
+
+/**
+ * Accepts the coach's swimming plan. It is written through the swimming module's own actions, and marked approved only once it is written: a plan that could not be written is not marked, so that accepting it again tries again. It is accepted only
+ * while its first day has not gone (the module takes a start of today or later), the generator that wrote its preview is the module's now, and the season and what the athlete has told the coach are as they were when it was proposed (their words about how they swim are what it rests on);
+ * and only if the module's preview of it is still the one they were shown. Otherwise it is stale and the plan is asked for again. A set of questions is answered by the athlete and is not applied.
+ */
+async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string; swims?: SwimWriter }, proposal: StoredSwimProposal): Promise<ReplyRequest> {
+  if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
+  if (!proposal.plan) return reply(200, "blocked", { reason: "This is a question, not a plan." });
+  const state = await deps.store.state();
+  if (!state) return reply(404, "no_coach");
+  const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
+  if (!state.roadmap || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
+  if (proposal.plan.generator !== SWIM_GENERATOR_VERSION) return stale();
+  if (deps.today && proposal.plan.start < deps.today) return stale();
+  if (!deps.swims) return reply(503, "not_set_up");
+  const written = await deps.swims.write({ proposalId: proposal.id, plan: proposal.plan });
+  if (written.status === "off") return reply(503, "not_set_up");
+  if (written.status === "failed") return reply(503, "failed", { code: "not_written" });
+  if (written.status === "changed") return stale();
+  if (await deps.replies.decide(proposal.id, "approved")) return reply(200, "applied", { written: { swims: written.swims } });
+  return reply(200, "decided", { status: (await deps.replies.swimProposal(proposal.id))?.status ?? "approved" });
 }
 
 /**

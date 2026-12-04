@@ -9,7 +9,7 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, swimAskFixture, swimPlanFixture, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, type Scenario } from "./fixtures";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 
@@ -25,7 +25,10 @@ type State = {
   canPlan: boolean;
   /** The week was accepted and can be laid out again. */
   planAgain: boolean;
+  /** The swims can be planned. */
+  canPlanSwim: boolean;
   planning: boolean;
+  planningSwim: boolean;
 };
 
 const OK = { tone: "ok" as const, text: "Week of 16 Nov" };
@@ -39,17 +42,20 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 ];
 
 function initial(scenario: Scenario): State {
-  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS, canPlan: false, planAgain: false, planning: false };
+  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS, canPlan: false, planAgain: false, canPlanSwim: true, planning: false, planningSwim: false };
   switch (scenario) {
     case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
     case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
-    case "off": return { ...base, items: [...earlier(), { kind: "off", id: "off-0" }], enabled: false, status: { tone: "off", text: "Coach is off" } };
+    case "off": return { ...base, items: [...earlier(), { kind: "off", id: "off-0" }], enabled: false, canPlanSwim: false, status: { tone: "off", text: "Coach is off" } };
     case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
     case "week-swim": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }] };
     case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture() } }], canPlan: true, planAgain: true };
     case "week-review": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
+    case "swim": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture() }], canPlanSwim: false };
+    case "swim-ask": return { ...base, items: [...readyItems(false), { kind: "swim-ask", id: "swim-ask-0", ask: swimAskFixture() }], canPlanSwim: false };
+    case "swim-accepted": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture("accepted") }], canPlanSwim: false };
     case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };
     case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
@@ -85,15 +91,17 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     })));
   };
 
-  const send = ({ text, questionId }: { text: string; questionId: string | null }) => {
+  const send = ({ text, questionId, quote: asked }: { text: string; questionId: string | null; quote?: string }) => {
     const me = id("me");
     const typing = id("typing");
     const preview = id("preview");
-    const quote = state.items.flatMap((item) => (item.kind === "note" ? item.note.questions : [])).find((question) => question.id === questionId)?.text ?? null;
-    const kind = questionId ? "answer" : /move|postpone|resched|later|earlier/i.test(text) ? "blocked" : "travel";
-    const workout = !questionId && /\b(squat|bench|deadlift|lifted|rode|ran)\b/i.test(text);
+    const quote = asked ?? state.items.flatMap((item) => (item.kind === "note" ? item.note.questions : [])).find((question) => question.id === questionId)?.text ?? null;
+    const kind = questionId || asked ? "answer" : /move|postpone|resched|later|earlier/i.test(text) ? "blocked" : "travel";
+    const workout = !questionId && !asked && /\b(squat|bench|deadlift|lifted|rode|ran)\b/i.test(text);
     setState((s) => ({
       ...s,
+      // What they said of the swims changes what the coach knows: the swims can be planned again.
+      ...(asked ? { canPlanSwim: true } : {}),
       items: [
         ...s.items.map((item) => item.kind === "note" && questionId ? { ...item, note: { ...item.note, questions: item.note.questions.map((q) => (q.id === questionId ? { ...q, answered: true } : q)) } } : item),
         { kind: "athlete", id: me, text, quote },
@@ -110,6 +118,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
         const undoable = status === "applied" ? { undoable: true as const } : {};
         if (item.kind === "preview" && item.id === previewId) return { ...item, preview: { ...item.preview, status, ...undoable } };
         if (item.kind === "week" && item.id === previewId) return { ...item, week: { ...item.week, status: status === "applied" ? "accepted" as const : "dismissed" as const } };
+        if (item.kind === "swim" && item.id === previewId) return { ...item, swim: { ...item.swim, status: status === "applied" ? "accepted" as const : "dismissed" as const } };
         if (item.kind === "log" && item.id === previewId) return { ...item, log: { ...item.log, status: status === "applied" ? "saved" as const : "dismissed" as const, ...undoable } };
         return item;
       }),
@@ -139,6 +148,14 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     const week = id("week");
     setState((s) => ({ ...s, planning: true, items: [...s.items, { kind: "typing", id: typing }] }));
     later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, items: [...s.items.filter((item) => item.id !== typing && !(s.planAgain && item.kind === "week")), { kind: "week", id: week, week: weekLayoutFixture() }] })));
+  };
+
+  const planSwim = () => {
+    if (state.planning || state.writing) return;
+    const typing = id("typing");
+    const swim = id("swim");
+    setState((s) => ({ ...s, planning: true, planningSwim: true, items: [...s.items, { kind: "typing", id: typing }] }));
+    later(2400, () => setState((s) => ({ ...s, planning: false, planningSwim: false, canPlanSwim: false, items: [...s.items.filter((item) => item.id !== typing && item.kind !== "swim" && item.kind !== "swim-ask"), { kind: "swim", id: swim, swim: swimPlanFixture() }] })));
   };
 
   const apply = async (previewId: string, confirm?: WeekWriteConfirm) => {
@@ -173,14 +190,17 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
       status={state.status}
       writing={state.writing}
       planning={state.planning}
+      planningSwim={state.planningSwim}
       thread={state.items}
       season={view}
       enabled={state.enabled}
       canPlan={state.canPlan}
       planAgain={state.planAgain}
+      canPlanSwim={state.canPlanSwim}
       handlers={{
         onWrite: write,
         onPlan: plan,
+        onPlanSwim: planSwim,
         onSend: send,
         onDismissSuggestion: () => setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "note" && item.note.suggestion ? { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } } : item)) })),
         onApply: apply,

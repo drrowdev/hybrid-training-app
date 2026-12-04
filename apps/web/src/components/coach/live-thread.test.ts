@@ -76,6 +76,20 @@ describe("the thread as it is drawn while something is in flight", () => {
     expect(liveThread([open], base)).toEqual([open]);
   });
 
+  it("shows a swimming plan the athlete has just accepted or declined as that, until the server shows it back, and leaves the questions and a plan already decided as they are", () => {
+    const open = { kind: "swim", id: "s", swim: { status: "open", summary: "6 weeks" } } as unknown as ThreadItem;
+    const accepted = { kind: "swim", id: "s", swim: { status: "accepted" } } as unknown as ThreadItem;
+    const ask = { kind: "swim-ask", id: "a", ask: { status: "open", questions: [] } } as unknown as ThreadItem;
+    const status = (item: ThreadItem | undefined) => (item as { swim: { status: string } }).swim.status;
+    expect(status(liveThread([open], { ...base, closed: new Map([["s", "applied"]]) })[0])).toBe("accepted");
+    expect(status(liveThread([open], { ...base, closed: new Map([["s", "dismissed"]]) })[0])).toBe("dismissed");
+    expect(liveThread([open], base)).toEqual([open]);
+    expect(liveThread([open], { ...base, closed: new Map([["s", "applied"]]) })[0]).toMatchObject({ swim: { summary: "6 weeks" } });
+    expect(status(liveThread([accepted], { ...base, closed: new Map([["s", "dismissed"]]) })[0])).toBe("accepted");
+    expect(status(liveThread([open], { ...base, closed: new Map([["s", "undone"]]) })[0])).toBe("open");
+    expect(liveThread([ask], { ...base, closed: new Map([["a", "dismissed"]]) })).toEqual([ask]);
+  });
+
   it("takes a workout that came back as a card out of the way until the page is read back, and does not take one that did not", () => {
     const saved = { kind: "log", id: "l", log: { status: "saved", undoable: true } } as unknown as ThreadItem;
     const removed = { kind: "log", id: "r", log: { status: "removed" } } as unknown as ThreadItem;

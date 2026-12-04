@@ -165,6 +165,94 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByTestId("coach-plan")).toHaveCount(0);
   });
 
+  /** What of a card is off its edge or too small to hit, measured in the page. */
+  const faults = (page: Page, testid: string) =>
+    page.evaluate((id) => {
+      const card = document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+      const edge = card.getBoundingClientRect();
+      const found: string[] = [];
+      card.querySelectorAll<HTMLElement>("*").forEach((node) => {
+        const box = node.getBoundingClientRect();
+        if (box.width === 0 || box.height === 0) return;
+        if (box.right > edge.right + 0.5 || box.left < edge.left - 0.5) found.push(`outside ${node.tagName} ${node.getAttribute("data-testid") ?? node.textContent?.slice(0, 20)}`);
+        if (node.tagName === "BUTTON" && (box.height < 43.5 || box.width < 43.5)) found.push(`small ${node.getAttribute("data-testid") ?? node.textContent?.slice(0, 20)} ${Math.round(box.width)}x${Math.round(box.height)}`);
+      });
+      if (card.scrollWidth > card.clientWidth) found.push(`scrolls ${card.scrollWidth}>${card.clientWidth}`);
+      return found;
+    }, testid);
+
+  test("a swim plan reads on a phone: nothing runs off the side, every control can be hit, and Accept and Not now sit above the composer and the tab bar", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim`);
+    const card = page.getByTestId("coach-swim");
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId("coach-swim-fact")).toHaveCount(5);
+    // The first week only is in view, so the card is short; open everything for the widest it gets.
+    await expect(card.locator('[data-testid="coach-swim-day"]:visible')).toHaveCount(2);
+    for (const open of [false, true]) {
+      if (open) {
+        const all = card.getByTestId("coach-swim-toggle-all");
+        await until(() => all.click(), () => expect(card.locator('[data-testid="coach-swim-lines"]:visible')).toHaveCount(12, { timeout: 1_000 }));
+      }
+      await expect(async () => {
+        expect(await faults(page, "coach-swim")).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      }).toPass({ timeout: 5_000 });
+      if (open) await card.getByTestId("coach-swim-toggle-all").click();
+    }
+
+    const accept = card.getByTestId("coach-swim-accept");
+    const notNow = card.getByTestId("coach-swim-not-now");
+    await accept.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    await expect(async () => {
+      const bar = (await page.getByTestId("bottom-tabbar").boundingBox())!;
+      const composer = (await page.getByTestId("coach-composer").boundingBox())!;
+      for (const button of [accept, notNow]) {
+        const box = (await button.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(Math.min(bar.y, composer.y));
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      }
+    }).toPass({ timeout: 5_000 });
+
+    await until(() => accept.click(), () => expect(card).toHaveAttribute("data-status", "accepted", { timeout: 2_500 }));
+    await expect(accept).toHaveCount(0);
+  });
+
+  test("the questions the coach asks about the swims can be answered with a thumb, and an answer quotes its question", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-ask`);
+    const ask = page.getByTestId("coach-swim-ask");
+    await expect(ask).toBeVisible();
+    await expect(async () => expect(await faults(page, "coach-swim-ask")).toEqual([])).toPass({ timeout: 5_000 });
+    const answer = ask.getByTestId("coach-swim-answer").nth(1);
+    await until(() => answer.click(), () => expect(page.getByTestId("coach-quote")).toBeVisible({ timeout: 1_000 }));
+    await expect(page.getByTestId("coach-quote")).toContainText("Which strokes do you swim");
+    await expect(page.getByLabel("Message to your coach")).toBeFocused();
+  });
+
+  test("the Plan swims button sits with the others in one row on a small phone, and the plan it asks for takes its place", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto(`${PREVIEW}?state=plan`);
+    const ids = ["coach-plan", "coach-plan-swim", "coach-write"];
+    await expect(async () => {
+      const boxes = await Promise.all(ids.map((id) => page.getByTestId(id).boundingBox()));
+      expect(boxes.every((box) => box !== null)).toBe(true);
+      const row = boxes as NonNullable<(typeof boxes)[number]>[];
+      for (const box of row) {
+        expect(Math.abs(box.y - row[0]!.y)).toBeLessThanOrEqual(1);
+        expect(box.height).toBeGreaterThanOrEqual(43.5);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(360);
+      }
+      row.slice(1).forEach((box, i) => expect(box.x).toBeGreaterThanOrEqual(row[i]!.x + row[i]!.width));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+
+    const swims = page.getByTestId("coach-plan-swim");
+    await until(() => swims.click(), () => expect(swims).toBeDisabled({ timeout: 1_000 }));
+    await expect(page.getByTestId("coach-swim")).toBeVisible({ timeout: 8_000 });
+    await expect(swims).toHaveCount(0);
+  });
+
   test("the page does not scroll sideways, and every control meets the 44px touch floor", async ({ page }) => {
     await openReady(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlier, noteView, previewView, season, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
+import { earlier, noteView, previewView, season, swimAskFixture, swimPlanFixture, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
 import { ChangePreview } from "./ChangePreview";
 import { CoachLive } from "./CoachLive";
 import { CoachNote } from "./CoachNote";
@@ -10,10 +10,12 @@ import { ImageChip } from "./CoachComposer";
 import { CoachSettingsCard } from "./CoachSettingsCard";
 import { CoachTeaser } from "./CoachTeaser";
 import { CoachThread } from "./CoachThread";
+import { SwimAskCard } from "./SwimAskCard";
+import { SwimPlanCard } from "./SwimPlanCard";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
 import type { CoachPageModel } from "@/lib/coach/page-model";
-import type { PreviewView, WorkoutLogView } from "./coach-view";
+import type { PreviewView, SwimPlanView, WorkoutLogView } from "./coach-view";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/app/coach", useRouter: () => ({ refresh: () => {} }) }));
 vi.mock("@/lib/coach/actions", () => ({ markCoachSeen: async () => {}, dismissCoachSuggestion: async () => {}, setCoachSharing: async () => ({ ok: true }) }));
@@ -127,6 +129,20 @@ describe("CoachThread", () => {
     expect(html).toContain("Hello");
     expect(html).toContain('role="status"');
     expect(html).toMatch(/<a[^>]*href="\/app\/settings"/);
+  });
+
+  it("draws a swimming plan and the coach's questions about one, under the coach's orb, and the plan is decided through the thread's handlers", () => {
+    const items = [{ kind: "swim" as const, id: "s1", swim: swimPlanFixture() }, { kind: "swim-ask" as const, id: "a1", ask: swimAskFixture() }];
+    const html = renderToStaticMarkup(<CoachThread handlers={handlers} items={items} />);
+    expect(html).toContain('data-testid="coach-swim"');
+    expect(html).toContain('data-testid="coach-swim-accept"');
+    expect(html).toContain('data-testid="coach-swim-ask"');
+    expect(count(html, 'data-testid="coach-swim-answer"')).toBe(2);
+    expect(count(html, 'data-state="idle"')).toBeGreaterThanOrEqual(2);
+    // Without a way to reply the questions have no button.
+    const quiet = renderToStaticMarkup(<CoachThread handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop }} items={items} />);
+    expect(quiet).toContain('data-testid="coach-swim-ask"');
+    expect(quiet).not.toContain("coach-swim-answer");
   });
 });
 
@@ -377,6 +393,162 @@ describe("WeekLayoutCard", () => {
   });
 });
 
+describe("SwimPlanCard", () => {
+  const card = (status: SwimPlanView["status"] = "open", over: Partial<SwimPlanView> = {}, defaultOpen = false) =>
+    renderToStaticMarkup(<SwimPlanCard swim={{ ...swimPlanFixture(status), ...over }} onAccept={noop} onNotNow={noop} defaultOpen={defaultOpen} />);
+  const open = (html: string) => count(html, 'aria-expanded="true"');
+  const hidden = (html: string) => count(html, ' hidden=""');
+
+  it("heads the card with what the plan is in a line", () => {
+    const html = card();
+    expect(html).toContain('data-testid="coach-swim-summary"');
+    expect(html).toContain(swimPlanFixture().summary);
+  });
+
+  it("draws each fact with where it comes from, and tells what they said, what the watch recorded and what is assumed apart", () => {
+    const { facts } = swimPlanFixture();
+    const html = card();
+    expect(count(html, 'data-testid="coach-swim-fact"')).toBe(facts.length);
+    const tags = new Map<string, string>();
+    for (const [, basis, inner] of html.matchAll(/<li[^>]*data-basis="(record|stated|assumed)"[^>]*>(.*?)<\/li>/g)) {
+      const spans = [...inner!.matchAll(/<span[^>]*>([^<]*)<\/span>/g)].map((match) => match[1]);
+      // The label, the value and the basis each have a line of their own.
+      expect(spans.length).toBeGreaterThanOrEqual(3);
+      tags.set(basis!, spans[2]!);
+    }
+    expect([...tags.keys()].sort()).toEqual(["assumed", "record", "stated"]);
+    expect(new Set(tags.values()).size).toBe(3);
+    for (const basis of ["record", "stated", "assumed"] as const) expect(count(html, `data-basis="${basis}"`)).toBe(facts.filter((fact) => fact.basis === basis).length);
+  });
+
+  it("quotes the athlete's own words under what they stated, and quotes nothing for the watch or for an assumption", () => {
+    const { facts } = swimPlanFixture();
+    const html = card();
+    const quoted = facts.filter((fact) => fact.from !== null);
+    expect(quoted.length).toBeGreaterThan(0);
+    expect(quoted.every((fact) => fact.basis === "stated")).toBe(true);
+    expect(count(html, 'data-testid="coach-swim-quote"')).toBe(quoted.length);
+    expect(html).toContain("\u201cI can swim 400 m without stopping.\u201d");
+  });
+
+  it("says that accepting replaces the swim plan that is over, only when it does", () => {
+    const html = card("open", { replaces: "Replaces your swim plan that ended 14 Nov." });
+    expect(html).toContain('data-testid="coach-swim-replaces"');
+    expect(html).toContain("Replaces your swim plan that ended 14 Nov.");
+    expect(card("open", { replaces: null })).not.toContain("coach-swim-replaces");
+    expect(card()).not.toContain("coach-swim-replaces");
+  });
+
+  it("draws the notes as warnings, what is already planned on the days it swims, the reasons and the figures that matched nothing, each only when there are any", () => {
+    const html = card("open", { unmatched: ["1500 m"] });
+    expect(count(html, 'data-testid="coach-swim-note"')).toBe(swimPlanFixture().notes.length);
+    expect(count(html, 'data-tone="warn"')).toBe(swimPlanFixture().notes.length);
+    expect(html).toContain('data-testid="coach-swim-same-day"');
+    expect(html).toContain(swimPlanFixture().sameDay[0]!.title);
+    expect(count(html, 'data-testid="coach-swim-reason"')).toBe(swimPlanFixture().reasons.length);
+    expect(html).toContain("1500 m");
+    const bare = card("open", { notes: [], sameDay: [], reasons: [] });
+    for (const part of ["coach-swim-note", "coach-swim-same-day", "coach-swim-reason", "coach-swim-unmatched"]) expect(bare).not.toContain(part);
+  });
+
+  it("draws every week with its swims, the first week open and the rest closed, and each swim closed to its lines", () => {
+    const { weeks } = swimPlanFixture();
+    const html = card();
+    expect(count(html, 'data-testid="coach-swim-week"')).toBe(weeks.length);
+    expect(count(html, 'data-testid="coach-swim-day"')).toBe(weeks.flatMap((week) => week.swims).length);
+    expect(open(html)).toBe(1);
+    expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*data-testid="coach-swim-week-toggle"/);
+    // The other weeks, and every swim's lines, are closed.
+    expect(hidden(html)).toBe(weeks.length - 1 + weeks.flatMap((week) => week.swims).length);
+    expect(html).toContain(weeks[0]!.swims[0]!.lines[0]!);
+    // A swim is told by its day, its title and its total.
+    expect(html).toContain(weeks[0]!.swims[0]!.dateLabel);
+    expect(html).toContain(weeks[0]!.swims[0]!.total);
+  });
+
+  it("opens every week and every swim when all the details are shown, and the control to do so changes with it", () => {
+    const html = card("open", {}, true);
+    expect(html).not.toContain('aria-expanded="false"');
+    expect(hidden(html)).toBe(0);
+    expect(card()).not.toBe(html);
+    const toggle = (markup: string) => markup.match(/<button[^>]*data-testid="coach-swim-toggle-all"[^>]*>([^<]*)<\/button>/)?.[1];
+    expect(toggle(card())).toBeTruthy();
+    expect(toggle(html)).toBeTruthy();
+    expect(toggle(html)).not.toBe(toggle(card()));
+  });
+
+  it("keeps the longest plan short: sixteen weeks of seven swims have one week open", () => {
+    const swims = Array.from({ length: 7 }, (_, i) => ({ date: `2027-01-${String(i + 4).padStart(2, "0")}`, dateLabel: `Day ${i}`, title: "Swim", total: "1000 m", lines: ["Warm-up: 100 m freestyle", "Main set: 8 × 100 m freestyle"] }));
+    const weeks = Array.from({ length: 16 }, (_, w) => ({ startLabel: `Week ${w + 1}`, swims }));
+    const html = card("open", { weeks });
+    expect(count(html, 'data-testid="coach-swim-week"')).toBe(16);
+    expect(open(html)).toBe(1);
+    expect(count(html, 'aria-expanded="false"')).toBe(15 + 16 * 7);
+  });
+
+  it("has no control for the details of a plan that has no weeks, and a swim with no lines is a row that cannot be opened", () => {
+    expect(card("open", { weeks: [] })).not.toContain("coach-swim-toggle-all");
+    const bare = card("open", { weeks: [{ startLabel: "Week 1", swims: [{ date: "2027-01-05", dateLabel: "Tue 5 Jan", title: "Swim", total: "900 m", lines: [] }] }] });
+    expect(bare).not.toContain('data-testid="coach-swim-day-toggle"');
+    expect(bare).not.toContain('data-testid="coach-swim-lines"');
+    expect(bare).toContain("Tue 5 Jan");
+  });
+
+  it("has Accept and Not now only while it is open, after the plan and what it says", () => {
+    const html = card("open");
+    expect(html).toContain('data-testid="coach-swim-accept"');
+    expect(html).toContain('data-testid="coach-swim-not-now"');
+    expect(html.indexOf("coach-swim-week-toggle")).toBeLessThan(html.indexOf("coach-swim-accept"));
+    expect(html.indexOf("coach-swim-note")).toBeLessThan(html.indexOf("coach-swim-accept"));
+    expect(html).toContain('data-status="open"');
+    expect(html).not.toContain("Accepted");
+    for (const status of ["accepted", "dismissed"] as const) {
+      const closed = card(status);
+      expect(closed, status).not.toContain("coach-swim-accept");
+      expect(closed, status).not.toContain("coach-swim-not-now");
+      expect(closed, status).toContain(`data-status="${status}"`);
+    }
+  });
+
+  it("marks an accepted plan as accepted, with the plan still drawn, and a declined one not", () => {
+    const accepted = card("accepted");
+    expect(accepted).toContain("Accepted");
+    expect(count(accepted, 'data-testid="coach-swim-fact"')).toBe(swimPlanFixture().facts.length);
+    expect(count(accepted, 'data-testid="coach-swim-week"')).toBe(swimPlanFixture().weeks.length);
+    expect(card("dismissed")).not.toContain("Accepted");
+  });
+});
+
+describe("SwimAskCard", () => {
+  type Node = { props?: { children?: unknown; onClick?: () => void; "data-testid"?: string } } | string | null | undefined;
+  /** The elements of what a component without state returns, found by their test id. */
+  const find = (node: unknown, testid: string): NonNullable<Node>[] => {
+    if (Array.isArray(node)) return node.flatMap((child) => find(child, testid));
+    if (typeof node !== "object" || node === null) return [];
+    const element = node as { props?: { children?: unknown; "data-testid"?: string } };
+    return [...(element.props?.["data-testid"] === testid ? [element] : []), ...find(element.props?.children, testid)];
+  };
+
+  it("asks each question the coach had, with a button to answer it that says which one", () => {
+    const ask = swimAskFixture();
+    const answered: string[] = [];
+    const tree = SwimAskCard({ ask, onAnswer: (id) => answered.push(id) });
+    const buttons = find(tree, "coach-swim-answer");
+    expect(buttons).toHaveLength(ask.questions.length);
+    (buttons[1] as { props: { onClick: () => void } }).props.onClick();
+    expect(answered).toEqual([ask.questions[1]!.id]);
+    const html = renderToStaticMarkup(<SwimAskCard ask={ask} onAnswer={noop} />);
+    expect(count(html, 'data-testid="coach-swim-question"')).toBe(ask.questions.length);
+    for (const question of ask.questions) expect(html).toContain(question.text);
+  });
+
+  it("shows the questions without a button where the athlete cannot reply", () => {
+    const html = renderToStaticMarkup(<SwimAskCard ask={swimAskFixture()} />);
+    expect(count(html, 'data-testid="coach-swim-question"')).toBe(2);
+    expect(html).not.toContain("coach-swim-answer");
+  });
+});
+
 describe("WorkoutLogCard", () => {
   const card = (status: WorkoutLogView["status"] = "open", watch = false, over: Partial<WorkoutLogView> = {}, onUndo?: () => void) =>
     renderToStaticMarkup(<WorkoutLogCard log={{ ...workoutLogFixture(status, watch), ...over }} onSave={noop} onNotNow={noop} {...(onUndo ? { onUndo } : {})} />);
@@ -480,7 +652,7 @@ describe("WorkoutLogCard", () => {
   it("is shown by the page from what was kept, open to save, and one that was saved without the choice", () => {
     const model = (status: "open" | "saved"): CoachPageModel => ({
       status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [{ kind: "log", id: "l1", log: workoutLogFixture(status) }],
-      season: season(), enabled: true, latestNoteId: null, unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false,
+      season: season(), enabled: true, latestNoteId: null, unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, canPlanSwim: false,
     });
     expect(renderToStaticMarkup(<CoachLive model={model("open")} />)).toContain('data-testid="coach-log-save"');
     expect(renderToStaticMarkup(<CoachLive model={model("saved")} />)).not.toContain('data-testid="coach-log-save"');
@@ -517,6 +689,60 @@ describe("the button that lays out the week", () => {
     expect(button(html, "coach-plan")).not.toContain("primary");
     expect(button(html, "coach-write")).toContain("primary");
     expect(html.indexOf('data-testid="coach-plan"')).toBeLessThan(html.indexOf('data-testid="coach-write"'));
+  });
+});
+
+describe("the button that plans the swims", () => {
+  const props = (over: Partial<CoachPageProps> = {}): CoachPageProps => ({
+    status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [], season: null, enabled: true,
+    handlers: { onWrite: noop, onPlan: noop, onPlanSwim: noop, onSend: noop, onDismissSuggestion: noop }, ...over,
+  });
+  const button = (html: string, testid: string) => html.match(new RegExp(`<button[^>]*data-testid="${testid}"[^>]*>`))?.[0] ?? "";
+  const page = (over: Partial<CoachPageProps> = {}) => renderToStaticMarkup(<CoachPage {...props(over)} />);
+
+  it("is there only when the swims can be planned, and there is a way to ask for it", () => {
+    expect(page({ canPlanSwim: true })).toContain('data-testid="coach-plan-swim"');
+    expect(page({ canPlanSwim: false })).not.toContain('data-testid="coach-plan-swim"');
+    expect(page()).not.toContain('data-testid="coach-plan-swim"');
+    expect(page({ canPlanSwim: true, handlers: { onWrite: noop, onPlan: noop, onDismissSuggestion: noop } })).not.toContain('data-testid="coach-plan-swim"');
+  });
+
+  it("is next to the week's button without taking its place, and either is there without the other", () => {
+    const both = page({ canPlan: true, canPlanSwim: true });
+    expect(both).toContain('data-testid="coach-plan"');
+    expect(both).toContain('data-testid="coach-plan-swim"');
+    expect(both.indexOf('data-testid="coach-plan"')).toBeLessThan(both.indexOf('data-testid="coach-plan-swim"'));
+    expect(both.indexOf('data-testid="coach-plan-swim"')).toBeLessThan(both.indexOf('data-testid="coach-write"'));
+    expect(both).toContain('data-count="3"');
+    const swimsOnly = page({ canPlanSwim: true });
+    expect(swimsOnly).not.toContain('data-testid="coach-plan"');
+    expect(swimsOnly).toContain('data-count="2"');
+    const weekOnly = page({ canPlan: true });
+    expect(weekOnly).not.toContain('data-testid="coach-plan-swim"');
+    expect(weekOnly).toContain('data-count="2"');
+    expect(page()).toContain('data-count="1"');
+  });
+
+  it("is a secondary button, like the week's", () => {
+    const html = page({ canPlan: true, canPlanSwim: true });
+    expect(button(html, "coach-plan-swim")).not.toContain("primary");
+    expect(button(html, "coach-plan-swim").match(/class="([^"]*)"/)?.[1]).toBe(button(html, "coach-plan").match(/class="([^"]*)"/)?.[1]);
+  });
+
+  it("is held, with the week's and the note's, while any of them is being asked for, and says which one is working", () => {
+    const both = { canPlan: true, canPlanSwim: true };
+    expect(button(page(both), "coach-plan-swim")).not.toContain("disabled");
+    for (const over of [{ planning: true }, { planning: true, planningSwim: true }, { writing: true }]) {
+      const html = page({ ...both, ...over });
+      for (const testid of ["coach-plan", "coach-plan-swim", "coach-write"]) expect(button(html, testid), `${testid} ${JSON.stringify(over)}`).toContain("disabled");
+    }
+    const spins = (html: string, testid: string) => /<span[^>]*aria-hidden/.test(html.slice(html.indexOf(`data-testid="${testid}"`)).split("</button>")[0]!);
+    const swims = page({ ...both, planning: true, planningSwim: true });
+    expect(spins(swims, "coach-plan-swim")).toBe(true);
+    expect(spins(swims, "coach-plan")).toBe(false);
+    const week = page({ ...both, planning: true });
+    expect(spins(week, "coach-plan")).toBe(true);
+    expect(spins(week, "coach-plan-swim")).toBe(false);
   });
 });
 
@@ -612,7 +838,7 @@ describe("CoachLive", () => {
   const model = (over: Partial<CoachPageModel> = {}): CoachPageModel => ({
     status: { tone: "ok", text: "Week of 16 Nov" }, writing: false,
     thread: [{ kind: "note", id: "n1", note: noteView(), reveal: false, unread: false }],
-    season: season(), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, ...over,
+    season: season(), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, canPlanSwim: false, ...over,
   });
   const live = (over: Partial<CoachPageModel> = {}) => renderToStaticMarkup(<CoachLive model={model(over)} />);
 
@@ -637,6 +863,24 @@ describe("CoachLive", () => {
     const accepted = live({ thread: [{ kind: "week", id: "w1", week: weekLayoutFixture("accepted") }] });
     expect(accepted).not.toContain('data-testid="coach-layout-accept"');
     expect(accepted).toContain("Accepted");
+  });
+
+  it("shows the button for the swims only when the server says they can be planned, beside the one for the week", () => {
+    expect(live({ canPlanSwim: true })).toContain('data-testid="coach-plan-swim"');
+    expect(live({ canPlanSwim: false })).not.toContain('data-testid="coach-plan-swim"');
+    const both = live({ canPlan: true, canPlanSwim: true });
+    expect(both).toContain('data-testid="coach-plan"');
+    expect(both).toContain('data-testid="coach-plan-swim"');
+  });
+
+  it("shows a swimming plan from what was kept, open to accept, and one that was accepted without the choice, and the questions asked in place of one with a way to answer", () => {
+    expect(live({ thread: [{ kind: "swim", id: "s1", swim: swimPlanFixture("open") }] })).toContain('data-testid="coach-swim-accept"');
+    const accepted = live({ thread: [{ kind: "swim", id: "s1", swim: swimPlanFixture("accepted") }] });
+    expect(accepted).not.toContain('data-testid="coach-swim-accept"');
+    expect(accepted).toContain("Accepted");
+    const asked = live({ thread: [{ kind: "swim-ask", id: "a1", ask: swimAskFixture() }] });
+    expect(count(asked, 'data-testid="coach-swim-question"')).toBe(2);
+    expect(count(asked, 'data-testid="coach-swim-answer"')).toBe(2);
   });
 
   it("shows a change from what was kept, open to apply, and one that was applied without the choice", () => {

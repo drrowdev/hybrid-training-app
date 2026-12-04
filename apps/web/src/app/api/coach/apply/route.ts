@@ -7,6 +7,8 @@ import { watchRulesFromIntake } from "@/lib/coach/intake";
 import { runMatch } from "@/lib/coach/watch-match-run";
 import { matchWriter } from "@/lib/coach/watch-match-writer";
 import { weekWriter } from "@/lib/coach/week-writer";
+import { swimWriter } from "@/lib/coach/swim-writer";
+import { previewSwimPlan, createSwimPlan } from "@/lib/swim/actions";
 import { workoutWriter } from "@/lib/coach/workout-writer";
 import { todayYmd } from "@/lib/dates";
 import { buildPersonalExport } from "@/lib/export/personal-export";
@@ -40,7 +42,7 @@ export async function POST(request: Request) {
     },
     workouts: workoutWriter(own, user.id, { addCardioBlock, completeSessionResult }),
     // Off until it is switched on for the deployment: accepting a week then marks it and writes nothing.
-    ...(process.env.COACH_WRITE_WEEKS === "1" ? { weeks: weekWriter(own, user.id) } : {}),
+    ...(process.env.COACH_WRITE_WEEKS === "1" ? { weeks: weekWriter(own, user.id), swims: swimWriter(own, user.id, { preview: previewSwimPlan, create: createSwimPlan }) } : {}),
   }, await request.json().catch(() => null));
   // A week added to their plan changes what Today, the plan and the programs show.
   if (result.body.kind === "applied" && result.body["written"] !== undefined) {

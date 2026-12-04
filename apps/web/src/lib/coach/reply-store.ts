@@ -13,6 +13,7 @@ import { phasesOf, sayingsOf } from "./season-state";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 import { isSealed, readUndoPlan, sealOf, type UndoPlan } from "./undo";
+import type { SwimForm, SwimNotes, SwimSetupFact, StoredSwimPreview } from "./swim-choice";
 import { acceptedLayoutOf, layoutOf, type WeekLayout } from "./week-layout";
 import { readStoredLog, type WorkoutLog } from "./workout-log";
 import { workoutHashOf } from "./workout-hash";
@@ -54,6 +55,32 @@ export type StoredWeekProposal = {
   /** What the athlete had done on the days of the week before the layout began, as the coach was given it: what the card draws on those days. */
   done?: DoneBefore;
 };
+
+/** The swimming plan the coach proposes, as it is kept: what it chose, what it rests on, and the swimming module's own preview of it. The athlete's tap writes it through the module; nothing is written before. */
+export type StoredSwimPlan = {
+  /** The fields of the swimming module's own setup form: what the module is given again, to be previewed and saved. */
+  form: SwimForm;
+  start: string;
+  weekdays: number[];
+  sessionMinutes: number;
+  weeks: number;
+  goal: "technique" | "endurance";
+  setup: SwimSetupFact[];
+  preview: StoredSwimPreview;
+  /** What the preview is, apart from the module's own ids: a plan that has become another is not the one they were shown. */
+  digest: string;
+  reasons: string[];
+  /** Figures in the reasons that were in neither what the coach was given nor the plan. */
+  unmatched: string[];
+  notes: SwimNotes;
+  smaller: { plannedMetres: number; recentMetres: number } | null;
+  /** The plan this one replaces: the athlete's active plan, which is over and was not finished. The module marks it finished when this is accepted. */
+  replaces?: { endedOn: string };
+  /** The version of the module's generator that wrote the preview. */
+  generator: string;
+};
+/** A swimming proposal: a plan to accept, or the questions the coach asked instead because it cannot choose a plan without the answers. */
+export type StoredSwimProposal = { id: string; createdAt: string; status: ProposalStatus; basis: string; ask: string[]; plan: StoredSwimPlan | null };
 
 export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null };
 export type StoredProposal = {
@@ -206,6 +233,35 @@ export function parseWeekProposal(row: unknown): StoredWeekProposal | null {
  */
 const weekDigestOf = (basis: string, weekStart: string, finished: readonly string[]): string => createHash("sha256").update(JSON.stringify({ kind: "week", basis, weekStart, finished: [...finished].sort() })).digest("hex");
 
+/** A kept swimming proposal read back, or null when the row is not one: it is left out and never offered. */
+export function parseSwimProposal(row: unknown): StoredSwimProposal | null {
+  if (!isRow(row) || typeof row["id"] !== "string" || typeof row["basis"] !== "string" || typeof row["created_at"] !== "string" || !STATUSES.includes(String(row["status"]))) return null;
+  const item = Array.isArray(row["items"]) ? row["items"][0] : null;
+  if (!isRow(item) || item["kind"] !== "swim") return null;
+  const base = { id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"] };
+  const ask = strings(item["ask"]);
+  if (ask.length > 0) return { ...base, ask, plan: null };
+  const plan = item["plan"];
+  if (!isRow(plan) || !isRow(plan["form"]) || typeof plan["start"] !== "string" || typeof plan["digest"] !== "string" || typeof plan["generator"] !== "string" || !isRow(plan["preview"]) || !Array.isArray(plan["preview"]["weeks"])) return null;
+  const weekdays = Array.isArray(plan["weekdays"]) ? plan["weekdays"].filter((day): day is number => typeof day === "number") : [];
+  if (weekdays.length === 0 || typeof plan["sessionMinutes"] !== "number" || typeof plan["weeks"] !== "number" || (plan["goal"] !== "technique" && plan["goal"] !== "endurance")) return null;
+  const smaller = isRow(plan["smaller"]) && typeof plan["smaller"]["plannedMetres"] === "number" && typeof plan["smaller"]["recentMetres"] === "number" ? { plannedMetres: plan["smaller"]["plannedMetres"], recentMetres: plan["smaller"]["recentMetres"] } : null;
+  const notes = isRow(plan["notes"]) ? plan["notes"] : {};
+  const weeksOff = Array.isArray(notes["weeksOff"]) ? notes["weeksOff"].flatMap((week) => (isRow(week) && typeof week["weekStart"] === "string" && typeof week["plan"] === "number" && typeof week["season"] === "number" ? [{ weekStart: week["weekStart"], plan: week["plan"], season: week["season"] }] : [])) : [];
+  return {
+    ...base, ask: [],
+    plan: {
+      form: plan["form"] as SwimForm, start: plan["start"], weekdays, sessionMinutes: plan["sessionMinutes"], weeks: plan["weeks"], goal: plan["goal"],
+      setup: Array.isArray(plan["setup"]) ? (plan["setup"] as SwimSetupFact[]) : [], preview: plan["preview"] as unknown as StoredSwimPreview, digest: plan["digest"],
+      reasons: strings(plan["reasons"]), unmatched: strings(plan["unmatched"]), notes: { absentDates: strings(notes["absentDates"]), weeksOff }, smaller, generator: plan["generator"],
+      ...(isRow(plan["replaces"]) && typeof plan["replaces"]["endedOn"] === "string" ? { replaces: { endedOn: plan["replaces"]["endedOn"] } } : {}),
+    },
+  };
+}
+
+/** A swimming proposal's digest says what it is made for and what has become of the ones before it: the same request made twice meets the table's one row to a digest, and one made after the athlete answered or declined is a proposal of its own. */
+const swimDigestOf = (basis: string, finished: readonly string[]): string => createHash("sha256").update(JSON.stringify({ kind: "swim", basis, finished: [...finished].sort() })).digest("hex");
+
 /** A kept workout read back, or null when the row is not one: it is left out and never offered. */
 export function parseLogProposal(row: unknown): StoredLogProposal | null {
   if (!isRow(row) || typeof row["id"] !== "string" || typeof row["basis"] !== "string" || typeof row["created_at"] !== "string" || !STATUSES.includes(String(row["status"]))) return null;
@@ -252,6 +308,14 @@ export type ReplyStore = {
   /** The latest of the layouts the coach proposed for a week since the day given, oldest first; only those with one of the statuses given, when some are. */
   weekProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredWeekProposal[]>;
   weekProposal(id: string): Promise<StoredWeekProposal | null>;
+  /** The latest of the swimming plans, and of the questions asked in place of one, that the coach proposed since the day given, oldest first; only those with one of the statuses given, when some are. */
+  swimProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredSwimProposal[]>;
+  swimProposal(id: string): Promise<StoredSwimProposal | null>;
+  /**
+   * Keeps a swimming plan, or the questions asked in place of one, and what asking for it cost, and marks the ones it replaces that are still open as superseded. What is kept for this basis is read again just before this is written: when one is open for it,
+   * nothing is written and that one is returned with `already`, and what asking cost is counted all the same.
+   */
+  keepSwim(kept: { basis: string; ask?: readonly string[]; plan?: StoredSwimPlan; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** The latest of the workouts the athlete told the coach since the day given, oldest first; only those with one of the statuses given, when some are. */
   logProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredLogProposal[]>;
   logProposal(id: string): Promise<StoredLogProposal | null>;
@@ -289,7 +353,7 @@ export type ReplyStore = {
   /** Keeps the words, what the coach made of them and what it cost, and says which proposal was made, if one was. */
   keep(reply: KeptReply): Promise<{ statementId: string; proposalId: string | null }>;
   /** Keeps what a call cost when nothing else is kept of it. */
-  keepCost(costUsd: number, purpose?: "reply" | "season" | "week"): Promise<void>;
+  keepCost(costUsd: number, purpose?: "reply" | "season" | "week" | "swim"): Promise<void>;
   /** Decides a proposal that is still open; false when it was decided already. */
   decide(id: string, status: "approved" | "rejected" | "stale" | "superseded"): Promise<boolean>;
   /** Keeps what the athlete told the coach, and the season with it, together: only if the state is still as it was read. */
@@ -315,7 +379,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
     return proposalId && plan && isSealed(sealKey, proposalId, plan, data["seal"]) ? { proposalId, plan } : null;
   };
 
-  const keepCost = async (costUsd: number, purpose: "reply" | "season" | "week" = "reply"): Promise<void> => {
+  const keepCost = async (costUsd: number, purpose: "reply" | "season" | "week" | "swim" = "reply"): Promise<void> => {
     if (!(costUsd > 0)) return;
     const made = await entry("action", MODEL_CALL_TOPIC, { costUsd: Math.round(costUsd * 10_000) / 10_000, for: purpose });
     if (made.error) return fail("spend");
@@ -410,6 +474,43 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
       if (error) return fail("conversation");
       return data ? parseWeekProposal(data) : null;
+    },
+
+    async swimProposals(since, limit, only) {
+      // Chosen in the query by the kind of the first item, as for the layouts: the athlete's replies and the coach's other proposals share the table and cannot crowd the swimming ones out of the limit.
+      const swim = own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("items->0->>kind", "swim").gte("created_at", since);
+      const { data, error } = await (only ? swim.in("status", [...only]) : swim).order("created_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseSwimProposal(row); return proposal ? [proposal] : []; });
+    },
+
+    async swimProposal(id) {
+      const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
+      if (error) return fail("conversation");
+      return data ? parseSwimProposal(data) : null;
+    },
+
+    async keepSwim({ basis, ask = [], plan, costUsd }) {
+      const items = [{ kind: "swim", basis, ask: [...ask], ...(plan ? { plan } : {}) }];
+      if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
+      const EVER = "1970-01-01T00:00:00Z";
+      // What stands for this basis is the plan still open: it is not asked for twice. Questions still open are put to the athlete once and are replaced by the next request, since they are asked for again when the athlete has answered; a plan or a question the athlete answered, declined or that went stale is a proposal of its own when it is asked for again.
+      const standing = (rows: readonly StoredSwimProposal[]) => rows.filter((entry) => entry.status === "pending" && entry.basis === basis && entry.plan !== null).at(-1);
+      const found = async (entry: StoredSwimProposal) => { await keepCost(costUsd, "swim"); return { proposalId: entry.id, already: true as const, status: entry.status }; };
+      const kept = await this.swimProposals(EVER, 50);
+      const there = standing(kept);
+      if (there) return found(there);
+      const finished = kept.filter((entry) => entry.basis === basis && (["approved", "rejected", "stale", "superseded"].includes(entry.status) || (entry.status === "pending" && entry.plan === null))).map((entry) => entry.id);
+      const open = kept.filter((entry) => entry.status === "pending");
+      const made = await own.from("coach_proposals").insert({ user_id: userId, digest: swimDigestOf(basis, finished), basis, items }).select("id").single();
+      if (made.error || !isRow(made.data)) {
+        // A request on the same basis wrote it first: that one stands, whether it is a plan or questions.
+        const first = made.error?.code === UNIQUE_VIOLATION ? (await this.swimProposals(EVER, 50)).filter((entry) => entry.status === "pending" && entry.basis === basis).at(-1) : undefined;
+        return first ? found(first) : fail("conversation");
+      }
+      for (const earlier of open) await this.decide(earlier.id, "superseded").catch(() => false);
+      await keepCost(costUsd, "swim");
+      return { proposalId: String(made.data["id"]) };
     },
 
     async keepWeek({ layout, basis, warnings, unmatched = [], because = {}, lastDone = {}, detail = false, done, again = false, costUsd }) {

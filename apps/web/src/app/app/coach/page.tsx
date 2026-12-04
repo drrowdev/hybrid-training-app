@@ -10,6 +10,7 @@ import { headOf } from "@/lib/coach/accepted-roadmap";
 import { coachPageOf } from "@/lib/coach/page-model";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
+import { swimAskAnswered } from "@/lib/coach/swim-ask";
 import { sharedSeedCatalog } from "@/lib/coach/seed-catalog";
 import { toldRunsOf } from "@/lib/coach/told-runs";
 import { layoutConflicts, layoutFits } from "@/lib/coach/week-layout";
@@ -36,6 +37,13 @@ export default async function CoachRoute() {
   const seasonProposals = await replies.seasonProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_season_read_failed" })); return []; });
   // The layouts of the week are read apart too, for the same reason.
   const weekProposals = await replies.weekProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_week_read_failed" })); return []; });
+  // A swimming plan, or the questions asked before one, stays until it is answered, whatever notes have been written since.
+  const swimProposals = await replies.swimProposals("1970-01-01T00:00:00.000Z", 10).catch(() => { console.error(JSON.stringify({ event: "coach_swim_read_failed" })); return []; });
+  // The questions the coach has open for a swimming plan are answered once the athlete has written to it since: whatever notes have been written between, which is why the newest reply since the questions is read apart.
+  const swimAskIsAnswered = await swimAskAnswered(replies, swimProposals);
+  // The swimming module holds one active plan: while the athlete has one that has not ended, or swimming cannot be read, none is proposed.
+  const swimPlans = await supabase.from("swim_plans").select("id, ends_on").eq("user_id", user.id).eq("status", "active");
+  const swimPlanActive = swimPlans.error ? true : (swimPlans.data ?? []).some((plan) => typeof plan.ends_on === "string" && plan.ends_on >= today);
   // So are the workouts they told the coach, and what came of saving them, and what they can put back or have.
   const [logProposals, saved, undoable, undone] = await Promise.all([
     replies.logProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_log_read_failed" })); return []; }),
@@ -57,7 +65,10 @@ export default async function CoachRoute() {
     dismissed,
     labels: coachLabels(profile ?? null),
     now: new Date(),
-    conversation: { ...conversation, seasonProposals, weekProposals, logProposals, saved, undoable, undone },
+    conversation: { ...conversation, seasonProposals, weekProposals, swimProposals, logProposals, saved, undoable, undone },
+    swimPlanActive,
+    swimAskAnswered: swimAskIsAnswered,
+    swimWritable: process.env.COACH_WRITE_WEEKS === "1",
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
     weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog) : true),
     weekConflicts: (layout) => (state?.roadmap ? layoutConflicts(layout, headOf(state.roadmap.roadmap), state.intake, today) : []),
