@@ -834,6 +834,48 @@ describe("what each session of the layout is", () => {
     expect(await weekLayoutRequest(untold.deps)).toEqual({ status: 200, body: { kind: "made" } });
   });
 
+  describe("a lift whose sets have been falling", () => {
+    // Eight weekly sessions of an overhead press that comes down from 60 to 45 kg, against a max of 75 kg held in the app.
+    const sessionDays = ["2026-11-23", "2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"];
+    const falling = {
+      ...exported,
+      sessions: [...(exported["sessions"] as unknown[]), ...sessionDays.map((day, index) => ({ id: `ohp-${index}`, performed_at: `${day}T10:00:00Z`, completed_at: `${day}T11:00:00Z`, deleted_at: null }))],
+      set_logs: [
+        ...(exported["set_logs"] as unknown[]),
+        ...[60, 60, 60, 57.5, 52.5, 50, 47.5, 45].flatMap((kg, index) => Array.from({ length: 3 }, () => ({ session_id: `ohp-${index}`, movement: { slug: "ohp-seated" }, weight_kg: kg, reps: 5, set_kind: "main", skipped: false, prescribed: { percentTm: (kg / 75) * 100, basis: "TM" } }))),
+      ],
+      training_maxes: [...((raw["training_maxes"] as unknown[] | undefined) ?? []), { movement: { slug: "ohp-seated" }, one_rm_kg: 75, tm_percent: 100, source: "tested", updated_at: "2026-11-01T00:00:00Z" }],
+    };
+    const press = (load: string) => week([move("ohp-seated", load, { role: "main" }), move("pull-up-overhand", "RIR 2", { reps: "8", restSeconds: 120 })]);
+    const stepsOf = (tables: Record<string, Record<string, unknown>[]>) => itemOf(tables).warnings.filter((line) => line.includes("it was last taken to"));
+
+    it("gives the coach how each main lift is moving and the weeks the plan has after this one", async () => {
+      const context = await setup({ export: falling, reply: async () => result(press("45 kg")) });
+      await weekLayoutRequest(context.deps);
+      const week = context.briefOf().training.week as unknown as { progress: { lifts: { lift: string; reading: string; activeWeeks: number }[] }; ahead: { weekStart: string }[] };
+      expect(week.progress.lifts).toEqual([expect.objectContaining({ lift: "ohp-seated", reading: "falling", activeWeeks: 8 })]);
+      expect(week.ahead.map((entry) => entry.weekStart)).toEqual(["2027-01-25", "2027-02-01", "2027-02-08"]);
+      expect(context.briefOf()).not.toHaveProperty("garmin.progress");
+    });
+
+    it("warns of a main lift taken above what it was last taken to while its sets have been falling, and not of one that holds: varying only the load", async () => {
+      // The last three weeks it was done in were 50, 47.5 and 45 kg.
+      const held = await setup({ export: falling, reply: async () => result(press("50 kg")) });
+      expect(await weekLayoutRequest(held.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(stepsOf(held.tables)).toEqual([]);
+      const over = await setup({ export: falling, reply: async () => result(press("52.5 kg")) });
+      expect(await weekLayoutRequest(over.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(stepsOf(over.tables)).toEqual([expect.stringMatching(/ 52\.5 kg, over the 50 kg it was last taken to while its sets have been falling\. Coaches hold a lift whose sets are falling\. No reason given\.$/)]);
+    });
+
+    it("shows the coach's reason for taking it above beside the warning", async () => {
+      const reply = JSON.stringify({ ...(JSON.parse(press("52.5 kg")) as object), reasons: [], departures: [{ guideline: "falling-lift", why: "The last session was cut short." }] });
+      const context = await setup({ export: falling, reply: async () => result(reply) });
+      await weekLayoutRequest(context.deps);
+      expect(stepsOf(context.tables)).toEqual([expect.stringMatching(/Reason: The last session was cut short\.$/)]);
+    });
+  });
+
   it("warns, and does not refuse, of a load in kilograms the record does not back, and keeps the warning with the layout", async () => {
     const heavy = week([move("bench-press-flat", "120 kg", { role: "main" }), move("pull-up-overhand", "10 kg", { reps: "8" }), move("leg-press-45", "RIR 2", { reps: "10", restSeconds: 120 })]);
     const context = await setup({ export: exported, reply: async () => result(heavy) });

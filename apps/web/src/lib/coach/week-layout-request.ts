@@ -21,7 +21,7 @@ import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
 import { swimPlanWeek, withSwimPlan } from "./swim-plan";
 import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
-import { recentFacts, type HistorySession } from "./plan-guidelines";
+import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
 import type { Ask } from "./week-run";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
@@ -143,7 +143,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake) } } : {}),
       ...(swimPlan ? { swimPlan } : {}),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart), soFar, lastWeek, conversation,
-      recent: recentFacts(history, weekStart, today),
+      recent: recentFacts(history, weekStart, today), ...(athlete.progress ? { progress: athlete.progress } : {}),
       lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
     }),
   }, { granted: true, garmin: true });
@@ -169,7 +169,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     // The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
     const checked = checkLayout(withSwimPlan(read.draft, swimPlan), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
-      catalog, requireDetail: true, lastDone, history,
+      catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
     });
     if (!checked.ok) {
