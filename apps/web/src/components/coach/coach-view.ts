@@ -6,6 +6,8 @@ import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { DoneBefore, DoneSession } from "@/lib/coach/done-before";
 import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SavedWatch, StoredSwimPlan } from "@/lib/coach/reply-store";
+import type { SwimResultCandidate } from "@/lib/coach/swim-result-match";
+import { formatSwimTime } from "@/lib/swim/time";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
 import { toldRunOn, type ToldRun } from "@/lib/coach/told-runs";
@@ -596,6 +598,7 @@ export type ThreadItem =
   | { kind: "week"; id: string; week: WeekLayoutView }
   | { kind: "swim"; id: string; swim: SwimPlanView }
   | { kind: "swim-ask"; id: string; ask: SwimAskView }
+  | { kind: "swim-result"; id: string; result: SwimResultView }
   | { kind: "log"; id: string; log: WorkoutLogView }
   | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string }
   | { kind: "off"; id: string };
@@ -700,6 +703,56 @@ export function swimOutcomeOf(status: number, body: unknown, resumes: string): N
     case "no_coach": return warn("There's no coach here.");
     default: return warn(SWIM_FAILED);
   }
+}
+
+/** What the athlete is shown of a swim of the watch they can record as a swim of their plan: which swims they are, and what the watch recorded. */
+export type SwimResultView = {
+  activityId: string;
+  workoutId: string;
+  /** The day it was swum: "Tue 8 Dec". */
+  dayLabel: string;
+  /** What the watch recorded: "16 lengths · 400 m · 8:40". */
+  done: string;
+  /** The swim of the plan it is recorded as: "Planned 18 lengths", with the day when it is not the day it was swum. */
+  planned: string;
+};
+
+/** The time as minutes and seconds, whole seconds. */
+const swimClock = (timeMs: number): string => formatSwimTime(Math.round(timeMs / 1000) * 1000);
+
+/** A swim of the watch taken for a swim of the plan, as the card draws it. */
+export function swimResultView(candidate: SwimResultCandidate, day: DayLabel): SwimResultView {
+  const dayOf = (date: string) => `${weekdayOf(date)} ${day(date)}`;
+  return {
+    activityId: candidate.activityId,
+    workoutId: candidate.workoutId,
+    dayLabel: dayOf(candidate.swumOn),
+    done: `${candidate.lengths} lengths · ${Math.round(candidate.metres)} m · ${swimClock(candidate.timeMs)}`,
+    planned: `Planned ${candidate.plannedOn === candidate.swumOn ? "" : `${dayOf(candidate.plannedOn)}, `}${candidate.plannedLengths} lengths`,
+  };
+}
+
+/** What the page does with the server's answer to recording a watch swim, or putting it aside: the thread is read again, and one line says what came of it when it is not plain from the thread. */
+export function swimResultOutcomeOf(status: number, body: unknown): NoteOutcome {
+  const answer = record(body);
+  const warn = (text: string): NoteOutcome => ({ refresh: false, notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "recorded": return { refresh: true, notice: { tone: "plain", text: "Swim recorded." } };
+    case "declined": return { refresh: true, notice: null };
+    case "changed": return { refresh: true, notice: { tone: "warn", text: "That swim changed." } };
+    case "refused": return warn(typeof answer["message"] === "string" && answer["message"].length > 0 ? answer["message"] : SWIM_RESULT_FAILED);
+    case "not_set_up": return warn("The coach isn't connected.");
+    default: return warn(SWIM_RESULT_FAILED);
+  }
+}
+const SWIM_RESULT_FAILED = "Couldn't record that swim. Try again.";
+
+/** What the page sends to record a watch swim as a swim of the plan, or to put it aside: the effort is left out when none was given. */
+export function swimResultRequestOf(ask: { action: "record"; activityId: string; workoutId: string; rpe: number | null } | { action: "decline"; activityId: string }): Record<string, unknown> {
+  return ask.action === "record"
+    ? { action: "record", activityId: ask.activityId, workoutId: ask.workoutId, ...(ask.rpe === null ? {} : { rpe: ask.rpe }) }
+    : { action: "decline", activityId: ask.activityId };
 }
 
 export type StatusTone = "ok" | "busy" | "off" | "limit";

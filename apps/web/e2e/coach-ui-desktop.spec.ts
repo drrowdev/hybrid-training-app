@@ -123,6 +123,32 @@ test.describe("@desktop coach page", () => {
     await expect(page.getByTestId("coach-write")).toBeEnabled();
   });
 
+  test("a watch swim is recorded with the effort chosen, and leaves the conversation; Not this swim does the same without recording", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-result`);
+    const cards = page.getByTestId("coach-swim-result");
+    await expect(cards).toHaveCount(2);
+    const newest = cards.first();
+    await expect(newest.getByTestId("coach-swim-result-planned")).toContainText("Planned");
+    await expect(newest.locator('[data-testid^="coach-swim-effort-"]')).toHaveCount(10);
+    await expect(newest.locator('[aria-pressed="true"]')).toHaveCount(0);
+
+    const six = newest.getByTestId("coach-swim-effort-6");
+    await until(() => six.click(), () => expect(six).toHaveAttribute("aria-pressed", "true", { timeout: 1_000 }));
+    await newest.getByTestId("coach-swim-effort-8").click();
+    await expect(newest.getByTestId("coach-swim-effort")).toHaveAttribute("data-value", "8");
+    await expect(six).toHaveAttribute("aria-pressed", "false");
+    await newest.getByTestId("coach-swim-effort-8").click();
+    await expect(newest.getByTestId("coach-swim-effort")).toHaveAttribute("data-value", "");
+
+    await newest.getByTestId("coach-swim-result-record").click();
+    await expect(cards).toHaveCount(1, { timeout: 5_000 });
+    await expect(page.getByTestId("coach-thread").getByText("Swim recorded.")).toBeVisible();
+
+    await cards.first().getByTestId("coach-swim-result-skip").click();
+    await expect(cards).toHaveCount(0, { timeout: 5_000 });
+    await expect(page.getByTestId("coach-thread").getByText("Swim recorded.")).toHaveCount(1);
+  });
+
   test("answering a swim question quotes it, and the reply goes under it", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");

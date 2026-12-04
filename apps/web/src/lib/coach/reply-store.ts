@@ -115,6 +115,14 @@ export type SavedWatch = { modality: string; startedAt: string; minutes: number 
 /** What came of saving a workout: the session it is, and the watch activity it was linked to, when it was. */
 export type StoredSaved = { proposalId: string; sessionId: string; watch: SavedWatch | null };
 
+/** What the coach keeps of a watch swim the athlete recorded as a swim of the plan, or put aside. */
+export const SWIM_RECORDED_TOPIC = "swim-recorded";
+export const SWIM_DECLINED_TOPIC = "swim-declined";
+/** How far back the swims that are settled are read: a swim is offered for no longer than that, and more besides. */
+export const SWIM_MARK_DAYS = 45;
+/** A watch swim that is settled: recorded as the swim of the plan it is (and the session that came of it), or put aside. */
+export type StoredSwimMark = { activityId: string; outcome: "recorded" | "declined"; workoutId: string | null; sessionId: string | null; recordedAt: string };
+
 /** What the coach keeps of a change the athlete applied, so that it can be put back, and of one they put back. */
 export const UNDO_TOPIC = "coach-undo";
 export const UNDONE_TOPIC = "coach-undone";
@@ -342,6 +350,12 @@ export type ReplyStore = {
   undone(since: string, limit: number): Promise<StoredUndone[]>;
   /** Whether the athlete put the change of this proposal back. */
   wasUndone(proposalId: string): Promise<boolean>;
+  /** Keeps that a watch swim was recorded as the swim of the plan it is, and the session that came of it. */
+  keepSwimRecorded(recorded: { activityId: string; workoutId: string; sessionId: string }): Promise<void>;
+  /** Keeps that a watch swim is not to be offered as a swim of the plan. */
+  keepSwimDeclined(declined: { activityId: string }): Promise<void>;
+  /** The watch swims recorded or put aside since the day given, newest first. */
+  swimMarks(since: string, limit: number): Promise<StoredSwimMark[]>;
   /**
    * Keeps a layout the coach proposes for a week and what asking for it cost, and marks the layouts it replaces that are still open as superseded. What is kept for the week is read again just before this is written: when the
    * athlete has accepted one, or one is open for this plan, nothing is written and that one is returned with `already`, and what asking cost is counted all the same. `again` is the athlete asking for the week to be laid out
@@ -630,6 +644,27 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         .eq("user_id", userId).eq("kind", "observation").eq("topic", UNDONE_TOPIC).eq("data->>proposalId", proposalId).limit(1);
       if (error) return fail("conversation");
       return (data ?? []).length > 0;
+    },
+
+    async keepSwimRecorded(recorded) {
+      const made = await entry("observation", SWIM_RECORDED_TOPIC, { activityId: recorded.activityId, workoutId: recorded.workoutId, sessionId: recorded.sessionId });
+      if (made.error) return fail("conversation");
+    },
+
+    async keepSwimDeclined(declined) {
+      const made = await entry("observation", SWIM_DECLINED_TOPIC, { activityId: declined.activityId });
+      if (made.error) return fail("conversation");
+    },
+
+    async swimMarks(since, limit) {
+      const { data, error } = await own.from("coach_memory").select("id, topic, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation").in("topic", [SWIM_RECORDED_TOPIC, SWIM_DECLINED_TOPIC]).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return (data ?? []).flatMap((row): StoredSwimMark[] => {
+        if (!isRow(row) || !isRow(row["data"]) || typeof row["recorded_at"] !== "string" || typeof row["data"]["activityId"] !== "string") return [];
+        const outcome = row["topic"] === SWIM_RECORDED_TOPIC ? "recorded" : row["topic"] === SWIM_DECLINED_TOPIC ? "declined" : null;
+        return outcome ? [{ activityId: row["data"]["activityId"], outcome, workoutId: text(row["data"]["workoutId"]), sessionId: text(row["data"]["sessionId"]), recordedAt: row["recorded_at"] }] : [];
+      });
     },
 
     async undone(since, limit) {

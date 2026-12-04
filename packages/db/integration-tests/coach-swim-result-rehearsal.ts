@@ -1,0 +1,230 @@
+/**
+ * Rehearsal: recording a watch swim as a swim of the athlete's swimming plan, against real tables.
+ *
+ * Nothing else proves the write: the unit tests use a stand-in for the database. This builds a throwaway Postgres database from the repository's own migrations in journal order, makes a swimming plan with the swimming
+ * module's own generator and `swim_create_plan`, puts the watch's pool swims in `garmin_activities` as the service role does, and then runs the app's own reads and writer (apps/web/src/lib/coach/swim-result-*.ts) against it as a
+ * signed-in athlete. It checks which watch swims are offered for which swims of the plan, that recording one starts the swim with the module's `swim_start_workout`, dates the session as the swim was swum, and completes it
+ * with the module's `swim_complete_workout` (its own validation of the result, its cardio log as `swimming`, the minutes and the effort on the session), that a request made twice records the swim once, that the module's own safety
+ * check can refuse the start and nothing is left written when it does, that the swim is kept as settled in the coach's ledger and is not offered again, and that another athlete cannot read or record it.
+ *
+ * What it runs, and what it does not. Run for real: `swimResultFacts`, `swimResultCandidates`, `swimResultWriter`, `swimResultRequest` and the coach's reply store, the swimming module's storage calls (`startSwimWorkout`,
+ * `completeSwimWorkout`) and its form parser (`parseActualForm`), and the database's own functions, triggers and policies. The writer takes a supabase-js client; here that is a small stand-in (`asClient`) that answers the calls with
+ * SQL, inside a transaction that does what PostgREST does for a request: `SET LOCAL ROLE authenticated` and the athlete's id in `request.jwt.claims`, so that row-level security and `auth.uid()` are the real ones. Not run: the Next
+ * runtime, so the module's two server actions (`startSwimWorkout`, `completeSwimWorkoutResult`) are not called: `resultFromForm`, the one thing they add between the form and `swim_complete_workout`, is written out here as it is in
+ * apps/web/src/lib/swim/actions.ts.
+ *
+ * It is not part of CI and is not wired into any workflow. It refuses any host but 127.0.0.1, and it drops and rebuilds the database `coach_swim_result_rehearsal` on that server every run.
+ *
+ * To run it without Docker: start a server as for coach-week-write-rehearsal.ts (embedded-postgres on port 54329), then, from packages/db:
+ *     COACH_SWIM_ADMIN_URL=postgres://postgres:rehearsal@127.0.0.1:54329/postgres npx tsx --tsconfig ../../apps/web/tsconfig.json integration-tests/coach-swim-result-rehearsal.ts
+ */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import postgres from "postgres";
+import { generateSwimPlan } from "../../engine/src/swimming.ts";
+import { poolCourse } from "../../domain/src/swimming.ts";
+import { asClient, prepare } from "./coach-rehearsal-support.ts";
+
+// The app's modules are CommonJS to Node, whose named imports do not see through to what they export: they are read from the module itself.
+const app = async <T>(path: string): Promise<T> => { const loaded = (await import(path)) as { default?: T } & T; return loaded.default ?? loaded; };
+const { swimResultWriter, resultReceiptOf, WATCH_NOTE } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-writer.ts")>("../../../apps/web/src/lib/coach/swim-result-writer.ts");
+const { swimResultFacts, settledSwims } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-read.ts")>("../../../apps/web/src/lib/coach/swim-result-read.ts");
+const { swimResultCandidates } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-match.ts")>("../../../apps/web/src/lib/coach/swim-result-match.ts");
+const { swimResultRequest } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-request.ts")>("../../../apps/web/src/lib/coach/swim-result-request.ts");
+const { replyStore } = await app<typeof import("../../../apps/web/src/lib/coach/reply-store.ts")>("../../../apps/web/src/lib/coach/reply-store.ts");
+const storage = await app<typeof import("../../../apps/web/src/lib/swim/storage.ts")>("../../../apps/web/src/lib/swim/storage.ts");
+const { parseActualForm } = await app<typeof import("../../../apps/web/src/lib/swim/forms.ts")>("../../../apps/web/src/lib/swim/forms.ts");
+
+const DATABASE = "coach_swim_result_rehearsal";
+const json = JSON.stringify;
+type Row = Record<string, unknown>;
+
+const url = await prepare(process.env.COACH_SWIM_ADMIN_URL ?? "", DATABASE);
+const database = postgres(url, { max: 6, onnotice: () => {}, types: { date: { to: 1082, from: [1082], serialize: (value: unknown) => String(value), parse: (value: string) => value } } });
+const say = (line: string) => console.log(line);
+const plain = <T>(value: T): T => JSON.parse(json(value)) as T;
+
+/** What the module's two server actions are to the writer, with what they read of the request replaced by the client the athlete has. */
+function actionsFor(client: SupabaseClient) {
+  const failure = (cause: unknown) => {
+    const error = cause instanceof Error ? cause : new Error("Could not save your swim. Try again.");
+    const code = (error.cause as { code?: string } | undefined)?.code;
+    return code === "P0001" || code === "40001" || code === "23505" || code === "23514" ? { error: error.message, errorCode: "validation" } : { error: error.message, errorCode: "transient" };
+  };
+  return {
+    start: async (workoutId: string, revision: number) => {
+      try { await storage.startSwimWorkout(client, workoutId, revision); return { ok: true }; } catch (cause) { return failure(cause); }
+    },
+    // resultFromForm of apps/web/src/lib/swim/actions.ts, for a result in the pool the swim was planned for.
+    complete: async (form: FormData) => {
+      try {
+        const fields = parseActualForm(form);
+        const workout = await storage.getSwimWorkout(client, fields.workoutId);
+        assert.ok(workout);
+        const snapshot = workout.definition.issued.snapshot;
+        const strokes = fields.stroke === "planned" ? snapshot.strokes : [fields.stroke];
+        const result = {
+          version: 1 as const,
+          snapshot: { ...snapshot, strokes, equipment: fields.equipment },
+          lengths: fields.lengths, timeMs: fields.timeMs, rpe: fields.rpe,
+          completion: fields.lengths < workout.definition.issued.totalLengths || fields.reason ? "partial" as const : "completed" as const,
+          splits: fields.splits,
+          provenance: { source: "manual" as const, recordedAt: new Date().toISOString() },
+        };
+        await storage.completeSwimWorkout(client, {
+          workoutId: workout.id, expectedRevision: fields.expectedRevision, result, notes: fields.notes || null,
+          clientLogId: fields.clientLogId!, completionEntryId: fields.clientLogId!, allowChangedCourse: false,
+        });
+        return { ok: true };
+      } catch (cause) { return failure(cause); }
+    },
+  };
+}
+
+try {
+  const [a, b] = [randomUUID(), randomUUID()];
+  await database`INSERT INTO auth.users(id) VALUES (${a}), (${b})`;
+  const [{ version }] = await database<{ version: string }[]>`SELECT version()`;
+  say(`server: ${version.split(",")[0]}`);
+
+  const day = async (offset: number): Promise<string> => (await database<{ d: string }[]>`SELECT to_char(current_date + ${offset}::int, 'YYYY-MM-DD') AS d`)[0]!.d;
+  const [d3, d2, d1, today, ahead] = [await day(-3), await day(-2), await day(-1), await day(0), await day(3)];
+
+  // 1. The athlete's swimming plan, made by the module's own generator and `swim_create_plan`: two swims that have gone by and one to come.
+  const setup = {
+    goal: "endurance" as const, experience: "recreational" as const, course: poolCourse(25, 1, "m"),
+    knownStrokes: ["freestyle" as const], equipment: [], recentComfortableLengths: 16, sessionBudgetMinutes: 40,
+  };
+  const generated = generateSwimPlan({ setup, calibration: null, weeks: [{ weekIndex: 0, startDateISO: d3, slots: [
+    { slotId: "r-a", dateISO: d3, intent: "moderate", source: "swim_date" },
+    { slotId: "r-b", dateISO: d2, intent: "moderate", source: "swim_date" },
+    { slotId: "r-c", dateISO: ahead, intent: "moderate", source: "swim_date" },
+  ] }] });
+  assert.ok(generated.ok);
+  const slots = generated.value.weeks[0]!.slots.map((slot) => { assert.equal(slot.kind, "workout"); if (slot.kind !== "workout") throw new Error("workout expected"); return slot; });
+  const mine = asClient(database, a);
+  const made = await mine.rpc("swim_create_plan", {
+    p_started_on: d3, p_ends_on: await day(20),
+    p_definition: { version: 1, setup, generatorVersion: "swim-gen-1" },
+    p_state: { version: 1, observations: [], acceptedCalibration: null, decisions: [] },
+    p_workouts: slots.map((slot) => ({ scheduled_date: slot.dateISO, slot: "single", definition: { version: 1, original: slot.original, issued: slot.issued, modifications: [], slotId: slot.slotId } })),
+  });
+  assert.equal(made.error, null, `swim_create_plan: ${json(made.error)}`);
+  const created = made.data as { plan: { id: string; revision: number }; workouts: { id: string; scheduled_date: string; revision: number; status: string; session_id: string | null }[] };
+  const byDate = (date: string) => created.workouts.find((row) => row.scheduled_date === date)!;
+  const [first, second] = [byDate(d3), byDate(d2)];
+  const plannedLengths = (id: string) => slots.find((slot) => slot.dateISO === created.workouts.find((row) => row.id === id)!.scheduled_date)!.issued.totalLengths;
+  say(`plan: ${created.workouts.length} swims, ${plannedLengths(first.id)} and ${plannedLengths(second.id)} lengths planned for ${d3} and ${d2}`);
+
+  // 2. Two pool swims of the watch, written as the service role writes them: one on the day of the first swim, and a shorter one a day after the second. Open water, a run, and another athlete's swim are not offered.
+  const watch = async (user: string, id: number, startedAt: string, sport: string, metres: number, seconds: number, moving: number | null, poolCm = 2500) => database`
+    INSERT INTO public.garmin_activities(user_id, garmin_activity_id, started_at, sport, duration_s, distance_m, summary)
+    VALUES (${user}, ${id}, ${startedAt}, ${sport}, ${seconds}, ${metres}, ${database.json({ poolLength: poolCm, ...(moving === null ? {} : { movingDuration: moving }) })})`;
+  const planned1 = plannedLengths(first.id);
+  await watch(a, 91001, `${d3}T07:00:00Z`, "lap_swimming", planned1 * 25, 3100, 2700);
+  await watch(a, 91002, `${d1}T17:30:00Z`, "lap_swimming", 200, 1500, 1010);
+  await watch(a, 91003, `${d2}T07:00:00Z`, "open_water_swimming", 1000, 1800, 1700, 0);
+  await watch(a, 91004, `${d2}T08:00:00Z`, "running", 5000, 1800, 1700, 0);
+  await watch(b, 91005, `${d3}T07:00:00Z`, "lap_swimming", 400, 900, 800);
+  const factsOf = async (client: SupabaseClient, user: string) => swimResultFacts(client, user, today, "UTC", settledSwims(replyStore(client, client, user), new Date()));
+  const offered = async (user = a) => { const facts = await factsOf(asClient(database, user), user); assert.ok(facts); return { facts, candidates: swimResultCandidates({ ...facts, today }) }; };
+
+  const { facts, candidates } = await offered();
+  assert.deepEqual(facts.swims.map((swim) => swim.activityId).sort(), ["91001", "91002"]);
+  assert.deepEqual(facts.planned.map((swim) => swim.id).sort(), created.workouts.map((row) => row.id).sort());
+  assert.deepEqual(candidates.map((candidate) => [candidate.activityId, candidate.workoutId, candidate.lengths]), [["91001", first.id, planned1], ["91002", second.id, 8]]);
+  assert.equal(candidates[0]!.timeMs, 2_700_000, "the time spent swimming, and not the 3 100 s recorded");
+  say(`offered: ${candidates.map((candidate) => `${candidate.activityId} as ${candidate.plannedOn} (${candidate.lengths} lengths, ${candidate.timeMs} ms)`).join("; ")}; another athlete's, open water and the run are not`);
+  assert.deepEqual((await offered(b)).candidates, []);
+
+  // 3. Recording the first swim through the request, with an effort: it is started, dated as it was swum, completed, and kept as settled.
+  const depsFor = (user: string, over: Row = {}) => {
+    const client = asClient(database, user);
+    const replies = replyStore(client, client, user);
+    return { facts: () => swimResultFacts(client, user, today, "UTC", settledSwims(replies, new Date())), today, writer: swimResultWriter(client, user, actionsFor(client)), replies, env: { COACH_WRITE_WEEKS: "1" }, ...over };
+  };
+  const record = (activityId: string, workoutId: string, rpe: number | null, user = a) => swimResultRequest({ action: "record", activityId, workoutId, ...(rpe === null ? {} : { rpe }) }, depsFor(user) as never);
+  const done = await record("91001", first.id, 7);
+  assert.deepEqual(done, { status: 200, body: { kind: "recorded" } });
+  const [workout1] = await database<Row[]>`SELECT status::text AS status, revision, session_id FROM public.swim_workouts WHERE id = ${first.id}`;
+  assert.equal(workout1!["status"], "completed");
+  const [session1] = await database<Row[]>`SELECT performed_at, completed_at, duration_min, session_rpe, title FROM public.sessions WHERE id = ${workout1!["session_id"] as string}`;
+  assert.equal(new Date(session1!["performed_at"] as string).toISOString(), `${d3}T07:00:00.000Z`, "the session is on the day the swim was swum");
+  assert.ok(session1!["completed_at"], "the session is completed");
+  assert.equal(session1!["duration_min"], 45);
+  assert.equal(Number(session1!["session_rpe"]), 7);
+  const [log1] = await database<Row[]>`SELECT modality::text AS modality, duration_sec, distance_km, rpe, client_log_id, notes, swim_result FROM public.cardio_logs WHERE session_id = ${workout1!["session_id"] as string}`;
+  assert.equal(log1!["modality"], "swimming");
+  assert.equal(log1!["duration_sec"], 2700);
+  assert.equal(Number(log1!["distance_km"]), planned1 * 25 / 1000);
+  assert.equal(Number(log1!["rpe"]), 7);
+  assert.equal(log1!["client_log_id"], resultReceiptOf(first.id, "91001"));
+  assert.equal(log1!["notes"], WATCH_NOTE);
+  const result1 = log1!["swim_result"] as { lengths: number; timeMs: number; rpe: number; completion: string; snapshot: { course: unknown; equipment: unknown } };
+  assert.deepEqual({ lengths: result1.lengths, timeMs: result1.timeMs, rpe: result1.rpe, completion: result1.completion }, { lengths: planned1, timeMs: 2_700_000, rpe: 7, completion: "completed" });
+  assert.deepEqual(result1.snapshot.course, { numerator: 25, denominator: 1, unit: "m" });
+  const marks = await replyStore(mine, mine, a).swimMarks("1970-01-01T00:00:00Z", 10);
+  assert.deepEqual(marks.map((mark) => [mark.activityId, mark.outcome, mark.workoutId, mark.sessionId]), [["91001", "recorded", first.id, workout1!["session_id"]]]);
+  say(`recorded: swim ${first.id} completed, session dated ${d3}T07:00Z, 45 min, effort 7, cardio log 'swimming', ${planned1} lengths in 2 700 s, kept as settled`);
+
+  // The coach's mark lost, as when the ledger could not be written after the module committed: the session the module holds is what keeps the watch swim from being offered for the other swim.
+  await database`DELETE FROM public.coach_memory WHERE user_id = ${a}`;
+  assert.deepEqual((await offered()).candidates.map((candidate) => [candidate.activityId, candidate.workoutId]), [["91002", second.id]]);
+  say("mark lost: the watch swim is still not offered again, since it is a session of the athlete's");
+
+  // 4. The same request again records nothing twice and says it is recorded; the swim is not offered again, and its watch swim is not taken for the other swim of the plan.
+  assert.deepEqual(await record("91001", first.id, 7), { status: 200, body: { kind: "recorded" } });
+  assert.equal((await database`SELECT count(*)::int AS n FROM public.sessions WHERE user_id = ${a}`)[0]!["n"], 1);
+  assert.equal((await database`SELECT count(*)::int AS n FROM public.cardio_logs`)[0]!["n"], 1);
+  assert.deepEqual((await offered()).candidates.map((candidate) => [candidate.activityId, candidate.workoutId]), [["91002", second.id]]);
+  assert.deepEqual(await record("91001", second.id, null), { status: 409, body: { kind: "changed" } });
+  say("replay: one session, one cardio log; offered now: the second swim only; the first watch swim is not taken for another swim");
+
+  // 5. Another athlete cannot see or record it.
+  assert.deepEqual(await record("91002", second.id, null, b), { status: 409, body: { kind: "changed" } });
+  assert.equal((await database`SELECT count(*)::int AS n FROM public.sessions WHERE user_id = ${b}`)[0]!["n"], 0);
+  say("another athlete: nothing offered, nothing recorded");
+
+  // 6. The module's own safety check can refuse the start: an active limitation on the region swimming loads. Nothing is left written, and the athlete is told what the module says.
+  const [limit] = await database<{ id: string }[]>`INSERT INTO public.limitations(user_id, region, severity) VALUES (${a}, 'shoulder_scapular', 'moderate') RETURNING id`;
+  const refused = await record("91002", second.id, null);
+  say(`with an active shoulder limitation: ${json(refused)}`);
+  if (refused.status === 422) {
+    const [after] = await database<Row[]>`SELECT status::text AS status, session_id FROM public.swim_workouts WHERE id = ${second.id}`;
+    assert.deepEqual({ status: after!["status"], session: after!["session_id"] }, { status: "scheduled", session: null });
+    assert.equal((await database`SELECT count(*)::int AS n FROM public.sessions WHERE user_id = ${a}`)[0]!["n"], 1);
+    assert.equal(refused.body.kind, "refused");
+    assert.match((refused.body as { message: string }).message, /limitation|blocked/i);
+    assert.doesNotMatch((refused.body as { message: string }).message, /^Swimming: /);
+    await database`UPDATE public.limitations SET resolved_at = now() WHERE id = ${limit!.id}`;
+  } else {
+    // The module did not block this swim for this region: the swim was recorded, and the rehearsal goes on with it.
+    assert.equal(refused.status, 200);
+  }
+
+  // 7. The second swim: a swim shorter than planned is partial, the effort is none when none was given, and the swim is on the day it was swum, a day after the day it was planned for.
+  const again = refused.status === 422 ? await record("91002", second.id, null) : refused;
+  assert.deepEqual(again, { status: 200, body: { kind: "recorded" } });
+  const [workout2] = await database<Row[]>`SELECT status::text AS status, session_id FROM public.swim_workouts WHERE id = ${second.id}`;
+  assert.equal(workout2!["status"], "completed");
+  const [session2] = await database<Row[]>`SELECT performed_at, duration_min, session_rpe FROM public.sessions WHERE id = ${workout2!["session_id"] as string}`;
+  assert.equal(new Date(session2!["performed_at"] as string).toISOString(), `${d1}T17:30:00.000Z`);
+  assert.equal(session2!["duration_min"], 17);
+  assert.equal(session2!["session_rpe"], null, "no effort was given, and none is made up");
+  const [log2] = await database<Row[]>`SELECT rpe, swim_result FROM public.cardio_logs WHERE session_id = ${workout2!["session_id"] as string}`;
+  assert.equal(log2!["rpe"], null);
+  assert.equal((log2!["swim_result"] as { completion: string }).completion, plannedLengths(second.id) > 8 ? "partial" : "completed");
+  say(`second swim: ${(log2!["swim_result"] as { completion: string }).completion}, dated ${d1}T17:30Z, no effort`);
+  assert.deepEqual((await offered()).candidates, []);
+
+  // 8. The module's own review of the weeks counts the swims on the days they were swum: both are in the week they were swum in, whichever day they were recorded on.
+  const week = await database<Row[]>`SELECT w.scheduled_date, s.performed_at FROM public.swim_workouts w JOIN public.sessions s ON s.id = w.session_id WHERE w.plan_id = ${created.plan.id} ORDER BY w.scheduled_date`;
+  assert.deepEqual(week.map((row) => new Date(row["performed_at"] as string).toISOString().slice(0, 10)), [d3, d1]);
+
+  // 9. The write is the athlete's own: nothing was written as another athlete, and the plan is still theirs.
+  assert.equal((await database`SELECT count(*)::int AS n FROM public.sessions WHERE user_id = ${b}`)[0]!["n"], 0);
+  say("passed");
+} finally {
+  await database.end({ timeout: 5 });
+}

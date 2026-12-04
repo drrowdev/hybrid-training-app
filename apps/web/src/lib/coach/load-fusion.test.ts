@@ -140,6 +140,19 @@ describe("a cardio session logged after the fact and the watch's activity of it"
     expect(total(taken)).toMatchObject({ sessions: 2 });
   });
 
+  it("links a swim of the swimming module, whichever way it was logged, to the watch's pool swim: one swim recorded from the watch on the watch's start, and one logged by hand the evening after", () => {
+    const fromWatch = exportOf({
+      sessions: [session("s1", "2026-11-19T16:00:00Z", 24)],
+      cardio_logs: [cardio("s1", "swimming", 24)],
+      garmin_activities: [watch("2026-11-19T16:00:00Z", "lap_swimming", 35)],
+    });
+    expect(total(fromWatch)).toMatchObject({ sessions: 1, minutes: 35, byModality: { swim: 35 } });
+    const byHand = { ...fromWatch, sessions: [session("s1", "2026-11-19T20:00:00Z", 32)], cardio_logs: [cardio("s1", "swimming", 32)] };
+    expect(total(byHand)).toMatchObject({ sessions: 1, minutes: 35, byModality: { swim: 35 } });
+    const another = { ...byHand, garmin_activities: [watch("2026-11-19T16:00:00Z", "lap_swimming", 80)] };
+    expect(total(another)).toMatchObject({ sessions: 2 });
+  });
+
   it("marks the watch activity as in the app for the coach summary, by the same rule", () => {
     const raw = told();
     expect(garminSummaryFromExport(raw)!.activities[0]).toMatchObject({ modality: "run", inApp: true });

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlier, noteView, previewView, season, swimAskFixture, swimPlanFixture, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
+import { earlier, noteView, previewView, season, swimAskFixture, swimPlanFixture, swimResultFixtures, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
 import { ChangePreview } from "./ChangePreview";
 import { CoachLive } from "./CoachLive";
 import { CoachNote } from "./CoachNote";
@@ -12,6 +12,7 @@ import { CoachTeaser } from "./CoachTeaser";
 import { CoachThread } from "./CoachThread";
 import { SwimAskCard } from "./SwimAskCard";
 import { SwimPlanCard } from "./SwimPlanCard";
+import { SwimResultCard, toggleEffort } from "./SwimResultCard";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
 import type { CoachPageModel } from "@/lib/coach/page-model";
@@ -143,6 +144,20 @@ describe("CoachThread", () => {
     const quiet = renderToStaticMarkup(<CoachThread handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop }} items={items} />);
     expect(quiet).toContain('data-testid="coach-swim-ask"');
     expect(quiet).not.toContain("coach-swim-answer");
+  });
+
+  it("draws a card for each watch swim, with the buttons where the thread can record one and none where it cannot", () => {
+    const items = swimResultFixtures().map((result) => ({ kind: "swim-result" as const, id: `swim-result-${result.activityId}`, result }));
+    const html = renderToStaticMarkup(<CoachThread handlers={{ ...handlers, onRecordSwim: noop, onDeclineSwim: noop }} items={items} />);
+    expect(count(html, 'data-testid="coach-swim-result"')).toBe(2);
+    expect(count(html, 'data-testid="coach-swim-result-record"')).toBe(2);
+    expect(count(html, 'data-testid="coach-swim-result-skip"')).toBe(2);
+    const recordOnly = renderToStaticMarkup(<CoachThread handlers={{ ...handlers, onRecordSwim: noop }} items={items} />);
+    expect(count(recordOnly, 'data-testid="coach-swim-result-record"')).toBe(2);
+    expect(recordOnly).not.toContain("coach-swim-result-skip");
+    const quiet = renderToStaticMarkup(<CoachThread handlers={handlers} items={items} />);
+    expect(count(quiet, 'data-testid="coach-swim-result"')).toBe(2);
+    expect(quiet).not.toContain("coach-swim-result-record");
   });
 });
 
@@ -546,6 +561,41 @@ describe("SwimAskCard", () => {
     const html = renderToStaticMarkup(<SwimAskCard ask={swimAskFixture()} />);
     expect(count(html, 'data-testid="coach-swim-question"')).toBe(2);
     expect(html).not.toContain("coach-swim-answer");
+  });
+});
+
+describe("SwimResultCard", () => {
+  const result = swimResultFixtures()[0]!;
+  const card = (props: { onRecord?: () => void; onNotThis?: () => void } = {}) => renderToStaticMarkup(<SwimResultCard result={result} {...props} />);
+
+  it("draws the day, what the watch recorded and the swim of the plan it is recorded as", () => {
+    const html = card({ onRecord: noop, onNotThis: noop });
+    expect(html).toContain('data-testid="coach-swim-result"');
+    expect(html).toContain(result.dayLabel);
+    expect(html).toContain(result.done);
+    expect(html).toContain(result.planned);
+  });
+
+  it("has the effort to give and a button to record the swim and one to put it aside, and with no way to record has neither: varying only that", () => {
+    const both = card({ onRecord: noop, onNotThis: noop });
+    expect(both).toContain('data-testid="coach-swim-effort"');
+    expect(count(both, 'aria-pressed="false"')).toBe(10);
+    expect(both).toContain('data-testid="coach-swim-result-record"');
+    expect(both).toContain('data-testid="coach-swim-result-skip"');
+    const recordOnly = card({ onRecord: noop });
+    expect(recordOnly).toContain("coach-swim-result-record");
+    expect(recordOnly).not.toContain("coach-swim-result-skip");
+    const none = card();
+    expect(none).toContain(result.done);
+    for (const absent of ["coach-swim-effort", "coach-swim-result-record", "coach-swim-result-skip"]) expect(none).not.toContain(absent);
+  });
+
+  it("starts with no effort chosen, and tapping the effort that is chosen clears it", () => {
+    expect(card({ onRecord: noop })).toContain('data-value=""');
+    expect(card({ onRecord: noop })).not.toContain('aria-pressed="true"');
+    expect(toggleEffort(null, 6)).toBe(6);
+    expect(toggleEffort(6, 7)).toBe(7);
+    expect(toggleEffort(7, 7)).toBeNull();
   });
 });
 

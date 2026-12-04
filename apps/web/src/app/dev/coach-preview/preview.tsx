@@ -9,7 +9,7 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, swimAskFixture, swimPlanFixture, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, swimAskFixture, swimPlanFixture, swimResultFixtures, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, type Scenario } from "./fixtures";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 
@@ -56,6 +56,7 @@ function initial(scenario: Scenario): State {
     case "swim": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture() }], canPlanSwim: false };
     case "swim-ask": return { ...base, items: [...readyItems(false), { kind: "swim-ask", id: "swim-ask-0", ask: swimAskFixture() }], canPlanSwim: false };
     case "swim-accepted": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture("accepted") }], canPlanSwim: false };
+    case "swim-result": return { ...base, items: [...readyItems(false), ...swimResultFixtures().map((result): ThreadItem => ({ kind: "swim-result", id: `swim-result-${result.activityId}`, result }))], canPlanSwim: false };
     case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };
     case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
@@ -158,6 +159,18 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     later(2400, () => setState((s) => ({ ...s, planning: false, planningSwim: false, canPlanSwim: false, items: [...s.items.filter((item) => item.id !== typing && item.kind !== "swim" && item.kind !== "swim-ask"), { kind: "swim", id: swim, swim: swimPlanFixture() }] })));
   };
 
+  // A swim recorded or put aside is out of the thread, as it is when the page is read back; recording one says so.
+  const settleSwim = async (activityId: string, recorded: boolean): Promise<void> => {
+    await new Promise((resolve) => later(600, () => resolve(null)));
+    setState((s) => ({
+      ...s,
+      items: [
+        ...(recorded ? [{ kind: "notice" as const, id: id("recorded"), tone: "plain" as const, text: "Swim recorded." }] : []),
+        ...s.items.filter((item) => !(item.kind === "swim-result" && item.result.activityId === activityId)),
+      ],
+    }));
+  };
+
   const apply = async (previewId: string, confirm?: WeekWriteConfirm) => {
     await new Promise((resolve) => later(800, () => resolve(null)));
     // The week asks first in the review scenario, and is added to the plan once the athlete says so.
@@ -207,6 +220,8 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
         onNotNow: (previewId) => setPreview(previewId, "dismissed"),
         onUndo: undo,
         onEdit: edit,
+        onRecordSwim: (activityId) => settleSwim(activityId, true),
+        onDeclineSwim: (activityId) => settleSwim(activityId, false),
       }}
     />
   );

@@ -18,8 +18,8 @@ function valueAt(row: Row, column: string): unknown {
  * A stand-in for the database client that holds rows in memory and answers the calls the store makes, with the unique index and the finish function the migration has. What the SQL does is
  * proved against a real Postgres where it is written; this pins what the store asks of it.
  */
-export function fakeClient() {
-  const tables: Record<string, Row[]> = { coach_state: [], coach_runs: [], coach_memory: [], coach_proposals: [] };
+export function fakeClient(extra: Record<string, Row[]> = {}) {
+  const tables: Record<string, Row[]> = { coach_state: [], coach_runs: [], coach_memory: [], coach_proposals: [], ...extra };
   let counter = 0;
   const failing = new Set<string>();
   const builder = (table: string) => {
@@ -79,6 +79,7 @@ export function fakeClient() {
       eq(column: string, value: unknown) { filters.push((row) => valueAt(row, column) === value); return api; },
       lt(column: string, value: string) { filters.push((row) => String(row[column]) < value); return api; },
       is(column: string, value: null) { filters.push((row) => (value === null ? valueAt(row, column) == null : valueAt(row, column) === value)); return api; },
+      not(column: string, operator: string, value: null) { filters.push((row) => (operator === "is" && value === null ? valueAt(row, column) != null : true)); return api; },
       gte(column: string, value: string) { filters.push((row) => String(row[column]) >= value); return api; },
       in(column: string, values: unknown[]) { filters.push((row) => values.includes(row[column])); return api; },
       order(column: string, options: { ascending: boolean }) { order = { column, ascending: options.ascending }; return api; },

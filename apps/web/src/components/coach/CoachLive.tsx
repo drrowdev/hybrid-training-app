@@ -9,7 +9,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, editOutcomeOf, outcomeOf, replyOutcomeOf, swimOutcomeOf, undoOutcomeOf, weekOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
+import { applyOutcomeOf, editOutcomeOf, outcomeOf, replyOutcomeOf, swimOutcomeOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, weekOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
 import { liveThread, type LiveNotice } from "./live-thread";
 
 /** How often the page asks for what the coach has kept while a note is being written and this device did not ask for it. */
@@ -162,6 +162,15 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     return outcome.result;
   };
 
+  // A watch swim is recorded as a swim of the plan with the effort they gave it, or put aside: the thread is read again, and the swim is no longer in it.
+  const swimResult = async (body: Record<string, unknown>): Promise<void> => {
+    setNotice(null);
+    const answer = await post("/api/coach/swim/result", body);
+    const outcome = swimResultOutcomeOf(answer.status, answer.body);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.refresh) refresh();
+  };
+
   const notNow = (proposalId: string): void => {
     setClosed((current) => new Map(current).set(proposalId, "dismissed"));
     dismissCoachReply(proposalId).then(refresh, () => {
@@ -194,6 +203,8 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onNotNow: notNow,
         onUndo: undo,
         onEdit: edit,
+        onRecordSwim: (activityId, workoutId, rpe) => swimResult(swimResultRequestOf({ action: "record", activityId, workoutId, rpe })),
+        onDeclineSwim: (activityId) => swimResult(swimResultRequestOf({ action: "decline", activityId })),
         onDismissSuggestion: (noteId) => {
           setDismissed((current) => new Set(current).add(noteId));
           void dismissCoachSuggestion(noteId);

@@ -13,6 +13,7 @@ import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import styles from "./CoachThread.module.css";
 import { SwimAskCard } from "./SwimAskCard";
 import { SwimPlanCard } from "./SwimPlanCard";
+import { SwimResultCard } from "./SwimResultCard";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
 
@@ -27,6 +28,9 @@ export type ThreadHandlers = {
   onUndo?: (previewId: string) => void | Promise<void>;
   /** Absent where a workout cannot be changed before it is saved. */
   onEdit?: (previewId: string, edit: WorkoutEdit) => Promise<EditOutcome["result"]>;
+  /** Absent where a watch swim cannot be recorded as a swim of the plan. */
+  onRecordSwim?: (activityId: string, workoutId: string, rpe: number | null) => void | Promise<void>;
+  onDeclineSwim?: (activityId: string) => void | Promise<void>;
 };
 
 function Row({ orb, children }: { orb: { state: OrbState; attention?: boolean } | null; children: ReactNode }): ReactElement {
@@ -126,6 +130,16 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
       return (
         <Row orb={{ state: "idle" }}>
           <SwimAskCard ask={item.ask} onAnswer={handlers.onAnswer ? (questionId) => handlers.onAnswer?.(item.id, questionId) : undefined} />
+        </Row>
+      );
+    case "swim-result":
+      return (
+        <Row orb={{ state: "idle" }}>
+          <SwimResultCard
+            result={item.result}
+            {...(handlers.onRecordSwim ? { onRecord: (rpe: number | null) => handlers.onRecordSwim!(item.result.activityId, item.result.workoutId, rpe) } : {})}
+            {...(handlers.onRecordSwim && handlers.onDeclineSwim ? { onNotThis: () => handlers.onDeclineSwim!(item.result.activityId) } : {})}
+          />
         </Row>
       );
     case "log":

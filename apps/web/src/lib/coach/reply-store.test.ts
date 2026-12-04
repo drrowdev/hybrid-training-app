@@ -232,6 +232,37 @@ describe("keeping what the athlete told the coach", () => {
   });
 });
 
+describe("what the coach keeps of the watch swims it has settled", () => {
+  it("keeps a swim recorded and a swim put aside as what the app recorded, and reads them back newest first for its own athlete since the day given", async () => {
+    const { client, tables } = fakeClient();
+    const store = replyStore(client, client, A);
+    await store.keepSwimRecorded({ activityId: "a1", workoutId: "w1", sessionId: "s1" });
+    await store.keepSwimDeclined({ activityId: "a2" });
+    await replyStore(client, client, B).keepSwimDeclined({ activityId: "b1" });
+    expect(await store.swimMarks(SINCE, 1)).toEqual([expect.objectContaining({ activityId: "a2" })]);
+    tables["coach_memory"]!.push(
+      { id: "old", user_id: A, kind: "observation", topic: "swim-declined", source: "app", recorded_at: "2026-10-01T00:00:00.000Z", data: { activityId: "old" } },
+      { id: "wrong-kind", user_id: A, kind: "action", topic: "swim-declined", source: "app", recorded_at: "2026-12-02T00:00:00.000Z", data: { activityId: "wrong-kind" } },
+      { id: "other-topic", user_id: A, kind: "observation", topic: "workout-saved", source: "app", recorded_at: "2026-12-02T00:00:00.000Z", data: { activityId: "other-topic" } },
+      { id: "no-id", user_id: A, kind: "observation", topic: "swim-recorded", source: "app", recorded_at: "2026-12-02T00:00:00.000Z", data: { workoutId: "w9" } },
+    );
+    expect(tables["coach_memory"]!.slice(0, 2).map((row) => [row["kind"], row["source"], row["topic"]])).toEqual([["observation", "app", "swim-recorded"], ["observation", "app", "swim-declined"]]);
+    expect(await store.swimMarks(SINCE, 10)).toEqual([
+      { activityId: "a2", outcome: "declined", workoutId: null, sessionId: null, recordedAt: expect.any(String) },
+      { activityId: "a1", outcome: "recorded", workoutId: "w1", sessionId: "s1", recordedAt: expect.any(String) },
+    ]);
+  });
+
+  it("fails loudly when the database does, and not as nothing settled", async () => {
+    const { client, failing } = fakeClient();
+    const store = replyStore(client, client, A);
+    failing.add("coach_memory");
+    await expect(store.swimMarks(SINCE, 10)).rejects.toThrow();
+    await expect(store.keepSwimRecorded({ activityId: "a1", workoutId: "w1", sessionId: "s1" })).rejects.toThrow();
+    await expect(store.keepSwimDeclined({ activityId: "a1" })).rejects.toThrow();
+  });
+});
+
 describe("what a reply costs against the month", () => {
   it("is counted with the runs of the month it falls in, for its own athlete", async () => {
     const { client, tables } = fakeClient();
