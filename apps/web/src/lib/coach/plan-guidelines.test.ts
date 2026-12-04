@@ -1,0 +1,215 @@
+import { describe, expect, it } from "vitest";
+import { addDaysToYmd } from "../dates";
+import type { GarminModality } from "./garmin-modality";
+import { DAYS, type Day } from "./plan-eval";
+import { findingLine, GUIDELINES, guidelineFindings, recentFacts, weeksWithoutLighterBefore, type HistorySession } from "./plan-guidelines";
+import { seedCatalog } from "./seed-catalog";
+import type { CoachPart } from "./session-parts";
+import type { LayoutSession, WeekLayout } from "./week-layout";
+
+const WEEK = "2026-12-07";
+const TODAY = "2026-12-04";
+
+/** A week of the record `back` weeks before the layout's week: its minutes in three sessions. */
+const weekOf = (back: number, minutes: number, modality: GarminModality = "strength"): HistorySession[] =>
+  minutes <= 0 ? [] : [0, 2, 4].map((day) => ({ day: addDaysToYmd(WEEK, -7 * back + day), modality, minutes: minutes / 3 }));
+/** The record from its weeks' minutes, oldest first, ending with the week before the layout's. */
+const record = (...weeks: number[]): HistorySession[] => weeks.flatMap((minutes, index) => weekOf(weeks.length - index, minutes));
+const run = (daysBefore: number, minutes: number): HistorySession => ({ day: addDaysToYmd(WEEK, -daysBefore), modality: "run", minutes });
+
+const session = (modality: LayoutSession["modality"], minutes: number, extra: Partial<LayoutSession> = {}): LayoutSession => ({ modality, title: modality, minutes, intensity: "moderate", ...extra });
+const layout = (days: Partial<Record<Day, LayoutSession[]>>): WeekLayout => ({ weekStart: WEEK, days: Object.fromEntries(DAYS.map((day) => [day, days[day] ?? []])) as WeekLayout["days"], reasons: [] });
+/** A week of strength sessions on Monday, Wednesday and Friday that comes to `minutes`. */
+const strengthWeek = (minutes: number): WeekLayout => layout({ Mon: [session("strength", minutes / 3)], Wed: [session("strength", minutes / 3)], Fri: [session("strength", minutes / 3)] });
+const ids = (found: ReturnType<typeof guidelineFindings>) => found.map((finding) => finding.id);
+
+describe("guidelines: a week against the biggest of the last 8 (DC-K4: warned of, never refused)", () => {
+  // A lighter week among them, so that the weeks are not also long without one.
+  const steady = record(300, 300, 300, 200, 300, 300, 300, 300);
+
+  it("finds nothing at or under 10% over the biggest recent week, and finds the week over it with both figures", () => {
+    expect(ids(guidelineFindings(strengthWeek(330), { history: steady, today: TODAY }))).toEqual([]);
+    const found = guidelineFindings(strengthWeek(345), { history: steady, today: TODAY });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ id: "week-rise", held: false });
+    expect(found[0]!.text).toContain("345 min");
+    expect(found[0]!.text).toContain("300 min");
+  });
+
+  it("holds for a smaller athlete as it does for a larger one", () => {
+    const small = record(90, 90, 90, 90, 90, 90);
+    expect(ids(guidelineFindings(strengthWeek(99), { history: small, today: TODAY }))).toEqual([]);
+    expect(ids(guidelineFindings(strengthWeek(120), { history: small, today: TODAY }))).toEqual(["week-rise"]);
+  });
+
+  it("does not read a return to their usual weeks after a break as a rise", () => {
+    const afterBreak = record(300, 300, 300, 300, 0, 0, 0, 0);
+    expect(ids(guidelineFindings(strengthWeek(300), { history: afterBreak, today: TODAY }))).toEqual([]);
+    expect(ids(guidelineFindings(strengthWeek(400), { history: afterBreak, today: TODAY }))).toEqual(["week-rise"]);
+  });
+
+  it("counts the days of the week that have gone by, which the layout does not hold", () => {
+    const begun = [...steady, { day: addDaysToYmd(WEEK, 0), modality: "strength" as const, minutes: 200 }];
+    expect(ids(guidelineFindings(layout({ Wed: [session("strength", 100)], Fri: [session("strength", 100)] }), { history: begun, today: addDaysToYmd(WEEK, 2) }))).toEqual(["week-rise"]);
+    expect(ids(guidelineFindings(layout({ Wed: [session("strength", 60)], Fri: [session("strength", 60)] }), { history: begun, today: addDaysToYmd(WEEK, 2) }))).toEqual([]);
+  });
+
+  it("says so when nothing is on record for the 8 weeks, and says nothing when the record is too short or empty", () => {
+    const old = [{ day: addDaysToYmd(WEEK, -200), modality: "strength" as const, minutes: 60 }];
+    expect(guidelineFindings(strengthWeek(300), { history: old, today: TODAY })[0]!.text).toMatch(/nothing is on record for the last 8 weeks/);
+    expect(ids(guidelineFindings(strengthWeek(300), { history: record(60, 60), today: TODAY }))).toEqual([]);
+    expect(guidelineFindings(strengthWeek(300), { history: [], today: TODAY })).toEqual([]);
+  });
+
+  it("says nothing of a week with nothing laid out, and does not count mobility or a walk in the load", () => {
+    const old = [{ day: addDaysToYmd(WEEK, -200), modality: "strength" as const, minutes: 60 }];
+    expect(guidelineFindings(layout({}), { history: old, today: TODAY })).toEqual([]);
+    expect(ids(guidelineFindings(layout({ Mon: [session("strength", 60)], Tue: [session("mobility", 400)] }), { history: steady, today: TODAY }))).toEqual([]);
+    const walks = [...steady, ...weekOf(1, 900, "walk"), ...weekOf(2, 900, "other")];
+    const found = guidelineFindings(strengthWeek(400), { history: walks, today: TODAY });
+    expect(ids(found)).toEqual(["week-rise"]);
+    expect(found[0]!.text).toContain("300 min");
+  });
+});
+
+describe("guidelines: the longest run against the longest of the last 30 days", () => {
+  const base = record(300, 300, 300, 300, 300);
+  const runs = (minutes: number) => layout({ Tue: [session("run", minutes)] });
+
+  it("finds a run more than 15 min or 30% past the longest, whichever is more, naming both", () => {
+    const history = [...base, run(10, 40)];
+    expect(ids(guidelineFindings(runs(55), { history, today: TODAY }))).toEqual([]);
+    const found = guidelineFindings(runs(56), { history, today: TODAY });
+    expect(ids(found)).toEqual(["long-run"]);
+    expect(found[0]!.text).toContain("56 min");
+    expect(found[0]!.text).toContain("40 min");
+    const long = [...base, run(10, 100)];
+    expect(ids(guidelineFindings(runs(130), { history: long, today: TODAY }))).toEqual([]);
+    expect(ids(guidelineFindings(runs(131), { history: long, today: TODAY }))).toEqual(["long-run"]);
+  });
+
+  it("reads only the last 30 days", () => {
+    expect(ids(guidelineFindings(runs(90), { history: [...base, run(45, 80)], today: TODAY }))).toEqual(["long-run"]);
+    expect(ids(guidelineFindings(runs(90), { history: [...base, run(20, 80)], today: TODAY }))).toEqual([]);
+    // The layout's run is on the Tuesday, so a run 29 days before the week is exactly 30 days earlier.
+    expect(ids(guidelineFindings(runs(90), { history: [...base, run(29, 80)], today: TODAY }))).toEqual([]);
+    expect(ids(guidelineFindings(runs(90), { history: [...base, run(35, 80)], today: TODAY }))).toEqual(["long-run"]);
+  });
+
+  it("reports the longest of the runs that are past it", () => {
+    const week = layout({ Tue: [session("run", 70)], Fri: [session("run", 120)] });
+    const found = guidelineFindings(week, { history: [...base, run(10, 40)], today: TODAY });
+    expect(ids(found)).toEqual(["long-run"]);
+    expect(found[0]!.text).toContain("120 min");
+    expect(found[0]!.text).toContain("70 min");
+  });
+
+  it("says there is nothing to compare a run with when there was none in 30 days", () => {
+    const found = guidelineFindings(runs(30), { history: base, today: TODAY });
+    expect(found[0]).toMatchObject({ id: "long-run" });
+    expect(found[0]!.text).toMatch(/no run on record in the last 30 days/);
+  });
+
+  it("counts a run earlier in the same week, and reports the longest one", () => {
+    const history = [...base, run(10, 40)];
+    const week = layout({ Tue: [session("run", 50)], Fri: [session("run", 80)] });
+    const found = guidelineFindings(week, { history, today: TODAY });
+    expect(ids(found)).toEqual(["long-run"]);
+    expect(found[0]!.text).toContain("80 min");
+  });
+
+  it("does not ask the coach for a reason for a run that someone else sets", () => {
+    const found = guidelineFindings(layout({ Tue: [session("run", 90, { held: true })] }), { history: [...base, run(10, 40)], today: TODAY });
+    expect(found[0]).toMatchObject({ id: "long-run", held: true });
+    expect(findingLine(found[0]!, [])).not.toMatch(/reason/i);
+  });
+});
+
+describe("guidelines: a lighter week every 6 weeks at the most", () => {
+  const long = record(300, 310, 320, 300, 310, 320, 300, 310, 320);
+
+  it("finds the sixth week in a row without a lighter one, and not a lighter one", () => {
+    expect(weeksWithoutLighterBefore(long, WEEK)).toBe(6);
+    const found = guidelineFindings(strengthWeek(320), { history: long, today: TODAY });
+    expect(ids(found)).toEqual(["lighter-week"]);
+    expect(found[0]!.text).toMatch(/^7 weeks in a row/);
+    expect(ids(guidelineFindings(strengthWeek(220), { history: long, today: TODAY }))).toEqual([]);
+  });
+
+  it("is not due after a lighter week in the last 5", () => {
+    const eased = record(300, 310, 320, 300, 310, 320, 200, 310, 320);
+    expect(weeksWithoutLighterBefore(eased, WEEK)).toBe(2);
+    expect(ids(guidelineFindings(strengthWeek(320), { history: eased, today: TODAY }))).toEqual([]);
+  });
+
+  it("is due at the sixth week in a row, counting the one laid out", () => {
+    const fifth = record(300, 310, 320, 200, 310, 320, 300, 310, 320);
+    expect(weeksWithoutLighterBefore(fifth, WEEK)).toBe(5);
+    expect(guidelineFindings(strengthWeek(320), { history: fifth, today: TODAY })[0]!.text).toMatch(/^6 weeks in a row/);
+  });
+
+  it("takes a week at most 80% of the weeks before it for a lighter one, and not one at 85%", () => {
+    expect(weeksWithoutLighterBefore(record(300, 300, 300, 300, 255, 300, 300, 300, 300), WEEK)).toBe(6);
+    const flat = record(300, 300, 300, 300, 300, 300, 300, 300, 300);
+    expect(ids(guidelineFindings(strengthWeek(240), { history: flat, today: TODAY }))).toEqual([]);
+    expect(ids(guidelineFindings(strengthWeek(250), { history: flat, today: TODAY }))).toEqual(["lighter-week"]);
+  });
+
+  it("says nothing when the record is too short to show it", () => {
+    expect(weeksWithoutLighterBefore(record(300, 300, 300, 300), WEEK)).toBeNull();
+  });
+});
+
+describe("guidelines: sessions with heavy leg work", () => {
+  const catalog = seedCatalog();
+  const parts = (slug: string, role: "main" | "accessory"): CoachPart[] => [{ kind: "movement", slug, sets: 4, reps: 5, role }];
+  const lifting = (...days: Day[]) => layout(Object.fromEntries(days.map((day) => [day, [session("strength", 60, { parts: parts("back-squat-high-bar", "main") })]])));
+  const history = record(300, 300, 300, 300, 300);
+
+  it("finds a third session with a main squat, hinge or Olympic lift in a week", () => {
+    expect(ids(guidelineFindings(lifting("Mon", "Fri"), { history, today: TODAY, catalog }))).toEqual([]);
+    const found = guidelineFindings(lifting("Mon", "Wed", "Fri"), { history, today: TODAY, catalog });
+    expect(ids(found)).toEqual(["heavy-legs"]);
+    expect(found[0]!.text).toContain("Mon, Wed, Fri");
+  });
+
+  it("counts only a lift the session is built around", () => {
+    const accessory = layout(Object.fromEntries((["Mon", "Wed", "Fri"] as Day[]).map((day) => [day, [session("strength", 60, { parts: parts("back-squat-high-bar", "accessory") })]])));
+    expect(ids(guidelineFindings(accessory, { history, today: TODAY, catalog }))).toEqual([]);
+    const press = layout(Object.fromEntries((["Mon", "Wed", "Fri"] as Day[]).map((day) => [day, [session("strength", 60, { parts: parts("bench-press-flat", "main") })]])));
+    expect(ids(guidelineFindings(press, { history, today: TODAY, catalog }))).toEqual([]);
+  });
+
+  it("counts a main hinge or Olympic lift as it counts a squat, and only in a strength session", () => {
+    const of = (slug: string, modality: LayoutSession["modality"] = "strength") => layout(Object.fromEntries((["Mon", "Wed", "Fri"] as Day[]).map((day) => [day, [session(modality, 60, { parts: parts(slug, "main") })]])));
+    expect(ids(guidelineFindings(of("conventional-deadlift"), { history, today: TODAY, catalog }))).toEqual(["heavy-legs"]);
+    expect(ids(guidelineFindings(of("power-clean"), { history, today: TODAY, catalog }))).toEqual(["heavy-legs"]);
+    expect(ids(guidelineFindings(of("back-squat-high-bar", "hyrox"), { history, today: TODAY, catalog }))).toEqual([]);
+  });
+
+  it("is not checked without the catalog", () => {
+    expect(ids(guidelineFindings(lifting("Mon", "Wed", "Fri"), { history, today: TODAY }))).toEqual([]);
+  });
+});
+
+describe("guidelines: what the athlete is shown", () => {
+  const finding = { id: "week-rise" as const, text: "The week comes to 345 min.", held: false };
+
+  it("shows the coach's reason for the departure, or that none was given", () => {
+    expect(findingLine(finding, [{ guideline: "week-rise", why: "Last week was cut short by travel." }])).toBe("The week comes to 345 min. Reason: Last week was cut short by travel.");
+    expect(findingLine(finding, [])).toBe("The week comes to 345 min. No reason given.");
+    expect(findingLine(finding, [{ guideline: "long-run", why: "A different guideline." }])).toMatch(/No reason given\.$/);
+  });
+
+  it("tells the coach every guideline with the id its departure is given under", () => {
+    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "heavy-legs"]);
+    for (const guideline of GUIDELINES) expect(guideline.source.length).toBeGreaterThan(20);
+  });
+
+  it("gives the coach the record the guidelines are measured against, and null for what it cannot say", () => {
+    const facts = recentFacts([...record(100, 200, 300, 250, 200, 150, 100, 50), run(10, 40)], WEEK, TODAY);
+    expect(facts).toEqual({ weeklyMinutes: [100, 200, 300, 250, 200, 150, 140, 50], biggestWeekMinutes: 300, longestRunMinutes: 40, weeksWithoutLighter: 0 });
+    expect(recentFacts(record(300, 300), WEEK, TODAY)?.weeksWithoutLighter).toBeNull();
+    expect(recentFacts([], WEEK, TODAY)).toBeNull();
+  });
+});

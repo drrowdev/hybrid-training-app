@@ -217,8 +217,14 @@ export const toldRuns: ToldRun[] = [
   { date: "2026-12-05", text: "9 km conversational" },
 ];
 
+const WEEK_WARNINGS = [
+  "Strength: 120 min laid out, and the plan has 150 min this week.",
+  "The week comes to 345 min, 1.3 times the biggest of the last 8 weeks, 265 min. Coaches build about 10% a week. Reason: The last two weeks were cut short by travel.",
+  "Running: 90 min, against your longest of 45 min in the last 30 days. Coaches add 15 to 20 min at a time. No reason given.",
+];
+
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false): WeekLayoutView =>
-  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : ["Strength: 120 min laid out, and the plan has 150 min this week."], unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 /** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
 export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {
