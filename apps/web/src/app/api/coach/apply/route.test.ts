@@ -6,12 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const applyRequest = vi.fn();
 const getAuthUser = vi.fn();
 const weekWriter = vi.fn((_client: unknown, _userId: string) => ({ marker: "weeks" }));
+const swimWriter = vi.fn((...args: unknown[]) => ({ marker: "swims", count: args.length }));
+const previewSwimPlan = vi.fn();
+const createSwimPlan = vi.fn();
 const admin = { marker: "admin" };
 const own = { marker: "own", from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { timezone: "UTC" } }) }) }) }) };
 
 vi.mock("@/lib/supabase/server", () => ({ createAdmin: () => admin, createClient: async () => own, getAuthUser }));
 vi.mock("@/lib/coach/reply-request", () => ({ applyRequest }));
 vi.mock("@/lib/coach/week-writer", () => ({ weekWriter }));
+vi.mock("@/lib/coach/swim-writer", () => ({ swimWriter }));
+vi.mock("@/lib/swim/actions", () => ({ previewSwimPlan, createSwimPlan }));
 vi.mock("@/lib/coach/coach-store", () => ({ coachStore: () => ({ marker: "store" }) }));
 vi.mock("@/lib/coach/reply-store", () => ({ replyStore: () => ({ marker: "replies" }) }));
 vi.mock("@/lib/coach/workout-writer", () => ({ workoutWriter: () => ({ marker: "workouts" }) }));
@@ -38,6 +43,7 @@ describe("POST /api/coach/apply", () => {
     runMatch.mockReset();
     runMatch.mockResolvedValue({ status: "none" });
     weekWriter.mockClear();
+    swimWriter.mockClear();
     revalidatePath.mockClear();
     getAuthUser.mockResolvedValue({ data: { user: { id: USER } } });
     delete process.env["COACH_WRITE_WEEKS"];
@@ -92,5 +98,15 @@ describe("POST /api/coach/apply", () => {
     expect(applyRequest.mock.calls.at(-1)![0]).toMatchObject({ weeks: { marker: "weeks" } });
     expect(weekWriter).toHaveBeenCalledWith(own, USER);
     expect(applyRequest.mock.calls.at(-1)![1]).toEqual({ proposalId: "p1", confirm: { acceptOverlap: true } });
+  });
+
+  it("gives no writer for a swimming plan unless the deployment has switched writing on, and the swimming module's own actions and the athlete's own client when it has", async () => {
+    await post({ proposalId: "p1" });
+    expect(applyRequest.mock.calls[0]![0]).not.toHaveProperty("swims");
+    expect(swimWriter).not.toHaveBeenCalled();
+    process.env["COACH_WRITE_WEEKS"] = "1";
+    await post({ proposalId: "p1" });
+    expect(applyRequest.mock.calls.at(-1)![0]).toMatchObject({ swims: { marker: "swims" } });
+    expect(swimWriter).toHaveBeenCalledWith(own, USER, { preview: previewSwimPlan, create: createSwimPlan });
   });
 });

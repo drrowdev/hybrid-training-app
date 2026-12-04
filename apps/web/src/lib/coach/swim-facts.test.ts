@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS } from "./effort-facts";
-import { swimFromExport } from "./swim-facts";
+import { currentPoolFromExport, recentSwimsFromExport, swimFromExport } from "./swim-facts";
 
 // A Tuesday: the week of Monday 2026-11-23 has begun and is not a week yet.
 const EXPORTED_AT = "2026-11-24T10:00:00Z";
@@ -13,6 +13,62 @@ const exportOf = (swims: Swim[], timezone = "UTC") => ({
   })),
 });
 const week = (raw: ReturnType<typeof exportOf>, weekStart: string) => swimFromExport(raw)!.weeks.find((entry) => entry.weekStart === weekStart)!;
+
+describe("the pool the athlete swims in now, from the watch", () => {
+  it("is the pool of the latest pool swim that recorded its length, in metres, whatever order the swims come in", () => {
+    const swims: Swim[] = [{ day: "2026-11-10", minutes: 40, pool: 5000 }, { day: "2026-11-20", minutes: 40, pool: 2500 }];
+    expect(currentPoolFromExport(exportOf(swims))).toBe(25);
+    expect(currentPoolFromExport(exportOf([...swims].reverse()))).toBe(25);
+    expect(currentPoolFromExport(exportOf([{ day: "2026-11-10", minutes: 40, pool: 2500 }, { day: "2026-11-20", minutes: 40, pool: 5000 }]))).toBe(50);
+  });
+
+  it("is read as the watch gives it: centimetres, a figure already in metres, and a 25-yard pool; and not a length no pool has", () => {
+    expect(currentPoolFromExport(exportOf([{ day: "2026-11-10", minutes: 40, pool: 25 }]))).toBe(25);
+    expect(currentPoolFromExport(exportOf([{ day: "2026-11-10", minutes: 40, pool: 2286 }]))).toBe(22.9);
+    expect(currentPoolFromExport(exportOf([{ day: "2026-11-10", minutes: 40, pool: 100 }]))).toBeNull();
+    expect(currentPoolFromExport(exportOf([{ day: "2026-11-10", minutes: 40, pool: 0 }]))).toBeNull();
+  });
+
+  it("leaves out open water and a swim that did not record its pool, and takes the latest that did", () => {
+    const swims: Swim[] = [{ day: "2026-11-10", minutes: 40, pool: 2500 }, { day: "2026-11-20", minutes: 40, sport: "open_water_swimming", pool: 5000 }, { day: "2026-11-22", minutes: 40 }];
+    expect(currentPoolFromExport(exportOf(swims))).toBe(25);
+    expect(currentPoolFromExport(exportOf(swims.slice(1)))).toBeNull();
+  });
+
+  it("is from the last 12 weeks only: a swim before them is no record of the pool, and one on their first day is", () => {
+    expect(currentPoolFromExport(exportOf([{ day: "2026-08-30", minutes: 40, pool: 2500 }]))).toBeNull();
+    expect(currentPoolFromExport(exportOf([{ day: "2026-08-31", minutes: 40, pool: 2500 }]))).toBe(25);
+    expect(currentPoolFromExport({ ...exportOf([{ day: "2026-11-10", minutes: 40, pool: 2500 }]), exported_at: null })).toBeNull();
+    expect(currentPoolFromExport(exportOf([]))).toBeNull();
+  });
+});
+
+describe("what the athlete's recent swims were like, from the watch", () => {
+  const recent = (swims: Swim[]) => recentSwimsFromExport(exportOf(swims));
+
+  it("is the median of the swims of the last four weeks, with the shortest and longest, and the weekdays they were on", () => {
+    expect(recent([
+      { day: "2026-11-02", minutes: 30, metres: 1000, pool: 2500 }, { day: "2026-11-10", minutes: 40, metres: 1500, pool: 2500 }, { day: "2026-11-20", minutes: 50, metres: 2000, pool: 2500 },
+    ])).toEqual({ swims: 3, weeks: EFFORT_RECENT_WEEKS, medianMetres: 1500, medianMinutes: 40, shortestMetres: 1000, longestMetres: 2000, weekdays: [1, 2, 5] });
+    // The weekdays are in the order of the week and not of the swims: Friday came before Monday.
+    expect(recent([{ day: "2026-11-06", minutes: 30, metres: 1000 }, { day: "2026-11-09", minutes: 30, metres: 1000 }])).toMatchObject({ weekdays: [1, 5] });
+    // An even number of swims has the median between the two in the middle.
+    expect(recent([{ day: "2026-11-10", minutes: 30, metres: 1000, pool: 2500 }, { day: "2026-11-12", minutes: 50, metres: 1500, pool: 2500 }])).toMatchObject({ swims: 2, medianMetres: 1250, medianMinutes: 40, weekdays: [2, 4] });
+  });
+
+  it("is of pool swims in the last four weeks only: open water and the swims before them are left out, and none at all is no record", () => {
+    expect(recent([{ day: "2026-11-10", minutes: 30, metres: 1000 }, { day: "2026-11-12", minutes: 90, metres: 4000, sport: "open_water_swimming" }, { day: "2026-10-20", minutes: 90, metres: 5000 }])).toMatchObject({ swims: 1, medianMetres: 1000, longestMetres: 1000 });
+    expect(recent([{ day: "2026-10-20", minutes: 90, metres: 5000 }])).toBeNull();
+    expect(recent([{ day: "2026-10-26", minutes: 30, metres: 1000 }])).toMatchObject({ swims: 1 });
+    expect(recent([])).toBeNull();
+    expect(recentSwimsFromExport({ ...exportOf([{ day: "2026-11-10", minutes: 30, metres: 1000 }]), exported_at: null })).toBeNull();
+  });
+
+  it("counts a swim that recorded no distance as a swim and leaves it out of the metres, which are unknown when none recorded any", () => {
+    expect(recent([{ day: "2026-11-10", minutes: 30, metres: 1000 }, { day: "2026-11-12", minutes: 40, metres: 0 }])).toMatchObject({ swims: 2, medianMetres: 1000, shortestMetres: 1000, longestMetres: 1000, medianMinutes: 35 });
+    expect(recent([{ day: "2026-11-12", minutes: 40, metres: 0 }])).toMatchObject({ swims: 1, medianMetres: null, shortestMetres: null, longestMetres: null });
+  });
+});
 
 describe("how much was swum and how fast, from the watch", () => {
   it("gives the complete weeks only, oldest first, with the weeks nobody swam in, and metres, recorded time and the time spent swimming for each", () => {

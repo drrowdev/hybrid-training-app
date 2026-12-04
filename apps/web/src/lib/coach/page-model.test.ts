@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
-import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_REPLY, STALE_SEASON, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
-import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
+import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_REPLY, STALE_SEASON, STALE_SWIM, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
+import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
+import { storedSwimPlan } from "./swim-proposal-fixtures";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
@@ -667,6 +668,99 @@ describe("a workout the athlete told the coach, on the page", () => {
     const later = { ...reply("b"), recordedAt: "2027-01-26T19:05:00Z" };
     expect(after(page({ replies: [reply("a"), later], proposals: [change], nothings: [], logProposals: [workout("a"), workout("b")] })).map((item) => item.id)).toEqual(["l-b", "reply-b", "p-a", "l-a", "reply-a"]);
     expect(after(page({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [workout("other")] })).map((item) => item.id)).toEqual(["reply-a"]);
+  });
+});
+
+describe("the coach's swimming plan, on the page", () => {
+  const BASIS = "r1:abc";
+  const plan = storedSwimPlan();
+  const proposal = (over: Partial<StoredSwimProposal> = {}): StoredSwimProposal => ({ id: "sw1", createdAt: "2027-01-22T10:00:00Z", status: "pending", basis: BASIS, ask: [], plan: null, ...over });
+  const page = (swimProposals: StoredSwimProposal[], over: Partial<CoachPageInput> = {}) =>
+    coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", basis: BASIS, conversation: { replies: [], proposals: [], nothings: [], swimProposals }, ...over }));
+  const swimItems = (model: ReturnType<typeof coachPageOf>) => model.thread.filter((item) => item.kind === "swim" || item.kind === "swim-ask" || (item.kind === "notice" && item.id.startsWith("stale-sw")));
+
+  it("is the plan to look at while it is open for the plan the athlete has, with the plan's own status, and the questions asked in its place", async () => {
+    const swim = await plan;
+    expect(swimItems(page([proposal({ plan: swim })]))).toMatchObject([{ kind: "swim", id: "sw1", swim: { status: "open", summary: "3 weeks · Tue, Fri · 45 min" } }]);
+    expect(swimItems(page([proposal({ ask: ["How far can you swim without stopping?"] })]))).toMatchObject([{ kind: "swim-ask", id: "sw1", ask: { status: "open", questions: [{ id: "q0", text: "How far can you swim without stopping?" }] } }]);
+  });
+
+  it("is the plan accepted once it was, whatever the plan has become since, and nothing when what was accepted was a question", async () => {
+    const swim = await plan;
+    expect(swimItems(page([proposal({ status: "approved", basis: "r9:other", plan: swim })]))).toMatchObject([{ kind: "swim", swim: { status: "accepted" } }]);
+    expect(swimItems(page([proposal({ status: "approved", ask: ["Q?"] })]))).toEqual([]);
+  });
+
+  it("says that it no longer holds when it was made for a plan the athlete no longer has or went stale, and shows nothing for one that was declined or replaced", async () => {
+    const swim = await plan;
+    for (const over of [{ basis: "r2:other" }, { status: "stale" as const }]) {
+      expect(swimItems(page([proposal({ plan: swim, ...over })])), JSON.stringify(over)).toEqual([{ kind: "notice", id: "stale-sw1", tone: "plain", text: STALE_SWIM }]);
+    }
+    for (const status of ["rejected", "superseded"] as const) expect(swimItems(page([proposal({ plan: swim, status })])), status).toEqual([]);
+  });
+
+  it("is the newest that was not replaced or declined, and only that one", async () => {
+    const swim = await plan;
+    const older = proposal({ id: "old", status: "approved", plan: swim, createdAt: "2027-01-20T10:00:00Z" });
+    const newer = proposal({ id: "new", plan: swim, createdAt: "2027-01-22T10:00:00Z" });
+    expect(swimItems(page([older, newer])).map((item) => item.id)).toEqual(["new"]);
+    expect(swimItems(page([older, { ...newer, status: "rejected" }])).map((item) => item.id)).toEqual(["old"]);
+  });
+
+  describe("whether a swimming plan can be asked for", () => {
+    const can = (swimProposals: StoredSwimProposal[], over: Partial<CoachPageInput> = {}) => page(swimProposals, over).canPlanSwim;
+    const swimless = () => { const copy = roadmap(); for (const week of headOf(copy.roadmap).skeleton.weeks) week.minutes.swim = 0; return copy; };
+
+    it("can once the athlete has written since the coach asked its questions, which are then no longer put to them, and cannot while they have not; an open plan is not answered by it", async () => {
+      const swim = await plan;
+      const asked = proposal({ ask: ["How far can you swim without stopping?"] });
+      expect(can([asked])).toBe(false);
+      expect(can([asked], { swimAskAnswered: false })).toBe(false);
+      expect(can([asked], { swimAskAnswered: true })).toBe(true);
+      expect(swimItems(page([asked], { swimAskAnswered: true }))).toEqual([]);
+      expect(swimItems(page([asked], { swimAskAnswered: false })).map((item) => item.kind)).toEqual(["swim-ask"]);
+      expect(can([proposal({ plan: swim })], { swimAskAnswered: true })).toBe(false);
+    });
+
+
+    it("can while the season holds swimming ahead and the athlete has no swimming plan and none is open", () => {
+      expect(can([])).toBe(true);
+      expect(can([], { swimPlanActive: false })).toBe(true);
+    });
+
+    it("cannot where writing a plan is not switched on, since it could not be accepted: varying only that", async () => {
+      expect(can([])).toBe(true);
+      expect(can([], { swimWritable: true })).toBe(true);
+      expect(can([], { swimWritable: false })).toBe(false);
+    });
+
+    it("is not offered open when its first day has gone, which is said instead, and the plan can be asked for again; on its first day it is still offered: the module takes a start of today or later", async () => {
+      const swim = await plan;
+      const over = proposal({ plan: { ...swim, start: "2027-01-12" } });
+      expect(swimItems(page([over]))).toEqual([{ kind: "notice", id: "stale-sw1", tone: "plain", text: STALE_SWIM }]);
+      expect(can([over])).toBe(true);
+      const yesterday = proposal({ plan: { ...swim, start: "2027-01-16" } });
+      expect(swimItems(page([yesterday])).map((item) => item.kind)).toEqual(["notice"]);
+      expect(can([yesterday])).toBe(true);
+      const today = proposal({ plan: { ...swim, start: "2027-01-17" } });
+      expect(swimItems(page([today])).map((item) => item.kind)).toEqual(["swim"]);
+      expect(can([today])).toBe(false);
+    });
+
+    it("cannot when the athlete has a swimming plan, when the coach is off, with no season, or with no swimming in the weeks ahead: varying one input each", () => {
+      expect(can([], { swimPlanActive: true })).toBe(false);
+      expect(can([], { state: { roadmap: roadmap(), shared: false } })).toBe(false);
+      expect(can([], { state: { roadmap: null, shared: true } })).toBe(false);
+      expect(can([], { state: { roadmap: swimless(), shared: true } })).toBe(false);
+      expect(can([], { today: "2028-01-01" })).toBe(false);
+    });
+
+    it("cannot while a plan or a question is open for the plan the athlete has, and can again when it was declined, went stale, was made for another plan or replaced", async () => {
+      const swim = await plan;
+      expect(can([proposal({ plan: swim })])).toBe(false);
+      expect(can([proposal({ ask: ["Q?"] })])).toBe(false);
+      for (const over of [{ status: "rejected" as const }, { status: "stale" as const }, { status: "superseded" as const }, { basis: "r2:other" }]) expect(can([proposal({ plan: swim, ...over })]), JSON.stringify(over)).toBe(true);
+    });
   });
 });
 

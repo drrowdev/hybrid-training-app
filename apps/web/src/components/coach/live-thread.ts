@@ -8,7 +8,7 @@ export type LiveState = {
   sent: { text: string; quote: string | null } | null;
   sending: boolean;
   refreshing: boolean;
-  /** A note is being written, or the week is being laid out. */
+  /** A note is being written, or the week or the swims are being planned. */
   working: boolean;
   /** The line that says how the last attempt went. */
   notice: LiveNotice | null;
@@ -31,10 +31,11 @@ export function liveThread(base: readonly ThreadItem[], state: LiveState): Threa
   const away = (item: ThreadItem): boolean => item.kind === "log" && state.closed.get(item.id) === "returned" && (item.log.status === "saved" || item.log.status === "removed");
   const shown = base.filter((item) => !away(item)).map((item): ThreadItem => {
     if (item.kind === "note" && item.note.suggestion && state.dismissed.has(item.id)) return { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } };
-    const closed = item.kind === "preview" || item.kind === "week" || item.kind === "log" ? state.closed.get(item.id) : undefined;
+    const closed = item.kind === "preview" || item.kind === "week" || item.kind === "swim" || item.kind === "log" ? state.closed.get(item.id) : undefined;
     // What a card was just decided as; a workout that came back as a card is not a decision of its own card.
     const decided = closed === "returned" ? undefined : closed;
     const undoable = state.undoable?.has(item.id) ? { undoable: true as const } : {};
+    if (item.kind === "swim") return decided && decided !== "undone" && item.swim.status === "open" ? { ...item, swim: { ...item.swim, status: decided === "applied" ? "accepted" as const : "dismissed" as const } } : item;
     if (item.kind === "week") {
       const status = decided && decided !== "undone" && item.week.status === "open" ? (decided === "applied" ? "accepted" as const : "dismissed" as const) : item.week.status;
       const review = status === "open" ? state.reviews?.get(item.id) : undefined;

@@ -1,8 +1,18 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 /** The coach page on a desktop: the season beside the conversation, the composer under the conversation, and the Coach tab in the top bar. Fixture-driven, like the mobile spec. */
 
 const PREVIEW = "/dev/coach-preview";
+
+/** Run `act` until `done` holds: a click that lands before the page hydrates is swallowed, and these clicks are safe to repeat. */
+async function until(act: () => Promise<unknown>, done: () => Promise<unknown>) {
+  await expect(async () => {
+    await act();
+    await done();
+  }).toPass({ timeout: 15_000 });
+}
+
+const overflowOf = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 test.describe("@desktop coach page", () => {
   test("the season sits beside the conversation and stays in view while it scrolls", async ({ page }) => {
@@ -30,5 +40,104 @@ test.describe("@desktop coach page", () => {
     const tabs = page.getByRole("navigation", { name: "Primary" }).getByRole("link");
     await expect(tabs).toHaveCount(5);
     await expect(tabs.nth(2)).toHaveAttribute("data-testid", "topnav-tab-coach");
+  });
+
+  test("a swim plan says where each fact comes from, and opens a week, a swim, or everything", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim`);
+    const card = page.getByTestId("coach-swim");
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId("coach-swim-fact")).toHaveCount(5);
+    await expect(card.getByTestId("coach-swim-quote")).toHaveCount(2);
+    await expect(card.getByTestId("coach-swim-quote").first()).toContainText("400 m without stopping");
+    // An assumption is drawn differently from what the watch recorded and what they said, not only worded differently.
+    await expect(async () => {
+      const border = (basis: string) => card.locator(`[data-basis="${basis}"] > span`).nth(2).evaluate((tag) => getComputedStyle(tag).borderTopStyle);
+      expect(await border("assumed")).toBe("dashed");
+      expect(await border("record")).toBe("solid");
+      expect(await border("stated")).toBe("solid");
+    }).toPass({ timeout: 5_000 });
+
+    // Only the first week's swims are in view, each closed.
+    const swims = card.locator('[data-testid="coach-swim-day"]:visible');
+    const lines = card.locator('[data-testid="coach-swim-lines"]:visible');
+    await expect(swims).toHaveCount(2);
+    await expect(lines).toHaveCount(0);
+
+    const first = card.getByTestId("coach-swim-day-toggle").first();
+    await until(() => first.click(), () => expect(lines).toHaveCount(1, { timeout: 1_000 }));
+    await expect(first).toHaveAttribute("aria-expanded", "true");
+    await expect(lines.locator("li")).toHaveCount(5);
+    await first.click();
+    await expect(lines).toHaveCount(0);
+
+    await card.getByTestId("coach-swim-week-toggle").nth(1).click();
+    await expect(swims).toHaveCount(4);
+    await card.getByTestId("coach-swim-week-toggle").nth(1).click();
+    await expect(swims).toHaveCount(2);
+
+    const all = card.getByTestId("coach-swim-toggle-all");
+    await all.click();
+    await expect(swims).toHaveCount(12);
+    await expect(lines).toHaveCount(12);
+    await expect(async () => expect(await overflowOf(page)).toBeLessThanOrEqual(0)).toPass({ timeout: 5_000 });
+    await all.click();
+    await expect(swims).toHaveCount(2);
+    await expect(lines).toHaveCount(0);
+  });
+
+  test("accepting a swim plan marks it accepted and keeps it in view; Not now declines it", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim`);
+    const card = page.getByTestId("coach-swim");
+    const accept = card.getByTestId("coach-swim-accept");
+    await expect(accept).toBeVisible();
+    await until(() => accept.click(), () => expect(card).toHaveAttribute("data-status", "accepted", { timeout: 2_500 }));
+    await expect(card.getByTestId("coach-swim-accept")).toHaveCount(0);
+    await expect(card.getByTestId("coach-swim-not-now")).toHaveCount(0);
+    await expect(card.getByTestId("coach-swim-fact")).toHaveCount(5);
+    await expect(card.getByTestId("coach-swim-week")).toHaveCount(6);
+
+    await page.goto(`${PREVIEW}?state=swim`);
+    const declined = page.getByTestId("coach-swim");
+    await until(() => declined.getByTestId("coach-swim-not-now").click(), () => expect(declined).toHaveAttribute("data-status", "dismissed", { timeout: 1_000 }));
+    await expect(declined.getByTestId("coach-swim-accept")).toHaveCount(0);
+  });
+
+  test("an accepted swim plan has no buttons", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-accepted`);
+    const card = page.getByTestId("coach-swim");
+    await expect(card).toHaveAttribute("data-status", "accepted");
+    await expect(card.getByRole("button", { name: /^(Accept|Not now)$/ })).toHaveCount(0);
+  });
+
+  test("the Plan swims button asks for a plan, is held while it is made, and gives way to the plan", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=ready`);
+    const button = page.getByTestId("coach-plan-swim");
+    await expect(button).toBeVisible();
+    await expect(page.getByTestId("coach-swim")).toHaveCount(0);
+    await until(() => button.click(), () => expect(button).toBeDisabled({ timeout: 1_000 }));
+    await expect(page.getByTestId("coach-write")).toBeDisabled();
+    const card = page.getByTestId("coach-swim");
+    await expect(card).toBeVisible({ timeout: 8_000 });
+    await expect(card).toHaveAttribute("data-status", "open");
+    await expect(page.getByTestId("coach-plan-swim")).toHaveCount(0);
+    await expect(page.getByTestId("coach-write")).toBeEnabled();
+  });
+
+  test("answering a swim question quotes it, and the reply goes under it", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-ask`);
+    const ask = page.getByTestId("coach-swim-ask");
+    await expect(ask.getByTestId("coach-swim-question")).toHaveCount(2);
+    const question = (await ask.getByTestId("coach-swim-question").first().locator("div").first().textContent())!;
+    await until(() => ask.getByTestId("coach-swim-answer").first().click(), () => expect(page.getByTestId("coach-quote")).toBeVisible({ timeout: 1_000 }));
+    await expect(page.getByTestId("coach-quote")).toContainText(question);
+
+    const field = page.getByLabel("Message to your coach");
+    await field.fill("About 200 m.");
+    await field.press("Enter");
+    await expect(page.getByTestId("coach-quote")).toHaveCount(0);
+    const thread = page.getByTestId("coach-thread");
+    await expect(thread.getByText("About 200 m.")).toBeVisible();
+    // The question is in the thread twice: where it was asked, and quoted over the reply.
+    await expect(thread.getByText(question, { exact: true })).toHaveCount(2);
   });
 });

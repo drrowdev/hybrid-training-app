@@ -5,7 +5,7 @@ import { LOG_WINDOW_DAYS } from "@/lib/coach/log-bounds";
 import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { DoneBefore, DoneSession } from "@/lib/coach/done-before";
 import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
-import type { SavedWatch } from "@/lib/coach/reply-store";
+import type { SavedWatch, StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
 import { toldRunOn, type ToldRun } from "@/lib/coach/told-runs";
@@ -594,9 +594,113 @@ export type ThreadItem =
   | { kind: "typing"; id: string }
   | { kind: "preview"; id: string; preview: PreviewView }
   | { kind: "week"; id: string; week: WeekLayoutView }
+  | { kind: "swim"; id: string; swim: SwimPlanView }
+  | { kind: "swim-ask"; id: string; ask: SwimAskView }
   | { kind: "log"; id: string; log: WorkoutLogView }
   | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string }
   | { kind: "off"; id: string };
+
+/* ─────────── the swimming plan the coach proposes ─────────── */
+
+/** One fact the swimming plan rests on, as the card says it: what it is, and what it rests on (`from` is the athlete's own words when they said it). */
+export type SwimFactView = { label: string; value: string; basis: "stated" | "record" | "assumed"; from: string | null };
+export type SwimDayView = { date: string; dateLabel: string; title: string; total: string; lines: string[] };
+export type SwimWeekView = { startLabel: string; swims: SwimDayView[] };
+/** The coach's swimming plan as the card draws it: what it is in a line, what it rests on, the module's own preview of its weeks, and what it is said to meet. */
+export type SwimPlanView = {
+  /** "6 weeks · Tue, Fri · 45 min". */
+  summary: string;
+  facts: SwimFactView[];
+  weeks: SwimWeekView[];
+  /** What the athlete has planned on the days the plan swims on: the card says so, and accepting means both. */
+  sameDay: { dateLabel: string; title: string }[];
+  /** Said when accepting the plan replaces the athlete's swimming plan that is over and was never finished. */
+  replaces: string | null;
+  reasons: string[];
+  /** Where the plan differs from what the athlete said or the season holds, each a line with its figures; the plan is not refused for them. */
+  notes: string[];
+  unmatched: string[];
+  status: "open" | "accepted" | "dismissed";
+};
+/** What the coach asked the athlete instead of proposing a plan, for them to answer in their own words. */
+export type SwimAskView = { questions: { id: string; text: string }[]; status: "open" };
+
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const FACT_QUOTE_CHARS = 90;
+const MAX_NOTE_DATES = 4;
+const MAX_WEEK_NOTES = 3;
+const clipQuote = (quote: string): string => (quote.length > FACT_QUOTE_CHARS ? `${quote.slice(0, FACT_QUOTE_CHARS - 1).trimEnd()}…` : quote);
+const weekdayOf = (date: string): string => DAY_NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()]!;
+
+/** The swimming plan of a proposal as the card draws it. */
+export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"], day: DayLabel): SwimPlanView {
+  const days = [...plan.weekdays].sort((a, b) => a - b).map((value) => DAY_NAMES[value]!).join(", ");
+  const notes: string[] = [];
+  if (plan.notes.absentDates.length > 0) {
+    const shown = plan.notes.absentDates.slice(0, MAX_NOTE_DATES).map((date) => `${weekdayOf(date)} ${day(date)}`).join(", ");
+    const more = plan.notes.absentDates.length - MAX_NOTE_DATES;
+    notes.push(`Swims on ${shown}${more > 0 ? ` and ${more} more` : ""} fall on days you said you cannot train.`);
+  }
+  for (const week of plan.notes.weeksOff.slice(0, MAX_WEEK_NOTES)) notes.push(`Week of ${day(week.weekStart)}: ${week.plan} min of swimming here, ${week.season} min in your season.`);
+  if (plan.notes.weeksOff.length > MAX_WEEK_NOTES) notes.push(`${plan.notes.weeksOff.length - MAX_WEEK_NOTES} more weeks differ from your season.`);
+  if (plan.smaller) notes.push(`These swims are about ${plan.smaller.plannedMetres} m. Your last swims were about ${plan.smaller.recentMetres} m.`);
+  return {
+    summary: `${plan.weeks} weeks · ${days} · ${plan.sessionMinutes} min`,
+    facts: plan.setup.map((fact) => ({ label: fact.label, value: fact.value, basis: fact.basis, from: fact.from ? clipQuote(fact.from) : null })),
+    weeks: plan.preview.weeks.map((week) => ({
+      startLabel: `Week of ${day(week.startDate)}`,
+      swims: week.swims.map((swim) => ({ date: swim.date, dateLabel: `${weekdayOf(swim.date)} ${day(swim.date)}`, title: swim.title, total: swim.total, lines: [...swim.lines] })),
+    })),
+    sameDay: plan.preview.sameDay.map((entry) => ({ dateLabel: `${weekdayOf(entry.date)} ${day(entry.date)}`, title: entry.title })),
+    replaces: plan.replaces ? `Replaces your swim plan that ended ${day(plan.replaces.endedOn)}.` : null,
+    reasons: [...plan.reasons],
+    notes,
+    unmatched: [...plan.unmatched],
+    status,
+  };
+}
+
+/** The questions of a swimming proposal as the card draws them. */
+export function swimAskView(ask: readonly string[]): SwimAskView {
+  return { questions: ask.map((text, index) => ({ id: `q${index}`, text })), status: "open" };
+}
+
+/** What the page says when the swimming plan could not be set up, and a way forward. */
+const SWIM_FAILED = "Couldn't plan the swims. Try again.";
+
+/** What the page does with the server's answer to a request for a swimming plan: show what it kept, or say in one line what came of it. */
+export function swimOutcomeOf(status: number, body: unknown, resumes: string): NoteOutcome {
+  const answer = record(body);
+  const warn = (text: string): NoteOutcome => ({ refresh: false, notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "made":
+    case "asked":
+    case "already": return { refresh: true, notice: null };
+    case "stopped":
+      switch (answer["reason"]) {
+        case "not_shared": return { refresh: true, notice: null };
+        case "no_roadmap": return warn("There's no season to plan from yet.");
+        case "no_season": return warn("There aren't enough weeks left in your season for a swim plan.");
+        case "no_swim": return warn("Your season has no swimming in it.");
+        case "no_pool": return warn("There's no pool swim on your watch to take the pool from.");
+        case "too_short": return warn("A pool plan needs at least one length without stopping.");
+        case "has_plan": return { refresh: true, notice: { tone: "plain", text: "You already have a swim plan." } };
+        case "data_not_fresh": return warn("Couldn't update from Garmin. Try again later.");
+        default: return warn(SWIM_FAILED);
+      }
+    case "failed":
+      switch (answer["code"]) {
+        case "over_budget": return warn(`Monthly limit reached. Plans resume ${resumes}.`);
+        case "timeout": return warn("That took too long. Try again.");
+        default: return warn(SWIM_FAILED);
+      }
+    case "refused": return warn(SWIM_FAILED);
+    case "not_set_up": return warn("The coach isn't connected.");
+    case "no_coach": return warn("There's no coach here.");
+    default: return warn(SWIM_FAILED);
+  }
+}
 
 export type StatusTone = "ok" | "busy" | "off" | "limit";
 

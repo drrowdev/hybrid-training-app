@@ -1,6 +1,7 @@
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
-import { aheadView, lastWeekView, seasonView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type ThreadItem, type WeekLayoutView, type WorkoutLogView } from "@/components/coach/coach-view";
+import { aheadView, lastWeekView, seasonView, swimAskView, swimPlanView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type SwimAskView, type SwimPlanView, type ThreadItem, type WeekLayoutView, type WorkoutLogView } from "@/components/coach/coach-view";
 import type { LastDoneMap } from "@/lib/coach/last-done";
+import type { StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
 import { logWarnings, type WorkoutLog } from "@/lib/coach/workout-log";
@@ -8,7 +9,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-swim", "week-accepted", "week-review", "log", "log-saved", "plan", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-swim", "week-accepted", "week-review", "swim", "swim-ask", "swim-accepted", "log", "log-saved", "plan", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -231,6 +232,57 @@ export const weekWrittenFixture = (): NonNullable<WeekLayoutView["written"]> => 
 });
 
 const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES };
+
+/** The main sets of the swimming plan, a Tuesday and a Friday swim to a week: the distance of each set, and the set. */
+const SWIM_SETS: [number, string][][] = [
+  [[1000, "20 × 50 m freestyle, steady, rest 25 s"], [1000, "10 × 100 m freestyle, steady, rest 20 s"]],
+  [[1100, "22 × 50 m freestyle, steady, rest 25 s"], [1200, "6 × 200 m freestyle, steady, rest 30 s"]],
+  [[1200, "12 × 100 m freestyle, steady, rest 20 s"], [1300, "13 × 100 m freestyle, steady, rest 15 s"]],
+  [[800, "16 × 50 m freestyle, easy, rest 20 s"], [900, "9 × 100 m freestyle, easy, rest 15 s"]],
+  [[1300, "13 × 100 m freestyle, steady, rest 15 s"], [1400, "7 × 200 m freestyle, steady, rest 30 s"]],
+  [[1400, "7 × 200 m freestyle, steady, rest 30 s"], [1500, "3 × 500 m freestyle, steady, rest 45 s"]],
+];
+const SWIM_TITLES = ["Base endurance", "Technique and pacing"];
+
+/** The swimming plan the coach proposes as it is kept: six weeks of a Tuesday and a Friday swim, each fact with where it comes from, and what the plan says of the days it falls on. */
+export const storedSwimPlan = (over: Partial<StoredSwimPlan> = {}): StoredSwimPlan => ({
+  form: {}, start: "2026-12-01", weekdays: [5, 2], sessionMinutes: 45, weeks: 6, goal: "endurance",
+  setup: [
+    { label: "Pool", value: "25 m", basis: "record" },
+    { label: "Without stopping", value: "400 m", basis: "stated", from: "I can swim 400 m without stopping." },
+    { label: "Strokes", value: "Freestyle", basis: "assumed" },
+    { label: "Equipment", value: "Pull buoy, Fins", basis: "stated", from: "I have a pull buoy and fins" },
+    { label: "Level", value: "Regular swimmer", basis: "assumed" },
+  ],
+  preview: {
+    course: "Endurance",
+    weeks: SWIM_SETS.map((sets, w) => ({
+      startDate: ymdOf(FIRST_WEEK + w * 7 * 86_400_000),
+      swims: sets.map(([metres, main], i) => ({
+        date: ymdOf(FIRST_WEEK + (w * 7 + (i === 0 ? 1 : 4)) * 86_400_000),
+        title: SWIM_TITLES[i]!,
+        total: `${metres + 325} m`,
+        lines: ["Warm-up: 100 m freestyle", "Preparation: 4 × 25 m kick, 2 × 25 m freestyle", `Main set: ${main}`, "Loosen off: 25 m your choice", "Cool-down: 50 m your choice"],
+      })),
+    })),
+    sameDay: [{ date: "2026-12-01", title: "Mobility" }],
+  },
+  digest: "fixture",
+  reasons: [
+    "Tuesday and Friday are the days your week has room for a swim, with Wednesday's run and Thursday's lifting between them.",
+    "Each swim is about 45 minutes, close to your last swims. The distance goes up each week and drops in week 4.",
+  ],
+  unmatched: [],
+  notes: { absentDates: ["2026-12-18"], weeksOff: [{ weekStart: "2026-12-21", plan: 90, season: 60 }] },
+  smaller: null,
+  generator: "fixture",
+  ...over,
+});
+
+export const swimPlanFixture = (status: SwimPlanView["status"] = "open", over: Partial<StoredSwimPlan> = {}): SwimPlanView => swimPlanView(storedSwimPlan(over), status, day);
+
+/** What the coach asks instead of a plan when it cannot choose one without the answers. */
+export const swimAskFixture = (): SwimAskView => swimAskView(["How far can you swim without stopping, in metres or pool lengths?", "Which strokes do you swim, and do you use any equipment?"]);
 
 /** A workout told to the coach: equal sets, sets of one load that differ, sets of two loads, bodyweight sets with no load, a heavier last set than the record backs, and a ride. */
 export const workoutLog: WorkoutLog = {

@@ -77,6 +77,9 @@ export function watchRulesFromIntake(intake: Row): WatchRule[] {
   }));
 }
 
+/** The sentences the application writes of what the athlete reported ("the athlete cannot do …"): they are marked as the athlete's in the ledger so that the coach reads them as such, and are not their words, which a fact is quoted from. */
+export const DERIVED_STATEMENT = /^the athlete (can|cannot) /i;
+
 /**
  * Turns an intake record into the athlete's own statements. Only what the athlete reported goes in, and
  * only functional facts about limitations: the imaging finding, the management decision and the
