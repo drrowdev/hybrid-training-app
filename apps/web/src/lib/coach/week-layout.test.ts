@@ -5,6 +5,8 @@ import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
 import { acceptedLayoutOf, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
 import { intake, roadmap } from "./reply-fixtures";
 import { withSwimPlan } from "./swim-plan";
+import { GUIDELINES, type HistorySession } from "./plan-guidelines";
+import { addDaysToYmd } from "../dates";
 import { seedCatalog } from "./seed-catalog";
 import { weekLayout } from "@/app/dev/coach-preview/fixtures";
 
@@ -380,6 +382,58 @@ describe("what a layout is warned of", () => {
     it("says nothing of either when the athlete said nothing", () => {
       expect(checkLayout(drafted(), facts({ avoid: [] }))).toMatchObject({ warnings: [] });
     });
+  });
+});
+
+describe("what a layout is warned of against what coaches do", () => {
+  const WEEK_DAY = (offset: number): string => addDaysToYmd(WEEK, offset);
+  const weekHistory = (back: number, minutes: number): HistorySession[] => [0, 2, 4].map((day) => ({ day: WEEK_DAY(-7 * back + day), modality: "strength" as const, minutes: minutes / 3 }));
+  // Eight weeks of 200 min with a lighter one among them; the 45 min run ten days before the week is in the third of them.
+  const history: HistorySession[] = [200, 200, 200, 150, 200, 200, 155, 200].flatMap((minutes, index) => weekHistory(8 - index, minutes)).concat({ day: WEEK_DAY(-10), modality: "run", minutes: 45 });
+  const RISE = "The week comes to 295 min, 1.5 times the biggest of the last 8 weeks, 200 min. Coaches build about 10% a week.";
+
+  it("reads the departures the coach gave: a guideline that exists, with a reason, once", () => {
+    const read = parseWeekLayout(JSON.stringify({
+      days: week(), reasons: [],
+      departures: [{ guideline: "week-rise", why: " Last week was cut short. " }, { guideline: "week-rise", why: "A second reason." }, { guideline: "no-such-guideline", why: "Unknown." }, { guideline: "long-run", why: "  " }, { guideline: "heavy-legs" }, "week-rise", { guideline: "lighter-week", why: "x".repeat(500) }],
+    }));
+    expect("draft" in read && read.draft.departures).toEqual([{ guideline: "week-rise", why: "Last week was cut short." }, { guideline: "lighter-week", why: "x".repeat(200) }]);
+    for (const departures of [undefined, null, "week-rise", {}, []]) expect(parseWeekLayout(JSON.stringify({ days: week(), reasons: [], departures })), JSON.stringify(departures)).not.toHaveProperty("draft.departures");
+  });
+
+  it("does not refuse a week for departing from a guideline, and says with the figures where it departs and that no reason was given", () => {
+    const checked = checkLayout(drafted(), facts({ history }));
+    expect(checked.ok && checked.warnings).toEqual([`${RISE} No reason given.`]);
+  });
+
+  it("shows the coach's reason beside the departure it answers, and not beside one it does not", () => {
+    const answered = checkLayout({ ...drafted(), departures: [{ guideline: "week-rise", why: "Last week was cut short by travel." }] }, facts({ history }));
+    expect(answered.ok && answered.warnings).toEqual([`${RISE} Reason: Last week was cut short by travel.`]);
+    const other = checkLayout({ ...drafted(), departures: [{ guideline: "long-run", why: "Another guideline." }] }, facts({ history }));
+    expect(other.ok && other.warnings).toEqual([`${RISE} No reason given.`]);
+  });
+
+  it("says nothing of the guidelines when the week is within them, or when the athlete's record is not given", () => {
+    expect(checkLayout(drafted(week({ Thu: [], Sat: [] })), facts({ history }))).toMatchObject({ ok: true, warnings: [] });
+    expect(checkLayout(drafted(), facts())).toMatchObject({ ok: true, warnings: [] });
+  });
+
+  it("shows a run that someone else sets without asking the coach for a reason", () => {
+    const set = drafted(week({ Wed: [{ ...session("run", 90), held: true }], Fri: [{ ...session("run", 45, "hard"), held: true }] }));
+    const checked = checkLayout(set, facts({ history, externalRuns: true, runDays: ["Wed", "Fri"] }));
+    expect(checked.ok && checked.warnings.filter((line) => line.startsWith("Running"))).toEqual(["Running: 90 min, against your longest of 45 min in the last 30 days. Coaches add 15 to 20 min at a time."]);
+  });
+
+  it("tells the coach each guideline and how to give a departure, and says what the record it is measured against holds", () => {
+    for (const guideline of GUIDELINES) expect(WEEK_LAYOUT_SYSTEM).toContain(`${guideline.id}: ${guideline.rule}`);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/Guidelines are what coaches do, and a guide and not a rule/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/For each departure add an entry to departures: the guideline's id and a short reason/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/"departures": \[\{"guideline": string, "why": string\}\]/);
+    const input = { head, weekStart: WEEK, today: "2027-01-17", unavailable: [], sessionLimits: [] };
+    const recent = { weeklyMinutes: [200, 200, 200, 150, 200, 200, 200, 200], biggestWeekMinutes: 200, longestRunMinutes: 45, weeksWithoutLighter: 4 };
+    expect(weekLayoutBrief({ ...input, recent }).garmin).toEqual({ recent });
+    expect(weekLayoutBrief({ ...input, recent, usualDays: { weeks: 8, days: {} } }).garmin).toEqual({ usualDays: { weeks: 8, days: {} }, recent });
+    expect(weekLayoutBrief({ ...input, recent: null }).garmin).toBeUndefined();
   });
 });
 

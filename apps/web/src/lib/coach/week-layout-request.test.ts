@@ -58,6 +58,9 @@ const validLayout = (weekStart = WEEK): WeekLayout => ({ weekStart, reasons: [],
 
 afterEach(() => vi.restoreAllMocks());
 
+/** The conventions a layout is warned of, without the lines about what coaches do: those end with the coach's reason or with none given, and have their own tests. */
+const conventions = (warnings: readonly string[]): string[] => warnings.filter((line) => !/ (No reason given\.|Reason: .+)$/.test(line));
+
 describe("laying out the coming week on request", () => {
   it("says there is no coach, and reads and asks nothing, when the athlete has none", async () => {
     const { deps, readExport, calls, tables } = await setup();
@@ -107,7 +110,8 @@ describe("laying out the coming week on request", () => {
     const [row] = proposals(tables);
     expect(row).toMatchObject({ status: "pending", basis: `${headOf((await store.state())!.roadmap!.roadmap).id}:${WEEK}` });
     const [item] = row!["items"] as { kind: string; weekStart: string; layout: WeekLayout; warnings: string[] }[];
-    expect(item).toMatchObject({ kind: "week", weekStart: WEEK, warnings: [] });
+    expect(item).toMatchObject({ kind: "week", weekStart: WEEK });
+    expect(conventions(item!.warnings)).toEqual([]);
     expect(item!.layout.days.Wed).toEqual([{ modality: "run", title: "run session", minutes: 45, intensity: "moderate", steps: ["10 min easy", "Steady in the middle", "10 min easy"] }]);
     expect(item!.layout.reasons).toEqual(["Two runs, one of them hard."]);
     expect(spent(tables)).toEqual([{ costUsd: 0.08, for: "week" }]);
@@ -175,7 +179,38 @@ describe("laying out the coming week on request", () => {
   it("keeps what the conventions said of the layout with it, and says nothing is refused for them", async () => {
     const { deps, tables } = await setup({ reply: async () => result(answer({ Thu: [session("strength", 65, "hard")] })) });
     expect(await weekLayoutRequest(deps)).toEqual({ status: 200, body: { kind: "made" } });
-    expect((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings).toEqual(["Hard sessions on consecutive days around Thu."]);
+    expect(conventions((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings)).toEqual(["Hard sessions on consecutive days around Thu."]);
+  });
+
+  describe("what coaches do", () => {
+    // The fixture athlete is six weeks on from a lighter week, so a seventh without one is due.
+    const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings;
+    const DUE = /^7 weeks in a row without a lighter one, this week included\./;
+    const departing = (why?: string) => JSON.stringify({ days: days(), reasons: ["Two runs, one of them hard."], departures: [{ guideline: "lighter-week", ...(why ? { why } : {}) }] });
+
+    it("gives the coach the athlete's own record the guidelines are measured against, and tells them where the week departs, and that no reason was given", async () => {
+      const context = await setup();
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(context.briefOf().garmin).toMatchObject({ recent: { weeklyMinutes: [293, 195, 293, 293, 293, 293, 293, 293], biggestWeekMinutes: 293, weeksWithoutLighter: 6 } });
+      const lines = warningsOf(context.tables).filter((line) => DUE.test(line));
+      expect(lines).toEqual([expect.stringMatching(/No reason given\.$/)]);
+    });
+
+    it("shows the coach's reason for the departure beside it, and the week is kept either way", async () => {
+      const context = await setup({ reply: async () => result(departing("The race is two weeks out.")) });
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(warningsOf(context.tables).filter((line) => DUE.test(line))).toEqual([expect.stringMatching(/Reason: The race is two weeks out\.$/)]);
+      const none = await setup({ reply: async () => result(departing()) });
+      expect(await weekLayoutRequest(none.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(warningsOf(none.tables).filter((line) => DUE.test(line))).toEqual([expect.stringMatching(/No reason given\.$/)]);
+    });
+
+    it("says nothing of a lighter week once the athlete has had one: varying only their record", async () => {
+      const eased = { ...raw, garmin_activities: (raw["garmin_activities"] as { started_at: string }[]).filter((activity) => activity.started_at < "2027-01-11") };
+      const context = await setup({ export: eased });
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(warningsOf(context.tables).filter((line) => /weeks in a row/.test(line))).toEqual([]);
+    });
   });
 
   describe("a session placed as held", () => {
@@ -267,7 +302,7 @@ describe("laying out the coming week on request", () => {
   });
 
   describe("what the athlete said that the conventions read the layout against", () => {
-    const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings;
+    const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => conventions((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings);
 
     it("warns, and does not refuse, of a session that seems to ask for what they said they cannot do, in their words", async () => {
       const avoid = { ...intake, avoid: [{ label: "deep squats", slugs: ["squat"], provenance: "reported" }] };
@@ -294,7 +329,7 @@ describe("laying out the coming week on request", () => {
   describe("a week that has begun", () => {
     // On Wednesday 20 January the athlete has done 65 min of strength and 40 of swimming, so the plan's strength 125, running 90, HYROX 5 and swimming 80 leave 60, 90, 5 and 40 for the days that remain.
     const remaining = answer({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 60)], Fri: [session("run", 45, "hard")], Sat: [session("run", 45, "easy"), session("swim", 40, "easy")] });
-    const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings;
+    const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => conventions((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings);
 
     it("is read against what is left of the plan's week, so that days that match it with what they did are not warned of", async () => {
       const midweek = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(remaining) });
@@ -331,6 +366,13 @@ describe("laying out the coming week on request", () => {
 
   it("lists the figures in the coach's reasons that are in neither what it was given nor the layout", async () => {
     const { deps, tables } = await setup({ reply: async () => result(answer({}, ["Strength is 60 minutes on Monday, and 4321 across the block."])) });
+    await weekLayoutRequest(deps);
+    expect((proposals(tables)[0]!["items"] as { unmatched: string[] }[])[0]!.unmatched).toEqual(["4321"]);
+  });
+
+  it("lists the figures in the coach's reasons for a departure from a guideline that are not in what it was given, and not those that are", async () => {
+    const departing = (why: string) => JSON.stringify({ days: days(), reasons: ["Two runs, one of them hard."], departures: [{ guideline: "lighter-week", why }] });
+    const { deps, tables } = await setup({ reply: async () => result(departing("The race is in 6 weeks, and 4321 minutes are left to it.")) });
     await weekLayoutRequest(deps);
     expect((proposals(tables)[0]!["items"] as { unmatched: string[] }[])[0]!.unmatched).toEqual(["4321"]);
   });

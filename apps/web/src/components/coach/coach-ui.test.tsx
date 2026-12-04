@@ -306,7 +306,7 @@ describe("WeekLayoutCard", () => {
   it("shows the coach's reasons and what the conventions said, each as a line, and only when there are some", () => {
     const html = card();
     expect(count(html, 'data-testid="coach-layout-reason"')).toBe(2);
-    expect(count(html, 'data-testid="coach-layout-warning"')).toBe(1);
+    expect(count(html, 'data-testid="coach-layout-warning"')).toBe(3);
     const bare = card("open", { reasons: [], warnings: [], unmatched: [] });
     for (const id of ["coach-layout-reason", "coach-layout-warning", "coach-layout-unmatched"]) expect(bare).not.toContain(id);
     expect(card("open", { unmatched: ["40", "12.5"] })).toContain("40, 12.5");

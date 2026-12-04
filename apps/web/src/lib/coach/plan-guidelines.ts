@@ -1,0 +1,186 @@
+import { addDaysToYmd, daysBetweenYmd } from "../dates";
+import type { GarminModality } from "./garmin-modality";
+import { movementsOf } from "./layout-detail";
+import { DAYS } from "./plan-eval";
+import type { CatalogMovement, CoachPart } from "./session-parts";
+import type { WeekLayout } from "./week-layout";
+
+/**
+ * What coaches do, as guidelines for a layout and not rules for it: the coach may lay out a week that departs from one, and a departure is shown to the athlete with the coach's reason, or with none given (DC-K4: a default
+ * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
+ * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
+ */
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "heavy-legs";
+export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
+
+/** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
+export const WEEK_RISE_RATIO = 1.1;
+export const WEEK_RISE_WEEKS = 8;
+export const WEEK_RISE_MIN_RECORD_WEEKS = 4;
+/** A run may be this far past the longest run of the last 30 days before it is asked about: the larger of a step in minutes and a share of that run. */
+export const LONG_RUN_STEP_MINUTES = 15;
+export const LONG_RUN_STEP_SHARE = 0.3;
+export const LONG_RUN_DAYS = 30;
+/** A week is lighter when it is at most this share of the mean of the three weeks before it, and a lighter week is due after this many weeks in a row without one. */
+export const LIGHTER_SHARE = 0.8;
+export const LIGHTER_BASELINE_WEEKS = 3;
+export const LIGHTER_DUE_WEEKS = 6;
+export const MAX_HEAVY_LEG_SESSIONS = 2;
+
+export const GUIDELINES: readonly Guideline[] = [
+  {
+    id: "week-rise", basis: "practice",
+    rule: `A week comes to no more than ${WEEK_RISE_RATIO} times the biggest of the last ${WEEK_RISE_WEEKS} weeks.`,
+    source: "Friel, Fink, Bernhardt and Maffetone build about 10% a week; the sources do not say which week the 10% is added to, so the biggest recent week is an assumption. Frandsen et al., Br J Sports Med 2025 found no link between weekly jumps and injury in 5,205 runners, so this rests on practice and not on research.",
+  },
+  {
+    id: "long-run", basis: "practice",
+    rule: `The longest run is no more than ${LONG_RUN_STEP_MINUTES} min or ${LONG_RUN_STEP_SHARE * 100}% past the longest run of the last ${LONG_RUN_DAYS} days, whichever is more.`,
+    source: "Friel adds 15 to 20 min at a time to the long run; Frandsen et al., Br J Sports Med 2025 (5,205 runners): a run more than 10% past the longest of the last 30 days went with more injuries, and one more than double with the most.",
+  },
+  {
+    id: "lighter-week", basis: "practice",
+    rule: `A lighter week, at most ${(LIGHTER_SHARE * 100).toFixed(0)}% of the ${LIGHTER_BASELINE_WEEKS} weeks before it, comes at least every ${LIGHTER_DUE_WEEKS} weeks.`,
+    source: "Friel 2 to 5 weeks, Dixon 3, Fink 4, a consensus of 21 strength coaches 4 to 6 (Bell et al. 2023); they cut 20 to 50%.",
+  },
+  {
+    id: "heavy-legs", basis: "practice",
+    rule: `At most ${MAX_HEAVY_LEG_SESSIONS} sessions a week with heavy leg work, which is a main squat, hinge or Olympic lift.`,
+    source: "Wendler, Westside, Viada and HWPO keep it to 2 a week; Tactical Barbell to 1 while maintaining.",
+  },
+];
+
+export const GUIDELINE_IDS: readonly GuidelineId[] = GUIDELINES.map((guideline) => guideline.id);
+export const isGuidelineId = (value: unknown): value is GuidelineId => typeof value === "string" && (GUIDELINE_IDS as readonly string[]).includes(value);
+
+/** The coach's reason for laying out a week that departs from a guideline. */
+export type Departure = { guideline: GuidelineId; why: string };
+export const MAX_DEPARTURE_CHARS = 200;
+
+/** One session of the athlete's record: the day it was on where they live, its kind and its minutes. */
+export type HistorySession = { day: string; modality: GarminModality; minutes: number };
+
+/** What counts as training in a week's load: a walk and what the watch could not name do not. */
+const LOADED = new Set<GarminModality>(["run", "bike", "swim", "row", "strength", "hyrox", "class"]);
+
+const minutesIn = (history: readonly HistorySession[], from: string, until: string): number =>
+  history.reduce((sum, entry) => (LOADED.has(entry.modality) && entry.minutes > 0 && entry.day >= from && entry.day < until ? sum + entry.minutes : sum), 0);
+
+const weekTotal = (history: readonly HistorySession[], weekStart: string): number => minutesIn(history, weekStart, addDaysToYmd(weekStart, 7));
+const mean = (values: readonly number[]): number => values.reduce((sum, value) => sum + value, 0) / values.length;
+
+/** The first day the layout can have a session on: today when the week has begun, else the week's first day. */
+const startOf = (weekStart: string, today: string): string => (today > weekStart ? today : weekStart);
+
+/** The totals of the complete weeks before `weekStart`, oldest first. */
+function priorWeeks(history: readonly HistorySession[], weekStart: string, count: number): number[] {
+  return Array.from({ length: count }, (_, index) => weekTotal(history, addDaysToYmd(weekStart, -7 * (count - index))));
+}
+
+/** Whether a week of `total` minutes is a lighter one against the weeks before it. */
+const isLighter = (total: number, before: readonly number[]): boolean => total <= LIGHTER_SHARE * mean(before);
+
+/**
+ * How many weeks in a row before `weekStart` were not a lighter week. When the record ends before a lighter week is found, the count is what the record shows (at least that many), and is given only once it is enough for a lighter week to be
+ * due; before that it is null, since it cannot be said.
+ */
+export function weeksWithoutLighterBefore(history: readonly HistorySession[], weekStart: string): number | null {
+  const first = history.reduce<string | null>((earliest, entry) => (earliest === null || entry.day < earliest ? entry.day : earliest), null);
+  if (first === null) return null;
+  let count = 0;
+  for (let back = 1; back <= LIGHTER_DUE_WEEKS + 6; back++) {
+    const start = addDaysToYmd(weekStart, -7 * back);
+    if (first > addDaysToYmd(start, -7 * LIGHTER_BASELINE_WEEKS)) return count >= LIGHTER_DUE_WEEKS - 1 ? count : null;
+    if (isLighter(weekTotal(history, start), priorWeeks(history, start, LIGHTER_BASELINE_WEEKS))) return count;
+    count++;
+  }
+  return count;
+}
+
+/** The longest session of a kind in the `days` before `from`, or null when there is none. */
+function longestBefore(history: readonly HistorySession[], modality: GarminModality, from: string, days: number): number | null {
+  const since = addDaysToYmd(from, -days);
+  const found = history.filter((entry) => entry.modality === modality && entry.minutes > 0 && entry.day >= since && entry.day < from).map((entry) => entry.minutes);
+  return found.length > 0 ? Math.max(...found) : null;
+}
+
+/** The athlete's own recent record that the guidelines are measured against, for the coach to lay the week out by. */
+export type RecentFacts = { weeklyMinutes: number[]; biggestWeekMinutes: number; longestRunMinutes: number | null; weeksWithoutLighter: number | null };
+
+export function recentFacts(history: readonly HistorySession[], weekStart: string, today: string): RecentFacts | null {
+  if (history.length === 0) return null;
+  const weeks = priorWeeks(history, weekStart, WEEK_RISE_WEEKS).map(Math.round);
+  return {
+    weeklyMinutes: weeks,
+    biggestWeekMinutes: Math.max(...weeks),
+    longestRunMinutes: longestBefore(history, "run", startOf(weekStart, today), LONG_RUN_DAYS),
+    weeksWithoutLighter: weeksWithoutLighterBefore(history, weekStart),
+  };
+}
+
+export type Finding = { id: GuidelineId; text: string; /** Set by someone else, so the coach's reason does not apply to it. */ held: boolean };
+
+const round = (value: number): number => Math.round(value);
+const times = (ratio: number): string => (Math.round(ratio * 10) / 10).toFixed(1);
+
+/**
+ * Where a layout departs from the guidelines, measured against the athlete's own record. Each finding says both figures and what coaches do, and nothing of what the athlete should do. The days of the week that have gone by are
+ * counted from the record, since the layout holds none of them. Nothing is found when there is no record, or when what a guideline needs is not in it.
+ */
+export function guidelineFindings(layout: WeekLayout, input: { history: readonly HistorySession[]; today: string; catalog?: readonly CatalogMovement[] }): Finding[] {
+  const { history, today } = input;
+  if (history.length === 0) return [];
+  const out: Finding[] = [];
+  const from = startOf(layout.weekStart, today);
+  const sessions = DAYS.flatMap((day, index) => layout.days[day].map((session) => ({ day, date: addDaysToYmd(layout.weekStart, index), session })));
+
+  const laid = sessions.reduce((sum, { session }) => (session.modality === "mobility" ? sum : sum + session.minutes), 0);
+  const total = minutesIn(history, layout.weekStart, from) + laid;
+  const before = priorWeeks(history, layout.weekStart, WEEK_RISE_WEEKS);
+  const biggest = Math.max(...before);
+  const first = history.reduce((earliest, entry) => (entry.day < earliest ? entry.day : earliest), history[0]!.day);
+  if (laid > 0 && first <= addDaysToYmd(layout.weekStart, -7 * WEEK_RISE_MIN_RECORD_WEEKS)) {
+    if (biggest <= 0) out.push({ id: "week-rise", held: false, text: `The week comes to ${round(total)} min, and nothing is on record for the last ${WEEK_RISE_WEEKS} weeks to compare it with.` });
+    else if (total > WEEK_RISE_RATIO * biggest) out.push({ id: "week-rise", held: false, text: `The week comes to ${round(total)} min, ${times(total / biggest)} times the biggest of the last ${WEEK_RISE_WEEKS} weeks, ${round(biggest)} min. Coaches build about 10% a week.` });
+  }
+
+  const runs = sessions.filter(({ session }) => session.modality === "run").sort((a, b) => (a.date < b.date ? -1 : 1));
+  const flagged: { minutes: number; held: boolean; text: string }[] = [];
+  runs.forEach(({ session, date }, index) => {
+    const earlier = runs.slice(0, index).filter((run) => daysBetweenYmd(run.date, date) <= LONG_RUN_DAYS).map((run) => run.session.minutes);
+    const recorded = longestBefore(history, "run", date <= from ? from : date, LONG_RUN_DAYS);
+    const prior = Math.max(recorded ?? 0, ...earlier);
+    const held = session.held === true;
+    if (prior <= 0) flagged.push({ minutes: session.minutes, held, text: `Running: ${session.minutes} min, and no run on record in the last ${LONG_RUN_DAYS} days to compare it with.` });
+    else if (session.minutes > prior + Math.max(LONG_RUN_STEP_MINUTES, LONG_RUN_STEP_SHARE * prior)) {
+      flagged.push({ minutes: session.minutes, held, text: `Running: ${session.minutes} min, against your longest of ${round(prior)} min in the last ${LONG_RUN_DAYS} days. Coaches add 15 to 20 min at a time.` });
+    }
+  });
+  if (flagged.length > 0) {
+    const worst = flagged.reduce((a, b) => (b.minutes > a.minutes ? b : a));
+    out.push({ id: "long-run", held: worst.held, text: worst.text });
+  }
+
+  const streak = weeksWithoutLighterBefore(history, layout.weekStart);
+  if (streak !== null && streak + 1 >= LIGHTER_DUE_WEEKS && !isLighter(total, before.slice(-LIGHTER_BASELINE_WEEKS))) {
+    out.push({ id: "lighter-week", held: false, text: `${streak + 1} weeks in a row without a lighter one, this week included. Coaches plan a lighter week every 3 to 6 weeks.` });
+  }
+
+  if (input.catalog) {
+    const pattern = new Map(input.catalog.map((entry) => [entry.slug, entry.pattern]));
+    const heavy = (parts: readonly CoachPart[]): boolean => movementsOf(parts).some((movement) => movement.role === "main" && ["squat", "hinge", "olympic"].includes(pattern.get(movement.slug) ?? ""));
+    const days = sessions.filter(({ session }) => session.modality === "strength" && session.parts !== undefined && heavy(session.parts)).map(({ day }) => day);
+    if (days.length > MAX_HEAVY_LEG_SESSIONS) out.push({ id: "heavy-legs", held: false, text: `${days.length} sessions with heavy leg work (${days.join(", ")}). Coaches keep it to ${MAX_HEAVY_LEG_SESSIONS} a week.` });
+  }
+  return out;
+}
+
+/** A finding as the athlete is shown it: the figures and, unless someone else sets the session, the coach's reason for the departure or that none was given. */
+export function findingLine(finding: Finding, departures: readonly Departure[]): string {
+  if (finding.held) return finding.text;
+  const reason = departures.find((entry) => entry.guideline === finding.id)?.why;
+  return `${finding.text} ${reason ? `Reason: ${reason}` : "No reason given."}`;
+}
+
+/** The guidelines as the coach is told them: one line each, with the id its departure is given under. */
+export const guidelineLines = (): string[] => GUIDELINES.map((guideline) => `${guideline.id}: ${guideline.rule}`);

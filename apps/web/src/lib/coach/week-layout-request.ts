@@ -21,6 +21,7 @@ import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
 import { swimPlanWeek, withSwimPlan } from "./swim-plan";
 import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
+import { recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
 import type { Ask } from "./week-run";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
@@ -117,6 +118,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   }
   const unavailable = mergeUnavailable(head.unavailable, athlete.unavailable);
   const sessions = fusedSessionsWithSources(raw, watchRulesFromIntake(state.intake));
+  // The athlete's sessions from the watch and the app, which the week is read against what coaches do (`plan-guidelines.ts`): both the coach and the checks have the same record.
+  const history: HistorySession[] = sessions.map(({ day, modality, minutes }) => ({ day, modality, minutes }));
   const lastWeek = acceptedVsLived(live, addDaysToYmd(weekStart, -7), sessions, today, raw);
   const conversation = await conversationFor(deps.store, deps.replies, deps.timezone);
   // What they did on the days gone by, with what each session held, for the card. The coach is given each session with its kind and minutes, the exercises and sets of a strength or HYROX session and the figures of a cardio session: without them it cannot tell what a day already covered.
@@ -140,6 +143,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake) } } : {}),
       ...(swimPlan ? { swimPlan } : {}),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart), soFar, lastWeek, conversation,
+      recent: recentFacts(history, weekStart, today),
       lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
     }),
   }, { granted: true, garmin: true });
@@ -165,7 +169,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     // The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
     const checked = checkLayout(withSwimPlan(read.draft, swimPlan), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
-      catalog, requireDetail: true, lastDone,
+      catalog, requireDetail: true, lastDone, history,
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
     });
     if (!checked.ok) {
@@ -183,7 +187,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     // Figures in the reasons that are in neither what the coach was given nor the layout itself, for the athlete to look at; the coach's own earlier words are not a source, and nor is the catalog, whose slugs carry numbers of their own.
     const given = JSON.parse(withoutCoachsWords(prepared.body)) as Record<string, unknown>;
     delete given["catalog"];
-    const unmatched = numbersNotGiven({ summary: checked.layout.reasons.join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, layout: checked.layout.days }));
+    const unmatched = numbersNotGiven({ summary: [...checked.layout.reasons, ...(read.draft.departures ?? []).map((departure) => departure.why)].join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, layout: checked.layout.days }));
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
     const done = doneBeforeOf(doneSoFar, weekStart, today);
     const stored = await deps.replies.keepWeek({
