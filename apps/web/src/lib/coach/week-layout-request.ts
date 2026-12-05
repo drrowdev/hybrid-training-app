@@ -20,10 +20,9 @@ import type { ReplyStore, StoredWeekProposal } from "./reply-store";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
 import { swimPlanWeek, withSwimPlan } from "./swim-plan";
-import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
+import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
-import type { Ask } from "./week-run";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 export type WeekRequestDeps = {
@@ -49,6 +48,9 @@ export type WeekRequestDeps = {
 
 /** The layouts kept, newest first up to a year of weeks, are read for the week asked for and the week before it. */
 const READ_LIMIT = 50;
+
+/** A layout takes about a minute to write: the coach is asked a second time only when this much of the request is left, so that the second answer can finish inside it. */
+export const RETRY_MIN_MS = 75_000;
 
 /**
  * Lays out the plan's first week, day by day, for the athlete the store is for, and keeps it for them to accept or decline. Nothing is read or asked unless the athlete has a coach and has chosen to share. It is asked of the
@@ -151,33 +153,52 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   // What the call costs is counted as it is billed, and not from what comes back: a layout that was paid for and then refused has a cost and no result.
   let billed = 0;
   const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
-  const asked: Ask = (call) => (deps.ask ?? askCoach)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, left) }, call, { ledger });
-  try {
-    let result: CoachResult;
-    try {
-      result = await asked({ system: WEEK_LAYOUT_SYSTEM, task: WEEK_LAYOUT_TASK, prepared, day: today });
-    } catch (error) {
-      await deps.replies.keepCost(billed, "week").catch(() => undefined);
-      return { status: 200, body: { kind: "failed", code: error instanceof CoachProviderError ? error.code : "error" } };
-    }
-    const costUsd = Math.max(result.costUsd, billed);
-    const read = parseWeekLayout(result.text);
-    if (!("draft" in read)) {
-      await deps.replies.keepCost(costUsd, "week").catch(() => undefined);
-      return { status: 200, body: { kind: "failed", code: "not_read" } };
-    }
-    // The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
+  const asked = (task: string, timeLeft: number): Promise<CoachResult> => (deps.ask ?? askCoach)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, { system: WEEK_LAYOUT_SYSTEM, task, prepared, day: today }, { ledger });
+  // An answer as the application takes it: read, and held to what the athlete stated and to what can be built. The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
+  const judge = (text: string) => {
+    const read = parseWeekLayout(text);
+    if (!("draft" in read)) return { ok: false as const, code: "not_read" as const, reasons: read.errors };
     const checked = checkLayout(withSwimPlan(read.draft, swimPlan), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
     });
-    if (!checked.ok) {
-      // What the checks refused it for is the one thing the athlete is not told, so it is the record: the days and causes, never the athlete's words.
-      console.error(JSON.stringify({ event: "coach_week_refused", reasons: checked.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
-      await deps.replies.keepCost(costUsd, "week").catch(() => undefined);
-      return { status: 200, body: { kind: "refused" } };
+    return checked.ok ? { ok: true as const, draft: read.draft, checked } : { ok: false as const, code: "refused" as const, reasons: checked.reasons };
+  };
+  // What an answer was not used for is the one thing the athlete is not told, so it is the record: the days and causes, never the athlete's words.
+  const record = (reasons: readonly string[], attempt: number) => console.error(JSON.stringify({ event: "coach_week_refused", attempt, reasons: reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
+  try {
+    let result: CoachResult;
+    try {
+      result = await asked(WEEK_LAYOUT_TASK, left);
+    } catch (error) {
+      await deps.replies.keepCost(billed, "week").catch(() => undefined);
+      return { status: 200, body: { kind: "failed", code: error instanceof CoachProviderError ? error.code : "error" } };
     }
+    let judged = judge(result.text);
+    let answered = result.costUsd;
+    if (!judged.ok) {
+      record(judged.reasons, 1);
+      // The coach now and then writes what cannot be built (a movement that is not in the catalog, a load in a form the app does not take). It is asked once more with what was wrong, when the request has the time for a layout, and the answer is held to the same checks:
+      // nothing is repaired in code. If the second try cannot be had or is no better, the first answer's outcome stands, and both calls are paid for.
+      const remaining = REQUEST_BUDGET_MS - (Date.now() - started);
+      if (remaining >= RETRY_MIN_MS) {
+        try {
+          result = await asked(retryTask(judged.reasons), remaining);
+          answered += result.costUsd;
+          judged = judge(result.text);
+          if (!judged.ok) record(judged.reasons, 2);
+        } catch {
+          // The first answer's outcome stands.
+        }
+      }
+    }
+    const costUsd = Math.max(answered, billed);
+    if (!judged.ok) {
+      await deps.replies.keepCost(costUsd, "week").catch(() => undefined);
+      return judged.code === "not_read" ? { status: 200, body: { kind: "failed", code: "not_read" } } : { status: 200, body: { kind: "refused" } };
+    }
+    const { draft, checked } = judged;
     // The plan was read before the model was asked, and the athlete may have changed it, or turned sharing off, since: a layout of a week that is not the plan's now is paid for and not kept.
     const now = await deps.store.state();
     if (!now || !now.shared || !now.roadmap || weekBasisOf(headOf(now.roadmap.roadmap)) !== basis) {
@@ -187,7 +208,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     // Figures in the reasons that are in neither what the coach was given nor the layout itself, for the athlete to look at; the coach's own earlier words are not a source, and nor is the catalog, whose slugs carry numbers of their own.
     const given = JSON.parse(withoutCoachsWords(prepared.body)) as Record<string, unknown>;
     delete given["catalog"];
-    const unmatched = numbersNotGiven({ summary: [...checked.layout.reasons, ...(read.draft.departures ?? []).map((departure) => departure.why)].join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, layout: checked.layout.days }));
+    const unmatched = numbersNotGiven({ summary: [...checked.layout.reasons, ...(draft.departures ?? []).map((departure) => departure.why)].join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, layout: checked.layout.days }));
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
     const done = doneBeforeOf(doneSoFar, weekStart, today);
     const stored = await deps.replies.keepWeek({

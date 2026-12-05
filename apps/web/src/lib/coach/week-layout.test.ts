@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { PARTS_RULE_WITH_SPECIALISTS } from "./coach-prompts";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
-import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
+import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
 import { intake, roadmap } from "./reply-fixtures";
 import { withSwimPlan } from "./swim-plan";
 import { GUIDELINES, type HistorySession } from "./plan-guidelines";
@@ -580,6 +580,17 @@ describe("what the coach is given of the week", () => {
     expect(week.lastWeek).toEqual(lastWeek);
     expect(week.conversation).toEqual(conversation);
     expect(trainingOf(weekLayoutBrief({ ...input, lastWeek: null, conversation: null }))).not.toHaveProperty("lastWeek");
+  });
+
+  it("tells the coach, when it is asked again, what was wrong with its last answer, in the checks' own words and no more than a few of them", () => {
+    expect(retryTask(["Mon session 2: unknown_slug: scap-pull-up"])).toBe(`${WEEK_LAYOUT_TASK} Your last answer could not be used: Mon session 2: unknown_slug: scap-pull-up. Lay the week out again so that none of this is so.`);
+    expect(retryTask(["The layout has no days.", "The reply is not valid JSON."])).toContain("The layout has no days; The reply is not valid JSON.");
+    const many = retryTask(Array.from({ length: 12 }, (_, index) => `Reason ${index}`));
+    expect(many).toContain("Reason 5");
+    expect(many).not.toContain("Reason 6");
+    const long = retryTask(["x".repeat(500)]);
+    expect(long).toContain("x".repeat(160));
+    expect(long).not.toContain("x".repeat(161));
   });
 
   it("asks for what the coach decides and does not write a week for it, and names no program, no sleep and no heart measure to use", () => {
