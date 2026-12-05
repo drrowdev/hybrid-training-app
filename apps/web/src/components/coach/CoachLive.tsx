@@ -9,7 +9,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, editOutcomeOf, outcomeOf, replyOutcomeOf, swimOutcomeOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, weekOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
+import { applyOutcomeOf, editOutcomeOf, outcomeOf, replyOutcomeOf, swimOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, weekOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
 import { liveThread, type LiveNotice } from "./live-thread";
 
 /** How often the page asks for what the coach has kept while a note is being written and this device did not ask for it. */
@@ -171,6 +171,15 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     if (outcome.refresh) refresh();
   };
 
+  // The week of swims just ended is given an effort, the question is put aside, or the module's recommendation for the week ahead is decided: the thread is read again, and the card is no longer in it.
+  const swimProgression = async (body: Record<string, unknown>): Promise<void> => {
+    setNotice(null);
+    const answer = await post("/api/coach/swim/progression", body);
+    const outcome = swimProgressionOutcomeOf(answer.status, answer.body);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.refresh) refresh();
+  };
+
   const notNow = (proposalId: string): void => {
     setClosed((current) => new Map(current).set(proposalId, "dismissed"));
     dismissCoachReply(proposalId).then(refresh, () => {
@@ -205,6 +214,9 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onEdit: edit,
         onRecordSwim: (activityId, workoutId, rpe) => swimResult(swimResultRequestOf({ action: "record", activityId, workoutId, rpe })),
         onDeclineSwim: (activityId) => swimResult(swimResultRequestOf({ action: "decline", activityId })),
+        onSwimEffort: (planId, week, rpe) => swimProgression(swimProgressionRequestOf({ action: "effort", planId, week, rpe })),
+        onSwimEffortSkip: (planId, week) => swimProgression(swimProgressionRequestOf({ action: "skip", planId, week })),
+        onSwimDecide: (planId, proposalId, choice) => swimProgression(swimProgressionRequestOf({ action: choice, planId, proposalId })),
         onDismissSuggestion: (noteId) => {
           setDismissed((current) => new Set(current).add(noteId));
           void dismissCoachSuggestion(noteId);

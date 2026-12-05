@@ -1,5 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
-import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, swimAskView, swimPlanView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
+import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, swimAskView, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
@@ -7,6 +7,7 @@ import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, Sto
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
 import { swimStartOf } from "./swim-choice";
 import type { SwimResultCandidate } from "./swim-result-match";
+import type { SwimProgressionFacts } from "./swim-progression";
 import type { ToldRun } from "./told-runs";
 import { acceptedLayoutOf, weekBasisOf, type WeekLayout } from "./week-layout";
 import type { Modality } from "./plan-eval";
@@ -122,6 +123,8 @@ export type CoachPageInput = {
   swimWritable?: boolean;
   /** The watch swims the athlete can record as swims of their swimming plan: each is offered as a card. */
   swimResults?: readonly SwimResultCandidate[];
+  /** The week of swims just ended: the question about its effort, or the swimming module's recommendation for the week ahead. Shown as a card; none when this is not given. */
+  swimProgression?: SwimProgressionFacts | null;
   /** The name of a movement from its slug, for a layout's exercises: the catalog's display name; a readable form of the slug when it is not given or has none. */
   movementName?: MovementName;
   /** The runs the athlete told the coach that someone else sets, shown on the run of their day in a layout of the week. */
@@ -350,6 +353,8 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   // The watch swims the athlete can record as swims of their plan, the newest first.
   const swimResults = [...(input.swimResults ?? [])].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (enabled && swimResults.length > 0) groups.push({ at: NOW, items: swimResults.map((candidate): ThreadItem => ({ kind: "swim-result", id: `swim-result-${candidate.activityId}`, result: swimResultView(candidate, labels.day) })) });
+  // The week of swims just ended, with the question about its effort or what the swimming module recommends for the week ahead.
+  if (enabled && input.swimProgression) groups.push({ at: NOW, items: [{ kind: "swim-progression", id: `swim-progression-${input.swimProgression.planId}-${input.swimProgression.week}`, progression: swimProgressionView(input.swimProgression, labels.day) }] });
   if (failed) groups.push({ at: NOW, items: [{ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) }] });
   else if (limitReached && enabled) groups.push({ at: NOW, items: [{ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) }] });
   else if (overdue && !writing) groups.push({ at: NOW, items: [{ kind: "notice", id: "overdue", tone: "plain", text: NOTE_OVERDUE }] });

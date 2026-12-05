@@ -260,6 +260,43 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByTestId("coach-swim-result")).toHaveCount(1, { timeout: 5_000 });
   });
 
+  test("the week's swims card reads on a phone: nothing runs off the side, the effort and the buttons can be hit with a thumb and sit above the composer and the tab bar, in both of its states", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-effort`);
+    const card = page.getByTestId("coach-swim-progression");
+    await expect(card).toBeVisible();
+    await expect(async () => {
+      expect(await faults(page, "coach-swim-progression")).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+
+    const above = async (...buttons: ReturnType<Page["getByTestId"]>[]) => {
+      await buttons[0]!.evaluate((node) => node.scrollIntoView({ block: "center" }));
+      await expect(async () => {
+        const bar = (await page.getByTestId("bottom-tabbar").boundingBox())!;
+        const composer = (await page.getByTestId("coach-composer").boundingBox())!;
+        for (const button of buttons) {
+          const box = (await button.boundingBox())!;
+          expect(box.y + box.height).toBeLessThanOrEqual(Math.min(bar.y, composer.y));
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+        }
+      }).toPass({ timeout: 5_000 });
+    };
+    await above(card.getByTestId("coach-swim-progression-save"), card.getByTestId("coach-swim-progression-skip"));
+
+    const seven = card.getByTestId("coach-swim-progression-effort-7");
+    await until(() => seven.click(), () => expect(seven).toHaveAttribute("aria-pressed", "true", { timeout: 1_000 }));
+    await card.getByTestId("coach-swim-progression-save").click();
+    await expect(card).toHaveAttribute("data-kind", "proposal", { timeout: 5_000 });
+    await expect(async () => {
+      expect(await faults(page, "coach-swim-progression")).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+    await above(card.getByTestId("coach-swim-progression-apply"), card.getByTestId("coach-swim-progression-keep"));
+    await card.getByTestId("coach-swim-progression-apply").click();
+    await expect(card).toHaveCount(0, { timeout: 5_000 });
+  });
+
   test("the questions the coach asks about the swims can be answered with a thumb, and an answer quotes its question", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");

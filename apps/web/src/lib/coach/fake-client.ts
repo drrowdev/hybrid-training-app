@@ -82,7 +82,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
       not(column: string, operator: string, value: null) { filters.push((row) => (operator === "is" && value === null ? valueAt(row, column) != null : true)); return api; },
       gte(column: string, value: string) { filters.push((row) => String(row[column]) >= value); return api; },
       in(column: string, values: unknown[]) { filters.push((row) => values.includes(row[column])); return api; },
-      order(column: string, options: { ascending: boolean }) { order = { column, ascending: options.ascending }; return api; },
+      order(column: string, options: { ascending: boolean } = { ascending: true }) { order = { column, ascending: options.ascending }; return api; },
       limit(n: number) { limit = n; return api; },
       single() { one = "single"; return api; },
       maybeSingle() { one = "maybe"; return api; },

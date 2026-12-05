@@ -11,6 +11,7 @@ import { coachPageOf } from "@/lib/coach/page-model";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
 import { swimAskAnswered } from "@/lib/coach/swim-ask";
+import { effortsAsked, swimProgressionRead } from "@/lib/coach/swim-progression-read";
 import { swimResultCandidates } from "@/lib/coach/swim-result-match";
 import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
 import { sharedSeedCatalog } from "@/lib/coach/seed-catalog";
@@ -53,6 +54,12 @@ export default async function CoachRoute() {
       .then((facts) => (facts ? swimResultCandidates({ ...facts, today }) : []))
       .catch(() => { console.error(JSON.stringify({ event: "coach_swim_results_read_failed" })); return []; })
     : [];
+  // The week of swims just ended: asked about once, and then the swimming module's recommendation for the week ahead. Read only where writing is switched on, since it could not be applied without it.
+  const swimProgression = state?.shared && swimWritable
+    ? await swimProgressionRead(supabase, user.id, effortsAsked(replies, new Date()))
+      .then((read) => read?.facts ?? null)
+      .catch(() => { console.error(JSON.stringify({ event: "coach_swim_progression_read_failed" })); return null; })
+    : null;
   // So are the workouts they told the coach, and what came of saving them, and what they can put back or have.
   const [logProposals, saved, undoable, undone] = await Promise.all([
     replies.logProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_log_read_failed" })); return []; }),
@@ -79,6 +86,7 @@ export default async function CoachRoute() {
     swimAskAnswered: swimAskIsAnswered,
     swimWritable,
     swimResults,
+    swimProgression,
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
     weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog) : true),
     weekConflicts: (layout) => (state?.roadmap ? layoutConflicts(layout, headOf(state.roadmap.roadmap), state.intake, today) : []),

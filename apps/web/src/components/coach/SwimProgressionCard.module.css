@@ -1,0 +1,121 @@
+.card { padding: 16px 18px 18px; }
+
+.verdict {
+  margin: 12px 0 0;
+  font: 600 15px var(--cp-font-sans);
+}
+
+.swims {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font: 500 14px var(--cp-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.effort { display: grid; gap: 8px; margin-top: 16px; }
+.efforts {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.chip {
+  min-height: 44px;
+  border: 1px solid var(--cp-border);
+  border-radius: 10px;
+  background: var(--cp-surface);
+  color: var(--cp-text);
+  font: 600 15px var(--cp-font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.chip[aria-pressed="true"] {
+  border-color: var(--cp-accent);
+  background: var(--cp-accent);
+  color: var(--cp-accent-fg);
+}
+.chip:focus-visible {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: 2px;
+}
+.chip:disabled { cursor: default; opacity: 0.6; }
+
+/* what the recommendation rests on: each fact with where it comes from */
+.facts {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.fact {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--cp-border);
+}
+.fact:first-child { border-top: 0; padding-top: 0; }
+.factLabel {
+  font: 500 12.5px var(--cp-font-sans);
+  color: var(--cp-text-muted);
+}
+.factValue {
+  min-width: 0;
+  font-size: 14.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.fact[data-basis="default"] .factValue {
+  font-weight: 400;
+  color: var(--cp-text-soft);
+}
+.basis {
+  justify-self: end;
+  padding: 1px 7px;
+  border: 1px solid var(--cp-border-strong);
+  border-radius: 999px;
+  font: 500 10px var(--cp-font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cp-text-soft);
+  white-space: nowrap;
+}
+.fact[data-basis="default"] .basis {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--cp-warning) 60%, transparent);
+  background: color-mix(in srgb, var(--cp-warning) 12%, transparent);
+  color: var(--cp-text);
+}
+
+.changes {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.change {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 12px;
+  min-height: 44px;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid var(--cp-border);
+  border-left: 3px solid var(--m-swim);
+  border-radius: 8px;
+  background: var(--cp-bg-elevated);
+}
+.when {
+  font: 500 11.5px var(--cp-font-mono);
+  white-space: nowrap;
+  color: var(--cp-text-muted);
+}
+.total {
+  font: 600 13px var(--cp-font-mono);
+  font-variant-numeric: tabular-nums;
+}

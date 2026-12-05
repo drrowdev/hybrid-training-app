@@ -149,6 +149,49 @@ test.describe("@desktop coach page", () => {
     await expect(page.getByTestId("coach-thread").getByText("Swim recorded.")).toHaveCount(1);
   });
 
+  test("the week's swims are given one effort, the recommendation for the week ahead follows, and applying it leaves the conversation; Not now and Keep as planned leave it without a change", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-effort`);
+    const card = page.getByTestId("coach-swim-progression");
+    await expect(card).toHaveCount(1);
+    await expect(card).toHaveAttribute("data-kind", "effort");
+    await expect(card.getByTestId("coach-swim-progression-swims").locator("li")).toHaveCount(3);
+    await expect(card.locator('[data-testid^="coach-swim-progression-effort-"]')).toHaveCount(10);
+    const save = card.getByTestId("coach-swim-progression-save");
+    await expect(save).toBeDisabled();
+
+    const five = card.getByTestId("coach-swim-progression-effort-5");
+    await until(() => five.click(), () => expect(five).toHaveAttribute("aria-pressed", "true", { timeout: 1_000 }));
+    await expect(save).toBeEnabled();
+    await five.click();
+    await expect(save).toBeDisabled();
+    await five.click();
+    await save.click();
+
+    await expect(card).toHaveAttribute("data-kind", "proposal", { timeout: 5_000 });
+    await expect(card.getByTestId("coach-swim-progression-verdict")).toContainText("Add to the week of");
+    await expect(card.getByTestId("coach-swim-progression-fact")).toHaveCount(3);
+    await expect(card.getByTestId("coach-swim-progression-changes").locator("li")).toHaveCount(3);
+    await card.getByTestId("coach-swim-progression-apply").click();
+    await expect(card).toHaveCount(0, { timeout: 5_000 });
+    await expect(page.getByTestId("coach-thread").getByText("Next week's swims updated.")).toBeVisible();
+
+    await page.goto(`${PREVIEW}?state=swim-effort`);
+    await until(() => page.getByTestId("coach-swim-progression-skip").click(), () => expect(card).toHaveCount(0, { timeout: 2_000 }));
+
+    await page.goto(`${PREVIEW}?state=swim-progress`);
+    await until(() => page.getByTestId("coach-swim-progression-keep").click(), () => expect(card).toHaveCount(0, { timeout: 2_000 }));
+    await expect(page.getByTestId("coach-thread").getByText("Next week's swims updated.")).toHaveCount(0);
+  });
+
+  test("a week that stays as planned has one button, and no changes", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-hold`);
+    const card = page.getByTestId("coach-swim-progression");
+    await expect(card.getByTestId("coach-swim-progression-verdict")).toContainText("as planned");
+    await expect(card.getByTestId("coach-swim-progression-changes")).toHaveCount(0);
+    await expect(card.getByTestId("coach-swim-progression-keep")).toHaveCount(0);
+    await until(() => card.getByTestId("coach-swim-progression-apply").click(), () => expect(card).toHaveCount(0, { timeout: 2_000 }));
+  });
+
   test("answering a swim question quotes it, and the reply goes under it", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");
