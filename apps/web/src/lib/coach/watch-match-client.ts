@@ -21,3 +21,21 @@ export function linkedIn(body: unknown): number {
   const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
   return (answer.kind === "matched" ? count(answer.linked) : 0) + (answer.kind === "matched" || answer.kind === "none" ? count(answer.swims) : 0);
 }
+
+type Visibility = Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState">;
+
+/**
+ * Asks now, and again each time the app is returned to after being away, which a tab left open for days is: asking is once in {@link ASK_EVERY_MS} for a tab, so coming back sooner asks nothing. `show` is called when the answer says something was
+ * marked done or recorded. Returns what stops it asking and showing.
+ */
+export function askWhenOpened(deps: { storage: Pick<Storage, "getItem" | "setItem">; now: () => number; page: Visibility; post: () => Promise<unknown>; show: () => void }): () => void {
+  let live = true;
+  const ask = () => {
+    if (!dueToAsk(deps.storage, deps.now())) return;
+    deps.post().then((body) => { if (live && linkedIn(body) > 0) deps.show(); }).catch(() => undefined);
+  };
+  const returned = () => { if (deps.page.visibilityState === "visible") ask(); };
+  ask();
+  deps.page.addEventListener("visibilitychange", returned);
+  return () => { live = false; deps.page.removeEventListener("visibilitychange", returned); };
+}

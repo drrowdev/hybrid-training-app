@@ -11,6 +11,9 @@ export type GarminSyncStatus = "ok" | "key_missing" | "key_rejected" | "rate_lim
 
 export interface GarminState {
   lastActivityAt: string | null;
+  /** When the last run ended and how, so that a caller can leave a sync that has just run alone. Absent from a store that does not keep them. */
+  lastRunAt?: string | null;
+  lastStatus?: GarminSyncStatus | null;
 }
 
 export interface GarminStore {

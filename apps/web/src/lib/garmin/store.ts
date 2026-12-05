@@ -4,7 +4,7 @@
  */
 import type { createAdmin } from "@/lib/supabase/server";
 import type { ActivityRow } from "./parse";
-import type { GarminState, GarminStore } from "./sync";
+import type { GarminState, GarminStore, GarminSyncStatus } from "./sync";
 
 type Admin = ReturnType<typeof createAdmin>;
 const CHUNK = 100;
@@ -17,9 +17,9 @@ export function garminStore(admin: Admin, userId: string): GarminStore {
   return {
     async state(): Promise<GarminState | null> {
       const { data, error } = await admin
-        .from("garmin_sync_state").select("last_activity_at").eq("user_id", userId).maybeSingle();
+        .from("garmin_sync_state").select("last_activity_at, last_run_at, last_status").eq("user_id", userId).maybeSingle();
       check(error, "garmin_sync_state");
-      return data ? { lastActivityAt: data.last_activity_at ?? null } : null;
+      return data ? { lastActivityAt: data.last_activity_at ?? null, lastRunAt: data.last_run_at ?? null, lastStatus: (data.last_status as GarminSyncStatus | null) ?? null } : null;
     },
 
     async saveActivities(rows: ActivityRow[]): Promise<void> {

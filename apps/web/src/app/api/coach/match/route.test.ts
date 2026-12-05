@@ -5,6 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const runMatch = vi.fn();
 const recordClearSwims = vi.fn();
+const order: string[] = [];
+const syncOwnerGarmin = vi.fn<(input: { env: unknown; userId: string; client: (apiKey: string) => unknown; store: unknown; minGapMs?: number; budgetMs?: number }) => Promise<unknown>>(async () => { order.push("sync"); return { ok: true, synced: true }; });
+const garminStore = vi.fn<(client: unknown, userId: string) => unknown>(() => ({ marker: "garmin store" }));
+const createGarminClient = vi.fn((options: { apiKey: string }) => ({ marker: "garmin client", ...options }));
 const matchWriter = vi.fn<(client: unknown, userId: string, logger: unknown) => unknown>(() => ({ marker: "writer" }));
 const workoutWriter = vi.fn<(client: unknown, userId: string, actions: unknown) => unknown>(() => ({ marker: "logger" }));
 const swimResultWriter = vi.fn<(client: unknown, userId: string, actions: unknown) => unknown>(() => ({ marker: "swim-writer" }));
@@ -18,6 +22,9 @@ vi.mock("@/lib/supabase/server", () => ({ createAdmin: () => ({ marker: "admin" 
 vi.mock("@/lib/coach/coach-store", () => ({ coachStore: () => ({ state: async () => null }) }));
 vi.mock("@/lib/coach/reply-store", () => ({ replyStore: () => ({ marker: "replies" }) }));
 vi.mock("@/lib/coach/watch-match-run", () => ({ runMatch }));
+vi.mock("@/lib/garmin/owner-sync", async (importActual) => ({ ...(await importActual<typeof import("@/lib/garmin/owner-sync")>()), syncOwnerGarmin }));
+vi.mock("@/lib/garmin/store", () => ({ garminStore }));
+vi.mock("@/lib/garmin/client", () => ({ createGarminClient }));
 vi.mock("@/lib/coach/watch-match-writer", () => ({ matchWriter }));
 vi.mock("@/lib/coach/workout-writer", () => ({ workoutWriter }));
 vi.mock("@/lib/coach/swim-result-auto", () => ({ recordClearSwims }));
@@ -27,6 +34,7 @@ vi.mock("@/lib/sessions/actions", () => ({ addCardioBlock: () => undefined, comp
 vi.mock("@/lib/swim/actions", () => ({ completeSwimWorkoutResult: () => undefined, startSwimWorkout: () => undefined }));
 
 const USER = "11111111-2222-3333-4444-555555555555";
+const { OPEN_SYNC_BUDGET_MS, OPEN_SYNC_GAP_MS } = await vi.importActual<typeof import("@/lib/garmin/owner-sync")>("@/lib/garmin/owner-sync");
 const post = async () => {
   const { POST } = await import("./route");
   const res = await POST();
@@ -35,8 +43,11 @@ const post = async () => {
 
 describe("POST /api/coach/match", () => {
   beforeEach(() => {
+    order.length = 0;
+    syncOwnerGarmin.mockClear();
+    garminStore.mockClear();
     runMatch.mockReset();
-    runMatch.mockResolvedValue({ status: "none" });
+    runMatch.mockImplementation(async () => { order.push("match"); return { status: "none" }; });
     recordClearSwims.mockReset();
     recordClearSwims.mockResolvedValue({ recorded: 0 });
     revalidatePath.mockReset();
@@ -46,8 +57,32 @@ describe("POST /api/coach/match", () => {
   it("refuses a caller who is not signed in and reads nothing", async () => {
     getAuthUser.mockResolvedValue({ data: { user: null } });
     expect(await post()).toEqual({ status: 401, body: { kind: "signed_out" }, cache: "no-store" });
+    expect(syncOwnerGarmin).not.toHaveBeenCalled();
     expect(runMatch).not.toHaveBeenCalled();
     expect(recordClearSwims).not.toHaveBeenCalled();
+  });
+
+  describe("the athlete's Garmin activities", () => {
+    it("are brought up to date before the rides, runs and swims are matched, for the athlete, with the gap and the budget a sync made on opening the app has", async () => {
+      await post();
+      expect(order).toEqual(["sync", "match"]);
+      const input = syncOwnerGarmin.mock.calls[0]![0];
+      expect(input.userId).toBe(USER);
+      expect(input.env).toBe(process.env);
+      expect(input.minGapMs).toBe(OPEN_SYNC_GAP_MS);
+      expect(input.budgetMs).toBe(OPEN_SYNC_BUDGET_MS);
+      expect(garminStore).toHaveBeenCalledWith({ marker: "admin" }, USER);
+      expect(input.client("the-key")).toEqual({ marker: "garmin client", apiKey: "the-key" });
+    });
+
+    it("are not a reason to leave the matching undone when they could not be", async () => {
+      for (const failed of [{ ok: false, code: "rate_limited" }, { ok: false, code: "unavailable" }, { ok: true, synced: false }]) {
+        syncOwnerGarmin.mockResolvedValueOnce(failed);
+        runMatch.mockResolvedValueOnce({ status: "matched", linked: [{ plannedId: "p1", title: "Easy ride" }], failed: 0 });
+        expect(await post(), JSON.stringify(failed)).toEqual({ status: 200, body: { kind: "matched", linked: 1, failed: 0, swims: 0 }, cache: "no-store" });
+      }
+      expect(recordClearSwims).toHaveBeenCalledTimes(3);
+    });
   });
 
   it("runs the pass as the athlete, on their own day, and says nothing was planned", async () => {
