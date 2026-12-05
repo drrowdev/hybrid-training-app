@@ -3,6 +3,7 @@ import { headOf } from "./accepted-roadmap";
 import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { activeBlock, blockWeeksOf, readBlock } from "./block";
+import { watchRecordEnds } from "./garmin-health";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
 import { storedLedger, type CoachStore } from "./coach-store";
@@ -102,11 +103,17 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     ?? (deps.scheduled === true ? live.filter((entry) => entry.weekStart === weekStart && entry.status === "rejected").at(-1) : undefined);
   if (standing) return { status: 200, body: { kind: "already", status: standing.status } };
 
+  // The data is brought up to date before the week is laid out. When Garmin cannot be reached the week is laid out from what is stored, and the coach is told the day the watch's record ends: a layout is a proposal the athlete accepts, so
+  // it can be made and said to rest on less, which is not so of the note, whose figures carry the roadmap forward.
+  let garminEndsOn: string | null = null;
   if (deps.freshen) {
     const fresh = await deps.freshen().catch((): { ok: false; code: string } => ({ ok: false, code: "error" }));
-    if (!fresh.ok) return { status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: fresh.code } };
-    exported = await deps.readExport();
-    if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
+    if (fresh.ok) {
+      exported = await deps.readExport();
+      if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
+    } else {
+      garminEndsOn = watchRecordEnds(exported.payload, deps.timezone ?? "UTC");
+    }
   }
   const raw = exported.payload;
   const left = REQUEST_BUDGET_MS - (Date.now() - started);
@@ -154,6 +161,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       recent: recentFacts(history, weekStart, today), ...(athlete.progress ? { progress: athlete.progress } : {}),
       lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
       ...(underWay ? { block: underWay } : newBlock.length > 0 ? { newBlock } : {}),
+      ...(garminEndsOn ? { garminEndsOn } : {}),
     }),
   }, { granted: true, garmin: true });
 

@@ -822,15 +822,50 @@ describe("bringing the data up to date first", () => {
     expect(order).toEqual(["read", "freshen", "read", "ask"]);
   });
 
-  it("is not done when there is nothing to ask, and a layout is not made when it could not be, and says why", async () => {
+  it("is not done when there is nothing to ask", async () => {
     const freshen = vi.fn(async () => ({ ok: false as const, code: "rate_limited" }));
     const over = await setup({ export: syntheticExport({ asOf: "2027-01-25" }) });
     await weekLayoutRequest({ ...over.deps, freshen });
     expect(freshen).not.toHaveBeenCalled();
-    const context = await setup();
-    expect(await weekLayoutRequest({ ...context.deps, freshen })).toEqual({ status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: "rate_limited" } });
-    expect(await weekLayoutRequest({ ...context.deps, freshen: async () => { throw new Error("boom"); } })).toEqual({ status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: "error" } });
-    expect(context.calls).toHaveLength(0);
+  });
+
+  describe("when Garmin could not be reached", () => {
+    const stored = (fetchedAt: string | null) => ({
+      ...raw,
+      garmin_activities: (raw["garmin_activities"] as Record<string, unknown>[]).map((row, index) => ({ ...row, ...(fetchedAt && index === 0 ? { fetched_at: fetchedAt } : {}) })),
+    });
+    const unreachable = async () => ({ ok: false as const, code: "rate_limited" });
+
+    it("lays the week out from what is stored, and tells the coach the day the watch's record ends, in the athlete's own day", async () => {
+      const context = await setup({ export: stored("2027-01-17T23:30:00Z") });
+      expect(await weekLayoutRequest({ ...context.deps, freshen: unreachable })).toMatchObject({ status: 200, body: { kind: "made" } });
+      expect(context.briefOf().garmin).toMatchObject({ endsOn: "2027-01-17" });
+      expect(context.readExport).toHaveBeenCalledTimes(1);
+      const helsinki = await setup({ export: stored("2027-01-17T23:30:00Z") });
+      expect(await weekLayoutRequest({ ...helsinki.deps, timezone: "Europe/Helsinki", freshen: async () => { throw new Error("boom"); } })).toMatchObject({ body: { kind: "made" } });
+      expect(helsinki.briefOf().garmin).toMatchObject({ endsOn: "2027-01-18" });
+    });
+
+    it("tells the coach nothing of an end when the data was brought up to date, or when nothing from the watch was ever stored, and keeps what it was given otherwise", async () => {
+      const fresh = await setup({ export: stored("2027-01-17T23:30:00Z") });
+      await weekLayoutRequest({ ...fresh.deps, freshen: async () => ({ ok: true as const }) });
+      expect(fresh.briefOf().garmin ?? {}).not.toHaveProperty("endsOn");
+      const never = await setup({ export: stored(null) });
+      expect(await weekLayoutRequest({ ...never.deps, freshen: unreachable })).toMatchObject({ body: { kind: "made" } });
+      expect(never.briefOf().garmin ?? {}).not.toHaveProperty("endsOn");
+      expect(never.briefOf().garmin).toMatchObject({ recent: expect.anything() });
+    });
+
+    it("still holds the layout to what the athlete stated, as when the data is fresh", async () => {
+      const thursday = { ...intake, unavailable: [{ from: "2027-01-21", until: "2027-01-21", provenance: "reported" }] };
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const unreached = await setup({ intake: thursday, export: stored("2027-01-17T23:30:00Z") });
+      expect(await weekLayoutRequest({ ...unreached.deps, freshen: unreachable })).toEqual({ status: 200, body: { kind: "refused" } });
+      const reached = await setup({ intake: thursday, export: stored("2027-01-17T23:30:00Z") });
+      expect(await weekLayoutRequest({ ...reached.deps, freshen: async () => ({ ok: true as const }) })).toEqual({ status: 200, body: { kind: "refused" } });
+      logged.mockRestore();
+      expect(proposals(unreached.tables)).toHaveLength(0);
+    });
   });
 });
 

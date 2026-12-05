@@ -27,6 +27,7 @@ const SMALLER_SHARE = 0.7;
 export const SWIM_PLAN_SYSTEM = [
   "You are the athlete's coach, setting up their swimming plan: which days they swim, how long each swim is, how many weeks the plan runs and what it is for. The swimming module writes every swim of the plan from what you set, so you never write a swim. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.swim.start is the plan's first day and maxWeeks the most weeks it can run. skeleton is the weeks from start as the application has worked them out from the season: swimMinutes is the swimming the season holds for the week, total all training, kind the week's kind. They are the application's and you do not change them. The plan has the same days and the same swim length every week, so choose the days and the length that suit the weeks as a whole, and say in reasons where a week will differ. recent is what the watch recorded of their pool swims over the last weeks: swims, medianMetres and medianMinutes of a swim, shortestMetres, longestMetres and the weekdays (0 is Sunday) they swam on. poolM is the length of their pool in metres. cannot is what they said they cannot train, with its dates; sessionLimits the longest a session may be. other is the days of their week that others hold: program, held runs, usualDays. Memory and context hold what they told you.",
+  "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they swam after it is not known, and recent stops there. Say so in reasons.",
   "Choose weekdays (0 Sunday to 6 Saturday, each once, at least one) on days that have room for a swim and not on a day they said they cannot train; sessionMinutes (a whole number from 10 to 240, and not over a limit they gave for swimming) so that the swimming of a week comes close to the weeks' swimMinutes on the days you chose; weeks (from 2 to maxWeeks); goal \"technique\" or \"endurance\". Give a reason for the days and the length when the season's weeks differ from them. Do not choose from what you suppose they can swim: what they can swim comes from what they told you, and nothing else.",
   "facts is what they told you that the swimming module needs, each only when what they told you says it, with from a quote copied exactly, whole, from what they said in memory: comfortableMetres (how far they can swim without stopping, in metres), strokes (freestyle, backstroke, breaststroke, butterfly), equipment (kickboard, pull_buoy, fins, paddles, snorkel) and experience (beginner, returning, regular, trained). A distance they gave as a minimum (at least), as a total, a session or in repeats is not how far they can swim without stopping. Leave out what they did not say: it is unknown, and you never guess it.",
   "When you cannot choose well without something only they can tell you and it is not in memory, reply {\"ask\": [one or two short questions in the second person]} and nothing else: ask for how far they can swim without stopping, and say it is to be given with the unit (metres or pool lengths, not laps), when it is not in memory, and for anything else the plan cannot do without. Never ask what the payload or memory already says.",
@@ -57,6 +58,8 @@ export type SwimBriefInput = {
   held?: readonly { day: Day; kind: string }[];
   program?: readonly unknown[];
   usualDays?: UsualDays | null;
+  /** The day the watch's record ends when Garmin could not be reached for it: what they swam after it is not known. */
+  garminEndsOn?: string;
   conversation?: Conversation | null;
   /** What the coach asked the athlete about the plan the last time, which they may have answered since. */
   asked?: readonly string[];
@@ -81,7 +84,7 @@ export function swimPlanBrief(input: SwimBriefInput): SpecialistBrief {
         ...(input.conversation ? { conversation: input.conversation } : {}),
       },
     },
-    ...(input.usualDays ? { garmin: { usualDays: input.usualDays } } : {}),
+    ...(input.usualDays || input.garminEndsOn ? { garmin: { ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
   };
 }
 
