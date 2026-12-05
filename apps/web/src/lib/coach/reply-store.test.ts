@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RoadmapState } from "./coach-state";
 import { coachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
-import { parseProposal, READING_TOPIC, replyStore, REPLY_TOPIC } from "./reply-store";
+import { parseProposal, READING_TOPIC, replyStore, REPLY_TOPIC, swimWeekKey } from "./reply-store";
 import type { PreviewRecord } from "./reply-view";
 import type { Tell } from "./tell";
 
@@ -260,6 +260,31 @@ describe("what the coach keeps of the watch swims it has settled", () => {
     await expect(store.swimMarks(SINCE, 10)).rejects.toThrow();
     await expect(store.keepSwimRecorded({ activityId: "a1", workoutId: "w1", sessionId: "s1" })).rejects.toThrow();
     await expect(store.keepSwimDeclined({ activityId: "a1" })).rejects.toThrow();
+  });
+});
+
+describe("what the coach keeps of the weeks of swims it asked the effort of", () => {
+  it("keeps a week asked as what the app recorded, and reads the weeks back as keys for its own athlete since the day given", async () => {
+    const { client, tables } = fakeClient();
+    const store = replyStore(client, client, A);
+    await store.keepSwimEffortAsked({ planId: "p1", week: 2 });
+    await replyStore(client, client, B).keepSwimEffortAsked({ planId: "p9", week: 0 });
+    tables["coach_memory"]!.push(
+      { id: "old", user_id: A, kind: "observation", topic: "swim-effort-asked", source: "app", recorded_at: "2026-10-01T00:00:00.000Z", data: { planId: "p0", week: 1 } },
+      { id: "wrong-kind", user_id: A, kind: "action", topic: "swim-effort-asked", source: "app", recorded_at: "2026-12-02T00:00:00.000Z", data: { planId: "p2", week: 1 } },
+      { id: "other-topic", user_id: A, kind: "observation", topic: "swim-declined", source: "app", recorded_at: "2026-12-02T00:00:00.000Z", data: { planId: "p3", week: 1 } },
+      { id: "no-week", user_id: A, kind: "observation", topic: "swim-effort-asked", source: "app", recorded_at: "2026-12-02T00:00:00.000Z", data: { planId: "p4" } },
+    );
+    expect(tables["coach_memory"]![0]).toMatchObject({ kind: "observation", source: "app", topic: "swim-effort-asked", data: { planId: "p1", week: 2 } });
+    expect(await store.swimEffortsAsked(SINCE, 10)).toEqual([swimWeekKey("p1", 2)]);
+  });
+
+  it("fails loudly when the database does, and not as nothing asked", async () => {
+    const { client, failing } = fakeClient();
+    const store = replyStore(client, client, A);
+    failing.add("coach_memory");
+    await expect(store.swimEffortsAsked(SINCE, 10)).rejects.toThrow();
+    await expect(store.keepSwimEffortAsked({ planId: "p1", week: 2 })).rejects.toThrow();
   });
 });
 

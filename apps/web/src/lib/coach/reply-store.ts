@@ -123,6 +123,13 @@ export const SWIM_MARK_DAYS = 45;
 /** A watch swim that is settled: recorded as the swim of the plan it is (and the session that came of it), or put aside. */
 export type StoredSwimMark = { activityId: string; outcome: "recorded" | "declined"; workoutId: string | null; sessionId: string | null; recordedAt: string };
 
+/** What the coach keeps of the weekly effort it asked for a week of swims, so that a week is asked once. */
+export const SWIM_EFFORT_ASKED_TOPIC = "swim-effort-asked";
+/** How far back the weeks asked are read: a week is asked about for no longer than that, and more besides. */
+export const SWIM_EFFORT_DAYS = 45;
+/** The week of the swimming plan that was asked about, as the key `swimWeekKey` gives. */
+export const swimWeekKey = (planId: string, week: number): string => `${planId}:${week}`;
+
 /** What the coach keeps of a change the athlete applied, so that it can be put back, and of one they put back. */
 export const UNDO_TOPIC = "coach-undo";
 export const UNDONE_TOPIC = "coach-undone";
@@ -356,6 +363,10 @@ export type ReplyStore = {
   keepSwimDeclined(declined: { activityId: string }): Promise<void>;
   /** The watch swims recorded or put aside since the day given, newest first. */
   swimMarks(since: string, limit: number): Promise<StoredSwimMark[]>;
+  /** Keeps that the athlete was asked how hard a week of their swimming plan was. */
+  keepSwimEffortAsked(asked: { planId: string; week: number }): Promise<void>;
+  /** The weeks of swims the athlete was asked about since the day given, each as `swimWeekKey` gives it. */
+  swimEffortsAsked(since: string, limit: number): Promise<string[]>;
   /**
    * Keeps a layout the coach proposes for a week and what asking for it cost, and marks the layouts it replaces that are still open as superseded. What is kept for the week is read again just before this is written: when the
    * athlete has accepted one, or one is open for this plan, nothing is written and that one is returned with `already`, and what asking cost is counted all the same. `again` is the athlete asking for the week to be laid out
@@ -664,6 +675,21 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         if (!isRow(row) || !isRow(row["data"]) || typeof row["recorded_at"] !== "string" || typeof row["data"]["activityId"] !== "string") return [];
         const outcome = row["topic"] === SWIM_RECORDED_TOPIC ? "recorded" : row["topic"] === SWIM_DECLINED_TOPIC ? "declined" : null;
         return outcome ? [{ activityId: row["data"]["activityId"], outcome, workoutId: text(row["data"]["workoutId"]), sessionId: text(row["data"]["sessionId"]), recordedAt: row["recorded_at"] }] : [];
+      });
+    },
+
+    async keepSwimEffortAsked(asked) {
+      const made = await entry("observation", SWIM_EFFORT_ASKED_TOPIC, { planId: asked.planId, week: asked.week });
+      if (made.error) return fail("conversation");
+    },
+
+    async swimEffortsAsked(since, limit) {
+      const { data, error } = await own.from("coach_memory").select("id, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", SWIM_EFFORT_ASKED_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return (data ?? []).flatMap((row): string[] => {
+        const kept = isRow(row) && isRow(row["data"]) ? row["data"] : null;
+        return kept && typeof kept["planId"] === "string" && typeof kept["week"] === "number" ? [swimWeekKey(kept["planId"], kept["week"])] : [];
       });
     },
 

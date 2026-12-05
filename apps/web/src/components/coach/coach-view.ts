@@ -7,6 +7,7 @@ import type { DoneBefore, DoneSession } from "@/lib/coach/done-before";
 import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SavedWatch, StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimResultCandidate } from "@/lib/coach/swim-result-match";
+import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
 import { formatSwimTime } from "@/lib/swim/time";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
@@ -599,6 +600,7 @@ export type ThreadItem =
   | { kind: "swim"; id: string; swim: SwimPlanView }
   | { kind: "swim-ask"; id: string; ask: SwimAskView }
   | { kind: "swim-result"; id: string; result: SwimResultView }
+  | { kind: "swim-progression"; id: string; progression: SwimProgressionView }
   | { kind: "log"; id: string; log: WorkoutLogView }
   | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string }
   | { kind: "off"; id: string };
@@ -747,6 +749,86 @@ export function swimResultOutcomeOf(status: number, body: unknown): NoteOutcome 
   }
 }
 const SWIM_RESULT_FAILED = "Couldn't record that swim. Try again.";
+
+/* ─────────── the week of swims just ended ─────────── */
+
+/** One thing the swimming module's recommendation rests on, and where it comes from: the athlete's record, what they rated, or a default of the module's. */
+export type SwimProgressionFactView = { label: string; value: string; basis: "record" | "stated" | "default" };
+
+/** What the athlete is shown of the week of swims just ended: the question about its effort, or the module's recommendation for the week ahead and what it rests on. */
+export type SwimProgressionView =
+  | { kind: "effort"; planId: string; week: number; weekLabel: string; swims: string[] }
+  | {
+    kind: "proposal"; planId: string; proposalId: string; weekLabel: string; verdict: string; facts: SwimProgressionFactView[];
+    changes: { dayLabel: string; before: string; after: string }[];
+    /** The button that applies it, or for a week that stays as planned, confirms it. */
+    apply: string;
+    /** The button that keeps the week as planned; absent when the recommendation is that. */
+    keep: string | null;
+  };
+
+const percentOf = (value: number): string => `${Math.round(value * 100)}%`;
+/** A distance that is not broken across lines between its figure and its unit. */
+const unbroken = (distance: string): string => distance.replace(" ", "\u00a0");
+
+/** The module's rule that applied to the week, in a line, with the thresholds it read the week with. */
+function swimRuleOf(facts: Extract<SwimProgressionFacts, { kind: "proposal" }>): string | null {
+  const { reasons, rules } = facts;
+  if (reasons.includes("missed_sessions")) return `Two missed swims, or one with effort ${rules.highRpe} or higher, ease the next week.`;
+  if (reasons.includes("effort_high")) return `Effort of ${rules.highRpe} or higher eases the next week.`;
+  if (reasons.includes("partial_completion")) return `Under ${percentOf(rules.strongCompletion)} of the planned lengths keeps the next week as planned.`;
+  if (reasons.includes("minimum_increment_exceeds_cap")) return `The smallest step is over ${percentOf(rules.capFraction)} of a swim, so the next week stays as planned.`;
+  if (reasons.includes("already_at_minimum")) return "The main set is already as short as it goes.";
+  if (reasons.includes("no_settled_work")) return "No swim of the week counts toward the next.";
+  if (reasons.includes("effort_comfortable")) return `A completed week at effort ${rules.easyRpe} or lower adds one step.`;
+  if (reasons.includes("completed_as_prescribed")) return `A completed week above effort ${rules.easyRpe} stays as planned.`;
+  return null;
+}
+
+/** The week of swims just ended as the card draws it. */
+export function swimProgressionView(facts: SwimProgressionFacts, day: DayLabel): SwimProgressionView {
+  const dayOf = (date: string) => `${weekdayOf(date)} ${day(date)}`;
+  const weekLabel = `Week of ${day(facts.weekStart)}`;
+  if (facts.kind === "effort") return { kind: "effort", planId: facts.planId, week: facts.week, weekLabel, swims: facts.swims.map((swim) => `${dayOf(swim.date)} · ${swim.distance}`) };
+  const next = day(facts.nextStart);
+  const verdict = facts.decision === "progress" ? `Add to the week of ${next}` : facts.decision === "reduce" ? `Ease the week of ${next}` : `Keep the week of ${next} as planned`;
+  const rule = swimRuleOf(facts);
+  const mean = facts.effort ? Math.round(facts.effort.mean * 10) / 10 : null;
+  return {
+    kind: "proposal", planId: facts.planId, proposalId: facts.proposalId, weekLabel, verdict,
+    facts: [
+      { label: "Done", value: `${facts.done.swims} of ${facts.done.planned} ${facts.done.planned === 1 ? "swim" : "swims"} \u00b7 ${unbroken(facts.done.doneDistance)} of ${unbroken(facts.done.plannedDistance)}`, basis: "record" },
+      ...(facts.effort && mean !== null ? [{ label: "Effort", value: `${mean} of 10${facts.effort.swims > 1 ? ` across ${facts.effort.swims} swims` : ""}`, basis: "stated" as const }] : []),
+      ...(rule ? [{ label: "Rule", value: rule, basis: "default" as const }] : []),
+    ],
+    changes: facts.changes.map((change) => ({ dayLabel: dayOf(change.date), before: change.before, after: change.after })),
+    apply: facts.decision === "hold" ? "Keep as planned" : "Apply",
+    keep: facts.decision === "hold" ? null : "Keep as planned",
+  };
+}
+
+/** What the page sends for the week of swims just ended: an effort for its swims, the question put aside, or a decision on the recommendation. */
+export function swimProgressionRequestOf(ask: { action: "effort"; planId: string; week: number; rpe: number } | { action: "skip"; planId: string; week: number } | { action: "apply" | "keep"; planId: string; proposalId: string }): Record<string, unknown> {
+  return { ...ask };
+}
+
+/** What the page does with the server's answer: the thread is read again, and one line says what came of it when it is not plain from the thread. */
+export function swimProgressionOutcomeOf(status: number, body: unknown): NoteOutcome {
+  const answer = record(body);
+  const warn = (text: string): NoteOutcome => ({ refresh: false, notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "effort":
+    case "skipped":
+    case "kept": return { refresh: true, notice: null };
+    case "applied": return { refresh: true, notice: { tone: "plain", text: "Next week's swims updated." } };
+    case "changed": return { refresh: true, notice: { tone: "warn", text: "That week changed." } };
+    case "refused": return warn(typeof answer["message"] === "string" && answer["message"].length > 0 ? answer["message"] : SWIM_PROGRESSION_FAILED);
+    case "not_set_up": return warn("The coach isn't connected.");
+    default: return warn(SWIM_PROGRESSION_FAILED);
+  }
+}
+const SWIM_PROGRESSION_FAILED = "Couldn't save that. Try again.";
 
 /** What the page sends to record a watch swim as a swim of the plan, or to put it aside: the effort is left out when none was given. */
 export function swimResultRequestOf(ask: { action: "record"; activityId: string; workoutId: string; rpe: number | null } | { action: "decline"; activityId: string }): Record<string, unknown> {

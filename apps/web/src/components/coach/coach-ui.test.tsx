@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlier, noteView, previewView, season, swimAskFixture, swimPlanFixture, swimResultFixtures, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
+import { earlier, noteView, previewView, season, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
 import { ChangePreview } from "./ChangePreview";
 import { CoachLive } from "./CoachLive";
 import { CoachNote } from "./CoachNote";
@@ -12,6 +12,7 @@ import { CoachTeaser } from "./CoachTeaser";
 import { CoachThread } from "./CoachThread";
 import { SwimAskCard } from "./SwimAskCard";
 import { SwimPlanCard } from "./SwimPlanCard";
+import { SwimProgressionCard } from "./SwimProgressionCard";
 import { SwimResultCard, toggleEffort } from "./SwimResultCard";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
@@ -158,6 +159,70 @@ describe("CoachThread", () => {
     const quiet = renderToStaticMarkup(<CoachThread handlers={handlers} items={items} />);
     expect(count(quiet, 'data-testid="coach-swim-result"')).toBe(2);
     expect(quiet).not.toContain("coach-swim-result-record");
+  });
+});
+
+describe("SwimProgressionCard", () => {
+  const handlers = { onAnswer: noop, onDismissSuggestion: noop, onApply: noop, onNotNow: noop };
+  const { effort, progress, hold } = swimProgressionFixtures();
+  const card = (view: typeof effort, props: Partial<Parameters<typeof SwimProgressionCard>[0]> = {}) => renderToStaticMarkup(<SwimProgressionCard progression={view} {...props} />);
+
+  it("asks for the week's effort with each swim listed, the effort to choose and a button to save it that waits for one, and one to put the question aside", () => {
+    const html = card(effort, { onEffort: noop, onSkip: noop });
+    expect(html).toContain('data-kind="effort"');
+    expect(count(html, "<li")).toBe(3);
+    expect(count(html, 'aria-pressed="false"')).toBe(10);
+    expect(html).toContain('data-value=""');
+    expect(html).toMatch(/data-testid="coach-swim-progression-save"[^>]*disabled/);
+    expect(html).toContain('data-testid="coach-swim-progression-skip"');
+  });
+
+  it("has no effort and no buttons where the thread cannot give one, and no button to put the question aside without a way to give it: varying only that", () => {
+    const quiet = card(effort);
+    expect(quiet).toContain(effort.kind === "effort" ? effort.swims[0]! : "");
+    for (const absent of ["coach-swim-progression-effort", "coach-swim-progression-save", "coach-swim-progression-skip"]) expect(quiet).not.toContain(absent);
+    const give = card(effort, { onEffort: noop });
+    expect(give).toContain("coach-swim-progression-save");
+    expect(give).not.toContain("coach-swim-progression-skip");
+  });
+
+  it("says what is recommended, what it rests on with where each fact comes from, and what changes, with a button to apply it and one to keep the week as planned", () => {
+    const html = card(progress, { onApply: noop, onKeep: noop });
+    expect(html).toContain('data-kind="proposal"');
+    if (progress.kind !== "proposal") throw new Error("expected a recommendation");
+    expect(html).toContain(progress.verdict);
+    expect(count(html, 'data-testid="coach-swim-progression-fact"')).toBe(progress.facts.length);
+    for (const basis of ["record", "stated", "default"]) expect(html).toContain(`data-basis="${basis}"`);
+    for (const change of progress.changes) expect(html).toContain(change.dayLabel);
+    expect(html).toContain('data-testid="coach-swim-progression-apply"');
+    expect(html).toContain('data-testid="coach-swim-progression-keep"');
+  });
+
+  it("has one button for a week that stays as planned, and none without a way to answer: varying only that", () => {
+    const held = card(hold, { onApply: noop, onKeep: noop });
+    expect(held).toContain("coach-swim-progression-apply");
+    expect(held).not.toContain("coach-swim-progression-keep");
+    expect(held).not.toContain("coach-swim-progression-changes");
+    const quiet = card(progress);
+    expect(quiet).toContain(progress.kind === "proposal" ? progress.verdict : "");
+    for (const absent of ["coach-swim-progression-apply", "coach-swim-progression-keep"]) expect(quiet).not.toContain(absent);
+    const applyOnly = card(progress, { onApply: noop });
+    expect(applyOnly).toContain("coach-swim-progression-apply");
+    expect(applyOnly).not.toContain("coach-swim-progression-keep");
+  });
+
+  it("is drawn by the thread with the buttons where it can answer and none where it cannot", () => {
+    const items = [{ kind: "swim-progression" as const, id: "swim-progression-0", progression: effort }];
+    const html = renderToStaticMarkup(<CoachThread handlers={{ ...handlers, onSwimEffort: noop, onSwimEffortSkip: noop }} items={items} />);
+    expect(html).toContain('data-testid="coach-swim-progression"');
+    expect(html).toContain("coach-swim-progression-save");
+    expect(html).toContain("coach-swim-progression-skip");
+    const quiet = renderToStaticMarkup(<CoachThread handlers={handlers} items={items} />);
+    expect(quiet).toContain('data-testid="coach-swim-progression"');
+    expect(quiet).not.toContain("coach-swim-progression-save");
+    const decided = renderToStaticMarkup(<CoachThread handlers={{ ...handlers, onSwimDecide: noop }} items={[{ kind: "swim-progression" as const, id: "swim-progression-1", progression: progress }]} />);
+    expect(decided).toContain("coach-swim-progression-apply");
+    expect(decided).toContain("coach-swim-progression-keep");
   });
 });
 

@@ -18,6 +18,9 @@ import {
   swimAskView,
   swimOutcomeOf,
   swimPlanView,
+  swimProgressionOutcomeOf,
+  swimProgressionRequestOf,
+  swimProgressionView,
   swimResultOutcomeOf,
   swimResultView,
   detailKeysOf,
@@ -44,6 +47,8 @@ import type { WeekLayout } from "@/lib/coach/week-layout";
 import type { CoachPart } from "@/lib/coach/session-parts";
 import type { DoneSession } from "@/lib/coach/done-before";
 import type { StoredSwimPlan } from "@/lib/coach/reply-store";
+import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
+import type { SwimProposalReason } from "@hta/domain";
 
 const day = (ymd: string) => ymd.slice(5);
 
@@ -467,6 +472,86 @@ describe("what the page does with the answer to recording a watch swim", () => {
   it("says to sign in again for a signed-out answer, and that the coach is not connected when it is not", () => {
     expect(swimResultOutcomeOf(401, { kind: "signed_out" })).toEqual({ refresh: false, notice: { tone: "warn", text: "Sign in again." } });
     expect(swimResultOutcomeOf(503, { kind: "not_set_up" })).toEqual({ refresh: false, notice: { tone: "warn", text: "The coach isn't connected." } });
+  });
+});
+
+describe("the week of swims just ended as the card draws it", () => {
+  const proposalFacts = (over: Partial<Extract<SwimProgressionFacts, { kind: "proposal" }>> = {}): SwimProgressionFacts => ({
+    kind: "proposal", planId: "p1", proposalId: "0123456789abcdef0123456789abcdef", week: 2, weekStart: "2027-01-18", nextStart: "2027-01-25", decision: "progress",
+    reasons: ["completed_as_prescribed", "effort_comfortable"],
+    done: { swims: 2, planned: 2, plannedDistance: "1750 yd", doneDistance: "1750 yd" }, effort: { mean: 4.33, swims: 3 },
+    rules: { easyRpe: 6.5, highRpe: 7.5, strongCompletion: 0.95, capFraction: 0.2 },
+    changes: [{ date: "2027-01-25", before: "875 yd", after: "925 yd" }], ...over,
+  });
+
+  it("is the question when no effort is known: the week, and each swim with its day and distance", () => {
+    expect(swimProgressionView({ kind: "effort", planId: "p1", week: 2, weekStart: "2027-01-18", swims: [{ date: "2027-01-18", distance: "875 yd" }, { date: "2027-01-21", distance: "400 m" }] }, day)).toEqual({
+      kind: "effort", planId: "p1", week: 2, weekLabel: "Week of 01-18", swims: ["Mon 01-18 \u00b7 875 yd", "Thu 01-21 \u00b7 400 m"],
+    });
+  });
+
+  it("says what is recommended for the week ahead, what was done and the effort with where each comes from, the rule it was read with, and what changes", () => {
+    expect(swimProgressionView(proposalFacts(), day)).toEqual({
+      kind: "proposal", planId: "p1", proposalId: "0123456789abcdef0123456789abcdef", weekLabel: "Week of 01-18", verdict: "Add to the week of 01-25",
+      facts: [
+        { label: "Done", value: "2 of 2 swims \u00b7 1750\u00a0yd of 1750\u00a0yd", basis: "record" },
+        { label: "Effort", value: "4.3 of 10 across 3 swims", basis: "stated" },
+        { label: "Rule", value: "A completed week at effort 6.5 or lower adds one step.", basis: "default" },
+      ],
+      changes: [{ dayLabel: "Mon 01-25", before: "875 yd", after: "925 yd" }], apply: "Apply", keep: "Keep as planned",
+    });
+  });
+
+  it("says a week that stays as planned as that, with one button, and no change to show", () => {
+    const held = swimProgressionView(proposalFacts({ decision: "hold", reasons: ["completed_as_prescribed"], changes: [], effort: { mean: 7, swims: 1 } }), day);
+    expect(held).toMatchObject({ verdict: "Keep the week of 01-25 as planned", changes: [], apply: "Keep as planned", keep: null });
+    expect(held.kind === "proposal" && held.facts.map((fact) => [fact.label, fact.value])).toEqual([["Done", "2 of 2 swims \u00b7 1750\u00a0yd of 1750\u00a0yd"], ["Effort", "7 of 10"], ["Rule", "A completed week above effort 6.5 stays as planned."]]);
+  });
+
+  it("says an easier week as that, and the rule that applied with the thresholds the module read the week with, and leaves out an effort that was not given", () => {
+    const eased = swimProgressionView(proposalFacts({ decision: "reduce", reasons: ["missed_sessions"], effort: null, done: { swims: 1, planned: 2, plannedDistance: "1750 yd", doneDistance: "875 yd" } }), day);
+    expect(eased).toMatchObject({ verdict: "Ease the week of 01-25", apply: "Apply", keep: "Keep as planned" });
+    expect(eased.kind === "proposal" && eased.facts.map((fact) => fact.label)).toEqual(["Done", "Rule"]);
+    const rule = (reasons: SwimProposalReason[], rules?: Partial<Extract<SwimProgressionFacts, { kind: "proposal" }>["rules"]>) => {
+      const view = swimProgressionView(proposalFacts({ reasons, rules: { easyRpe: 6.5, highRpe: 7.5, strongCompletion: 0.95, capFraction: 0.2, ...rules } }), day);
+      return view.kind === "proposal" ? view.facts.find((fact) => fact.label === "Rule")?.value : undefined;
+    };
+    expect(rule(["missed_sessions", "effort_high"])).toBe("Two missed swims, or one with effort 7.5 or higher, ease the next week.");
+    expect(rule(["missed_sessions"], { highRpe: 8 })).toBe("Two missed swims, or one with effort 8 or higher, ease the next week.");
+    expect(rule(["effort_high"], { highRpe: 8 })).toBe("Effort of 8 or higher eases the next week.");
+    expect(rule(["partial_completion"], { strongCompletion: 0.9 })).toBe("Under 90% of the planned lengths keeps the next week as planned.");
+    expect(rule(["completed_as_prescribed", "effort_comfortable", "minimum_increment_exceeds_cap"], { capFraction: 0.25 })).toBe("The smallest step is over 25% of a swim, so the next week stays as planned.");
+    expect(rule(["already_at_minimum", "effort_high"])).toBe("Effort of 7.5 or higher eases the next week.");
+    expect(rule(["already_at_minimum"])).toBe("The main set is already as short as it goes.");
+    expect(rule(["no_settled_work"])).toBe("No swim of the week counts toward the next.");
+    expect(rule(["effort_comfortable", "completed_as_prescribed"], { easyRpe: 6 })).toBe("A completed week at effort 6 or lower adds one step.");
+    expect(rule(["unobserved_work"])).toBeUndefined();
+  });
+
+  it("says a single swim as one", () => {
+    const view = swimProgressionView(proposalFacts({ done: { swims: 1, planned: 1, plannedDistance: "875 yd", doneDistance: "875 yd" }, effort: { mean: 5, swims: 1 } }), day);
+    expect(view.kind === "proposal" && view.facts.map((fact) => fact.value).slice(0, 2)).toEqual(["1 of 1 swim \u00b7 875\u00a0yd of 875\u00a0yd", "5 of 10"]);
+  });
+});
+
+describe("what the page does with the answer to the week of swims just ended", () => {
+  it("reads the thread again for an effort, a question put aside and a week kept as planned, and says when the next week's swims were changed", () => {
+    for (const kind of ["effort", "skipped", "kept"]) expect(swimProgressionOutcomeOf(200, { kind }), kind).toEqual({ refresh: true, notice: null });
+    expect(swimProgressionOutcomeOf(200, { kind: "applied" })).toEqual({ refresh: true, notice: { tone: "plain", text: "Next week's swims updated." } });
+    expect(swimProgressionOutcomeOf(409, { kind: "changed" })).toEqual({ refresh: true, notice: { tone: "warn", text: "That week changed." } });
+  });
+
+  it("says what the swimming module says when it refuses, and a line with a way forward for anything else, and leaves the page as it was", () => {
+    expect(swimProgressionOutcomeOf(422, { kind: "refused", message: "Add a reason for the different pool." })).toEqual({ refresh: false, notice: { tone: "warn", text: "Add a reason for the different pool." } });
+    const failed = { refresh: false, notice: { tone: "warn", text: "Couldn't save that. Try again." } };
+    for (const body of [{ kind: "failed" }, { kind: "refused" }, { kind: "refused", message: "" }, { kind: "surprise" }, null, "garbage"]) expect(swimProgressionOutcomeOf(500, body), JSON.stringify(body)).toEqual(failed);
+    expect(swimProgressionOutcomeOf(401, { kind: "signed_out" })).toEqual({ refresh: false, notice: { tone: "warn", text: "Sign in again." } });
+    expect(swimProgressionOutcomeOf(503, { kind: "not_set_up" })).toEqual({ refresh: false, notice: { tone: "warn", text: "The coach isn't connected." } });
+  });
+
+  it("sends the week or recommendation and the effort as they are", () => {
+    expect(swimProgressionRequestOf({ action: "effort", planId: "p", week: 2, rpe: 6 })).toEqual({ action: "effort", planId: "p", week: 2, rpe: 6 });
+    expect(swimProgressionRequestOf({ action: "keep", planId: "p", proposalId: "abc" })).toEqual({ action: "keep", planId: "p", proposalId: "abc" });
   });
 });
 

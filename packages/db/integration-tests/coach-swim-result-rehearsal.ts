@@ -6,12 +6,14 @@
  * signed-in athlete. It checks which watch swims are offered for which swims of the plan, that recording one starts the swim with the module's `swim_start_workout`, dates the session as the swim was swum, and completes it
  * with the module's `swim_complete_workout` (its own validation of the result, its cardio log as `swimming`, the minutes and the effort on the session), that a request made twice records the swim once, that the module's own safety
  * check can refuse the start and nothing is left written when it does, that the swim is kept as settled in the coach's ledger and is not offered again, that another athlete cannot read or record it, and that the automatic pass
- * (`swim-result-auto.ts`) records the swim that can only be one swim of the plan without a tap, with no effort, leaves one that could be taken for another to the card, and records nothing twice.
+ * (`swim-result-auto.ts`) records the swim that can only be one swim of the plan without a tap, with no effort, leaves one that could be taken for another to the card, and records nothing twice. Last, for an athlete whose swims were
+ * recorded that way, the week just ended: the question about its effort is asked once, the effort is given with the module's own edit of a result (`swim-progression-*.ts`) and saved on the result, the cardio log and the session with
+ * nothing else of the swim changed, another athlete can neither read nor give it, and the module's recommendation for the week ahead is read from what is saved, the same each time.
  *
  * What it runs, and what it does not. Run for real: `swimResultFacts`, `swimResultCandidates`, `swimResultWriter`, `swimResultRequest` and the coach's reply store, the swimming module's storage calls (`startSwimWorkout`,
  * `completeSwimWorkout`) and its form parser (`parseActualForm`), and the database's own functions, triggers and policies. The writer takes a supabase-js client; here that is a small stand-in (`asClient`) that answers the calls with
  * SQL, inside a transaction that does what PostgREST does for a request: `SET LOCAL ROLE authenticated` and the athlete's id in `request.jwt.claims`, so that row-level security and `auth.uid()` are the real ones. Not run: the Next
- * runtime, so the module's two server actions (`startSwimWorkout`, `completeSwimWorkoutResult`) are not called: `resultFromForm`, the one thing they add between the form and `swim_complete_workout`, is written out here as it is in
+ * runtime, so the module's server actions (`startSwimWorkout`, `completeSwimWorkoutResult`, `editSwimResult`) are not called: `resultFromForm`, the one thing they add between the form and the database function, is written out here as it is in
  * apps/web/src/lib/swim/actions.ts.
  *
  * It is not part of CI and is not wired into any workflow. It refuses any host but 127.0.0.1, and it drops and rebuilds the database `coach_swim_result_rehearsal` on that server every run.
@@ -34,7 +36,11 @@ const { swimResultFacts, settledSwims } = await app<typeof import("../../../apps
 const { swimResultCandidates } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-match.ts")>("../../../apps/web/src/lib/coach/swim-result-match.ts");
 const { swimResultRequest } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-request.ts")>("../../../apps/web/src/lib/coach/swim-result-request.ts");
 const { recordClearSwims } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-auto.ts")>("../../../apps/web/src/lib/coach/swim-result-auto.ts");
-const { replyStore } = await app<typeof import("../../../apps/web/src/lib/coach/reply-store.ts")>("../../../apps/web/src/lib/coach/reply-store.ts");
+const { replyStore, swimWeekKey } = await app<typeof import("../../../apps/web/src/lib/coach/reply-store.ts")>("../../../apps/web/src/lib/coach/reply-store.ts");
+const { effortsAsked, swimProgressionRead } = await app<typeof import("../../../apps/web/src/lib/coach/swim-progression-read.ts")>("../../../apps/web/src/lib/coach/swim-progression-read.ts");
+const { swimProgressionRequest } = await app<typeof import("../../../apps/web/src/lib/coach/swim-progression-request.ts")>("../../../apps/web/src/lib/coach/swim-progression-request.ts");
+const { writeEffort } = await app<typeof import("../../../apps/web/src/lib/coach/swim-progression-write.ts")>("../../../apps/web/src/lib/coach/swim-progression-write.ts");
+const { standaloneWeekRequests } = await app<typeof import("../../../apps/web/src/lib/swim/model.ts")>("../../../apps/web/src/lib/swim/model.ts");
 const storage = await app<typeof import("../../../apps/web/src/lib/swim/storage.ts")>("../../../apps/web/src/lib/swim/storage.ts");
 const { parseActualForm } = await app<typeof import("../../../apps/web/src/lib/swim/forms.ts")>("../../../apps/web/src/lib/swim/forms.ts");
 
@@ -77,6 +83,31 @@ function actionsFor(client: SupabaseClient) {
         await storage.completeSwimWorkout(client, {
           workoutId: workout.id, expectedRevision: fields.expectedRevision, result, notes: fields.notes || null,
           clientLogId: fields.clientLogId!, completionEntryId: fields.clientLogId!, allowChangedCourse: false,
+        });
+        return { ok: true };
+      } catch (cause) { return failure(cause); }
+    },
+    // editSwimResult of apps/web/src/lib/swim/actions.ts: resultFromForm with the result as it is saved, for the pool it was swum in, and the module's own edit.
+    edit: async (form: FormData) => {
+      try {
+        const fields = parseActualForm(form);
+        const workout = await storage.getSwimWorkout(client, fields.workoutId);
+        assert.ok(workout);
+        assert.equal(workout.session_id, fields.sessionId);
+        const existing = await storage.getSwimResult(client, fields.sessionId);
+        assert.ok(existing);
+        const strokes = fields.stroke === "planned" ? existing.snapshot.strokes : [fields.stroke];
+        const result = {
+          version: 1 as const,
+          snapshot: { ...existing.snapshot, strokes, equipment: fields.equipment },
+          lengths: fields.lengths, timeMs: fields.timeMs, rpe: fields.rpe,
+          completion: fields.lengths < workout.definition.issued.totalLengths || fields.reason ? "partial" as const : "completed" as const,
+          splits: fields.splits,
+          provenance: { source: "manual" as const, recordedAt: existing.provenance.recordedAt, ...(fields.reason ? { deviationReason: fields.reason } : {}) },
+        };
+        await storage.editSwimResult(client, {
+          workoutId: workout.id, expectedRevision: fields.expectedRevision, result,
+          ...(fields.notesSupplied ? { notes: fields.notes || null } : {}), allowChangedCourse: false,
         });
         return { ok: true };
       } catch (cause) { return failure(cause); }
@@ -271,6 +302,84 @@ try {
   assert.deepEqual(await auto(d), { recorded: 0 });
   assert.deepEqual(await auto(c, { env: {} }), { recorded: 0 });
   assert.equal((await database`SELECT count(*)::int AS n FROM public.sessions WHERE user_id = ${a}`)[0]!["n"], 2);
+
+  // 11. The week of swims just ended, for an athlete whose swims were recorded from the watch with no effort: the swimming module holds the plan, so the coach asks once for one effort for the week, gives it to the swims with the
+  // module's own edit of a result, and then reads the module's recommendation for the week ahead from what is saved. A plan of the module's own (weeks, a dose), two swims in the week that ended yesterday and two in the week ahead.
+  const e = randomUUID();
+  await database`INSERT INTO auth.users(id) VALUES (${e})`;
+  const mineE = asClient(database, e);
+  const [weekStart, swumFirst, swumSecond, nextFirst, nextSecond] = [await day(-7), await day(-6), await day(-3), await day(1), await day(4)];
+  const dow = async (offset: number): Promise<number> => (await database<{ w: number }[]>`SELECT extract(dow FROM current_date + ${offset}::int)::int AS w`)[0]!.w;
+  const weekdays = [await dow(-6), await dow(-3)];
+  const weeksE = standaloneWeekRequests(weekStart, 2, weekdays);
+  const generatedE = generateSwimPlan({ setup, calibration: null, weeks: weeksE });
+  assert.ok(generatedE.ok);
+  const madeE = await mineE.rpc("swim_create_plan", {
+    p_started_on: weekStart, p_ends_on: await day(13),
+    p_definition: { version: 1, setup, generatorVersion: "swim-gen-1", schedule: { startDate: weekStart, weeks: 2, weekdays }, initialDose: generatedE.value.dose },
+    p_state: { version: 1, observations: [], acceptedCalibration: null, decisions: [] },
+    p_workouts: generatedE.value.weeks.flatMap((planWeek) => planWeek.slots.map((slot) => {
+      assert.equal(slot.kind, "workout");
+      if (slot.kind !== "workout") throw new Error("workout expected");
+      return { scheduled_date: slot.dateISO, slot: "single", definition: { version: 1, original: slot.original, issued: slot.issued, modifications: [], weekIndex: planWeek.weekIndex, slotId: slot.slotId, intent: slot.intent, provisional: planWeek.provisional } };
+    })),
+  });
+  assert.equal(madeE.error, null, `swim_create_plan (week): ${json(madeE.error)}`);
+  const planE = madeE.data as { plan: { id: string }; workouts: { id: string; scheduled_date: string }[] };
+  assert.deepEqual(planE.workouts.map((row) => row.scheduled_date).sort(), [swumFirst, swumSecond, nextFirst, nextSecond]);
+  const lengthsE = generatedE.value.weeks[0]!.slots.map((slot) => (slot.kind === "workout" ? slot.issued.totalLengths : 0));
+  await watch(e, 93001, `${swumFirst}T07:00:00Z`, "lap_swimming", lengthsE[0]! * 25, 3100, 2700);
+  await watch(e, 93002, `${swumSecond}T07:00:00Z`, "lap_swimming", lengthsE[1]! * 25, 3100, 2700);
+  assert.deepEqual(await auto(e), { recorded: 2 });
+  const sessionsE = await database<Row[]>`SELECT s.session_rpe, cl.rpe, cl.swim_result FROM public.sessions s JOIN public.cardio_logs cl ON cl.session_id = s.id WHERE s.user_id = ${e} ORDER BY s.performed_at`;
+  assert.deepEqual(sessionsE.map((row) => [row["session_rpe"], row["rpe"]]), [[null, null], [null, null]], "recorded from the watch, with no effort");
+
+  // The week asked about once: none is asked after it was asked, whether or not it was given.
+  const repliesE = replyStore(mineE, mineE, e);
+  const read = (asked: () => Promise<string[]> = effortsAsked(repliesE, new Date())) => swimProgressionRead(mineE, e, asked);
+  const question = await read();
+  assert.ok(question);
+  assert.equal(question.facts.kind, "effort");
+  assert.deepEqual(question.facts.kind === "effort" && question.facts.swims.map((swim) => swim.date), [swumFirst, swumSecond]);
+  assert.deepEqual(question.rows.map((row) => [row.result.rpe, row.result.lengths]), [[null, lengthsE[0]], [null, lengthsE[1]]]);
+  assert.equal(question.facts.weekStart, weekStart);
+  say(`week asked: effort for ${question.rows.length} swims of the week of ${weekStart}, none given`);
+  await repliesE.keepSwimEffortAsked({ planId: planE.plan.id, week: 0 });
+  assert.deepEqual(await effortsAsked(repliesE, new Date())(), [swimWeekKey(planE.plan.id, 0)]);
+  assert.equal(await read(), null, "a week that was asked is not asked again");
+  assert.deepEqual(await effortsAsked(replyStore(asClient(database, b), asClient(database, b), b), new Date())(), [], "another athlete's questions are their own");
+
+  // Another athlete cannot give the effort, and nothing changed.
+  const stranger = await writeEffort(question.rows, 9, actionsFor(asClient(database, b)));
+  assert.equal(stranger.status, "failed");
+  assert.deepEqual((await database<Row[]>`SELECT s.session_rpe FROM public.sessions s WHERE s.user_id = ${e}`).map((row) => row["session_rpe"]), [null, null]);
+
+  // Giving the effort through the request, as the page does, with the question read again: the module's own edit of a result saves it on each swim and on its session, and nothing else of the swim changed.
+  const before = await database<Row[]>`SELECT cl.swim_result, s.notes FROM public.sessions s JOIN public.cardio_logs cl ON cl.session_id = s.id WHERE s.user_id = ${e} ORDER BY s.performed_at`;
+  const give = (rpe: number, over: Row = {}) => swimProgressionRequest({ action: "effort", planId: planE.plan.id, week: 0, rpe }, {
+    read: () => read(async () => []), actions: { edit: actionsFor(mineE).edit, decide: async () => ({ ok: true }) }, replies: repliesE, env: { COACH_WRITE_WEEKS: "1" }, ...over,
+  } as never);
+  assert.deepEqual(await give(5), { status: 200, body: { kind: "effort" } });
+  const after = await database<Row[]>`SELECT s.session_rpe, cl.rpe, cl.swim_result, s.notes FROM public.sessions s JOIN public.cardio_logs cl ON cl.session_id = s.id WHERE s.user_id = ${e} ORDER BY s.performed_at`;
+  assert.deepEqual(after.map((row) => [Number(row["session_rpe"]), Number(row["rpe"]), (row["swim_result"] as { rpe: number }).rpe]), [[5, 5, 5], [5, 5, 5]]);
+  assert.deepEqual(after.map((row) => ({ ...(row["swim_result"] as object), rpe: null })), before.map((row) => ({ ...(row["swim_result"] as object), rpe: null })), "only the effort of the swims changed");
+  assert.deepEqual(after.map((row) => row["notes"]), before.map((row) => row["notes"]));
+  assert.deepEqual(await give(6), { status: 409, body: { kind: "changed" } }, "the week is not asked about any more");
+  say("effort given: 5 on both swims, on the results, the cardio logs and the sessions; nothing else of them changed; asking again is refused");
+
+  // The module's recommendation for the week ahead, read from what is saved: the same one each time it is read, so that the module's own decision accepts what the page showed.
+  const proposed = await read(async () => []);
+  assert.ok(proposed);
+  assert.equal(proposed.facts.kind, "proposal");
+  if (proposed.facts.kind !== "proposal") throw new Error("a recommendation was expected");
+  assert.equal(proposed.facts.decision, "progress");
+  assert.deepEqual(proposed.facts.effort, { mean: 5, swims: 2 });
+  assert.deepEqual(proposed.facts.done, { swims: 2, planned: 2, plannedDistance: proposed.facts.done.plannedDistance, doneDistance: proposed.facts.done.plannedDistance });
+  assert.deepEqual(proposed.facts.changes.map((change) => change.date), [nextFirst, nextSecond]);
+  assert.equal(proposed.planRevision, (await database<{ revision: number }[]>`SELECT revision FROM public.swim_plans WHERE id = ${planE.plan.id}`)[0]!.revision);
+  assert.equal((await read(async () => []))!.facts.kind === "proposal" && ((await read(async () => []))!.facts as { proposalId: string }).proposalId, proposed.facts.proposalId);
+  assert.equal(await swimProgressionRead(asClient(database, b), b, async () => []), null, "another athlete has no such plan");
+  say(`recommendation: ${proposed.facts.decision} for the week of ${proposed.facts.nextStart}: ${proposed.facts.changes.map((change) => `${change.date} ${change.before} to ${change.after}`).join(", ")}; the same each time it is read`);
   say("passed");
 } finally {
   await database.end({ timeout: 5 });

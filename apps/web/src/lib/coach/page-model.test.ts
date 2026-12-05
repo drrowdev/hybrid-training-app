@@ -6,6 +6,7 @@ import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteVi
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { storedSwimPlan } from "./swim-proposal-fixtures";
 import type { SwimResultCandidate } from "./swim-result-match";
+import type { SwimProgressionFacts } from "./swim-progression";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
@@ -788,6 +789,27 @@ describe("the watch swims the athlete can record, on the page", () => {
     expect(cards(page())).toEqual([]);
     expect(cards(page([]))).toEqual([]);
     expect(cards(page([candidate("1", "2027-01-19T07:00:00Z")], { state: { roadmap: roadmap(), shared: false } }))).toEqual([]);
+  });
+});
+
+describe("the week of swims just ended, on the page", () => {
+  const facts = (over: Partial<Extract<SwimProgressionFacts, { kind: "effort" }>> = {}): SwimProgressionFacts => ({ kind: "effort", planId: "p1", week: 2, weekStart: "2027-01-11", swims: [{ date: "2027-01-12", distance: "875 yd" }], ...over });
+  const page = (swimProgression?: SwimProgressionFacts | null, over: Partial<CoachPageInput> = {}) =>
+    coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-22", ...(swimProgression !== undefined ? { swimProgression } : {}), ...over }));
+  const cards = (model: ReturnType<typeof coachPageOf>) => model.thread.filter((item) => item.kind === "swim-progression");
+
+  it("is one card for the week, with its id from the plan and the week, drawn with the day the week starts", () => {
+    expect(cards(page(facts()))).toEqual([
+      { kind: "swim-progression", id: "swim-progression-p1-2", progression: { kind: "effort", planId: "p1", week: 2, weekLabel: "Week of 01-11", swims: ["Tue 01-12 \u00b7 875 yd"] } },
+    ]);
+  });
+
+  it("is above the notes, since it is the one thing to do, and is nothing with none to show or with the coach off: varying only that", () => {
+    expect(kinds(page(facts()))[0]).toBe("swim-progression");
+    expect(kinds(page(facts()))).toContain("note");
+    expect(cards(page())).toEqual([]);
+    expect(cards(page(null))).toEqual([]);
+    expect(cards(page(facts(), { state: { roadmap: roadmap(), shared: false } }))).toEqual([]);
   });
 });
 

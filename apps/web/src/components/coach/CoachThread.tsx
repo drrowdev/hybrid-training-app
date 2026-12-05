@@ -13,6 +13,7 @@ import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import styles from "./CoachThread.module.css";
 import { SwimAskCard } from "./SwimAskCard";
 import { SwimPlanCard } from "./SwimPlanCard";
+import { SwimProgressionCard } from "./SwimProgressionCard";
 import { SwimResultCard } from "./SwimResultCard";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
@@ -31,6 +32,10 @@ export type ThreadHandlers = {
   /** Absent where a watch swim cannot be recorded as a swim of the plan. */
   onRecordSwim?: (activityId: string, workoutId: string, rpe: number | null) => void | Promise<void>;
   onDeclineSwim?: (activityId: string) => void | Promise<void>;
+  /** Absent where the effort of a week of swims cannot be given, and a recommendation for the week ahead cannot be decided. */
+  onSwimEffort?: (planId: string, week: number, rpe: number) => void | Promise<void>;
+  onSwimEffortSkip?: (planId: string, week: number) => void | Promise<void>;
+  onSwimDecide?: (planId: string, proposalId: string, choice: "apply" | "keep") => void | Promise<void>;
 };
 
 function Row({ orb, children }: { orb: { state: OrbState; attention?: boolean } | null; children: ReactNode }): ReactElement {
@@ -142,6 +147,19 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
           />
         </Row>
       );
+    case "swim-progression": {
+      const { progression } = item;
+      return (
+        <Row orb={{ state: "idle" }}>
+          <SwimProgressionCard
+            progression={progression}
+            {...(progression.kind === "effort" && handlers.onSwimEffort ? { onEffort: (rpe: number) => handlers.onSwimEffort!(progression.planId, progression.week, rpe) } : {})}
+            {...(progression.kind === "effort" && handlers.onSwimEffort && handlers.onSwimEffortSkip ? { onSkip: () => handlers.onSwimEffortSkip!(progression.planId, progression.week) } : {})}
+            {...(progression.kind === "proposal" && handlers.onSwimDecide ? { onApply: () => handlers.onSwimDecide!(progression.planId, progression.proposalId, "apply"), onKeep: () => handlers.onSwimDecide!(progression.planId, progression.proposalId, "keep") } : {})}
+          />
+        </Row>
+      );
+    }
     case "log":
       return (
         <Row orb={{ state: "idle" }}>
