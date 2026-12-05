@@ -9,7 +9,7 @@ import { seedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
 import { swimPlanRows } from "./swim-plan-fixtures";
 import { syntheticExport } from "./synthetic-athlete";
-import { WEEK_LAYOUT_SYSTEM, type WeekLayout } from "./week-layout";
+import { retryTask, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, type WeekLayout } from "./week-layout";
 import { weekLayoutRequest, type WeekRequestDeps } from "./week-layout-request";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 
@@ -221,11 +221,11 @@ describe("laying out the coming week on request", () => {
       const wednesday = await setup({ intake: elsewhere, reply: async () => result(heldRun("Wed")) });
       expect(await weekLayoutRequest(wednesday.deps)).toEqual({ status: 200, body: { kind: "made" } });
       expect(wednesday.briefOf().training.week["runs"]).toMatchObject({ days: ["Wed", "Fri"] });
-      // Varying the day only: the same held run on a day they do not run is a run the coach wrote, and is refused and paid for.
+      // Varying the day only: the same held run on a day they do not run is a run the coach wrote, and is refused and paid for: the coach is asked once more, gives the same answer, and both calls are paid.
       const thursday = await setup({ intake: elsewhere, reply: async () => result(heldRun("Thu")) });
       expect(await weekLayoutRequest(thursday.deps)).toEqual({ status: 200, body: { kind: "refused" } });
       expect(proposals(thursday.tables)).toHaveLength(0);
-      expect(spent(thursday.tables)).toEqual([{ costUsd: 0.08, for: "week" }]);
+      expect(spent(thursday.tables)).toEqual([{ costUsd: 0.16, for: "week" }]);
     });
 
     it("is not honoured on a run when nobody else sets the runs, nor on a kind that nothing is held for: it is kept as a session without the flag", async () => {
@@ -605,18 +605,19 @@ describe("which week it lays out", () => {
 });
 
 describe("what comes of the model's answer", () => {
-  it("is a refusal that shows no one anything, keeps nothing and counts what was paid", async () => {
-    const { deps, tables } = await setup({ reply: async () => result(answer({ Mon: [session("yoga", 30)] }), 0.09) });
+  it("is a refusal that shows no one anything, keeps nothing and counts what was paid: the coach is asked twice, and both are paid", async () => {
+    const { deps, tables, calls } = await setup({ reply: async () => result(answer({ Mon: [session("yoga", 30)] }), 0.09) });
     expect(await weekLayoutRequest(deps)).toEqual({ status: 200, body: { kind: "refused" } });
+    expect(calls).toHaveLength(2);
     expect(proposals(tables)).toHaveLength(0);
-    expect(spent(tables)).toEqual([{ costUsd: 0.09, for: "week" }]);
+    expect(spent(tables)).toEqual([{ costUsd: 0.18, for: "week" }]);
   });
 
-  it("is a failure to read, kept as nothing, with the cost counted", async () => {
+  it("is a failure to read, kept as nothing, with the cost of both asks counted", async () => {
     const { deps, tables } = await setup({ reply: async () => result("I could not do that.", 0.05) });
     expect(await weekLayoutRequest(deps)).toEqual({ status: 200, body: { kind: "failed", code: "not_read" } });
     expect(proposals(tables)).toHaveLength(0);
-    expect(spent(tables)).toEqual([{ costUsd: 0.05, for: "week" }]);
+    expect(spent(tables)).toEqual([{ costUsd: 0.1, for: "week" }]);
   });
 
   it("names the model's failure by its code, and counts what it was billed before it failed", async () => {
@@ -630,11 +631,137 @@ describe("what comes of the model's answer", () => {
     expect(spent(billed.tables)).toEqual([{ costUsd: 0.06, for: "week" }]);
   });
 
-  it("counts what was billed when it is more than the answer says", async () => {
+  it("counts what was billed when it is more than the answers say", async () => {
     const context = await setup();
     const billedMore: NonNullable<WeekRequestDeps["ask"]> = async (_config, _call, providerDeps) => { await providerDeps.ledger.addUsd("2027-01-17", 0.11); return result("nothing useful", 0.02); };
     await weekLayoutRequest({ ...context.deps, ask: billedMore });
-    expect(spent(context.tables)).toEqual([{ costUsd: 0.11, for: "week" }]);
+    expect(spent(context.tables)).toEqual([{ costUsd: 0.22, for: "week" }]);
+  });
+
+  describe("when the answer cannot be used", () => {
+    const bad = answer({ Mon: [session("yoga", 30)] });
+    const lies = { Mon: [{ modality: "strength", title: "Strength session", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "scap-pull-up", role: "main", sets: 3, reps: "8", load: "RIR 2", restSeconds: 90 }] }] };
+
+    it("asks the coach once more with what was wrong, and keeps the second answer when it can be used: a layout the athlete would have had to ask for again", async () => {
+      const context = await setup();
+      let asks = 0;
+      context.answer(async () => result(++asks === 1 ? answer(lies) : answer(), 0.12));
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(context.calls).toHaveLength(2);
+      expect(context.calls[0]!.task).toBe(WEEK_LAYOUT_TASK);
+      expect(context.calls[1]!.task).toBe(retryTask(["Mon session 1: unknown_slug: scap-pull-up"]));
+      expect(context.calls[1]!.task).toMatch(/unknown_slug: scap-pull-up/);
+      // The same instructions and the same record are sent again: only the task differs.
+      expect(context.calls[1]!.system).toBe(context.calls[0]!.system);
+      expect(context.calls[1]!.body).toBe(context.calls[0]!.body);
+      expect(proposals(context.tables)).toHaveLength(1);
+      expect(spent(context.tables)).toEqual([{ costUsd: 0.24, for: "week" }]);
+    });
+
+    it("asks again after an answer that could not be read, saying why, and not after one that was used", async () => {
+      const unread = await setup();
+      let asks = 0;
+      unread.answer(async () => result(++asks === 1 ? "I could not do that." : answer(), 0.05));
+      expect(await weekLayoutRequest(unread.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(unread.calls).toHaveLength(2);
+      expect(unread.calls[1]!.task).toBe(retryTask(["The reply holds no layout."]));
+      const used = await setup();
+      expect(await weekLayoutRequest(used.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(used.calls).toHaveLength(1);
+    });
+
+    it("holds the second answer to the same checks: what the athlete stated is not overruled by asking again", async () => {
+      const thursday = { ...intake, unavailable: [{ from: "2027-01-21", until: "2027-01-21", provenance: "reported" }] };
+      const context = await setup({ intake: thursday });
+      let asks = 0;
+      context.answer(async () => result(++asks === 1 ? bad : answer({ Thu: [session("strength", 60)] }), 0.1));
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+      expect(context.calls).toHaveLength(2);
+      expect(proposals(context.tables)).toHaveLength(0);
+      expect(spent(context.tables)).toEqual([{ costUsd: 0.2, for: "week" }]);
+    });
+
+    it("asks only once more, however the second answer fares", async () => {
+      const context = await setup({ reply: async () => result(bad, 0.05) });
+      await weekLayoutRequest(context.deps);
+      expect(context.calls).toHaveLength(2);
+    });
+
+    it("does not ask again when the request has less than 75 seconds left, which is too little for a layout, and the first answer's outcome stands", async () => {
+      const context = await setup({ reply: async () => result(bad, 0.09) });
+      const clock = vi.spyOn(Date, "now");
+      const start = Date.now();
+      let reads = 0;
+      // The first read is the start of the request; every later one is after the first answer, with 74.999 seconds of the budget left.
+      clock.mockImplementation(() => (reads++ === 0 ? start : start + REQUEST_BUDGET_MS - 74_999));
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+      expect(context.calls).toHaveLength(1);
+      expect(spent(context.tables)).toEqual([{ costUsd: 0.09, for: "week" }]);
+      clock.mockRestore();
+    });
+
+    it("keeps the first answer's outcome, and counts what was billed, when the second ask fails", async () => {
+      const context = await setup();
+      let asks = 0;
+      const second: NonNullable<WeekRequestDeps["ask"]> = async (_config, _call, providerDeps) => {
+        if (++asks === 1) { await providerDeps.ledger.addUsd("2027-01-17", 0.09); return result(bad, 0.09); }
+        await providerDeps.ledger.addUsd("2027-01-17", 0.04);
+        throw new CoachProviderError("timeout", "too slow");
+      };
+      expect(await weekLayoutRequest({ ...context.deps, ask: second })).toEqual({ status: 200, body: { kind: "refused" } });
+      expect(asks).toBe(2);
+      expect(spent(context.tables)).toEqual([{ costUsd: 0.13, for: "week" }]);
+    });
+
+    it("gives the second ask the time that is left of the request, and not more than a call may take", async () => {
+      const context = await setup();
+      const configs: { timeoutMs: number }[] = [];
+      let asks = 0;
+      const clock = vi.spyOn(Date, "now");
+      const start = Date.now();
+      // The request began ten seconds in and the first answer is back at ninety: 80 seconds have gone, and 90 of the budget are left for the second ask.
+      clock.mockImplementation(() => start + (asks === 0 ? 10_000 : 90_000));
+      const record: NonNullable<WeekRequestDeps["ask"]> = async (config) => { configs.push({ timeoutMs: config.timeoutMs }); return result(++asks === 1 ? bad : answer(), 0.05); };
+      await weekLayoutRequest({ ...context.deps, ask: record });
+      clock.mockRestore();
+      expect(configs).toEqual([{ timeoutMs: 120_000 }, { timeoutMs: REQUEST_BUDGET_MS - 80_000 }]);
+    });
+
+    it("asks again when exactly 75 seconds are left", async () => {
+      const context = await setup({ reply: async () => result(bad, 0.05) });
+      const clock = vi.spyOn(Date, "now");
+      const start = Date.now();
+      let reads = 0;
+      clock.mockImplementation(() => (reads++ === 0 ? start : start + REQUEST_BUDGET_MS - 75_000));
+      await weekLayoutRequest(context.deps);
+      clock.mockRestore();
+      expect(context.calls).toHaveLength(2);
+    });
+
+    it("writes at most eight of the reasons to the record, and tells the coach six", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const many = answer({ Mon: [session("yoga", 30), session("yoga", 30)], Tue: [session("yoga", 30), session("yoga", 30)], Wed: [session("yoga", 30), session("yoga", 30)], Thu: [session("yoga", 30), session("yoga", 30)], Fri: [session("yoga", 30), session("yoga", 30)] });
+      const context = await setup({ reply: async () => result(many, 0.05) });
+      await weekLayoutRequest(context.deps);
+      const lines = logged.mock.calls.map((call) => JSON.parse(String(call[0])) as { reasons: string[] });
+      logged.mockRestore();
+      expect(lines[0]!.reasons).toHaveLength(8);
+      expect(context.calls[1]!.task.split("; ")).toHaveLength(6);
+    });
+
+    it("writes each refusal to the record with its attempt, and neither it nor what the coach is told holds the athlete's words for what they cannot do", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const squat = answer({ Mon: [{ modality: "strength", title: "Squats", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "back-squat-high-bar", role: "main", sets: 4, reps: "5", load: "RIR 2", restSeconds: 150 }] }] });
+      const context = await setup({ intake: { ...intake, avoid: [{ label: "zebra-ankle-tendon", patterns: ["squat"], provenance: "reported" }] }, reply: async () => result(squat, 0.05) });
+      await weekLayoutRequest(context.deps);
+      const lines = logged.mock.calls.map((call) => JSON.parse(String(call[0])) as { event: string; attempt: number; reasons: string[] });
+      logged.mockRestore();
+      expect(lines.map((line) => [line.event, line.attempt])).toEqual([["coach_week_refused", 1], ["coach_week_refused", 2]]);
+      expect(lines[0]!.reasons.join(" ")).toContain("back-squat-high-bar");
+      expect(JSON.stringify(lines)).not.toContain("zebra");
+      expect(context.calls[1]!.task).toContain("back-squat-high-bar");
+      expect(context.calls[1]!.task).not.toContain("zebra");
+    });
   });
 
   it("is paid for and not kept when the plan changed while the coach was asked", async () => {
@@ -812,7 +939,7 @@ describe("what each session of the layout is", () => {
       const context = await setup({ export: exported, reply: async () => result(text, 0.09) });
       expect(await weekLayoutRequest(context.deps), what).toEqual({ status: 200, body: { kind: "refused" } });
       expect(proposals(context.tables), what).toHaveLength(0);
-      expect(spent(context.tables), what).toEqual([{ costUsd: 0.09, for: "week" }]);
+      expect(spent(context.tables), what).toEqual([{ costUsd: 0.18, for: "week" }]);
     }
     const whole = await setup({ export: exported, reply: async () => result(week(usual)) });
     expect(await weekLayoutRequest(whole.deps)).toEqual({ status: 200, body: { kind: "made" } });
@@ -902,6 +1029,6 @@ describe("what each session of the layout is", () => {
     const long = Array.from({ length: 6 }, (_, index) => lifting(index));
     const context = await setup({ reply: async () => result(answer({ Mon: long, Tue: long }), 0.07) });
     expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "refused" } });
-    expect(spent(context.tables)).toEqual([{ costUsd: 0.07, for: "week" }]);
+    expect(spent(context.tables)).toEqual([{ costUsd: 0.14, for: "week" }]);
   });
 });

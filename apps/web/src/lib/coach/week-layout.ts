@@ -92,6 +92,16 @@ export const WEEK_LAYOUT_SYSTEM = [
 
 export const WEEK_LAYOUT_TASK = "Lay out the athlete's coming week, as the system instructions describe.";
 
+/** At most this many of the reasons an answer was not used go back to the coach, each clipped: they are the code's words for what could not be built, and a long list is a model that is off its form. */
+export const RETRY_REASONS = 6;
+export const RETRY_REASON_CHARS = 160;
+
+/** The task when the coach is asked again, with what was wrong with its last answer, which it is not shown: only the checks' own reasons, never the athlete's words. */
+export function retryTask(reasons: readonly string[]): string {
+  const given = reasons.slice(0, RETRY_REASONS).map((reason) => reason.slice(0, RETRY_REASON_CHARS).replace(/[.\s]+$/, "")).join("; ");
+  return `${WEEK_LAYOUT_TASK} Your last answer could not be used: ${given}. Lay the week out again so that none of this is so.`;
+}
+
 /** What the layout is told of how the athlete's runs are set, when someone else sets them: who, and the days and kinds the athlete said or their record shows. */
 export type ExternalRuns = { source?: string; days: readonly Day[]; stated: readonly { day: Day; kind: string | null }[] };
 
