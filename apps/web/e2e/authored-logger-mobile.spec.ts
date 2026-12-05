@@ -184,6 +184,8 @@ test.describe("authored hybrid guided logger", () => {
     await expect(nav).toHaveAttribute("aria-hidden", "false");
     const rows = nav.locator('button[data-testid^="movement-navigator-item-"]');
     await expect(rows).toHaveText([/Weighted Pull-up/, /Cable Row/]);
+    // The sheet slides open: its rows have no rendered text (innerText is "") until it is visible.
+    await expect(rows.first()).toBeVisible();
     const total = Number(/0\/(\d+)/.exec(await rows.first().innerText())![1]);
     const warmups = total - 3;
     expect(warmups).toBeGreaterThan(0);
