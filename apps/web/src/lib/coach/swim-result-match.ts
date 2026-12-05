@@ -43,6 +43,8 @@ export type SwimResultCandidate = {
   metres: number;
   plannedLengths: number;
   timeMs: number;
+  /** Nothing else could be taken for either swim, so it is recorded without asking: see {@link swimResultCandidates}. */
+  clear: boolean;
 };
 
 const dayNumber = (ymd: string): number => Math.round(Date.parse(`${ymd}T00:00:00Z`) / 86_400_000);
@@ -58,6 +60,9 @@ export function lengthsOf(swim: Pick<WatchSwim, "metres" | "poolM">): number | n
  * The swims of the watch to offer to be recorded as swims of the plan, one swim to one planned swim. A swim of the watch is offered when it is a pool swim of whole lengths with its swimming time recorded, from the last
  * {@link SWIM_RECORD_DAYS} days, not one already recorded or put aside, in the pool the planned swim is in. It is taken for the planned swim of its own day; one with none is taken for the planned swim nearest to its day, within
  * {@link SWIM_MATCH_DAYS}, that no other swim of the watch is nearer to. Of several swims that are as near, the one whose length is closest to the planned length goes first, then the earlier. Pure.
+ *
+ * A candidate is `clear` when the athlete need not be asked which swim it is: it is the only pair either swim is in, or it is of the planned day and no other pair of either swim is of that day (a second swim of the watch that
+ * day, or a second planned swim). A swim that could be taken for two planned swims, or a planned swim for two swims, is not clear, and is left for the athlete to say.
  */
 export function swimResultCandidates(input: { swims: readonly WatchSwim[]; planned: readonly PlannedSwim[]; used: ReadonlySet<string>; today: string }): SwimResultCandidate[] {
   const from = addDaysToYmd(input.today, -SWIM_RECORD_DAYS);
@@ -77,13 +82,16 @@ export function swimResultCandidates(input: { swims: readonly WatchSwim[]; plann
   const takenSwims = new Set<string>();
   const takenPlans = new Set<string>();
   const out: SwimResultCandidate[] = [];
-  for (const { swim, lengths, plan } of pairs) {
+  for (const pair of pairs) {
+    const { swim, lengths, plan } = pair;
     if (takenSwims.has(swim.activityId) || takenPlans.has(plan.id)) continue;
     takenSwims.add(swim.activityId);
     takenPlans.add(plan.id);
+    const rivals = pairs.filter((other) => other !== pair && (other.swim === swim || other.plan === plan));
     out.push({
       activityId: swim.activityId, workoutId: plan.id, workoutRevision: plan.revision, startedAt: swim.startedAt, swumOn: swim.swumOn, plannedOn: plan.plannedOn,
       lengths, metres: swim.metres, plannedLengths: plan.plannedLengths, timeMs: Math.round(swim.movingSeconds! * 1000),
+      clear: rivals.length === 0 || (pair.apart === 0 && rivals.every((other) => other.apart > 0)),
     });
   }
   return out.sort((a, b) => a.startedAt.localeCompare(b.startedAt));

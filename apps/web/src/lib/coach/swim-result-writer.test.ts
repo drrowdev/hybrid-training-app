@@ -10,7 +10,7 @@ const SESSION = "11111111-1111-4111-8111-111111111111";
 const WORKOUT = "22222222-2222-4222-8222-222222222222";
 const candidate: SwimResultCandidate = {
   activityId: "20111222333", workoutId: WORKOUT, workoutRevision: 3, startedAt: "2026-12-08T07:00:00Z", swumOn: "2026-12-08", plannedOn: "2026-12-08",
-  lengths: 14, metres: 350, plannedLengths: 16, timeMs: 520_000,
+  lengths: 14, metres: 350, plannedLengths: 16, timeMs: 520_000, clear: true,
 };
 const row = (over: Record<string, unknown> = {}) => ({
   id: WORKOUT, user_id: USER, status: "scheduled", revision: 3, session_id: null, definition: { issued: { totalLengths: 16, snapshot: { equipment: ["fins", "pull_buoy"] } } }, ...over,

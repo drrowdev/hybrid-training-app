@@ -5,7 +5,8 @@
  * module's own generator and `swim_create_plan`, puts the watch's pool swims in `garmin_activities` as the service role does, and then runs the app's own reads and writer (apps/web/src/lib/coach/swim-result-*.ts) against it as a
  * signed-in athlete. It checks which watch swims are offered for which swims of the plan, that recording one starts the swim with the module's `swim_start_workout`, dates the session as the swim was swum, and completes it
  * with the module's `swim_complete_workout` (its own validation of the result, its cardio log as `swimming`, the minutes and the effort on the session), that a request made twice records the swim once, that the module's own safety
- * check can refuse the start and nothing is left written when it does, that the swim is kept as settled in the coach's ledger and is not offered again, and that another athlete cannot read or record it.
+ * check can refuse the start and nothing is left written when it does, that the swim is kept as settled in the coach's ledger and is not offered again, that another athlete cannot read or record it, and that the automatic pass
+ * (`swim-result-auto.ts`) records the swim that can only be one swim of the plan without a tap, with no effort, leaves one that could be taken for another to the card, and records nothing twice.
  *
  * What it runs, and what it does not. Run for real: `swimResultFacts`, `swimResultCandidates`, `swimResultWriter`, `swimResultRequest` and the coach's reply store, the swimming module's storage calls (`startSwimWorkout`,
  * `completeSwimWorkout`) and its form parser (`parseActualForm`), and the database's own functions, triggers and policies. The writer takes a supabase-js client; here that is a small stand-in (`asClient`) that answers the calls with
@@ -32,6 +33,7 @@ const { swimResultWriter, resultReceiptOf, WATCH_NOTE } = await app<typeof impor
 const { swimResultFacts, settledSwims } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-read.ts")>("../../../apps/web/src/lib/coach/swim-result-read.ts");
 const { swimResultCandidates } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-match.ts")>("../../../apps/web/src/lib/coach/swim-result-match.ts");
 const { swimResultRequest } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-request.ts")>("../../../apps/web/src/lib/coach/swim-result-request.ts");
+const { recordClearSwims } = await app<typeof import("../../../apps/web/src/lib/coach/swim-result-auto.ts")>("../../../apps/web/src/lib/coach/swim-result-auto.ts");
 const { replyStore } = await app<typeof import("../../../apps/web/src/lib/coach/reply-store.ts")>("../../../apps/web/src/lib/coach/reply-store.ts");
 const storage = await app<typeof import("../../../apps/web/src/lib/swim/storage.ts")>("../../../apps/web/src/lib/swim/storage.ts");
 const { parseActualForm } = await app<typeof import("../../../apps/web/src/lib/swim/forms.ts")>("../../../apps/web/src/lib/swim/forms.ts");
@@ -224,6 +226,51 @@ try {
 
   // 9. The write is the athlete's own: nothing was written as another athlete, and the plan is still theirs.
   assert.equal((await database`SELECT count(*)::int AS n FROM public.sessions WHERE user_id = ${b}`)[0]!["n"], 0);
+
+  // 10. The automatic pass, for an athlete who records nothing by hand: of two watch swims, the one that can only be one swim of the plan is recorded without a tap, the one that could be taken for another is left for the card, and
+  // what recording the first makes plain is recorded by the next pass. No effort is made up, a pass made again records nothing twice, and a swim another athlete had is not touched.
+  const c = randomUUID();
+  await database`INSERT INTO auth.users(id) VALUES (${c})`;
+  const mineC = asClient(database, c);
+  const madeC = await mineC.rpc("swim_create_plan", {
+    p_started_on: d3, p_ends_on: await day(20),
+    p_definition: { version: 1, setup, generatorVersion: "swim-gen-1" },
+    p_state: { version: 1, observations: [], acceptedCalibration: null, decisions: [] },
+    p_workouts: slots.map((slot) => ({ scheduled_date: slot.dateISO, slot: "single", definition: { version: 1, original: slot.original, issued: slot.issued, modifications: [], slotId: slot.slotId } })),
+  });
+  assert.equal(madeC.error, null, `swim_create_plan (automatic): ${json(madeC.error)}`);
+  const planC = madeC.data as { workouts: { id: string; scheduled_date: string }[] };
+  const [tuesday, wednesday] = [planC.workouts.find((row) => row.scheduled_date === d3)!, planC.workouts.find((row) => row.scheduled_date === d2)!];
+  const lengthsC = slots.find((slot) => slot.dateISO === d3)!.issued.totalLengths;
+  await watch(c, 92001, `${d3}T07:00:00Z`, "lap_swimming", lengthsC * 25, 3100, 2700);
+  await watch(c, 92002, `${d1}T17:30:00Z`, "lap_swimming", 200, 1500, 1010);
+  const offeredC = async () => { const read = await swimResultFacts(mineC, c, today, "UTC", settledSwims(replyStore(mineC, mineC, c), new Date())); assert.ok(read); return swimResultCandidates({ ...read, today }); };
+  assert.deepEqual((await offeredC()).map((candidate) => [candidate.activityId, candidate.workoutId, candidate.clear]), [["92001", tuesday.id, true], ["92002", wednesday.id, false]]);
+  const auto = (user: string, over: Row = {}) => recordClearSwims(depsFor(user, over) as never);
+  assert.deepEqual(await auto(c), { recorded: 1 });
+  const [doneC] = await database<Row[]>`SELECT status::text AS status, session_id FROM public.swim_workouts WHERE id = ${tuesday.id}`;
+  assert.equal(doneC!["status"], "completed");
+  const [leftC] = await database<Row[]>`SELECT status::text AS status, session_id FROM public.swim_workouts WHERE id = ${wednesday.id}`;
+  assert.deepEqual({ status: leftC!["status"], session: leftC!["session_id"] }, { status: "scheduled", session: null }, "the swim that could be taken for another is left for the card");
+  const [sessionC] = await database<Row[]>`SELECT performed_at, session_rpe FROM public.sessions WHERE id = ${doneC!["session_id"] as string}`;
+  assert.equal(new Date(sessionC!["performed_at"] as string).toISOString(), `${d3}T07:00:00.000Z`);
+  assert.equal(sessionC!["session_rpe"], null, "no effort was asked or made up");
+  assert.deepEqual((await replyStore(mineC, mineC, c).swimMarks("1970-01-01T00:00:00Z", 10)).map((mark) => [mark.activityId, mark.outcome, mark.workoutId]), [["92001", "recorded", tuesday.id]]);
+  say(`automatic pass 1: ${tuesday.scheduled_date} recorded without a tap, no effort; ${wednesday.scheduled_date} left for the card`);
+  // With the first swim settled, nothing else could be taken for the second: the next pass records it, and then nothing is left.
+  assert.deepEqual((await offeredC()).map((candidate) => [candidate.activityId, candidate.clear]), [["92002", true]]);
+  assert.deepEqual(await auto(c), { recorded: 1 });
+  assert.deepEqual(await auto(c), { recorded: 0 });
+  assert.equal((await database`SELECT count(*)::int AS n FROM public.sessions WHERE user_id = ${c}`)[0]!["n"], 2);
+  assert.equal((await database`SELECT count(*)::int AS n FROM public.cardio_logs cl JOIN public.sessions s ON s.id = cl.session_id WHERE s.user_id = ${c}`)[0]!["n"], 2);
+  assert.deepEqual(await auto(c), { recorded: 0 });
+  say("automatic pass 2: the second swim recorded; pass 3: nothing left, no swim written twice");
+  // Not switched on: nothing is read or written. Another athlete's pass records nothing of theirs.
+  const d = randomUUID();
+  await database`INSERT INTO auth.users(id) VALUES (${d})`;
+  assert.deepEqual(await auto(d), { recorded: 0 });
+  assert.deepEqual(await auto(c, { env: {} }), { recorded: 0 });
+  assert.equal((await database`SELECT count(*)::int AS n FROM public.sessions WHERE user_id = ${a}`)[0]!["n"], 2);
   say("passed");
 } finally {
   await database.end({ timeout: 5 });

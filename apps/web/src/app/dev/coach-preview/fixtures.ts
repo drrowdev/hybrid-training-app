@@ -293,8 +293,8 @@ export const swimAskFixture = (): SwimAskView => swimAskView(["How far can you s
 
 /** Two swims of the watch to record as swims of the plan: one on the day it was planned for and as long as planned, and one swum a day later and shorter. */
 export const swimResultFixtures = (): SwimResultView[] => [
-  { activityId: "21000000002", workoutId: "8d1b8a3e-3f0a-4a63-9d1c-0f0a0f1b2c02", workoutRevision: 2, startedAt: "2026-11-22T08:10:00Z", swumOn: "2026-11-22", plannedOn: "2026-11-21", lengths: 36, metres: 900, plannedLengths: 40, timeMs: 1_385_000 },
-  { activityId: "21000000001", workoutId: "8d1b8a3e-3f0a-4a63-9d1c-0f0a0f1b2c01", workoutRevision: 2, startedAt: "2026-11-19T07:05:00Z", swumOn: "2026-11-19", plannedOn: "2026-11-19", lengths: 40, metres: 1000, plannedLengths: 40, timeMs: 1_542_000 },
+  { activityId: "21000000002", workoutId: "8d1b8a3e-3f0a-4a63-9d1c-0f0a0f1b2c02", workoutRevision: 2, startedAt: "2026-11-22T08:10:00Z", swumOn: "2026-11-22", plannedOn: "2026-11-21", lengths: 36, metres: 900, plannedLengths: 40, timeMs: 1_385_000, clear: false },
+  { activityId: "21000000001", workoutId: "8d1b8a3e-3f0a-4a63-9d1c-0f0a0f1b2c01", workoutRevision: 2, startedAt: "2026-11-19T07:05:00Z", swumOn: "2026-11-19", plannedOn: "2026-11-19", lengths: 40, metres: 1000, plannedLengths: 40, timeMs: 1_542_000, clear: true },
 ].map((candidate) => swimResultView(candidate, day));
 
 /** A workout told to the coach: equal sets, sets of one load that differ, sets of two loads, bodyweight sets with no load, a heavier last set than the record backs, and a ride. */

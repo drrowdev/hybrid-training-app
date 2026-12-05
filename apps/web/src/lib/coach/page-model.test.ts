@@ -767,7 +767,7 @@ describe("the coach's swimming plan, on the page", () => {
 
 describe("the watch swims the athlete can record, on the page", () => {
   const candidate = (id: string, startedAt: string, over: Partial<SwimResultCandidate> = {}): SwimResultCandidate => ({
-    activityId: id, workoutId: `w-${id}`, workoutRevision: 2, startedAt, swumOn: startedAt.slice(0, 10), plannedOn: startedAt.slice(0, 10), lengths: 16, metres: 400, plannedLengths: 16, timeMs: 520_000, ...over,
+    activityId: id, workoutId: `w-${id}`, workoutRevision: 2, startedAt, swumOn: startedAt.slice(0, 10), plannedOn: startedAt.slice(0, 10), lengths: 16, metres: 400, plannedLengths: 16, timeMs: 520_000, clear: true, ...over,
   });
   const page = (swimResults?: SwimResultCandidate[], over: Partial<CoachPageInput> = {}) =>
     coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-22", ...(swimResults ? { swimResults } : {}), ...over }));
