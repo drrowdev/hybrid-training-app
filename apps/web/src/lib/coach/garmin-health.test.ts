@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import { fakeClient } from "./fake-client";
+import { garminNotice, readGarminHealth, type GarminHealth } from "./garmin-health";
+
+const day = (ymd: string) => `D${ymd.slice(5)}`;
+const TODAY = "2026-12-05";
+const health = (over: Partial<GarminHealth> = {}): GarminHealth => ({ status: "unavailable", savedOn: "2026-12-03", ...over });
+
+describe("what the athlete is told when Garmin has not synced", () => {
+  it("is that it has not synced since the day the watch was last stored, and why, for each way the sync fails", () => {
+    expect(garminNotice(health(), TODAY, day)).toBe("Garmin hasn't synced since D12-03. Garmin couldn't be reached.");
+    expect(garminNotice(health({ status: "key_rejected" }), TODAY, day)).toBe("Garmin hasn't synced since D12-03. Garmin rejected the key.");
+    expect(garminNotice(health({ status: "key_missing" }), TODAY, day)).toBe("Garmin hasn't synced since D12-03. No Garmin key is set.");
+    expect(garminNotice(health({ status: "rate_limited" }), TODAY, day)).toBe("Garmin hasn't synced since D12-03. Garmin is limiting requests.");
+    expect(garminNotice(health({ status: "error" }), TODAY, day)).toBe("Garmin hasn't synced since D12-03. Garmin sent a reply the app couldn't read.");
+  });
+
+  it("is nothing when the last sync went through, or when there has been none", () => {
+    expect(garminNotice(health({ status: "ok" }), TODAY, day)).toBeNull();
+    expect(garminNotice(health({ status: null }), TODAY, day)).toBeNull();
+  });
+
+  it("is nothing when the watch was last stored today or later, however the last run ended, and is said from the day before", () => {
+    expect(garminNotice(health({ savedOn: TODAY }), TODAY, day)).toBeNull();
+    expect(garminNotice(health({ savedOn: "2026-12-06" }), TODAY, day)).toBeNull();
+    expect(garminNotice(health({ savedOn: "2026-12-04" }), TODAY, day)).toBe("Garmin hasn't synced since D12-04. Garmin couldn't be reached.");
+  });
+
+  it("does not name a day when the watch has never been stored", () => {
+    expect(garminNotice(health({ savedOn: null }), TODAY, day)).toBe("Garmin hasn't synced. Garmin couldn't be reached.");
+  });
+});
+
+describe("reading how the sync stands", () => {
+  const USER = "user-1";
+  const given = (state: Record<string, unknown>[], activities: Record<string, unknown>[]) => fakeClient({ garmin_sync_state: state, garmin_activities: activities });
+
+  it("is the last status and the day, in the athlete's own time zone, of the newest activity stored", async () => {
+    const { client } = given(
+      [{ user_id: USER, last_status: "unavailable", last_run_at: "2026-12-05T19:22:07Z" }, { user_id: "other", last_status: "ok" }],
+      [
+        { user_id: USER, garmin_activity_id: 1, fetched_at: "2026-12-02T10:00:00Z" },
+        { user_id: USER, garmin_activity_id: 2, fetched_at: "2026-12-03T22:30:00Z" },
+        { user_id: "other", garmin_activity_id: 3, fetched_at: "2026-12-05T10:00:00Z" },
+      ],
+    );
+    expect(await readGarminHealth(client, USER, "UTC")).toEqual({ status: "unavailable", savedOn: "2026-12-03" });
+    expect(await readGarminHealth(client, USER, "Europe/Helsinki")).toEqual({ status: "unavailable", savedOn: "2026-12-04" });
+  });
+
+  it("has no day when nothing is stored, and no status it does not know", async () => {
+    expect(await readGarminHealth(given([{ user_id: USER, last_status: "ok" }], []).client, USER, "UTC")).toEqual({ status: "ok", savedOn: null });
+    expect(await readGarminHealth(given([{ user_id: USER, last_status: "surprise" }], []).client, USER, "UTC")).toEqual({ status: null, savedOn: null });
+    expect(await readGarminHealth(given([{ user_id: USER, last_status: null }], []).client, USER, "UTC")).toEqual({ status: null, savedOn: null });
+  });
+
+  it("is nothing for an athlete with no sync state, and when the state cannot be read", async () => {
+    expect(await readGarminHealth(given([{ user_id: "other", last_status: "ok" }], []).client, USER, "UTC")).toBeNull();
+    const broken = given([{ user_id: USER, last_status: "unavailable" }], []);
+    broken.failing.add("garmin_sync_state");
+    expect(await readGarminHealth(broken.client, USER, "UTC")).toBeNull();
+  });
+
+  it("is the status with no day when the activities cannot be read", async () => {
+    const broken = given([{ user_id: USER, last_status: "unavailable" }], [{ user_id: USER, fetched_at: "2026-12-03T10:00:00Z" }]);
+    broken.failing.add("garmin_activities");
+    expect(await readGarminHealth(broken.client, USER, "UTC")).toEqual({ status: "unavailable", savedOn: null });
+  });
+});

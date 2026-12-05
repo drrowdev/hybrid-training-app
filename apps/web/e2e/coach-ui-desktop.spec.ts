@@ -213,6 +213,18 @@ test.describe("@desktop coach page", () => {
     await expect(page.getByTestId("coach-layout-block")).toHaveCount(0);
   });
 
+  test("a Garmin sync that has failed is a warning line in the conversation, with nothing running off the side", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=garmin`);
+    const warning = page.locator('[data-tone="warn"]');
+    await expect(warning).toHaveCount(1);
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText("Garmin");
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+    await page.goto(`${PREVIEW}?state=ready`);
+    await expect(page.getByTestId("coach-note")).toBeVisible();
+    await expect(page.locator('[data-tone="warn"]')).toHaveCount(0);
+  });
+
   test("answering a swim question quotes it, and the reply goes under it", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");

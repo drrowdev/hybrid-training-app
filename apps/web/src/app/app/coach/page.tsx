@@ -6,6 +6,7 @@ import { readCoachCookies } from "@/lib/coach/coach-cookies";
 import { coachSummary } from "@/lib/coach/coach-server";
 import { coachStore } from "@/lib/coach/coach-store";
 import { coachLabels } from "@/lib/coach/labels";
+import { readGarminHealth } from "@/lib/coach/garmin-health";
 import { headOf } from "@/lib/coach/accepted-roadmap";
 import { coachPageOf } from "@/lib/coach/page-model";
 import { basisOf } from "@/lib/coach/reply";
@@ -60,6 +61,8 @@ export default async function CoachRoute() {
       .then((read) => read?.facts ?? null)
       .catch(() => { console.error(JSON.stringify({ event: "coach_swim_progression_read_failed" })); return null; })
     : null;
+  // How the Garmin sync stands, said in a line when it has failed and nothing has been stored since an earlier day. A sync state that cannot be read says nothing.
+  const garmin = await readGarminHealth(supabase, user.id, profile?.timezone ?? "UTC").catch(() => null);
   // So are the workouts they told the coach, and what came of saving them, and what they can put back or have.
   const [logProposals, saved, undoable, undone] = await Promise.all([
     replies.logProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_log_read_failed" })); return []; }),
@@ -92,6 +95,7 @@ export default async function CoachRoute() {
     weekConflicts: (layout) => (state?.roadmap ? layoutConflicts(layout, headOf(state.roadmap.roadmap), state.intake, today) : []),
     movementName: (slug) => names.get(slug),
     toldRuns: state ? toldRunsOf(state.intake) : [],
+    garmin,
   });
 
   return <CoachLive model={model} />;
