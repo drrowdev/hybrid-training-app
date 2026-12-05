@@ -469,6 +469,15 @@ describe("what a layout is warned of against what coaches do", () => {
     expect(weekLayoutBrief({ ...input, recent, usualDays: { weeks: 8, days: {} } }).garmin).toEqual({ usualDays: { weeks: 8, days: {} }, recent });
     expect(weekLayoutBrief({ ...input, recent: null }).garmin).toBeUndefined();
   });
+
+  it("tells the coach the day the watch's record ends when Garmin could not be reached, beside what else it is given of the watch, and nothing when it could", () => {
+    const input = { head, weekStart: WEEK, today: "2027-01-17", unavailable: [], sessionLimits: [] };
+    const recent = { weeklyMinutes: [200, 200, 200, 150, 200, 200, 200, 200], biggestWeekMinutes: 200, longestRunMinutes: 45, weeksWithoutLighter: 4 };
+    expect(weekLayoutBrief({ ...input, garminEndsOn: "2027-01-13" }).garmin).toEqual({ endsOn: "2027-01-13" });
+    expect(weekLayoutBrief({ ...input, recent, usualDays: { weeks: 8, days: {} }, garminEndsOn: "2027-01-13" }).garmin).toEqual({ usualDays: { weeks: 8, days: {} }, recent, endsOn: "2027-01-13" });
+    expect(weekLayoutBrief({ ...input, recent }).garmin).not.toHaveProperty("endsOn");
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.garmin\.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they did after it is not known, and is not skipped, so soFar and lastWeek stop there\. Say so in reasons\./);
+  });
 });
 
 describe("a layout as it is kept", () => {

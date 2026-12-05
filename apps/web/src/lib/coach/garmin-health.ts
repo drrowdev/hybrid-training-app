@@ -26,6 +26,26 @@ export function garminNotice(health: GarminHealth, today: string, day: (ymd: str
   return `${savedOn ? `Garmin hasn't synced since ${day(savedOn)}.` : "Garmin hasn't synced."} ${REASON[status]}`;
 }
 
+/** The day a stamp falls on in the athlete's time zone, and its UTC day when the zone cannot be read. */
+function dayIn(stamp: string, timeZone: string): string {
+  try {
+    return ymdInTimezone(new Date(stamp), timeZone);
+  } catch {
+    return stamp.slice(0, 10);
+  }
+}
+
+/** The day the watch's record in an export ends: the day its activities were last stored, in the athlete's time zone. Null when none was stored, which is not an end but the lack of a record. */
+export function watchRecordEnds(raw: Record<string, unknown>, timeZone: string): string | null {
+  const rows = Array.isArray(raw["garmin_activities"]) ? (raw["garmin_activities"] as unknown[]) : [];
+  let newest: string | null = null;
+  for (const row of rows) {
+    const stamp = typeof row === "object" && row !== null ? (row as Record<string, unknown>)["fetched_at"] : undefined;
+    if (typeof stamp === "string" && !Number.isNaN(Date.parse(stamp)) && (newest === null || Date.parse(stamp) > Date.parse(newest))) newest = stamp;
+  }
+  return newest === null ? null : dayIn(newest, timeZone);
+}
+
 /** How the sync stands, read with the athlete's own client. Null when there is no sync state for them or it cannot be read. */
 export async function readGarminHealth(own: SupabaseClient, userId: string, timeZone: string): Promise<GarminHealth | null> {
   const [state, newest] = await Promise.all([
@@ -35,13 +55,5 @@ export async function readGarminHealth(own: SupabaseClient, userId: string, time
   if (!state.data) return null;
   const status = STATUSES.has(state.data.last_status) ? (state.data.last_status as GarminSyncStatus) : null;
   const fetchedAt = newest.data?.[0]?.fetched_at;
-  let savedOn: string | null = null;
-  if (typeof fetchedAt === "string") {
-    try {
-      savedOn = ymdInTimezone(new Date(fetchedAt), timeZone);
-    } catch {
-      savedOn = fetchedAt.slice(0, 10);
-    }
-  }
-  return { status, savedOn };
+  return { status, savedOn: typeof fetchedAt === "string" ? dayIn(fetchedAt, timeZone) : null };
 }

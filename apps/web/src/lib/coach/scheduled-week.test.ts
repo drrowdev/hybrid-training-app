@@ -146,13 +146,12 @@ describe("laying out the week on a schedule", () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
-  it("is not ok, and says why, when the data could not be brought up to date, and makes nothing", async () => {
+  it("makes the layout from what is stored, and is ok, when the data could not be brought up to date", async () => {
     const { fake, owner, readExport, ask, keeping } = await setup();
     const store = coachStore(fake.client, "user-a");
     const freshen = vi.fn(async () => ({ ok: false as const, code: "key_rejected" }));
-    expect(await runScheduledWeek({ userId: "user-a", session: owner.deps, store, readExport, env, ask, keeping, freshen })).toEqual({ ok: false, status: "stopped", code: "data_not_fresh", detail: "key_rejected" });
-    expect(ask).not.toHaveBeenCalled();
-    expect(fake.tables["coach_proposals"]).toHaveLength(0);
+    expect(await runScheduledWeek({ userId: "user-a", session: owner.deps, store, readExport, env, ask, keeping, freshen })).toEqual({ ok: true, status: "made" });
+    expect(ask).toHaveBeenCalledTimes(1);
     expect(owner.signOut).toHaveBeenCalledTimes(1);
   });
 

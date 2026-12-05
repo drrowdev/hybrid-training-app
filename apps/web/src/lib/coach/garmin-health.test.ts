@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeClient } from "./fake-client";
-import { garminNotice, readGarminHealth, type GarminHealth } from "./garmin-health";
+import { garminNotice, readGarminHealth, watchRecordEnds, type GarminHealth } from "./garmin-health";
 
 const day = (ymd: string) => `D${ymd.slice(5)}`;
 const TODAY = "2026-12-05";
@@ -28,6 +28,28 @@ describe("what the athlete is told when Garmin has not synced", () => {
 
   it("does not name a day when the watch has never been stored", () => {
     expect(garminNotice(health({ savedOn: null }), TODAY, day)).toBe("Garmin hasn't synced. Garmin couldn't be reached.");
+  });
+});
+
+describe("the day the watch's record ends", () => {
+  const activity = (fetchedAt: unknown) => ({ garmin_activity_id: 1, fetched_at: fetchedAt });
+
+  it("is the day the newest activity was last stored, in the athlete's time zone", () => {
+    const raw = { garmin_activities: [activity("2026-12-02T10:00:00Z"), activity("2026-12-03T22:30:00Z"), activity("2026-12-01T09:00:00Z")] };
+    expect(watchRecordEnds(raw, "UTC")).toBe("2026-12-03");
+    expect(watchRecordEnds(raw, "Europe/Helsinki")).toBe("2026-12-04");
+    expect(watchRecordEnds(raw, "Not/AZone")).toBe("2026-12-03");
+  });
+
+  it("is nothing when nothing was stored, or when no activity has a time stored", () => {
+    expect(watchRecordEnds({}, "UTC")).toBeNull();
+    expect(watchRecordEnds({ garmin_activities: [] }, "UTC")).toBeNull();
+    expect(watchRecordEnds({ garmin_activities: "none" }, "UTC")).toBeNull();
+    expect(watchRecordEnds({ garmin_activities: [activity(undefined), activity(null), activity("sometime"), activity(7), null, "x"] }, "UTC")).toBeNull();
+  });
+
+  it("goes by the activities that have a time stored, whatever the others hold", () => {
+    expect(watchRecordEnds({ garmin_activities: [activity("sometime"), activity("2026-12-02T10:00:00Z"), activity(null)] }, "UTC")).toBe("2026-12-02");
   });
 });
 

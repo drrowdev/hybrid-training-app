@@ -8,6 +8,7 @@ import { SWIM_GENERATOR_VERSION } from "@hta/engine";
 import { storedLedger } from "./coach-store";
 import { withoutCoachsWords } from "./conversation";
 import { exportDay } from "./effort-facts";
+import { watchRecordEnds } from "./garmin-health";
 import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { usualTrainingDays, programDaysFromExport } from "./layout-lived";
@@ -102,11 +103,16 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const standing = kept.filter((entry) => entry.status === "pending" && entry.basis === basis && entry.plan !== null && entry.plan.start >= today).at(-1);
   if (standing) return { status: 200, body: { kind: "already", status: standing.status } };
 
+  let garminEndsOn: string | null = null;
   if (deps.freshen) {
     const fresh = await deps.freshen().catch((): { ok: false; code: string } => ({ ok: false, code: "error" }));
-    if (!fresh.ok) return { status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: fresh.code } };
-    exported = await deps.readExport();
-    if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
+    if (fresh.ok) {
+      exported = await deps.readExport();
+      if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
+    } else {
+      // A plan is a proposal the athlete accepts: with Garmin out of reach it is made from what is stored, and the coach is told where the watch's record ends.
+      garminEndsOn = watchRecordEnds(exported.payload, deps.timezone ?? "UTC");
+    }
   }
   const raw = exported.payload;
   const rules = watchRulesFromIntake(state.intake);
@@ -145,6 +151,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       today, start, maxWeeks, skeleton, recent, poolM, unavailable: athlete.unavailable, sessionLimits: athlete.sessionLimits,
       ...(externalRuns ? { held } : {}),
       program: programDaysFromExport(raw, start), usualDays: usualTrainingDays(sessions, start), conversation, asked: askedBefore(kept),
+      ...(garminEndsOn ? { garminEndsOn } : {}),
+
     }),
   }, { granted: true, garmin: true });
 

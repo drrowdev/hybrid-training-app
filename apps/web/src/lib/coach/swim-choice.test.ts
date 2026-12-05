@@ -251,6 +251,13 @@ describe("what the coach is given of the swimming plan", () => {
     expect(empty).not.toHaveProperty("garmin");
   });
 
+  it("tells the coach the day the watch's record ends when Garmin could not be reached, with the athlete's usual days or alone, and nothing otherwise", () => {
+    expect(swimPlanBrief({ ...base, garminEndsOn: "2027-01-13" }).garmin).toEqual({ endsOn: "2027-01-13" });
+    expect(swimPlanBrief({ ...base, usualDays: { days: {} } as never, garminEndsOn: "2027-01-13" }).garmin).toEqual({ usualDays: { days: {} }, endsOn: "2027-01-13" });
+    expect(swimPlanBrief(base)).not.toHaveProperty("garmin");
+    expect(SWIM_PLAN_SYSTEM).toMatch(/brief\.garmin\.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they swam after it is not known, and recent stops there\. Say so in reasons\./);
+  });
+
   it("tells the coach to ask when it cannot choose, never to guess what they can swim, and to quote what they told it", () => {
     expect(SWIM_PLAN_SYSTEM).toMatch(/you never write a swim/);
     expect(SWIM_PLAN_SYSTEM).toMatch(/with the unit \(metres or pool lengths, not laps\), when it is not in memory/);

@@ -120,10 +120,25 @@ describe("setting up a swimming plan on request", () => {
       await stoppedFor(await setup({ export: { ...pool(2500), swim_plans: [{ ...rows.swim_plans[0], ends_on: undefined }], swim_workouts: [] } }), "has_plan");
     });
 
-    it("has data that could not be freshened, and says why", async () => {
-      const context = await setup();
-      expect(await swimPlanRequest({ ...context.deps, freshen: async () => ({ ok: false, code: "garmin_down" }) })).toEqual({ status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: "garmin_down" } });
-      expect(context.calls).toHaveLength(0);
+    it("has data that could not be freshened, and makes the plan from what is stored, telling the coach where the watch's record ends", async () => {
+      const base = pool(2500);
+      const stored = { ...base, garmin_activities: (base["garmin_activities"] as Record<string, unknown>[]).map((row) => (row["garmin_activity_id"] === 7001 ? { ...row, fetched_at: "2027-01-12T05:30:00Z" } : row)) };
+      const context = await setup({ export: stored });
+      expect(await swimPlanRequest({ ...context.deps, freshen: async () => ({ ok: false, code: "garmin_down" }) })).toEqual({ status: 200, body: { kind: "made" } });
+      expect(context.calls).toHaveLength(1);
+      expect(JSON.parse(context.calls[0]!.body).brief.garmin).toMatchObject({ endsOn: "2027-01-12" });
+      // Brought up to date, or with nothing from the watch stored, there is no end to tell.
+      const fresh = await setup({ export: stored });
+      await swimPlanRequest({ ...fresh.deps, freshen: async () => ({ ok: true }) });
+      expect(JSON.parse(fresh.calls[0]!.body).brief.garmin ?? {}).not.toHaveProperty("endsOn");
+      const never = await setup();
+      await swimPlanRequest({ ...never.deps, freshen: async () => ({ ok: false, code: "garmin_down" }) });
+      expect(JSON.parse(never.calls[0]!.body).brief.garmin ?? {}).not.toHaveProperty("endsOn");
+      // The day is the athlete's own: a swim stored late in the evening in UTC is stored the next day in Helsinki.
+      const evening = { ...base, garmin_activities: (base["garmin_activities"] as Record<string, unknown>[]).map((row) => (row["garmin_activity_id"] === 7001 ? { ...row, fetched_at: "2027-01-12T23:30:00Z" } : row)) };
+      const helsinki = await setup({ export: evening });
+      await swimPlanRequest({ ...helsinki.deps, timezone: "Europe/Helsinki", freshen: async () => ({ ok: false, code: "garmin_down" }) });
+      expect(JSON.parse(helsinki.calls[0]!.body).brief.garmin).toMatchObject({ endsOn: "2027-01-13" });
     });
   });
 
@@ -154,7 +169,7 @@ describe("setting up a swimming plan on request", () => {
     expect(context.readExport).toHaveBeenCalledTimes(2);
     const failing = await setup();
     const throwing = async () => { throw new Error("down"); };
-    expect(await swimPlanRequest({ ...failing.deps, freshen: throwing })).toEqual({ status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: "error" } });
+    expect(await swimPlanRequest({ ...failing.deps, freshen: throwing })).toEqual({ status: 200, body: { kind: "made" } });
     const unreadable = await setup();
     let reads = 0;
     expect(await swimPlanRequest({ ...unreadable.deps, freshen, readExport: async () => (++reads < 2 ? { ok: true, payload: pool(2500) } : { ok: false }) })).toEqual({ status: 503, body: { kind: "failed", code: "export" } });
