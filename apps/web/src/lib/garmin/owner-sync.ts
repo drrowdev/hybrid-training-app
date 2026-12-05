@@ -1,13 +1,24 @@
 /**
  * Brings the athlete's Garmin activities up to date before the coach reads them (ADR 0096). The daily sync runs in the morning, so a week's last day, or anything since, is not in the store when a note
- * is written in the evening, and a coach that plans from a week with its last day missing starts the next one too low. A note is written only from a sync that has just run.
+ * is written in the evening, and a coach that plans from a week with its last day missing starts the next one too low. A note is written only from a sync that has just run. The same is done when the athlete opens the app, so that
+ * what the watch recorded since the morning's sync is there to be matched and recorded.
  */
 import type { GarminClient } from "./client";
 import { garminConfigFromEnv } from "./config";
 import { runGarminSync, type GarminStore } from "./sync";
 
+/** Named defaults for a sync made because the athlete opened the app: it leaves a sync that ran within this long alone, and gives up on one that takes longer than the budget so that what the app does next is not held. */
+export const OPEN_SYNC_GAP_MS = 5 * 60 * 1000;
+export const OPEN_SYNC_BUDGET_MS = 25_000;
+
 /** `synced` is false when the athlete has no Garmin to bring up to date. A failure is named by the sync's own status code. */
 export type Freshened = { ok: true; synced: boolean } | { ok: false; code: string };
+
+function within<T>(ms: number, run: Promise<T>): Promise<T | "late"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), ms); });
+  return Promise.race([run, late]).finally(() => clearTimeout(timer));
+}
 
 export async function syncOwnerGarmin(input: {
   env: Record<string, string | undefined>;
@@ -15,6 +26,10 @@ export async function syncOwnerGarmin(input: {
   now?: Date;
   client: (apiKey: string) => GarminClient;
   store: GarminStore;
+  /** When set, a run that ended within this long is taken as current, or as failed if it failed, and Garmin is not asked again. */
+  minGapMs?: number;
+  /** When set, a sync that is not done in this long is given up on and reported as unavailable. */
+  budgetMs?: number;
 }): Promise<Freshened> {
   const now = input.now ?? new Date();
   const config = garminConfigFromEnv(input.env, now);
@@ -22,7 +37,14 @@ export async function syncOwnerGarmin(input: {
   if (config.userId?.toLowerCase() !== input.userId.toLowerCase()) return { ok: true, synced: false };
   if (config.kind !== "ready") return { ok: false, code: config.kind };
   try {
-    const result = await runGarminSync({ client: input.client(config.apiKey), store: input.store, now });
+    if (input.minGapMs !== undefined) {
+      const last = await input.store.state();
+      const ranAt = Date.parse(last?.lastRunAt ?? "");
+      if (now.getTime() - ranAt < input.minGapMs) return last?.lastStatus === "ok" ? { ok: true, synced: true } : { ok: false, code: last?.lastStatus ?? "error" };
+    }
+    const run = runGarminSync({ client: input.client(config.apiKey), store: input.store, now });
+    const result = input.budgetMs === undefined ? await run : await within(input.budgetMs, run);
+    if (result === "late") return { ok: false, code: "unavailable" };
     return result.status === "ok" ? { ok: true, synced: true } : { ok: false, code: result.status };
   } catch {
     return { ok: false, code: "error" };

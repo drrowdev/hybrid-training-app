@@ -10,6 +10,9 @@ import { runMatch } from "@/lib/coach/watch-match-run";
 import { matchWriter } from "@/lib/coach/watch-match-writer";
 import { workoutWriter } from "@/lib/coach/workout-writer";
 import { todayYmd } from "@/lib/dates";
+import { createGarminClient } from "@/lib/garmin/client";
+import { OPEN_SYNC_BUDGET_MS, OPEN_SYNC_GAP_MS, syncOwnerGarmin } from "@/lib/garmin/owner-sync";
+import { garminStore } from "@/lib/garmin/store";
 import { addCardioBlock, completeSessionResult } from "@/lib/sessions/actions";
 import { completeSwimWorkoutResult, startSwimWorkout } from "@/lib/swim/actions";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
@@ -21,7 +24,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 /**
  * POST /api/coach/match
  *
- * Marks the signed-in athlete's planned cardio sessions of the coach's done by the watch activities that did them: a ride the coach planned for a day, and the ride the watch recorded that day. And records the watch swims that can
+ * First brings the athlete's Garmin activities up to date (not again within a few minutes of the last sync), since the daily sync is in the morning. Then marks the signed-in athlete's planned cardio sessions of the coach's done by the watch activities that did them: a ride the coach planned for a day, and the ride the watch recorded that day. And records the watch swims that can
  * only be one swim of their swimming plan as the results of it (`recordClearSwims`); a swim that could be taken for another is left to the athlete on the Coach page. It is the athlete's own client that writes, because completing a
  * session is done as them. No model is asked, and with no planned session waiting it reads one table for the rides and runs.
  */
@@ -33,6 +36,10 @@ export async function POST() {
   const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
   const timeZone = typeof profile?.timezone === "string" && profile.timezone.length > 0 ? profile.timezone : "UTC";
   const today = todayYmd(timeZone);
+  // What the watch recorded since the morning's sync is read from Garmin first, so that it can be matched and recorded now. A sync that could not be made is not a reason to leave the rest undone: the matching reads what is stored.
+  await syncOwnerGarmin({
+    env: process.env, userId: user.id, client: (apiKey) => createGarminClient({ apiKey }), store: garminStore(createAdmin(), user.id), minGapMs: OPEN_SYNC_GAP_MS, budgetMs: OPEN_SYNC_BUDGET_MS,
+  });
   const result = await runMatch({
     writer: matchWriter(own, user.id, workoutWriter(own, user.id, { addCardioBlock, completeSessionResult })),
     today,

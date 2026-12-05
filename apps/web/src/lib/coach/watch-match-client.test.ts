@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { ASK_EVERY_MS, dueToAsk, linkedIn } from "./watch-match-client";
+import { describe, expect, it, vi } from "vitest";
+import { ASK_EVERY_MS, askWhenOpened, dueToAsk, linkedIn } from "./watch-match-client";
 
 const memory = () => {
   const held = new Map<string, string>();
@@ -44,5 +44,72 @@ describe("what the answer says was marked done", () => {
     for (const swims of [-1, NaN, Infinity, "2", null, undefined, {}]) expect(linkedIn({ kind: "none", swims }), String(swims)).toBe(0);
     expect(linkedIn({ kind: "failed", swims: 3 })).toBe(0);
     expect(linkedIn({ swims: 3 })).toBe(0);
+  });
+});
+
+describe("asking when the app is opened and when it is returned to", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const setup = (answer: unknown = { kind: "matched", linked: 1, failed: 0, swims: 0 }) => {
+    const listeners = new Set<() => void>();
+    const page = {
+      visibilityState: "visible" as DocumentVisibilityState,
+      addEventListener: (_type: string, listener: () => void) => void listeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => void listeners.delete(listener),
+    };
+    let now = 1_000_000;
+    const post = vi.fn(async () => { if (answer instanceof Error) throw answer; return answer; });
+    const show = vi.fn();
+    const stop = askWhenOpened({ storage: memory(), now: () => now, page: page as unknown as Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState">, post, show });
+    return { page, listeners, post, show, stop, later: (ms: number) => { now += ms; }, back: () => listeners.forEach((listener) => listener()) };
+  };
+
+  it("asks when the app is opened, and shows the plan again when the answer says something was marked done", async () => {
+    const { post, show } = setup();
+    await settle();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows nothing when nothing was marked done, and when the answer cannot be had", async () => {
+    const none = setup({ kind: "none", swims: 0 });
+    await settle();
+    expect(none.post).toHaveBeenCalledTimes(1);
+    expect(none.show).not.toHaveBeenCalled();
+    const failing = setup(new Error("offline"));
+    await settle();
+    expect(failing.post).toHaveBeenCalledTimes(1);
+    expect(failing.show).not.toHaveBeenCalled();
+  });
+
+  it("asks again when the app is returned to after the time between asks, and not sooner", async () => {
+    const { post, later, back } = setup();
+    await settle();
+    later(ASK_EVERY_MS - 1);
+    back();
+    expect(post).toHaveBeenCalledTimes(1);
+    later(1);
+    back();
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not ask when the app goes out of view", async () => {
+    const { page, post, later, back } = setup();
+    await settle();
+    later(ASK_EVERY_MS);
+    page.visibilityState = "hidden";
+    back();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops asking, and showing, once it is stopped", async () => {
+    const { listeners, post, show, stop, later, back } = setup();
+    expect(listeners.size).toBe(1);
+    stop();
+    expect(listeners.size).toBe(0);
+    await settle();
+    expect(show).not.toHaveBeenCalled();
+    later(ASK_EVERY_MS);
+    back();
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });
