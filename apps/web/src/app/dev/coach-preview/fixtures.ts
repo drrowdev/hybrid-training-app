@@ -11,7 +11,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-swim", "week-block", "week-accepted", "week-review", "swim", "swim-ask", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "plan", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-block", "week-accepted", "week-review", "swim", "swim-ask", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "plan", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";

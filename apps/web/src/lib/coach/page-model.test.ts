@@ -210,6 +210,18 @@ describe("the coach page", () => {
     expect(overdue({ state: { roadmap: null, shared: true } })).toBe(false);
   });
 
+  it("says when Garmin has not synced since an earlier day, beside whatever else the thread says, and not when it has or when nothing is known", () => {
+    const garmin = (over: Partial<NonNullable<CoachPageInput["garmin"]>> = {}): Partial<CoachPageInput> => ({ garmin: { status: "unavailable", savedOn: "2027-01-20", ...over } });
+    const notice = (over: Partial<CoachPageInput>) => coachPageOf(input(over)).thread.find((item) => item.kind === "notice" && item.id === "garmin");
+    expect(notice(garmin())).toEqual({ kind: "notice", id: "garmin", tone: "warn", text: "Garmin hasn't synced since 01-20. Garmin couldn't be reached." });
+    // It is one line among the others, and does not stand in for them.
+    expect(coachPageOf(input({ ...garmin(), spentUsd: 5 })).thread.map((item) => item.id)).toEqual(expect.arrayContaining(["limit", "garmin"]));
+    expect(notice(garmin({ status: "ok" }))).toBeUndefined();
+    expect(notice(garmin({ savedOn: "2027-01-22" }))).toBeUndefined();
+    expect(notice({ garmin: null })).toBeUndefined();
+    expect(notice({})).toBeUndefined();
+  });
+
   it("says the figures a note states that are not in the record, and nothing when there are none", () => {
     const view = (over: Partial<StoredNote>) => noteViewOf(done("n", "2027-01-26", over), labels, null);
     expect(view({ numbersNotGiven: ["40", "12.5"] }).unmatched).toEqual(["40", "12.5"]);

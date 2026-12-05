@@ -3,6 +3,7 @@ import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, swimAskVi
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
+import { garminNotice, type GarminHealth } from "./garmin-health";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
 import { swimStartOf } from "./swim-choice";
@@ -129,6 +130,8 @@ export type CoachPageInput = {
   movementName?: MovementName;
   /** The runs the athlete told the coach that someone else sets, shown on the run of their day in a layout of the week. */
   toldRuns?: readonly ToldRun[];
+  /** How the Garmin sync stands: said in a line when it has failed and nothing from the watch has been stored since an earlier day. */
+  garmin?: GarminHealth | null;
 };
 
 /** What the athlete wrote and what the coach made of it, as it is kept. */
@@ -358,6 +361,8 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   if (failed) groups.push({ at: NOW, items: [{ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) }] });
   else if (limitReached && enabled) groups.push({ at: NOW, items: [{ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) }] });
   else if (overdue && !writing) groups.push({ at: NOW, items: [{ kind: "notice", id: "overdue", tone: "plain", text: NOTE_OVERDUE }] });
+  const garmin = input.garmin ? garminNotice(input.garmin, input.today, labels.day) : null;
+  if (garmin) groups.push({ at: NOW, items: [{ kind: "notice", id: "garmin", tone: "warn", text: garmin }] });
   if (writing) groups.push({ at: NOW, items: [{ kind: "typing", id: "typing" }] });
   if (!enabled) groups.push({ at: NOW, items: [{ kind: "off", id: "off" }] });
   const thread = newestFirst(groups);

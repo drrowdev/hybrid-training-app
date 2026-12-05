@@ -9,7 +9,8 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, TODAY, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, day, type Scenario } from "./fixtures";
+import { garminNotice } from "@/lib/coach/garmin-health";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 
@@ -48,6 +49,7 @@ function initial(scenario: Scenario): State {
     case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
     case "off": return { ...base, items: [...earlier(), { kind: "off", id: "off-0" }], enabled: false, canPlanSwim: false, status: { tone: "off", text: "Coach is off" } };
     case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
+    case "garmin": return { ...base, items: [...readyItems(false), { kind: "notice", id: "garmin-0", tone: "warn", text: garminNotice({ status: "unavailable", savedOn: "2026-11-21" }, TODAY, day) ?? "" }] };
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
     case "week-swim": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }] };
