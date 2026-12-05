@@ -51,6 +51,7 @@ function initial(scenario: Scenario): State {
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
     case "week-swim": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }] };
+    case "week-block": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, true) }] };
     case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture() } }], canPlan: true, planAgain: true };
     case "week-review": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "swim": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture() }], canPlanSwim: false };

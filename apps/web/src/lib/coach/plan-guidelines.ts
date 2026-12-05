@@ -1,4 +1,5 @@
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
+import { liftsOf } from "./block";
 import type { GarminModality } from "./garmin-modality";
 import { loadKg, movementsOf, readableSlug } from "./layout-detail";
 import type { LiftProgress } from "./lift-progress";
@@ -11,7 +12,7 @@ import type { WeekLayout } from "./week-layout";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "heavy-legs" | "falling-lift";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "heavy-legs" | "falling-lift" | "block-lifts";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -55,6 +56,11 @@ export const GUIDELINES: readonly Guideline[] = [
     id: "falling-lift", basis: "practice",
     rule: `A main lift whose sets have been falling is not taken above the heaviest top set of the last ${FALLING_BASELINE_WEEKS} weeks it was done in.`,
     source: "Wendler and Tactical Barbell hold a stalled lift and then lower its training max; Nuckols and Tuchscherer do not add to a lift that is going backwards. No study fixes how long a lift is held, so the app's own reading of a falling lift (its weekly estimates against their usual scatter) stands for it.",
+  },
+  {
+    id: "block-lifts", basis: "practice",
+    rule: "The main lifts of a block's strength sessions stay the same through the block.",
+    source: "Wendler (5/3/1) and Tactical Barbell keep a block's main lifts so that their loads can be compared from week to week; Westside rotates its max-effort lifts every week or two, so this is a default and not a rule.",
   },
 ];
 
@@ -138,6 +144,8 @@ export type GuidelineInput = {
   today: string;
   catalog?: readonly CatalogMovement[];
   fallingLifts?: Readonly<Record<string, number>>;
+  /** The main lifts of the block under way, when the week is one of a block that has them: a main lift of the week's strength sessions that is not one of them is a departure. */
+  blockLifts?: readonly string[];
   /** A movement's name for the athlete; the slug as words when it is not given. */
   name?: (slug: string) => string;
 };
@@ -158,7 +166,17 @@ export function fallingLifts(lifts: readonly Pick<LiftProgress, "slug" | "frame"
  * counted from the record, since the layout holds none of them. Nothing is found when there is no record, or when what a guideline needs is not in it.
  */
 export function guidelineFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
-  return [...historyFindings(layout, input), ...fallingLiftFindings(layout, input)];
+  return [...historyFindings(layout, input), ...fallingLiftFindings(layout, input), ...blockLiftFindings(layout, input)];
+}
+
+/** The main lifts of a layout that are not among those of the block under way: one finding for all of them, with the block's lifts. */
+function blockLiftFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
+  const { blockLifts } = input;
+  if (!blockLifts || blockLifts.length === 0) return [];
+  const outside = liftsOf(layout).filter((slug) => !blockLifts.includes(slug));
+  if (outside.length === 0) return [];
+  const name = (slug: string): string => input.name?.(slug) ?? readableSlug(slug);
+  return [{ id: "block-lifts", held: false, text: `Main lifts outside the block: ${outside.map(name).join(", ")}. The block's main lifts are ${blockLifts.map(name).join(", ")}. Coaches keep a block's main lifts.` }];
 }
 
 /** The main lifts of a layout that go above what a lift whose sets have been falling was last taken to: one finding for all of them, each with both loads. */

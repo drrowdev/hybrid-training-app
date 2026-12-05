@@ -435,6 +435,29 @@ describe("what a layout is warned of against what coaches do", () => {
     expect(checked.ok && checked.warnings.filter((line) => line.startsWith("Running"))).toEqual(["Running: 90 min, against your longest of 45 min in the last 30 days. Coaches add 15 to 20 min at a time."]);
   });
 
+  it("warns of a main lift outside the block under way, with the coach's reason beside it when it gave one, and refuses nothing for it", () => {
+    const lifting = (slug: string) => drafted(week({ Mon: [{ ...session("strength", 60), parts: [{ kind: "movement", slug, sets: 3, reps: 5, load: "RIR 2", role: "main" }] }] }));
+    const inBlock = checkLayout(lifting("bench-press-flat"), facts({ blockLifts: ["bench-press-flat"] }));
+    expect(inBlock).toMatchObject({ ok: true, warnings: [] });
+    const outside = checkLayout(lifting("ohp-standing"), facts({ blockLifts: ["bench-press-flat"] }));
+    expect(outside.ok && outside.warnings).toEqual(["Main lifts outside the block: Ohp standing. The block's main lifts are Bench press flat. Coaches keep a block's main lifts. No reason given."]);
+    const reasoned = checkLayout({ ...lifting("ohp-standing"), departures: [{ guideline: "block-lifts", why: "The shoulder is not ready for the bench." }] }, facts({ blockLifts: ["bench-press-flat"] }));
+    expect(reasoned.ok && reasoned.warnings[0]).toMatch(/Reason: The shoulder is not ready for the bench\.$/);
+    expect(checkLayout(lifting("ohp-standing"), facts())).toMatchObject({ ok: true, warnings: [] });
+  });
+
+  it("keeps what the coach added about a block as it was written, for the block to be read from it, and is never refused for it", () => {
+    const block = { levers: [{ modality: "strength", lever: "Top sets rise." }] };
+    const read = parseWeekLayout(JSON.stringify({ days: week(), reasons: [], block }));
+    expect("draft" in read && read.draft.block).toEqual(block);
+    for (const odd of ["words", 4, [], { levers: "no" }]) {
+      const checked = parseWeekLayout(JSON.stringify({ days: week(), reasons: [], block: odd }));
+      expect(checked, JSON.stringify(odd)).toHaveProperty("draft.block", odd);
+      expect(checkLayout((checked as { draft: DraftLayout }).draft, facts()).ok).toBe(true);
+    }
+    for (const none of [undefined, null]) expect(parseWeekLayout(JSON.stringify({ days: week(), reasons: [], block: none }))).not.toHaveProperty("draft.block");
+  });
+
   it("tells the coach each guideline and how to give a departure, and says what the record it is measured against holds", () => {
     for (const guideline of GUIDELINES) expect(WEEK_LAYOUT_SYSTEM).toContain(`${guideline.id}: ${guideline.rule}`);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/Guidelines are what coaches do, and a guide and not a rule/);
@@ -536,6 +559,27 @@ describe("what the coach is given of the week", () => {
     expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: null }))).not.toHaveProperty("swims");
     expect(trainingOf(weekLayoutBrief(input))).not.toHaveProperty("swims");
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own/);
+  });
+
+  it("gives the coach the block under way for the week, where the week is in it, and else the kinds of the weeks of the block it begins, and nothing when there is neither", () => {
+    const block = { weeks: [WEEK, addDaysToYmd(WEEK, 7), addDaysToYmd(WEEK, 14)].map((weekStart, index) => ({ weekStart, kind: index === 2 ? "deload" as const : "build" as const })), levers: [{ modality: "strength" as const, lever: "Top sets rise." }], lifts: ["bench-press-flat"] };
+    const second = { ...input, weekStart: addDaysToYmd(WEEK, 7) };
+    expect(trainingOf(weekLayoutBrief({ ...second, block })).block).toEqual({ week: 2, of: 3, kind: "build", next: "deload", levers: block.levers, lifts: block.lifts });
+    expect(trainingOf(weekLayoutBrief({ ...second, block }))).not.toHaveProperty("newBlock");
+    // With a block under way the weeks of a new one are not asked for, and a block the week is not in is not under way.
+    expect(trainingOf(weekLayoutBrief({ ...second, block, newBlock: block.weeks }))).not.toHaveProperty("newBlock");
+    expect(trainingOf(weekLayoutBrief({ ...input, weekStart: addDaysToYmd(WEEK, 28), block }))).not.toHaveProperty("block");
+    expect(trainingOf(weekLayoutBrief({ ...input, weekStart: addDaysToYmd(WEEK, 28), block, newBlock: block.weeks })).newBlock).toEqual({ weeks: ["build", "build", "deload"] });
+    expect(trainingOf(weekLayoutBrief({ ...input, newBlock: block.weeks })).newBlock).toEqual({ weeks: ["build", "build", "deload"] });
+    expect(trainingOf(weekLayoutBrief({ ...input, newBlock: block.weeks.slice(0, 2) })).newBlock).toEqual({ weeks: ["build", "build"] });
+    expect(trainingOf(weekLayoutBrief({ ...input, newBlock: block.weeks.slice(0, 1) }))).not.toHaveProperty("newBlock");
+    for (const plain of [input, { ...input, block: null }, { ...input, newBlock: [] }]) {
+      expect(trainingOf(weekLayoutBrief(plain))).not.toHaveProperty("block");
+      expect(trainingOf(weekLayoutBrief(plain))).not.toHaveProperty("newBlock");
+    }
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.block, when present, is the block under way: this is its week, its levers say what rises across its weeks and its lifts are the main lifts of its strength sessions/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.newBlock, when present, is the kinds of the weeks of the block this week begins: add block with, for each kind of training you set yourself, one short sentence saying what rises across them/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/"block": \{"levers": \[\{"modality": string, "lever": string\}\]\} \(only when brief\.training\.week\.newBlock is present\)/);
   });
 
   it("gives the coach how its main lifts are moving, with the plan's next weeks, and not the watch's effort or the swims; the plan's weeks only when it has some", () => {

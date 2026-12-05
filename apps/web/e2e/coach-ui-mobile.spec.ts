@@ -297,6 +297,28 @@ test.describe("@mobile coach page", () => {
     await expect(card).toHaveCount(0, { timeout: 5_000 });
   });
 
+  test("the block of a week reads on a phone: its weeks wrap and nothing runs off the side of the card or the page", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week-block`);
+    const block = page.getByTestId("coach-layout-block");
+    await block.scrollIntoViewIfNeeded();
+    await expect(block).toBeVisible();
+    await expect(async () => {
+      expect(await page.evaluate(() => {
+        const found: string[] = [];
+        const section = document.querySelector<HTMLElement>('[data-testid="coach-layout-block"]')!;
+        const edge = section.getBoundingClientRect();
+        section.querySelectorAll<HTMLElement>("*").forEach((node) => {
+          const box = node.getBoundingClientRect();
+          if (box.width === 0 || box.height === 0) return;
+          if (box.right > edge.right + 0.5 || box.left < edge.left - 0.5) found.push(`outside ${node.tagName} ${node.getAttribute("data-testid") ?? node.textContent?.slice(0, 20)}`);
+        });
+        if (section.scrollWidth > section.clientWidth) found.push(`scrolls ${section.scrollWidth}>${section.clientWidth}`);
+        return found;
+      })).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+  });
+
   test("the questions the coach asks about the swims can be answered with a thumb, and an answer quotes its question", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");

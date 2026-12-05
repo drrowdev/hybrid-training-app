@@ -2,6 +2,7 @@ import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
+import { activeBlock, blockWeeksOf, readBlock } from "./block";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
 import { storedLedger, type CoachStore } from "./coach-store";
@@ -111,6 +112,11 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const left = REQUEST_BUDGET_MS - (Date.now() - started);
   if (left < MIN_PROPOSAL_MS) return { status: 200, body: { kind: "failed", code: "no_time" } };
 
+  // The block the week is one of: the one under way, which the athlete accepted with an earlier week of it, or else the weeks of the one this week begins, for the coach to say what rises across.
+  const season = head.skeleton.weeks.map(({ weekStart: start, kind }) => ({ weekStart: start, kind }));
+  const underWay = activeBlock(live, weekStart, season);
+  const newBlock = blockWeeksOf(season, weekStart);
+
   const externalRuns = runSourceFromIntake(state.intake) !== undefined;
   let athlete: ReturnType<typeof athleteSkeleton>;
   try {
@@ -147,6 +153,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart), soFar, lastWeek, conversation,
       recent: recentFacts(history, weekStart, today), ...(athlete.progress ? { progress: athlete.progress } : {}),
       lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
+      ...(underWay ? { block: underWay } : newBlock.length > 0 ? { newBlock } : {}),
     }),
   }, { granted: true, garmin: true });
 
@@ -161,6 +168,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const checked = checkLayout(withSwimPlan(read.draft, swimPlan), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
+      ...(underWay ? { blockLifts: underWay.lifts } : {}),
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
     });
     return checked.ok ? { ok: true as const, draft: read.draft, checked } : { ok: false as const, code: "refused" as const, reasons: checked.reasons };
@@ -211,8 +219,10 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const unmatched = numbersNotGiven({ summary: [...checked.layout.reasons, ...(draft.departures ?? []).map((departure) => departure.why)].join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, layout: checked.layout.days }));
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
     const done = doneBeforeOf(doneSoFar, weekStart, today);
+    // The block is the one under way, or the one the coach wrote levers for with this week: what it said that cannot be read is left out, and never a reason to refuse the week.
+    const block = underWay ?? (newBlock.length > 0 ? readBlock(draft.block, checked.layout, newBlock) : null);
     const stored = await deps.replies.keepWeek({
-      layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}),
+      layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
       lastDone: lastDoneFor(lastDone, layoutSlugs(checked.layout), LAST_DONE_KEPT),
     });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };

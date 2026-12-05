@@ -407,6 +407,17 @@ describe("the coach's layout of the week", () => {
     expect(week(page([laid({ layout: planned, status: "approved" })], { weekConflicts: conflicts }))?.week.warnings).toContain(said);
   });
 
+  it("says the block the layout is one of, whether it is open or accepted, and nothing of one it was not kept with", () => {
+    const block = { weeks: [{ weekStart: "2027-01-11", kind: "build" as const }, { weekStart: "2027-01-18", kind: "deload" as const }], levers: [{ modality: "strength" as const, lever: "Top sets rise." }], lifts: ["bench-press-flat"] };
+    for (const status of ["pending", "approved"] as const) {
+      expect(week(page([laid({ status, block })]))?.week.block, status).toEqual({
+        title: "Block of 2 weeks from 01-11", position: "Week 2 of 2", weeks: [{ label: "Build", current: false }, { label: "Lighter", current: true }],
+        levers: [{ label: "Strength", text: "Top sets rise." }], lifts: "Bench press flat",
+      });
+    }
+    expect(week(page([laid()]))?.week).not.toHaveProperty("block");
+  });
+
   it("is the seven days in order with their sessions, and the reasons the coach gave and what the conventions said", () => {
     const view = week(page([laid()]))!.week;
     expect(view.days.map((entry) => entry.day)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);

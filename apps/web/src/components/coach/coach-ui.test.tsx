@@ -230,6 +230,23 @@ describe("WeekLayoutCard", () => {
   const card = (status: "open" | "accepted" | "dismissed" = "open", over: Partial<ReturnType<typeof weekLayoutFixture>> = {}) =>
     renderToStaticMarkup(<WeekLayoutCard week={{ ...weekLayoutFixture(status), ...over }} onAccept={noop} onNotNow={noop} />);
 
+  it("draws the block the week is one of: its title, where the week is in it, its weeks by kind with this one marked, what rises and its lifts; and nothing of one when it is not", () => {
+    const block = weekLayoutFixture("open", false, false, true).block!;
+    const html = card("open", { block });
+    expect(html).toContain('data-testid="coach-layout-block"');
+    expect(html).toContain(block.title);
+    expect(html).toContain(">Week 1 of 4<");
+    expect(count(html, 'data-current="true"')).toBe(1);
+    expect(count(html, 'data-current="false"')).toBe(3);
+    for (const entry of block.levers) expect(html).toContain(entry.text);
+    expect(html).toContain("Main lifts: Bench press, High-bar back squat");
+    const without = card("open");
+    for (const absent of ["coach-layout-block", "Main lifts:"]) expect(without).not.toContain(absent);
+    const bare = card("open", { block: { ...block, position: null, levers: [], lifts: null } });
+    expect(bare).toContain('data-testid="coach-layout-block"');
+    for (const absent of ["coach-layout-block-position", "coach-layout-block-levers", "coach-layout-block-lifts"]) expect(bare).not.toContain(absent);
+  });
+
   it("draws the seven days in order, a chip for each session, and a rest day for each day with none", () => {
     const html = card();
     expect(count(html, 'data-testid="coach-layout-day"')).toBe(7);

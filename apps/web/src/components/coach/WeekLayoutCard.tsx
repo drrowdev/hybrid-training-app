@@ -206,6 +206,29 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }
         ))}
       </ol>
 
+      {week.block && (
+        <section className={styles.block} data-testid="coach-layout-block">
+          <div className={styles.blockHead}>
+            <h4 className={styles.blockTitle}>{week.block.title}</h4>
+            {week.block.position && <span className={styles.blockPosition} data-testid="coach-layout-block-position">{week.block.position}</span>}
+          </div>
+          <ol className={styles.blockWeeks} aria-label="Weeks of the block" data-testid="coach-layout-block-weeks">
+            {week.block.weeks.map((entry, i) => <li key={i} className={styles.blockWeek} data-current={entry.current}>{entry.label}</li>)}
+          </ol>
+          {week.block.levers.length > 0 && (
+            <ul className={styles.levers} data-testid="coach-layout-block-levers">
+              {week.block.levers.map((entry) => (
+                <li key={entry.label}>
+                  <span className={styles.leverLabel}>{entry.label}</span>
+                  <span>{entry.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {week.block.lifts && <p className={styles.blockLifts} data-testid="coach-layout-block-lifts">Main lifts: {week.block.lifts}</p>}
+        </section>
+      )}
+
       {week.reasons.length > 0 && (
         <div className={styles.reasons}>
           {week.reasons.map((reason, i) => <p key={i} data-testid="coach-layout-reason">{reason}</p>)}
