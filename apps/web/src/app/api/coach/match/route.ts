@@ -2,11 +2,16 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
 import { watchRulesFromIntake } from "@/lib/coach/intake";
+import { replyStore } from "@/lib/coach/reply-store";
+import { recordClearSwims } from "@/lib/coach/swim-result-auto";
+import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
+import { swimResultWriter } from "@/lib/coach/swim-result-writer";
 import { runMatch } from "@/lib/coach/watch-match-run";
 import { matchWriter } from "@/lib/coach/watch-match-writer";
 import { workoutWriter } from "@/lib/coach/workout-writer";
 import { todayYmd } from "@/lib/dates";
 import { addCardioBlock, completeSessionResult } from "@/lib/sessions/actions";
+import { completeSwimWorkoutResult, startSwimWorkout } from "@/lib/swim/actions";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
 export const maxDuration = 60;
@@ -16,8 +21,9 @@ const NO_STORE = { "Cache-Control": "no-store" };
 /**
  * POST /api/coach/match
  *
- * Marks the signed-in athlete's planned cardio sessions of the coach's done by the watch activities that did them: a ride the coach planned for a day, and the ride the watch recorded that day. It is the athlete's own
- * client that writes, because completing a session is done as them. No model is asked, and with no planned session waiting it reads one table.
+ * Marks the signed-in athlete's planned cardio sessions of the coach's done by the watch activities that did them: a ride the coach planned for a day, and the ride the watch recorded that day. And records the watch swims that can
+ * only be one swim of their swimming plan as the results of it (`recordClearSwims`); a swim that could be taken for another is left to the athlete on the Coach page. It is the athlete's own client that writes, because completing a
+ * session is done as them. No model is asked, and with no planned session waiting it reads one table for the rides and runs.
  */
 export async function POST() {
   const { data: { user } } = await getAuthUser();
@@ -25,22 +31,34 @@ export async function POST() {
 
   const own = await createClient();
   const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
+  const timeZone = typeof profile?.timezone === "string" && profile.timezone.length > 0 ? profile.timezone : "UTC";
+  const today = todayYmd(timeZone);
   const result = await runMatch({
     writer: matchWriter(own, user.id, workoutWriter(own, user.id, { addCardioBlock, completeSessionResult })),
-    today: todayYmd(profile?.timezone ?? "UTC"),
+    today,
     now: new Date(),
     rules: async () => {
       const state = await coachStore(createAdmin(), user.id).state();
       return state ? watchRulesFromIntake(state.intake) : [];
     },
   });
-  if (result.status === "failed") return NextResponse.json({ kind: "failed" }, { status: 503, headers: NO_STORE });
-  if (result.status === "matched" && result.linked.length > 0) {
+  // The swims are the swimming module's and are recorded whatever came of the rides and runs; a swim that could not be recorded is not a reason to say the rest failed.
+  const replies = replyStore(own, createAdmin(), user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const swims = await recordClearSwims({
+    facts: () => swimResultFacts(own, user.id, today, timeZone, settledSwims(replies, new Date())),
+    today,
+    writer: swimResultWriter(own, user.id, { start: startSwimWorkout, complete: completeSwimWorkoutResult }),
+    replies,
+    env: process.env,
+  }).catch(() => ({ recorded: 0 }));
+  if (result.status === "failed" && swims.recorded === 0) return NextResponse.json({ kind: "failed" }, { status: 503, headers: NO_STORE });
+  if ((result.status === "matched" && result.linked.length > 0) || swims.recorded > 0) {
     revalidatePath("/app");
     revalidatePath("/app/plan");
     revalidatePath("/app/programs");
     revalidatePath("/app/stats");
+    if (swims.recorded > 0) revalidatePath("/app/coach");
   }
-  const body = result.status === "matched" ? { kind: "matched", linked: result.linked.length, failed: result.failed } : { kind: "none" };
+  const body = result.status === "matched" ? { kind: "matched", linked: result.linked.length, failed: result.failed, swims: swims.recorded } : { kind: "none", swims: swims.recorded };
   return NextResponse.json(body, { headers: NO_STORE });
 }

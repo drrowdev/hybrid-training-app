@@ -437,7 +437,7 @@ describe("what the page does with the answer to a request for a swimming plan", 
 });
 
 describe("a watch swim as the card draws it", () => {
-  const candidate = { activityId: "1", workoutId: "w1", workoutRevision: 2, startedAt: "2027-01-19T07:00:00Z", swumOn: "2027-01-19", plannedOn: "2027-01-19", lengths: 16, metres: 400, plannedLengths: 18, timeMs: 520_000 };
+  const candidate = { activityId: "1", workoutId: "w1", workoutRevision: 2, startedAt: "2027-01-19T07:00:00Z", swumOn: "2027-01-19", plannedOn: "2027-01-19", lengths: 16, metres: 400, plannedLengths: 18, timeMs: 520_000, clear: true };
 
   it("says the day it was swum, the lengths and metres the watch recorded and the time spent swimming, and the planned lengths without a day when it is the day it was swum", () => {
     expect(swimResultView(candidate, day)).toEqual({ activityId: "1", workoutId: "w1", dayLabel: "Tue 01-19", done: "16 lengths \u00b7 400 m \u00b7 8:40", planned: "Planned 18 lengths" });

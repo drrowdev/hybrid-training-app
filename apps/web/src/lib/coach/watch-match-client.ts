@@ -14,9 +14,10 @@ export function dueToAsk(storage: Pick<Storage, "getItem" | "setItem">, now: num
   }
 }
 
-/** How many planned sessions the answer says were marked done. */
+/** How many planned sessions and watch swims the answer says were marked done or recorded. */
 export function linkedIn(body: unknown): number {
   if (typeof body !== "object" || body === null) return 0;
-  const answer = body as { kind?: unknown; linked?: unknown };
-  return answer.kind === "matched" && typeof answer.linked === "number" ? answer.linked : 0;
+  const answer = body as { kind?: unknown; linked?: unknown; swims?: unknown };
+  const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+  return (answer.kind === "matched" ? count(answer.linked) : 0) + (answer.kind === "matched" || answer.kind === "none" ? count(answer.swims) : 0);
 }

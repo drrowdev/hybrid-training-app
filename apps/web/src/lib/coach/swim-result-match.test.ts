@@ -26,7 +26,7 @@ describe("how many lengths a watch swim is", () => {
 describe("the watch swims to offer to be recorded as swims of the plan", () => {
   it("is a pool swim of the planned day in the planned pool: the lengths it was, the time spent swimming and not the time recorded, and the planned swim it is taken for", () => {
     expect(offered([swim()], [planned()])).toEqual([{
-      activityId: "a1", workoutId: "w1", workoutRevision: 3, startedAt: "2026-12-08T07:00:00Z", swumOn: "2026-12-08", plannedOn: "2026-12-08", lengths: 16, metres: 400, plannedLengths: 16, timeMs: 520_000,
+      activityId: "a1", workoutId: "w1", workoutRevision: 3, startedAt: "2026-12-08T07:00:00Z", swumOn: "2026-12-08", plannedOn: "2026-12-08", lengths: 16, metres: 400, plannedLengths: 16, timeMs: 520_000, clear: true,
     }]);
   });
 
@@ -107,5 +107,57 @@ describe("the watch swims to offer to be recorded as swims of the plan", () => {
   it("keeps the time spent swimming to the millisecond it was", () => {
     expect(offered([swim({ movingSeconds: 520.6 })], [planned()])[0]!.timeMs).toBe(520_600);
     expect(offered([swim({ movingSeconds: 1800 })], [planned()])[0]!.timeMs).toBe(1_800_000);
+  });
+});
+
+describe("which watch swims are clear: they could be taken for no other swim of the plan, and are recorded without asking", () => {
+  const clear = (swims: WatchSwim[], plans: PlannedSwim[]) => offered(swims, plans).map((c) => [c.activityId, c.workoutId, c.clear]);
+
+  it("is a swim of the planned day when nothing else is of that day, whatever else is planned or swum in the days around it", () => {
+    expect(clear([swim()], [planned()])).toEqual([["a1", "w1", true]]);
+    // A swim planned three days later is not of its day: the swim is the one of its own.
+    expect(clear([swim()], [planned(), planned({ id: "w2", plannedOn: "2026-12-11" })])).toEqual([["a1", "w1", true]]);
+    // A swim of another day that no plan of that day could take, and so is not recorded at all.
+    expect(clear([swim(), swim({ activityId: "a2", startedAt: "2026-12-09T07:00:00Z", swumOn: "2026-12-09" })], [planned()])).toEqual([["a1", "w1", true]]);
+  });
+
+  it("is the only pair there is, even a day or two from the planned day", () => {
+    expect(clear([swim({ swumOn: "2026-12-09", startedAt: "2026-12-09T07:00:00Z" })], [planned()])).toEqual([["a1", "w1", true]]);
+    expect(clear([swim({ swumOn: "2026-12-10", startedAt: "2026-12-10T07:00:00Z" })], [planned()])).toEqual([["a1", "w1", true]]);
+  });
+
+  it("is not clear when the swim could be taken for two swims of the plan, though one is nearer: the athlete says which", () => {
+    const tuesday = planned({ id: "tue", plannedOn: "2026-12-08" });
+    const friday = planned({ id: "fri", plannedOn: "2026-12-11" });
+    const wednesday = swim({ swumOn: "2026-12-09", startedAt: "2026-12-09T07:00:00Z" });
+    expect(clear([wednesday], [tuesday, friday])).toEqual([["a1", "tue", false]]);
+    // Varying only the second planned swim: out of reach of the swim, it takes nothing from it.
+    expect(clear([wednesday], [tuesday, planned({ id: "fri", plannedOn: "2026-12-13" })])).toEqual([["a1", "tue", true]]);
+  });
+
+  it("is not clear when the planned swim could be taken for two swims of the watch: two swims of a day, or two swims as near", () => {
+    const two = [swim(), swim({ activityId: "a2", startedAt: "2026-12-08T17:00:00Z", metres: 500 })];
+    expect(clear(two, [planned()]).map(([, , isClear]) => isClear)).toEqual([false]);
+    const apart = [swim({ swumOn: "2026-12-07", startedAt: "2026-12-07T07:00:00Z" }), swim({ activityId: "a2", swumOn: "2026-12-09", startedAt: "2026-12-09T07:00:00Z" })];
+    expect(clear(apart, [planned()]).map(([, , isClear]) => isClear)).toEqual([false]);
+  });
+
+  it("is not clear when two swims of the plan are of the swim's day, and is when the plan's other swim is of another day", () => {
+    expect(clear([swim()], [planned(), planned({ id: "w2" })]).map(([, , isClear]) => isClear)).toEqual([false]);
+    expect(clear([swim()], [planned(), planned({ id: "w2", plannedOn: "2026-12-09" })])).toEqual([["a1", "w1", true]]);
+  });
+
+  it("is each of two swims when each is of the day its own swim of the plan is planned for", () => {
+    const week = [swim({ activityId: "mon", swumOn: "2026-12-07", startedAt: "2026-12-07T07:00:00Z" }), swim({ activityId: "thu", swumOn: "2026-12-10", startedAt: "2026-12-10T07:00:00Z" })];
+    const plans = [planned({ id: "pm", plannedOn: "2026-12-07" }), planned({ id: "pt", plannedOn: "2026-12-10" })];
+    expect(clear(week, plans)).toEqual([["mon", "pm", true], ["thu", "pt", true]]);
+    // Each a day off its own swim of the plan, and the other swim of the plan within reach of it: nothing is clear.
+    const late = [planned({ id: "pt", plannedOn: "2026-12-08" }), planned({ id: "pf", plannedOn: "2026-12-11" })];
+    expect(clear(week, late).map(([, , isClear]) => isClear)).toEqual([false, false]);
+  });
+
+  it("is not clear for a swim that the watch swim was already settled for: a settled swim takes no part", () => {
+    const week = [swim(), swim({ activityId: "a2", startedAt: "2026-12-08T17:00:00Z" })];
+    expect(offered(week, [planned()], ["a2"]).map((c) => [c.activityId, c.clear])).toEqual([["a1", true]]);
   });
 });

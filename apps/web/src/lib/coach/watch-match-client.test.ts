@@ -26,12 +26,23 @@ describe("when a tab asks whether the watch recorded a planned session", () => {
 });
 
 describe("what the answer says was marked done", () => {
-  it("is the number linked, and nothing for any other answer", () => {
+  it("is the number of planned sessions linked and of watch swims recorded, and nothing for any other answer", () => {
     expect(linkedIn({ kind: "matched", linked: 2, failed: 0 })).toBe(2);
     expect(linkedIn({ kind: "matched", linked: 0, failed: 1 })).toBe(0);
     expect(linkedIn({ kind: "none" })).toBe(0);
     expect(linkedIn({ kind: "failed", linked: 3 })).toBe(0);
     expect(linkedIn(null)).toBe(0);
     expect(linkedIn("matched")).toBe(0);
+  });
+
+  it("counts the swims recorded, with the planned sessions or alone, so that the page is shown again for either", () => {
+    expect(linkedIn({ kind: "matched", linked: 2, failed: 0, swims: 1 })).toBe(3);
+    expect(linkedIn({ kind: "none", swims: 2 })).toBe(2);
+    expect(linkedIn({ kind: "matched", linked: 0, failed: 0, swims: 1 })).toBe(1);
+    expect(linkedIn({ kind: "none", swims: 0 })).toBe(0);
+    // Only a count that is a number above none is counted.
+    for (const swims of [-1, NaN, Infinity, "2", null, undefined, {}]) expect(linkedIn({ kind: "none", swims }), String(swims)).toBe(0);
+    expect(linkedIn({ kind: "failed", swims: 3 })).toBe(0);
+    expect(linkedIn({ swims: 3 })).toBe(0);
   });
 });
