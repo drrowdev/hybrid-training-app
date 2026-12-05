@@ -1,6 +1,7 @@
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { GarminModality } from "./garmin-modality";
-import { movementsOf } from "./layout-detail";
+import { loadKg, movementsOf, readableSlug } from "./layout-detail";
+import type { LiftProgress } from "./lift-progress";
 import { DAYS } from "./plan-eval";
 import type { CatalogMovement, CoachPart } from "./session-parts";
 import type { WeekLayout } from "./week-layout";
@@ -10,7 +11,7 @@ import type { WeekLayout } from "./week-layout";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "heavy-legs";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "heavy-legs" | "falling-lift";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -26,6 +27,8 @@ export const LIGHTER_SHARE = 0.8;
 export const LIGHTER_BASELINE_WEEKS = 3;
 export const LIGHTER_DUE_WEEKS = 6;
 export const MAX_HEAVY_LEG_SESSIONS = 2;
+/** A lift whose sets have been falling is held at the heaviest top set of this many of the weeks it was done in, and not raised past it. */
+export const FALLING_BASELINE_WEEKS = 3;
 
 export const GUIDELINES: readonly Guideline[] = [
   {
@@ -47,6 +50,11 @@ export const GUIDELINES: readonly Guideline[] = [
     id: "heavy-legs", basis: "practice",
     rule: `At most ${MAX_HEAVY_LEG_SESSIONS} sessions a week with heavy leg work, which is a main squat, hinge or Olympic lift.`,
     source: "Wendler, Westside, Viada and HWPO keep it to 2 a week; Tactical Barbell to 1 while maintaining.",
+  },
+  {
+    id: "falling-lift", basis: "practice",
+    rule: `A main lift whose sets have been falling is not taken above the heaviest top set of the last ${FALLING_BASELINE_WEEKS} weeks it was done in.`,
+    source: "Wendler and Tactical Barbell hold a stalled lift and then lower its training max; Nuckols and Tuchscherer do not add to a lift that is going backwards. No study fixes how long a lift is held, so the app's own reading of a falling lift (its weekly estimates against their usual scatter) stands for it.",
   },
 ];
 
@@ -122,12 +130,59 @@ export type Finding = { id: GuidelineId; text: string; /** Set by someone else, 
 
 const round = (value: number): number => Math.round(value);
 const times = (ratio: number): string => (Math.round(ratio * 10) / 10).toFixed(1);
+const kgText = (kg: number): string => String(Math.round(kg * 100) / 100);
+
+/** What the athlete's record holds that a layout is read against: their sessions, the catalog for what a movement is, and the lifts whose sets have been falling with the heaviest top set each was last taken to. */
+export type GuidelineInput = {
+  history: readonly HistorySession[];
+  today: string;
+  catalog?: readonly CatalogMovement[];
+  fallingLifts?: Readonly<Record<string, number>>;
+  /** A movement's name for the athlete; the slug as words when it is not given. */
+  name?: (slug: string) => string;
+};
+
+/**
+ * The lifts whose sets have been falling (the app's reading of the weekly estimates against the lift's own scatter) and the heaviest top set of each in the last `FALLING_BASELINE_WEEKS` weeks it was done in. Only a lift whose logged weight is
+ * the load itself: for one that counts the athlete's body the logged part is the added load and the top set is not what a layout writes, so it is left out.
+ */
+export function fallingLifts(lifts: readonly Pick<LiftProgress, "slug" | "frame" | "reading" | "weeks">[]): Record<string, number> {
+  return Object.fromEntries(
+    lifts.filter((lift) => lift.frame === "external" && lift.reading === "falling" && lift.weeks.length > 0)
+      .map((lift) => [lift.slug, Math.max(...lift.weeks.slice(-FALLING_BASELINE_WEEKS).map((week) => week.topSet.kg))]),
+  );
+}
 
 /**
  * Where a layout departs from the guidelines, measured against the athlete's own record. Each finding says both figures and what coaches do, and nothing of what the athlete should do. The days of the week that have gone by are
  * counted from the record, since the layout holds none of them. Nothing is found when there is no record, or when what a guideline needs is not in it.
  */
-export function guidelineFindings(layout: WeekLayout, input: { history: readonly HistorySession[]; today: string; catalog?: readonly CatalogMovement[] }): Finding[] {
+export function guidelineFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
+  return [...historyFindings(layout, input), ...fallingLiftFindings(layout, input)];
+}
+
+/** The main lifts of a layout that go above what a lift whose sets have been falling was last taken to: one finding for all of them, each with both loads. */
+function fallingLiftFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
+  const { fallingLifts: falling } = input;
+  if (!falling) return [];
+  const heaviest = new Map<string, number>();
+  for (const day of DAYS) {
+    for (const session of layout.days[day]) {
+      for (const movement of movementsOf(session.parts ?? [])) {
+        const kg = movement.role === "main" ? loadKg(movement.load) : null;
+        if (kg !== null && kg > (heaviest.get(movement.slug) ?? 0)) heaviest.set(movement.slug, kg);
+      }
+    }
+  }
+  const lines: string[] = [];
+  for (const [slug, kg] of heaviest) {
+    const was = Object.prototype.hasOwnProperty.call(falling, slug) ? falling[slug] : undefined;
+    if (was !== undefined && kg > was) lines.push(`${input.name?.(slug) ?? readableSlug(slug)} ${kgText(kg)} kg, over the ${kgText(was)} kg it was last taken to while its sets have been falling`);
+  }
+  return lines.length === 0 ? [] : [{ id: "falling-lift", held: false, text: `${lines.join("; ")}. Coaches hold a lift whose sets are falling.` }];
+}
+
+function historyFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
   const { history, today } = input;
   if (history.length === 0) return [];
   const out: Finding[] = [];

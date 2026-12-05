@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { PARTS_RULE_WITH_SPECIALISTS } from "./coach-prompts";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
-import { acceptedLayoutOf, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
+import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
 import { intake, roadmap } from "./reply-fixtures";
 import { withSwimPlan } from "./swim-plan";
 import { GUIDELINES, type HistorySession } from "./plan-guidelines";
+import type { ModalityProgress } from "./modality-progress";
 import { addDaysToYmd } from "../dates";
 import { seedCatalog } from "./seed-catalog";
 import { weekLayout } from "@/app/dev/coach-preview/fixtures";
@@ -406,6 +407,16 @@ describe("what a layout is warned of against what coaches do", () => {
     expect(checked.ok && checked.warnings).toEqual([`${RISE} No reason given.`]);
   });
 
+  it("warns of a lift taken above what it was last taken to while its sets have been falling, with no record of the athlete's sessions needed", () => {
+    const press = (load: string) => drafted(week({ Mon: [{ ...session("strength", 60), parts: [{ kind: "movement", slug: "bench-press-flat", sets: 3, reps: 5, load, role: "main" }] }] }));
+    const falling = { "bench-press-flat": 95 };
+    const checked = checkLayout(press("100 kg"), facts({ fallingLifts: falling }));
+    expect(checked.ok && checked.warnings).toEqual(["Bench press flat 100 kg, over the 95 kg it was last taken to while its sets have been falling. Coaches hold a lift whose sets are falling. No reason given."]);
+    expect(checkLayout(press("95 kg"), facts({ fallingLifts: falling }))).toMatchObject({ ok: true, warnings: [] });
+    const reasoned = checkLayout({ ...press("100 kg"), departures: [{ guideline: "falling-lift", why: "It is a deload week." }] }, facts({ fallingLifts: falling }));
+    expect(reasoned.ok && reasoned.warnings[0]).toMatch(/Reason: It is a deload week\.$/);
+  });
+
   it("shows the coach's reason beside the departure it answers, and not beside one it does not", () => {
     const answered = checkLayout({ ...drafted(), departures: [{ guideline: "week-rise", why: "Last week was cut short by travel." }] }, facts({ history }));
     expect(answered.ok && answered.warnings).toEqual([`${RISE} Reason: Last week was cut short by travel.`]);
@@ -525,6 +536,41 @@ describe("what the coach is given of the week", () => {
     expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: null }))).not.toHaveProperty("swims");
     expect(trainingOf(weekLayoutBrief(input))).not.toHaveProperty("swims");
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own/);
+  });
+
+  it("gives the coach how its main lifts are moving, with the plan's next weeks, and not the watch's effort or the swims; the plan's weeks only when it has some", () => {
+    const progress = {
+      lifts: [{
+        slug: "bench-press-flat", frame: "external", weeks: [{ weekStart: "2027-01-04" }], best: null, bestNearFailure: null, weeksSinceBest: null, change: { earlierKg: 100, recentKg: 96, pct: -4 }, scatterKg: 1.5, repeatabilityKg: 4,
+        reading: "falling", trainingMax: null, maxOverNearFailurePct: null,
+      }],
+      notRead: [],
+      effort: [{ modality: "run", sessionsWithLoad: 3, weeks: [{ weekStart: "2027-01-11", sessions: 3, sessionsWithLoad: 3, minutes: 120, loadPoints: 90 }], loadPerMinute: { recent: 0.8, earlier: 0.7 } }],
+      swim: { weeks: [] },
+    } as unknown as ModalityProgress;
+    const brief = weekLayoutBrief({ ...input, progress });
+    expect(trainingOf(brief).progress).toMatchObject({ basis: "measured", lifts: [{ lift: "bench-press-flat", reading: "falling", activeWeeks: 1, earlierKg: 100, recentKg: 96 }] });
+    expect(brief.health).toBeUndefined();
+    expect(brief.garmin).toBeUndefined();
+    expect(trainingOf(weekLayoutBrief({ ...input, progress: null }))).not.toHaveProperty("progress");
+
+    const ahead = trainingOf(weekLayoutBrief(input)).ahead as { weekStart: string; kind: string; minutes: Record<string, number>; total: number }[];
+    expect(ahead).toHaveLength(AHEAD_WEEKS);
+    expect(ahead.map((entry) => entry.weekStart)).toEqual([7, 14, 21].map((days) => addDaysToYmd(WEEK, days)));
+    for (const entry of ahead) expect(entry).toMatchObject({ kind: expect.any(String), minutes: expect.any(Object), total: expect.any(Number) });
+    for (const entry of ahead) expect(entry).not.toHaveProperty("event");
+    const race = { ...head, skeleton: { ...head.skeleton, weeks: head.skeleton.weeks.map((entry) => (entry.weekStart === addDaysToYmd(WEEK, 14) ? { ...entry, race: true } : entry)) } };
+    const raced = trainingOf(weekLayoutBrief({ ...input, head: race })).ahead as { weekStart: string; event?: boolean }[];
+    expect(raced.filter((entry) => entry.event === true).map((entry) => entry.weekStart)).toEqual([addDaysToYmd(WEEK, 14)]);
+    const last = { ...head, skeleton: { ...head.skeleton, weeks: head.skeleton.weeks.filter((entry) => entry.weekStart <= WEEK) } };
+    expect(trainingOf(weekLayoutBrief({ ...input, head: last }))).not.toHaveProperty("ahead");
+  });
+
+  it("tells the coach where the plan's next weeks are and that a falling lift is held, in a paragraph kept short", () => {
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.ahead, when present, is the plan's next weeks: each with its kind, its minutes by modality and its total/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A lift whose reading is falling is held at what it was last taken to and not raised\./);
+    // The real model refused a layout in three of four runs when the whole account of progress was in the instructions: its figures are not explained here.
+    expect(WEEK_LAYOUT_SYSTEM).not.toMatch(/watchEffort|weeklyScatterKg|you never write a weight/);
   });
 
   it("carries last week's accepted layout against what they did, and the conversation, only when there are some", () => {

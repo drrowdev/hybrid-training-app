@@ -221,6 +221,7 @@ const WEEK_WARNINGS = [
   "Strength: 120 min laid out, and the plan has 150 min this week.",
   "The week comes to 345 min, 1.3 times the biggest of the last 8 weeks, 265 min. Coaches build about 10% a week. Reason: The last two weeks were cut short by travel.",
   "Running: 90 min, against your longest of 45 min in the last 30 days. Coaches add 15 to 20 min at a time. No reason given.",
+  "Bench press 100 kg, over the 95 kg it was last taken to while its sets have been falling. Coaches hold a lift whose sets are falling. No reason given.",
 ];
 
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false): WeekLayoutView =>

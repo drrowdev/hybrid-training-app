@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import type { GarminModality } from "./garmin-modality";
 import { DAYS, type Day } from "./plan-eval";
-import { findingLine, GUIDELINES, guidelineFindings, recentFacts, weeksWithoutLighterBefore, type HistorySession } from "./plan-guidelines";
+import { fallingLifts, findingLine, GUIDELINES, guidelineFindings, recentFacts, weeksWithoutLighterBefore, type HistorySession } from "./plan-guidelines";
 import { seedCatalog } from "./seed-catalog";
 import type { CoachPart } from "./session-parts";
+import type { LiftReading } from "./lift-progress";
 import type { LayoutSession, WeekLayout } from "./week-layout";
 
 const WEEK = "2026-12-07";
@@ -192,6 +193,55 @@ describe("guidelines: sessions with heavy leg work", () => {
   });
 });
 
+describe("guidelines: a lift whose sets have been falling", () => {
+  const lifting = (...loads: string[]) => layout({ Mon: [session("strength", 60, { parts: loads.map((load): CoachPart => ({ kind: "movement", slug: "back-squat-high-bar", sets: 3, reps: 5, load, role: "main" })) })] });
+  const found = (load: string, taken: number | undefined, slug = "back-squat-high-bar") => guidelineFindings(lifting(load), { history: [], today: TODAY, ...(taken === undefined ? {} : { fallingLifts: { [slug]: taken } }) });
+
+  it("finds a main lift taken above what it was last taken to, naming both loads, and not one that holds or comes down", () => {
+    expect(found("100 kg", 100)).toEqual([]);
+    expect(found("95 kg", 100)).toEqual([]);
+    const over = found("102.5 kg", 100);
+    expect(ids(over)).toEqual(["falling-lift"]);
+    expect(over[0]!.text).toMatch(/^Back squat high bar 102\.5 kg, over the 100 kg it was last taken to while its sets have been falling\. Coaches hold a lift whose sets are falling\.$/);
+  });
+
+  it("is only for a lift that is falling: varying only that", () => {
+    expect(found("102.5 kg", undefined)).toEqual([]);
+    expect(found("102.5 kg", 100, "bench-press-flat")).toEqual([]);
+    expect(guidelineFindings(lifting("102.5 kg"), { history: [], today: TODAY, fallingLifts: {} })).toEqual([]);
+  });
+
+  it("reads the heaviest load of the lift in the week, and only lifts a session is built around", () => {
+    expect(ids(guidelineFindings(lifting("95 kg", "110 kg"), { history: [], today: TODAY, fallingLifts: { "back-squat-high-bar": 100 } }))).toEqual(["falling-lift"]);
+    const accessory = layout({ Mon: [session("strength", 60, { parts: [{ kind: "movement", slug: "back-squat-high-bar", sets: 3, reps: 8, load: "140 kg", role: "accessory" }] })] });
+    expect(guidelineFindings(accessory, { history: [], today: TODAY, fallingLifts: { "back-squat-high-bar": 100 } })).toEqual([]);
+    // A load that is not in kilograms is not read against one.
+    const effort = layout({ Mon: [session("strength", 60, { parts: [{ kind: "movement", slug: "back-squat-high-bar", sets: 3, reps: 5, load: "RIR 2", role: "main" }] })] });
+    expect(guidelineFindings(effort, { history: [], today: TODAY, fallingLifts: { "back-squat-high-bar": 100 } })).toEqual([]);
+  });
+
+  it("is read without the athlete's sessions, and names each lift past it in the athlete's words for it", () => {
+    const week = layout({
+      Mon: [session("strength", 60, { parts: [{ kind: "movement", slug: "back-squat-high-bar", sets: 3, reps: 5, load: "110 kg", role: "main" }, { kind: "movement", slug: "bench-press-flat", sets: 3, reps: 5, load: "70 kg", role: "main" }] })],
+    });
+    const [finding] = guidelineFindings(week, { history: [], today: TODAY, fallingLifts: { "back-squat-high-bar": 100, "bench-press-flat": 65 }, name: (slug) => (slug === "bench-press-flat" ? "Bench press" : "High-bar back squat") });
+    expect(finding!.text).toMatch(/^High-bar back squat 110 kg, over the 100 kg it was last taken to while its sets have been falling; Bench press 70 kg, over the 65 kg it was last taken to while its sets have been falling\./);
+  });
+
+  it("takes from the app's reading the lifts that are falling, with the heaviest top set of their last 3 weeks, and leaves out the rest", () => {
+    const weeks = (...kgs: number[]) => kgs.map((kg, index) => ({ weekStart: addDaysToYmd("2026-10-05", 7 * index), e1rmKg: kg, formula: "epley", topSet: { kg, reps: 5, rpe: null }, nearFailureE1rmKg: null, sets: 3 }));
+    const lift = (slug: string, frame: "external" | "bodyweight-plus" | "unknown", reading: LiftReading, kgs: number[]) => ({ slug, frame, reading, weeks: weeks(...kgs) }) as unknown as Parameters<typeof fallingLifts>[0][number];
+    expect(fallingLifts([
+      lift("bench-press-flat", "external", "falling", [100, 98, 92, 95, 90]),
+      lift("ohp-standing", "external", "rising", [40, 45]),
+      lift("squat", "external", "within scatter", [100, 100]),
+      lift("weighted-pull-up", "bodyweight-plus", "falling", [30, 25]),
+      lift("rack-pull", "unknown", "falling", [100, 90]),
+      lift("empty", "external", "falling", []),
+    ])).toEqual({ "bench-press-flat": 95 });
+  });
+});
+
 describe("guidelines: what the athlete is shown", () => {
   const finding = { id: "week-rise" as const, text: "The week comes to 345 min.", held: false };
 
@@ -202,7 +252,7 @@ describe("guidelines: what the athlete is shown", () => {
   });
 
   it("tells the coach every guideline with the id its departure is given under", () => {
-    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "heavy-legs"]);
+    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "heavy-legs", "falling-lift"]);
     for (const guideline of GUIDELINES) expect(guideline.source.length).toBeGreaterThan(20);
   });
 
