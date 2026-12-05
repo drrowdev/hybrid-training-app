@@ -59,6 +59,19 @@ describe("the coach's layout of a week as it is kept", () => {
     expect(await store.weekProposals(SINCE, 10)).toEqual([expect.not.objectContaining({ done: expect.anything() })]);
   });
 
+  it("is kept with the block it is one of, and read back with it; one kept without has none, and one with what is not a block has none", async () => {
+    const { store, tables } = setup();
+    const block = { weeks: [{ weekStart: "2027-01-18", kind: "build" as const }, { weekStart: "2027-01-25", kind: "deload" as const }], levers: [{ modality: "strength" as const, lever: "Top sets rise." }], lifts: ["bench-press-flat"] };
+    const made = await store.keepWeek({ ...kept(), block });
+    expect(tables["coach_proposals"]![0]).toMatchObject({ items: [{ kind: "week", block }] });
+    expect(await store.weekProposal(made.proposalId)).toMatchObject({ block });
+    const item = (tables["coach_proposals"]![0]!["items"] as Record<string, unknown>[])[0]!;
+    item["block"] = { ...block, weeks: [] };
+    expect((await store.weekProposals(SINCE, 10))[0]!.block).toBeUndefined();
+    delete item["block"];
+    expect(await store.weekProposals(SINCE, 10)).toEqual([expect.not.objectContaining({ block: expect.anything() })]);
+  });
+
   it("is read as one that says nothing of what its sessions are, with no record, when it was kept before they did", async () => {
     const { store, tables } = setup();
     await store.keepWeek(kept());

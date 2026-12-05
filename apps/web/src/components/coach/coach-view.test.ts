@@ -47,6 +47,7 @@ import type { WeekLayout } from "@/lib/coach/week-layout";
 import type { CoachPart } from "@/lib/coach/session-parts";
 import type { DoneSession } from "@/lib/coach/done-before";
 import type { StoredSwimPlan } from "@/lib/coach/reply-store";
+import type { Block } from "@/lib/coach/block";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
 import type { SwimProposalReason } from "@hta/domain";
 
@@ -574,6 +575,27 @@ describe("the week laid out as the card shows it", () => {
     expect(view().days[0]!.sessions[0]).toEqual({ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, setBy: null, note: "Heavy.", told: null, detail: null });
     expect(view().days[2]!.sessions[0]).toMatchObject({ held: true, note: null });
     expect(view().total).toBe(155);
+  });
+
+  it("says the block the week is one of: how many weeks from which day, where this week is in it, its weeks by kind with this one marked, what rises, and the lifts by name", () => {
+    const block: Block = {
+      weeks: [{ weekStart: "2027-01-11", kind: "build" }, { weekStart: "2027-01-18", kind: "build" }, { weekStart: "2027-01-25", kind: "return" }, { weekStart: "2027-02-01", kind: "deload" }, { weekStart: "2027-02-08", kind: "taper" }, { weekStart: "2027-02-15", kind: "recovery" }],
+      levers: [{ modality: "strength", lever: "Top sets of the bench rise." }, { modality: "bike", lever: "The long ride grows." }],
+      lifts: ["bench-press-flat", "back-squat-high-bar"],
+    };
+    const built = weekLayoutView(layout, { warnings: [], unmatched: [], block }, "open", day, (slug) => (slug === "bench-press-flat" ? "Bench press" : undefined)).block;
+    expect(built).toEqual({
+      title: "Block of 6 weeks from 01-11", position: "Week 2 of 6",
+      weeks: [["Build", false], ["Build", true], ["Return", false], ["Lighter", false], ["Taper", false], ["Recovery", false]].map(([label, current]) => ({ label, current })),
+      levers: [{ label: "Strength", text: "Top sets of the bench rise." }, { label: "Riding", text: "The long ride grows." }],
+      lifts: "Bench press, Back squat high bar",
+    });
+    expect(weekLayoutView(layout, { warnings: [], unmatched: [] }, "open", day)).not.toHaveProperty("block");
+  });
+
+  it("says no place in a block that does not have the week, and no lifts when the block has none", () => {
+    const block: Block = { weeks: [{ weekStart: "2027-02-01", kind: "build" }, { weekStart: "2027-02-08", kind: "deload" }], levers: [], lifts: [] };
+    expect(weekLayoutView(layout, { warnings: [], unmatched: [], block }, "open", day).block).toEqual({ title: "Block of 2 weeks from 02-01", position: null, weeks: [{ label: "Build", current: false }, { label: "Lighter", current: false }], levers: [], lifts: null });
   });
 
   it("says a swim is the swimming plan's, with its lines, and no other held session is", () => {

@@ -192,6 +192,27 @@ test.describe("@desktop coach page", () => {
     await until(() => card.getByTestId("coach-swim-progression-apply").click(), () => expect(card).toHaveCount(0, { timeout: 2_000 }));
   });
 
+  test("the block a week is one of is under its days and above its reasons: where the week is in it, its weeks by kind, what rises and its lifts", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week-block`);
+    const block = page.getByTestId("coach-layout-block");
+    await expect(block).toBeVisible();
+    await expect(block.getByTestId("coach-layout-block-position")).toHaveText("Week 1 of 4");
+    await expect(block.getByTestId("coach-layout-block-weeks").locator("li")).toHaveText(["Build", "Build", "Build", "Lighter"]);
+    await expect(block.locator('li[data-current="true"]')).toHaveCount(1);
+    await expect(block.getByTestId("coach-layout-block-levers").locator("li")).toHaveCount(2);
+    await expect(block.getByTestId("coach-layout-block-lifts")).toContainText("Bench press, High-bar back squat");
+    const above = async (first: string, second: string) => {
+      const a = (await page.locator(first).last().boundingBox())!;
+      const b = (await page.locator(second).first().boundingBox())!;
+      return a.y + a.height <= b.y + 0.5;
+    };
+    expect(await above('[data-testid="coach-layout-day"]', '[data-testid="coach-layout-block"]')).toBe(true);
+    expect(await above('[data-testid="coach-layout-block"]', '[data-testid="coach-layout-reason"]')).toBe(true);
+    await page.goto(`${PREVIEW}?state=week`);
+    await expect(page.getByTestId("coach-layout")).toBeVisible();
+    await expect(page.getByTestId("coach-layout-block")).toHaveCount(0);
+  });
+
   test("answering a swim question quotes it, and the reply goes under it", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");

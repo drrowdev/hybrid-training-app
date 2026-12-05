@@ -1,6 +1,7 @@
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 import { aheadView, lastWeekView, seasonView, swimAskView, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type SwimAskView, type SwimPlanView, type SwimProgressionView, type SwimResultView, type ThreadItem, type WeekLayoutView, type WorkoutLogView } from "@/components/coach/coach-view";
 import type { LastDoneMap } from "@/lib/coach/last-done";
+import type { Block } from "@/lib/coach/block";
 import type { StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
 import type { ToldRun } from "@/lib/coach/told-runs";
@@ -10,7 +11,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-swim", "week-accepted", "week-review", "swim", "swim-ask", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "plan", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "week", "week-runs", "week-swim", "week-block", "week-accepted", "week-review", "swim", "swim-ask", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "plan", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -225,8 +226,15 @@ const WEEK_WARNINGS = [
   "Bench press 100 kg, over the 95 kg it was last taken to while its sets have been falling. Coaches hold a lift whose sets are falling. No reason given.",
 ];
 
-export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false): WeekLayoutView =>
-  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+/** The block the week of 30 November is the first of: three build weeks and a lighter one from the season, what the coach said rises, and the lifts of the week's strength sessions. */
+export const weekBlock: Block = {
+  weeks: [{ weekStart: "2026-11-30", kind: "build" }, { weekStart: "2026-12-07", kind: "build" }, { weekStart: "2026-12-14", kind: "build" }, { weekStart: "2026-12-21", kind: "deload" }],
+  levers: [{ modality: "strength", lever: "The top sets of the bench and the squat rise a little each week, and the sets stay at four or five." }, { modality: "bike", lever: "The long ride grows by about ten minutes each week." }],
+  lifts: ["bench-press-flat", "back-squat-high-bar"],
+};
+
+export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false, block = false): WeekLayoutView =>
+  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 /** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
 export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {

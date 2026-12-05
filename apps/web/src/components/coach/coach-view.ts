@@ -8,6 +8,7 @@ import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SavedWatch, StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimResultCandidate } from "@/lib/coach/swim-result-match";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
+import type { Block } from "@/lib/coach/block";
 import { formatSwimTime } from "@/lib/swim/time";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
@@ -337,11 +338,39 @@ export type WeekLayoutView = {
   /** Figures the reasons state that are not in what the coach was given. */
   unmatched: string[];
   status: "open" | "accepted" | "dismissed";
+  /** The block the week is one of, when it is. */
+  block?: BlockView;
   /** Set while the athlete is asked to confirm before the week is added to their plan. */
   review?: WeekReviewView;
   /** Set once the week was added to their plan. */
   written?: WeekWrittenView;
 };
+
+/** The block a week is one of, as the card draws it: its weeks by kind, what the coach said rises across them, and the lifts of its strength sessions. */
+export type BlockView = {
+  /** "Block of 4 weeks from 25 Jan". */
+  title: string;
+  /** Which of the block's weeks this one is: "Week 2 of 4". */
+  position: string | null;
+  weeks: { label: string; current: boolean }[];
+  levers: { label: string; text: string }[];
+  /** The block's main lifts, by name, none when the block has none. */
+  lifts: string | null;
+};
+
+const KIND_LABEL: Record<Block["weeks"][number]["kind"], string> = { build: "Build", deload: "Lighter", taper: "Taper", recovery: "Recovery", return: "Return" };
+
+/** A block as the card draws it for the week of `weekStart`. */
+export function blockView(block: Block, weekStart: string, day: DayLabel, name?: MovementName): BlockView {
+  const at = block.weeks.findIndex((week) => week.weekStart === weekStart);
+  return {
+    title: `Block of ${block.weeks.length} weeks from ${day(block.weeks[0]!.weekStart)}`,
+    position: at < 0 ? null : `Week ${at + 1} of ${block.weeks.length}`,
+    weeks: block.weeks.map((week, index) => ({ label: KIND_LABEL[week.kind], current: index === at })),
+    levers: block.levers.map((entry) => ({ label: MODALITY_LABEL[entry.modality], text: entry.lever })),
+    lifts: block.lifts.length > 0 ? block.lifts.map((slug) => name?.(slug) ?? readableSlug(slug)).join(", ") : null,
+  };
+}
 
 const WEEK_DAYS: readonly Day[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -449,7 +478,7 @@ function doneViewOf(session: DoneSession, name?: MovementName): DoneSessionView 
 
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => ({
@@ -474,6 +503,7 @@ export function weekLayoutView(
     warnings: [...extra.warnings],
     unmatched: [...extra.unmatched],
     status,
+    ...(extra.block ? { block: blockView(extra.block, layout.weekStart, day, name) } : {}),
   };
 }
 

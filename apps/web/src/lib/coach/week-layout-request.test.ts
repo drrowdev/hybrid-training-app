@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { headOf } from "./accepted-roadmap";
+import { blockWeeksOf, type Block } from "./block";
 import { coachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
 import { intake, raw, roadmap } from "./reply-fixtures";
@@ -1032,3 +1033,80 @@ describe("what each session of the layout is", () => {
     expect(spent(context.tables)).toEqual([{ costUsd: 0.14, for: "week" }]);
   });
 });
+
+describe("the block a week is one of", () => {
+  type Item = { layout: WeekLayout; warnings: string[]; block?: { weeks: { weekStart: string; kind: string }[]; levers: { modality: string; lever: string }[]; lifts: string[] } };
+  const itemOf = (tables: Record<string, Record<string, unknown>[]>, at = 0) => (proposals(tables)[at]!["items"] as Item[])[0]!;
+  const season = headOf(roadmap.roadmap).skeleton.weeks.map(({ weekStart, kind }) => ({ weekStart, kind }));
+  const weeks = blockWeeksOf(season, WEEK);
+  const withBlock = (block: unknown, over: Record<string, unknown[]> = {}) => JSON.stringify({ days: days(over), reasons: ["Two runs, one of them hard."], block });
+  const levers = { levers: [{ modality: "strength", lever: "Top sets of the bench rise." }, { modality: "run", lever: "The long run grows by a few minutes." }, { modality: "hyrox", lever: "Not a session of this week." }] };
+  /** A block the athlete accepted with the layout of the week before, which has this plan's weeks in it. */
+  const accepted = async (context: Awaited<ReturnType<typeof setup>>, block: Block, status: "approved" | "rejected" | null = "approved") => {
+    await context.replies.keepWeek({ layout: validLayout("2027-01-11"), basis: "earlier", warnings: [], detail: true, block, costUsd: 0 });
+    const row = proposals(context.tables).at(-1)!;
+    if (status) await context.replies.decide(String(row["id"]), status);
+  };
+  const under: Block = { weeks, levers: [{ modality: "strength", lever: "Top sets of the squat rise." }], lifts: ["back-squat-high-bar"] };
+
+  it("has weeks the season gives it, to begin with: the season goes on for more than a week from the one laid out", () => {
+    expect(weeks.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("asks the coach, with no block under way, what rises across the weeks the block begins with, and keeps the block with the week: the season's weeks, the levers of the kinds it sets, and the lifts of the layout", async () => {
+    const context = await setup({ reply: async () => result(withBlock(levers)) });
+    expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    const week = context.briefOf().training.week;
+    expect(week["newBlock"]).toEqual({ weeks: weeks.map((entry) => entry.kind) });
+    expect(week).not.toHaveProperty("block");
+    expect(itemOf(context.tables).block).toEqual({ weeks, levers: [{ modality: "strength", lever: "Top sets of the bench rise." }, { modality: "run", lever: "The long run grows by a few minutes." }], lifts: ["bench-press-flat"] });
+  });
+
+  it("keeps the week without levers when the coach wrote none it could read, and never refuses it for them", async () => {
+    for (const block of [undefined, "words", { levers: "no" }, { levers: [{ modality: "hyrox", lever: "Nothing of this week." }] }]) {
+      const context = await setup({ reply: async () => result(withBlock(block)) });
+      expect(await weekLayoutRequest(context.deps), JSON.stringify(block)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(itemOf(context.tables).block, JSON.stringify(block)).toEqual({ weeks, levers: [], lifts: ["bench-press-flat"] });
+    }
+  });
+
+  it("gives the coach the block under way, which the athlete accepted with an earlier week of it, and asks for none: the block stays what it was, and a main lift outside it is warned of", async () => {
+    const context = await setup({ reply: async () => result(withBlock(levers)) });
+    await accepted(context, under);
+    const before = proposals(context.tables).length;
+    expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(proposals(context.tables)).toHaveLength(before + 1);
+    const week = context.briefOf().training.week;
+    expect(week["block"]).toEqual({ week: 1, of: weeks.length, kind: weeks[0]!.kind, next: weeks[1]!.kind, levers: under.levers, lifts: under.lifts });
+    expect(week).not.toHaveProperty("newBlock");
+    const item = itemOf(context.tables, before);
+    expect(item.block).toEqual(under);
+    expect(item.warnings.filter((line) => line.startsWith("Main lifts outside the block"))).toEqual(["Main lifts outside the block: Bench Press (flat). The block's main lifts are Back Squat (high-bar). Coaches keep a block's main lifts. No reason given."]);
+  });
+
+  it("does not take a block for the athlete's until they accepted its week, or when the season is no longer the one it was written for", async () => {
+    for (const status of ["rejected", null] as const) {
+      const context = await setup();
+      await accepted(context, under, status);
+      await weekLayoutRequest(context.deps);
+      expect(context.briefOf().training.week, String(status)).not.toHaveProperty("block");
+      expect(context.briefOf().training.week["newBlock"]).toEqual({ weeks: weeks.map((entry) => entry.kind) });
+    }
+    const changed = await setup();
+    await accepted(changed, { ...under, weeks: under.weeks.map((entry, index) => (index === 0 ? { ...entry, kind: entry.kind === "build" ? "deload" : "build" } : entry)) });
+    await weekLayoutRequest(changed.deps);
+    expect(changed.briefOf().training.week).not.toHaveProperty("block");
+  });
+
+  it("asks for no block when the season has no more of it than the week itself, and keeps none", async () => {
+    const context = await setup();
+    const cut = structuredClone(roadmap);
+    const last = cut.roadmap.revisions.at(-1)!;
+    last.skeleton.weeks = last.skeleton.weeks.slice(0, 1);
+    await context.store.saveState({ intake, roadmap: cut, shared: true });
+    expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(context.briefOf().training.week).not.toHaveProperty("newBlock");
+    expect(itemOf(context.tables)).not.toHaveProperty("block");
+  });
+});
+

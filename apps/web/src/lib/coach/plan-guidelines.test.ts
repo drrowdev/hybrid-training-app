@@ -242,6 +242,35 @@ describe("guidelines: a lift whose sets have been falling", () => {
   });
 });
 
+describe("guidelines: the main lifts of a block", () => {
+  const main = (...slugs: string[]) => layout({ Mon: [session("strength", 60, { parts: slugs.map((slug): CoachPart => ({ kind: "movement", slug, sets: 4, reps: 5, role: "main" })) })] });
+  const found = (week: WeekLayout, blockLifts?: readonly string[]) => guidelineFindings(week, { history: [], today: TODAY, ...(blockLifts ? { blockLifts } : {}), name: (slug) => ({ "back-squat-high-bar": "Back squat", "bench-press-flat": "Bench press", "ohp-standing": "Overhead press" })[slug] ?? slug });
+
+  it("finds a main lift that is not one of the block's, naming it and the block's lifts, and not one that is", () => {
+    expect(found(main("back-squat-high-bar", "bench-press-flat"), ["back-squat-high-bar", "bench-press-flat", "ohp-standing"])).toEqual([]);
+    const outside = found(main("back-squat-high-bar", "ohp-standing"), ["back-squat-high-bar", "bench-press-flat"]);
+    expect(ids(outside)).toEqual(["block-lifts"]);
+    expect(outside[0]!.text).toBe("Main lifts outside the block: Overhead press. The block's main lifts are Back squat, Bench press. Coaches keep a block's main lifts.");
+    expect(outside[0]!.held).toBe(false);
+  });
+
+  it("is only for a block that has lifts: varying only that", () => {
+    expect(found(main("ohp-standing"))).toEqual([]);
+    expect(found(main("ohp-standing"), [])).toEqual([]);
+    expect(ids(found(main("ohp-standing"), ["bench-press-flat"]))).toEqual(["block-lifts"]);
+  });
+
+  it("reads only the lifts a strength session is built around, and one finding for all that are outside", () => {
+    const accessory = layout({ Mon: [session("strength", 60, { parts: [{ kind: "movement", slug: "ohp-standing", sets: 3, reps: 10, role: "accessory" }] })] });
+    expect(found(accessory, ["bench-press-flat"])).toEqual([]);
+    const held = layout({ Mon: [session("strength", 60, { held: true, parts: [{ kind: "movement", slug: "ohp-standing", sets: 3, reps: 5, role: "main" }] })] });
+    expect(found(held, ["bench-press-flat"])).toEqual([]);
+    const many = found(main("ohp-standing", "back-squat-high-bar"), ["bench-press-flat"]);
+    expect(many).toHaveLength(1);
+    expect(many[0]!.text).toContain("Overhead press, Back squat");
+  });
+});
+
 describe("guidelines: what the athlete is shown", () => {
   const finding = { id: "week-rise" as const, text: "The week comes to 345 min.", held: false };
 
@@ -252,7 +281,7 @@ describe("guidelines: what the athlete is shown", () => {
   });
 
   it("tells the coach every guideline with the id its departure is given under", () => {
-    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "heavy-legs", "falling-lift"]);
+    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "heavy-legs", "falling-lift", "block-lifts"]);
     for (const guideline of GUIDELINES) expect(guideline.source.length).toBeGreaterThan(20);
   });
 
