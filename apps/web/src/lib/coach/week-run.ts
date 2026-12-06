@@ -8,7 +8,7 @@ import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { acceptedVsLived } from "./layout-lived";
-import { describeLived, livedAgainstRoadmap } from "./lived-vs-roadmap";
+import { describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
@@ -35,12 +35,21 @@ export type WeekNoteResult =
 
 const minutesOf = (minutes: Record<string, number>): Record<string, number> => Object.fromEntries(MODALITIES.filter((key) => minutes[key] > 0).map((key) => [key, minutes[key]!]));
 
+/** The account without the weeks that end after `through`: what the record does not cover to the last day of a week is not what they did in it. */
+function withoutWeeksAfter(account: LivedAccount, through: string): LivedAccount {
+  const weeks = account.weeks.filter((week) => addDaysToYmd(week.weekStart, 6) <= through);
+  return { asOf: account.asOf, weeks, plannedTotal: weeks.reduce((sum, week) => sum + week.plannedTotal, 0), livedTotal: weeks.reduce((sum, week) => sum + week.livedTotal, 0) };
+}
+
 /**
  * Carries the roadmap forward by the weeks that have gone by, from what the athlete did, and has the coach write them a note on it. The carry-forward is worked out by the application and
  * the coach never changes the plan itself: it says what happened, what it would like to know and, when one is worth making, a change it proposes. The roadmap is returned and not kept, so that it is kept only together with its note.
  * Pure but for the model call, which is `ask`. The training data goes to the model only when the athlete has chosen to share it, which is one choice for the lot.
+ *
+ * `record` is given when the watch's record could not be brought up to date, and says the day it ends. A week the watch's record does not cover to its last day is not a week the athlete did, only one the record does not show:
+ * it is left out of what they did, the coach gives no verdict on it and says where the record ends, and the weeks ahead are carried forward from the last week the record does cover, with the week after it left out of what they start from.
  */
-export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[] }): Promise<WeekNoteResult> {
+export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: { endsOn: string } }): Promise<WeekNoteResult> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared", detail: [] };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap", detail: [] };
@@ -51,10 +60,15 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const externalRuns = runSourceFromIntake(state.intake) !== undefined;
   const athlete = athleteSkeleton(raw, state.intake, { asOf: today, externalRuns });
   const head = headOf(state.roadmap.roadmap);
-  const account = livedAgainstRoadmap(head, athlete.history, today);
+  const whole = livedAgainstRoadmap(head, athlete.history, today);
   // No complete week of the plan has gone by: carrying the roadmap forward now would only drop the week the plan holds for them to start with, and there is nothing to say of it.
-  if (account.weeks.length === 0) return { status: "nothing_new" };
-  const patched = patchRoadmap(state.roadmap.roadmap, roadmapChangeOf(athlete, head.id, today, { externalRuns }));
+  if (whole.weeks.length === 0) return { status: "nothing_new" };
+  // The record is whole up to the day before the day its last sync stored, which may have been part-way through that day; a week is shown only if the record covers all of it.
+  const covered = input.record ? addDaysToYmd(input.record.endsOn, -1) : null;
+  const account = covered === null ? whole : withoutWeeksAfter(whole, covered);
+  // What the weeks ahead start from: the weeks the record covers. The week after the last of them, which it does not, is not read as a week in which they trained little.
+  const basis = covered === null ? athlete : athleteSkeleton(raw, state.intake, { asOf: covered, start: athlete.start, externalRuns });
+  const patched = patchRoadmap(state.roadmap.roadmap, roadmapChangeOf(basis, head.id, today, { externalRuns }));
   if (!patched.committed) {
     return patched.reason === "unchanged" ? { status: "nothing_new" } : { status: "stopped", reason: "carry_forward", detail: [patched.reason, ...patched.detail] };
   }
@@ -68,7 +82,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(input.record ? { recordEnds: input.record.endsOn } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;
@@ -87,8 +101,10 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     return [{ weekStart, kind: is.kind, total: is.total, was: was ? was.total : null, minutes: minutesOf(is.minutes) }];
   });
   const lastWeek = account.weeks.at(-1);
+  // A week the record does not cover is said so, in place of what they did in it.
+  const unseen = whole.weeks.filter((week) => !account.weeks.some((seen) => seen.weekStart === week.weekStart)).map((week) => `Week of ${week.weekStart}: the watch's record ends on ${input.record!.endsOn}, so what they did in it is not known.`);
   const note: StoredNote = {
-    asOf: today, roadmap: { from: head.id, to: now.id }, lived: describeLived(account),
+    asOf: today, roadmap: { from: head.id, to: now.id }, lived: [...(account.weeks.length > 0 ? describeLived(account) : []), ...unseen],
     ...(lastWeek ? { last: { weekStart: lastWeek.weekStart, rows: MODALITIES.map((modality) => ({ modality, did: lastWeek.lived[modality], planned: lastWeek.planned[modality] })) } } : {}),
     ahead,
     summary: read.note.summary, questions: read.note.questions, suggestion: read.note.suggestion, ...(read.note.change ? { change: read.note.change } : {}),

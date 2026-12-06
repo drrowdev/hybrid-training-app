@@ -6,6 +6,7 @@ import type { CoachStore } from "./coach-store";
 import { storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
 import { exportDay } from "./effort-facts";
+import { watchRecordEnds } from "./garmin-health";
 import { conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
 import { completeWeeks } from "./lived-vs-roadmap";
 import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
@@ -139,20 +140,27 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   }
   let exported = await deps.readExport();
   if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
-  // Only a note that can be written is written from fresh data: while no week of the plan is over the answer does not depend on Garmin, and is given as it is.
+  // Only a note that can be written is written from fresh data: while no week of the plan is over the answer does not depend on Garmin, and is given as it is. When Garmin cannot be reached the note is written from what is stored, if
+  // anything is, with the day the watch's record ends: the weeks the record does not cover are not read as weeks the athlete did little in, and the plan is carried forward from the last week it does cover. With nothing stored there is no record to carry forward from.
   const today = exportDay(exported.payload);
+  let record: { endsOn: string } | null = null;
   if (deps.freshen && state.roadmap && today && completeWeeks(headOf(state.roadmap.roadmap), today).length > 0) {
     const fresh = await deps.freshen().catch((): { ok: false; code: string } => ({ ok: false, code: "error" }));
-    if (!fresh.ok) return { status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: fresh.code } };
-    exported = await deps.readExport();
-    if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
+    if (fresh.ok) {
+      exported = await deps.readExport();
+      if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
+    } else {
+      const endsOn = watchRecordEnds(exported.payload, deps.proposing?.timezone ?? "UTC");
+      if (endsOn === null) return { status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: fresh.code } };
+      record = { endsOn };
+    }
   }
   const answered = deps.proposing ? await answeredChanges(deps.proposing.replies) : [];
   const conversation = deps.proposing ? await conversationFor(deps.store, deps.proposing.replies, deps.proposing.timezone) : null;
   const layouts = deps.proposing ? await acceptedLayouts(deps.proposing.replies) : [];
 
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger: storedLedger(deps.store) });
-  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(conversation ? { conversation } : {}), ...(layouts.length > 0 ? { layouts } : {}), ...(deps.now ? { now: deps.now } : {}) });
+  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(conversation ? { conversation } : {}), ...(layouts.length > 0 ? { layouts } : {}), ...(record ? { record } : {}), ...(deps.now ? { now: deps.now } : {}) });
   const body = describeOutcome(outcome);
   if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
     const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, left: REQUEST_BUDGET_MS - (Date.now() - started) });
