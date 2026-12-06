@@ -108,7 +108,7 @@ describe("DC-SW1/DC-SW8 browser acceptance source coverage", () => {
     const root = resolve(__dirname, "../../../../../..");
     const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8").replaceAll("\r\n", "\n");
     const job = workflow.split("\n  swim-acceptance:\n")[1]!.split("\n  prod-migrate:")[0]!;
-    expect(job).toContain("needs: [ci, identity-guard]");
+    expect(job).toContain("needs: [ci, identity-guard, acceptance-scope]");
     const jobHeader = job.split("    steps:")[0]!;
     expect(jobHeader).not.toMatch(/always\(|failure\(|cancelled\(|continue-on-error/);
     expect(job).toContain("github.event_name == 'workflow_dispatch' && inputs.swim_acceptance");
