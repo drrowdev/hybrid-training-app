@@ -104,7 +104,7 @@ describe("bringing the data up to date before a note is written", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("writes no note, and asks nothing, when the data could not be brought up to date, and says why", async () => {
+  it("writes no note, and asks nothing, when the data could not be brought up to date and nothing of the watch is stored to write it from, and says why", async () => {
     const ask = vi.fn();
     const stale = async () => ({ ok: false as const, code: "rate_limited" });
     const read = exportOf(OVER);
@@ -112,6 +112,30 @@ describe("bringing the data up to date before a note is written", () => {
     const throwing = async () => { throw new Error("boom"); };
     expect(await writeNoteRequest({ store: storeOf(ready()), readExport: read, env, ask, freshen: throwing })).toEqual({ status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: "error" } });
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("writes the note from what is stored, with the day the watch's record ends, when the data could not be brought up to date and something is stored; the export is not read again", async () => {
+    const stored = { ...OVER, garmin_activities: (OVER["garmin_activities"] as Record<string, unknown>[]).map((row) => ({ ...row, fetched_at: "2027-01-21T10:00:00Z" })) };
+    const bodies: string[] = [];
+    const ask = vi.fn<NonNullable<NoteRequestDeps["ask"]>>(async (_config, call) => { bodies.push(call.prepared.body); return { text: JSON.stringify({ summary: "Summary.", questions: [], suggestion: null, change: null }), inputTokens: 1, outputTokens: 1, costUsd: 0.1, requestId: null, manifest: {} as never }; });
+    const read = exportOf(stored);
+    const freshen = vi.fn(async () => ({ ok: false as const, code: "unavailable" }));
+    const { store, tables } = await kept();
+    expect(await writeNoteRequest({ store, readExport: read, env, ask, freshen })).toEqual({ status: 200, body: { kind: "written" } });
+    expect(freshen).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect((JSON.parse(bodies[0]!) as { brief: { garmin: { endsOn: string } } }).brief.garmin.endsOn).toBe("2027-01-21");
+    expect(tables["coach_runs"]).toHaveLength(1);
+  });
+
+  it("says the day the record ends in the athlete's own time zone", async () => {
+    const stored = { ...OVER, garmin_activities: (OVER["garmin_activities"] as Record<string, unknown>[]).map((row) => ({ ...row, fetched_at: "2027-01-21T23:30:00Z" })) };
+    const bodies: string[] = [];
+    const ask = vi.fn<NonNullable<NoteRequestDeps["ask"]>>(async (_config, call) => { bodies.push(call.prepared.body); return { text: JSON.stringify({ summary: "Summary.", questions: [], suggestion: null, change: null }), inputTokens: 1, outputTokens: 1, costUsd: 0.1, requestId: null, manifest: {} as never }; });
+    const replies = replyStore(fakeClient().client, fakeClient().client, "user-a");
+    const { store } = await kept();
+    await writeNoteRequest({ store, readExport: exportOf(stored), env, ask, freshen: async () => ({ ok: false, code: "unavailable" }), proposing: { replies, day: (ymd) => ymd, timezone: "Europe/Helsinki" } });
+    expect((JSON.parse(bodies[0]!) as { brief: { garmin: { endsOn: string } } }).brief.garmin.endsOn).toBe("2027-01-22");
   });
 
   it("says the export could not be read when it cannot be read again after the sync", async () => {

@@ -149,3 +149,76 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(body).toContain("\"held\"");
   });
 });
+
+describe("the weekly note when the watch's record ends before the week does", () => {
+  const brief = (ask: ReturnType<typeof asking>) => (JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { garmin?: { endsOn?: string }; training: { weekly: { lived: { weekStart: string }[]; read?: unknown } } } }).brief;
+  const run = (raw: Record<string, unknown>, ask: Ask, record?: { endsOn: string }, s: CoachState = state()) => writeWeekNote({ raw, state: s, ask, ...(record ? { record } : {}) });
+  const done = (result: Awaited<ReturnType<typeof run>>) => { if (result.status !== "done") throw new Error(`expected a note, got ${JSON.stringify(result)}`); return result; };
+  /** What the first of the weeks ahead holds of one kind of training. */
+  const firstAhead = (result: ReturnType<typeof done>, key: "run" | "strength") => headOf(result.roadmap.roadmap).skeleton.weeks[0]!.minutes[key];
+
+  it("does not read a week the record does not show as a week of doing little: the weeks ahead are carried forward from the last week it does cover", async () => {
+    // The athlete's running stops on the 19th. With the record complete that is what they did, and the weeks ahead follow it; with a record that ends on the 19th it is only where the record ends.
+    const raw = syntheticExport({ asOf: SECOND, noRunsFrom: "2027-01-19" });
+    const stopped = done(await run(raw, asking()));
+    const unseen = done(await run(raw, asking(), { endsOn: "2027-01-19" }));
+    expect(firstAhead(stopped, "run")).toBeLessThan(firstAhead(unseen, "run"));
+    // The weeks ahead start on the same day either way: the week the record does not cover is dropped from the plan as it is when the record is whole.
+    expect(headOf(unseen.roadmap.roadmap).facts.start).toBe(headOf(stopped.roadmap.roadmap).facts.start);
+    // Varying only the day the record ends: a record that runs on past the week is the complete record, and is read as it is.
+    const covering = done(await run(raw, asking(), { endsOn: "2027-01-25" }));
+    expect(headOf(covering.roadmap.roadmap).skeleton.weeks.map((entry) => entry.total)).toEqual(headOf(stopped.roadmap.roadmap).skeleton.weeks.map((entry) => entry.total));
+  });
+
+  it("gives no figures for the week the record does not cover, says where the record ends, and keeps nothing of it as the week they did", async () => {
+    const ask = asking();
+    const result = done(await run(syntheticExport({ asOf: SECOND }), ask, { endsOn: "2027-01-21" }));
+    const told = brief(ask);
+    expect(told.garmin).toMatchObject({ endsOn: "2027-01-21" });
+    expect(told.training.weekly.lived).toEqual([]);
+    expect(told.training.weekly).not.toHaveProperty("read");
+    expect(ask.mock.calls[0]![0].system).toContain("brief.garmin.endsOn");
+    expect(result.note.last).toBeUndefined();
+    expect(result.note.lived).toEqual(["Week of 2027-01-18: the watch's record ends on 2027-01-21, so what they did in it is not known."]);
+    // The same export with a record that covers the week is the note as before: its week, its figures and nothing said of an end.
+    const plainAsk = asking();
+    const plain = done(await run(syntheticExport({ asOf: SECOND }), plainAsk));
+    expect(brief(plainAsk).garmin?.endsOn).toBeUndefined();
+    expect(brief(plainAsk).training.weekly.lived.map((entry) => entry.weekStart)).toEqual(["2027-01-18"]);
+    expect(plain.note.last?.weekStart).toBe("2027-01-18");
+    expect(plain.note.lived.join(" ")).not.toContain("record ends");
+  });
+
+  it("keeps the weeks the record does cover and leaves out the first the record stops in: the week it is read from is the last that is whole", async () => {
+    const ask = asking();
+    // Two weeks of the plan are over; the record ends on the 27th, in the second.
+    const result = done(await run(syntheticExport({ asOf: "2027-01-31" }), ask, { endsOn: "2027-01-27" }));
+    expect(brief(ask).training.weekly.lived.map((entry) => entry.weekStart)).toEqual(["2027-01-18"]);
+    expect(result.note.last?.weekStart).toBe("2027-01-18");
+    expect(result.note.lived.at(-1)).toBe("Week of 2027-01-25: the watch's record ends on 2027-01-27, so what they did in it is not known.");
+    // The day the record ends is not counted whole: it may have been stored part-way through, so a week is whole only to the day before.
+    const sunday = done(await run(syntheticExport({ asOf: "2027-01-31" }), asking(), { endsOn: "2027-01-31" }));
+    expect(sunday.note.lived.at(-1)).toContain("Week of 2027-01-25: the watch's record ends");
+    const next = done(await run(syntheticExport({ asOf: "2027-01-31" }), asking(), { endsOn: "2027-02-01" }));
+    expect(next.note.lived.join(" ")).not.toContain("record ends");
+    // However long ago the record ends, the weeks ahead start on the Monday after the weeks gone by, as they do when the record is whole.
+    const early = done(await run(syntheticExport({ asOf: "2027-01-31" }), asking(), { endsOn: "2027-01-20" }));
+    expect(headOf(early.roadmap.roadmap).facts.start).toBe("2027-02-01");
+    expect(headOf(next.roadmap.roadmap).facts.start).toBe("2027-02-01");
+  });
+
+  it("does the same for another athlete and another end: an ill week the record does not show is not read as an ill week (held-out)", async () => {
+    // Another athlete, another week and another end than the cases above were written against: ill from Tuesday to Friday, in the week the record ends in.
+    const raw = syntheticExport({ asOf: SECOND, illWeek: "2027-01-18" });
+    const ill = done(await run(raw, asking()));
+    const unseen = done(await run(raw, asking(), { endsOn: "2027-01-20" }));
+    expect(firstAhead(ill, "strength")).toBeLessThanOrEqual(firstAhead(unseen, "strength"));
+    expect(headOf(unseen.roadmap.roadmap).skeleton.weeks.reduce((sum, entry) => sum + entry.total, 0)).toBeGreaterThan(headOf(ill.roadmap.roadmap).skeleton.weeks.reduce((sum, entry) => sum + entry.total, 0));
+  });
+
+  it("finds nothing new, as it did, when no week of the plan is over, whatever the record says", async () => {
+    const ask = asking();
+    expect(await run(syntheticExport({ asOf: FIRST }), ask, { endsOn: "2027-01-10" })).toEqual({ status: "nothing_new" });
+    expect(ask).not.toHaveBeenCalled();
+  });
+});

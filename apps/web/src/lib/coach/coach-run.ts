@@ -21,7 +21,7 @@ export type RunOutcome =
  * Writes this week's note for one athlete from their export, and keeps it. The day is claimed first, so that two requests do not both ask the model, and a claim that comes to nothing is
  * given up. The note and the roadmap it was written with are kept together, so a week is never carried forward without its note. The export must have been read with the athlete's own client.
  */
-export async function runWeekNote(input: { store: CoachStore; raw: Record<string, unknown>; ask: Ask; now?: Date; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[] }): Promise<RunOutcome> {
+export async function runWeekNote(input: { store: CoachStore; raw: Record<string, unknown>; ask: Ask; now?: Date; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: { endsOn: string } }): Promise<RunOutcome> {
   const { store, raw, ask } = input;
   const state = await store.state();
   if (!state) return { kind: "stopped", reason: "no_state", detail: [] };
@@ -33,7 +33,7 @@ export async function runWeekNote(input: { store: CoachStore; raw: Record<string
 
   let result: WeekNoteResult;
   try {
-    result = await writeWeekNote({ raw, state, ask, ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.layouts ? { layouts: input.layouts } : {}) });
+    result = await writeWeekNote({ raw, state, ask, ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.layouts ? { layouts: input.layouts } : {}), ...(input.record ? { record: input.record } : {}) });
   } catch {
     await store.fail(claim.id, "error", 0);
     return { kind: "failed", code: "error", costUsd: 0 };

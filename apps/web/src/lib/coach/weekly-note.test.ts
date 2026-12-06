@@ -67,6 +67,15 @@ describe("the weekly note", () => {
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, layout }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
+  it("tells the coach where the watch's record ends only when it does, with or without anything else the watch shows, and the instructions say what that means for the weeks", () => {
+    expect(weeklyNoteBrief({ before, head, lived })).not.toHaveProperty("garmin");
+    expect(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" })).toMatchObject({ garmin: { endsOn: "2026-12-03" } });
+    expect(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" }).garmin).not.toHaveProperty("progress");
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.garmin\.endsOn/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Give no verdict on a week the record does not cover, never say they skipped or missed a session in it/);
+    expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
+  });
+
   it("tells the coach what a verdict rests on and what it may not say: a week is judged only against the range it was given, an event is never called doable or not, questions come only from gaps, and the weeks ahead are said to start from the week they did", () => {
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never call a week safe or unsafe/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never say that the athlete can or cannot do the event/);
