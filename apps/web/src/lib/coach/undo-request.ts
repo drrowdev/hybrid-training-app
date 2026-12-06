@@ -1,11 +1,17 @@
 import { isRunId } from "./ids";
 import type { ReplyDeps, ReplyRequest } from "./reply-request";
-import type { StoredLogProposal } from "./reply-store";
+import type { StoredLogProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
+import type { SwimRemover } from "./swim-writer";
 import { undoneState } from "./undo";
+import type { WeekRemover } from "./week-write";
 
 export type UndoDeps = Pick<ReplyDeps, "store" | "replies"> & {
   /** Moves a saved workout's session to the Trash, where the athlete can restore it. */
   removeSession: (sessionId: string) => Promise<boolean>;
+  /** Takes an accepted week back out of the athlete's plan. Absent where weeks are not written to it. */
+  weeks?: WeekRemover;
+  /** Takes an accepted swimming plan back with the swimming module's own action. Absent where plans are not written. */
+  swims?: SwimRemover;
 };
 
 const reply = (status: number, kind: string, more: Record<string, unknown> = {}): ReplyRequest => ({ status, body: { kind, ...more } });
@@ -17,9 +23,62 @@ async function cardAgain(deps: UndoDeps, log: StoredLogProposal): Promise<string
   return made.proposalId === log.id ? null : made.proposalId;
 }
 
+/** A week taken out of the plan comes back as the card it was accepted from: the same layout, to accept again or leave. Nothing is asked of the model and nothing is counted as spend. */
+async function weekCardAgain(deps: UndoDeps, week: StoredWeekProposal): Promise<string | null> {
+  const made = await deps.replies.keepWeek({
+    layout: week.layout, basis: week.basis, warnings: week.warnings, unmatched: week.unmatched, because: week.because, lastDone: week.lastDone, detail: week.detail,
+    ...(week.done ? { done: week.done } : {}), ...(week.block ? { block: week.block } : {}), costUsd: 0,
+  });
+  return made.proposalId === week.id ? null : made.proposalId;
+}
+
+/** A swimming plan taken back comes back as the card it was accepted from. */
+async function swimCardAgain(deps: UndoDeps, swim: StoredSwimProposal): Promise<string | null> {
+  if (!swim.plan) return null;
+  return (await deps.replies.keepSwim({ basis: swim.basis, plan: swim.plan, costUsd: 0 })).proposalId;
+}
+
 /**
- * Puts back a change the athlete applied. A saved workout's session goes to the Trash, from where it can be restored, and the workout comes back as a card to save, change or leave, as it was before it was saved. A change to what they told the
- * coach, or to the season, is put back only while the state is exactly as that change left it: what was told or decided since is not undone along with it, so it is not put back at all, and the answer says so. No model is asked.
+ * Takes an accepted week back out of the athlete's plan. What that acceptance wrote and they have not touched goes out of the plan; what they have started, moved, skipped, written on or changed stays, and when that is all that is left the week
+ * is theirs and is not taken back. The week then stands for nothing (an acceptance that was put back is read as superseded), and comes back as the card it was accepted from. Asked again for a week that is already out, it makes the card if there is none.
+ */
+async function undoWeek(deps: UndoDeps, week: StoredWeekProposal): Promise<ReplyRequest> {
+  if (await deps.replies.wasUndone(week.id)) {
+    const returned = await weekCardAgain(deps, week);
+    return reply(200, "undone", returned ? { returned } : {});
+  }
+  if (week.status !== "approved" || !deps.weeks) return reply(200, "cannot");
+  const removed = await deps.weeks.remove({ proposalId: week.id, weekStart: week.weekStart });
+  if (removed.status === "changed") return reply(200, "changed");
+  if (removed.status === "off") return reply(200, "cannot");
+  if (removed.status === "failed") return reply(503, "failed", { code: "not_kept" });
+  // An earlier layout of the week that was accepted before this one is out of the plan already, since this one replaced it: it is put back too, so that the week stands for no accepted layout.
+  const earlier = (await deps.replies.weekProposals("1970-01-01T00:00:00Z", 50, ["approved"])).filter((entry) => entry.weekStart === week.weekStart && entry.id !== week.id);
+  for (const entry of [week, ...earlier]) await deps.replies.keepUndone({ proposalId: entry.id, statementId: null, sessionId: null }).catch(() => undefined);
+  const returned = await weekCardAgain(deps, week).catch(() => null);
+  return reply(200, "undone", returned ? { returned } : {});
+}
+
+/** Takes an accepted swimming plan back out of the athlete's calendar, and brings it back as the card it was accepted from. */
+async function undoSwim(deps: UndoDeps, swim: StoredSwimProposal): Promise<ReplyRequest> {
+  if (await deps.replies.wasUndone(swim.id)) {
+    const returned = await swimCardAgain(deps, swim);
+    return reply(200, "undone", returned ? { returned } : {});
+  }
+  if (swim.status !== "approved" || !swim.plan || !deps.swims) return reply(200, "cannot");
+  const removed = await deps.swims.remove({ plan: swim.plan });
+  if (removed.status === "changed") return reply(200, "changed");
+  if (removed.status === "off") return reply(200, "cannot");
+  if (removed.status === "failed") return reply(503, "failed", { code: "not_kept" });
+  const marked = await deps.replies.keepUndone({ proposalId: swim.id, statementId: null, sessionId: null }).then(() => true, () => false);
+  // A plan that could not be marked as put back still reads as accepted, and a card beside it would stand for the same plan twice.
+  const returned = marked ? await swimCardAgain(deps, swim).catch(() => null) : null;
+  return reply(200, "undone", returned ? { returned } : {});
+}
+
+/**
+ * Puts back a change the athlete applied. A saved workout's session goes to the Trash, from where it can be restored, and the workout comes back as a card to save, change or leave, as it was before it was saved. An accepted week is taken back
+ * out of their plan, and an accepted swimming plan out of their calendar, and each comes back as the card it was accepted from. A change to what they told the coach, or to the season, is put back only while the state is exactly as that change left it: what was told or decided since is not undone along with it, so it is not put back at all, and the answer says so. No model is asked.
  * Asked again for a workout that is already put back, it makes the card if there is none.
  */
 export async function undoRequest(deps: UndoDeps, body: unknown): Promise<ReplyRequest> {
@@ -42,7 +101,14 @@ export async function undoRequest(deps: UndoDeps, body: unknown): Promise<ReplyR
     }
 
     const undo = await deps.replies.undoFor(id);
-    if (!undo) return reply(200, "cannot");
+    if (!undo) {
+      // A week or a swimming plan the athlete accepted is taken back out of their plan; nothing else is kept with an undo plan of its own.
+      const week = await deps.replies.weekProposal(id);
+      if (week) return await undoWeek(deps, week);
+      const swim = await deps.replies.swimProposal(id);
+      if (swim) return await undoSwim(deps, swim);
+      return reply(200, "cannot");
+    }
     if (await deps.replies.wasUndone(id)) return reply(200, "undone");
     const state = await deps.store.state();
     if (!state?.updatedAt) return reply(404, "no_coach");

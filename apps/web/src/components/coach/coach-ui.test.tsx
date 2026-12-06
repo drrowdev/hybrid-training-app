@@ -147,6 +147,19 @@ describe("CoachThread", () => {
     expect(quiet).not.toContain("coach-swim-answer");
   });
 
+  it("takes an accepted week or swimming plan back through the thread's handler, for the card it is on, and offers nothing without one", () => {
+    const items = [
+      { kind: "week" as const, id: "w1", week: { ...weekLayoutFixture("accepted"), undoable: true as const } },
+      { kind: "swim" as const, id: "s1", swim: { ...swimPlanFixture("accepted"), undoable: true as const } },
+    ];
+    const html = renderToStaticMarkup(<CoachThread handlers={{ ...handlers, onUndo: async () => {} }} items={items} />);
+    expect(html).toContain('data-testid="coach-layout-undo"');
+    expect(html).toContain('data-testid="coach-swim-undo"');
+    const quiet = renderToStaticMarkup(<CoachThread handlers={handlers} items={items} />);
+    expect(quiet).not.toContain("coach-layout-undo");
+    expect(quiet).not.toContain("coach-swim-undo");
+  });
+
   it("draws a card for each watch swim, with the buttons where the thread can record one and none where it cannot", () => {
     const items = swimResultFixtures().map((result) => ({ kind: "swim-result" as const, id: `swim-result-${result.activityId}`, result }));
     const html = renderToStaticMarkup(<CoachThread handlers={{ ...handlers, onRecordSwim: noop, onDeclineSwim: noop }} items={items} />);
@@ -354,6 +367,17 @@ describe("WeekLayoutCard", () => {
     expect(card("open", { written })).not.toContain('data-testid="coach-layout-written"');
   });
 
+  it("offers to take an accepted week back out of the plan only when it can be taken back and there is a way to", () => {
+    const week = { ...weekLayoutFixture("accepted"), undoable: true as const };
+    const render = (view: typeof week | ReturnType<typeof weekLayoutFixture>, onUndo?: () => void) => renderToStaticMarkup(<WeekLayoutCard week={view} onAccept={noop} onNotNow={noop} {...(onUndo ? { onUndo } : {})} />);
+    const html = render(week, noop);
+    expect(html).toContain('data-testid="coach-layout-undo"');
+    expect(html).toContain("Remove from plan");
+    for (const without of [render(week), render(weekLayoutFixture("accepted"), noop), render({ ...weekLayoutFixture("open"), undoable: true as const }, noop), render({ ...weekLayoutFixture("dismissed"), undoable: true as const }, noop)]) {
+      expect(without).not.toContain('data-testid="coach-layout-undo"');
+    }
+  });
+
   it("marks a session someone else sets, and only that one", () => {
     expect(count(renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture("open", true)} onAccept={noop} onNotNow={noop} />), 'data-held="true"')).toBe(2);
   });
@@ -500,6 +524,17 @@ describe("SwimPlanCard", () => {
     const html = card();
     expect(html).toContain('data-testid="coach-swim-summary"');
     expect(html).toContain(swimPlanFixture().summary);
+  });
+
+  it("offers to take an accepted plan back out of the calendar only when it can be taken back and there is a way to", () => {
+    const render = (swim: SwimPlanView, onUndo?: () => void) => renderToStaticMarkup(<SwimPlanCard swim={swim} onAccept={noop} onNotNow={noop} {...(onUndo ? { onUndo } : {})} />);
+    const accepted = { ...swimPlanFixture("accepted"), undoable: true as const };
+    const html = render(accepted, noop);
+    expect(html).toContain('data-testid="coach-swim-undo"');
+    expect(html).toContain("Remove plan");
+    for (const without of [render(accepted), render(swimPlanFixture("accepted"), noop), render({ ...swimPlanFixture("open"), undoable: true as const }, noop)]) {
+      expect(without).not.toContain('data-testid="coach-swim-undo"');
+    }
   });
 
   it("draws each fact with where it comes from, and tells what they said, what the watch recorded and what is assumed apart", () => {

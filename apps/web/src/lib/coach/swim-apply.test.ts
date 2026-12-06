@@ -31,7 +31,7 @@ async function setup(options: { written?: SwimWritten; plan?: Parameters<typeof 
 describe("accepting a swimming plan the coach proposed", () => {
   it("writes it with the swimming module, once, and marks it accepted, saying how many swims were written", async () => {
     const { deps, write, proposalId, statusOf } = await setup();
-    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { swims: 6 } } });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { swims: 6 }, undoable: true } });
     expect(write).toHaveBeenCalledTimes(1);
     expect(write.mock.calls[0]![0]).toMatchObject({ proposalId, plan: { start: START, weeks: 3, weekdays: [2, 5], sessionMinutes: 45 } });
     expect(await statusOf()).toBe("approved");
@@ -42,7 +42,7 @@ describe("accepting a swimming plan the coach proposed", () => {
 
   it("is applied, and not written again, when a plan from this proposal is already there: the answer to the first accept was lost", async () => {
     const { deps, proposalId, statusOf } = await setup({ written: { status: "exists", swims: 6 } });
-    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { swims: 6 } } });
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { swims: 6 }, undoable: true } });
     expect(await statusOf()).toBe("approved");
   });
 

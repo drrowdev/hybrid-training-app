@@ -344,6 +344,8 @@ export type WeekLayoutView = {
   review?: WeekReviewView;
   /** Set once the week was added to their plan. */
   written?: WeekWrittenView;
+  /** The accepted week can be taken back out of their plan: some session that acceptance wrote has not been touched. */
+  undoable?: true;
 };
 
 /** The block a week is one of, as the card draws it: its weeks by kind, what the coach said rises across them, and the lifts of its strength sessions. */
@@ -478,7 +480,7 @@ function doneViewOf(session: DoneSession, name?: MovementName): DoneSessionView 
 
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => ({
@@ -504,6 +506,7 @@ export function weekLayoutView(
     unmatched: [...extra.unmatched],
     status,
     ...(extra.block ? { block: blockView(extra.block, layout.weekStart, day, name) } : {}),
+    ...(extra.undoable && status === "accepted" ? { undoable: true as const } : {}),
   };
 }
 
@@ -656,6 +659,8 @@ export type SwimPlanView = {
   notes: string[];
   unmatched: string[];
   status: "open" | "accepted" | "dismissed";
+  /** The accepted plan can be taken back out of the athlete's calendar: it is active and none of its swims has been started. */
+  undoable?: true;
 };
 /** What the coach asked the athlete instead of proposing a plan, for them to answer in their own words. */
 export type SwimAskView = { questions: { id: string; text: string }[]; status: "open" };
@@ -668,7 +673,7 @@ const clipQuote = (quote: string): string => (quote.length > FACT_QUOTE_CHARS ? 
 const weekdayOf = (date: string): string => DAY_NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()]!;
 
 /** The swimming plan of a proposal as the card draws it. */
-export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"], day: DayLabel): SwimPlanView {
+export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"], day: DayLabel, undoable = false): SwimPlanView {
   const days = [...plan.weekdays].sort((a, b) => a - b).map((value) => DAY_NAMES[value]!).join(", ");
   const notes: string[] = [];
   if (plan.notes.absentDates.length > 0) {
@@ -692,6 +697,7 @@ export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"
     notes,
     unmatched: [...plan.unmatched],
     status,
+    ...(undoable && status === "accepted" ? { undoable: true as const } : {}),
   };
 }
 

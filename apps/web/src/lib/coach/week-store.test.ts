@@ -114,6 +114,26 @@ describe("the coach's layout of a week as it is kept", () => {
     expect((await store.weekProposals(SINCE, 10)).map((entry) => entry.status)).toEqual(["rejected", "pending"]);
   });
 
+  it("is read as superseded once the athlete took the accepted layout back, whichever way it is read, while the proposal itself stays as it was decided; one put back for another athlete is not", async () => {
+    const { store, client, tables } = setup();
+    const accepted = await store.keepWeek(kept("2027-01-11"));
+    await store.decide(accepted.proposalId, "approved");
+    const other = await store.keepWeek(kept("2027-01-18"));
+    await store.decide(other.proposalId, "approved");
+    await replyStore(client, client, B).keepUndone({ proposalId: other.proposalId, statementId: null, sessionId: null });
+    expect((await store.weekProposal(other.proposalId))!.status).toBe("approved");
+    await store.keepUndone({ proposalId: accepted.proposalId, statementId: null, sessionId: null });
+    expect((await store.weekProposal(accepted.proposalId))!.status).toBe("superseded");
+    expect((await store.weekProposals(SINCE, 10)).map((entry) => [entry.id, entry.status])).toEqual([[accepted.proposalId, "superseded"], [other.proposalId, "approved"]]);
+    expect((await store.weekProposals(SINCE, 10, ["approved"])).map((entry) => entry.id)).toEqual([other.proposalId]);
+    expect(tables["coach_proposals"]!.map((row) => row["status"])).toEqual(["approved", "approved"]);
+    // The week is asked for as it was never accepted: a layout of its own is kept, and the one put back is among what has become of it.
+    const again = await store.keepWeek(kept("2027-01-11"));
+    expect(again.already).toBeUndefined();
+    expect(again.proposalId).not.toBe(accepted.proposalId);
+    expect((await store.weekProposal(again.proposalId))!.status).toBe("pending");
+  });
+
   it("replaces one the athlete has not answered, for another week or for another plan, and leaves what was decided", async () => {
     const { store } = setup();
     const accepted = await store.keepWeek(kept("2027-01-11"));

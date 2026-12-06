@@ -325,7 +325,9 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   }
   if (written?.status === "failed") return reply(503, "failed", { code: "not_written" });
   if (await deps.replies.decide(proposal.id, "approved")) {
-    return reply(200, "applied", written?.status === "written" ? { written: { added: written.added, notAdded: written.notAdded } } : {});
+    // What was added to the plan can be taken back out of it, so the page offers to, unless nothing was added.
+    const added = written?.status === "written" && (written.added === null || written.added.length > 0);
+    return reply(200, "applied", written?.status === "written" ? { written: { added: written.added, notAdded: written.notAdded }, ...(added ? { undoable: true } : {}) } : {});
   }
   return reply(200, "decided", { status: (await deps.replies.weekProposal(proposal.id))?.status ?? "approved" });
 }
@@ -349,7 +351,7 @@ async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   if (written.status === "off") return reply(503, "not_set_up");
   if (written.status === "failed") return reply(503, "failed", { code: "not_written" });
   if (written.status === "changed") return stale();
-  if (await deps.replies.decide(proposal.id, "approved")) return reply(200, "applied", { written: { swims: written.swims } });
+  if (await deps.replies.decide(proposal.id, "approved")) return reply(200, "applied", { written: { swims: written.swims }, undoable: true });
   return reply(200, "decided", { status: (await deps.replies.swimProposal(proposal.id))?.status ?? "approved" });
 }
 

@@ -54,11 +54,11 @@ function initial(scenario: Scenario): State {
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
     case "week-swim": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }] };
     case "week-block": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, true) }] };
-    case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture() } }], canPlan: true, planAgain: true };
+    case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture(), undoable: true } }], canPlan: true, planAgain: true };
     case "week-review": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "swim": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture() }], canPlanSwim: false };
     case "swim-ask": return { ...base, items: [...readyItems(false), { kind: "swim-ask", id: "swim-ask-0", ask: swimAskFixture() }], canPlanSwim: false };
-    case "swim-accepted": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture("accepted") }], canPlanSwim: false };
+    case "swim-accepted": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: { ...swimPlanFixture("accepted"), undoable: true } }], canPlanSwim: false };
     case "swim-result": return { ...base, items: [...readyItems(false), ...swimResultFixtures().map((result): ThreadItem => ({ kind: "swim-result", id: `swim-result-${result.activityId}`, result }))], canPlanSwim: false };
     case "swim-effort": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().effort }], canPlanSwim: false };
     case "swim-progress": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().progress }], canPlanSwim: false };
@@ -124,8 +124,8 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
       items: s.items.map((item) => {
         const undoable = status === "applied" ? { undoable: true as const } : {};
         if (item.kind === "preview" && item.id === previewId) return { ...item, preview: { ...item.preview, status, ...undoable } };
-        if (item.kind === "week" && item.id === previewId) return { ...item, week: { ...item.week, status: status === "applied" ? "accepted" as const : "dismissed" as const } };
-        if (item.kind === "swim" && item.id === previewId) return { ...item, swim: { ...item.swim, status: status === "applied" ? "accepted" as const : "dismissed" as const } };
+        if (item.kind === "week" && item.id === previewId) return { ...item, week: { ...item.week, status: status === "applied" ? "accepted" as const : "dismissed" as const, ...undoable } };
+        if (item.kind === "swim" && item.id === previewId) return { ...item, swim: { ...item.swim, status: status === "applied" ? "accepted" as const : "dismissed" as const, ...undoable } };
         if (item.kind === "log" && item.id === previewId) return { ...item, log: { ...item.log, status: status === "applied" ? "saved" as const : "dismissed" as const, ...undoable } };
         return item;
       }),
@@ -138,6 +138,8 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
       items: s.items.map((item) => {
         if (item.kind === "preview" && item.id === previewId) return { ...item, preview: { ...item.preview, status: "undone" as const } };
         if (item.kind === "log" && item.id === previewId) return { ...item, log: workoutLogFixture() };
+        if (item.kind === "week" && item.id === previewId) return { ...item, week: weekLayoutFixture() };
+        if (item.kind === "swim" && item.id === previewId) return { ...item, swim: swimPlanFixture() };
         return item;
       }),
     }));

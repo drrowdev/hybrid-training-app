@@ -27,21 +27,31 @@ export type LiveState = {
  * the coach at work and the words just sent come first, in that order, and what the server shows follows.
  */
 export function liveThread(base: readonly ThreadItem[], state: LiveState): ThreadItem[] {
-  // A workout put back that came back as a card is out of the way: the card that stands in its place is drawn when the page is read back.
-  const away = (item: ThreadItem): boolean => item.kind === "log" && state.closed.get(item.id) === "returned" && (item.log.status === "saved" || item.log.status === "removed");
+  // A workout put back that came back as a card is out of the way: the card that stands in its place is drawn when the page is read back. So is an accepted week or swimming plan that was taken out of the athlete's plan, whether or not it came back as a card.
+  const away = (item: ThreadItem): boolean => {
+    const closed = state.closed.get(item.id);
+    if (item.kind === "log") return closed === "returned" && (item.log.status === "saved" || item.log.status === "removed");
+    if (item.kind === "week") return (closed === "returned" || closed === "undone") && item.week.status === "accepted";
+    if (item.kind === "swim") return (closed === "returned" || closed === "undone") && item.swim.status === "accepted";
+    return false;
+  };
   const shown = base.filter((item) => !away(item)).map((item): ThreadItem => {
     if (item.kind === "note" && item.note.suggestion && state.dismissed.has(item.id)) return { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } };
     const closed = item.kind === "preview" || item.kind === "week" || item.kind === "swim" || item.kind === "log" ? state.closed.get(item.id) : undefined;
     // What a card was just decided as; a workout that came back as a card is not a decision of its own card.
     const decided = closed === "returned" ? undefined : closed;
     const undoable = state.undoable?.has(item.id) ? { undoable: true as const } : {};
-    if (item.kind === "swim") return decided && decided !== "undone" && item.swim.status === "open" ? { ...item, swim: { ...item.swim, status: decided === "applied" ? "accepted" as const : "dismissed" as const } } : item;
+    if (item.kind === "swim") {
+      const status = decided && decided !== "undone" && item.swim.status === "open" ? (decided === "applied" ? "accepted" as const : "dismissed" as const) : item.swim.status;
+      return status === item.swim.status && !(status === "accepted" && state.undoable?.has(item.id)) ? item : { ...item, swim: { ...item.swim, status, ...(status === "accepted" ? undoable : {}) } };
+    }
     if (item.kind === "week") {
       const status = decided && decided !== "undone" && item.week.status === "open" ? (decided === "applied" ? "accepted" as const : "dismissed" as const) : item.week.status;
       const review = status === "open" ? state.reviews?.get(item.id) : undefined;
       const written = status === "accepted" ? state.written?.get(item.id) : undefined;
-      if (status === item.week.status && !review && !written) return item;
-      return { ...item, week: { ...item.week, status, ...(review ? { review } : {}), ...(written ? { written } : {}) } };
+      const offered = status === "accepted" && state.undoable?.has(item.id) === true;
+      if (status === item.week.status && !review && !written && !offered) return item;
+      return { ...item, week: { ...item.week, status, ...(review ? { review } : {}), ...(written ? { written } : {}), ...(offered ? { undoable: true as const } : {}) } };
     }
     if (item.kind === "log" && decided === "undone" && item.log.status === "saved") return { ...item, log: { ...item.log, status: "removed" } };
     if (item.kind === "log" && decided && decided !== "undone" && item.log.status === "open") return { ...item, log: { ...item.log, status: decided === "applied" ? "saved" : "dismissed", ...(decided === "applied" ? undoable : {}) } };

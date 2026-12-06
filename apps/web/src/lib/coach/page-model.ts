@@ -130,6 +130,9 @@ export type CoachPageInput = {
   movementName?: MovementName;
   /** The runs the athlete told the coach that someone else sets, shown on the run of their day in a layout of the week. */
   toldRuns?: readonly ToldRun[];
+  /** The accepted weeks (by proposal) that can be taken back out of the athlete's plan, and the accepted swimming plans that can be taken back out of their calendar. Each is offered an undo; none when these are not given. */
+  weekUndoable?: ReadonlySet<string>;
+  swimUndoable?: ReadonlySet<string>;
   /** How the Garmin sync stands: said in a line when it has failed and nothing from the watch has been stored since an earlier day. */
   garmin?: GarminHealth | null;
 };
@@ -171,9 +174,9 @@ export const LAYOUT_NO_LONGER_FITS = "This layout no longer fits what you told t
  * A layout of a week the coach proposed: the layout to look at, what was accepted or declined, or in a line why it is not open. One that a newer layout replaced is not shown, and nor is one left unanswered, or found stale,
  * for a week that is over: the note for that week says what happened in it. The line for a plan that has changed is not the line for words of the athlete's that the layout no longer fits.
  */
-function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[]; conflicts: (layout: WeekLayout) => string[] }): ThreadItem | null {
+function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[]; conflicts: (layout: WeekLayout) => string[]; undoable?: ReadonlySet<string> }): ThreadItem | null {
   const warnings = [...proposal.warnings, ...context.conflicts(proposal.layout).filter((line) => !proposal.warnings.includes(line))];
-  const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, { ...proposal, warnings, toldRuns: context.toldRuns }, status, labels.day, context.name) });
+  const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, { ...proposal, warnings, toldRuns: context.toldRuns, undoable: context.undoable?.has(proposal.id) === true }, status, labels.day, context.name) });
   const line = (text: string): ThreadItem => ({ kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text });
   if (proposal.status === "superseded") return null;
   if (proposal.status === "approved") return shown("accepted");
@@ -196,8 +199,8 @@ const swimExpired = (proposal: StoredSwimProposal, today: string): boolean => pr
  * A swimming proposal as the thread shows it: the plan to look at while it is open for the athlete's state as it is, the questions asked in place of one, the plan once accepted, or a line that it no longer holds, which is where the athlete is
  * told to ask again. A proposal for a plan whose first day has gone is not shown open.
  */
-function swimProposalItem(proposal: StoredSwimProposal, basis: string | null, labels: CoachLabels, answered: boolean, today: string): ThreadItem | null {
-  if (proposal.status === "approved" && proposal.plan) return { kind: "swim", id: proposal.id, swim: swimPlanView(proposal.plan, "accepted", labels.day) };
+function swimProposalItem(proposal: StoredSwimProposal, basis: string | null, labels: CoachLabels, answered: boolean, today: string, undoable = false): ThreadItem | null {
+  if (proposal.status === "approved" && proposal.plan) return { kind: "swim", id: proposal.id, swim: swimPlanView(proposal.plan, "accepted", labels.day, undoable) };
   if (proposal.status === "approved") return null;
   if (proposal.status === "pending" && basis !== null && proposal.basis === basis) {
     if (proposal.plan) return swimExpired(proposal, today) ? { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_SWIM } : { kind: "swim", id: proposal.id, swim: swimPlanView(proposal.plan, "open", labels.day) };
@@ -345,11 +348,11 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const openFor = (entry: StoredWeekProposal): boolean => entry.status === "pending" && weekBasis !== null && entry.basis === weekBasis && entry.detail && fits(entry.layout);
   const asked = accepted ? forWeek.slice(forWeek.indexOf(accepted) + 1).filter(openFor).at(-1) : undefined;
   const laid = laidFor === undefined ? undefined : asked ?? accepted ?? forWeek.at(-1);
-  const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [], conflicts: input.weekConflicts ?? (() => []) }) : null;
+  const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [], conflicts: input.weekConflicts ?? (() => []), ...(input.weekUndoable ? { undoable: input.weekUndoable } : {}) }) : null;
   if (laid && laidItem) groups.push({ at: laid.createdAt, items: [laidItem] });
   // The newest swimming proposal that was not replaced: a plan to look at, the questions asked in place of one, what was accepted, or in a line that it no longer holds. One the athlete declined is gone.
   const swimNewest = (input.conversation?.swimProposals ?? []).filter((entry) => entry.status !== "superseded" && entry.status !== "rejected").at(-1);
-  const swimItem = swimNewest ? swimProposalItem(swimNewest, input.basis ?? null, labels, input.swimAskAnswered === true, input.today) : null;
+  const swimItem = swimNewest ? swimProposalItem(swimNewest, input.basis ?? null, labels, input.swimAskAnswered === true, input.today, input.swimUndoable?.has(swimNewest.id) === true) : null;
   if (swimNewest && swimItem) groups.push({ at: swimNewest.createdAt, items: [swimItem] });
   // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
   if (input.conversation) groups.push(...conversationGroups(input.conversation, input.basis ?? null, labels, { today: input.today, ...(input.movementName ? { name: input.movementName } : {}) }));

@@ -11,11 +11,27 @@ export type SwimActions = {
   preview: (form: FormData) => Promise<ModuleAnswer & { preview?: Parameters<typeof storedPreviewOf>[0] & { id: string; overlaps: readonly unknown[] } }>;
   /** The module's own save of a setup: the plan, its workouts and the schedule, in one commit, and a request made twice is made once. */
   create: (form: FormData) => Promise<ModuleAnswer>;
+  /** The module's own ending of a plan the athlete archives, which takes the swims still to come out of their calendar and keeps what was swum. Absent where a plan cannot be taken back. */
+  archive?: (planId: string, revision: number) => Promise<ModuleAnswer>;
 };
 
 /** What came of writing an accepted swimming plan. `exists` is a plan already written from this proposal, as when the answer to a first accept was lost. */
 export type SwimWritten = { status: "written"; swims: number } | { status: "exists"; swims: number } | { status: "changed" } | { status: "off" } | { status: "failed" };
+/** What came of taking an accepted swimming plan back: `nothing` is no active plan from this proposal, as when it was finished, paused or archived since; `changed` is one that has been started or changed, which is the athlete's. */
+export type SwimRemoved = { status: "removed" } | { status: "nothing" } | { status: "changed" } | { status: "off" } | { status: "failed" };
 export type SwimWriter = { write(input: { proposalId: string; plan: StoredSwimPlan }): Promise<SwimWritten> };
+/** Takes an accepted swimming plan back, with the athlete's own client and the swimming module's own action. */
+export type SwimRemover = { remove(input: { plan: StoredSwimPlan }): Promise<SwimRemoved> };
+
+/** What the athlete's active swimming plan says of itself, as far as it is told apart from another: the setup it was written from. */
+export type ActiveSwimPlan = { id: string; revision?: number; definition?: { schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown }; setup?: { sessionBudgetMinutes?: unknown } } };
+
+/** Whether an active plan is the one an accepted proposal wrote: the same start, weeks, weekdays (in any order) and session length. */
+export function isPlanOf(row: ActiveSwimPlan, plan: StoredSwimPlan): boolean {
+  const schedule = row.definition?.schedule;
+  return schedule?.startDate === plan.start && schedule?.weeks === plan.weeks && JSON.stringify([...(Array.isArray(schedule?.weekdays) ? (schedule!.weekdays as number[]) : [])].sort()) === JSON.stringify([...plan.weekdays].sort())
+    && row.definition?.setup?.sessionBudgetMinutes === plan.sessionMinutes;
+}
 
 const NOT_AVAILABLE = /not available/i;
 /** What the module says when the plan the new one was to replace is not there to replace any more: finished or archived by the athlete since. */
@@ -42,7 +58,7 @@ const swimsOf = (plan: StoredSwimPlan): number => plan.preview.weeks.reduce((sum
  * Writes an accepted swimming plan with the swimming module's own actions, so that its generator, its checks and its schedule commit are the ones that write every swimming plan, and row-level security scopes the write. A plan already
  * active from this proposal is found first and is not written again. The module's preview is taken again, and the plan is written only if it is the plan they were shown; one request id belongs to a proposal, so a request made twice is made once.
  */
-export function swimWriter(own: SupabaseClient, userId: string, actions: SwimActions): SwimWriter {
+export function swimWriter(own: SupabaseClient, userId: string, actions: SwimActions): SwimWriter & SwimRemover {
   return {
     async write({ proposalId, plan }) {
       try {
@@ -52,11 +68,7 @@ export function swimWriter(own: SupabaseClient, userId: string, actions: SwimAct
         for (const row of active.data ?? []) {
           // The plan this one replaces is active until it is replaced: it is not a plan written from this proposal, and does not stop it.
           if (replacing !== undefined && (row as { id?: unknown }).id === replacing) continue;
-          const definition = (row as { definition?: { schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown }; setup?: { sessionBudgetMinutes?: unknown } } }).definition;
-          const schedule = definition?.schedule;
-          const same = schedule?.startDate === plan.start && schedule?.weeks === plan.weeks && JSON.stringify([...(Array.isArray(schedule?.weekdays) ? (schedule!.weekdays as number[]) : [])].sort()) === JSON.stringify([...plan.weekdays].sort())
-            && definition?.setup?.sessionBudgetMinutes === plan.sessionMinutes;
-          return same ? { status: "exists", swims: swimsOf(plan) } : { status: "changed" };
+          return isPlanOf(row as ActiveSwimPlan, plan) ? { status: "exists", swims: swimsOf(plan) } : { status: "changed" };
         }
         // The plan to replace is the one they were shown: still active, and ended on the day it was said to have. One they have paused, finished or taken up again since is theirs, and is not replaced.
         if (replacing !== undefined) {
@@ -79,6 +91,32 @@ export function swimWriter(own: SupabaseClient, userId: string, actions: SwimAct
         return { status: "written", swims: swimsOf(plan) };
       } catch (error) {
         console.error(JSON.stringify({ event: "coach_swim_write_failed", step: error instanceof Error ? error.message : "unknown" }));
+        return { status: "failed" };
+      }
+    },
+
+    /**
+     * Takes an accepted swimming plan back with the swimming module's own ending of a plan, which the athlete has in the module as Archive: the swims still to come leave their calendar and what was swum is kept. Only the plan that was written
+     * from this proposal, still active and with no swim started, is taken back; a plan the athlete has begun swimming, paused, finished or changed is theirs.
+     */
+    async remove({ plan }) {
+      try {
+        if (!actions.archive) return { status: "off" };
+        const active = await own.from("swim_plans").select("id, status, revision, ends_on, definition").eq("user_id", userId).eq("status", "active");
+        if (active.error) throw new Error("plans", { cause: active.error });
+        const row = (active.data ?? []).map((entry) => entry as unknown as ActiveSwimPlan).find((entry) => isPlanOf(entry, plan));
+        if (!row || typeof row.revision !== "number") return { status: "nothing" };
+        const begun = await own.from("swim_workouts").select("id").eq("user_id", userId).eq("plan_id", row.id).neq("status", "scheduled").limit(1);
+        if (begun.error) throw new Error("workouts", { cause: begun.error });
+        if ((begun.data ?? []).length > 0) return { status: "changed" };
+        const archived = await actions.archive(row.id, row.revision);
+        if (archived.error || archived.ok === false) {
+          if (archived.error && NOT_AVAILABLE.test(archived.error)) return { status: "off" };
+          return archived.errorCode === "validation" ? { status: "changed" } : { status: "failed" };
+        }
+        return { status: "removed" };
+      } catch (error) {
+        console.error(JSON.stringify({ event: "coach_swim_remove_failed", step: error instanceof Error ? error.message : "unknown" }));
         return { status: "failed" };
       }
     },

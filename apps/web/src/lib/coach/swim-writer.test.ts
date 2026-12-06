@@ -157,6 +157,74 @@ describe("writing an accepted swimming plan with the swimming module", () => {
   });
 });
 
+describe("taking an accepted swimming plan back with the swimming module's own archive", () => {
+  const withRevision = (over: Parameters<typeof activePlan>[0] = {}) => ({ ...activePlan(over), revision: 7 });
+  /** The athlete's own client, answering the read of their active plans and the read of a started swim in the plan, and noting what each read was filtered by. */
+  const client = (plans: unknown[] | Error, begun: unknown[] | Error = [], filters: string[] = []): SupabaseClient => {
+    const answer = (rows: unknown[] | Error) => (rows instanceof Error ? { data: null, error: { message: "boom" } } : { data: rows, error: null });
+    const workouts = { eq: (column: string, value: unknown) => { filters.push(`swim_workouts.${column}=${String(value)}`); return { eq: (next: string, other: unknown) => { filters.push(`swim_workouts.${next}=${String(other)}`); return { neq: (not: string, unwanted: unknown) => { filters.push(`swim_workouts.${not}!=${String(unwanted)}`); return { limit: async () => answer(begun) }; } }; } }; } };
+    const planRows = { eq: (column: string, value: unknown) => { filters.push(`swim_plans.${column}=${String(value)}`); return { eq: async (next: string, other: unknown) => { filters.push(`swim_plans.${next}=${String(other)}`); return answer(plans); } }; } };
+    return { from: (table: string) => ({ select: () => (table === "swim_workouts" ? workouts : planRows) }) } as unknown as SupabaseClient;
+  };
+  const archive = (over: Awaited<ReturnType<NonNullable<SwimActions["archive"]>>> = { ok: true }) => vi.fn<NonNullable<SwimActions["archive"]>>(async () => over);
+  const swimming = (archived: ReturnType<typeof archive>): SwimActions => ({ ...actions().actions, archive: archived });
+
+  it("archives the plan that was written from the proposal, with the revision it has, and says it was removed", async () => {
+    const plan = await storedSwimPlan();
+    const archived = archive();
+    const filters: string[] = [];
+    expect(await swimWriter(client([withRevision()], [], filters), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "removed" });
+    expect(archived).toHaveBeenCalledWith("plan-1", 7);
+    // Only the athlete's own active plans are read, and only the swims of the plan found that were started.
+    expect(filters).toEqual(["swim_plans.user_id=user-a", "swim_plans.status=active", "swim_workouts.user_id=user-a", "swim_workouts.plan_id=plan-1", "swim_workouts.status!=scheduled"]);
+  });
+
+  it("archives no plan that is not the one written: another plan in its place, or none, is not theirs to take back with this", async () => {
+    const plan = await storedSwimPlan();
+    const archived = archive();
+    expect(await swimWriter(client([withRevision({ weeks: 6 })]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "nothing" });
+    expect(await swimWriter(client([withRevision({ minutes: 30 })]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "nothing" });
+    expect(await swimWriter(client([]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "nothing" });
+    expect(await swimWriter(client([activePlan()]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "nothing" });
+    expect(archived).not.toHaveBeenCalled();
+  });
+
+  it("finds the plan among others that are active, whatever order its weekdays are kept in", async () => {
+    const plan = await storedSwimPlan();
+    const archived = archive();
+    const other = { ...withRevision({ weeks: 8 }), id: "plan-0" };
+    const mine = { ...withRevision({ weekdays: [2, 5] }), id: "plan-2", revision: 3 };
+    expect(await swimWriter(client([other, mine]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "removed" });
+    expect(archived).toHaveBeenCalledWith("plan-2", 3);
+  });
+
+  it("leaves the plan, and says it has changed, once a swim of it has been started, recorded or skipped: that is the athlete's now", async () => {
+    const plan = await storedSwimPlan();
+    const archived = archive();
+    expect(await swimWriter(client([withRevision()], [{ id: "w1" }]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "changed" });
+    expect(archived).not.toHaveBeenCalled();
+  });
+
+  it("says it is off where the module's archive is not given or says swimming is not available, and changed when the module says the plan can no longer be archived", async () => {
+    const plan = await storedSwimPlan();
+    expect(await swimWriter(client([withRevision()]), "user-a", actions().actions).remove({ plan })).toEqual({ status: "off" });
+    expect(await swimWriter(client([withRevision()]), "user-a", swimming(archive({ error: "Pool swimming is not available." }))).remove({ plan })).toEqual({ status: "off" });
+    expect(await swimWriter(client([withRevision()]), "user-a", swimming(archive({ error: "The plan changed.", errorCode: "validation" }))).remove({ plan })).toEqual({ status: "changed" });
+  });
+
+  it("is a failure, and not a removal, when the plans or the swims cannot be read, the module does not archive, or it throws", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const plan = await storedSwimPlan();
+    expect(await swimWriter(client(new Error("down")), "user-a", swimming(archive())).remove({ plan })).toEqual({ status: "failed" });
+    expect(await swimWriter(client([withRevision()], new Error("down")), "user-a", swimming(archive())).remove({ plan })).toEqual({ status: "failed" });
+    expect(await swimWriter(client([withRevision()]), "user-a", swimming(archive({ ok: false }))).remove({ plan })).toEqual({ status: "failed" });
+    expect(await swimWriter(client([withRevision()]), "user-a", swimming(archive({ error: "Could not save.", errorCode: "storage" }))).remove({ plan })).toEqual({ status: "failed" });
+    const throwing: SwimActions = { ...actions().actions, archive: async () => { throw new Error("boom"); } };
+    expect(await swimWriter(client([withRevision()]), "user-a", throwing).remove({ plan })).toEqual({ status: "failed" });
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("coach_swim_remove_failed"));
+  });
+});
+
 describe("the swimming module's preview as the request reads it", () => {
   const form = async () => (await storedSwimPlan() as StoredSwimPlan).form;
   const read = async (answer: Awaited<ReturnType<SwimActions["preview"]>> | Error) => {

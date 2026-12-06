@@ -333,6 +333,13 @@ describe("the swimming plan as the card shows it", () => {
   });
   const view = (over: Partial<StoredSwimPlan> = {}, status: "open" | "accepted" | "dismissed" = "open") => swimPlanView(plan(over), status, day);
 
+  it("offers to take the plan back only when it was accepted and can be taken back", () => {
+    for (const status of ["open", "accepted", "dismissed"] as const) {
+      expect(swimPlanView(plan(), status, day, true).undoable, status).toBe(status === "accepted" ? true : undefined);
+      expect(swimPlanView(plan(), status, day)).not.toHaveProperty("undoable");
+    }
+    expect(swimPlanView(plan(), "accepted", day, false)).not.toHaveProperty("undoable");
+  });
   it("says in a line how many weeks, on which days, in the order of the week, and for how long", () => {
     expect(view().summary).toBe("6 weeks · Tue, Fri · 45 min");
     // The days are put in the order of the week whatever order they were kept in.
@@ -565,6 +572,14 @@ describe("the week laid out as the card shows it", () => {
     },
   };
   const view = (status: "open" | "accepted" | "dismissed" = "open") => weekLayoutView(layout, { warnings: ["W."], unmatched: ["40"] }, status, day);
+
+  it("builds the view of an accepted week and swimming plan with the offer to take it back only when it was accepted and can be taken back", () => {
+    for (const status of ["open", "accepted", "dismissed"] as const) {
+      expect(weekLayoutView(layout, { warnings: [], unmatched: [], undoable: true }, status, day).undoable, status).toBe(status === "accepted" ? true : undefined);
+      expect(weekLayoutView(layout, { warnings: [], unmatched: [] }, status, day)).not.toHaveProperty("undoable");
+    }
+    expect(weekLayoutView(layout, { warnings: [], unmatched: [], undoable: false }, "accepted", day)).not.toHaveProperty("undoable");
+  });
 
   it("is the seven days in order, each with its date in the athlete's format, and the days with nothing in them kept", () => {
     expect(view().days.map((entry) => [entry.day, entry.dateLabel, entry.sessions.length])).toEqual([["Mon", "01-18", 1], ["Tue", "01-19", 0], ["Wed", "01-20", 1], ["Thu", "01-21", 2], ["Fri", "01-22", 0], ["Sat", "01-23", 0], ["Sun", "01-24", 0]]);
