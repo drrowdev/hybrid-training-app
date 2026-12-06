@@ -165,6 +165,34 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByTestId("coach-plan")).toHaveCount(0);
   });
 
+  test("an accepted week can be removed from the plan: the button can be hit, and the week is offered again", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week-accepted`);
+    const layout = page.getByTestId("coach-layout");
+    await expect(layout).toHaveAttribute("data-status", "accepted");
+    const undo = page.getByTestId("coach-layout-undo");
+    await undo.scrollIntoViewIfNeeded();
+    await expect(undo).toHaveText("Remove from plan");
+    expect((await undo.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await until(() => undo.click(), () => expect(layout).toHaveAttribute("data-status", "open", { timeout: 4_000 }));
+    await expect(page.getByTestId("coach-layout-undo")).toHaveCount(0);
+    await expect(page.getByTestId("coach-layout-accept")).toBeVisible();
+  });
+
+  test("an accepted swim plan can be removed from the calendar: the button can be hit, and the plan is offered again", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-accepted`);
+    const card = page.getByTestId("coach-swim");
+    await expect(card).toHaveAttribute("data-status", "accepted");
+    const undo = page.getByTestId("coach-swim-undo");
+    await undo.scrollIntoViewIfNeeded();
+    await expect(undo).toHaveText("Remove plan");
+    expect((await undo.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    expect(await faults(page, "coach-swim")).toEqual([]);
+    await until(() => undo.click(), () => expect(card).toHaveAttribute("data-status", "open", { timeout: 4_000 }));
+    await expect(page.getByTestId("coach-swim-undo")).toHaveCount(0);
+    await expect(page.getByTestId("coach-swim-accept")).toBeVisible();
+  });
+
   /** What of a card is off its edge or too small to hit, measured in the page. */
   const faults = (page: Page, testid: string) =>
     page.evaluate((id) => {

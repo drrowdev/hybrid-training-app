@@ -2,6 +2,7 @@
 
 import { useId, useState, type CSSProperties, type ReactElement } from "react";
 import { IconCheck, IconChevron, IconWarn } from "./CoachIcons";
+import { UndoButton } from "./UndoButton";
 import { detailKeysOf, sectionsOf, toggleAll, toggleKey, writtenLines, type MovementRowView, type PartRowView, type SessionDetailView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import thread from "./CoachThread.module.css";
@@ -73,10 +74,12 @@ function Detail({ detail }: { detail: NonNullable<SessionDetailView> }): ReactEl
  * The coach's layout of a week: the seven days with their sessions and what each is, the reasons the coach gave, and what the conventions said of it, to accept or to leave. A session that says what it is opens in place, one
  * at a time or all together; `defaultOpen` starts them open.
  */
-export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }: {
+export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen = false }: {
   week: WeekLayoutView;
   onAccept: (confirm?: WeekWriteConfirm) => void | Promise<void>;
   onNotNow: () => void;
+  /** Takes the accepted week back out of the plan; absent where nothing can be taken back. */
+  onUndo?: () => void | Promise<void>;
   defaultOpen?: boolean;
 }): ReactElement {
   const [pending, setPending] = useState(false);
@@ -281,6 +284,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, defaultOpen = false }
           <div className={thread.done}>
             <span className={thread.tick}><IconCheck /></span>
             Accepted
+            {week.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-layout-undo" label="Remove from plan" busyLabel="Removing" />}
           </div>
           {week.written && <div className={styles.written}>{writtenLines(week.written).map((line, i) => <p key={i} data-testid="coach-layout-written">{line}</p>)}</div>}
         </>

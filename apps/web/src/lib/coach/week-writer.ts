@@ -5,6 +5,7 @@ import { z } from "zod";
 import { assertCatalogMovementAllowed, deriveLimitationsContext } from "../planner/limitations-context";
 import { CATALOG_SELECT, toCatalogMovement, type DbMovement } from "../planner/picker-catalog";
 import { commitTrainingSchedule, loadTrainingSchedule, scheduleRequestId, type ScheduleReview } from "../schedule/storage";
+import { daysBetweenYmd, mondayOfYmd } from "../dates";
 import { COACH_PROGRAM_ID } from "./coach-program";
 import { slugsOfParts } from "./layout-detail";
 import { DAYS } from "./plan-eval";
@@ -13,10 +14,12 @@ import { recordedOf } from "./recorded-facts";
 import { sharedSeedCatalog } from "./seed-catalog";
 import type { CatalogMovement } from "./session-parts";
 import { linkPlanned } from "./watch-match-writer";
-import { daysPerWeekOf, notAddedOf, planWeekWrite, type StoredWeekRow, type WeekWriter, type WeekWritten } from "./week-write";
+import { daysPerWeekOf, notAddedOf, planWeekRemoval, planWeekWrite, type StoredWeekRow, type WeekRemover, type WeekWriter, type WeekWritten } from "./week-write";
 
 const NAME = "Coach plan";
 const INSTANCE = { version: 2, source: "coach-weeks" };
+/** What the schedule commit says when a row or the schedule is no longer as it was read. */
+const CHANGED = /changed|reload|review/i;
 
 /** The kinds of cardio a program records or holds a place for, and the movement each is recorded on: the first movement of the kind in the app's own catalog, by its slug. A named default, and not the coach's choice. */
 const CARDIO_KINDS = ["run", "bike", "row"] as const;
@@ -41,7 +44,7 @@ const catalogRow = z.object({ id: z.string(), slug: z.string(), display_name: z.
  * it already holds, and a request made twice is made once. The first week accepted starts the program, replacing a program of the same kind only when the athlete has said so; later weeks are added to it. Anything that
  * stops it from being written at all, such as an account the independent programs do not cover, leaves the week accepted and writes nothing.
  */
-export function weekWriter(own: SupabaseClient, userId: string): WeekWriter {
+export function weekWriter(own: SupabaseClient, userId: string): WeekWriter & WeekRemover {
   return {
     async write({ proposalId, layout, today, confirm, rules, now }) {
       try {
@@ -135,6 +138,57 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter {
       } catch (error) {
         const cause = error instanceof Error && typeof error.cause === "object" && error.cause !== null ? error.cause as { code?: unknown; message?: unknown } : {};
         console.error(JSON.stringify({ event: "coach_week_write_failed", step: error instanceof Error ? error.message : "unknown", code: typeof cause.code === "string" ? cause.code : null, detail: typeof cause.message === "string" ? cause.message.slice(0, 200) : null }));
+        return { status: "failed" };
+      }
+    },
+
+    /**
+     * Takes what one accepted week wrote back out of the coach's program with the same schedule commit that wrote it, as the deletions of that week's own sessions and nothing else: the rows that carry the layout's id, still exactly as they were
+     * written, since the database refuses to delete a row that has been started, moved, skipped, written on or changed. What the athlete has touched stays. One request id belongs to a proposal, so a request made twice is made once.
+     */
+    async remove({ proposalId, weekStart }) {
+      try {
+        const requestId = scheduleRequestId({ kind: "coach-week-undo", proposalId });
+        const done = await own.from("engine_override_events").select("id").eq("id", requestId).eq("user_id", userId).maybeSingle();
+        if (done.error) throw new Error("replay", { cause: done.error });
+        if (done.data) return { status: "removed", removed: 0, kept: 0 };
+
+        const ready = await own.rpc("independent_programs_ready");
+        if (ready.error || ready.data !== true) return { status: "off" };
+        const blockResult = await own.from("training_blocks").select("id,notes,started_on,weeks,program_id,program_kind").eq("user_id", userId).eq("program_id", COACH_PROGRAM_ID).eq("status", "active").is("deleted_at", null).maybeSingle();
+        if (blockResult.error) throw new Error("block", { cause: blockResult.error });
+        if (!blockResult.data) return { status: "nothing" };
+        const block = blockRow.parse(blockResult.data);
+        const weekIndex = daysBetweenYmd(mondayOfYmd(block.started_on), weekStart) / 7;
+        if (!Number.isInteger(weekIndex) || weekIndex < 0) return { status: "nothing" };
+        const [plannedResult, snapshot] = await Promise.all([
+          own.from("planned_sessions").select("id,week_index,day_index,slot,role,prescription,completed_session_id,skipped_at,planned_at,notes").eq("user_id", userId).eq("block_id", block.id),
+          loadTrainingSchedule(own),
+        ]);
+        if (plannedResult.error) throw new Error("planned", { cause: plannedResult.error });
+        const decision = planWeekRemoval({ proposalId, weekIndex, existing: z.array(plannedRow).parse(plannedResult.data) });
+        if (decision.status === "nothing") return { status: "nothing" };
+        if (decision.status === "touched") return { status: "changed" };
+        const { plan } = decision;
+
+        const review: ScheduleReview = { revision: snapshot.revision, requestId, acceptOverlap: false };
+        const metadata = { weeks: block.weeks, days_per_week: daysPerWeekOf(plan.trainingDays), day_index_overrides: { days: plan.trainingDays, twoADay: plan.twoADay }, cardio_source: "internal", notes: NAME };
+        const setup = { version: 1, source: "coach-weeks", startedOn: block.started_on };
+        const result = await commitTrainingSchedule(own, "primary-update", {
+          p_block_id: block.id, programKind: "hybrid", p_strength_updates: [],
+          p_deletions: plan.deletions.map((row) => ({ id: row.id, weekIndex: row.week_index, dayIndex: row.day_index, slot: row.slot, role: row.role, currentPrescription: row.prescription })),
+          p_insertions: [], p_block_metadata: metadata, p_tm_percents: [],
+          p_program_instance: { instance: INSTANCE, setup_input: setup, display_name: NAME, customization_version: 1 },
+        }, review, { kind: "coach-week-undo", proposalId });
+        if (result.error) {
+          // A schedule or a session that moved since the page was drawn is the athlete's change, and is not taken out from under them.
+          if (result.error.code === "40001" || CHANGED.test(result.error.message ?? "")) return { status: "changed" };
+          throw new Error("commit", { cause: result.error });
+        }
+        return { status: "removed", removed: plan.deletions.length, kept: plan.kept };
+      } catch (error) {
+        const cause = error instanceof Error && typeof error.cause === "object" && error.cause !== null ? error.cause as { code?: unknown; message?: unknown } : {};
+        console.error(JSON.stringify({ event: "coach_week_remove_failed", step: error instanceof Error ? error.message : "unknown", code: typeof cause.code === "string" ? cause.code : null, detail: typeof cause.message === "string" ? cause.message.slice(0, 200) : null }));
         return { status: "failed" };
       }
     },

@@ -481,9 +481,18 @@ describe("accepting the coach's layout of a week", () => {
 
     it("adds the week to the plan first, tells the page what was added, and then marks it approved", async () => {
       const { deps, write, proposalId, tables } = await writing(written);
-      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { added: written.added, notAdded: written.notAdded } } });
+      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { added: written.added, notAdded: written.notAdded }, undoable: true } });
       expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17", rules: [] });
       expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+    });
+
+    it("offers to take the week back out of the plan when something is in it, including a week written on an earlier request, and not when nothing was added", async () => {
+      const earlier = await writing({ ...written, added: null });
+      expect(await applyRequest(earlier.deps, { proposalId: earlier.proposalId })).toMatchObject({ body: { kind: "applied", undoable: true } });
+      const nothing = await writing({ ...written, added: [] });
+      const answer = await applyRequest(nothing.deps, { proposalId: nothing.proposalId });
+      expect(answer.body).toMatchObject({ kind: "applied", written: { added: [] } });
+      expect(answer.body).not.toHaveProperty("undoable");
     });
 
     it("gives the writer what the athlete has told the coach of how their watch's sports are to be read", async () => {

@@ -96,14 +96,44 @@ describe("the thread as it is drawn while something is in flight", () => {
     const open = { kind: "log", id: "o", log: { status: "open" } } as unknown as ThreadItem;
     const week = { kind: "week", id: "w", week: { status: "accepted" } } as unknown as ThreadItem;
     const returned = new Map<string, "returned">([["l", "returned"], ["r", "returned"], ["o", "returned"], ["w", "returned"]]);
-    expect(ids(liveThread([saved, removed, open, week], { ...base, closed: returned }))).toEqual(["o", "w"]);
-    // What is not put back is not decided by it: an open card stays open and an accepted week stays accepted.
-    const rest = liveThread([open, week], { ...base, closed: returned });
-    expect([(rest[0] as { log: { status: string } }).log.status, (rest[1] as { week: { status: string } }).week.status]).toEqual(["open", "accepted"]);
+    expect(ids(liveThread([saved, removed, open, week], { ...base, closed: returned }))).toEqual(["o"]);
+    // What is not put back is not decided by it: an open card stays open.
+    const rest = liveThread([open], { ...base, closed: returned });
+    expect((rest[0] as { log: { status: string } }).log.status).toBe("open");
     // Varying one input: put back with no card to take its place, the workout is shown as removed.
     const shown = liveThread([saved], { ...base, closed: new Map([["l", "undone"]]) });
     expect((shown[0] as { log: { status: string } }).log.status).toBe("removed");
     expect(ids(liveThread([saved, removed, open], base))).toEqual(["l", "r", "o"]);
+  });
+
+  it("offers to take back an accepted week or swimming plan only while the page says it can be, and takes it out of the way once it was taken back", () => {
+    const week = { kind: "week", id: "w", week: { status: "accepted" } } as unknown as ThreadItem;
+    const swim = { kind: "swim", id: "s", swim: { status: "accepted" } } as unknown as ThreadItem;
+    const flag = (item: ThreadItem | undefined) => {
+      const card = item as unknown as { week?: { undoable?: true }; swim?: { undoable?: true } };
+      return (card.week ?? card.swim)?.undoable;
+    };
+    const offered = { ...base, undoable: new Set(["w", "s"]) };
+    expect(flag(liveThread([week], offered)[0])).toBe(true);
+    expect(flag(liveThread([swim], offered)[0])).toBe(true);
+    expect(liveThread([week, swim], base)).toEqual([week, swim]);
+    expect(flag(liveThread([week], { ...base, undoable: new Set(["s"]) })[0])).toBeUndefined();
+    // Taken back, whether or not it came back as a card: the accepted card is gone until the page is read back.
+    for (const how of ["undone", "returned"] as const) expect(ids(liveThread([week, swim], { ...offered, closed: new Map([["w", how], ["s", how]]) }))).toEqual([]);
+    expect(ids(liveThread([week, swim], { ...offered, closed: new Map([["w", "undone"]]) }))).toEqual(["s"]);
+  });
+
+  it("offers to take back a week or a swimming plan that was accepted here, from what the server said of it, and shows the card open again once it was taken back", () => {
+    const open = { kind: "week", id: "w", week: { status: "open" } } as unknown as ThreadItem;
+    const openSwim = { kind: "swim", id: "s", swim: { status: "open" } } as unknown as ThreadItem;
+    const done = { ...base, undoable: new Set(["w", "s"]), closed: new Map<string, "applied">([["w", "applied"], ["s", "applied"]]) };
+    expect(liveThread([open], done)[0]).toMatchObject({ week: { status: "accepted", undoable: true } });
+    expect(liveThread([openSwim], done)[0]).toMatchObject({ swim: { status: "accepted", undoable: true } });
+    // Accepted, and the server did not say it can be taken back: no offer.
+    expect(liveThread([open], { ...done, undoable: new Set() })[0]).toEqual({ kind: "week", id: "w", week: { status: "accepted" } });
+    const taken = { ...done, closed: new Map<string, "undone">([["w", "undone"], ["s", "undone"]]) };
+    expect(liveThread([open], taken)[0]).toEqual(open);
+    expect(liveThread([openSwim], taken)[0]).toEqual(openSwim);
   });
 
   it("puts back only what was applied: a card still open, or one declined, is not changed by an undo", () => {

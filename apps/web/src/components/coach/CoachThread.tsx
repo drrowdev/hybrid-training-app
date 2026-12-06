@@ -122,13 +122,13 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "week":
       return (
         <Row orb={{ state: "idle" }}>
-          <WeekLayoutCard week={item.week} onAccept={(confirm) => handlers.onApply?.(item.id, confirm)} onNotNow={() => handlers.onNotNow?.(item.id)} />
+          <WeekLayoutCard week={item.week} onAccept={(confirm) => handlers.onApply?.(item.id, confirm)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} />
         </Row>
       );
     case "swim":
       return (
         <Row orb={{ state: "idle" }}>
-          <SwimPlanCard swim={item.swim} onAccept={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} />
+          <SwimPlanCard swim={item.swim} onAccept={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} />
         </Row>
       );
     case "swim-ask":

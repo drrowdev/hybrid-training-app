@@ -3,7 +3,7 @@ import { weekToRows, type RecordedSession } from "./coach-program";
 import { seedCatalog } from "./seed-catalog";
 import type { CoachPart } from "./session-parts";
 import type { LayoutSession, WeekLayout } from "./week-layout";
-import { daysPerWeekOf, notAddedOf, planWeekWrite, type StoredWeekRow, type WriteBlock } from "./week-write";
+import { daysPerWeekOf, notAddedOf, planWeekRemoval, planWeekWrite, writtenBy, type StoredWeekRow, type WriteBlock } from "./week-write";
 
 const catalog = seedCatalog();
 const lift: CoachPart[] = [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "75%", restSeconds: 150 }];
@@ -174,5 +174,65 @@ describe("what of a week is not in the plan", () => {
       Mon: [made("Run", undefined)], Tue: [made("Run two", undefined), made("Swim", undefined, { modality: "swim" })], Wed: [made("Ride", undefined, { modality: "bike" }), made("Runna", undefined, { held: true })], Thu: [made("Lift", lift)],
     }), { today: "2027-01-19", catalog, weekIndex: 0 });
     expect(notAddedOf(skipped)).toEqual([{ modality: "bike", count: 1 }, { modality: "run", count: 2 }, { modality: "swim", count: 1 }]);
+  });
+});
+
+describe("what taking an accepted week back out of the plan does (DC-K4: what the athlete has touched stays)", () => {
+  const layout = week({ Mon: [made("Full body", lift)], Wed: [made("Upper", lift)], Fri: [made("Lower", other)] });
+  const by = (proposalId: string, weekIndex = 0, over: (title: string) => Partial<StoredWeekRow> = () => ({})): StoredWeekRow[] =>
+    weekToRows(layout, { today: "2027-01-17", catalog, weekIndex, proposalId }).rows.map((row, index) => ({
+      id: `${proposalId}-${weekIndex}-${index}`, week_index: row.week_index, day_index: row.day_index, slot: row.slot, role: row.role, prescription: row.prescription,
+      completed_session_id: null, skipped_at: null, planned_at: null, notes: null, ...over(row.title),
+    }));
+  const planOf = (decision: ReturnType<typeof planWeekRemoval>) => {
+    if (decision.status !== "plan") throw new Error(`not a plan: ${decision.status}`);
+    return decision.plan;
+  };
+
+  it("reads which accepted layout wrote a session, and nothing of one that carries no layout or comes from another program", () => {
+    expect(writtenBy(by("p1")[0]!.prescription)).toBe("p1");
+    expect(writtenBy(stored(layout, 0, "2027-01-17")[0]!.prescription)).toBeNull();
+    for (const meta of [undefined, {}, { coachSession: null }, { coachSession: "p1" }, { coachSession: { proposalId: 7 } }]) {
+      expect(writtenBy({ items: [], ...(meta ? { meta } : {}) } as never), JSON.stringify(meta)).toBeNull();
+    }
+  });
+
+  it("takes out every session that acceptance wrote and that is still as it was written, and leaves the program with the days of what is left", () => {
+    const own = by("p1");
+    const plan = planOf(planWeekRemoval({ proposalId: "p1", weekIndex: 0, existing: own }));
+    expect(plan.deletions.map((row) => row.id)).toEqual(own.map((row) => row.id));
+    expect(plan).toMatchObject({ kept: 0, trainingDays: [], twoADay: false });
+  });
+
+  it("leaves what the athlete has started, moved, skipped, written on or changed, and says how much that is", () => {
+    const touchedBy: Record<string, Partial<StoredWeekRow>> = { Full: { completed_session_id: "s1" }, Upper: { skipped_at: "2027-01-20T00:00:00Z" }, Lower: { notes: "  knee  " } };
+    for (const [title, over] of Object.entries(touchedBy)) {
+      const existing = by("p1", 0, (row) => (row.startsWith(title) ? over : {}));
+      const plan = planOf(planWeekRemoval({ proposalId: "p1", weekIndex: 0, existing }));
+      expect(plan.kept).toBe(1);
+      expect(plan.deletions).toHaveLength(2);
+      expect(plan.trainingDays).toHaveLength(1);
+    }
+    const moved = by("p1", 0, (title) => (title === "Upper" ? { planned_at: "2027-01-21T00:00:00Z" } : {}));
+    expect(planOf(planWeekRemoval({ proposalId: "p1", weekIndex: 0, existing: moved })).kept).toBe(1);
+  });
+
+  it("does not take the week back when all that is left of it is the athlete's, and says nothing was written when none of its sessions is there", () => {
+    const all = by("p1", 0, () => ({ completed_session_id: "s1" }));
+    expect(planWeekRemoval({ proposalId: "p1", weekIndex: 0, existing: all })).toEqual({ status: "touched" });
+    expect(planWeekRemoval({ proposalId: "p1", weekIndex: 0, existing: [] })).toEqual({ status: "nothing" });
+  });
+
+  it("takes out only what that layout wrote, in its own week: another layout of the week, the athlete's own sessions and another week stay", () => {
+    const own = by("p1");
+    const earlier = by("p0").map((row) => ({ ...row, slot: "pm", day_index: row.day_index + 1 }));
+    const theirs = stored(week({ Sat: [made("Own lift", other)] }), 0, "2027-01-17");
+    const later = by("p1", 1);
+    const plan = planOf(planWeekRemoval({ proposalId: "p1", weekIndex: 0, existing: [...own, ...earlier, ...theirs, ...later] }));
+    expect(plan.deletions.map((row) => row.id)).toEqual(own.map((row) => row.id));
+    expect(plan.trainingDays).toEqual([...new Set([...earlier, ...theirs, ...later].map((row) => row.day_index))].sort((a, b) => a - b));
+    expect(plan.twoADay).toBe(true);
+    expect(planWeekRemoval({ proposalId: "p1", weekIndex: 1, existing: [...own, ...later] })).toMatchObject({ status: "plan", plan: { deletions: later } });
+    expect(planWeekRemoval({ proposalId: "p2", weekIndex: 0, existing: [...own, ...later] })).toEqual({ status: "nothing" });
   });
 });

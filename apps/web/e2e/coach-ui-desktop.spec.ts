@@ -102,11 +102,12 @@ test.describe("@desktop coach page", () => {
     await expect(declined.getByTestId("coach-swim-accept")).toHaveCount(0);
   });
 
-  test("an accepted swim plan has no buttons", async ({ page }) => {
+  test("an accepted swim plan offers no Accept or Not now, only a way to remove it", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-accepted`);
     const card = page.getByTestId("coach-swim");
     await expect(card).toHaveAttribute("data-status", "accepted");
     await expect(card.getByRole("button", { name: /^(Accept|Not now)$/ })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Remove plan" })).toBeVisible();
   });
 
   test("the Plan swims button asks for a plan, is held while it is made, and gives way to the plan", async ({ page }) => {

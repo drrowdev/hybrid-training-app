@@ -252,6 +252,17 @@ export function parseWeekProposal(row: unknown): StoredWeekProposal | null {
  */
 const weekDigestOf = (basis: string, weekStart: string, finished: readonly string[]): string => createHash("sha256").update(JSON.stringify({ kind: "week", basis, weekStart, finished: [...finished].sort() })).digest("hex");
 
+/**
+ * An accepted week or swimming plan that the athlete put back is read as superseded: it no longer stands for what it was accepted for, so the next layout, the next note and the page do not take it as the athlete's, and the card made from it
+ * in its place does. The proposal itself is final, as every decided proposal is, and is not changed.
+ */
+async function putBackOf<T extends { id: string; status: ProposalStatus }>(store: { undone(since: string, limit: number): Promise<StoredUndone[]> }, proposals: T[], only?: readonly ProposalStatus[]): Promise<T[]> {
+  if (!proposals.some((proposal) => proposal.status === "approved")) return proposals;
+  const gone = new Set((await store.undone("1970-01-01T00:00:00Z", 200)).map((entry) => entry.proposalId));
+  const read = proposals.map((proposal): T => (proposal.status === "approved" && gone.has(proposal.id) ? { ...proposal, status: "superseded" } : proposal));
+  return only ? read.filter((proposal) => only.includes(proposal.status)) : read;
+}
+
 /** A kept swimming proposal read back, or null when the row is not one: it is left out and never offered. */
 export function parseSwimProposal(row: unknown): StoredSwimProposal | null {
   if (!isRow(row) || typeof row["id"] !== "string" || typeof row["basis"] !== "string" || typeof row["created_at"] !== "string" || !STATUSES.includes(String(row["status"]))) return null;
@@ -496,13 +507,14 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const week = own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("items->0->>kind", "week").gte("created_at", since);
       const { data, error } = await (only ? week.in("status", [...only]) : week).order("created_at", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
-      return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseWeekProposal(row); return proposal ? [proposal] : []; });
+      return putBackOf(this, [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseWeekProposal(row); return proposal ? [proposal] : []; }), only);
     },
 
     async weekProposal(id) {
       const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
       if (error) return fail("conversation");
-      return data ? parseWeekProposal(data) : null;
+      const proposal = data ? parseWeekProposal(data) : null;
+      return proposal ? (await putBackOf(this, [proposal]))[0]! : null;
     },
 
     async swimProposals(since, limit, only) {
@@ -510,13 +522,14 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const swim = own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("items->0->>kind", "swim").gte("created_at", since);
       const { data, error } = await (only ? swim.in("status", [...only]) : swim).order("created_at", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
-      return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseSwimProposal(row); return proposal ? [proposal] : []; });
+      return putBackOf(this, [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseSwimProposal(row); return proposal ? [proposal] : []; }), only);
     },
 
     async swimProposal(id) {
       const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
       if (error) return fail("conversation");
-      return data ? parseSwimProposal(data) : null;
+      const proposal = data ? parseSwimProposal(data) : null;
+      return proposal ? (await putBackOf(this, [proposal]))[0]! : null;
     },
 
     async keepSwim({ basis, ask = [], plan, costUsd }) {

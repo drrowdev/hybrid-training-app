@@ -77,6 +77,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
       upsert(row: Row, options: { onConflict: string }) { op = "upsert"; payload = row; upsertKey = options.onConflict; return api; },
       delete() { op = "delete"; return api; },
       eq(column: string, value: unknown) { filters.push((row) => valueAt(row, column) === value); return api; },
+      neq(column: string, value: unknown) { filters.push((row) => valueAt(row, column) !== value); return api; },
       lt(column: string, value: string) { filters.push((row) => String(row[column]) < value); return api; },
       is(column: string, value: null) { filters.push((row) => (value === null ? valueAt(row, column) == null : valueAt(row, column) === value)); return api; },
       not(column: string, operator: string, value: null) { filters.push((row) => (operator === "is" && value === null ? valueAt(row, column) != null : true)); return api; },

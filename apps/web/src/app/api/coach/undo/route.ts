@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
+import { swimWriter } from "@/lib/coach/swim-writer";
 import { undoRequest } from "@/lib/coach/undo-request";
+import { weekWriter } from "@/lib/coach/week-writer";
 import { deleteSession } from "@/lib/sessions/actions";
+import { changeSwimPlanStatus, createSwimPlan, previewSwimPlan } from "@/lib/swim/actions";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
 export const maxDuration = 30;
@@ -10,7 +14,8 @@ export const maxDuration = 30;
 /**
  * POST /api/coach/undo
  *
- * Puts back a change the signed-in athlete applied: a saved workout goes to the Trash, and a change to what they told the coach or to the season is taken back only while nothing has changed since. No model is asked.
+ * Puts back a change the signed-in athlete applied: a saved workout goes to the Trash, an accepted week goes out of their plan and an accepted swimming plan out of their calendar (where those are written, as they are accepted), and a change to
+ * what they told the coach or to the season is taken back only while nothing has changed since. No model is asked.
  */
 export async function POST(request: Request) {
   const { data: { user } } = await getAuthUser();
@@ -18,6 +23,7 @@ export async function POST(request: Request) {
 
   const own = await createClient();
   const admin = createAdmin();
+  const writing = process.env.COACH_WRITE_WEEKS === "1";
   const result = await undoRequest({
     store: coachStore(admin, user.id),
     replies: replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY),
@@ -26,6 +32,14 @@ export async function POST(request: Request) {
       form.set("id", id);
       return (await deleteSession(form)).ok;
     },
+    ...(writing ? {
+      weeks: weekWriter(own, user.id),
+      swims: swimWriter(own, user.id, { preview: previewSwimPlan, create: createSwimPlan, archive: (planId, revision) => changeSwimPlanStatus(planId, revision, "archived") }),
+    } : {}),
   }, await request.json().catch(() => null));
+  // What was taken out of their plan changes what Today, the plan, the programs and the swimming hub show.
+  if (result.body.kind === "undone" && writing) {
+    for (const path of ["/app", "/app/plan", "/app/programs", "/app/swim", "/app/coach"]) revalidatePath(path);
+  }
   return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

@@ -12,6 +12,7 @@ import { coachPageOf } from "@/lib/coach/page-model";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
 import { swimAskAnswered } from "@/lib/coach/swim-ask";
+import { undoableSwimPlans, undoableWeeks } from "@/lib/coach/undoable";
 import { effortsAsked, swimProgressionRead } from "@/lib/coach/swim-progression-read";
 import { swimResultCandidates } from "@/lib/coach/swim-result-match";
 import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
@@ -63,6 +64,9 @@ export default async function CoachRoute() {
     : null;
   // How the Garmin sync stands, said in a line when it has failed and nothing has been stored since an earlier day. A sync state that cannot be read says nothing.
   const garmin = await readGarminHealth(supabase, user.id, profile?.timezone ?? "UTC").catch(() => null);
+  // The week's layout and the swimming plan the athlete accepted can be taken back while what was written is still as it was: read from the plan and the calendar themselves, and only where writing is switched on.
+  const weekUndoable = swimWritable ? await undoableWeeks(supabase, user.id, weekProposals, today).catch(() => new Set<string>()) : new Set<string>();
+  const swimUndoable = swimWritable ? await undoableSwimPlans(supabase, user.id, swimProposals).catch(() => new Set<string>()) : new Set<string>();
   // So are the workouts they told the coach, and what came of saving them, and what they can put back or have.
   const [logProposals, saved, undoable, undone] = await Promise.all([
     replies.logProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_log_read_failed" })); return []; }),
@@ -95,6 +99,8 @@ export default async function CoachRoute() {
     weekConflicts: (layout) => (state?.roadmap ? layoutConflicts(layout, headOf(state.roadmap.roadmap), state.intake, today) : []),
     movementName: (slug) => names.get(slug),
     toldRuns: state ? toldRunsOf(state.intake) : [],
+    weekUndoable,
+    swimUndoable,
     garmin,
   });
 

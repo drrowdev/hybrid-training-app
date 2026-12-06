@@ -95,6 +95,22 @@ describe("what the coach keeps of a swimming plan", () => {
     expect(third.already).toBeUndefined();
   });
 
+  it("is read as superseded once the athlete took the accepted plan back, whichever way it is read, while the proposal itself stays as it was decided, and a plan is kept for the same basis again", async () => {
+    const { store, tables } = setup();
+    const plan = await storedSwimPlan();
+    const first = await store.keepSwim({ basis: BASIS, plan, costUsd: 0.01 });
+    await store.decide(first.proposalId, "approved");
+    expect((await store.swimProposal(first.proposalId))!.status).toBe("approved");
+    await store.keepUndone({ proposalId: first.proposalId, statementId: null, sessionId: null });
+    expect((await store.swimProposal(first.proposalId))!.status).toBe("superseded");
+    expect((await store.swimProposals(EVER, 10)).map((entry) => entry.status)).toEqual(["superseded"]);
+    expect(await store.swimProposals(EVER, 10, ["approved"])).toEqual([]);
+    expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved" });
+    const again = await store.keepSwim({ basis: BASIS, plan, costUsd: 0.01 });
+    expect(again.already).toBeUndefined();
+    expect((await store.swimProposal(again.proposalId))!.status).toBe("pending");
+  });
+
   it("reads the newest ones when it is given a limit, oldest first", async () => {
     const { store } = setup();
     const plan = await storedSwimPlan();

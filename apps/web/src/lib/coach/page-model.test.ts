@@ -400,6 +400,14 @@ describe("the coach's layout of the week", () => {
     expect(week(page([laid()]))).toMatchObject({ id: "w1", week: { status: "open", title: "Week of 01-18" } });
   });
 
+  it("offers to take an accepted week back out of the plan only for the weeks the page says can be, and never for one that is open or declined", () => {
+    const undoable = new Set(["w1"]);
+    expect(week(page([laid({ status: "approved" })], { weekUndoable: undoable }))?.week.undoable).toBe(true);
+    expect(week(page([laid({ status: "approved" })], { weekUndoable: new Set(["other"]) }))?.week).not.toHaveProperty("undoable");
+    expect(week(page([laid({ status: "approved" })]))?.week).not.toHaveProperty("undoable");
+    for (const status of ["pending", "rejected"] as const) expect(week(page([laid({ status })], { weekUndoable: undoable }))?.week, status).not.toHaveProperty("undoable");
+  });
+
   it("is accepted or declined once it was answered, and that is final whatever the plan has become since", () => {
     expect(week(page([laid({ status: "approved" })]))?.week.status).toBe("accepted");
     expect(week(page([laid({ status: "rejected" })]))?.week.status).toBe("dismissed");
@@ -714,6 +722,14 @@ describe("the coach's swimming plan, on the page", () => {
     const swim = await plan;
     expect(swimItems(page([proposal({ status: "approved", basis: "r9:other", plan: swim })]))).toMatchObject([{ kind: "swim", swim: { status: "accepted" } }]);
     expect(swimItems(page([proposal({ status: "approved", ask: ["Q?"] })]))).toEqual([]);
+  });
+
+  it("offers to take an accepted plan back out of the calendar only for the plans the page says can be, and never for one that is open", async () => {
+    const swim = await plan;
+    expect(swimItems(page([proposal({ status: "approved", plan: swim })], { swimUndoable: new Set(["sw1"]) }))).toMatchObject([{ swim: { status: "accepted", undoable: true } }]);
+    expect(swimItems(page([proposal({ status: "approved", plan: swim })], { swimUndoable: new Set(["other"]) }))[0]).toMatchObject({ swim: { status: "accepted" } });
+    expect((swimItems(page([proposal({ status: "approved", plan: swim })]))[0] as { swim: object }).swim).not.toHaveProperty("undoable");
+    expect((swimItems(page([proposal({ plan: swim })], { swimUndoable: new Set(["sw1"]) }))[0] as { swim: object }).swim).not.toHaveProperty("undoable");
   });
 
   it("says that it no longer holds when it was made for a plan the athlete no longer has or went stale, and shows nothing for one that was declined or replaced", async () => {

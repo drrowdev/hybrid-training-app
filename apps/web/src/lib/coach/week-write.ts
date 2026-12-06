@@ -47,8 +47,8 @@ export type WeekWriteDecision =
   | { status: "nothing"; skipped: WeekSkip[] }
   | { status: "before_start"; skipped: WeekSkip[] };
 
-/** A session the athlete has started, moved, skipped, written on or changed is theirs: a layout does not rewrite it. */
-const touched = (row: StoredWeekRow): boolean =>
+/** A session the athlete has started, moved, skipped, written on or changed is theirs: a layout does not rewrite it, and taking a week back does not delete it. */
+export const touched = (row: StoredWeekRow): boolean =>
   row.completed_session_id !== null || row.skipped_at !== null || row.planned_at !== null || (row.notes ?? "").trim() !== "" || prescriptionCarriesUserState(row.prescription);
 
 /**
@@ -103,6 +103,47 @@ export function planWeekWrite(input: {
 /** What the database allows a program to say of its training days: two to seven, or nothing. A program with a single training day says nothing. */
 export const daysPerWeekOf = (days: readonly number[]): number | null => (days.length >= 2 ? days.length : null);
 
+/** The layout a row of the coach's program was written from, when it says: the proposal the athlete accepted. */
+export function writtenBy(prescription: Prescription): string | null {
+  const coach = (prescription.meta as Record<string, unknown> | undefined)?.["coachSession"];
+  const proposalId = typeof coach === "object" && coach !== null ? (coach as Record<string, unknown>)["proposalId"] : undefined;
+  return typeof proposalId === "string" ? proposalId : null;
+}
+
+/** What taking an accepted week back out of the coach's program comes to. */
+export type WeekRemovalPlan = {
+  /** What that acceptance wrote and the athlete has not touched: it is deleted, and only if it is still exactly as it was written. */
+  deletions: StoredWeekRow[];
+  /** What it wrote that stays, because the athlete has started, moved, skipped, written on or changed it. */
+  kept: number;
+  /** The program's training days once the deletions are out, as the program says them. */
+  trainingDays: number[];
+  twoADay: boolean;
+};
+export type WeekRemovalDecision =
+  | { status: "plan"; plan: WeekRemovalPlan }
+  /** None of the sessions that acceptance wrote is in the program: it wrote none, or they have been removed. */
+  | { status: "nothing" }
+  /** All that is left of it is the athlete's now. */
+  | { status: "touched" };
+
+/**
+ * The sessions of the coach's program that one accepted layout wrote for its week, from the program as it is. Only the rows that carry that layout's id are its own: what an earlier layout of the week wrote, or what the athlete put in the
+ * week, is not taken out with it. A session the athlete has touched stays, as it does when a week is accepted again.
+ */
+export function planWeekRemoval(input: { proposalId: string; weekIndex: number; existing: readonly StoredWeekRow[] }): WeekRemovalDecision {
+  const mine = input.existing.filter((row) => row.week_index === input.weekIndex && writtenBy(row.prescription) === input.proposalId);
+  if (mine.length === 0) return { status: "nothing" };
+  const deletions = mine.filter((row) => !touched(row));
+  if (deletions.length === 0) return { status: "touched" };
+  const gone = new Set(deletions.map((row) => row.id));
+  const placed = input.existing.filter((row) => !gone.has(row.id)).map((row) => ({ day: row.day_index, slot: row.slot }));
+  return {
+    status: "plan",
+    plan: { deletions, kept: mine.length - deletions.length, trainingDays: [...new Set(placed.map((entry) => entry.day))].sort((a, b) => a - b), twoADay: placed.some((entry) => entry.slot !== "single") },
+  };
+}
+
 /** The date of a row of the program, counted from the Monday it starts. */
 export const rowDate = (startedOn: string, row: Pick<StoredWeekRow, "week_index" | "day_index">): string => addDaysToYmd(mondayOfYmd(startedOn), row.week_index * 7 + row.day_index);
 
@@ -125,9 +166,24 @@ export type WeekWriteOutcome =
 
 export type WeekWriteConfirm = { replaceBlockId?: string; acceptOverlap?: boolean; revision?: string };
 
+/** What came of taking an accepted week out of the athlete's plan. */
+export type WeekRemoveOutcome =
+  /** The sessions it wrote that were still as it wrote them are out, and the rest, which the athlete has touched, stay. A request made twice answers the same. */
+  | { status: "removed"; removed: number; kept: number }
+  /** None of its sessions is in the plan, so there is nothing to take out. */
+  | { status: "nothing" }
+  /** What is left of it has been started, moved, skipped, written on or changed, or the plan changed while it was being taken out: it is not taken out. */
+  | { status: "changed" }
+  | { status: "off" }
+  | { status: "failed" };
+
 /** Writes an accepted week into the athlete's plan, with the athlete's own client. A week is written once, by the proposal it was accepted from. */
 export type WeekWriter = {
   write(args: { proposalId: string; layout: WeekLayout; today: string; confirm?: WeekWriteConfirm; rules?: readonly WatchRule[]; now?: Date }): Promise<WeekWriteOutcome>;
+};
+/** Takes an accepted week back out of the athlete's plan, with the athlete's own client. */
+export type WeekRemover = {
+  remove(args: { proposalId: string; weekStart: string }): Promise<WeekRemoveOutcome>;
 };
 
 /** What of the layout the plan does not carry, by kind: past days are not counted, since they were not on offer. */

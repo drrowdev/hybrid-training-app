@@ -2,6 +2,7 @@
 
 import { useId, useState, type CSSProperties, type ReactElement } from "react";
 import { IconCheck, IconChevron, IconWarn } from "./CoachIcons";
+import { UndoButton } from "./UndoButton";
 import { toggleKey, type SwimFactView, type SwimPlanView } from "./coach-view";
 import thread from "./CoachThread.module.css";
 import styles from "./SwimPlanCard.module.css";
@@ -22,10 +23,12 @@ function openableKeys(swim: SwimPlanView): string[] {
  * The coach's swimming plan: what it is in a line, what each fact it rests on comes from, the weeks of swims, the reasons the coach gave and where the plan differs from what the athlete said, to accept or to leave.
  * The first week is open and the rest are closed; a swim opens to its lines, one at a time or all together, and `defaultOpen` starts them all open.
  */
-export function SwimPlanCard({ swim, onAccept, onNotNow, defaultOpen = false }: {
+export function SwimPlanCard({ swim, onAccept, onNotNow, onUndo, defaultOpen = false }: {
   swim: SwimPlanView;
   onAccept: () => void | Promise<void>;
   onNotNow: () => void;
+  /** Takes the accepted plan back out of the calendar; absent where nothing can be taken back. */
+  onUndo?: () => void | Promise<void>;
   defaultOpen?: boolean;
 }): ReactElement {
   const [pending, setPending] = useState(false);
@@ -160,6 +163,7 @@ export function SwimPlanCard({ swim, onAccept, onNotNow, defaultOpen = false }: 
         <div className={thread.done}>
           <span className={thread.tick}><IconCheck /></span>
           Accepted
+          {swim.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-swim-undo" label="Remove plan" busyLabel="Removing" />}
         </div>
       )}
     </article>
