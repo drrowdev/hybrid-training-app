@@ -384,6 +384,41 @@ describe("what the reader is given", () => {
   });
 });
 
+describe("workouts told in one message that were done apart", () => {
+  const swim = { name: "swim", slug: null, modality: "swim", minutes: 42, km: 1.2 };
+  const run = { name: "run", slug: "run-easy-z2", modality: null, minutes: 63, km: 9.37 };
+  const first = { date: TODAY, title: "Swim", exercises: [], cardio: [swim] };
+  const second = { date: TODAY, time: "17:00", title: "Run", exercises: [], cardio: [run], notes: "Easy." };
+
+  it("is read as the first workout and those after it, in the order they were done, and only the first when there are none", () => {
+    expect(parseWorkoutLog(reply({ ...first, also: [second] }))).toEqual({
+      draft: { date: TODAY, time: null, title: "Swim", notes: null, exercises: [], cardio: [swim] }, ask: [],
+      also: [{ date: TODAY, time: "17:00", title: "Run", notes: "Easy.", exercises: [], cardio: [{ ...run, modality: null }] }],
+    });
+    for (const none of [undefined, null, []]) expect(parseWorkoutLog(reply({ ...first, also: none })), JSON.stringify(none)).not.toHaveProperty("also");
+    expect(parseWorkoutLog(reply({ ...first, also: [second], ask: ["One session or two?"] }))).toMatchObject({ ask: ["One session or two?"], also: [{ title: "Run" }] });
+  });
+
+  it("reports a fault in a workout after the first with where it is, and a list that is too long or not one, and repairs nothing", () => {
+    expect(parseWorkoutLog(reply({ ...first, also: [{ ...second, time: "5pm", cardio: "run" }] }))).toEqual({ errors: ["also[0].time is not HH:MM or null", "also[0].cardio is not a list"] });
+    expect(parseWorkoutLog(reply({ ...first, also: [{ ...second, date: 20261205 }] }))).toEqual({ errors: ["also[0].date is not text"] });
+    expect(parseWorkoutLog(reply({ ...first, also: [second, "run"] }))).toEqual({ errors: ["also[1] is not an object"] });
+    expect(parseWorkoutLog(reply({ ...first, also: [{ ...second, cardio: [{ ...run, minutes: "63" }] }] }))).toEqual({ errors: ["also[0].cardio[0].minutes is not a number or null"] });
+    expect(parseWorkoutLog(reply({ ...first, also: second }))).toEqual({ errors: ["also is not a list of at most 3 workouts"] });
+    expect(parseWorkoutLog(reply({ ...first, also: [second, second, second, second] }))).toEqual({ errors: ["also is not a list of at most 3 workouts"] });
+    expect(parseWorkoutLog(reply({ ...first, also: [second, second, second] }))).toMatchObject({ also: [{}, {}, {}] });
+  });
+
+  it("tells the reader that a swim and a run are two sessions unless they said they did them as one, to ask when it is not clear, and to write every workout the same way", () => {
+    expect(WORKOUT_LOG_SYSTEM).toContain('"also":[workout]');
+    expect(WORKOUT_LOG_SYSTEM).toMatch(/A swim and a run, or any two kinds of cardio, are two sessions, and are not put in one workout because they were told in one message/);
+    expect(WORKOUT_LOG_SYSTEM).toMatch(/one workout only when they said they did them together as one session/);
+    expect(WORKOUT_LOG_SYSTEM).toMatch(/When they were told one after another \("then", "after", "followed by"\) and nothing says whether they were one session or two, ask one question that names them/);
+    expect(WORKOUT_LOG_SYSTEM).toMatch(/Every workout, those in "also" as much as the first, is written down this way/);
+    expect(WORKOUT_LOG_SYSTEM).not.toMatch(/sleep|HRV|heart rate|stress/i);
+  });
+});
+
 describe("what the reader asks the athlete", () => {
   const swim = { name: "swim", slug: null, modality: "swim", minutes: 32, km: 1.5 };
   const asked = (ask: unknown) => parseWorkoutLog(reply({ date: TODAY, title: "Swim", exercises: [], cardio: [swim], ask }));

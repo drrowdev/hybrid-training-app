@@ -919,4 +919,16 @@ describe("what the athlete can put back, on the page", () => {
     // A card that was not put back is never hidden by one after it: a declined one and the one told after it are both shown.
     expect(logIds({ replies: [reply("a")], proposals: [], nothings: [], logProposals: [card("l-a", "rejected"), card("l-b", "pending")] })).toEqual([["l-a", "dismissed"], ["l-b", "open"]]);
   });
+
+  it("shows each workout told in one message, and a card put back is replaced only by a card for the same workout, not by one for another", () => {
+    const run = (id: string, status: StoredLogProposal["status"]): StoredLogProposal => ({ ...workout("a", status), id, hash: "run" });
+    const swim = (id: string, status: StoredLogProposal["status"]): StoredLogProposal => ({ ...workout("a", status), id, hash: "swim" });
+    const base = { replies: [reply("a")], proposals: [], nothings: [], saved: [{ proposalId: "l-swim", sessionId: "s1", watch: null }, { proposalId: "l-run", sessionId: "s2", watch: null }] };
+    const logIds = (conversation: Conversation) => page(conversation).thread.filter((item) => item.kind === "log").map((item) => [item.id, (item as { log: { status: string } }).log.status]);
+    expect(logIds({ ...base, undone: [], logProposals: [swim("l-swim", "approved"), run("l-run", "approved")] })).toEqual([["l-swim", "saved"], ["l-run", "saved"]]);
+    // The first put back with no card made for it, and the other still saved after it: the first is shown as removed and the other as saved.
+    expect(logIds({ ...base, undone: [undone("l-swim")], logProposals: [swim("l-swim", "approved"), run("l-run", "approved")] })).toEqual([["l-swim", "removed"], ["l-run", "saved"]]);
+    // With the card it came back as after both, only that one stands in its place.
+    expect(logIds({ ...base, undone: [undone("l-swim")], logProposals: [swim("l-swim", "approved"), run("l-run", "approved"), swim("l-swim-again", "pending")] })).toEqual([["l-run", "saved"], ["l-swim-again", "open"]]);
+  });
 });

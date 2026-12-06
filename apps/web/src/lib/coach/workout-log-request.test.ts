@@ -58,6 +58,29 @@ describe("reading a workout the athlete told", () => {
     expect(lines.join("")).not.toMatch(/Zercher|Marit|squat/i);
   });
 
+  it("checks each workout told in the message against the day and the catalog on its own, and says in the log which one was refused and none of their words", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const swim = { name: "swim", slug: null, modality: "swim", minutes: 42, km: 1.2 };
+    const run = { name: "run", slug: "run-easy-z2", modality: null, minutes: 63, km: 9.37 };
+    const told = (also: unknown[]) => JSON.stringify({ date: TODAY, time: null, title: "Swim", exercises: [], cardio: [swim], notes: null, also });
+    const both = await readWorkoutLog({ raw, said: "swam and ran", ask: asking(told([{ date: TODAY, time: "17:00", title: "Run", exercises: [], cardio: [run], notes: null }]), 0.05) });
+    expect(both).toMatchObject({ status: "read", costUsd: 0.05, checked: { ok: true, log: { title: "Swim", cardio: [{ modality: "swim" }] } }, also: [{ ok: true, log: { title: "Run", time: "17:00", cardio: [{ slug: "run-easy-z2" }] } }] });
+    expect(error).not.toHaveBeenCalled();
+    const one = await readWorkoutLog({ raw, said: "swam", ask: asking(told([])) });
+    expect(one).not.toHaveProperty("also");
+    const partly = await readWorkoutLog({ raw, said: "swam and ran", ask: asking(told([{ date: "2027-03-01", time: null, title: "Run", exercises: [], cardio: [run], notes: null }])) });
+    expect(partly).toMatchObject({ status: "read", checked: { ok: true }, also: [{ ok: false, kind: "refused" }] });
+    const [line] = error.mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>);
+    expect(line).toMatchObject({ event: "coach_log_refused", kind: "refused", workout: 1, exercises: 0, cardio: 1 });
+    expect(JSON.stringify(line)).not.toMatch(/swam|swim|run/i);
+  });
+
+  it("asks the question once and makes no workout while it is open, whatever else it read", async () => {
+    const told = JSON.stringify({ date: TODAY, time: null, title: "Ride", exercises: [], cardio: [{ name: "ride", slug: "bike-outdoor-easy", modality: null, minutes: 50, km: null }], notes: null, also: [], ask: ["Were the ride and the run one session or two?"] });
+    expect(await readWorkoutLog({ raw, said: "rode then ran", ask: asking(told, 0.04) })).toEqual({ status: "asking", ask: ["Were the ride and the run one session or two?"], costUsd: 0.04 });
+    expect(await readWorkoutLog({ raw, said: "two", ask: asking(told, 0.04), earlier: [{ on: TODAY, said: "rode then ran", asked: ["Were the ride and the run one session or two?"] }] })).toMatchObject({ status: "read", checked: { ok: true } });
+  });
+
   it("asks nothing when the export holds no day to work from", async () => {
     const ask = asking(workout());
     expect(await readWorkoutLog({ raw: { ...raw, exported_at: undefined }, said: "x", ask })).toEqual({ status: "failed", code: "no_date", costUsd: 0 });

@@ -720,6 +720,65 @@ describe("a workout the athlete tells the coach", () => {
     expect(costs(tables)).toEqual([0.02, 0.03, 0.02, 0.03]);
   });
 
+  describe("with more than one workout in the words", () => {
+    const swim = { name: "swim", slug: null, modality: "swim", minutes: 42, km: 1.2 };
+    const run = { name: "run", slug: "run-easy-z2", modality: null, minutes: 63, km: 9.37 };
+    const two = (over: Record<string, unknown> = {}) => JSON.stringify({ date: DAY, time: null, title: "Swim", exercises: [], cardio: [swim], notes: null, also: [{ date: DAY, time: null, title: "Run", exercises: [], cardio: [run], notes: null }], ask: [], ...over });
+    const cards = (tables: Record<string, Record<string, unknown>[]>) => logRows(tables).map((row) => (row["items"] as { statementId: string; log: { title: string; cardio: unknown[] } }[])[0]!);
+
+    it("is a card for each, from the same words, with what reading them cost counted once and the browser told only that", async () => {
+      const { deps, tables } = await telling({ workout: two() });
+      const result = await tellRequest(deps, { text: "Yesterday I swam 1200 m in 42 min and ran 9.37 km in 63 min" });
+      expect(result).toEqual({ status: 200, body: { kind: "log" } });
+      expect(cards(tables).map((card) => card.log.title)).toEqual(["Swim", "Run"]);
+      expect(cards(tables).map((card) => card.log.cardio.length)).toEqual([1, 1]);
+      const statement = tables["coach_memory"]!.find((row) => row["kind"] === "statement")!["id"];
+      expect(cards(tables).map((card) => card.statementId)).toEqual([statement, statement]);
+      expect(costs(tables)).toEqual([0.02, 0.03]);
+      // Told again it is the same two cards, and neither is made twice.
+      expect(await tellRequest(deps, { text: "Yesterday I swam 1200 m in 42 min and ran 9.37 km in 63 min" })).toEqual({ status: 200, body: { kind: "log", already: true, status: "pending" } });
+      expect(logRows(tables)).toHaveLength(2);
+    });
+
+    it("is a card for the one that could be written down, with a line beside the words for the one that could not, and nothing counted twice", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const { deps, tables } = await telling({ workout: two({ also: [{ date: DAY, time: null, title: "Run", exercises: [], cardio: [{ ...run, slug: null }], notes: null }] }) });
+      expect(await tellRequest(deps, { text: "Swam and ran" })).toEqual({ status: 200, body: { kind: "log" } });
+      expect(cards(tables).map((card) => card.log.title)).toEqual(["Swim"]);
+      const lines = tables["coach_memory"]!.filter((row) => row["kind"] === "observation").flatMap((row) => (row["data"] as { lines: { tone: string }[] }).lines);
+      expect(lines.map((line) => line.tone)).toEqual(["warn"]);
+      expect(costs(tables)).toEqual([0.02, 0.03]);
+      vi.restoreAllMocks();
+    });
+
+    it("is cards beside the change when the same words hold both, and asks nothing more of the model", async () => {
+      const { deps, tables, ask } = await telling({ said: interpreted([trip]), workout: two() });
+      const result = await tellRequest(deps, { text: "Swam and ran. I'm away that week" });
+      expect(result.body.kind).toBe("previewed");
+      expect(logRows(tables)).toHaveLength(2);
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(costs(tables)).toEqual([0.02, 0.03]);
+    });
+
+    it("counts what reading them cost once when a card after the first could not be kept, and says it failed", async () => {
+      const { deps, tables, replies } = await telling({ workout: two() });
+      const keepLog = replies.keepLog.bind(replies);
+      let calls = 0;
+      const failing = { ...deps, replies: { ...replies, keepLog: async (kept: Parameters<typeof keepLog>[0]) => { if (++calls === 2) throw new Error("database is down"); return keepLog(kept); } } };
+      expect(await tellRequest(failing, { text: "Swam and ran" })).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
+      expect(logRows(tables)).toHaveLength(1);
+      expect(costs(tables)).toEqual([0.02, 0.03]);
+    });
+
+    it("is not made into cards when the reader asks whether it was one session or two, and the question is kept with the words", async () => {
+      const { deps, tables } = await telling({ workout: JSON.stringify({ date: DAY, time: null, title: "Ride", exercises: [], cardio: [run], notes: null, ask: ["Did you do the ride and the run in one session or two?"] }) });
+      expect(await tellRequest(deps, { text: "I rode and then ran" })).toEqual({ status: 200, body: { kind: "nothing" } });
+      expect(logRows(tables)).toEqual([]);
+      const lines = tables["coach_memory"]!.filter((row) => row["kind"] === "observation").flatMap((row) => (row["data"] as { lines: { tone: string; text: string }[] }).lines);
+      expect(lines).toEqual([{ tone: "ask", text: "Did you do the ride and the run in one session or two?" }]);
+    });
+  });
+
   it("is a card of its own when it is another workout the same day", async () => {
     const { deps, tables, ask } = await telling();
     await tellRequest(deps, { text: TOLD });

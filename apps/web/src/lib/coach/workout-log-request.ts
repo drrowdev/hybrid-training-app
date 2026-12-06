@@ -11,8 +11,8 @@ import type { Ask } from "./week-run";
 import { checkWorkoutLog, parseWorkoutLog, workoutLogBrief, WORKOUT_LOG_SYSTEM, WORKOUT_LOG_TASK, type CheckedLog } from "./workout-log";
 
 export type LogRead =
-  /** The model answered in the shape asked for. `checked` says whether code holds it to be a workout that can be shown. */
-  | { status: "read"; checked: CheckedLog; costUsd: number }
+  /** The model answered in the shape asked for. `checked` says whether code holds the first workout to be one that can be shown, and `also` the same of each separate workout told with it, in the order they were done. */
+  | { status: "read"; checked: CheckedLog; also?: CheckedLog[]; costUsd: number }
   /** The model answered with what it needs to know before the workout can be written down. Nothing is made of the workout yet. */
   | { status: "asking"; ask: string[]; costUsd: number }
   /** The model was asked and no reading came of it. */
@@ -50,9 +50,11 @@ export async function readWorkoutLog(input: { raw: Record<string, unknown>; said
   }
   // A question is not asked twice about the same words. This holds the loop shut and decides nothing about the workout: what the coach asks is the model's.
   if (read.ask.length > 0 && (input.earlier?.at(-1)?.asked.length ?? 0) === 0) return { status: "asking", ask: read.ask, costUsd: reply.costUsd };
-  const checked = checkWorkoutLog(read.draft, { today, catalog, lastDone });
-  if (!checked.ok) {
-    console.error(JSON.stringify({ event: "coach_log_refused", kind: checked.kind, reasons: checked.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)), exercises: read.draft.exercises.length, cardio: read.draft.cardio.length }));
-  }
-  return { status: "read", checked, costUsd: reply.costUsd };
+  const facts = { today, catalog, lastDone };
+  const drafts = [read.draft, ...(read.also ?? [])];
+  const [checked, ...also] = drafts.map((draft) => checkWorkoutLog(draft, facts)) as [CheckedLog, ...CheckedLog[]];
+  [checked, ...also].forEach((one, index) => {
+    if (!one.ok) console.error(JSON.stringify({ event: "coach_log_refused", kind: one.kind, reasons: one.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)), workout: index, exercises: drafts[index]!.exercises.length, cardio: drafts[index]!.cardio.length }));
+  });
+  return { status: "read", checked, ...(also.length > 0 ? { also } : {}), costUsd: reply.costUsd };
 }

@@ -238,9 +238,9 @@ export function conversationGroups(conversation: Conversation, basis: string | n
   return conversation.replies.map((reply): { at: string; items: ThreadItem[] } => {
     const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote };
     const mine = (conversation.logProposals ?? []).filter((entry) => entry.statementId === reply.id);
-    // A workout put back comes back as a card of its own, which stands in its place: the one put back is shown only while there is none.
+    // A workout put back comes back as a card of its own, which stands in its place: the one put back is shown only while there is none. A message can come to more than one workout, and a later card for another of them is not that card.
     const workout = mine.flatMap((entry, index) => {
-      if (undos.undone.has(entry.id) && index < mine.length - 1) return [];
+      if (undos.undone.has(entry.id) && mine.slice(index + 1).some((later) => later.hash === entry.hash)) return [];
       const item = logItem(entry, conversation.saved?.find((one) => one.proposalId === entry.id), labels, context, undos);
       return item ? [item] : [];
     });
