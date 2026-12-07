@@ -52,4 +52,4 @@
 }
 .input::placeholder { color: var(--cp-text-muted); }
 .units { display: flex; gap: 8px; }
-.units .chip { padding: 0 12px; }
+.units .chip { min-width: 44px; padding: 0 12px; }
