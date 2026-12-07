@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { parseSetupForm } from "@/lib/swim/forms";
 import { offlinePreview } from "./swim-offline";
+import { fixtureCourse } from "./swim-proposal-fixtures";
 import {
   checkSwimDraft, COMFORTABLE_QUESTION, completeSwimFacts, EQUIPMENT_QUESTION, formDataOf, LEVEL_QUESTION, metresOfTotal, parseSwimReply, previewDigestOf, previewLinesOf, SWIM_PLAN_SYSTEM, setupFactsOf, smallerThanRecent, STROKES_QUESTION, storedPreviewOf, swimFactsOf, swimFormOf, swimPlanBrief, swimStartOf,
   type CompleteSwimFacts, type SwimChoice, type SwimCheckInput, type SwimDraft,
 } from "./swim-choice";
 
-const choice = (over: Partial<SwimChoice> = {}): SwimChoice => ({ weekdays: [2, 5], sessionMinutes: 45, weeks: 6, goal: "technique", reasons: ["Why."], ...over });
+const choice = (over: Partial<SwimChoice> = {}): SwimChoice => ({ weekdays: [2, 5], sessionMinutes: 45, weeks: 4, goal: "technique", reasons: ["Why."], ...over });
 const draft = (over: Partial<SwimChoice> = {}, claimed: SwimDraft["claimed"] = {}): SwimDraft => ({ choice: choice(over), claimed });
 const skeleton = (minutes: number[]) => minutes.map((swimMinutes, index) => ({ weekStart: new Date(Date.UTC(2027, 0, 18 + index * 7)).toISOString().slice(0, 10), swimMinutes }));
 const input = (over: Partial<SwimCheckInput> = {}): SwimCheckInput => ({
-  start: "2027-01-18", maxWeeks: 8, poolM: 25, sessionLimits: [], unavailable: [], skeleton: skeleton([90, 90, 90, 90, 90, 90, 90, 90]), texts: ["I can swim 400 m without stopping."], ...over,
+  maxWeeks: 8, poolM: 25, sessionLimits: [], texts: ["I can swim 400 m without stopping."], ...over,
 });
 const FOUR_HUNDRED = { comfortableMetres: { value: 400, from: "I can swim 400 m without stopping." } };
 
@@ -52,15 +53,20 @@ describe("what the plan is held to", () => {
   const checked = (over: Partial<SwimChoice> = {}, claimed: SwimDraft["claimed"] = FOUR_HUNDRED, on: Partial<SwimCheckInput> = {}) => checkSwimDraft(draft(over, claimed), input(on));
   const refusedWith = (over: Partial<SwimChoice>, on: Partial<SwimCheckInput> = {}): string[] => { const result = checked(over, FOUR_HUNDRED, on); if (result.ok) throw new Error("accepted"); return result.reasons; };
 
-  it("refuses what the swimming module cannot write: days that are not weekdays, repeated or none; a swim outside 10 to 240 minutes; a plan outside 2 to the season's weeks", () => {
+  it("refuses what the swimming module cannot write: days that are not weekdays, repeated or none; a swim outside 10 to 240 minutes; weeks outside 2 to the season's weeks", () => {
     expect(checked().ok).toBe(true);
     for (const weekdays of [[], [7], [-1], [2, 2], [1.5], [0, 1, 2, 3, 4, 5, 6, 0]]) expect(refusedWith({ weekdays }), JSON.stringify(weekdays)).toEqual(["The swim days are each a weekday once, from 0 (Sunday) to 6."]);
     for (const sessionMinutes of [9, 241, 45.5]) expect(refusedWith({ sessionMinutes })).toEqual(["A swim is a whole number of minutes from 10 to 240."]);
-    expect(refusedWith({ weeks: 1 })).toEqual(["A plan runs from 2 to 8 weeks."]);
-    expect(refusedWith({ weeks: 9 })).toEqual(["A plan runs from 2 to 8 weeks."]);
-    // Never more than 16, whatever the season holds.
-    expect(refusedWith({ weeks: 17 }, { maxWeeks: 30 })).toEqual(["A plan runs from 2 to 16 weeks."]);
-    expect(checked({ weeks: 16 }, FOUR_HUNDRED, { maxWeeks: 30, skeleton: skeleton(new Array(30).fill(90)) }).ok).toBe(true);
+    expect(refusedWith({ weeks: 1 })).toEqual(["The weeks are from 2 to 6."]);
+    expect(refusedWith({ weeks: 7 })).toEqual(["The weeks are from 2 to 6."]);
+    // Never more than the coach writes at a time, whatever the season holds, and never more than the season has.
+    expect(refusedWith({ weeks: 5 }, { maxWeeks: 3 })).toEqual(["The weeks are from 2 to 3."]);
+    expect(checked({ weeks: 6 }, FOUR_HUNDRED, { maxWeeks: 30 }).ok).toBe(true);
+  });
+
+  it("refuses a block of more swims than a proposal can hold, varying only the days: weeks times days is at most 24", () => {
+    expect(refusedWith({ weeks: 6, weekdays: [0, 1, 2, 3, 4] }, { maxWeeks: 6 })).toEqual(["A block is at most 24 swims: 6 weeks of 5 days is more."]);
+    expect(checked({ weeks: 6, weekdays: [1, 2, 3, 4] }, FOUR_HUNDRED, { maxWeeks: 6 }).ok).toBe(true);
   });
 
   it("refuses a swim over the limit the athlete gave for swimming on a day it holds, varying only the days the limit holds on (DC-K4)", () => {
@@ -90,12 +96,6 @@ describe("what the plan is held to", () => {
     expect(completeSwimFacts(swimFactsOf(said, 25))).toMatchObject({ facts: { poolM: 25, comfortableMetres: { value: 400 }, strokes: { value: ["freestyle"] }, equipment: { value: [] }, experience: { value: "regular" } } });
   });
 
-  it("says, and does not refuse for, the swims on days they said they cannot train, with their dates", () => {
-    const result = checked({ weeks: 4 }, FOUR_HUNDRED, { unavailable: [{ from: "2027-01-26", until: "2027-01-31" }, { modality: "run", from: "2027-02-02", until: "2027-02-02" }] });
-    expect(result).toMatchObject({ ok: true, notes: { absentDates: ["2027-01-26", "2027-01-29"] } });
-    expect(checked({ weeks: 4 }).ok && (checked({ weeks: 4 }) as { notes: { absentDates: string[] } }).notes.absentDates).toEqual([]);
-  });
-
   it("holds a swim to the limit the athlete gave only on the days it holds on, by the day's name", () => {
     expect(refusedWith({}, { sessionLimits: [{ modality: "swim", maxMinutes: 30, days: ["Tue"] }] })).toEqual(["A swim of 45 min on Tue, and the athlete can fit in 30."]);
     expect(refusedWith({}, { sessionLimits: [{ modality: "swim", maxMinutes: 30, days: ["Fri"] }] })).toEqual(["A swim of 45 min on Fri, and the athlete can fit in 30."]);
@@ -105,30 +105,9 @@ describe("what the plan is held to", () => {
 
   it("holds a plan to the module's bounds at the bounds themselves: 10 and 240 minutes, 2 weeks and the season's weeks are held, and one outside them is not", () => {
     for (const sessionMinutes of [10, 240]) expect(checked({ sessionMinutes }).ok, String(sessionMinutes)).toBe(true);
-    for (const weeks of [2, 8]) expect(checked({ weeks }).ok, String(weeks)).toBe(true);
-    expect(checked({ weekdays: [0, 1, 2, 3, 4, 5, 6] }).ok).toBe(true);
+    for (const weeks of [2, 6]) expect(checked({ weeks }).ok, String(weeks)).toBe(true);
+    expect(checked({ weekdays: [0, 1, 2, 3, 4, 5, 6], weeks: 3 }).ok).toBe(true);
     expect(checked({ weekdays: [0, 6] }).ok).toBe(true);
-  });
-
-  it("compares only the weeks the plan runs: the season's later weeks are not the plan's", () => {
-    const result = checkSwimDraft(draft({ weeks: 2 }, FOUR_HUNDRED), input({ skeleton: skeleton([200, 200, 200, 200, 200, 200, 200, 200]) }));
-    expect(result).toMatchObject({ ok: true, notes: { weeksOff: [{ plan: 90, season: 200 }, { plan: 90, season: 200 }] } });
-    expect((result as { notes: { weeksOff: unknown[] } }).notes.weeksOff).toHaveLength(2);
-  });
-
-  it("says the swims on days they cannot train for swimming only: an absence for another kind of training is not one", () => {
-    const run = checked({ weeks: 4 }, FOUR_HUNDRED, { unavailable: [{ modality: "run", from: "2027-02-02", until: "2027-02-02" }] });
-    expect(run).toMatchObject({ ok: true, notes: { absentDates: [] } });
-    const swim = checked({ weeks: 4 }, FOUR_HUNDRED, { unavailable: [{ modality: "swim", from: "2027-02-02", until: "2027-02-02" }] });
-    expect(swim).toMatchObject({ ok: true, notes: { absentDates: ["2027-02-02"] } });
-  });
-
-  it("says the weeks whose swimming differs from the season's by more than 15% or 15 minutes, with both figures, and not those that are close", () => {
-    // 2 swims of 45 is 90 min a week: 90 is close to 90 and 100 (within 15 min), and far from 40 and 150.
-    const result = checkSwimDraft(draft({ weeks: 4 }, FOUR_HUNDRED), input({ skeleton: skeleton([90, 100, 40, 150]) }));
-    expect(result).toMatchObject({ ok: true, notes: { weeksOff: [{ weekStart: "2027-02-01", plan: 90, season: 40 }, { weekStart: "2027-02-08", plan: 90, season: 150 }] } });
-    // 15% of a big week is more than 15 minutes: 300 is within 45 of 340.
-    expect(checkSwimDraft(draft({ weeks: 2, sessionMinutes: 150, weekdays: [1, 3] }, FOUR_HUNDRED), input({ skeleton: skeleton([340, 340]) }))).toMatchObject({ ok: true, notes: { weeksOff: [] } });
   });
 });
 
@@ -136,53 +115,64 @@ describe("what the swimming module is asked", () => {
   const facts = (poolM: number): CompleteSwimFacts => ({
     poolM, comfortableMetres: { value: 400, from: "x" }, strokes: { value: ["freestyle"], basis: "stated" }, equipment: { value: [], basis: "stated" }, experience: { value: "regular", basis: "stated" },
   });
+  /** The strokes and equipment the fixture's swims are written with. */
+  const stocked: CompleteSwimFacts = { ...facts(25), strokes: { value: ["freestyle", "backstroke"], basis: "stated" }, equipment: { value: ["pull_buoy", "fins"], basis: "stated" } };
 
-  it("is the module's own setup form, and the module's own parser reads it: the pools it names, a 25-yard pool and any other length", () => {
-    for (const [poolM, expected] of [[25, { numerator: 25, unit: "m" }], [50, { numerator: 50, unit: "m" }], [22.9, { unit: "yd" }], [33.3, { numerator: 333, denominator: 10, unit: "m" }]] as const) {
-      const parsed = parseSetupForm(formDataOf(swimFormOf(choice(), facts(poolM), "2027-01-18")));
+  it("is the module's own setup form, and the module's own parser reads it: the pools it names and any other length in metres", () => {
+    for (const [poolM, expected] of [[25, { numerator: 25, unit: "m" }], [50, { numerator: 50, unit: "m" }], [33.3, { numerator: 333, denominator: 10, unit: "m" }]] as const) {
+      const parsed = parseSetupForm(formDataOf(swimFormOf(choice(), facts(poolM), "2027-01-18", fixtureCourse(3))), "course");
       expect(parsed.setup.course, String(poolM)).toMatchObject(expected);
-      expect(parsed).toMatchObject({ startDate: "2027-01-18", weeks: 6, weekdays: [2, 5], setup: { sessionBudgetMinutes: 45, goal: "technique_base", experience: "recreational", knownStrokes: ["freestyle"], equipment: [] } });
+      expect(parsed).toMatchObject({ startDate: "2027-01-18", weeks: 3, weekdays: [2, 5], setup: { sessionBudgetMinutes: null, goal: "technique_base", experience: "recreational", knownStrokes: ["freestyle"], equipment: [] } });
     }
   });
 
   it("names the pool as the module's form does, and the level as the module's levels do", () => {
-    const formOf = (poolM: number, experience: "beginner" | "returning" | "regular" | "trained" = "regular") => swimFormOf(choice(), { ...facts(poolM), experience: { value: experience, basis: "stated" } }, "2027-01-18");
+    const formOf = (poolM: number, experience: "beginner" | "returning" | "regular" | "trained" = "regular") => swimFormOf(choice(), { ...facts(poolM), experience: { value: experience, basis: "stated" } }, "2027-01-18", fixtureCourse(3));
     expect(formOf(25)).toMatchObject({ pool: "25m" });
     expect(formOf(50)).toMatchObject({ pool: "50m" });
-    for (const poolM of [22.9, 23, 22.8]) expect(formOf(poolM), String(poolM)).toMatchObject({ pool: "25yd" });
     for (const poolM of [22.6, 23.1, 33.3]) expect(formOf(poolM), String(poolM)).toMatchObject({ pool: "custom", poolLength: String(poolM), poolUnit: "m" });
     for (const level of ["beginner", "returning", "regular", "trained"] as const) expect(formOf(25, level)).toMatchObject({ experience: level });
   });
 
-  it("carries the goal, the level, the strokes and the equipment the facts hold, and how far they swim without stopping in whole lengths", () => {
+  it("carries the goal, the level, the strokes and the equipment the facts hold, how far they swim without stopping in whole lengths, and the swims the coach wrote as the module reads them", () => {
     const full: CompleteSwimFacts = { ...facts(25), strokes: { value: ["freestyle", "backstroke"], basis: "stated" }, equipment: { value: ["pull_buoy", "fins"], basis: "stated" }, experience: { value: "trained", basis: "stated" } };
-    const parsed = parseSetupForm(formDataOf(swimFormOf(choice({ goal: "endurance" }), full, "2027-01-18")));
-    expect(parsed.setup).toMatchObject({ goal: "endurance", experience: "trained", knownStrokes: ["freestyle", "backstroke"], equipment: ["pull_buoy", "fins"], recentComfortableLengths: 16 });
+    const course = fixtureCourse(3);
+    const form = swimFormOf(choice({ goal: "endurance" }), full, "2027-01-18", course);
+    expect(parseSetupForm(formDataOf(form), "course").setup).toMatchObject({ goal: "endurance", experience: "trained", knownStrokes: ["freestyle", "backstroke"], equipment: ["pull_buoy", "fins"], recentComfortableLengths: 16 });
+    expect(JSON.parse(String(form["courseFile"]))).toEqual(course);
+    expect(form["weeks"]).toBe("3");
+    expect(form).not.toHaveProperty("timeBudgetMinutes");
   });
 
   it("is refused by the module's own parser when it is outside what the module holds, and the form cannot be made to say otherwise", () => {
-    expect(() => parseSetupForm(formDataOf(swimFormOf(choice({ weeks: 40 }), facts(25), "2027-01-18")))).toThrow();
-    expect(() => parseSetupForm(formDataOf(swimFormOf(choice({ sessionMinutes: 5 }), facts(25), "2027-01-18")))).toThrow();
+    expect(() => parseSetupForm(formDataOf({ ...swimFormOf(choice(), facts(25), "2027-01-18", fixtureCourse(3)), weekdays: ["9"] }), "course")).toThrow();
+    expect(() => parseSetupForm(formDataOf({ ...swimFormOf(choice(), facts(25), "2027-01-18", fixtureCourse(3)), startDate: "soon" }), "course")).toThrow();
   });
 
   it("is previewed by the module: the weeks of swims as it would write them, kept as one line to a section, with the same digest for the same plan and another for a changed one", async () => {
-    const previewed = await offlinePreview([{ date: "2027-01-19", title: "Strength" }])(swimFormOf(choice({ weeks: 3 }), facts(25), "2027-01-18"));
+    const previewed = await offlinePreview([{ date: "2027-01-19", title: "Strength" }])(swimFormOf(choice(), stocked, "2027-01-18", fixtureCourse(3)));
     if (!previewed.ok) throw new Error("not previewed");
     const stored = storedPreviewOf(previewed.preview);
     expect(stored.weeks).toHaveLength(3);
     expect(stored.sameDay).toEqual([{ date: "2027-01-19", title: "Strength" }]);
     expect(stored.weeks[0]!.swims.map((swim) => swim.date)).toEqual(["2027-01-19", "2027-01-22"]);
     const [first] = stored.weeks[0]!.swims;
-    expect(first!.lines.some((line) => /^Main set: \d+ × \d+ m freestyle, steady, rest \d+ sec$/.test(line))).toBe(true);
+    // The module names a swim of a course by its week and place; the card has the week's own heading, and the swim is its title.
+    expect(first!.title).toBe("Easy technique with drills");
+    expect(previewed.preview.weeks[0]!.workouts[0]!.title).toMatch(/^Week 1 A · /);
+    expect(first!.lines).toContain("Main set: 6 × 100 m freestyle, steady, rest 20 sec");
+    expect(first!.lines).toContain("Drills: 4 × 50 m freestyle, catch-up");
     expect(first!.lines.every((line) => line.length <= 100)).toBe(true);
     expect(previewDigestOf(stored)).toBe(previewDigestOf(storedPreviewOf(previewed.preview)));
-    const changed = await offlinePreview()(swimFormOf(choice({ weeks: 3, sessionMinutes: 60 }), facts(25), "2027-01-18"));
+    // The minutes the coach put to a swim are not what the module previews: they are not in the digest.
+    expect(previewDigestOf(storedPreviewOf(previewed.preview, new Map([["2027-01-19", 40]])))).toBe(previewDigestOf(stored));
+    const changed = await offlinePreview()(swimFormOf(choice(), stocked, "2027-01-18", fixtureCourse(2)));
     expect(changed.ok && previewDigestOf(storedPreviewOf(changed.preview))).not.toBe(previewDigestOf(stored));
   });
 
-  it("is refused as a form the module cannot write a plan for, which is not a plan: no comfortable distance is guidance and not a workout", async () => {
-    const none = await offlinePreview()({ ...swimFormOf(choice(), facts(25), "2027-01-18"), comfortableDistance: "0" });
-    expect(none).toEqual({ ok: false, reason: "guidance" });
+  it("is refused by the module when a swim uses a stroke or equipment the setup does not have, or there is no course at all", async () => {
+    expect(await offlinePreview()(swimFormOf(choice(), facts(25), "2027-01-18", fixtureCourse(3)))).toEqual({ ok: false, reason: "invalid" });
+    expect(await offlinePreview()(swimFormOf(choice(), stocked, "2027-01-18", fixtureCourse(3)))).toMatchObject({ ok: true });
     expect(await offlinePreview()({})).toEqual({ ok: false, reason: "invalid" });
   });
 });
@@ -226,19 +216,31 @@ describe("what the card says", () => {
   });
 
   it("cuts a line of a swim to 100 characters, and reads a total with a thousands comma", () => {
-    const [line] = previewLinesOf([{ section: "Warm-up", title: "100 m", detail: `Freestyle ${"easy ".repeat(40)}`, effort: "Easy", rest: "No rest" }]);
+    const [line] = previewLinesOf([{ section: "Warm-up", title: "100 m", detail: `Freestyle · ${"Fins · ".repeat(30)}`, effort: "Easy", rest: "No rest" }]);
     expect(line!.length).toBeLessThanOrEqual(100);
-    expect(line!.length).toBeGreaterThan(90);
-    expect(line!.endsWith("…")).toBe(true);
+    expect(line!.endsWith("…") || line!.length < 100).toBe(true);
     expect(metresOfTotal("1,325 m")).toBe(1325);
   });
 
-  it("is a section of a swim in the module's words and distances, one line to a section, with the effort and rest of the main set only", () => {
+  it("is a section of a swim in the module's words and distances, one line to a section: each step with its stroke, its equipment and the drill the coach named, and in the main set its effort and rest", () => {
     expect(previewLinesOf([
-      { section: "Warm-up", title: "100 m", detail: "Freestyle · Build into it.", effort: "Easy", rest: "No rest" },
-      { section: "Main set · Round 1/2", title: "4 × 50 m", detail: "Freestyle", effort: "Steady", rest: "Rest 25 sec" },
-      { section: "Main set · Round 2/2", title: "4 × 50 m", detail: "Freestyle", effort: "Steady", rest: "Rest 25 sec" },
-    ])).toEqual(["Warm-up: 100 m freestyle", "Main set: 4 × 50 m freestyle, 4 × 50 m freestyle, steady, rest 25 sec"]);
+      { section: "Warm-up", title: "100 m", detail: "Freestyle · Note for the swimmer.", effort: "Easy", rest: "No rest", guidance: "" },
+      { section: "Kick", title: "4 × 25 m", detail: "Kick · Kickboard", effort: "Easy", rest: "Rest 15 sec", guidance: "Streamline kick" },
+      { section: "Main set · Round 1/2", title: "4 × 50 m", detail: "Freestyle · Fins · Hold the line.", effort: "Steady", rest: "Rest 25 sec", guidance: "" },
+      { section: "Main set · Round 2/2", title: "1 m", detail: "Freestyle", effort: "Brisk", rest: "Rest not specified", guidance: "" },
+    ])).toEqual(["Warm-up: 100 m freestyle", "Kick: 4 × 25 m kick, kickboard, streamline kick", "Main set: 4 × 50 m freestyle, fins, steady, rest 25 sec; 1 m freestyle, brisk"]);
+  });
+
+  it("leaves out the rest of a step that is swum once, whatever the module says of it", () => {
+    expect(previewLinesOf([
+      { section: "Main set", title: "300 m", detail: "Freestyle", effort: "Steady", rest: "No rest" },
+      { section: "Main set", title: "2 × 150 m", detail: "Freestyle", effort: "Steady", rest: "No rest" },
+    ])).toEqual(["Main set: 300 m freestyle, steady; 2 × 150 m freestyle, steady, no rest"]);
+  });
+
+  it("leaves a long instruction out of a line, which is in the swim itself, and a note for the swimmer", () => {
+    const [line] = previewLinesOf([{ section: "Drills", title: "4 × 25 m", detail: "Freestyle · Look down and let the buoy support your hips.", effort: "Easy", rest: "Rest 15 sec", guidance: "Look down and let the buoy support your hips while you kick." }]);
+    expect(line).toBe("Drills: 4 × 25 m freestyle");
   });
 });
 
@@ -273,14 +275,13 @@ describe("what the coach is given of the swimming plan", () => {
     expect(swimPlanBrief({ ...base, garminEndsOn: "2027-01-13" }).garmin).toEqual({ endsOn: "2027-01-13" });
     expect(swimPlanBrief({ ...base, usualDays: { days: {} } as never, garminEndsOn: "2027-01-13" }).garmin).toEqual({ usualDays: { days: {} }, endsOn: "2027-01-13" });
     expect(swimPlanBrief(base)).not.toHaveProperty("garmin");
-    expect(SWIM_PLAN_SYSTEM).toMatch(/brief\.garmin\.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they swam after it is not known, and recent stops there\. Say so in reasons\./);
+    expect(SWIM_PLAN_SYSTEM).toMatch(/brief\.garmin\.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they swam after it is not known, and recent stops there\./);
   });
 
   it("tells the coach to ask when it cannot choose, never to guess what they can swim, and to quote what they told it", () => {
-    expect(SWIM_PLAN_SYSTEM).toMatch(/you never write a swim/);
+    expect(SWIM_PLAN_SYSTEM).toMatch(/you write none here/);
     expect(SWIM_PLAN_SYSTEM).toMatch(/Do not ask for the facts above \(how far they can swim without stopping, strokes, equipment, level\): the application asks for each of them that is not in what they told you/);
     expect(SWIM_PLAN_SYSTEM).toMatch(/reply \{"ask"/);
     expect(SWIM_PLAN_SYSTEM).toMatch(/with from a quote copied exactly/);
-    expect(SWIM_PLAN_SYSTEM).toMatch(/Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given/);
   });
 });

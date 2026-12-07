@@ -10,8 +10,8 @@ const buildPersonalExport = vi.fn();
 const syncOwnerGarmin = vi.fn<(input: { env: unknown; userId: string; client: (apiKey: string) => unknown; store: unknown }) => Promise<unknown>>(async () => ({ ok: true, synced: true }));
 const createGarminClient = vi.fn((options: { apiKey: string }) => ({ marker: "garmin", ...options }));
 const garminStore = vi.fn<(client: unknown, userId: string) => unknown>(() => ({ marker: "garmin store" }));
-const previewSwimPlan = vi.fn();
-const createSwimPlan = vi.fn();
+const previewPrivateSwimCourse = vi.fn();
+const importPrivateSwimCourse = vi.fn();
 const getAuthUser = vi.fn();
 const admin = { marker: "admin" };
 const own = { marker: "own", from: vi.fn(() => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { timezone: "Europe/Helsinki" } }) }) }) })) };
@@ -24,7 +24,7 @@ vi.mock("@/lib/export/personal-export", () => ({ buildPersonalExport }));
 vi.mock("@/lib/garmin/owner-sync", () => ({ syncOwnerGarmin }));
 vi.mock("@/lib/garmin/client", () => ({ createGarminClient }));
 vi.mock("@/lib/garmin/store", () => ({ garminStore }));
-vi.mock("@/lib/swim/actions", () => ({ previewSwimPlan, createSwimPlan }));
+vi.mock("@/lib/swim/course-actions", () => ({ previewPrivateSwimCourse, importPrivateSwimCourse }));
 
 const USER = "11111111-2222-3333-4444-555555555555";
 const call = async () => {
@@ -45,8 +45,8 @@ describe("POST /api/coach/swim", () => {
     garminStore.mockClear();
     coachStore.mockClear();
     replyStore.mockClear();
-    previewSwimPlan.mockReset();
-    createSwimPlan.mockReset();
+    previewPrivateSwimCourse.mockReset();
+    importPrivateSwimCourse.mockReset();
     buildPersonalExport.mockReset();
   });
   afterEach(() => {
@@ -114,10 +114,10 @@ describe("POST /api/coach/swim", () => {
     getAuthUser.mockResolvedValue({ data: { user: { id: USER } } });
     swimPlanRequest.mockResolvedValue({ status: 200, body: { kind: "made" } });
     await call();
-    previewSwimPlan.mockResolvedValue({ guidance: "Start with shorter swims." });
+    previewPrivateSwimCourse.mockResolvedValue({ guidance: "Start with shorter swims." });
     expect(await depsOf().previewSwim({ pool: "25m", weeks: "4" })).toEqual({ ok: false, reason: "guidance" });
-    const sent = previewSwimPlan.mock.calls[0]![0] as FormData;
+    const sent = previewPrivateSwimCourse.mock.calls[0]![0] as FormData;
     expect([sent.get("pool"), sent.get("weeks")]).toEqual(["25m", "4"]);
-    expect(createSwimPlan).not.toHaveBeenCalled();
+    expect(importPrivateSwimCourse).not.toHaveBeenCalled();
   });
 });

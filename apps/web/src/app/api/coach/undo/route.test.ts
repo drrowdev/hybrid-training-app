@@ -21,8 +21,9 @@ vi.mock("@/lib/coach/undo-request", () => ({ undoRequest }));
 vi.mock("@/lib/coach/coach-store", () => ({ coachStore }));
 vi.mock("@/lib/coach/reply-store", () => ({ replyStore }));
 vi.mock("@/lib/coach/week-writer", () => ({ weekWriter }));
-vi.mock("@/lib/coach/swim-writer", () => ({ swimWriter }));
-vi.mock("@/lib/swim/actions", () => ({ previewSwimPlan: vi.fn(), createSwimPlan: vi.fn(), changeSwimPlanStatus }));
+vi.mock("@/lib/coach/swim-writer", () => ({ swimWriter, courseSwimActions: (actions: unknown) => actions }));
+vi.mock("@/lib/swim/actions", () => ({ changeSwimPlanStatus }));
+vi.mock("@/lib/swim/course-actions", () => ({ previewPrivateSwimCourse: vi.fn(), importPrivateSwimCourse: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("@/lib/sessions/actions", () => ({ deleteSession }));
 
@@ -95,7 +96,7 @@ describe("POST /api/coach/undo", () => {
     await post({ proposalId: "p1" });
     expect(undoRequest.mock.calls.at(-1)![0]).toMatchObject({ weeks: { marker: "weeks" }, swims: { marker: "swims" } });
     expect(weekWriter).toHaveBeenCalledWith(own, USER);
-    expect(swimWriter).toHaveBeenCalledWith(own, USER, { preview: expect.any(Function), create: expect.any(Function), archive: expect.any(Function) });
+    expect(swimWriter).toHaveBeenCalledWith(own, USER, { preview: expect.any(Function), import: expect.any(Function), archive: expect.any(Function) });
   });
 
   it("archives a swimming plan with the module's own status change, for the plan and revision it is given", async () => {

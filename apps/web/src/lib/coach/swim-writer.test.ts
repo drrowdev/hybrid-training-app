@@ -4,14 +4,15 @@ import { scheduleRequestId } from "../schedule/storage";
 import type { StoredSwimPlan } from "./reply-store";
 import { formDataOf } from "./swim-choice";
 import { offlinePreview } from "./swim-offline";
-import { storedSwimPlan } from "./swim-proposal-fixtures";
-import { swimPreviewer, swimWriter, type SwimActions } from "./swim-writer";
+import { COACH_SWIM_WRITER } from "./swim-block";
+import { fixtureCourse, storedSwimPlan } from "./swim-proposal-fixtures";
+import { courseSwimActions, swimPreviewer, swimWriter, type CourseActions, type SwimActions } from "./swim-writer";
 
 afterEach(() => vi.restoreAllMocks());
 
-type ActivePlan = { id: string; status: string; definition: { schedule: { startDate: string; weeks: number; weekdays: number[] }; setup: { sessionBudgetMinutes: number } } };
-const activePlan = (over: Partial<{ startDate: string; weeks: number; weekdays: number[]; minutes: number }> = {}): ActivePlan => ({
-  id: "plan-1", status: "active", definition: { schedule: { startDate: over.startDate ?? "2027-01-18", weeks: over.weeks ?? 3, weekdays: over.weekdays ?? [5, 2] }, setup: { sessionBudgetMinutes: over.minutes ?? 45 } },
+type ActivePlan = { id: string; status: string; definition: { generatorVersion: string; schedule: { startDate: string; weeks: number; weekdays: number[] } } };
+const activePlan = (over: Partial<{ startDate: string; weeks: number; weekdays: number[]; generatorVersion: string }> = {}): ActivePlan => ({
+  id: "plan-1", status: "active", definition: { generatorVersion: over.generatorVersion ?? COACH_SWIM_WRITER, schedule: { startDate: over.startDate ?? "2027-01-18", weeks: over.weeks ?? 3, weekdays: over.weekdays ?? [5, 2] } },
 });
 /** The athlete's own client, answering the read of their active swimming plans. */
 const own = (plans: unknown[] | Error = []): SupabaseClient => ({
@@ -39,7 +40,7 @@ describe("writing an accepted swimming plan with the swimming module", () => {
     expect(swimModule.preview).toHaveBeenCalledTimes(1);
     expect(swimModule.create).toHaveBeenCalledTimes(1);
     const sent = fieldsOf(swimModule.create.mock.calls[0]![0]);
-    expect(sent).toMatchObject({ requestId: scheduleRequestId({ kind: "coach-swim", proposalId: "proposal-1" }), previewId: "preview-1", pool: "25m", startDate: "2027-01-18", weeks: "3", timeBudgetMinutes: "45", comfortableDistance: "400" });
+    expect(sent).toMatchObject({ requestId: scheduleRequestId({ kind: "coach-swim", proposalId: "proposal-1" }), previewId: "preview-1", pool: "25m", startDate: "2027-01-18", weeks: "3", courseFile: expect.stringContaining("Easy technique with drills"), comfortableDistance: "400" });
     expect(sent).not.toHaveProperty("acceptOverlap");
     // One request id to a proposal: the same proposal is the same request, and another is another.
     await swimWriter(own(), "user-a", swimModule.actions).write({ proposalId: "proposal-1", plan });
@@ -63,7 +64,7 @@ describe("writing an accepted swimming plan with the swimming module", () => {
     const plan = await storedSwimPlan();
     const longer = actions({ preview: async (data) => {
       const form = Object.fromEntries([...data.keys()].map((key) => [key, String(data.get(key))]));
-      const previewed = await offlinePreview()({ ...form, timeBudgetMinutes: "60" } as never);
+      const previewed = await offlinePreview()({ ...form, courseFile: JSON.stringify(fixtureCourse(2)) } as never);
       return previewed.ok ? { preview: { ...previewed.preview, id: "preview-1", overlaps: [] } } : { errorCode: "validation" };
     } });
     expect(await swimWriter(own(), "user-a", longer.actions).write({ proposalId: "p", plan })).toEqual({ status: "changed" });
@@ -78,7 +79,7 @@ describe("writing an accepted swimming plan with the swimming module", () => {
     const swimModule = actions();
     // The weekdays are the same set whatever their order.
     expect(await swimWriter(own([activePlan()]), "user-a", swimModule.actions).write({ proposalId: "p", plan })).toEqual({ status: "exists", swims: 6 });
-    for (const other of [{ startDate: "2027-01-25" }, { weeks: 4 }, { weekdays: [1, 4] }, { minutes: 60 }]) {
+    for (const other of [{ startDate: "2027-01-25" }, { weeks: 4 }, { weekdays: [1, 4] }, { generatorVersion: "swim-gen-1" }]) {
       expect(await swimWriter(own([activePlan(other)]), "user-a", swimModule.actions).write({ proposalId: "p", plan }), JSON.stringify(other)).toEqual({ status: "changed" });
     }
     expect(swimModule.preview).not.toHaveBeenCalled();
@@ -183,7 +184,7 @@ describe("taking an accepted swimming plan back with the swimming module's own a
     const plan = await storedSwimPlan();
     const archived = archive();
     expect(await swimWriter(client([withRevision({ weeks: 6 })]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "nothing" });
-    expect(await swimWriter(client([withRevision({ minutes: 30 })]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "nothing" });
+    expect(await swimWriter(client([withRevision({ generatorVersion: "swim-gen-1" })]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "nothing" });
     expect(await swimWriter(client([]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "nothing" });
     expect(await swimWriter(client([activePlan()]), "user-a", swimming(archived)).remove({ plan })).toEqual({ status: "nothing" });
     expect(archived).not.toHaveBeenCalled();
@@ -239,9 +240,44 @@ describe("the swimming module's preview as the request reads it", () => {
     expect(fieldsOf(swimModule.preview.mock.calls[0]![0])).toEqual(fieldsOf(formDataOf(await form())));
     expect(await read({ guidance: "Start with shorter swims." })).toEqual({ ok: false, reason: "guidance" });
     expect(await read({ error: "Pool swimming is not available." })).toEqual({ ok: false, reason: "off" });
+    expect(await read({ error: "Plan imports are unavailable.", errorCode: "validation" })).toEqual({ ok: false, reason: "off" });
     expect(await read(new Error("Pool swimming is not available."))).toEqual({ ok: false, reason: "off" });
     expect(await read({ error: "no", errorCode: "validation" })).toEqual({ ok: false, reason: "invalid" });
     expect(await read({ error: "no" })).toEqual({ ok: false, reason: "failed" });
     expect(await read(new Error("boom"))).toEqual({ ok: false, reason: "failed" });
+  });
+});
+
+describe("the swimming module's course actions as the coach's swims are previewed and written", () => {
+  const course = async () => (await storedSwimPlan()).form;
+  const preview = { id: "preview-9", title: "Swim block", totals: [], strengthDays: [], replaces: null, scheduleRevision: 1, plan: { course: "25 m", workoutCount: 1, weeks: [] }, overlaps: [{ date: "2027-01-19", title: "Strength" }] };
+
+  it("reads the module's preview of the course as the plan it would write, with what is on the same days, and its id", async () => {
+    const previewCourse = vi.fn(async () => ({ ok: true, preview }));
+    const read = await swimPreviewer(courseSwimActions({ preview: previewCourse as never, import: async () => ({ ok: true }) }))(await course());
+    expect(read).toEqual({ ok: true, preview: { id: "preview-9", course: "25 m", weeks: [], overlaps: [{ date: "2027-01-19", title: "Strength" }] } });
+    const unavailable = swimPreviewer(courseSwimActions({ preview: async () => ({ ok: false, error: "Plan imports are unavailable.", errorCode: "validation" }), import: async () => ({ ok: true }) }));
+    expect(await unavailable(await course())).toEqual({ ok: false, reason: "off" });
+  });
+
+  it("imports the course with the preview the athlete was shown, which they have reviewed, and the module's own plan, and says when it is the plan that is there", async () => {
+    const same = [{ date: "2027-01-19", title: "Strength" }];
+    const imported = vi.fn<CourseActions["import"]>(async () => ({ ok: true, planId: "plan-new" }));
+    const swimModule = courseSwimActions({
+      preview: (async (data: FormData) => {
+        const previewed = await offlinePreview(same)(Object.fromEntries([...data.keys()].map((key) => [key, data.getAll(key).length > 1 ? (data.getAll(key) as string[]) : String(data.get(key))])) as never);
+        return previewed.ok ? { ok: true, preview: { id: "preview-9", plan: previewed.preview, overlaps: previewed.preview.overlaps } } : { ok: false, errorCode: "validation", error: "no" };
+      }) as never,
+      import: imported,
+    });
+    const plan = await storedSwimPlan({}, { sameDay: same });
+    expect(await swimWriter(own(), "user-a", swimModule).write({ proposalId: "p", plan })).toMatchObject({ status: "written" });
+    expect(imported).toHaveBeenCalledTimes(1);
+    const [form, expected] = imported.mock.calls[0]!;
+    expect(expected).toBe("preview-9");
+    expect(fieldsOf(form)).toMatchObject({ reviewed: "on", requestId: scheduleRequestId({ kind: "coach-swim", proposalId: "p" }), acceptOverlap: "on", courseFile: expect.stringContaining("Easy technique with drills") });
+    // The plan the coach wrote is found by its writer: a plan of another writer on the same days is not the one that was written.
+    expect(await swimWriter(own([activePlan()]), "user-a", swimModule).write({ proposalId: "p", plan })).toEqual({ status: "exists", swims: 6 });
+    expect(await swimWriter(own([activePlan({ generatorVersion: "swim-gen-1" })]), "user-a", swimModule).write({ proposalId: "p", plan })).toEqual({ status: "changed" });
   });
 });

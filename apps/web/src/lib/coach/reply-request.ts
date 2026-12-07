@@ -17,7 +17,7 @@ import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view"
 import { reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
 import type { SwimWriter } from "./swim-writer";
-import { SWIM_GENERATOR_VERSION } from "@hta/engine";
+import { COACH_SWIM_WRITER } from "./swim-block";
 import { swimAskAnswered } from "./swim-ask";
 import { undoPlanOf, type Held } from "./undo";
 import { layoutFits, weekBasisOf } from "./week-layout";
@@ -383,7 +383,7 @@ async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   if (!state) return reply(404, "no_coach");
   const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
   if (!state.roadmap || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
-  if (proposal.plan.generator !== SWIM_GENERATOR_VERSION) return stale();
+  if (proposal.plan.generator !== COACH_SWIM_WRITER) return stale();
   if (deps.today && proposal.plan.start < deps.today) return stale();
   if (!deps.swims) return reply(503, "not_set_up");
   const written = await deps.swims.write({ proposalId: proposal.id, plan: proposal.plan });

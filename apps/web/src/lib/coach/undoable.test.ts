@@ -4,6 +4,7 @@ import { weekToRows } from "./coach-program";
 import { fakeClient } from "./fake-client";
 import { replyStore, type StoredSwimProposal } from "./reply-store";
 import { seedCatalog } from "./seed-catalog";
+import { COACH_SWIM_WRITER } from "./swim-block";
 import { storedSwimPlan } from "./swim-proposal-fixtures";
 import { undoableSwimPlans, undoableWeeks, UNDOABLE_WEEKS } from "./undoable";
 import type { WeekLayout } from "./week-layout";
@@ -102,7 +103,7 @@ describe("which accepted swimming plans the page offers to take back", () => {
     await setupOf.replies.decide(proposalId, "approved");
     const active = (over: Record<string, unknown> = {}) => setupOf.tables["swim_plans"]!.push({
       id: "plan-1", user_id: A, status: "active", revision: 4,
-      definition: { schedule: { startDate: plan.start, weeks: plan.weeks, weekdays: [...plan.weekdays].reverse() }, setup: { sessionBudgetMinutes: plan.sessionMinutes } }, ...over,
+      definition: { generatorVersion: plan.generator, schedule: { startDate: plan.start, weeks: plan.weeks, weekdays: [...plan.weekdays].reverse() } }, ...over,
     });
     const offered = async (user = A) => [...(await undoableSwimPlans(setupOf.client, user, (await setupOf.replies.swimProposals(EVER, 50)) as StoredSwimProposal[]))];
     return { proposalId, active, offered };
@@ -139,8 +140,13 @@ describe("which accepted swimming plans the page offers to take back", () => {
     expect(await theirs.offered()).toEqual([]);
     const changed = setup();
     const mine = await accepted(changed);
-    mine.active({ definition: { schedule: { startDate: "2027-02-01", weeks: 3, weekdays: [2, 5] }, setup: { sessionBudgetMinutes: 45 } } });
+    mine.active({ definition: { generatorVersion: COACH_SWIM_WRITER, schedule: { startDate: "2027-02-01", weeks: 3, weekdays: [2, 5] } } });
     expect(await mine.offered()).toEqual([]);
+    // The same days and weeks written by another writer are not the plan the coach wrote.
+    const other_ = setup();
+    const elsewhere = await accepted(other_);
+    elsewhere.active({ definition: { generatorVersion: "swim-gen-1", schedule: { startDate: "2027-01-18", weeks: 3, weekdays: [2, 5] } } });
+    expect(await elsewhere.offered()).toEqual([]);
     const down = setup();
     const broken = await accepted(down);
     broken.active();
@@ -154,7 +160,7 @@ describe("which accepted swimming plans the page offers to take back", () => {
     const { proposalId } = await open.replies.keepSwim({ basis: "r1:swim", plan, costUsd: 0 });
     open.tables["swim_plans"]!.push({
       id: "plan-1", user_id: A, status: "active", revision: 4,
-      definition: { schedule: { startDate: plan.start, weeks: plan.weeks, weekdays: [...plan.weekdays] }, setup: { sessionBudgetMinutes: plan.sessionMinutes } },
+      definition: { generatorVersion: plan.generator, schedule: { startDate: plan.start, weeks: plan.weeks, weekdays: [...plan.weekdays] } },
     });
     const read = async () => [...(await undoableSwimPlans(open.client, A, (await open.replies.swimProposals(EVER, 50)) as StoredSwimProposal[]))];
     expect(await read()).toEqual([]);
