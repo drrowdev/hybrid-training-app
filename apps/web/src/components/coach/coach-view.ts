@@ -8,6 +8,7 @@ import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SavedWatch, StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimResultCandidate } from "@/lib/coach/swim-result-match";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
+import { SWIM_FIELD_OF, type SwimField } from "@/lib/coach/swim-questions";
 import type { Block } from "@/lib/coach/block";
 import { formatSwimTime } from "@/lib/swim/time";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
@@ -677,8 +678,8 @@ export type SwimPlanView = {
   /** The accepted plan can be taken back out of the athlete's calendar: it is active and none of its swims has been started. */
   undoable?: true;
 };
-/** What the coach asked the athlete instead of proposing a plan, for them to answer in their own words. */
-export type SwimAskView = { questions: { id: string; text: string }[]; status: "open" };
+/** What the coach asked the athlete instead of proposing a plan: the questions about how they swim are answered in one form, and any other is answered in their own words. */
+export type SwimAskView = { questions: { id: string; text: string; field?: SwimField }[]; status: "open" };
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const FACT_QUOTE_CHARS = 90;
@@ -718,7 +719,19 @@ export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"
 
 /** The questions of a swimming proposal as the card draws them. */
 export function swimAskView(ask: readonly string[]): SwimAskView {
-  return { questions: ask.map((text, index) => ({ id: `q${index}`, text })), status: "open" };
+  return { questions: ask.map((text, index) => ({ id: `q${index}`, text, ...(SWIM_FIELD_OF[text] ? { field: SWIM_FIELD_OF[text] } : {}) })), status: "open" };
+}
+
+/** What the page does with the server's answer to the form about how they swim: the answers are kept and the planning goes on, or one line says what came of it. */
+export function swimAnswerOutcomeOf(status: number, body: unknown): { kept: boolean; notice: { tone: "plain" | "warn"; text: string } | null } {
+  const answer = record(body);
+  const warn = (text: string) => ({ kept: false, notice: { tone: "warn" as const, text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "kept": return { kept: true, notice: null };
+    case "no_coach": return warn("There's no coach here.");
+    default: return warn("Couldn't save that. Try again.");
+  }
 }
 
 /** What the page says when the swimming plan could not be set up, and a way forward. */

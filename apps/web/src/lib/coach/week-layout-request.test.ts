@@ -14,6 +14,7 @@ import { swimPlanRows } from "./swim-plan-fixtures";
 import { syntheticExport } from "./synthetic-athlete";
 import { retryTask, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, type WeekLayout } from "./week-layout";
 import { weekLayoutRequest, type WeekRequestDeps } from "./week-layout-request";
+import { planMovedPastTheWeek } from "./week-in-progress-fixtures";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 
 const A = "user-a";
@@ -659,6 +660,42 @@ describe("which week it lays out", () => {
     expect(begun.calls).toHaveLength(0);
     const coming = await setup();
     expect(await weekLayoutRequest({ ...coming.deps, scheduled: true })).toEqual({ status: 200, body: { kind: "made" } });
+  });
+
+  describe("a plan an earlier note moved past the week in progress", () => {
+    const itemOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { kind: string; weekStart: string }[])[0]!;
+    const moved = async () => {
+      const context = await setup({ export: syntheticExport({ asOf: "2027-01-27" }), reply: async () => result(answer({ Mon: [], Tue: [] })) });
+      await context.store.saveState({ intake, roadmap: planMovedPastTheWeek(), shared: true });
+      return context;
+    };
+
+    it("is brought back to that week when the week is asked for, and it is that week that is laid out: the plan is kept as it comes back", async () => {
+      const context = await moved();
+      expect(headOf((await context.store.state())!.roadmap!.roadmap).facts.start).toBe("2027-02-01");
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      const head = headOf((await context.store.state())!.roadmap!.roadmap);
+      expect(head.facts.start).toBe("2027-01-25");
+      expect(itemOf(context.tables)).toMatchObject({ kind: "week", weekStart: "2027-01-25" });
+      expect(proposals(context.tables)[0]).toMatchObject({ basis: `${head.id}:2027-01-25` });
+      expect(context.briefOf().training.week).toMatchObject({ weekStart: "2027-01-25", today: "2027-01-27" });
+    });
+
+    it("is left as it is for a run on a schedule, which lays out only a week that has not begun", async () => {
+      const context = await moved();
+      expect(await weekLayoutRequest({ ...context.deps, scheduled: true })).toEqual({ status: 200, body: { kind: "made" } });
+      expect(headOf((await context.store.state())!.roadmap!.roadmap).facts.start).toBe("2027-02-01");
+      expect(itemOf(context.tables)).toMatchObject({ weekStart: "2027-02-01" });
+    });
+
+    it("is laid out as it is, and the plan kept as it was, when the plan cannot be kept", async () => {
+      const context = await moved();
+      const before = JSON.stringify((await context.store.state())!.roadmap);
+      const broken = { ...context.store, saveState: async () => { throw new Error("down"); } } as unknown as typeof context.store;
+      expect(await weekLayoutRequest({ ...context.deps, store: broken })).toEqual({ status: 200, body: { kind: "made" } });
+      expect(JSON.stringify((await context.store.state())!.roadmap)).toBe(before);
+      expect(itemOf(context.tables)).toMatchObject({ weekStart: "2027-02-01" });
+    });
   });
 });
 

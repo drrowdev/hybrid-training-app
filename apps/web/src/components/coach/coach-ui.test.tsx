@@ -10,7 +10,9 @@ import { ImageChip } from "./CoachComposer";
 import { CoachSettingsCard } from "./CoachSettingsCard";
 import { CoachTeaser } from "./CoachTeaser";
 import { CoachThread } from "./CoachThread";
-import { SwimAskCard } from "./SwimAskCard";
+import { SwimAskCard, SwimAskQuestions, NO_CHOICES, amountOf, answerOf, toggleEquipment, toggleIn } from "./SwimAskCard";
+import { swimAskView } from "./coach-view";
+import { LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
 import { SwimPlanCard } from "./SwimPlanCard";
 import { SwimProgressionCard } from "./SwimProgressionCard";
 import { SwimResultCard, toggleEffort } from "./SwimResultCard";
@@ -135,16 +137,22 @@ describe("CoachThread", () => {
 
   it("draws a swimming plan and the coach's questions about one, under the coach's orb, and the plan is decided through the thread's handlers", () => {
     const items = [{ kind: "swim" as const, id: "s1", swim: swimPlanFixture() }, { kind: "swim-ask" as const, id: "a1", ask: swimAskFixture() }];
-    const html = renderToStaticMarkup(<CoachThread handlers={handlers} items={items} />);
+    const html = renderToStaticMarkup(<CoachThread handlers={{ ...handlers, onSwimAnswer: noop }} items={items} />);
     expect(html).toContain('data-testid="coach-swim"');
     expect(html).toContain('data-testid="coach-swim-accept"');
     expect(html).toContain('data-testid="coach-swim-ask"');
-    expect(count(html, 'data-testid="coach-swim-answer"')).toBe(2);
+    // The questions about how they swim are one form, with one button.
+    expect(count(html, 'data-testid="coach-swim-form"')).toBe(1);
+    expect(count(html, 'data-testid="coach-swim-send"')).toBe(1);
+    expect(count(html, 'data-testid="coach-swim-field"')).toBe(swimAskFixture().questions.length);
+    expect(html).not.toContain("coach-swim-answer");
     expect(count(html, 'data-state="idle"')).toBeGreaterThanOrEqual(2);
-    // Without a way to reply the questions have no button.
+    // Without a way to answer the questions are shown, with no form and no button.
     const quiet = renderToStaticMarkup(<CoachThread handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop }} items={items} />);
     expect(quiet).toContain('data-testid="coach-swim-ask"');
+    expect(quiet).not.toContain("coach-swim-form");
     expect(quiet).not.toContain("coach-swim-answer");
+    expect(count(quiet, 'data-testid="coach-swim-question"')).toBe(swimAskFixture().questions.length);
   });
 
   it("takes an accepted week or swimming plan back through the thread's handler, for the card it is on, and offers nothing without one", () => {
@@ -723,24 +731,81 @@ describe("SwimAskCard", () => {
     const element = node as { props?: { children?: unknown; "data-testid"?: string } };
     return [...(element.props?.["data-testid"] === testid ? [element] : []), ...find(element.props?.children, testid)];
   };
+  const own = swimAskView(["Which days can you swim?", "Is the pool open on Sundays?"]);
 
-  it("asks each question the coach had, with a button to answer it that says which one", () => {
-    const ask = swimAskFixture();
+  it("asks a question of the coach's own with a button to answer it that says which one", () => {
     const answered: string[] = [];
-    const tree = SwimAskCard({ ask, onAnswer: (id) => answered.push(id) });
+    const tree = SwimAskQuestions({ questions: own.questions, onAnswer: (id) => answered.push(id) });
     const buttons = find(tree, "coach-swim-answer");
-    expect(buttons).toHaveLength(ask.questions.length);
+    expect(buttons).toHaveLength(own.questions.length);
     (buttons[1] as { props: { onClick: () => void } }).props.onClick();
-    expect(answered).toEqual([ask.questions[1]!.id]);
-    const html = renderToStaticMarkup(<SwimAskCard ask={ask} onAnswer={noop} />);
-    expect(count(html, 'data-testid="coach-swim-question"')).toBe(ask.questions.length);
-    for (const question of ask.questions) expect(html).toContain(question.text);
+    expect(answered).toEqual([own.questions[1]!.id]);
+    const html = renderToStaticMarkup(<SwimAskCard ask={own} onAnswer={noop} />);
+    expect(count(html, 'data-testid="coach-swim-question"')).toBe(own.questions.length);
+    expect(count(html, 'data-testid="coach-swim-answer"')).toBe(own.questions.length);
+    expect(html).not.toContain("coach-swim-form");
+    for (const question of own.questions) expect(html).toContain(question.text);
   });
 
   it("shows the questions without a button where the athlete cannot reply", () => {
-    const html = renderToStaticMarkup(<SwimAskCard ask={swimAskFixture()} />);
-    expect(count(html, 'data-testid="coach-swim-question"')).toBe(2);
+    const html = renderToStaticMarkup(<SwimAskCard ask={own} />);
+    expect(count(html, 'data-testid="coach-swim-question"')).toBe(own.questions.length);
     expect(html).not.toContain("coach-swim-answer");
+  });
+
+  it("is one form for the questions about how they swim: the distance with its unit, and strokes, equipment and level to choose, sent with one button that waits until each has an answer", () => {
+    const html = renderToStaticMarkup(<SwimAskCard ask={swimAskFixture()} onSend={noop} />);
+    expect(count(html, "<form")).toBe(1);
+    expect(count(html, 'data-testid="coach-swim-field"')).toBe(4);
+    expect(html).toContain('data-testid="coach-swim-distance"');
+    for (const label of ["Freestyle", "Backstroke", "Breaststroke", "Butterfly", "Kickboard", "Pull buoy", "Fins", "Paddles", "Snorkel", "None", "Beginner", "Returning after a break", "Regular", "Trained", "lengths"]) expect(html, label).toContain(`>${label}</button>`);
+    // The distance is in metres until the athlete says otherwise, and nothing else is chosen.
+    expect(count(html, 'aria-pressed="true"')).toBe(1);
+    expect(html).toMatch(/data-testid="coach-swim-send"[^>]*disabled/);
+    expect(html).not.toContain("coach-swim-answer");
+  });
+
+  it("is only the fields of the questions that were asked, and the coach's own questions beside them keep their buttons", () => {
+    const some = swimAskView([STROKES_QUESTION, LEVEL_QUESTION, "Which days can you swim?"]);
+    const html = renderToStaticMarkup(<SwimAskCard ask={some} onSend={noop} onAnswer={noop} />);
+    expect(count(html, 'data-testid="coach-swim-field"')).toBe(2);
+    expect(html).not.toContain("coach-swim-distance");
+    expect(html).toContain('data-field="strokes"');
+    expect(html).toContain('data-field="level"');
+    expect(html).not.toContain('data-field="equipment"');
+    expect(count(html, 'data-testid="coach-swim-answer"')).toBe(1);
+  });
+
+  it("takes a choice in when it is tapped and out when it is tapped again", () => {
+    expect(toggleIn([], "fins")).toEqual(["fins"]);
+    expect(toggleIn(["fins"], "paddles")).toEqual(["fins", "paddles"]);
+    expect(toggleIn(["fins", "paddles"], "fins")).toEqual(["paddles"]);
+  });
+
+  it("makes none of the equipment exclusive: it clears the items, an item clears it, and taking out the last item chooses nothing", () => {
+    expect(toggleEquipment(null, "none")).toEqual([]);
+    expect(toggleEquipment(["fins", "snorkel"], "none")).toEqual([]);
+    expect(toggleEquipment([], "none")).toBeNull();
+    expect(toggleEquipment([], "fins")).toEqual(["fins"]);
+    expect(toggleEquipment(null, "fins")).toEqual(["fins"]);
+    expect(toggleEquipment(["fins", "snorkel"], "fins")).toEqual(["snorkel"]);
+    expect(toggleEquipment(["fins"], "fins")).toBeNull();
+  });
+
+  it("reads how far they swim as a figure of more than 0 and under 10 000 with at most two decimals, a comma being a decimal point", () => {
+    for (const [typed, amount] of [["800", 800], [" 800 ", 800], ["16", 16], ["1,5", 1.5], ["1.25", 1.25], ["9999", 9999], ["0.5", 0.5]] as const) expect(amountOf(typed), typed).toBe(amount);
+    for (const typed of ["", "0", "0.0", "-5", "abc", "800 m", "1.234", "10000", "1e3", "8 00", "."]) expect(amountOf(typed), typed).toBeNull();
+  });
+
+  it("sends nothing until every question has an answer, and then what was chosen for the questions that were asked", () => {
+    const all = ["distance", "strokes", "equipment", "level"] as const;
+    const full = { distance: "800", unit: "yd", strokes: ["freestyle", "backstroke"], equipment: [], level: "regular" } as const;
+    expect(answerOf(all, { ...full, strokes: [...full.strokes], equipment: [] })).toEqual({ distance: { amount: 800, unit: "yd" }, strokes: ["freestyle", "backstroke"], equipment: [], level: "regular" });
+    expect(answerOf(all, NO_CHOICES)).toBeNull();
+    for (const missing of [{ distance: "" }, { strokes: [] }, { equipment: null }, { level: null }]) expect(answerOf(all, { ...full, strokes: [...full.strokes], equipment: [], ...missing } as never), JSON.stringify(missing)).toBeNull();
+    // What was not asked is not needed, and is not sent.
+    expect(answerOf(["level"], { ...NO_CHOICES, strokes: ["freestyle"], level: "trained" })).toEqual({ level: "trained" });
+    expect(answerOf(["strokes", "equipment"], { ...NO_CHOICES, strokes: ["fins" as never], equipment: ["fins"] })).toEqual({ strokes: ["fins"], equipment: ["fins"] });
   });
 });
 
@@ -1075,8 +1140,13 @@ describe("CoachLive", () => {
     expect(accepted).not.toContain('data-testid="coach-swim-accept"');
     expect(accepted).toContain("Accepted");
     const asked = live({ thread: [{ kind: "swim-ask", id: "a1", ask: swimAskFixture() }] });
-    expect(count(asked, 'data-testid="coach-swim-question"')).toBe(2);
-    expect(count(asked, 'data-testid="coach-swim-answer"')).toBe(2);
+    // The questions about how they swim are one form, and have no Answer button.
+    expect(count(asked, 'data-testid="coach-swim-form"')).toBe(1);
+    expect(count(asked, 'data-testid="coach-swim-field"')).toBe(swimAskFixture().questions.length);
+    expect(asked).not.toContain("coach-swim-answer");
+    const own = live({ thread: [{ kind: "swim-ask", id: "a1", ask: swimAskView(["Which days can you swim?"]) }] });
+    expect(count(own, 'data-testid="coach-swim-answer"')).toBe(1);
+    expect(own).not.toContain("coach-swim-form");
   });
 
   it("shows a change from what was kept, open to apply, and one that was applied without the choice", () => {

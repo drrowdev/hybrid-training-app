@@ -1,6 +1,6 @@
 import { SWIM_GENERATOR_VERSION } from "@hta/engine";
 import type { StoredSwimPlan } from "./reply-store";
-import { previewDigestOf, setupFactsOf, storedPreviewOf, swimFactsOf, swimFormOf, type SwimChoice } from "./swim-choice";
+import { completeSwimFacts, previewDigestOf, setupFactsOf, storedPreviewOf, swimFactsOf, swimFormOf, type SwimChoice } from "./swim-choice";
 import { offlinePreview } from "./swim-offline";
 
 export const SWIM_WORDS = "I can swim 400 m without stopping.";
@@ -11,8 +11,15 @@ export const SWIM_WORDS = "I can swim 400 m without stopping.";
 export async function storedSwimPlan(over: Partial<StoredSwimPlan> = {}, options: { sameDay?: readonly { date: string; title: string }[]; choice?: Partial<SwimChoice>; start?: string; replaces?: { id: string; endedOn: string } } = {}): Promise<StoredSwimPlan> {
   const start = options.start ?? "2027-01-18";
   const choice: SwimChoice = { weekdays: [2, 5], sessionMinutes: 45, weeks: 3, goal: "technique", reasons: ["Two swims of 45 minutes against the season's 90 minutes a week."], ...options.choice };
-  const stated = { comfortableMetres: { value: 400, from: SWIM_WORDS } };
-  const facts = { ...swimFactsOf(stated, 25), comfortableMetres: stated.comfortableMetres };
+  const stated = {
+    comfortableMetres: { value: 400, from: SWIM_WORDS },
+    strokes: { value: ["freestyle" as const], from: "I swim freestyle." },
+    equipment: { value: [], from: "None" },
+    experience: { value: "regular" as const, from: "I'm a regular swimmer." },
+  };
+  const complete = completeSwimFacts(swimFactsOf(stated, 25));
+  if (!("facts" in complete)) throw new Error("the fixture's facts are not complete");
+  const facts = complete.facts;
   const form = swimFormOf(choice, facts, start, options.replaces?.id);
   const previewed = await offlinePreview(options.sameDay ?? [])(form);
   if (!previewed.ok) throw new Error(`not previewed: ${previewed.reason}`);

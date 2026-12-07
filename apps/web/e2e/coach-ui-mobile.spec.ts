@@ -387,15 +387,30 @@ test.describe("@mobile coach page", () => {
     }).toPass({ timeout: 5_000 });
   });
 
-  test("the questions the coach asks about the swims can be answered with a thumb, and an answer quotes its question", async ({ page }) => {
+  test("the questions about how they swim are one form that can be filled with a thumb: nothing is sent until each has an answer, and sending takes the card away", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");
     await expect(ask).toBeVisible();
+    await expect(ask.getByTestId("coach-swim-field")).toHaveCount(4);
     await expect(async () => expect(await faults(page, "coach-swim-ask")).toEqual([])).toPass({ timeout: 5_000 });
-    const answer = ask.getByTestId("coach-swim-answer").nth(1);
-    await until(() => answer.click(), () => expect(page.getByTestId("coach-quote")).toBeVisible({ timeout: 1_000 }));
-    await expect(page.getByTestId("coach-quote")).toContainText("Which strokes do you swim");
-    await expect(page.getByLabel("Message to your coach")).toBeFocused();
+    const send = ask.getByTestId("coach-swim-send");
+    await expect(send).toBeDisabled();
+    const chip = (name: string) => ask.getByRole("button", { name, exact: true });
+    await until(() => chip("Freestyle").click(), () => expect(chip("Freestyle")).toHaveAttribute("aria-pressed", "true", { timeout: 1_000 }));
+    await chip("Freestyle").click();
+    await chip("Breaststroke").click();
+    await ask.getByTestId("coach-swim-distance").fill("16");
+    await chip("lengths").click();
+    await chip("Regular").click();
+    // Everything but the equipment is answered, so there is nothing to send yet.
+    await expect(send).toBeDisabled();
+    await chip("Fins").click();
+    await expect(send).toBeEnabled();
+    await chip("None").click();
+    await expect(chip("Fins")).toHaveAttribute("aria-pressed", "false");
+    await expect(send).toBeEnabled();
+    await expect(async () => expect(await faults(page, "coach-swim-ask")).toEqual([])).toPass({ timeout: 5_000 });
+    await until(() => send.click(), () => expect(ask).toHaveCount(0, { timeout: 1_000 }));
   });
 
   test("the week's button and the note's sit in one row on a small phone, and the week it makes holds the swim plan, which opens without running off the side", async ({ page }) => {

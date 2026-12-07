@@ -17,10 +17,11 @@ import { prepareModelPayload } from "./outbound";
 import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type SpendLedger } from "./provider";
 import { basisOf } from "./reply";
 import type { ReplyStore, StoredSwimPlan } from "./reply-store";
-import { checkSwimDraft, COMFORTABLE_QUESTION, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, type SwimForm } from "./swim-choice";
+import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, type SwimForm } from "./swim-choice";
 import { currentPoolFromExport, recentSwimsFromExport } from "./swim-facts";
 import { statedTexts } from "./swim-stated";
 import { numbersNotGiven } from "./weekly-note";
+import { carriedToThisWeek } from "./week-in-progress";
 import { runDaysOf } from "./week-layout";
 import type { Ask } from "./week-run";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
@@ -62,7 +63,7 @@ const askedBefore = (kept: readonly { ask: readonly string[] }[]): string[] => k
  */
 export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> {
   const started = Date.now();
-  const state = await deps.store.state();
+  let state = await deps.store.state();
   if (!state) return { status: 404, body: { kind: "no_coach" } };
   if (!state.shared) return { status: 200, body: { kind: "stopped", reason: "not_shared" } };
 
@@ -78,6 +79,11 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
   const today = exportDay(exported.payload);
   if (!today) return { status: 200, body: { kind: "stopped", reason: "no_date" } };
+
+  // A plan an earlier note moved past the week in progress is brought back to it before the swims are planned, so that the plan's first week is the week in progress.
+  const carried = await carriedToThisWeek({ store: deps.store, state, raw: exported.payload, today, readExport: deps.readExport, ...(deps.freshen ? { freshen: deps.freshen } : {}), ...(deps.timezone ? { timezone: deps.timezone } : {}) });
+  if (carried) state = carried;
+  if (!state.roadmap) return { status: 200, body: { kind: "stopped", reason: "no_roadmap" } };
 
   const head = headOf(state.roadmap.roadmap);
   const start = swimStartOf(today);
@@ -194,9 +200,10 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       await deps.replies.keepCost(costUsd, "swim").catch(() => undefined);
       return { status: 200, body: { kind: "refused" } };
     }
-    // How far they can swim without stopping is what the first main set rests on, and the module will not make a plan without it: it is theirs to tell, and is asked for when they have not.
-    if (checked.facts.comfortableMetres === null) return await keepQuestions([COMFORTABLE_QUESTION]);
-    const facts = { ...checked.facts, comfortableMetres: checked.facts.comfortableMetres };
+    // The swimming module needs how far they swim without stopping, their strokes, their equipment and their level, and none has a default: each they have not said is asked for, all in one go.
+    const complete = completeSwimFacts(checked.facts);
+    if ("ask" in complete) return await keepQuestions(complete.ask);
+    const facts = complete.facts;
     // The module makes no pool plan from less than one length without stopping: that is said, and is not retried as a plan that could not be made.
     if (facts.comfortableMetres.value < poolM) {
       await deps.replies.keepCost(costUsd, "swim").catch(() => undefined);

@@ -16,6 +16,7 @@ import {
   spendPct,
   splitWords,
   swimAskView,
+  swimAnswerOutcomeOf,
   swimFirstOf,
   planTheWeek,
   swimOutcomeOf,
@@ -49,6 +50,7 @@ type MovementRowViewRole = MovementRowView["role"];
 import type { WeekLayout } from "@/lib/coach/week-layout";
 import type { CoachPart } from "@/lib/coach/session-parts";
 import type { DoneSession } from "@/lib/coach/done-before";
+import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
 import type { StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { Block } from "@/lib/coach/block";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
@@ -405,10 +407,22 @@ describe("the swimming plan as the card shows it", () => {
     expect(stored.reasons).toEqual(["One.", "Two."]);
   });
 
-  it("gives each question an id of its own, in the order asked", () => {
-    expect(swimAskView(["How far can you swim without stopping?", "Which strokes do you swim?"])).toEqual({
-      questions: [{ id: "q0", text: "How far can you swim without stopping?" }, { id: "q1", text: "Which strokes do you swim?" }], status: "open",
+  it("gives each question an id of its own, in the order asked, and says which of the form's questions it is", () => {
+    expect(swimAskView(["Which days can you swim?", STROKES_QUESTION])).toEqual({
+      questions: [{ id: "q0", text: "Which days can you swim?" }, { id: "q1", text: STROKES_QUESTION, field: "strokes" }], status: "open",
     });
+    expect(swimAskView([COMFORTABLE_QUESTION, STROKES_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION]).questions.map((question) => question.field)).toEqual(["distance", "strokes", "equipment", "level"]);
+  });
+});
+
+describe("what the page does with the answer to the form about how they swim", () => {
+  it("goes on planning when the answers were kept, and says in a line what stopped it when they were not", () => {
+    expect(swimAnswerOutcomeOf(200, { kind: "kept" })).toEqual({ kept: true, notice: null });
+    expect(swimAnswerOutcomeOf(401, { kind: "signed_out" })).toEqual({ kept: false, notice: { tone: "warn", text: "Sign in again." } });
+    expect(swimAnswerOutcomeOf(404, { kind: "no_coach" })).toEqual({ kept: false, notice: { tone: "warn", text: "There's no coach here." } });
+    for (const [status, body] of [[400, { kind: "invalid" }], [200, { kind: "failed" }], [200, { kind: "stopped" }], [500, null]] as const) {
+      expect(swimAnswerOutcomeOf(status, body), JSON.stringify(body)).toEqual({ kept: false, notice: { tone: "warn", text: "Couldn't save that. Try again." } });
+    }
   });
 });
 

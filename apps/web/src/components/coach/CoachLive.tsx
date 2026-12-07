@@ -9,7 +9,8 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, editOutcomeOf, outcomeOf, planTheWeek, replyOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
+import { applyOutcomeOf, editOutcomeOf, outcomeOf, planTheWeek, replyOutcomeOf, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
+import type { SwimAnswer } from "@/lib/coach/swim-questions";
 import { liveThread, type LiveNotice } from "./live-thread";
 
 /** How often the page asks for what the coach has kept while a note is being written and this device did not ask for it. */
@@ -180,6 +181,22 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     if (outcome.refresh) refresh();
   };
 
+  // The coach's questions about how they swim are answered in one form: the answers are kept as their words, and the week they were asked for goes on being planned, with the swimming plan first.
+  const swimAnswer = async (answer: SwimAnswer): Promise<void> => {
+    setNotice(null);
+    const kept = await post("/api/coach/swim/answer", answer);
+    const outcome = swimAnswerOutcomeOf(kept.status, kept.body);
+    if (!outcome.kept) {
+      if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+      return;
+    }
+    setPlanning(true);
+    const planned = await planTheWeek({ swimFirst: true, resumes: model.resumes, post });
+    setPlanning(false);
+    if (planned.notice) say(planned.notice.tone, planned.notice.text);
+    refresh();
+  };
+
   const notNow = (proposalId: string): void => {
     setClosed((current) => new Map(current).set(proposalId, "dismissed"));
     dismissCoachReply(proposalId).then(refresh, () => {
@@ -214,6 +231,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onSwimEffort: (planId, week, rpe) => swimProgression(swimProgressionRequestOf({ action: "effort", planId, week, rpe })),
         onSwimEffortSkip: (planId, week) => swimProgression(swimProgressionRequestOf({ action: "skip", planId, week })),
         onSwimDecide: (planId, proposalId, choice) => swimProgression(swimProgressionRequestOf({ action: choice, planId, proposalId })),
+        onSwimAnswer: swimAnswer,
         onDismissSuggestion: (noteId) => {
           setDismissed((current) => new Set(current).add(noteId));
           void dismissCoachSuggestion(noteId);

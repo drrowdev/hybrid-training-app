@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { parseSetupForm } from "@/lib/swim/forms";
 import { offlinePreview } from "./swim-offline";
 import {
-  checkSwimDraft, formDataOf, metresOfTotal, parseSwimReply, previewDigestOf, previewLinesOf, SWIM_DEFAULTS, SWIM_PLAN_SYSTEM, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFactsOf, swimFormOf, swimPlanBrief, swimStartOf,
-  type SwimChoice, type SwimCheckInput, type SwimDraft,
+  checkSwimDraft, COMFORTABLE_QUESTION, completeSwimFacts, EQUIPMENT_QUESTION, formDataOf, LEVEL_QUESTION, metresOfTotal, parseSwimReply, previewDigestOf, previewLinesOf, SWIM_PLAN_SYSTEM, setupFactsOf, smallerThanRecent, STROKES_QUESTION, storedPreviewOf, swimFactsOf, swimFormOf, swimPlanBrief, swimStartOf,
+  type CompleteSwimFacts, type SwimChoice, type SwimCheckInput, type SwimDraft,
 } from "./swim-choice";
 
 const choice = (over: Partial<SwimChoice> = {}): SwimChoice => ({ weekdays: [2, 5], sessionMinutes: 45, weeks: 6, goal: "technique", reasons: ["Why."], ...over });
@@ -71,13 +71,23 @@ describe("what the plan is held to", () => {
     expect(checked({ sessionMinutes: 30 }, FOUR_HUNDRED, { sessionLimits: [{ modality: "swim", maxMinutes: 30 }] }).ok).toBe(true);
   });
 
-  it("takes the facts the athlete's own words say, and the named defaults for the rest, which it says are assumed; how far they swim without stopping has no default", () => {
+  it("takes the facts the athlete's own words say and nothing for the rest: none of them has a default, and each that is not said is asked for", () => {
     const stated = checkSwimDraft(draft({}, { ...FOUR_HUNDRED, strokes: { value: ["freestyle", "breaststroke"], from: "I swim freestyle and breaststroke." }, equipment: { value: ["fins"], from: "I don't have fins." } }), input({ texts: ["I can swim 400 m without stopping.", "I swim freestyle and breaststroke.", "I don't have fins."] }));
-    expect(stated).toMatchObject({ ok: true, facts: { comfortableMetres: { value: 400 }, strokes: { value: ["freestyle", "breaststroke"], basis: "stated" }, equipment: { value: SWIM_DEFAULTS.equipment, basis: "assumed" }, experience: { value: SWIM_DEFAULTS.experience, basis: "assumed" } } });
+    expect(stated).toMatchObject({ ok: true, facts: { comfortableMetres: { value: 400 }, strokes: { value: ["freestyle", "breaststroke"], basis: "stated" }, equipment: null, experience: null } });
     const unknown = checkSwimDraft(draft(), input());
-    expect(unknown).toMatchObject({ ok: true, facts: { comfortableMetres: null } });
+    expect(unknown).toMatchObject({ ok: true, facts: { comfortableMetres: null, strokes: null, equipment: null, experience: null } });
     // Words that are not theirs are not a fact of theirs.
     expect(checkSwimDraft(draft({}, { comfortableMetres: { value: 800, from: "I can swim 800 m without stopping." } }), input())).toMatchObject({ ok: true, facts: { comfortableMetres: null } });
+  });
+
+  it("asks for each of the four facts the athlete has not said, in one go and in this order, and goes on once they are all said", () => {
+    const said = { comfortableMetres: { value: 400, from: "x" }, strokes: { value: ["freestyle" as const], from: "x" }, equipment: { value: [], from: "x" }, experience: { value: "regular" as const, from: "x" } };
+    expect(completeSwimFacts(swimFactsOf({}, 25))).toEqual({ ask: [COMFORTABLE_QUESTION, STROKES_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION] });
+    for (const [left, question] of [["comfortableMetres", COMFORTABLE_QUESTION], ["strokes", STROKES_QUESTION], ["equipment", EQUIPMENT_QUESTION], ["experience", LEVEL_QUESTION]] as const) {
+      const without = Object.fromEntries(Object.entries(said).filter(([key]) => key !== left));
+      expect(completeSwimFacts(swimFactsOf(without, 25)), left).toEqual({ ask: [question] });
+    }
+    expect(completeSwimFacts(swimFactsOf(said, 25))).toMatchObject({ facts: { poolM: 25, comfortableMetres: { value: 400 }, strokes: { value: ["freestyle"] }, equipment: { value: [] }, experience: { value: "regular" } } });
   });
 
   it("says, and does not refuse for, the swims on days they said they cannot train, with their dates", () => {
@@ -123,7 +133,9 @@ describe("what the plan is held to", () => {
 });
 
 describe("what the swimming module is asked", () => {
-  const facts = (poolM: number) => ({ ...swimFactsOf({ comfortableMetres: { value: 400, from: "x" } }, poolM), comfortableMetres: { value: 400, from: "x" } });
+  const facts = (poolM: number): CompleteSwimFacts => ({
+    poolM, comfortableMetres: { value: 400, from: "x" }, strokes: { value: ["freestyle"], basis: "stated" }, equipment: { value: [], basis: "stated" }, experience: { value: "regular", basis: "stated" },
+  });
 
   it("is the module's own setup form, and the module's own parser reads it: the pools it names, a 25-yard pool and any other length", () => {
     for (const [poolM, expected] of [[25, { numerator: 25, unit: "m" }], [50, { numerator: 50, unit: "m" }], [22.9, { unit: "yd" }], [33.3, { numerator: 333, denominator: 10, unit: "m" }]] as const) {
@@ -143,8 +155,8 @@ describe("what the swimming module is asked", () => {
   });
 
   it("carries the goal, the level, the strokes and the equipment the facts hold, and how far they swim without stopping in whole lengths", () => {
-    const full = { ...facts(25), strokes: { value: ["freestyle", "backstroke"] as const, basis: "stated" as const }, equipment: { value: ["pull_buoy", "fins"] as const, basis: "stated" as const }, experience: { value: "trained" as const, basis: "stated" as const } };
-    const parsed = parseSetupForm(formDataOf(swimFormOf(choice({ goal: "endurance" }), { ...full, strokes: { ...full.strokes, value: [...full.strokes.value] }, equipment: { ...full.equipment, value: [...full.equipment.value] } }, "2027-01-18")));
+    const full: CompleteSwimFacts = { ...facts(25), strokes: { value: ["freestyle", "backstroke"], basis: "stated" }, equipment: { value: ["pull_buoy", "fins"], basis: "stated" }, experience: { value: "trained", basis: "stated" } };
+    const parsed = parseSetupForm(formDataOf(swimFormOf(choice({ goal: "endurance" }), full, "2027-01-18")));
     expect(parsed.setup).toMatchObject({ goal: "endurance", experience: "trained", knownStrokes: ["freestyle", "backstroke"], equipment: ["pull_buoy", "fins"], recentComfortableLengths: 16 });
   });
 
@@ -176,17 +188,23 @@ describe("what the swimming module is asked", () => {
 });
 
 describe("what the card says", () => {
+  const completed = (stated: Parameters<typeof swimFactsOf>[0]): CompleteSwimFacts => {
+    const complete = completeSwimFacts(swimFactsOf(stated, 25));
+    if (!("facts" in complete)) throw new Error("not complete");
+    return complete.facts;
+  };
+
   it("is one line to a fact with what it rests on, and a distance without stopping that is theirs in their words", () => {
-    const stocked = swimFactsOf({ comfortableMetres: { value: 400, from: "I can swim 400 m without stopping." }, equipment: { value: ["pull_buoy", "fins", "kickboard"], from: "I have a pull buoy, fins and a kickboard." } }, 25);
-    expect(setupFactsOf({ ...stocked, comfortableMetres: stocked.comfortableMetres }, (metres) => `${metres} m`)[3]).toEqual({ label: "Equipment", value: "Pull buoy, Fins, Kickboard", basis: "stated", from: "I have a pull buoy, fins and a kickboard." });
-    const facts = swimFactsOf({ comfortableMetres: { value: 100, from: "at least 100 m with flip turns" }, strokes: { value: ["freestyle", "breaststroke"], from: "I swim freestyle and breaststroke." } }, 25);
-    const lines = setupFactsOf({ ...facts, comfortableMetres: facts.comfortableMetres }, (metres) => `${metres} m`);
+    const stocked = completed({ comfortableMetres: { value: 400, from: "I can swim 400 m without stopping." }, strokes: { value: ["freestyle"], from: "I swim freestyle." }, experience: { value: "regular", from: "I'm a regular swimmer." }, equipment: { value: ["pull_buoy", "fins", "kickboard"], from: "I have a pull buoy, fins and a kickboard." } });
+    expect(setupFactsOf(stocked, (metres) => `${metres} m`)[3]).toEqual({ label: "Equipment", value: "Pull buoy, Fins, Kickboard", basis: "stated", from: "I have a pull buoy, fins and a kickboard." });
+    const facts = completed({ comfortableMetres: { value: 100, from: "at least 100 m with flip turns" }, strokes: { value: ["freestyle", "breaststroke"], from: "I swim freestyle and breaststroke." }, equipment: { value: [], from: "None" }, experience: { value: "beginner", from: "Beginner" } });
+    const lines = setupFactsOf(facts, (metres) => `${metres} m`);
     expect(lines).toEqual([
       { label: "Pool", value: "25 m", basis: "record" },
       { label: "Without stopping", value: "100 m", basis: "stated", from: "at least 100 m with flip turns" },
       { label: "Strokes", value: "Freestyle, Breaststroke", basis: "stated", from: "I swim freestyle and breaststroke." },
-      { label: "Equipment", value: "None", basis: "assumed" },
-      { label: "Level", value: "Regular swimmer", basis: "assumed" },
+      { label: "Equipment", value: "None", basis: "stated", from: "None" },
+      { label: "Level", value: "Beginner", basis: "stated", from: "Beginner" },
     ]);
   });
 
@@ -260,7 +278,7 @@ describe("what the coach is given of the swimming plan", () => {
 
   it("tells the coach to ask when it cannot choose, never to guess what they can swim, and to quote what they told it", () => {
     expect(SWIM_PLAN_SYSTEM).toMatch(/you never write a swim/);
-    expect(SWIM_PLAN_SYSTEM).toMatch(/with the unit \(metres or pool lengths, not laps\), when it is not in memory/);
+    expect(SWIM_PLAN_SYSTEM).toMatch(/Do not ask for the facts above \(how far they can swim without stopping, strokes, equipment, level\): the application asks for each of them that is not in what they told you/);
     expect(SWIM_PLAN_SYSTEM).toMatch(/reply \{"ask"/);
     expect(SWIM_PLAN_SYSTEM).toMatch(/with from a quote copied exactly/);
     expect(SWIM_PLAN_SYSTEM).toMatch(/Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given/);
