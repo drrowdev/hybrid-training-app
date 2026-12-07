@@ -6,7 +6,7 @@ import type { StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
 import type { ToldRun } from "@/lib/coach/told-runs";
-import type { WeekAccount } from "@/lib/coach/week-account";
+import type { KeptWhy } from "@/lib/coach/week-account";
 import type { WeekLayout } from "@/lib/coach/week-layout";
 import { logWarnings, type WorkoutLog } from "@/lib/coach/workout-log";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
@@ -235,23 +235,20 @@ export const weekBlock: Block = {
   lifts: ["bench-press-flat", "back-squat-high-bar"],
 };
 
-/** A taper week with an event in it: the coach's words for the phase, the figures against the usual week, and two modalities the plan came to less of than the coach asked. */
-export const weekAccountFixture: WeekAccount = {
-  kind: "taper", race: true, total: 335, usual: 255,
+/** A taper week with an event in it, as the card says it: the kind of week, the coach's words for the phase, and the coach's reasons for this week in plain words. */
+export const weekWhyFixture: KeptWhy = {
+  kind: "taper",
   objective: "Keep a brief reminder of station pace and remove work likely to leave your legs sore. A short taper fits a B race: freshness matters, particularly with Saturday's Runna run still in place.",
-  protect: ["hyrox"],
-  event: { name: "HYROX Mens Doubles Open", date: "2026-12-06", priority: "B", inWeek: true },
-  lines: [
-    { modality: "strength", minutes: 50, usual: 95, setElsewhere: 0, asked: 75, because: ["easier"] },
-    { modality: "run", minutes: 60, usual: 45, setElsewhere: 58, asked: null, because: [] },
-    { modality: "hyrox", minutes: 40, usual: 20, setElsewhere: 0, asked: null, because: [] },
-    { modality: "swim", minutes: 55, usual: 40, setElsewhere: 0, asked: 80, because: ["ramp", "held"] },
-    { modality: "mobility", minutes: 75, usual: 55, setElsewhere: 75, asked: null, because: [] },
-  ],
+  event: { name: "HYROX Mens Doubles Open", date: "2026-12-06", inWeek: true },
 };
+const WHY_REASONS = [
+  "Your race is on Sunday, so this week is lighter and sharper: the sessions get shorter and you arrive fresh.",
+  "Your lifts are two shorter sessions. I'd planned a bigger week, but you trained 131 minutes last week, so I'm not taking you straight back up to a full one. The class and your Runna runs stay as they are.",
+  "Swimming is 55 minutes rather than the 80 I wanted, for the same reason.",
+];
 
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false, block = false, why = false): WeekLayoutView =>
-  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}), ...(why ? { account: weekAccountFixture } : {}), ...(swimPlan ? { swim: swimPlanFixture(status === "accepted" ? "accepted" : "open") } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+  weekLayoutView(why ? { ...weekLayout(held, swimPlan), reasons: WHY_REASONS } : weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}), ...(why ? { why: weekWhyFixture } : {}), ...(swimPlan ? { swim: swimPlanFixture(status === "accepted" ? "accepted" : "open") } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 /** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
 export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {

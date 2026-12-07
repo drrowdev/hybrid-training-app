@@ -204,18 +204,17 @@ test.describe("@desktop coach page", () => {
     await until(() => card.getByTestId("coach-swim-progression-apply").click(), () => expect(card).toHaveCount(0, { timeout: 2_000 }));
   });
 
-  test("why the week is what it is sits above the days: the kind of week, the coach's words, the figures, and under each modality what the plan came to against what was asked", async ({ page }) => {
+  test("what kind of week it is sits above the days: the kind of week, the event, the coach's words for the phase and its reasons for this week, and nothing else", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week-why`);
     const why = page.getByTestId("coach-week-why");
     await expect(why).toBeVisible();
     await expect(why.getByTestId("coach-week-why-title")).toHaveText("Taper week");
-    await expect(why.getByTestId("coach-week-why-figures")).toHaveText("Plan 335 min · usual 255");
-    await expect(why.getByTestId("coach-week-why-event")).toContainText("is this week");
+    await expect(why.getByTestId("coach-week-why-event")).toHaveText("This week: HYROX Mens Doubles Open, Sun 6 Dec");
     await expect(why.getByTestId("coach-week-why-objective")).toContainText("station pace");
-    await expect(why.getByTestId("coach-week-why-evidence")).toContainText("Bosquet et al. 2007");
-    await expect(why.getByTestId("coach-week-why-row")).toHaveCount(5);
-    await expect(why.locator('[data-changed="true"]')).toHaveCount(2);
-    await expect(why.locator('[data-modality="swim"]').getByTestId("coach-week-why-note")).toContainText("Nielsen et al. 2014");
+    await expect(why.getByTestId("coach-layout-reason")).toHaveCount(3);
+    await expect(why.getByTestId("coach-layout-reason").first()).toContainText("race is on Sunday");
+    await expect(page.getByTestId("coach-week-why-rows")).toHaveCount(0);
+    await expect(page.getByTestId("coach-layout-reason")).toHaveCount(3);
     const a = (await why.boundingBox())!;
     const b = (await page.getByTestId("coach-layout-day").first().boundingBox())!;
     expect(a.y + a.height).toBeLessThanOrEqual(b.y + 0.5);

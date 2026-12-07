@@ -347,13 +347,13 @@ test.describe("@mobile coach page", () => {
     }).toPass({ timeout: 5_000 });
   });
 
-  test("why the week is what it is reads on a phone: nothing runs off the side of the section or the page, and what the plan came to against what was asked is said under its modality", async ({ page }) => {
+  test("what kind of week it is reads on a phone: nothing runs off the side of the section or the page", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week-why`);
     const why = page.getByTestId("coach-week-why");
     await why.scrollIntoViewIfNeeded();
     await expect(why).toBeVisible();
     await expect(why.getByTestId("coach-week-why-title")).toHaveText("Taper week");
-    await expect(why.getByTestId("coach-week-why-note")).toHaveCount(2);
+    await expect(why.getByTestId("coach-layout-reason")).toHaveCount(3);
     await expect(async () => {
       expect(await page.evaluate(() => {
         const found: string[] = [];

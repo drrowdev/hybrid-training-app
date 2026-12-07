@@ -265,20 +265,21 @@ describe("WeekLayoutCard", () => {
     expect(card("accepted", { swim: swimPlanFixture("accepted") })).toContain('data-testid="coach-layout-swim-plan"');
   });
 
-  it("draws why the week is what it is above the days: the kind of week, the coach's words, the figures, and each modality with what the plan came to against what was asked; and nothing of one when the plan kept none", () => {
-    const why = weekLayoutFixture("open", false, false, false, true).why!;
-    const html = card("open", { why });
+  it("says what kind of week it is above the days, with the event, the coach's words for the phase and its reasons for the week, and nothing but those; and with no such record the reasons stay below the days", () => {
+    const week = weekLayoutFixture("open", false, false, false, true);
+    const html = card("open", week);
     expect(html.indexOf('data-testid="coach-week-why"')).toBeGreaterThan(-1);
     expect(html.indexOf('data-testid="coach-week-why"')).toBeLessThan(html.indexOf('data-testid="coach-layout-day"'));
-    expect(html).toContain(why.title);
-    expect(html).toContain(why.figures);
-    expect(html).toContain(why.objective!.replace(/'/g, "&#x27;"));
-    expect(html).toContain(why.evidence!);
-    expect(count(html, 'data-testid="coach-week-why-row"')).toBe(why.rows.length);
-    expect(count(html, 'data-testid="coach-week-why-note"')).toBe(why.rows.filter((row) => row.note !== null).length);
-    expect(count(html, 'data-changed="true"')).toBe(why.rows.filter((row) => row.note !== null).length);
-    for (const absent of ["coach-week-why"]) expect(card("open")).not.toContain(absent);
-    expect(card("accepted", { why })).toContain('data-testid="coach-week-why"');
+    expect(html).toContain(week.why!.title);
+    expect(html).toContain(week.why!.event!);
+    expect(html).toContain(week.why!.objective!.replace(/'/g, "&#x27;"));
+    expect(count(html, 'data-testid="coach-layout-reason"')).toBe(week.reasons.length);
+    expect(html.lastIndexOf('data-testid="coach-layout-reason"')).toBeLessThan(html.indexOf('data-testid="coach-layout-day"'));
+    for (const absent of ["coach-week-why-rows", "coach-week-why-note", "coach-week-why-figures", "coach-week-why-evidence"]) expect(html).not.toContain(absent);
+    const bare = card("open");
+    expect(bare).not.toContain("coach-week-why");
+    expect(bare.indexOf('data-testid="coach-layout-reason"')).toBeGreaterThan(bare.indexOf('data-testid="coach-layout-day"'));
+    expect(card("accepted", { ...week })).toContain('data-testid="coach-week-why"');
   });
 
   it("draws the block the week is one of: its title, where the week is in it, its weeks by kind with this one marked, what rises and its lifts; and nothing of one when it is not", () => {

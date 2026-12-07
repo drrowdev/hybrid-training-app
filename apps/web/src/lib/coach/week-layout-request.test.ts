@@ -121,22 +121,68 @@ describe("laying out the coming week on request", () => {
     expect(spent(tables)).toEqual([{ costUsd: 0.08, for: "week" }]);
   });
 
-  it("keeps with the week what it is and what became of what the coach asked for it, from the plan as it stands, and not from the model: the same answer on another plan keeps another account", async () => {
+  it("keeps with the week what kind of week it is, the coach's words for the phase and the event, from the plan as it stands and not from the model: the same answer on another plan keeps another kind", async () => {
     const { deps, tables, store } = await setup();
     expect(await weekLayoutRequest(deps)).toEqual({ status: 200, body: { kind: "made" } });
     const head = headOf((await store.state())!.roadmap!.roadmap);
     const week = head.skeleton.weeks.find((entry) => entry.weekStart === WEEK)!;
-    const [item] = proposals(tables)[0]!["items"] as { account?: { kind: string; total: number; usual: number; lines: { modality: string; minutes: number }[] } }[];
-    expect(item!.account).toMatchObject({ kind: week.kind, total: week.total, usual: head.skeleton.baseline.total });
-    expect(item!.account!.lines.find((line) => line.modality === "strength")!.minutes).toBe(week.minutes.strength);
-    const other = await setup();
+    const [item] = proposals(tables)[0]!["items"] as { why?: { kind: string; objective: string | null; event: { date: string } | null } }[];
+    expect(item!.why).toMatchObject({ kind: week.kind });
+    expect(Object.keys(item!.why!).sort()).toEqual(["event", "kind", "objective"]);
+    const other = await setup({ reply: async () => result(answer({}, ["This is a taper week."])) });
     const state = (await other.store.state())!;
     const heads = state.roadmap!.roadmap;
     const changed = { ...heads, revisions: heads.revisions.map((revision, index, all) => (index === all.length - 1 ? { ...revision, skeleton: { ...revision.skeleton, weeks: revision.skeleton.weeks.map((entry) => (entry.weekStart === WEEK ? { ...entry, kind: "taper" as const } : entry)) } } : revision)) };
     await other.store.saveState({ intake, roadmap: { ...state.roadmap!, roadmap: changed }, shared: true });
     await weekLayoutRequest(other.deps);
-    const [kept] = proposals(other.tables)[0]!["items"] as { account?: { kind: string } }[];
-    expect(kept!.account!.kind).toBe("taper");
+    const [kept] = proposals(other.tables)[0]!["items"] as { why?: { kind: string } }[];
+    expect(kept!.why!.kind).toBe("taper");
+  });
+
+  it("tells the coach what kind of week it is, the athlete's usual week, and where the week has less than the season asked for, and asks it to say so in plain words without the application's terms or any study", async () => {
+    const { deps, briefOf, calls, store } = await setup();
+    await weekLayoutRequest(deps);
+    const head = headOf((await store.state())!.roadmap!.roadmap);
+    const brief = briefOf().training.week as BriefWeek & { usual?: { basis: string; minutes: Record<string, number> }; changes?: unknown[] };
+    expect(brief.usual).toEqual({ basis: "measured", minutes: expect.objectContaining({ strength: head.skeleton.baseline.strength }) });
+    expect(JSON.stringify(brief)).not.toMatch(/Nielsen|Bosquet|ramp/);
+    expect(calls[0]!.system).toMatch(/Never use the application's words/);
+    expect(calls[0]!.system).toMatch(/no studies, papers or guidelines by name/);
+  });
+
+  it("tells the coach where a week has less than the season asked for and refuses an explanation that is missing for it, even in a build week: varying only the recorded changes", async () => {
+    const withChanges = async (changed: boolean) => {
+      const context = await setup({ reply: async () => result(answer({}, [])) });
+      const state = (await context.store.state())!;
+      const heads = state.roadmap!.roadmap;
+      const edited = { ...heads, revisions: heads.revisions.map((revision, index, all) => (index === all.length - 1 ? { ...revision, reconciled: changed ? [{ weekStart: WEEK, modality: "strength" as const, proposed: 400, used: 100, because: "ramp" as const }] : [], skeleton: { ...revision.skeleton, weeks: revision.skeleton.weeks.map((entry) => (entry.weekStart === WEEK ? { ...entry, kind: "build" as const } : entry)) } } : revision)) };
+      await context.store.saveState({ intake, roadmap: { ...state.roadmap!, roadmap: edited }, shared: true });
+      return { context, result: await weekLayoutRequest(context.deps) };
+    };
+    const plain = await withChanges(false);
+    expect(plain.result.body).toEqual({ kind: "made" });
+    expect((plain.context.briefOf().training.week as BriefWeek)["changes"]).toBeUndefined();
+    const cut = await withChanges(true);
+    expect(cut.result.body).toEqual({ kind: "refused" });
+    expect((cut.context.briefOf().training.week as BriefWeek)["changes"]).toEqual([{ modality: "strength", asked: 400, inPlan: expect.any(Number), because: ["a week may be at most 30% above the larger of the last two weeks"] }]);
+  });
+
+  it("refuses a layout of a week that is not a plain build week and says nothing of why, and asks again with what was wrong; a build week with nothing changed may say nothing: varying only the week's kind", async () => {
+    const lighter = async (kind: "build" | "taper") => {
+      const context = await setup({ reply: async () => result(answer({}, [])) });
+      const state = (await context.store.state())!;
+      const heads = state.roadmap!.roadmap;
+      const edited = { ...heads, revisions: heads.revisions.map((revision, index, all) => (index === all.length - 1 ? { ...revision, reconciled: [], skeleton: { ...revision.skeleton, weeks: revision.skeleton.weeks.map((entry) => (entry.weekStart === WEEK ? { ...entry, kind } : entry)) } } : revision)) };
+      await context.store.saveState({ intake, roadmap: { ...state.roadmap!, roadmap: edited }, shared: true });
+      return { context, result: await weekLayoutRequest(context.deps) };
+    };
+    const plain = await lighter("build");
+    expect(plain.result.body).toEqual({ kind: "made" });
+    const taper = await lighter("taper");
+    expect(taper.result.body).toEqual({ kind: "refused" });
+    expect(taper.context.calls).toHaveLength(2);
+    expect(taper.context.calls[1]!.task).toContain("says nothing of what kind of week it is and why");
+    expect(proposals(taper.context.tables)).toEqual([]);
   });
 
   it("writes nothing to the athlete's programs, sessions or plan, and changes no state", async () => {

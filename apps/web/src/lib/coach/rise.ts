@@ -17,8 +17,6 @@ export const RISE_EVIDENCE = {
   /** A week no more than this multiple of the larger of the two weeks before it. */
   rail: 1.3,
   source: "Nielsen et al., J Orthop Sports Phys Ther 2014;44(10):739-747",
-  /** How the source is named where there is room for a few words. */
-  cite: "Nielsen et al. 2014",
   finding: "More than 30% over a 2-week period went with more distance-related injuries than under 10% in novice runners (hazard ratio 1.59, 95% CI 0.96 to 2.66, p = .07); overall injury rates did not differ, and 10% to 30% was no worse than under 10%.",
   limits: "Exploratory; novice runners and running distance only.",
   acuteChronic: {

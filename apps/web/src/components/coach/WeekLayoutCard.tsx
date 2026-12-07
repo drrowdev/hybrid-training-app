@@ -131,7 +131,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
         <h3 className={styles.heading}>{week.title}</h3>
         <span className={styles.total}><b>{week.total}</b> min</span>
       </header>
-      {week.why && <WeekWhy why={week.why} />}
+      {week.why && <WeekWhy why={week.why} reasons={week.reasons} />}
       {keys.length > 0 && (
         <div className={styles.tools}>
           <button type="button" className={styles.all} data-testid="coach-layout-toggle-all" onClick={() => setOpen(toggleAll(open, keys))}>
@@ -257,7 +257,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
 
       {week.swim && <SwimPlanSection swim={week.swim} />}
 
-      {week.reasons.length > 0 && (
+      {!week.why && week.reasons.length > 0 && (
         <div className={styles.reasons}>
           {week.reasons.map((reason, i) => <p key={i} data-testid="coach-layout-reason">{reason}</p>)}
         </div>

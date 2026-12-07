@@ -125,10 +125,10 @@ describe("taking an accepted week back out of the plan", () => {
     const done = { from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [{ modality: "strength" as const, minutes: 63 }] }] };
     const lastDone = { "bench-press-flat": { on: "2027-01-11", sets: 4, reps: 5, topKg: 77.5, heaviestKg: 80 } };
     const because = { athleteSaid: "I'm away that week.", coachSuggested: "Keep it light." };
-    const account = { kind: "taper" as const, race: false, total: 300, usual: 280, objective: "Ease off.", protect: [], event: null, lines: [{ modality: "strength" as const, minutes: 50, usual: 95, setElsewhere: 0, asked: 75, because: ["easier" as const] }] };
-    const id = await accepted({ block, done, lastDone, because, account });
+    const why = { kind: "taper" as const, objective: "Ease off.", event: null };
+    const id = await accepted({ block, done, lastDone, because, why });
     const again = await replies.weekProposal(returnedOf(await undoRequest(deps, { proposalId: id })));
-    expect(again).toMatchObject({ block, done, lastDone, because, account, detail: true, weekStart: WEEK });
+    expect(again).toMatchObject({ block, done, lastDone, because, why, detail: true, weekStart: WEEK });
   });
 
   it("is taken out once: asked again it is already out, nothing more is removed, and the card that stands in its place is the one named", async () => {

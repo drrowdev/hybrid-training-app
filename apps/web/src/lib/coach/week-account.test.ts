@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readWeekAccount, weekAccountOf } from "./week-account";
+import { changesOf, keptWhyOf, readKeptWhy, weekAccountOf } from "./week-account";
 
 const zero = { strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 };
 const sum = (minutes: typeof zero) => Object.values(minutes).reduce((a, b) => a + b, 0);
@@ -64,13 +64,24 @@ describe("a week's account", () => {
     expect(twice.lines.find((line) => line.modality === "strength")).toMatchObject({ asked: 130, because: ["ramp"] });
   });
 
-  it("is read back as it was kept, and what is not an account is left out rather than shown wrong", () => {
-    const account = weekAccountOf(BASE, "2026-12-07")!;
-    expect(readWeekAccount(JSON.parse(JSON.stringify(account)))).toEqual(account);
-    expect(readWeekAccount(JSON.parse(JSON.stringify(weekAccountOf(BASE, "2026-12-14"))))).toEqual(weekAccountOf(BASE, "2026-12-14"));
-    for (const bad of [null, "x", [], { ...account, kind: "peak" }, { ...account, race: "yes" }, { ...account, total: -1 }, { ...account, lines: [{ ...account.lines[0], modality: "yoga" }] }, { ...account, lines: [{ ...account.lines[0], because: ["magic"] }] }, { ...account, lines: [{ ...account.lines[0], asked: "75" }] }, { ...account, event: { date: 5 } }, { ...account, objective: 4 }]) {
-      expect(readWeekAccount(bad), JSON.stringify(bad)).toBeNull();
+  it("is kept as the kind of week, the coach's words and the event, and read back as it was kept; what is not that is left out rather than shown wrong", () => {
+    const account = weekAccountOf(BASE, "2026-12-14")!;
+    const kept = keptWhyOf(account);
+    expect(kept).toEqual({ kind: "taper", objective: "Keep a brief reminder of station pace and remove work that leaves your legs sore.", event: { name: "HYROX Doubles", date: "2026-12-20", inWeek: true } });
+    expect(readKeptWhy(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    expect(readKeptWhy({ kind: "build", objective: null, event: null })).toEqual({ kind: "build", objective: null, event: null });
+    for (const bad of [null, "x", [], { ...kept, kind: "peak" }, { ...kept, event: { date: 5, inWeek: true } }, { ...kept, event: { date: "2026-12-20", inWeek: "yes" } }, { ...kept, objective: 4 }]) {
+      expect(readKeptWhy(bad), JSON.stringify(bad)).toBeNull();
     }
-    expect(readWeekAccount({ ...account, objective: "x".repeat(2000) })!.objective).toHaveLength(600);
+    expect(readKeptWhy({ ...kept, objective: "x".repeat(2000) })!.objective).toHaveLength(600);
+  });
+
+  it("tells the coach where the week has less than the season asked for, in the limits' own facts and not the application's words, and nothing when it has what was asked", () => {
+    expect(changesOf(weekAccountOf(BASE, "2026-12-07")!)).toEqual([
+      { modality: "strength", asked: 130, inPlan: 50, because: ["a week may be at most 30% above the larger of the last two weeks", "what someone else sets is kept first"] },
+      { modality: "bike", asked: 70, inPlan: 60, because: ["a week may be at most 30% above the larger of the last two weeks"] },
+    ]);
+    expect(changesOf(weekAccountOf(BASE, "2026-12-14")!)).toEqual([{ modality: "strength", asked: 75, inPlan: 50, because: ["an easier week is no bigger than the week before it"] }]);
+    expect(changesOf(weekAccountOf({ ...BASE, reconciled: [] }, "2026-12-07")!)).toEqual([]);
   });
 });
