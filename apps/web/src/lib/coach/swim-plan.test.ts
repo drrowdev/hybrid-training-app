@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { swimPlanRows } from "./swim-plan-fixtures";
-import { storedSwimPlan } from "./swim-proposal-fixtures";
+import { planPrivateSwimCourse } from "@/lib/swim/course-planning";
+import { SWIM_PLAN_ID, swimPlanRows } from "./swim-plan-fixtures";
+import { fixtureCourse, storedSwimPlan } from "./swim-proposal-fixtures";
 import { proposedSwimWeek, swimPlanWeek, withSwimPlan } from "./swim-plan";
 import { SWIM_COURSE_VERSION } from "@hta/domain";
 import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout } from "./week-layout";
@@ -30,11 +31,14 @@ describe("the swims of a swimming plan that was proposed and not yet accepted, i
     expect(await proposed("2027-03-01", "2027-02-28")).toBeNull();
   });
 
-  it("are the plan's own minutes, within what a session may be", async () => {
+  it("are the plan's own minutes, within what a session may be, and a swim's own where the coach put them to it", async () => {
     const short = await storedSwimPlan({ sessionMinutes: 5 });
     const long = await storedSwimPlan({ sessionMinutes: 600 });
     expect(proposedSwimWeek(short, WEEK, "2027-01-17")!.sessions.map((swim) => swim.minutes)).toEqual([MIN_SESSION_MINUTES, MIN_SESSION_MINUTES]);
     expect(proposedSwimWeek(long, WEEK, "2027-01-17")!.sessions.map((swim) => swim.minutes)).toEqual([MAX_SESSION_MINUTES, MAX_SESSION_MINUTES]);
+    const timed = await storedSwimPlan();
+    timed.preview.weeks[0]!.swims[0]!.minutes = 33;
+    expect(proposedSwimWeek(timed, WEEK, "2027-01-17")!.sessions.map((swim) => swim.minutes)).toEqual([33, 45]);
   });
 });
 
@@ -46,11 +50,39 @@ describe("the swims of the athlete's swimming plan in a week", () => {
     expect(first).toMatchObject({ minutes: 45, intensity: "moderate", title: "Technique & base · 1325 m" });
     expect(first!.lines).toEqual([
       "Warm-up: 100 m freestyle",
-      "Preparation: 4 × 25 m kick, 2 × 25 m freestyle",
+      "Preparation: 4 × 25 m kick with kickboard, 2 × 25 m freestyle with pull buoy",
       "Main set: 20 × 50 m freestyle, steady, rest 25 s",
       "Loosen off: 25 m your choice",
       "Cool-down: 50 m your choice",
     ]);
+  });
+
+  describe("written by the coach", () => {
+    const setup = { goal: "technique_base" as const, experience: "recreational" as const, course: { numerator: 25, denominator: 1, unit: "m" as const }, knownStrokes: ["freestyle" as const, "backstroke" as const], equipment: ["pull_buoy" as const, "fins" as const], recentComfortableLengths: 16, sessionBudgetMinutes: null };
+    const planned = planPrivateSwimCourse({ source: fixtureCourse(1), setup, startDate: WEEK, weekdays: [2, 5], poolChoices: [] });
+    const coachRows = {
+      swim_plans: [{ id: SWIM_PLAN_ID, status: "active", started_on: WEEK, ends_on: "2027-01-24" }],
+      swim_workouts: planned.workouts.map((row, index) => ({ id: `w${index}`, plan_id: SWIM_PLAN_ID, scheduled_date: row.scheduled_date, status: "scheduled", definition: row.definition })),
+    };
+    const swum = { exported_at: "2027-01-17T10:00:00Z", garmin_activities: [{ garmin_activity_id: 1, started_at: "2027-01-12T07:00:00Z", sport: "lap_swimming", duration_s: 2400, distance_m: 1500, summary: { poolLength: 2500, movingDuration: 1900 } }] };
+
+    it("take the time they take at the pace of the athlete's recent swims, and the least they take without a swim to say it", () => {
+      // 1500 m in 40 minutes is 37.5 m a minute: the first swim is 1100 m.
+      expect(week({ ...coachRows, ...swum })!.sessions.map((swim) => swim.minutes)).toEqual([30, 32]);
+      expect(week(coachRows)!.sessions.map((swim) => swim.minutes)).toEqual([MIN_SESSION_MINUTES, MIN_SESSION_MINUTES]);
+    });
+
+    it("take the pace from the longer record when the athlete has not swum in the last weeks", () => {
+      const earlier = { ...swum, garmin_activities: [{ ...swum.garmin_activities[0]!, started_at: "2026-12-01T07:00:00Z" }] };
+      expect(week({ ...coachRows, ...earlier })!.sessions.map((swim) => swim.minutes)).toEqual([30, 32]);
+    });
+
+    it("are the coach's own titles and lines, with what each is swum with and the drill it named", () => {
+      const [first, second] = week({ ...coachRows, ...swum })!.sessions;
+      expect(first).toMatchObject({ title: "Easy technique with drills · 1100 m" });
+      expect(first!.lines).toContain("Drills: 4 × 50 m freestyle (catch-up)");
+      expect(second!.lines).toContain("Main set: 4 × 200 m freestyle with pull buoy, steady, rest 30 s");
+    });
   });
 
   it("are in the plan's own units: yards are not turned into metres", () => {

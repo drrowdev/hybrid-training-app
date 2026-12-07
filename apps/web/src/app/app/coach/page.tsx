@@ -92,6 +92,7 @@ export default async function CoachRoute() {
     swimPlanActive,
     swimAskAnswered: swimAskIsAnswered,
     swimWritable,
+    swimPlanAvailable: process.env.SWIM_PRIVATE_COURSE_ENABLED === "true",
     swimResults,
     swimProgression,
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,

@@ -8,7 +8,7 @@ import styles from "./SwimPlanCard.module.css";
 
 const style = (vars: Record<string, string | number>): CSSProperties => vars as CSSProperties;
 
-const BASIS_LABEL: Record<SwimFactView["basis"], string> = { record: "Watch", stated: "Your words", assumed: "Assumed" };
+const BASIS_LABEL: Record<SwimFactView["basis"], string> = { record: "Watch", stated: "Your words" };
 
 const weekKey = (week: number) => `w${week}`;
 const swimKey = (week: number, swim: number) => `s${week}-${swim}`;
@@ -31,14 +31,17 @@ export function SwimPlanBody({ swim, defaultOpen = false }: { swim: SwimPlanView
 
   return (
     <>
-      {swim.facts.length > 0 && (
-        <ul className={styles.facts} data-testid="coach-swim-facts">
-          {swim.facts.map((fact, k) => (
-            <li key={fact.label} className={styles.fact} data-basis={fact.basis} data-testid="coach-swim-fact" style={style({ "--k": k })}>
-              <span className={styles.factLabel}>{fact.label}</span>
-              <span className={styles.factValue}>{fact.value}</span>
-              <span className={styles.basis}>{BASIS_LABEL[fact.basis]}</span>
-              {fact.from && <span className={styles.from} data-testid="coach-swim-quote">&ldquo;{fact.from}&rdquo;</span>}
+      {swim.reasons.length > 0 && (
+        <div className={styles.reasons}>
+          {swim.reasons.map((reason, i) => <p key={i} data-testid="coach-swim-reason">{reason}</p>)}
+        </div>
+      )}
+      {swim.notes.length > 0 && (
+        <ul className={`${thread.lines} ${styles.notes}`}>
+          {swim.notes.map((note, i) => (
+            <li key={i} className={thread.line} data-tone="warn" data-testid="coach-swim-note">
+              <IconWarn />
+              <span>{note}</span>
             </li>
           ))}
         </ul>
@@ -71,7 +74,7 @@ export function SwimPlanBody({ swim, defaultOpen = false }: { swim: SwimPlanView
                       const panel = `${uid}-${key}`;
                       const face = (
                         <>
-                          <span className={styles.when}>{entry.dateLabel}</span>
+                          <span className={styles.when}>{entry.dateLabel}{entry.about ? ` · ${entry.about}` : ""}</span>
                           <span className={styles.what}>{entry.title}</span>
                           <span className={styles.meta}>
                             <span className={styles.total}>{entry.total}</span>
@@ -104,17 +107,14 @@ export function SwimPlanBody({ swim, defaultOpen = false }: { swim: SwimPlanView
         </>
       )}
 
-      {swim.reasons.length > 0 && (
-        <div className={styles.reasons}>
-          {swim.reasons.map((reason, i) => <p key={i} data-testid="coach-swim-reason">{reason}</p>)}
-        </div>
-      )}
-      {swim.notes.length > 0 && (
-        <ul className={`${thread.lines} ${styles.notes}`}>
-          {swim.notes.map((note, i) => (
-            <li key={i} className={thread.line} data-tone="warn" data-testid="coach-swim-note">
-              <IconWarn />
-              <span>{note}</span>
+      {swim.facts.length > 0 && (
+        <ul className={styles.facts} data-testid="coach-swim-facts">
+          {swim.facts.map((fact, k) => (
+            <li key={fact.label} className={styles.fact} data-basis={fact.basis} data-testid="coach-swim-fact" style={style({ "--k": k })}>
+              <span className={styles.factLabel}>{fact.label}</span>
+              <span className={styles.factValue}>{fact.value}</span>
+              <span className={styles.basis}>{BASIS_LABEL[fact.basis]}</span>
+              {fact.from && <span className={styles.from} data-testid="coach-swim-quote">&ldquo;{fact.from}&rdquo;</span>}
             </li>
           ))}
         </ul>

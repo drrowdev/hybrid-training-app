@@ -23,17 +23,40 @@ export type SwimWriter = { write(input: { proposalId: string; plan: StoredSwimPl
 /** Takes an accepted swimming plan back, with the athlete's own client and the swimming module's own action. */
 export type SwimRemover = { remove(input: { plan: StoredSwimPlan }): Promise<SwimRemoved> };
 
-/** What the athlete's active swimming plan says of itself, as far as it is told apart from another: the setup it was written from. */
-export type ActiveSwimPlan = { id: string; revision?: number; definition?: { schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown }; setup?: { sessionBudgetMinutes?: unknown } } };
+/** What the swimming module's own server actions for a plan given as a course answer, as far as the coach reads them: the preview of the course, and the import that writes it. */
+type CoursePlan = Omit<Parameters<typeof storedPreviewOf>[0], "overlaps">;
+export type CourseActions = {
+  preview: (form: FormData) => Promise<ModuleAnswer & { preview?: { id: string; plan: CoursePlan; overlaps?: readonly unknown[] } }>;
+  import: (form: FormData, expectedPreview: string) => Promise<ModuleAnswer>;
+  archive?: SwimActions["archive"];
+};
 
-/** Whether an active plan is the one an accepted proposal wrote: the same start, weeks, weekdays (in any order) and session length. */
+/** The module's actions for a course, as the swims of a plan the coach wrote are previewed and written: the preview is the plan it would write and what is on the same days, and the import is the one the athlete's accept makes, which they have reviewed. */
+export function courseSwimActions(actions: CourseActions): SwimActions {
+  return {
+    async preview(form): ReturnType<SwimActions["preview"]> {
+      const { preview, ...rest } = await actions.preview(form);
+      return preview ? { ...rest, preview: { id: preview.id, course: preview.plan.course, weeks: preview.plan.weeks, overlaps: (preview.overlaps ?? []) as readonly { date: string; title: string }[] } } : rest;
+    },
+    create(form) {
+      form.set("reviewed", "on");
+      return actions.import(form, String(form.get("previewId") ?? ""));
+    },
+    ...(actions.archive ? { archive: actions.archive } : {}),
+  };
+}
+
+/** What the athlete's active swimming plan says of itself, as far as it is told apart from another: the setup it was written from. */
+export type ActiveSwimPlan = { id: string; revision?: number; definition?: { generatorVersion?: unknown; schedule?: { startDate?: unknown; weeks?: unknown; weekdays?: unknown } } };
+
+/** Whether an active plan is the one an accepted proposal wrote: the same start, weeks, weekdays (in any order) and the same writer, which is the coach's. */
 export function isPlanOf(row: ActiveSwimPlan, plan: StoredSwimPlan): boolean {
   const schedule = row.definition?.schedule;
   return schedule?.startDate === plan.start && schedule?.weeks === plan.weeks && JSON.stringify([...(Array.isArray(schedule?.weekdays) ? (schedule!.weekdays as number[]) : [])].sort()) === JSON.stringify([...plan.weekdays].sort())
-    && row.definition?.setup?.sessionBudgetMinutes === plan.sessionMinutes;
+    && row.definition?.generatorVersion === plan.generator;
 }
 
-const NOT_AVAILABLE = /not available/i;
+const NOT_AVAILABLE = /not available|unavailable/i;
 /** What the module says when the plan the new one was to replace is not there to replace any more: finished or archived by the athlete since. */
 const NOT_REPLACEABLE = /no longer available to replace/i;
 

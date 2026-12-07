@@ -23,7 +23,7 @@ import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
 import { swimPlanWeek, proposedSwimWeek, withSwimPlan } from "./swim-plan";
 import { basisOf } from "./reply";
-import { SWIM_GENERATOR_VERSION } from "@hta/engine";
+import { COACH_SWIM_WRITER } from "./swim-block";
 import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
@@ -162,7 +162,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   let swimProposalId: string | undefined;
   if (!swimPlan) {
     const proposed = await deps.replies.swimProposals("1970-01-01T00:00:00Z", READ_LIMIT).catch(() => []);
-    const standing = proposed.filter((entry) => entry.status === "pending" && entry.plan !== null && entry.basis === basisOf(head.id, state.intake) && entry.plan.generator === SWIM_GENERATOR_VERSION && entry.plan.start >= today).at(-1);
+    const standing = proposed.filter((entry) => entry.status === "pending" && entry.plan !== null && entry.basis === basisOf(head.id, state.intake) && entry.plan.generator === COACH_SWIM_WRITER && entry.plan.start >= today).at(-1);
     const proposedWeek = standing?.plan ? proposedSwimWeek(standing.plan, weekStart, today) : null;
     if (standing && proposedWeek) {
       swimPlan = proposedWeek;

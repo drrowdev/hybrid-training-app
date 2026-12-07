@@ -5,8 +5,10 @@ import { fakeClient } from "./fake-client";
 import { intake, raw, roadmap } from "./reply-fixtures";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { replyStore, type StoredSwimPlan } from "./reply-store";
-import { SWIM_GENERATOR_VERSION } from "@hta/engine";
+import { COACH_SWIM_WRITER, SWIM_BLOCK_SYSTEM } from "./swim-block";
 import { offlinePreview } from "./swim-offline";
+import { storedSwimPlan } from "./swim-proposal-fixtures";
+import { basisOf } from "./reply";
 import { swimPlanRows, SWIM_PLAN_ID } from "./swim-plan-fixtures";
 import { syntheticExport } from "./synthetic-athlete";
 import { planMovedPastTheWeek } from "./week-in-progress-fixtures";
@@ -37,20 +39,43 @@ const FACTS = {
   comfortableMetres: { value: 400, from: FOUR_HUNDRED }, strokes: { value: ["freestyle"], from: STROKES }, equipment: { value: ["fins"], from: GEAR }, experience: { value: "regular", from: LEVEL },
 };
 const plan = (over: Record<string, unknown> = {}) => ({
-  weekdays: [2, 5], sessionMinutes: 40, weeks: 6, goal: "technique", reasons: ["Two swims of 40 minutes against the season's 80 minutes a week."], ...over, facts: { ...FACTS, ...(over["facts"] as Record<string, unknown> | undefined) },
+  weekdays: [2, 5], sessionMinutes: 40, weeks: 3, goal: "technique", ...over, facts: { ...FACTS, ...(over["facts"] as Record<string, unknown> | undefined) },
 });
+/** The swims the coach writes for the weeks and days it was asked for, in the stroke the athlete said they swim: every swim its own, as a coach writes them. */
+const BLOCK_REASONS = ["The first week is easy swimming, the next two build on it."];
+type SwimBrief = { weeks: number; days: string[]; facts: { strokes: string[] } };
+const blockOf = (swim: SwimBrief, reasons: string[] = BLOCK_REASONS) => JSON.stringify({
+  weeks: Array.from({ length: swim.weeks }, (_, w) => ({
+    workouts: swim.days.map((_day, s) => ({
+      title: `Swim ${w + 1}.${s + 1}`,
+      sections: [
+        { kind: "warmup", label: "Warm-up", rounds: 1, items: [{ repeats: 1, distanceMetres: 200, stroke: swim.facts.strokes[0], effort: "easy", equipment: [] }] },
+        { kind: "main", label: "Main set", rounds: 1, items: [{ repeats: 3 + w * 2 + s, distanceMetres: 200, stroke: swim.facts.strokes[0], effort: "steady", equipment: [], restSeconds: 20 }] },
+        { kind: "cooldown", label: "Cool-down", rounds: 1, items: [{ repeats: 1, distanceMetres: 100, stroke: "choice", effort: "easy", equipment: [] }] },
+      ],
+    })),
+  })),
+  reasons,
+});
+/** The swims for the brief the coach was given, with the reasons it says. */
+const blockFor = (body: string, reasons?: string[]): CoachResult => result(blockOf((JSON.parse(body) as { brief: { training: { swim: SwimBrief } } }).brief.training.swim, reasons));
 
 type Call = { system: string; task: string; body: string; config: { maxOutputTokens: number; timeoutMs: number; maxRetries?: number } };
 
-async function setup(options: { shared?: boolean; intake?: Record<string, unknown>; export?: Record<string, unknown>; reply?: () => Promise<CoachResult>; roadmap?: typeof roadmap } = {}) {
+async function setup(options: { shared?: boolean; intake?: Record<string, unknown>; export?: Record<string, unknown>; reply?: () => Promise<CoachResult>; block?: (body: string, attempt: number) => Promise<CoachResult>; roadmap?: typeof roadmap } = {}) {
   const fake = fakeClient();
   const store = coachStore(fake.client, A);
   await store.saveState({ intake: options.intake ?? said(...KNOWN), roadmap: options.roadmap ?? roadmap, shared: options.shared ?? true });
   const replies = replyStore(fake.client, fake.client, A);
+  /** The asks for the setup, and apart from them the asks for the swims. */
   const calls: Call[] = [];
+  const blockCalls: Call[] = [];
   let reply = options.reply ?? (async () => result(JSON.stringify(plan())));
+  let block = options.block ?? (async (body: string) => blockFor(body));
   const ask: NonNullable<SwimPlanDeps["ask"]> = async (config, call) => {
-    calls.push({ system: call.system, task: call.task, body: call.prepared.body, config: { maxOutputTokens: config.maxOutputTokens, timeoutMs: config.timeoutMs, ...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}) } });
+    const kept = { system: call.system, task: call.task, body: call.prepared.body, config: { maxOutputTokens: config.maxOutputTokens, timeoutMs: config.timeoutMs, ...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}) } };
+    if (call.system === SWIM_BLOCK_SYSTEM) { blockCalls.push(kept); return block(call.prepared.body, blockCalls.length); }
+    calls.push(kept);
     return reply();
   };
   const payload = options.export ?? pool(2500);
@@ -58,7 +83,8 @@ async function setup(options: { shared?: boolean; intake?: Record<string, unknow
   const previewSwim = vi.fn(offlinePreview());
   const deps: SwimPlanDeps = { store, replies, readExport, env, ask, previewSwim };
   const swimOf = (index = 0) => (JSON.parse(calls[index]!.body) as { brief: { training: { swim: Record<string, unknown> } } }).brief.training.swim;
-  return { ...fake, store, replies, calls, deps, readExport, previewSwim, swimOf, answer: (next: typeof reply) => { reply = next; } };
+  const blockSwimOf = (index = 0) => (JSON.parse(blockCalls[index]!.body) as { brief: { training: { swim: Record<string, unknown> } } }).brief.training.swim;
+  return { ...fake, store, replies, calls, blockCalls, deps, readExport, previewSwim, swimOf, blockSwimOf, answer: (next: typeof reply) => { reply = next; }, answerBlock: (next: typeof block) => { block = next; } };
 }
 
 const spent = (tables: Record<string, Record<string, unknown>[]>) => tables["coach_memory"]!.map((row) => row["data"]);
@@ -200,14 +226,14 @@ describe("setting up a swimming plan on request", () => {
   it("keeps the figures in its reasons that are in neither what it was given nor the plan, for the athlete to see, and the size of the swims against the athlete's own", async () => {
     const plain = await setup();
     await swimPlanRequest(plain.deps);
-    expect(itemOf(plain.tables).plan).toMatchObject({ unmatched: [], generator: SWIM_GENERATOR_VERSION, smaller: null });
+    expect(itemOf(plain.tables).plan).toMatchObject({ unmatched: [], generator: COACH_SWIM_WRITER, smaller: null });
     // The swims the plan holds are well under what the watch recorded of their own.
     const longSwim = (id: number, started_at: string) => ({ garmin_activity_id: id, started_at, sport: "lap_swimming", duration_s: 4800, distance_m: 4000, summary: { poolLength: 2500, movingDuration: 4500 } });
     const longer = { ...raw, garmin_activities: [...(raw["garmin_activities"] as Record<string, unknown>[]).filter((row) => row["sport"] !== "lap_swimming"), longSwim(7101, "2027-01-05T07:00:00Z"), longSwim(7102, "2027-01-09T07:00:00Z"), longSwim(7103, "2027-01-13T07:00:00Z")] };
     const smaller = await setup({ export: longer });
     await swimPlanRequest(smaller.deps);
     expect(itemOf(smaller.tables).plan!.smaller).toEqual({ plannedMetres: expect.any(Number), recentMetres: 4000 });
-    const wrong = await setup({ reply: async () => result(JSON.stringify(plan({ reasons: ["Two swims of 7777 minutes."] }))) });
+    const wrong = await setup({ block: async (body) => blockFor(body, ["Two swims of 7777 minutes."]) });
     await swimPlanRequest(wrong.deps);
     expect(itemOf(wrong.tables).plan!.unmatched).toEqual(["7777"]);
   });
@@ -227,28 +253,164 @@ describe("setting up a swimming plan on request", () => {
     expect(proposals(context.tables)).toHaveLength(0);
   });
 
-  it("asks the model once, at the routine tier with the proposal's settings, and keeps the plan it answers for the athlete to accept, with its cost counted", async () => {
-    const { deps, calls, tables, store } = await setup();
+  it("asks the model for the setup and then for the swims, at the routine tier with the proposal's settings, and keeps the plan for the athlete to accept, with the cost of both counted", async () => {
+    const { deps, calls, blockCalls, tables, store } = await setup();
     expect(await swimPlanRequest(deps)).toEqual({ status: 200, body: { kind: "made" } });
     expect(calls).toHaveLength(1);
+    expect(blockCalls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ system: SWIM_PLAN_SYSTEM, config: { maxRetries: 0 } });
-    expect(calls[0]!.config.timeoutMs).toBeLessThanOrEqual(120_000);
+    expect(blockCalls[0]).toMatchObject({ system: SWIM_BLOCK_SYSTEM, config: { maxRetries: 0 } });
+    expect(blockCalls[0]!.config.timeoutMs).toBeLessThanOrEqual(120_000);
     const [row] = proposals(tables);
     expect(row).toMatchObject({ status: "pending", basis: expect.stringContaining(headOf((await store.state())!.roadmap!.roadmap).id) });
     const item = itemOf(tables);
     expect(item).toMatchObject({ kind: "swim", ask: [] });
     expect(item.plan).toMatchObject({
-      start: "2027-01-18", weekdays: [2, 5], sessionMinutes: 40, weeks: 6, goal: "technique", digest: expect.stringMatching(/^[0-9a-f]{64}$/), generator: expect.any(String),
-      form: { weekdays: expect.anything(), startDate: "2027-01-18", comfortableDistance: "400", timeBudgetMinutes: "40", pool: "25m" },
+      start: "2027-01-18", weekdays: [2, 5], sessionMinutes: 40, weeks: 3, goal: "technique", digest: expect.stringMatching(/^[0-9a-f]{64}$/), generator: COACH_SWIM_WRITER,
+      form: { weekdays: expect.anything(), startDate: "2027-01-18", weeks: "3", comfortableDistance: "400", pool: "25m", courseFile: expect.stringContaining("Swim 3.2") },
       setup: [
         { label: "Pool", value: "25 m", basis: "record" },
         { label: "Without stopping", value: "400 m", basis: "stated", from: FOUR_HUNDRED },
         { label: "Strokes", value: "Freestyle", basis: "stated", from: STROKES }, { label: "Equipment", value: "Fins", basis: "stated", from: GEAR }, { label: "Level", value: "Regular swimmer", basis: "stated", from: LEVEL },
       ],
-      reasons: ["Two swims of 40 minutes against the season's 80 minutes a week."],
+      reasons: BLOCK_REASONS,
     });
-    expect(item.plan!.preview.weeks).toHaveLength(6);
-    expect(spent(tables)).toEqual([{ costUsd: 0.03, for: "swim" }]);
+    expect(item.plan!.form).not.toHaveProperty("timeBudgetMinutes");
+    expect(item.plan!.preview.weeks).toHaveLength(3);
+    expect(spent(tables)).toEqual([{ costUsd: 0.06, for: "swim" }]);
+  });
+
+  it("writes every swim of the plan itself: no two swims of the plan are the same, and the weeks differ", async () => {
+    const { deps, tables } = await setup();
+    await swimPlanRequest(deps);
+    const lines = itemOf(tables).plan!.preview.weeks.flatMap((week) => week.swims.map((swim) => swim.lines.join("|")));
+    expect(lines).toHaveLength(6);
+    expect(new Set(lines).size).toBe(6);
+  });
+
+  it("gives the coach what the athlete told it and what their record says to write the swims from: the facts, the days, the weeks, the metres of the season's swimming at their pace and the swims of their last plan", async () => {
+    const rows = swimPlanRows({ start: "2027-01-04", weeks: 1, endsOn: "2027-01-10", status: "completed" });
+    const context = await setup({ export: { ...pool(2500), ...rows } });
+    await swimPlanRequest(context.deps);
+    const swim = context.blockSwimOf();
+    expect(swim).toMatchObject({ start: "2027-01-18", weeks: 3, days: ["Tue", "Fri"], poolM: 25, goal: "technique", facts: { comfortableMetres: 400, level: "regular", strokes: ["freestyle"], equipment: ["fins"] } });
+    // 1500 m in 40 minutes recorded: 37.5 m a minute, so 80 minutes of swimming is 3000 m.
+    expect(swim["metresPerMinute"]).toBe(37.5);
+    expect((swim["week"] as { swimMinutes: number; aboutMetres: number }[])[0]).toMatchObject({ weekStart: "2027-01-18", swimMinutes: 80, aboutMetres: 3000 });
+    expect((swim["previous"] as { status: string }[]).length).toBeGreaterThan(0);
+    expect(context.blockCalls[0]!.body).not.toMatch(/sleep|hrv|variability|resting|stress/i);
+    // About how long each swim is at their pace is kept with it, and is not what the module previews.
+    expect(itemOf(context.tables).plan!.preview.weeks[0]!.swims[0]).toMatchObject({ minutes: expect.any(Number) });
+  });
+
+  it("asks for the swims again once, with what was wrong, when the first answer cannot be used, and pays for both; the second answer is held to the same checks", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const context = await setup({ block: async (body, attempt) => (attempt === 1 ? result(JSON.stringify({ weeks: [], reasons: [] })) : blockFor(body)) });
+    expect(await swimPlanRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(context.blockCalls).toHaveLength(2);
+    expect(context.blockCalls[1]!.task).toMatch(/Your last answer could not be used: .*Write 3 weeks/);
+    expect(spent(context.tables)).toEqual([{ costUsd: 0.09, for: "swim" }]);
+    const stubborn = await setup({ block: async () => result(JSON.stringify({ weeks: [], reasons: [] })) });
+    expect(await swimPlanRequest(stubborn.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+    expect(stubborn.blockCalls).toHaveLength(2);
+    expect(proposals(stubborn.tables)).toHaveLength(0);
+    expect(spent(stubborn.tables)).toEqual([{ costUsd: 0.09, for: "swim" }]);
+    expect(logged).toHaveBeenCalledWith(expect.stringMatching(/"event":"coach_swim_refused","attempt":2/));
+  });
+
+  it("holds the swims to the strokes and equipment the athlete said they have, and to their pool: a swim in a stroke they did not say is not offered", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const breast = (body: string) => result(blockOf({ ...(JSON.parse(body) as { brief: { training: { swim: SwimBrief } } }).brief.training.swim, facts: { strokes: ["breaststroke"] } }));
+    const wrong = await setup({ block: async (body) => breast(body) });
+    expect(await swimPlanRequest(wrong.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+    expect(proposals(wrong.tables)).toHaveLength(0);
+    // Varying only the stroke the swims are in: freestyle is what they said.
+    const right = await setup();
+    expect(await swimPlanRequest(right.deps)).toEqual({ status: 200, body: { kind: "made" } });
+  });
+
+  it("does not ask for the swims when the athlete has not said how they swim: the questions come first and the swims after the answers", async () => {
+    const context = await setup({ intake: said() });
+    expect(await swimPlanRequest(context.deps)).toEqual({ status: 200, body: { kind: "asked" } });
+    expect(context.blockCalls).toHaveLength(0);
+    expect(spent(context.tables)).toEqual([{ costUsd: 0.03, for: "swim" }]);
+  });
+
+  it("puts a plan kept before the coach wrote the swims aside, and asks again: its facts were not the athlete's, and the same plan written by the coach still stands", async () => {
+    const intakeWithout = said();
+    const seeded = async (generator: string) => {
+      const context = await setup({ intake: intakeWithout });
+      const head = headOf((await context.store.state())!.roadmap!.roadmap);
+      await context.replies.keepSwim({ basis: basisOf(head.id, intakeWithout), plan: await storedSwimPlan({ generator, start: "2027-01-18" }), costUsd: 0 });
+      return context;
+    };
+    const old = await seeded("swim-gen-1");
+    expect(await swimPlanRequest(old.deps)).toEqual({ status: 200, body: { kind: "asked" } });
+    expect(proposals(old.tables).map((row) => row["status"]).sort()).toEqual(["pending", "stale"]);
+    const written = await seeded(COACH_SWIM_WRITER);
+    expect(await swimPlanRequest(written.deps)).toEqual({ status: 200, body: { kind: "already", status: "pending" } });
+    expect(written.calls).toHaveLength(0);
+  });
+
+  it("stops, and writes no swim, for a pool in yards before anything is asked, not after the questions are answered and the model is paid for", async () => {
+    const context = await setup({ export: pool(2286), intake: said() });
+    expect(await swimPlanRequest(context.deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "yard_pool" } });
+    expect(context.calls).toHaveLength(0);
+    expect(context.blockCalls).toHaveLength(0);
+    expect(proposals(context.tables)).toHaveLength(0);
+    expect(spent(context.tables)).toEqual([]);
+  });
+
+  it("says before anything is asked that the module cannot write a plan from the coach's swims, and asks as usual where it can: varying only that", async () => {
+    const off = await setup();
+    expect(await swimPlanRequest({ ...off.deps, swimAvailable: async () => false })).toEqual({ status: 200, body: { kind: "stopped", reason: "not_available" } });
+    expect(off.calls).toHaveLength(0);
+    expect(spent(off.tables)).toEqual([]);
+    const throwing = await setup();
+    expect(await swimPlanRequest({ ...throwing.deps, swimAvailable: async () => { throw new Error("not ready"); } })).toEqual({ status: 200, body: { kind: "stopped", reason: "not_available" } });
+    expect(throwing.calls).toHaveLength(0);
+    const on = await setup();
+    expect(await swimPlanRequest({ ...on.deps, swimAvailable: async () => true })).toEqual({ status: 200, body: { kind: "made" } });
+  });
+
+  it("asks again once when the weeks repeat, and keeps the repeating weeks, and says so, when the second answer is no better or cannot be had: the athlete may have asked for the same swims (DC-K4)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const same = (body: string) => { const brief = (JSON.parse(body) as { brief: { training: { swim: SwimBrief } } }).brief.training.swim; const one = JSON.parse(blockOf({ ...brief, weeks: 1 })) as { weeks: unknown[] }; return result(JSON.stringify({ weeks: Array.from({ length: brief.weeks }, () => one.weeks[0]), reasons: BLOCK_REASONS })); };
+    const better = await setup({ block: async (body, attempt) => (attempt === 1 ? same(body) : blockFor(body)) });
+    expect(await swimPlanRequest(better.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(better.blockCalls).toHaveLength(2);
+    expect(better.blockCalls[1]!.task).toMatch(/Every week is the same swims.*unless they asked you for the same swims/);
+    expect(itemOf(better.tables).plan!.notes.repeats).toBe(false);
+    expect(spent(better.tables)).toEqual([{ costUsd: 0.09, for: "swim" }]);
+    const asked = await setup({ block: async (body) => same(body) });
+    expect(await swimPlanRequest(asked.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(asked.blockCalls).toHaveLength(2);
+    expect(itemOf(asked.tables).plan!.notes.repeats).toBe(true);
+    // A second answer that cannot be used does not take the first's place.
+    const worse = await setup({ block: async (body, attempt) => (attempt === 1 ? same(body) : result(JSON.stringify({ weeks: [], reasons: [] }))) });
+    expect(await swimPlanRequest(worse.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(itemOf(worse.tables).plan!.notes.repeats).toBe(true);
+  });
+
+  it("keeps the largest block it will write: 24 swims of five parts each with a word to the swimmer, within what a proposal can hold", async () => {
+    const big = (body: string) => {
+      const brief = (JSON.parse(body) as { brief: { training: { swim: SwimBrief } } }).brief.training.swim;
+      const rich = (JSON.parse(blockOf({ ...brief, weeks: 6, days: ["Mon", "Tue", "Wed", "Thu"] })) as { weeks: { workouts: { sections: { items: Record<string, unknown>[] }[] }[] }[] });
+      for (const week of rich.weeks) for (const swim of week.workouts) for (const section of swim.sections) for (const item of section.items) item["note"] = "x".repeat(200);
+      return result(JSON.stringify({ ...rich, reasons: BLOCK_REASONS }));
+    };
+    const context = await setup({ reply: async () => result(JSON.stringify(plan({ weekdays: [1, 2, 3, 4], weeks: 6 }))), block: async (body) => big(body) });
+    expect(await swimPlanRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(itemOf(context.tables).plan!.preview.weeks.flatMap((week) => week.swims)).toHaveLength(24);
+  });
+
+  it("takes the pace of the longer record when the last weeks hold no swim: the swims are timed from what the watch has, and the coach is told the pace", async () => {
+    const old = { ...raw, garmin_activities: [...(raw["garmin_activities"] as Record<string, unknown>[]).filter((row) => row["sport"] !== "lap_swimming"), { garmin_activity_id: 7003, started_at: "2026-12-01T07:00:00Z", sport: "lap_swimming", duration_s: 2400, distance_m: 1500, summary: { poolLength: 2500, movingDuration: 1900 } }] };
+    const context = await setup({ export: old });
+    expect(await swimPlanRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(context.blockSwimOf()).not.toHaveProperty("recent");
+    expect(context.blockSwimOf()["metresPerMinute"]).toBe(37.5);
+    expect(itemOf(context.tables).plan!.preview.weeks[0]!.swims[0]).toMatchObject({ minutes: expect.any(Number) });
   });
 
   it("writes nothing to the swimming module or the athlete's programs: the module is asked for a preview and nothing is saved", async () => {
@@ -471,14 +633,13 @@ describe("setting up a swimming plan on request", () => {
       expect(itemOf(wrong.tables)).toEqual({ kind: "swim", basis: expect.any(String), ask: [EQUIPMENT_QUESTION] });
     });
 
-    it("is read in the athlete's own units: a distance in yards in a 25-yard pool is in the form as the module reads it, held out from the cases the plan was made on", async () => {
+    it("stops, and writes no swim, for a pool in yards, and writes them for the pool of another length in metres", async () => {
       const words = "I can swim 300 yards without stopping.";
-      const context = await setup({ intake: said(words, ...THE_REST), export: pool(2286), reply: async () => result(JSON.stringify(plan({ facts: { comfortableMetres: { value: 274, from: words } } }))) });
-      expect(await swimPlanRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
-      const kept = itemOf(context.tables).plan!;
-      expect(kept.form).toMatchObject({ pool: "25yd", comfortableDistance: "275" });
-      expect(kept.setup[0]).toEqual({ label: "Pool", value: "25 yd", basis: "record" });
-      expect(kept.preview.course).toBe("25 yd");
+      const yards = await setup({ intake: said(words, ...THE_REST), export: pool(2286), reply: async () => result(JSON.stringify(plan({ facts: { comfortableMetres: { value: 274, from: words } } }))) });
+      expect(await swimPlanRequest(yards.deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "yard_pool" } });
+      const other = await setup({ export: pool(2000) });
+      expect(await swimPlanRequest(other.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(itemOf(other.tables).plan!.form).toMatchObject({ pool: "custom", poolLength: "20", poolUnit: "m" });
     });
   });
 
@@ -492,7 +653,7 @@ describe("setting up a swimming plan on request", () => {
       expect(proposals(over.tables)).toHaveLength(0);
       expect(spent(over.tables)).toEqual([{ costUsd: 0.03, for: "swim" }]);
       expect(over.swimOf()["sessionLimits"]).toEqual([{ maxMinutes: 30 }]);
-      const within = await setup({ intake: limit(45) });
+      const within = await setup({ intake: limit(60) });
       expect(await swimPlanRequest(within.deps)).toEqual({ status: 200, body: { kind: "made" } });
     });
 
@@ -531,13 +692,13 @@ describe("setting up a swimming plan on request", () => {
       expect(await swimPlanRequest(broken.deps)).toEqual({ status: 200, body: { kind: "failed", code: "error" } });
     });
 
-    it("is not a plan when the module will not preview it: the module's answer decides, and a module that is off is said to be not set up", async () => {
+    it("is not a plan when the module will not preview it: the module's answer decides, and a module that is off is said to be not available", async () => {
       vi.spyOn(console, "error").mockImplementation(() => undefined);
-      for (const [reason, expected] of [["guidance", { status: 200, body: { kind: "stopped", reason: "too_short" } }], ["invalid", { status: 200, body: { kind: "refused" } }], ["off", { status: 503, body: { kind: "not_set_up" } }]] as const) {
+      for (const [reason, expected] of [["guidance", { status: 200, body: { kind: "stopped", reason: "too_short" } }], ["invalid", { status: 200, body: { kind: "refused" } }], ["off", { status: 200, body: { kind: "stopped", reason: "not_available" } }]] as const) {
         const context = await setup();
         expect(await swimPlanRequest({ ...context.deps, previewSwim: async () => ({ ok: false, reason }) }), reason).toEqual(expected);
         expect(proposals(context.tables)).toHaveLength(0);
-        expect(spent(context.tables)).toEqual([{ costUsd: 0.03, for: "swim" }]);
+        expect(spent(context.tables)).toEqual([{ costUsd: 0.06, for: "swim" }]);
       }
     });
 

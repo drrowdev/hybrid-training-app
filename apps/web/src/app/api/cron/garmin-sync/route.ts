@@ -41,7 +41,7 @@ export async function GET(req: Request): Promise<Response> {
   });
   console.info(JSON.stringify({
     event: "garmin_sync", status: result.status, activities: result.activities,
-    lapsFetched: result.lapsFetched, skipped: result.skipped,
+    lapsFetched: result.lapsFetched, skipped: result.skipped, ...(result.failure ? { failure: result.failure } : {}),
   }));
   return NextResponse.json({
     ok: result.status === "ok",
@@ -49,6 +49,7 @@ export async function GET(req: Request): Promise<Response> {
     activities: result.activities,
     laps_fetched: result.lapsFetched,
     skipped: result.skipped,
+    ...(result.failure ? { failure: result.failure } : {}),
     key_days_left: config.daysLeft,
     key_expires_soon: config.daysLeft !== null && config.daysLeft <= EXPIRY_WARNING_DAYS,
   });

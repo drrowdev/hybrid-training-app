@@ -4,7 +4,6 @@ import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
-import { SWIM_GENERATOR_VERSION } from "@hta/engine";
 import { storedLedger } from "./coach-store";
 import { withoutCoachsWords } from "./conversation";
 import { exportDay } from "./effort-facts";
@@ -17,8 +16,9 @@ import { prepareModelPayload } from "./outbound";
 import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type SpendLedger } from "./provider";
 import { basisOf } from "./reply";
 import type { ReplyStore, StoredSwimPlan } from "./reply-store";
+import { BLOCK_REPEATS_SAYS, checkSwimBlock, COACH_SWIM_WRITER, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimBlockRetryTask, SWIM_BLOCK_SYSTEM, SWIM_BLOCK_TASK, type BlockCheck } from "./swim-block";
 import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, type SwimForm } from "./swim-choice";
-import { currentPoolFromExport, recentSwimsFromExport } from "./swim-facts";
+import { currentPoolFromExport, recentSwimsFromExport, swimFromExport } from "./swim-facts";
 import { statedTexts } from "./swim-stated";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
@@ -44,6 +44,8 @@ export type SwimPlanDeps = {
   timezone?: string;
   /** Asks the swimming module for its own preview of a setup: nothing is written. */
   previewSwim: (form: SwimForm) => Promise<SwimPreviewed>;
+  /** Whether the swimming module can write a plan from the coach's swims at all: absent where that is not in question. When it cannot, nothing is asked of the model. */
+  swimAvailable?: () => Promise<boolean>;
 };
 
 /** The proposals kept, read for the one still open for the athlete's state. */
@@ -53,13 +55,19 @@ const SAID_DAYS = 60;
 const SAID_READ = 60;
 /** What a swimming plan with no swimming in the season is, and a season shorter than the shortest plan. */
 const MIN_PLAN_WEEKS = SWIM_WEEKS.min;
+/** The least time left for the coach to write the weeks of swims, and for it to write them again when the first answer cannot be used. */
+const MIN_BLOCK_MS = 40_000;
+const RETRY_BLOCK_MS = 60_000;
+/** A pool of this length is the 25-yard pool the watch gives in metres: the swims the coach writes are in whole lengths of a pool in metres. */
+const YARD_POOL_M = 22.86;
 
-const poolLabel = (metres: number): string => (metres === 25 ? "25 m" : metres === 50 ? "50 m" : Math.abs(metres - 22.86) < 0.15 ? "25 yd" : `${metres} m`);
+const poolLabel = (metres: number): string => (metres === 25 ? "25 m" : metres === 50 ? "50 m" : Math.abs(metres - YARD_POOL_M) < 0.15 ? "25 yd" : `${metres} m`);
 const askedBefore = (kept: readonly { ask: readonly string[] }[]): string[] => kept.filter((entry) => entry.ask.length > 0).at(-1)?.ask.slice() ?? [];
 
 /**
- * Sets up a swimming plan for the athlete the store is for and keeps it for them to accept or decline, or keeps the questions it needs answered first. The coach decides what is the head coach's to decide: the days, the length of a swim, the weeks
- * and what the plan is for. The swimming module writes the swims, and previews them. Nothing is written before the athlete accepts. It is asked of the model once, with the time the request has left, and what the call cost is counted whatever comes of it.
+ * Sets up a swimming plan for the athlete the store is for and keeps it for them to accept or decline, or keeps the questions it needs answered first. The coach decides what is the head coach's to decide: the days, the weeks, what the swimming is for and
+ * every swim of it, which it writes once the athlete has said how they swim. The swimming module holds the swims to the athlete's strokes, equipment and pool, and previews them. Nothing is written before the athlete accepts. It is asked of the model once for the setup and
+ * once for the swims, with the time the request has left, and what the calls cost is counted whatever comes of them.
  */
 export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> {
   const started = Date.now();
@@ -104,10 +112,14 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   } catch {
     return { status: 503, body: { kind: "failed", code: "not_read" } };
   }
-  // A plan whose first day has gone cannot be written (the module takes a start of today or later) and cannot be accepted: it is decided stale, so that it does not stand for a plan that can be.
-  for (const entry of kept) if (entry.status === "pending" && entry.plan !== null && entry.plan.start < today) await deps.replies.decide(entry.id, "stale").catch(() => false);
-  const standing = kept.filter((entry) => entry.status === "pending" && entry.basis === basis && entry.plan !== null && entry.plan.start >= today).at(-1);
+  // A plan whose first day has gone cannot be written (the module takes a start of today or later) and cannot be accepted: it is decided stale, so that it does not stand for a plan that can be. So is a plan the coach did not write the swims of: the plans kept before
+  // the coach wrote them were made from facts the athlete had not been asked for, and are put again as the questions and the swims.
+  const unusable = (entry: (typeof kept)[number]): boolean => entry.status === "pending" && entry.plan !== null && (entry.plan.start < today || entry.plan.generator !== COACH_SWIM_WRITER);
+  for (const entry of kept) if (unusable(entry)) await deps.replies.decide(entry.id, "stale").catch(() => false);
+  const standing = kept.filter((entry) => entry.status === "pending" && entry.basis === basis && entry.plan !== null && !unusable(entry)).at(-1);
   if (standing) return { status: 200, body: { kind: "already", status: standing.status } };
+  // Where the swimming module cannot write a plan from the coach's swims, nothing is asked: it is said before the model is paid for.
+  if (deps.swimAvailable && !(await deps.swimAvailable().catch(() => false))) return { status: 200, body: { kind: "stopped", reason: "not_available" } };
 
   let garminEndsOn: string | null = null;
   if (deps.freshen) {
@@ -124,6 +136,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const rules = watchRulesFromIntake(state.intake);
   const poolM = currentPoolFromExport(raw, rules);
   if (poolM === null) return { status: 200, body: { kind: "stopped", reason: "no_pool" } };
+  // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is said before anything is asked.
+  if (Math.abs(poolM - YARD_POOL_M) < 0.15 || poolCourseOf(poolM) === null) return { status: 200, body: { kind: "stopped", reason: "yard_pool" } };
   const left = REQUEST_BUDGET_MS - (Date.now() - started);
   if (left < MIN_PROPOSAL_MS) return { status: 200, body: { kind: "failed", code: "no_time" } };
 
@@ -163,20 +177,24 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   }, { granted: true, garmin: true });
 
   let billed = 0;
+  let answered = 0;
   const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
-  const asked: Ask = (call) => (deps.ask ?? askCoach)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, left) }, call, { ledger });
+  const asked = (call: Parameters<Ask>[0], timeLeft: number): Promise<CoachResult> => (deps.ask ?? askCoach)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, call, { ledger });
+  const remaining = (): number => REQUEST_BUDGET_MS - (Date.now() - started);
+  // What the calls cost is counted as it is billed, and not from what comes back: an answer that was paid for and then refused has a cost and no result.
+  const spent = (): number => Math.max(answered, billed);
   try {
     let result: CoachResult;
     try {
-      result = await asked({ system: SWIM_PLAN_SYSTEM, task: SWIM_PLAN_TASK, prepared, day: today });
+      result = await asked({ system: SWIM_PLAN_SYSTEM, task: SWIM_PLAN_TASK, prepared, day: today }, left);
     } catch (error) {
       await deps.replies.keepCost(billed, "swim").catch(() => undefined);
       return { status: 200, body: { kind: "failed", code: error instanceof CoachProviderError ? error.code : "error" } };
     }
-    const costUsd = Math.max(result.costUsd, billed);
+    answered += result.costUsd;
     const read = parseSwimReply(result.text);
     if ("errors" in read) {
-      await deps.replies.keepCost(costUsd, "swim").catch(() => undefined);
+      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
       return { status: 200, body: { kind: "failed", code: "not_read" } };
     }
     // The plan was read before the model was asked, and the athlete may have changed it, or turned sharing off, since: what is made for a state that is not theirs now is paid for and not kept.
@@ -186,18 +204,18 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     };
     const keepQuestions = async (questions: readonly string[]): Promise<NoteRequest> => {
       if (!(await stillTheirs())) {
-        await deps.replies.keepCost(costUsd, "swim").catch(() => undefined);
+        await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
         return { status: 200, body: { kind: "failed", code: "state_changed" } };
       }
-      const stored = await deps.replies.keepSwim({ basis, ask: questions, costUsd });
+      const stored = await deps.replies.keepSwim({ basis, ask: questions, costUsd: spent() });
       return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "asked" } };
     };
     if ("ask" in read) return await keepQuestions(read.ask);
 
-    const checked = checkSwimDraft(read.draft, { start, maxWeeks, poolM, sessionLimits: athlete.sessionLimits, unavailable: athlete.unavailable, skeleton, texts, answers });
+    const checked = checkSwimDraft(read.draft, { maxWeeks, poolM, sessionLimits: athlete.sessionLimits, texts, answers });
     if (!checked.ok) {
       console.error(JSON.stringify({ event: "coach_swim_refused", reasons: checked.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
-      await deps.replies.keepCost(costUsd, "swim").catch(() => undefined);
+      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
       return { status: 200, body: { kind: "refused" } };
     }
     // The swimming module needs how far they swim without stopping, their strokes, their equipment and their level, and none has a default: each they have not said is asked for, all in one go.
@@ -206,37 +224,105 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const facts = complete.facts;
     // The module makes no pool plan from less than one length without stopping: that is said, and is not retried as a plan that could not be made.
     if (facts.comfortableMetres.value < poolM) {
-      await deps.replies.keepCost(costUsd, "swim").catch(() => undefined);
+      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
       return { status: 200, body: { kind: "stopped", reason: "too_short" } };
     }
+    // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is stopped before anything is asked (`yard_pool`, above).
+    // The swims themselves: written from the facts the athlete has now said, held to them and to the pool by the swimming module's own compile, and asked once more with what was wrong when the first answer cannot be used, or when the weeks repeat.
+    if (remaining() < MIN_BLOCK_MS) {
+      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      return { status: 200, body: { kind: "failed", code: "no_time" } };
+    }
+    if (!(await stillTheirs())) {
+      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      return { status: 200, body: { kind: "failed", code: "state_changed" } };
+    }
+    const choice = checked.choice;
+    const progress = swimFromExport(raw, rules);
+    const metresPerMinute = metresPerMinuteOf(recent, progress?.weeks ?? []);
+    const lastWeeks = (progress?.weeks ?? []).slice(-2).map((week) => week.metres);
+    const recentWeekMetres = lastWeeks.length > 0 && Math.max(...lastWeeks) > 0 ? Math.max(...lastWeeks) : null;
+    const block = prepareModelPayload({
+      today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
+      identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
+      brief: swimBlockBrief({
+        today, start, weeks: choice.weeks, days: dayNamesOf(choice.weekdays), poolM, goal: choice.goal,
+        facts: { comfortableMetres: facts.comfortableMetres.value, level: facts.experience.value, strokes: facts.strokes.value, equipment: facts.equipment.value },
+        season: skeleton.map((week) => ({ weekStart: week.weekStart, kind: week.kind, swimMinutes: week.swimMinutes, aboutMetres: metresPerMinute ? Math.round((week.swimMinutes * metresPerMinute) / 50) * 50 : null })),
+        recent, metresPerMinute,
+        ...(progress ? { progress: { weeks: progress.weeks.filter((week) => week.swims > 0).slice(-8).map(({ weekStart, swims, metres, movingMinutes, pacePer100m }) => ({ weekStart, swims, metres, movingMinutes, pacePer100m })), ...(progress.pace ? { pace: progress.pace } : {}) } } : {}),
+        previous: previousSwimsOf(raw), unavailable: athlete.unavailable, sessionLimits: athlete.sessionLimits, conversation,
+        ...(garminEndsOn ? { garminEndsOn } : {}),
+      }),
+    }, { granted: true, garmin: true });
+    const judge = (text: string): { ok: true; checked: Extract<BlockCheck, { ok: true }> } | { ok: false; reasons: string[] } => {
+      const swims = parseSwimBlock(text);
+      if ("errors" in swims) return { ok: false, reasons: swims.errors };
+      const checkedBlock = checkSwimBlock(swims.draft, { start, weeks: choice.weeks, weekdays: choice.weekdays, poolM, facts, sessionLimits: athlete.sessionLimits, unavailable: athlete.unavailable, metresPerMinute, recentWeekMetres });
+      return checkedBlock.ok ? { ok: true, checked: checkedBlock } : { ok: false, reasons: checkedBlock.reasons };
+    };
+    let swimsAnswer: CoachResult;
+    try {
+      swimsAnswer = await asked({ system: SWIM_BLOCK_SYSTEM, task: SWIM_BLOCK_TASK, prepared: block, day: today }, remaining());
+    } catch (error) {
+      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      return { status: 200, body: { kind: "failed", code: error instanceof CoachProviderError ? error.code : "error" } };
+    }
+    answered += swimsAnswer.costUsd;
+    let judged = judge(swimsAnswer.text);
+    // An answer that cannot be used, or whose weeks repeat, is asked for once more: the repeating weeks stand when the second answer is no better or cannot be had, since the athlete may have asked for them.
+    const wanted = (answer: typeof judged): string[] | null => (!answer.ok ? answer.reasons : answer.checked.notes.repeats ? [BLOCK_REPEATS_SAYS] : null);
+    const again = wanted(judged);
+    if (again) {
+      console.error(JSON.stringify({ event: "coach_swim_refused", attempt: 1, reasons: again.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
+      if (remaining() >= RETRY_BLOCK_MS) {
+        try {
+          swimsAnswer = await asked({ system: SWIM_BLOCK_SYSTEM, task: swimBlockRetryTask(again), prepared: block, day: today }, remaining());
+          answered += swimsAnswer.costUsd;
+          const second = judge(swimsAnswer.text);
+          if (!second.ok) console.error(JSON.stringify({ event: "coach_swim_refused", attempt: 2, reasons: second.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
+          if (second.ok || !judged.ok) judged = second;
+        } catch {
+          // The first answer's outcome stands.
+        }
+      }
+    }
+    if (!judged.ok) {
+      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      return { status: 200, body: { kind: "refused" } };
+    }
+    const written = judged.checked;
 
-    const form = swimFormOf(checked.choice, facts, start, replacing?.id);
+    const form = swimFormOf(choice, facts, start, written.course, replacing?.id);
     const previewed = await deps.previewSwim(form);
     if (!previewed.ok) {
       console.error(JSON.stringify({ event: "coach_swim_not_previewed", reason: previewed.reason }));
-      await deps.replies.keepCost(costUsd, "swim").catch(() => undefined);
-      if (previewed.reason === "off") return { status: 503, body: { kind: "not_set_up" } };
+      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      if (previewed.reason === "off") return { status: 200, body: { kind: "stopped", reason: "not_available" } };
       return previewed.reason === "guidance" ? { status: 200, body: { kind: "stopped", reason: "too_short" } } : { status: 200, body: { kind: "refused" } };
     }
-    const preview = storedPreviewOf(previewed.preview);
+    const preview = storedPreviewOf(previewed.preview, new Map(written.swims.map((swim) => [swim.date, swim.minutes])));
     if (!(await stillTheirs())) {
-      await deps.replies.keepCost(costUsd, "swim").catch(() => undefined);
+      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
       return { status: 200, body: { kind: "failed", code: "state_changed" } };
     }
     // Figures in the reasons that are in neither what the coach was given nor the plan itself, for the athlete to look at.
-    const given = JSON.parse(withoutCoachsWords(prepared.body)) as Record<string, unknown>;
-    delete given["catalog"];
-    const unmatched = numbersNotGiven({ summary: checked.choice.reasons.join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, choice: { ...checked.choice, reasons: [] }, preview }));
+    const given = [prepared, block].map((payload) => {
+      const body = JSON.parse(withoutCoachsWords(payload.body)) as Record<string, unknown>;
+      delete body["catalog"];
+      return body;
+    });
+    const unmatched = numbersNotGiven({ summary: written.reasons.join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, choice: { ...choice, reasons: [] }, preview }));
     const plan: StoredSwimPlan = {
-      form, start, weekdays: checked.choice.weekdays, sessionMinutes: checked.choice.sessionMinutes, weeks: checked.choice.weeks, goal: checked.choice.goal,
-      setup: setupFactsOf(facts, poolLabel), preview, digest: previewDigestOf(preview), reasons: checked.choice.reasons, notes: checked.notes,
-      smaller: smallerThanRecent(preview, recent?.medianMetres ?? null), unmatched, generator: SWIM_GENERATOR_VERSION,
+      form, start, weekdays: choice.weekdays, sessionMinutes: choice.sessionMinutes, weeks: written.course.weeks.length, goal: choice.goal,
+      setup: setupFactsOf(facts, poolLabel), preview, digest: previewDigestOf(preview), reasons: written.reasons, notes: written.notes,
+      smaller: smallerThanRecent(preview, recent?.medianMetres ?? null), unmatched, generator: COACH_SWIM_WRITER,
       ...(replacing ? { replaces: { endedOn: replacing.endedOn } } : {}),
     };
-    const stored = await deps.replies.keepSwim({ basis, plan, costUsd });
+    const stored = await deps.replies.keepSwim({ basis, plan, costUsd: spent() });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };
   } catch {
-    await deps.replies.keepCost(billed, "swim").catch(() => undefined);
+    await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
     return { status: 200, body: { kind: "failed", code: "error" } };
   }
 }

@@ -259,7 +259,7 @@ test.describe("@mobile coach page", () => {
     for (const open of [false, true]) {
       if (open) {
         const all = card.getByTestId("coach-swim-toggle-all");
-        await until(() => all.click(), () => expect(card.locator('[data-testid="coach-swim-lines"]:visible')).toHaveCount(12, { timeout: 1_000 }));
+        await until(() => all.click(), () => expect(card.locator('[data-testid="coach-swim-lines"]:visible')).toHaveCount(7, { timeout: 1_000 }));
       }
       await expect(async () => {
         expect(await faults(page, "coach-swim")).toEqual([]);

@@ -269,47 +269,50 @@ export const weekWrittenFixture = (): NonNullable<WeekLayoutView["written"]> => 
 
 const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES };
 
-/** The main sets of the swimming plan, a Tuesday and a Friday swim to a week: the distance of each set, and the set. */
-const SWIM_SETS: [number, string][][] = [
-  [[1000, "20 × 50 m freestyle, steady, rest 25 s"], [1000, "10 × 100 m freestyle, steady, rest 20 s"]],
-  [[1100, "22 × 50 m freestyle, steady, rest 25 s"], [1200, "6 × 200 m freestyle, steady, rest 30 s"]],
-  [[1200, "12 × 100 m freestyle, steady, rest 20 s"], [1300, "13 × 100 m freestyle, steady, rest 15 s"]],
-  [[800, "16 × 50 m freestyle, easy, rest 20 s"], [900, "9 × 100 m freestyle, easy, rest 15 s"]],
-  [[1300, "13 × 100 m freestyle, steady, rest 15 s"], [1400, "7 × 200 m freestyle, steady, rest 30 s"]],
-  [[1400, "7 × 200 m freestyle, steady, rest 30 s"], [1500, "3 × 500 m freestyle, steady, rest 45 s"]],
+/** The swims the coach wrote for the plan, a Tuesday and a Friday swim to a week, a lighter week with one: the title, the distance, about how long it takes, and a line to each part of it. */
+const SWIM_WEEKS: { title: string; total: string; minutes: number; lines: string[] }[][] = [
+  [
+    { title: "Easy technique with drills", total: "1100 m", minutes: 31, lines: ["Warm-up: 200 m freestyle", "Drills: 4 × 50 m freestyle, catch-up", "Main set: 6 × 100 m freestyle, steady, rest 20 sec", "Cool-down: 100 m your choice"] },
+    { title: "Steady swim with the pull buoy", total: "1200 m", minutes: 33, lines: ["Warm-up: 200 m your choice", "Kick: 4 × 25 m kick", "Main set: 4 × 200 m freestyle, pull buoy, steady, rest 30 sec", "Cool-down: 100 m backstroke"] },
+  ],
+  [
+    { title: "Longer repeats", total: "1350 m", minutes: 38, lines: ["Warm-up: 300 m freestyle", "Drills: 4 × 50 m freestyle, fingertip drag", "Main set: 5 × 150 m freestyle, steady, rest 25 sec", "Cool-down: 100 m your choice"] },
+    { title: "Backstroke with fins", total: "1100 m", minutes: 31, lines: ["Warm-up: 200 m freestyle", "Main set: 8 × 50 m backstroke, fins, brisk, rest 20 sec; 4 × 100 m freestyle, steady, rest 20 sec", "Cool-down: 100 m your choice"] },
+  ],
+  [
+    { title: "Light and smooth", total: "700 m", minutes: 19, lines: ["Warm-up: 200 m freestyle", "Main set: 4 × 100 m freestyle, easy, rest 20 sec", "Cool-down: 100 m your choice"] },
+  ],
+  [
+    { title: "Steady 300s", total: "1300 m", minutes: 36, lines: ["Warm-up: 200 m freestyle; 2 × 50 m backstroke", "Main set: 3 × 300 m freestyle, steady, rest 40 sec", "Cool-down: 100 m backstroke"] },
+    { title: "Short and sharp", total: "700 m", minutes: 19, lines: ["Warm-up: 200 m your choice", "Drills: 4 × 25 m freestyle, single arm", "Main set: 6 × 50 m freestyle, brisk, rest 30 sec", "Cool-down: 100 m backstroke"] },
+  ],
 ];
-const SWIM_TITLES = ["Base endurance", "Technique and pacing"];
 
-/** The swimming plan the coach proposes as it is kept: six weeks of a Tuesday and a Friday swim, each fact with where it comes from, and what the plan says of the days it falls on. */
+/** The swimming plan the coach proposes as it is kept: four weeks of swims it wrote for a Tuesday and a Friday, each fact with where it comes from, and what the plan says of the days it falls on. */
 export const storedSwimPlan = (over: Partial<StoredSwimPlan> = {}): StoredSwimPlan => ({
-  form: {}, start: "2026-12-01", weekdays: [5, 2], sessionMinutes: 45, weeks: 6, goal: "endurance",
+  form: {}, start: "2026-12-01", weekdays: [5, 2], sessionMinutes: 40, weeks: 4, goal: "technique",
   setup: [
     { label: "Pool", value: "25 m", basis: "record" },
     { label: "Without stopping", value: "400 m", basis: "stated", from: "I can swim 400 m without stopping." },
-    { label: "Strokes", value: "Freestyle", basis: "assumed" },
+    { label: "Strokes", value: "Freestyle, Backstroke", basis: "stated", from: "Freestyle and backstroke." },
     { label: "Equipment", value: "Pull buoy, Fins", basis: "stated", from: "I have a pull buoy and fins" },
-    { label: "Level", value: "Regular swimmer", basis: "assumed" },
+    { label: "Level", value: "Regular swimmer", basis: "stated", from: "Regular." },
   ],
   preview: {
-    course: "Endurance",
-    weeks: SWIM_SETS.map((sets, w) => ({
+    course: "25 m",
+    weeks: SWIM_WEEKS.map((swims, w) => ({
       startDate: ymdOf(FIRST_WEEK + w * 7 * 86_400_000),
-      swims: sets.map(([metres, main], i) => ({
-        date: ymdOf(FIRST_WEEK + (w * 7 + (i === 0 ? 1 : 4)) * 86_400_000),
-        title: SWIM_TITLES[i]!,
-        total: `${metres + 325} m`,
-        lines: ["Warm-up: 100 m freestyle", "Preparation: 4 × 25 m kick, 2 × 25 m freestyle", `Main set: ${main}`, "Loosen off: 25 m your choice", "Cool-down: 50 m your choice"],
-      })),
+      swims: swims.map((swim, i) => ({ date: ymdOf(FIRST_WEEK + (w * 7 + (i === 0 ? 1 : 4)) * 86_400_000), ...swim })),
     })),
     sameDay: [{ date: "2026-12-01", title: "Mobility" }],
   },
   digest: "fixture",
   reasons: [
-    "Tuesday and Friday are the days your week has room for a swim, with Wednesday's run and Thursday's lifting between them.",
-    "Each swim is about 45 minutes, close to your last swims. The distance goes up each week and drops in week 4.",
+    "The first week is easy swimming with drills, to get the stroke right before the distance goes up.",
+    "The second week is longer repeats and a backstroke swim with fins. The third week is one light swim, since you have less time that week, and the fourth builds back to steady 300s.",
   ],
   unmatched: [],
-  notes: { absentDates: ["2026-12-18"], weeksOff: [{ weekStart: "2026-12-21", plan: 90, season: 60 }] },
+  notes: { absentDates: ["2026-12-25"], firstWeek: null, repeats: false },
   smaller: null,
   generator: "fixture",
   ...over,

@@ -84,7 +84,7 @@ export type StoredSwimPlan = {
   smaller: { plannedMetres: number; recentMetres: number } | null;
   /** The plan this one replaces: the athlete's active plan, which is over and was not finished. The module marks it finished when this is accepted. */
   replaces?: { endedOn: string };
-  /** The version of the module's generator that wrote the preview. */
+  /** The version of the module's course format the swims were written in: the coach's own swims, as the module keeps them. */
   generator: string;
 };
 /** A swimming proposal: a plan to accept, or the questions the coach asked instead because it cannot choose a plan without the answers. */
@@ -284,13 +284,13 @@ export function parseSwimProposal(row: unknown): StoredSwimProposal | null {
   if (weekdays.length === 0 || typeof plan["sessionMinutes"] !== "number" || typeof plan["weeks"] !== "number" || (plan["goal"] !== "technique" && plan["goal"] !== "endurance")) return null;
   const smaller = isRow(plan["smaller"]) && typeof plan["smaller"]["plannedMetres"] === "number" && typeof plan["smaller"]["recentMetres"] === "number" ? { plannedMetres: plan["smaller"]["plannedMetres"], recentMetres: plan["smaller"]["recentMetres"] } : null;
   const notes = isRow(plan["notes"]) ? plan["notes"] : {};
-  const weeksOff = Array.isArray(notes["weeksOff"]) ? notes["weeksOff"].flatMap((week) => (isRow(week) && typeof week["weekStart"] === "string" && typeof week["plan"] === "number" && typeof week["season"] === "number" ? [{ weekStart: week["weekStart"], plan: week["plan"], season: week["season"] }] : [])) : [];
+  const firstWeek = isRow(notes["firstWeek"]) && typeof notes["firstWeek"]["metres"] === "number" && typeof notes["firstWeek"]["recentMetres"] === "number" ? { metres: notes["firstWeek"]["metres"], recentMetres: notes["firstWeek"]["recentMetres"] } : null;
   return {
     ...base, ask: [],
     plan: {
       form: plan["form"] as SwimForm, start: plan["start"], weekdays, sessionMinutes: plan["sessionMinutes"], weeks: plan["weeks"], goal: plan["goal"],
       setup: Array.isArray(plan["setup"]) ? (plan["setup"] as SwimSetupFact[]) : [], preview: plan["preview"] as unknown as StoredSwimPreview, digest: plan["digest"],
-      reasons: strings(plan["reasons"]), unmatched: strings(plan["unmatched"]), notes: { absentDates: strings(notes["absentDates"]), weeksOff }, smaller, generator: plan["generator"],
+      reasons: strings(plan["reasons"]), unmatched: strings(plan["unmatched"]), notes: { absentDates: strings(notes["absentDates"]), firstWeek, repeats: notes["repeats"] === true }, smaller, generator: plan["generator"],
       ...(isRow(plan["replaces"]) && typeof plan["replaces"]["endedOn"] === "string" ? { replaces: { endedOn: plan["replaces"]["endedOn"] } } : {}),
     },
   };

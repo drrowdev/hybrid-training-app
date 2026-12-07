@@ -74,12 +74,11 @@ test.describe("@desktop coach page", () => {
     const card = page.getByTestId("coach-swim");
     await expect(card).toBeVisible();
     await expect(card.getByTestId("coach-swim-fact")).toHaveCount(5);
-    await expect(card.getByTestId("coach-swim-quote")).toHaveCount(2);
+    await expect(card.getByTestId("coach-swim-quote")).toHaveCount(4);
     await expect(card.getByTestId("coach-swim-quote").first()).toContainText("400 m without stopping");
-    // An assumption is drawn differently from what the watch recorded and what they said, not only worded differently.
+    // What the watch recorded is drawn as a tag of its own, as is what they said.
     await expect(async () => {
       const border = (basis: string) => card.locator(`[data-basis="${basis}"] > span`).nth(2).evaluate((tag) => getComputedStyle(tag).borderTopStyle);
-      expect(await border("assumed")).toBe("dashed");
       expect(await border("record")).toBe("solid");
       expect(await border("stated")).toBe("solid");
     }).toPass({ timeout: 5_000 });
@@ -93,7 +92,7 @@ test.describe("@desktop coach page", () => {
     const first = card.getByTestId("coach-swim-day-toggle").first();
     await until(() => first.click(), () => expect(lines).toHaveCount(1, { timeout: 1_000 }));
     await expect(first).toHaveAttribute("aria-expanded", "true");
-    await expect(lines.locator("li")).toHaveCount(5);
+    await expect(lines.locator("li")).toHaveCount(4);
     await first.click();
     await expect(lines).toHaveCount(0);
 
@@ -104,8 +103,8 @@ test.describe("@desktop coach page", () => {
 
     const all = card.getByTestId("coach-swim-toggle-all");
     await all.click();
-    await expect(swims).toHaveCount(12);
-    await expect(lines).toHaveCount(12);
+    await expect(swims).toHaveCount(7);
+    await expect(lines).toHaveCount(7);
     await expect(async () => expect(await overflowOf(page)).toBeLessThanOrEqual(0)).toPass({ timeout: 5_000 });
     await all.click();
     await expect(swims).toHaveCount(2);
@@ -121,7 +120,7 @@ test.describe("@desktop coach page", () => {
     await expect(card.getByTestId("coach-swim-accept")).toHaveCount(0);
     await expect(card.getByTestId("coach-swim-not-now")).toHaveCount(0);
     await expect(card.getByTestId("coach-swim-fact")).toHaveCount(5);
-    await expect(card.getByTestId("coach-swim-week")).toHaveCount(6);
+    await expect(card.getByTestId("coach-swim-week")).toHaveCount(4);
 
     await page.goto(`${PREVIEW}?state=swim`);
     const declined = page.getByTestId("coach-swim");
@@ -156,7 +155,7 @@ test.describe("@desktop coach page", () => {
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(section.getByTestId("coach-swim-fact")).toHaveCount(5);
-    await expect(section.getByTestId("coach-swim-week")).toHaveCount(6);
+    await expect(section.getByTestId("coach-swim-week")).toHaveCount(4);
     await expect(section.getByTestId("coach-swim-accept")).toHaveCount(0);
     await expect(page.getByTestId("coach-plan")).toHaveCount(0);
     await expect(page.getByTestId("coach-write")).toBeEnabled();

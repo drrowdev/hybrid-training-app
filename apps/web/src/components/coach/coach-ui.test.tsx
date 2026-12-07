@@ -608,20 +608,20 @@ describe("SwimPlanCard", () => {
     }
   });
 
-  it("draws each fact with where it comes from, and tells what they said, what the watch recorded and what is assumed apart", () => {
+  it("draws each fact with where it comes from, and tells what they said and what the watch recorded apart", () => {
     const { facts } = swimPlanFixture();
     const html = card();
     expect(count(html, 'data-testid="coach-swim-fact"')).toBe(facts.length);
     const tags = new Map<string, string>();
-    for (const [, basis, inner] of html.matchAll(/<li[^>]*data-basis="(record|stated|assumed)"[^>]*>(.*?)<\/li>/g)) {
+    for (const [, basis, inner] of html.matchAll(/<li[^>]*data-basis="(record|stated)"[^>]*>(.*?)<\/li>/g)) {
       const spans = [...inner!.matchAll(/<span[^>]*>([^<]*)<\/span>/g)].map((match) => match[1]);
       // The label, the value and the basis each have a line of their own.
       expect(spans.length).toBeGreaterThanOrEqual(3);
       tags.set(basis!, spans[2]!);
     }
-    expect([...tags.keys()].sort()).toEqual(["assumed", "record", "stated"]);
-    expect(new Set(tags.values()).size).toBe(3);
-    for (const basis of ["record", "stated", "assumed"] as const) expect(count(html, `data-basis="${basis}"`)).toBe(facts.filter((fact) => fact.basis === basis).length);
+    expect([...tags.keys()].sort()).toEqual(["record", "stated"]);
+    expect(new Set(tags.values()).size).toBe(2);
+    for (const basis of ["record", "stated"] as const) expect(count(html, `data-basis="${basis}"`)).toBe(facts.filter((fact) => fact.basis === basis).length);
   });
 
   it("quotes the athlete's own words under what they stated, and quotes nothing for the watch or for an assumption", () => {
@@ -681,7 +681,7 @@ describe("SwimPlanCard", () => {
   });
 
   it("keeps the longest plan short: sixteen weeks of seven swims have one week open", () => {
-    const swims = Array.from({ length: 7 }, (_, i) => ({ date: `2027-01-${String(i + 4).padStart(2, "0")}`, dateLabel: `Day ${i}`, title: "Swim", total: "1000 m", lines: ["Warm-up: 100 m freestyle", "Main set: 8 × 100 m freestyle"] }));
+    const swims = Array.from({ length: 7 }, (_, i) => ({ date: `2027-01-${String(i + 4).padStart(2, "0")}`, dateLabel: `Day ${i}`, title: "Swim", total: "1000 m", about: null, lines: ["Warm-up: 100 m freestyle", "Main set: 8 × 100 m freestyle"] }));
     const weeks = Array.from({ length: 16 }, (_, w) => ({ startLabel: `Week ${w + 1}`, swims }));
     const html = card("open", { weeks });
     expect(count(html, 'data-testid="coach-swim-week"')).toBe(16);
@@ -691,7 +691,7 @@ describe("SwimPlanCard", () => {
 
   it("has no control for the details of a plan that has no weeks, and a swim with no lines is a row that cannot be opened", () => {
     expect(card("open", { weeks: [] })).not.toContain("coach-swim-toggle-all");
-    const bare = card("open", { weeks: [{ startLabel: "Week 1", swims: [{ date: "2027-01-05", dateLabel: "Tue 5 Jan", title: "Swim", total: "900 m", lines: [] }] }] });
+    const bare = card("open", { weeks: [{ startLabel: "Week 1", swims: [{ date: "2027-01-05", dateLabel: "Tue 5 Jan", title: "Swim", total: "900 m", about: null, lines: [] }] }] });
     expect(bare).not.toContain('data-testid="coach-swim-day-toggle"');
     expect(bare).not.toContain('data-testid="coach-swim-lines"');
     expect(bare).toContain("Tue 5 Jan");

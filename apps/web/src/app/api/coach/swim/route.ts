@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
 import { swimPlanRequest } from "@/lib/coach/swim-plan-request";
-import { swimPreviewer } from "@/lib/coach/swim-writer";
+import { courseSwimActions, swimPreviewer } from "@/lib/coach/swim-writer";
 import { buildPersonalExport } from "@/lib/export/personal-export";
 import { createGarminClient } from "@/lib/garmin/client";
 import { syncOwnerGarmin } from "@/lib/garmin/owner-sync";
 import { garminStore } from "@/lib/garmin/store";
-import { previewSwimPlan } from "@/lib/swim/actions";
+import { importPrivateSwimCourse, previewPrivateSwimCourse } from "@/lib/swim/course-actions";
+import { privateSwimCourseAvailable } from "@/lib/swim/course-capability";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
 /** A plan is one call of the model, which is given two minutes (`APP_CALL_TIMEOUT_MS`), so a slow one is reported as such before the function is stopped. */
@@ -38,7 +39,8 @@ export async function POST() {
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };
     },
     env: process.env,
-    previewSwim: swimPreviewer({ preview: previewSwimPlan }),
+    previewSwim: swimPreviewer(courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse })),
+    swimAvailable: async () => privateSwimCourseAvailable(own),
     ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}),
   });
   return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });

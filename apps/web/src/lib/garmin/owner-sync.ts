@@ -44,7 +44,11 @@ export async function syncOwnerGarmin(input: {
     }
     const run = runGarminSync({ client: input.client(config.apiKey), store: input.store, now });
     const result = input.budgetMs === undefined ? await run : await within(input.budgetMs, run);
-    if (result === "late") return { ok: false, code: "unavailable" };
+    if (result === "late") {
+      console.warn(JSON.stringify({ event: "garmin_sync_failed", status: "unavailable", failure: { network: "over_budget" } }));
+      return { ok: false, code: "unavailable" };
+    }
+    if (result.status !== "ok") console.warn(JSON.stringify({ event: "garmin_sync_failed", status: result.status, ...(result.failure ? { failure: result.failure } : {}) }));
     return result.status === "ok" ? { ok: true, synced: true } : { ok: false, code: result.status };
   } catch {
     return { ok: false, code: "error" };
