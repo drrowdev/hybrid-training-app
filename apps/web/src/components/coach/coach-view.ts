@@ -346,6 +346,8 @@ export type WeekLayoutView = {
   written?: WeekWrittenView;
   /** The accepted week can be taken back out of their plan: some session that acceptance wrote has not been touched. */
   undoable?: true;
+  /** The swimming plan the week's swims are the plan's of, open to look at while it is to be accepted with the week and as accepted after: the weeks of swims and how they are made, which the athlete can open. */
+  swim?: SwimPlanView;
 };
 
 /** The block a week is one of, as the card draws it: its weeks by kind, what the coach said rises across them, and the lifts of its strength sessions. */
@@ -480,7 +482,7 @@ function doneViewOf(session: DoneSession, name?: MovementName): DoneSessionView 
 
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => ({
@@ -507,6 +509,7 @@ export function weekLayoutView(
     status,
     ...(extra.block ? { block: blockView(extra.block, layout.weekStart, day, name) } : {}),
     ...(extra.undoable && status === "accepted" ? { undoable: true as const } : {}),
+    ...(extra.swim ? { swim: extra.swim } : {}),
   };
 }
 
@@ -741,6 +744,50 @@ export function swimOutcomeOf(status: number, body: unknown, resumes: string): N
     case "no_coach": return warn("There's no coach here.");
     default: return warn(SWIM_FAILED);
   }
+}
+
+/** What the page does after asking for the swimming plan as the first step of planning the week. */
+export type SwimFirst =
+  /** Questions are in the thread: the week is not laid out until the athlete has answered them. */
+  | { next: "wait"; notice: { tone: "plain" | "warn"; text: string } }
+  /** The plan is made and is the week's, or none could be made: the week is laid out, around the plan when there is one. */
+  | { next: "week" }
+  /** The request cannot go on, and the week is not asked for. */
+  | { next: "stop"; notice: { tone: "plain" | "warn"; text: string } };
+
+/**
+ * What comes of asking for the swimming plan before the week. A plan made, or one already there, is the week's: it is laid out around it and accepted with it, and the athlete sees it in the week. Questions the coach cannot plan without wait for the
+ * athlete. A plan that cannot be made (no pool swim, no swimming in the weeks ahead, a plan the module would not write, a call that failed) does not hold the week back, which is laid out with the swims the coach writes itself. What stops every request
+ * (not signed in, no coach, the month's limit) stops this one.
+ */
+export function swimFirstOf(status: number, body: unknown, resumes: string): SwimFirst {
+  const answer = record(body);
+  const stop = (): SwimFirst => ({ next: "stop", notice: swimOutcomeOf(status, body, resumes).notice ?? { tone: "warn", text: SWIM_FAILED } });
+  if (status === 401) return stop();
+  switch (answer["kind"]) {
+    case "asked": return { next: "wait", notice: { tone: "plain", text: "Answer the swim questions to plan the week." } };
+    case "not_set_up":
+    case "no_coach": return stop();
+    case "failed": return answer["code"] === "over_budget" ? stop() : { next: "week" };
+    default: return { next: "week" };
+  }
+}
+
+/** What planning the week comes to for the page: what to show. */
+export type PlanOutcome = NoteOutcome;
+
+/**
+ * Plans the week: with swimming in it and no swimming plan, the plan is asked for first (`swimFirstOf`), and the week is asked for unless the coach has questions for the athlete; otherwise the week is asked for at once.
+ * `post` is how the page asks the server.
+ */
+export async function planTheWeek(input: { swimFirst: boolean; resumes: string; post: (url: string) => Promise<{ status: number; body: unknown }> }): Promise<PlanOutcome> {
+  if (input.swimFirst) {
+    const answer = await input.post("/api/coach/swim");
+    const step = swimFirstOf(answer.status, answer.body, input.resumes);
+    if (step.next !== "week") return { refresh: step.next === "wait", notice: step.notice };
+  }
+  const answer = await input.post("/api/coach/week");
+  return weekOutcomeOf(answer.status, answer.body, input.resumes);
 }
 
 /** What the athlete is shown of a swim of the watch they can record as a swim of their plan: which swims they are, and what the watch recorded. */

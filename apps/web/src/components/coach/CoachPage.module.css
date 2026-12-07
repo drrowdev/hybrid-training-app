@@ -91,12 +91,6 @@
   .actions[data-count="2"] { flex: 1 1 100%; }
   .actions[data-count="2"] > button { flex: 1 1 0; }
 }
-/* three do too, until the page is wide enough to hold them beside the title */
-@media (max-width: 760px) {
-  .head { flex-wrap: wrap; }
-  .actions[data-count="3"] { flex: 1 1 100%; }
-  .actions[data-count="3"] > button { flex: 1 1 0; }
-}
 @media (min-width: 900px) {
   .page {
     grid-template-columns: minmax(0, 1fr) 340px;

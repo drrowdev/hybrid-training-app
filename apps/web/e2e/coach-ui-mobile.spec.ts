@@ -358,10 +358,10 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByLabel("Message to your coach")).toBeFocused();
   });
 
-  test("the Plan swims button sits with the others in one row on a small phone, and the plan it asks for takes its place", async ({ page }) => {
+  test("the week's button and the note's sit in one row on a small phone, and the week it makes holds the swim plan, which opens without running off the side", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
-    await page.goto(`${PREVIEW}?state=plan`);
-    const ids = ["coach-plan", "coach-plan-swim", "coach-write"];
+    await page.goto(`${PREVIEW}?state=plan-swim`);
+    const ids = ["coach-plan", "coach-write"];
     await expect(async () => {
       const boxes = await Promise.all(ids.map((id) => page.getByTestId(id).boundingBox()));
       expect(boxes.every((box) => box !== null)).toBe(true);
@@ -376,10 +376,17 @@ test.describe("@mobile coach page", () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     }).toPass({ timeout: 5_000 });
 
-    const swims = page.getByTestId("coach-plan-swim");
-    await until(() => swims.click(), () => expect(swims).toBeDisabled({ timeout: 1_000 }));
-    await expect(page.getByTestId("coach-swim")).toBeVisible({ timeout: 8_000 });
-    await expect(swims).toHaveCount(0);
+    const plan = page.getByTestId("coach-plan");
+    await until(() => plan.click(), () => expect(plan).toBeDisabled({ timeout: 1_000 }));
+    const week = page.getByTestId("coach-layout");
+    await expect(week).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByTestId("coach-swim")).toHaveCount(0);
+    const toggle = week.getByTestId("coach-layout-swim-plan-toggle");
+    await toggle.scrollIntoViewIfNeeded();
+    expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    await toggle.click();
+    await expect(week.getByTestId("coach-layout-swim-plan-body")).toBeVisible();
+    await expect(async () => expect(await faults(page, "coach-layout-swim-plan")).toEqual([])).toPass({ timeout: 5_000 });
   });
 
   test("the page does not scroll sideways, and every control meets the 44px touch floor", async ({ page }) => {

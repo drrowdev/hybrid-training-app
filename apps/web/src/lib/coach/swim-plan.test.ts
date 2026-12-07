@@ -1,12 +1,42 @@
 import { describe, expect, it } from "vitest";
 import { swimPlanRows } from "./swim-plan-fixtures";
-import { swimPlanWeek, withSwimPlan } from "./swim-plan";
+import { storedSwimPlan } from "./swim-proposal-fixtures";
+import { proposedSwimWeek, swimPlanWeek, withSwimPlan } from "./swim-plan";
 import { SWIM_COURSE_VERSION } from "@hta/domain";
-import type { DraftLayout } from "./week-layout";
+import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout } from "./week-layout";
 
 const WEEK = "2027-01-18";
 const rows = (over: Parameters<typeof swimPlanRows>[0] = { start: WEEK }) => swimPlanRows(over);
 const week = (export_: Record<string, unknown>, today = "2027-01-17") => swimPlanWeek(export_, WEEK, today);
+
+describe("the swims of a swimming plan that was proposed and not yet accepted, in a week", () => {
+  const proposed = (week_: string, today: string, over: Parameters<typeof storedSwimPlan>[1] = {}) => storedSwimPlan({}, over).then((plan) => proposedSwimWeek(plan, week_, today));
+
+  it("are the plan's swims of the week, each on its day, held to the plan's minutes, with the module's own lines", async () => {
+    const plan = await proposed(WEEK, "2027-01-17");
+    expect(plan?.sessions.map((swim) => [swim.day, swim.date, swim.minutes, swim.intensity])).toEqual([["Tue", "2027-01-19", 45, "moderate"], ["Fri", "2027-01-22", 45, "moderate"]]);
+    expect(plan!.sessions[0]!.title).toMatch(/ · \d+ m$/);
+    expect(plan!.sessions[0]!.lines.length).toBeGreaterThan(0);
+  });
+
+  it("are those still to come when the week has begun, and none when the plan has no swim left in it", async () => {
+    expect((await proposed(WEEK, "2027-01-20"))!.sessions.map((swim) => swim.day)).toEqual(["Fri"]);
+    expect((await proposed(WEEK, "2027-01-22"))!.sessions.map((swim) => swim.day)).toEqual(["Fri"]);
+    expect((await proposed(WEEK, "2027-01-23"))).toEqual({ sessions: [] });
+  });
+
+  it("are none, and the coach lays the swims out itself, when the plan does not reach the week: one that begins after it, and one that ended before it", async () => {
+    expect(await proposed("2027-01-11", "2027-01-10")).toBeNull();
+    expect(await proposed("2027-03-01", "2027-02-28")).toBeNull();
+  });
+
+  it("are the plan's own minutes, within what a session may be", async () => {
+    const short = await storedSwimPlan({ sessionMinutes: 5 });
+    const long = await storedSwimPlan({ sessionMinutes: 600 });
+    expect(proposedSwimWeek(short, WEEK, "2027-01-17")!.sessions.map((swim) => swim.minutes)).toEqual([MIN_SESSION_MINUTES, MIN_SESSION_MINUTES]);
+    expect(proposedSwimWeek(long, WEEK, "2027-01-17")!.sessions.map((swim) => swim.minutes)).toEqual([MAX_SESSION_MINUTES, MAX_SESSION_MINUTES]);
+  });
+});
 
 describe("the swims of the athlete's swimming plan in a week", () => {
   it("are the active plan's workouts of the week, each on its day, with what the plan says of it", () => {

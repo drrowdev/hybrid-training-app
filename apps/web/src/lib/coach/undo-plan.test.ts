@@ -42,6 +42,66 @@ function setup(user = A) {
 }
 
 describe("taking an accepted week back out of the plan", () => {
+  describe("with the swimming plan it was accepted with", () => {
+    const linkedWeek = async () => {
+      const context = setup();
+      const swimId = await context.acceptedSwim();
+      const weekId = await context.accepted({ swimProposalId: swimId });
+      return { ...context, swimId, weekId };
+    };
+
+    it("takes the plan out of the calendar with the week, reads it as no longer accepted, and brings both back as the cards they were accepted from, the week around the plan", async () => {
+      const { deps, removePlan, remove, replies, tables, swimId, weekId } = await linkedWeek();
+      const result = await undoRequest(deps, { proposalId: weekId });
+      expect((result.body as { kind: string }).kind).toBe("undone");
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(removePlan).toHaveBeenCalledWith({ plan: expect.objectContaining({ start: "2027-01-18", weeks: 3 }) });
+      expect(undoneOf(tables).sort()).toEqual([swimId, weekId].sort());
+      expect((await replies.swimProposal(swimId))!.status).toBe("superseded");
+      const back = await replies.weekProposal(returnedOf(result));
+      expect(back).toMatchObject({ status: "pending", layout });
+      const plan = await replies.swimProposal(back!.swimProposalId!);
+      expect(plan).toMatchObject({ status: "pending", basis: "r1:swim" });
+      expect(plan!.id).not.toBe(swimId);
+    });
+
+    it("leaves the plan, and brings the week back without it, when a swim of it has been started or the plan could not be taken out", async () => {
+      for (const status of ["changed", "off", "nothing", "failed"] as const) {
+        const { deps, removePlan, replies, tables, swimId, weekId } = await linkedWeek();
+        removePlan.mockResolvedValueOnce({ status });
+        const result = await undoRequest(deps, { proposalId: weekId });
+        expect((result.body as { kind: string }).kind, status).toBe("undone");
+        expect(undoneOf(tables), status).toEqual([weekId]);
+        expect((await replies.swimProposal(swimId))!.status, status).toBe("approved");
+        expect((await replies.weekProposal(returnedOf(result)))!, status).not.toHaveProperty("swimProposalId");
+      }
+    });
+
+    it("brings the week back without a plan that could not be marked as put back, and makes no second card for it", async () => {
+      const { deps, replies, weekId, swimId } = await linkedWeek();
+      const marking = { ...deps, replies: { ...replies, keepUndone: async (undone: Parameters<typeof replies.keepUndone>[0]) => { if (undone.proposalId === swimId) throw new Error("down"); return replies.keepUndone(undone); } } } as UndoDeps;
+      const result = await undoRequest(marking, { proposalId: weekId });
+      expect((result.body as { kind: string }).kind).toBe("undone");
+      expect(await replies.weekProposal(returnedOf(result))).not.toHaveProperty("swimProposalId");
+      expect((await replies.swimProposals(EVER, 10)).filter((entry) => entry.status === "pending")).toEqual([]);
+    });
+
+    it("takes nothing of the plan out for a week that was accepted around none, or for a plan that was not accepted, and asked again does not take it out twice", async () => {
+      const plain = setup();
+      await undoRequest(plain.deps, { proposalId: await plain.accepted() });
+      expect(plain.removePlan).not.toHaveBeenCalled();
+      const open = setup();
+      const { proposalId } = await open.replies.keepSwim({ basis: "r1:swim", plan: await storedSwimPlan(), costUsd: 0 });
+      const weekId = await open.accepted({ swimProposalId: proposalId });
+      await undoRequest(open.deps, { proposalId: weekId });
+      expect(open.removePlan).not.toHaveBeenCalled();
+      const { deps, removePlan, weekId: linked } = await linkedWeek();
+      await undoRequest(deps, { proposalId: linked });
+      await undoRequest(deps, { proposalId: linked });
+      expect(removePlan).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("removes what that layout wrote, reads the acceptance as no longer standing, and brings the week back as the card it was accepted from, with no model asked and no spend counted", async () => {
     const { deps, remove, accepted, replies, tables } = setup();
     const id = await accepted();

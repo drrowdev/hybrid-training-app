@@ -1,5 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
-import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, swimAskView, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
+import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, swimAskView, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type SwimPlanView, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
@@ -174,9 +174,9 @@ export const LAYOUT_NO_LONGER_FITS = "This layout no longer fits what you told t
  * A layout of a week the coach proposed: the layout to look at, what was accepted or declined, or in a line why it is not open. One that a newer layout replaced is not shown, and nor is one left unanswered, or found stale,
  * for a week that is over: the note for that week says what happened in it. The line for a plan that has changed is not the line for words of the athlete's that the layout no longer fits.
  */
-function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[]; conflicts: (layout: WeekLayout) => string[]; undoable?: ReadonlySet<string> }): ThreadItem | null {
+function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[]; conflicts: (layout: WeekLayout) => string[]; undoable?: ReadonlySet<string>; swim?: SwimPlanView }): ThreadItem | null {
   const warnings = [...proposal.warnings, ...context.conflicts(proposal.layout).filter((line) => !proposal.warnings.includes(line))];
-  const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, { ...proposal, warnings, toldRuns: context.toldRuns, undoable: context.undoable?.has(proposal.id) === true }, status, labels.day, context.name) });
+  const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, { ...proposal, warnings, toldRuns: context.toldRuns, undoable: context.undoable?.has(proposal.id) === true, ...(context.swim ? { swim: context.swim } : {}) }, status, labels.day, context.name) });
   const line = (text: string): ThreadItem => ({ kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text });
   if (proposal.status === "superseded") return null;
   if (proposal.status === "approved") return shown("accepted");
@@ -190,22 +190,21 @@ function weekItem(proposal: StoredWeekProposal, basis: string | null, today: str
 }
 
 /** What the page says of a swimming proposal that no longer holds. */
-export const STALE_SWIM = "That swim plan no longer holds. Plan the swims again.";
+export const STALE_SWIM = "That swim plan no longer holds.";
 
 /** A plan whose first day has gone can no longer be written (the module takes a start of today or later): it is not offered. */
 const swimExpired = (proposal: StoredSwimProposal, today: string): boolean => proposal.plan !== null && proposal.plan.start < today;
 
 /**
- * A swimming proposal as the thread shows it: the plan to look at while it is open for the athlete's state as it is, the questions asked in place of one, the plan once accepted, or a line that it no longer holds, which is where the athlete is
- * told to ask again. A proposal for a plan whose first day has gone is not shown open.
+ * A swimming proposal as the thread shows it: the questions asked in place of a plan, the plan once accepted (when it was accepted on its own, before plans came with the week), or a line that it no longer holds. A plan still to be accepted, and one accepted
+ * with a week, is the week's and is shown in its card. A proposal for a plan whose first day has gone is not shown open.
  */
-function swimProposalItem(proposal: StoredSwimProposal, basis: string | null, labels: CoachLabels, answered: boolean, today: string, undoable = false): ThreadItem | null {
+function swimProposalItem(proposal: StoredSwimProposal, basis: string | null, labels: CoachLabels, answered: boolean, undoable = false): ThreadItem | null {
   if (proposal.status === "approved" && proposal.plan) return { kind: "swim", id: proposal.id, swim: swimPlanView(proposal.plan, "accepted", labels.day, undoable) };
   if (proposal.status === "approved") return null;
   if (proposal.status === "pending" && basis !== null && proposal.basis === basis) {
-    if (proposal.plan) return swimExpired(proposal, today) ? { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_SWIM } : { kind: "swim", id: proposal.id, swim: swimPlanView(proposal.plan, "open", labels.day) };
-    // Questions the athlete has written since are answered: they are not put to them again, and the plan is asked for with the button.
-    return answered ? null : { kind: "swim-ask", id: proposal.id, ask: swimAskView(proposal.ask) };
+    // Questions the athlete has written since are answered: they are not put to them again, and the plan is asked for with the week.
+    return proposal.plan || answered ? null : { kind: "swim-ask", id: proposal.id, ask: swimAskView(proposal.ask) };
   }
   return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_SWIM };
 }
@@ -297,7 +296,7 @@ export type CoachPageModel = {
   canPlan: boolean;
   /** The week can be laid out and the athlete has accepted a layout of it already: laying it out is asking again. */
   planAgain: boolean;
-  /** The coach is on, the season holds swimming and the athlete has no swimming plan and no proposal for one open: a swimming plan can be asked for. */
+  /** The coach is on, the season holds swimming and the athlete has no swimming plan and no proposal for one open: planning the week asks for a swimming plan first, which is made with the week and shown in it. */
   canPlanSwim: boolean;
 };
 
@@ -348,11 +347,17 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const openFor = (entry: StoredWeekProposal): boolean => entry.status === "pending" && weekBasis !== null && entry.basis === weekBasis && entry.detail && fits(entry.layout);
   const asked = accepted ? forWeek.slice(forWeek.indexOf(accepted) + 1).filter(openFor).at(-1) : undefined;
   const laid = laidFor === undefined ? undefined : asked ?? accepted ?? forWeek.at(-1);
-  const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [], conflicts: input.weekConflicts ?? (() => []), ...(input.weekUndoable ? { undoable: input.weekUndoable } : {}) }) : null;
+  // The swimming plan a layout's swims are the plan's of is shown with the week, to look at, and is not a card of its own: while it is to be accepted with the week, and once it has been.
+  const swimProposals = input.conversation?.swimProposals ?? [];
+  const linkedSwim = laid?.swimProposalId ? swimProposals.find((entry) => entry.id === laid.swimProposalId) : undefined;
+  const swimInWeek = linkedSwim?.plan && (linkedSwim.status === "pending" || linkedSwim.status === "approved") ? swimPlanView(linkedSwim.plan, linkedSwim.status === "approved" ? "accepted" : "open", labels.day) : undefined;
+  const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [], conflicts: input.weekConflicts ?? (() => []), ...(input.weekUndoable ? { undoable: input.weekUndoable } : {}), ...(swimInWeek ? { swim: swimInWeek } : {}) }) : null;
   if (laid && laidItem) groups.push({ at: laid.createdAt, items: [laidItem] });
   // The newest swimming proposal that was not replaced: a plan to look at, the questions asked in place of one, what was accepted, or in a line that it no longer holds. One the athlete declined is gone.
-  const swimNewest = (input.conversation?.swimProposals ?? []).filter((entry) => entry.status !== "superseded" && entry.status !== "rejected").at(-1);
-  const swimItem = swimNewest ? swimProposalItem(swimNewest, input.basis ?? null, labels, input.swimAskAnswered === true, input.today, input.swimUndoable?.has(swimNewest.id) === true) : null;
+  // A swimming plan is the week's, shown with it: one still to be accepted, or accepted with a week, is no card of its own. What is left is the questions asked in place of one, and a plan accepted before plans came with the week.
+  const inWeeks = new Set((input.conversation?.weekProposals ?? []).flatMap((entry) => (entry.swimProposalId ? [entry.swimProposalId] : [])));
+  const swimNewest = swimProposals.filter((entry) => entry.status !== "superseded" && entry.status !== "rejected" && !(entry.plan !== null && (entry.status === "pending" || inWeeks.has(entry.id)))).at(-1);
+  const swimItem = swimNewest ? swimProposalItem(swimNewest, input.basis ?? null, labels, input.swimAskAnswered === true, input.swimUndoable?.has(swimNewest.id) === true) : null;
   if (swimNewest && swimItem) groups.push({ at: swimNewest.createdAt, items: [swimItem] });
   // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
   if (input.conversation) groups.push(...conversationGroups(input.conversation, input.basis ?? null, labels, { today: input.today, ...(input.movementName ? { name: input.movementName } : {}) }));

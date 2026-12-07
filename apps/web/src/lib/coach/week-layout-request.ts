@@ -21,7 +21,9 @@ import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type 
 import type { ReplyStore, StoredWeekProposal } from "./reply-store";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
-import { swimPlanWeek, withSwimPlan } from "./swim-plan";
+import { swimPlanWeek, proposedSwimWeek, withSwimPlan } from "./swim-plan";
+import { basisOf } from "./reply";
+import { SWIM_GENERATOR_VERSION } from "@hta/engine";
 import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
@@ -142,8 +144,19 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));
   // The days their runs are on, which a run placed as held has to be on: what they said and what their record shows.
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
-  // The swims of their own swimming plan, when an active one covers the week: the swimming module sets them, and the week is laid out around them.
-  const swimPlan = swimPlanWeek(raw, weekStart, today);
+  // The swims of their own swimming plan, when an active one covers the week: the swimming module sets them, and the week is laid out around them. Failing that, the swims of the plan the coach proposed for what it knows now and the athlete has not
+  // accepted yet: they are the week's swims, and accepting the week accepts the plan.
+  let swimPlan = swimPlanWeek(raw, weekStart, today);
+  let swimProposalId: string | undefined;
+  if (!swimPlan) {
+    const proposed = await deps.replies.swimProposals("1970-01-01T00:00:00Z", READ_LIMIT).catch(() => []);
+    const standing = proposed.filter((entry) => entry.status === "pending" && entry.plan !== null && entry.basis === basisOf(head.id, state.intake) && entry.plan.generator === SWIM_GENERATOR_VERSION && entry.plan.start >= today).at(-1);
+    const proposedWeek = standing?.plan ? proposedSwimWeek(standing.plan, weekStart, today) : null;
+    if (standing && proposedWeek) {
+      swimPlan = proposedWeek;
+      swimProposalId = standing.id;
+    }
+  }
 
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
@@ -231,6 +244,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const block = underWay ?? (newBlock.length > 0 ? readBlock(draft.block, checked.layout, newBlock) : null);
     const stored = await deps.replies.keepWeek({
       layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
+      ...(swimProposalId ? { swimProposalId } : {}),
       lastDone: lastDoneFor(lastDone, layoutSlugs(checked.layout), LAST_DONE_KEPT),
     });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };

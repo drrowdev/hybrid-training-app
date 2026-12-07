@@ -16,6 +16,8 @@ import {
   spendPct,
   splitWords,
   swimAskView,
+  swimFirstOf,
+  planTheWeek,
   swimOutcomeOf,
   swimPlanView,
   swimProgressionOutcomeOf,
@@ -446,6 +448,79 @@ describe("what the page does with the answer to a request for a swimming plan", 
   it("says to sign in again for a signed-out answer, and that the coach is not there when it is not", () => {
     expect(out(401, { kind: "signed_out" })).toEqual({ refresh: false, notice: { tone: "warn", text: "Sign in again." } });
     for (const kind of ["not_set_up", "no_coach"]) expect(out(200, { kind })).toMatchObject({ refresh: false, notice: { tone: "warn" } });
+  });
+});
+
+describe("what the page does with the swimming plan asked for before the week", () => {
+  const first = (status: number, body: unknown) => swimFirstOf(status, body, "1 Dec");
+
+  it("waits for the athlete when the coach asked questions in place of a plan", () => {
+    expect(first(200, { kind: "asked" })).toEqual({ next: "wait", notice: { tone: "plain", text: "Answer the swim questions to plan the week." } });
+  });
+
+  it("goes on to the week when the plan is made or one is already there, since the plan is the week's, and when none could be made, whatever the reason: a season or a watch without what it needs, a plan refused, a call that failed or took too long", () => {
+    const bodies = [
+      { kind: "made" }, { kind: "already", status: "pending" },
+      ...["no_roadmap", "no_season", "no_swim", "no_pool", "too_short", "has_plan", "not_shared", "data_not_fresh", "surprise"].map((reason) => ({ kind: "stopped", reason })),
+      { kind: "refused" }, { kind: "failed" }, { kind: "failed", code: "timeout" }, { kind: "failed", code: "error" }, { kind: "surprise" }, null, "garbage",
+    ];
+    for (const body of bodies) expect(first(200, body), JSON.stringify(body)).toEqual({ next: "week" });
+    expect(first(500, null)).toEqual({ next: "week" });
+  });
+
+  it("stops where every request would: signed out, no coach or none connected, and the month's limit, each with its line", () => {
+    expect(first(401, { kind: "signed_out" })).toEqual({ next: "stop", notice: { tone: "warn", text: "Sign in again." } });
+    expect(first(200, { kind: "not_set_up" })).toEqual({ next: "stop", notice: { tone: "warn", text: "The coach isn't connected." } });
+    expect(first(200, { kind: "no_coach" })).toEqual({ next: "stop", notice: { tone: "warn", text: "There's no coach here." } });
+    expect(first(200, { kind: "failed", code: "over_budget" })).toMatchObject({ next: "stop", notice: { tone: "warn", text: expect.stringContaining("1 Dec") } });
+  });
+});
+
+describe("planning the week", () => {
+  const plan = async (swimFirst: boolean, answers: Record<string, { status: number; body: unknown }>) => {
+    const asked: string[] = [];
+    const outcome = await planTheWeek({ swimFirst, resumes: "1 Dec", post: async (url) => { asked.push(url); return answers[url] ?? { status: 500, body: null }; } });
+    return { asked, outcome };
+  };
+  const week = { "/api/coach/week": { status: 200, body: { kind: "made" } } };
+
+  it("asks for the week at once when there is no swimming plan to ask for first", async () => {
+    const { asked, outcome } = await plan(false, week);
+    expect(asked).toEqual(["/api/coach/week"]);
+    expect(outcome).toEqual({ refresh: true, notice: null });
+  });
+
+  it("asks for the swimming plan first and then for the week, which is laid out around the plan, whether the plan was made or was there already", async () => {
+    for (const kind of ["made", "already"]) {
+      const { asked, outcome } = await plan(true, { "/api/coach/swim": { status: 200, body: { kind } }, ...week });
+      expect([kind, asked]).toEqual([kind, ["/api/coach/swim", "/api/coach/week"]]);
+      expect(outcome).toEqual({ refresh: true, notice: null });
+    }
+  });
+
+  it("does not ask for the week while the coach's questions about the swimming plan are waiting for the athlete", async () => {
+    const { asked, outcome } = await plan(true, { "/api/coach/swim": { status: 200, body: { kind: "asked" } }, ...week });
+    expect(asked).toEqual(["/api/coach/swim"]);
+    expect(outcome).toMatchObject({ refresh: true, notice: { tone: "plain" } });
+  });
+
+  it("asks for the week after a swimming plan that could not be made, and shows how the week went and not the plan", async () => {
+    for (const body of [{ kind: "stopped", reason: "no_pool" }, { kind: "refused" }, { kind: "failed", code: "timeout" }]) {
+      const { asked, outcome } = await plan(true, { "/api/coach/swim": { status: 200, body }, ...week });
+      expect(asked, JSON.stringify(body)).toEqual(["/api/coach/swim", "/api/coach/week"]);
+      expect(outcome).toEqual({ refresh: true, notice: null });
+    }
+  });
+
+  it("asks for nothing more when the swimming plan's request stops them all, and says so", async () => {
+    const { asked, outcome } = await plan(true, { "/api/coach/swim": { status: 401, body: null }, ...week });
+    expect(asked).toEqual(["/api/coach/swim"]);
+    expect(outcome).toEqual({ refresh: false, notice: { tone: "warn", text: "Sign in again." } });
+  });
+
+  it("is the week's own answer when the week is asked for: a week that could not be laid out is said so", async () => {
+    const { outcome } = await plan(false, { "/api/coach/week": { status: 200, body: { kind: "failed", code: "timeout" } } });
+    expect(outcome).toMatchObject({ refresh: false, notice: { tone: "warn" } });
   });
 });
 

@@ -321,7 +321,7 @@ async function applyLog(deps: ApplyDeps, proposal: StoredLogProposal): Promise<R
  * not marked, so that accepting it again tries again. It is accepted only while the week is not over, the plan's first week is still this one on the revision it was laid out for, and what the athlete has stated since
  * still holds it (a day or kind they cannot train, a limit on a session, runs set elsewhere); otherwise it is stale.
  */
-async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string; weeks?: WeekWriter }, proposal: StoredWeekProposal, confirm?: WeekWriteConfirm): Promise<ReplyRequest> {
+async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string; weeks?: WeekWriter; swims?: SwimWriter }, proposal: StoredWeekProposal, confirm?: WeekWriteConfirm): Promise<ReplyRequest> {
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
@@ -333,6 +333,17 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   // The days before today are not held against it: they were the coming days when it was laid out. What the athlete has stated since is: when it no longer fits, it is final as stale and the page says so in its own line.
   const from = deps.today ?? proposal.weekStart;
   if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog())) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
+  // The week's swims are the swimming plan's it was laid out around, which is accepted with the week and first, so that the swims the week holds are there: a plan that is gone, or stale, leaves the week laid out around swims that will not be. One
+  // that was accepted by an earlier try of this week is accepted already.
+  if (proposal.swimProposalId) {
+    const swim = await deps.replies.swimProposal(proposal.swimProposalId);
+    if (!swim || (swim.status !== "pending" && swim.status !== "approved")) return stale();
+    if (swim.status === "pending") {
+      const accepted = await applySwim(deps, swim);
+      if (accepted.body.kind === "stale") return stale();
+      if (accepted.body.kind !== "applied") return accepted;
+    }
+  }
   const written = deps.weeks ? await deps.weeks.write({ proposalId: proposal.id, layout: proposal.layout, today: from, rules: watchRulesFromIntake(state.intake), ...(confirm ? { confirm } : {}) }) : null;
   if (written?.status === "review") {
     return reply(200, "review", { revision: written.revision, replaces: written.replaces, replacesBlockId: written.replacesBlockId, overlaps: written.overlaps });

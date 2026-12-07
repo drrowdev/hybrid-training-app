@@ -317,6 +317,31 @@
 .reasons p { margin: 0; }
 .warnings { margin-top: 12px; }
 
+/* the swimming plan the week's swims are the plan's of: a line that opens to what it rests on and the weeks of swims */
+.swimPlan {
+  --c: var(--m-swim);
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cp-border);
+}
+.swimPlanToggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 6px 8px;
+  min-height: 44px;
+}
+.swimPlanTitle { font: 600 14px var(--cp-font-sans); }
+.swimPlanSummary {
+  font: 500 11.5px var(--cp-font-mono);
+  letter-spacing: 0.04em;
+  color: var(--cp-text-muted);
+}
+.swimPlanBody { padding: 10px 0 0; }
+.swimPlanBody[hidden] { display: none; }
+
 /* the block the week is one of: its weeks by kind, what the coach said rises across them, and its lifts */
 .block {
   display: grid;
