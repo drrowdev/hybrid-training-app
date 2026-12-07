@@ -13,8 +13,6 @@ export type CoachPageHandlers = {
   onWrite: () => void;
   /** Absent where the week cannot be laid out: there is then no button for it. */
   onPlan?: () => void;
-  /** Absent where the swims cannot be planned: there is then no button for it. */
-  onPlanSwim?: () => void;
   /** The athlete sent a message; `questionId` is the question it answers, if it answers one the coach kept with the note. `quote` is the text of a question that has no id of its own, the swimming plan's. Without it there is no field to write in and no Answer button. */
   onSend?: (message: { text: string; questionId: string | null; quote?: string }) => void | Promise<boolean>;
   /** Absent where an image cannot be read: there is then no way to add one. */
@@ -35,10 +33,8 @@ export type CoachPageProps = {
   status: { tone: StatusTone; text: string };
   /** A note is being written. */
   writing: boolean;
-  /** The week is being laid out, or the swims are being planned. */
+  /** The week is being planned: its swimming plan is asked for first when it needs one. */
   planning?: boolean;
-  /** Of the two, it is the swims. */
-  planningSwim?: boolean;
   thread: ThreadItem[];
   season: SeasonView | null;
   /** The coach is on, so the athlete can write to it. */
@@ -47,13 +43,11 @@ export type CoachPageProps = {
   canPlan?: boolean;
   /** The athlete accepted a layout of the week already: laying it out is asking again. */
   planAgain?: boolean;
-  /** The swims can be planned: the button for it is shown. */
-  canPlanSwim?: boolean;
   handlers: CoachPageHandlers;
 };
 
 /** The coach page: who it is and what it is doing, the conversation, the season, and the field to write in. It shows what it is given and holds only what the athlete is typing. */
-export function CoachPage({ status, writing, planning = false, planningSwim = false, thread, season, enabled, canPlan = false, planAgain = false, canPlanSwim = false, handlers }: CoachPageProps): ReactElement {
+export function CoachPage({ status, writing, planning = false, thread, season, enabled, canPlan = false, planAgain = false, handlers }: CoachPageProps): ReactElement {
   const reduced = useReducedMotion();
   const [quote, setQuote] = useState<{ questionId: string | null; text: string } | null>(null);
   const [focusKey, setFocusKey] = useState(0);
@@ -79,7 +73,6 @@ export function CoachPage({ status, writing, planning = false, planningSwim = fa
   };
 
   const planWeek = canPlan && handlers.onPlan !== undefined;
-  const planSwim = canPlanSwim && handlers.onPlanSwim !== undefined;
 
   return (
     <div className={styles.shell} data-testid="coach-page">
@@ -90,21 +83,16 @@ export function CoachPage({ status, writing, planning = false, planningSwim = fa
             <h1 className={styles.title}>Coach</h1>
             <div className={styles.status} data-tone={status.tone} data-testid="coach-status"><i /><span>{status.text}</span></div>
           </div>
-          <div className={styles.actions} data-count={1 + (planWeek ? 1 : 0) + (planSwim ? 1 : 0)}>
+          <div className={styles.actions} data-count={1 + (planWeek ? 1 : 0)}>
             {planWeek && (
               <button type="button" className={`cp-btn ${styles.plan}`} data-testid="coach-plan" onClick={handlers.onPlan} disabled={planning || writing}>
-                {planning && !planningSwim ? (
+                {planning ? (
                   <><span className={styles.spinSoft} aria-hidden />Planning</>
                 ) : planAgain ? (
                   <><span className={styles.long}>Plan this week again</span><span className={styles.short}>Plan again</span></>
                 ) : (
                   <><span className={styles.long}>Plan this week</span><span className={styles.short}>Plan week</span></>
                 )}
-              </button>
-            )}
-            {planSwim && (
-              <button type="button" className={`cp-btn ${styles.plan}`} data-testid="coach-plan-swim" onClick={handlers.onPlanSwim} disabled={planning || writing}>
-                {planningSwim ? <><span className={styles.spinSoft} aria-hidden />Planning</> : "Plan swims"}
               </button>
             )}
             <button type="button" className={`cp-btn primary ${styles.write}`} data-testid="coach-write" onClick={handlers.onWrite} disabled={writing || planning}>

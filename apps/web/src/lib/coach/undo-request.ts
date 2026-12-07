@@ -24,12 +24,26 @@ async function cardAgain(deps: UndoDeps, log: StoredLogProposal): Promise<string
 }
 
 /** A week taken out of the plan comes back as the card it was accepted from: the same layout, to accept again or leave. Nothing is asked of the model and nothing is counted as spend. */
-async function weekCardAgain(deps: UndoDeps, week: StoredWeekProposal): Promise<string | null> {
+async function weekCardAgain(deps: UndoDeps, week: StoredWeekProposal, swimProposalId?: string | null): Promise<string | null> {
   const made = await deps.replies.keepWeek({
     layout: week.layout, basis: week.basis, warnings: week.warnings, unmatched: week.unmatched, because: week.because, lastDone: week.lastDone, detail: week.detail,
-    ...(week.done ? { done: week.done } : {}), ...(week.block ? { block: week.block } : {}), costUsd: 0,
+    ...(week.done ? { done: week.done } : {}), ...(week.block ? { block: week.block } : {}), ...(swimProposalId ? { swimProposalId } : {}), costUsd: 0,
   });
   return made.proposalId === week.id ? null : made.proposalId;
+}
+
+/**
+ * The swimming plan a week was accepted with goes out of the calendar with it, when none of its swims has been started, and comes back as the plan the week is to be accepted with again. One that has been begun is theirs, and stays: the week
+ * comes back without it. Null when the week had none or it did not go.
+ */
+async function swimTakenWithWeek(deps: UndoDeps, week: StoredWeekProposal): Promise<string | null> {
+  if (!week.swimProposalId || !deps.swims) return null;
+  const swim = await deps.replies.swimProposal(week.swimProposalId).catch(() => null);
+  if (!swim || swim.status !== "approved" || !swim.plan) return null;
+  const removed = await deps.swims.remove({ plan: swim.plan }).catch(() => ({ status: "failed" as const }));
+  if (removed.status !== "removed") return null;
+  const marked = await deps.replies.keepUndone({ proposalId: swim.id, statementId: null, sessionId: null }).then(() => true, () => false);
+  return marked ? swimCardAgain(deps, swim).catch(() => null) : null;
 }
 
 /** A swimming plan taken back comes back as the card it was accepted from. */
@@ -55,7 +69,8 @@ async function undoWeek(deps: UndoDeps, week: StoredWeekProposal): Promise<Reply
   // An earlier layout of the week that was accepted before this one is out of the plan already, since this one replaced it: it is put back too, so that the week stands for no accepted layout.
   const earlier = (await deps.replies.weekProposals("1970-01-01T00:00:00Z", 50, ["approved"])).filter((entry) => entry.weekStart === week.weekStart && entry.id !== week.id);
   for (const entry of [week, ...earlier]) await deps.replies.keepUndone({ proposalId: entry.id, statementId: null, sessionId: null }).catch(() => undefined);
-  const returned = await weekCardAgain(deps, week).catch(() => null);
+  const swimBack = await swimTakenWithWeek(deps, week).catch(() => null);
+  const returned = await weekCardAgain(deps, week, swimBack).catch(() => null);
   return reply(200, "undone", returned ? { returned } : {});
 }
 

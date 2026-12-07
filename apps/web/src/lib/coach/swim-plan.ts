@@ -4,6 +4,7 @@ import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { MAX_STEPS, readSteps } from "./layout-detail";
 import { DAYS, type Day, type Intensity } from "./plan-eval";
 import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftSession } from "./week-layout";
+import type { StoredSwimPlan } from "./reply-store";
 
 /** A swim the athlete's swimming plan has on a day of the week: the swimming module wrote it, and the coach places the rest of the week around it. */
 export type PlanSwim = { day: Day; date: string; title: string; minutes: number; intensity: Intensity; lines: string[] };
@@ -81,6 +82,26 @@ export function swimPlanWeek(raw: Record<string, unknown>, weekStart: string, to
     } catch {
       return [];
     }
+  }).sort((a, b) => a.date.localeCompare(b.date));
+  return { sessions };
+}
+
+/**
+ * The swims of a swimming plan the coach proposed and the athlete has not accepted yet, in the week, from the module's own preview of it: those on a day that has not gone by. They are what the plan's swims in the week will be once the plan is
+ * accepted, which is when the week is, so the layout is made around them as it is around an active plan's. Null when the plan does not reach the week and so the coach lays the swims out itself. The preview holds no hardness of its own and a
+ * standalone plan sets every swim to moderate, as it is when written.
+ */
+export function proposedSwimWeek(plan: Pick<StoredSwimPlan, "preview" | "sessionMinutes" | "start">, weekStart: string, today: string): SwimPlanWeek {
+  const end = addDaysToYmd(weekStart, 6);
+  const swims = plan.preview.weeks.flatMap((week) => week.swims);
+  if (plan.start > end || !swims.some((swim) => swim.date >= weekStart)) return null;
+  const from = today > weekStart ? today : weekStart;
+  const sessions = swims.flatMap((swim): PlanSwim[] => {
+    if (swim.date < from || swim.date > end) return [];
+    const day = DAYS[daysBetweenYmd(weekStart, swim.date)];
+    const read = readSteps(swim.lines.slice(0, MAX_STEPS));
+    if (!day || !("steps" in read) || !read.steps || read.steps.length === 0) return [];
+    return [{ day, date: swim.date, title: `${swim.title} · ${swim.total}`, minutes: Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, plan.sessionMinutes)), intensity: "moderate", lines: read.steps }];
   }).sort((a, b) => a.date.localeCompare(b.date));
   return { sessions };
 }

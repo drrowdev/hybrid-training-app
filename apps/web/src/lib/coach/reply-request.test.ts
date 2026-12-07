@@ -4,12 +4,14 @@ import type { StoredNote } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
 import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provider";
-import { REDRAW_FAILED } from "./reply";
+import { basisOf, REDRAW_FAILED } from "./reply";
 import { applyRequest, tellRequest, type ReplyDeps } from "./reply-request";
 import { hyroxRedraw, intake, moveHyrox, raw, REASON, roadmap, unusableRedraws, weeks } from "./reply-fixtures";
 import { NO_MATCH, NO_MINUTES, NO_WORKOUT, WEEK_GONE_BY } from "./reply-text";
 import { replyStore } from "./reply-store";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
+import { storedSwimPlan } from "./swim-proposal-fixtures";
+import type { SwimWriter, SwimWritten } from "./swim-writer";
 import { syntheticExport } from "./synthetic-athlete";
 import type { Tell } from "./tell";
 import type { WeekLayout } from "./week-layout";
@@ -638,6 +640,80 @@ describe("accepting the coach's layout of a week", () => {
     const theirs = { store: coachStore(client, "user-b"), replies: replyStore(client, client, "user-b"), readExport: async () => ({ ok: true as const, payload: raw }) };
     expect(await applyRequest(theirs, { proposalId })).toEqual({ status: 404, body: { kind: "gone" } });
     expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+
+  describe("with the swimming plan its swims are the plan's of", () => {
+    const written = { status: "written" as const, added: [{ date: "2027-01-18", title: "strength session" }], notAdded: [] };
+    const linking = async (swim: SwimWritten | ((call: number) => SwimWritten) = { status: "written", swims: 6 }, week: WeekWriteOutcome | ((call: number) => WeekWriteOutcome) = written) => {
+      const context = await setup();
+      const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
+      const swimId = (await context.replies.keepSwim({ basis: basisOf(head, intake), plan: await storedSwimPlan(), costUsd: 0 })).proposalId;
+      const { proposalId } = await context.replies.keepWeek({ layout, basis: `${head}:${WEEK}`, warnings: [], swimProposalId: swimId, costUsd: 0 });
+      let swimCalls = 0;
+      let weekCalls = 0;
+      const writeSwim = vi.fn<SwimWriter["write"]>(async () => (typeof swim === "function" ? swim(swimCalls++) : swim));
+      const writeWeek = vi.fn<WeekWriter["write"]>(async () => (typeof week === "function" ? week(weekCalls++) : week));
+      const deps = { ...context.deps, today: "2027-01-17", swims: { write: writeSwim }, weeks: { write: writeWeek } };
+      const statusOf = async (id: string) => (await context.replies.swimProposal(id))?.status ?? (await context.replies.weekProposal(id))?.status;
+      return { ...context, deps, proposalId, swimId, writeSwim, writeWeek, statusOf };
+    };
+
+    it("accepts the plan first and then adds the week, and both are accepted", async () => {
+      const { deps, proposalId, swimId, writeSwim, writeWeek, statusOf } = await linking();
+      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { added: written.added, notAdded: [] }, undoable: true } });
+      expect(writeSwim).toHaveBeenCalledTimes(1);
+      expect(writeSwim.mock.calls[0]![0]).toMatchObject({ proposalId: swimId });
+      expect(writeSwim.mock.invocationCallOrder[0]!).toBeLessThan(writeWeek.mock.invocationCallOrder[0]!);
+      expect([await statusOf(swimId), await statusOf(proposalId)]).toEqual(["approved", "approved"]);
+    });
+
+    it("writes the week when the plan was accepted already, and does not write the plan again: a week that asked to confirm and is confirmed", async () => {
+      const review = { status: "review" as const, revision: "a".repeat(32), replaces: null, replacesBlockId: null, overlaps: [{ date: "2027-01-19", title: "Easy swim" }] };
+      const { deps, proposalId, swimId, writeSwim, writeWeek, statusOf } = await linking({ status: "written", swims: 6 }, (call) => (call === 0 ? review : written));
+      expect((await applyRequest(deps, { proposalId })).body.kind).toBe("review");
+      expect([await statusOf(swimId), await statusOf(proposalId)]).toEqual(["approved", "pending"]);
+      expect((await applyRequest(deps, { proposalId, confirm: { acceptOverlap: true, revision: review.revision } })).body.kind).toBe("applied");
+      expect(writeSwim).toHaveBeenCalledTimes(1);
+      expect(writeWeek).toHaveBeenCalledTimes(2);
+      expect(await statusOf(proposalId)).toBe("approved");
+    });
+
+    it("writes nothing of the week, and accepts neither, when the plan could not be written: it says swimming is not set up or that it could not be written", async () => {
+      const failed = await linking({ status: "failed" });
+      expect(await applyRequest(failed.deps, { proposalId: failed.proposalId })).toEqual({ status: 503, body: { kind: "failed", code: "not_written" } });
+      expect(failed.writeWeek).not.toHaveBeenCalled();
+      expect([await failed.statusOf(failed.swimId), await failed.statusOf(failed.proposalId)]).toEqual(["pending", "pending"]);
+      const off = await linking({ status: "off" });
+      expect(await applyRequest(off.deps, { proposalId: off.proposalId })).toEqual({ status: 503, body: { kind: "not_set_up" } });
+      expect(off.writeWeek).not.toHaveBeenCalled();
+      const without = await linking();
+      expect(await applyRequest({ ...without.deps, swims: undefined }, { proposalId: without.proposalId })).toEqual({ status: 503, body: { kind: "not_set_up" } });
+      expect(without.writeWeek).not.toHaveBeenCalled();
+      expect(await without.statusOf(without.proposalId)).toBe("pending");
+    });
+
+    it("is stale, and the week with it, when the plan is no longer the one they were shown or is gone", async () => {
+      const changed = await linking({ status: "changed" });
+      expect(await applyRequest(changed.deps, { proposalId: changed.proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+      expect(changed.writeWeek).not.toHaveBeenCalled();
+      expect([await changed.statusOf(changed.swimId), await changed.statusOf(changed.proposalId)]).toEqual(["stale", "stale"]);
+      for (const status of ["rejected", "superseded", "stale"] as const) {
+        const gone = await linking();
+        await gone.replies.decide(gone.swimId, status);
+        expect(await applyRequest(gone.deps, { proposalId: gone.proposalId }), status).toEqual({ status: 200, body: { kind: "stale" } });
+        expect(gone.writeSwim).not.toHaveBeenCalled();
+        expect(gone.writeWeek).not.toHaveBeenCalled();
+      }
+    });
+
+    it("asks nothing of the plan for a layout made around no proposal", async () => {
+      const context = await setup();
+      const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
+      const { proposalId } = await context.replies.keepWeek({ layout, basis: `${head}:${WEEK}`, warnings: [], costUsd: 0 });
+      const writeSwim = vi.fn<SwimWriter["write"]>(async () => ({ status: "failed" }));
+      expect((await applyRequest({ ...context.deps, today: "2027-01-17", swims: { write: writeSwim }, weeks: { write: async () => written } }, { proposalId })).body.kind).toBe("applied");
+      expect(writeSwim).not.toHaveBeenCalled();
+    });
   });
 });
 

@@ -3,7 +3,8 @@
 import { useId, useState, type CSSProperties, type ReactElement } from "react";
 import { IconCheck, IconChevron, IconWarn } from "./CoachIcons";
 import { UndoButton } from "./UndoButton";
-import { detailKeysOf, sectionsOf, toggleAll, toggleKey, writtenLines, type MovementRowView, type PartRowView, type SessionDetailView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
+import { SwimPlanBody } from "./SwimPlanBody";
+import { detailKeysOf, sectionsOf, toggleAll, toggleKey, writtenLines, type MovementRowView, type PartRowView, type SessionDetailView, type SwimPlanView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import thread from "./CoachThread.module.css";
 import styles from "./WeekLayoutCard.module.css";
@@ -50,6 +51,26 @@ function Part({ row }: { row: PartRowView }): ReactElement {
       </ul>
       {row.note && <span className={styles.moveNote}>{row.note}</span>}
     </div>
+  );
+}
+
+/** The swimming plan the week's swims are the plan's of: a line that opens to what it rests on and the weeks of swims it holds. */
+function SwimPlanSection({ swim }: { swim: SwimPlanView }): ReactElement {
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  return (
+    <section className={styles.swimPlan} data-testid="coach-layout-swim-plan">
+      <button type="button" className={`${styles.toggle} ${styles.swimPlanToggle}`} aria-expanded={open} aria-controls={panel} data-testid="coach-layout-swim-plan-toggle" onClick={() => setOpen(!open)}>
+        <span className={styles.swimPlanTitle}>Swim plan</span>
+        <span className={styles.meta}>
+          <span className={styles.swimPlanSummary} data-testid="coach-layout-swim-plan-summary">{swim.summary}</span>
+          <span className={styles.chev}><IconChevron size={14} /></span>
+        </span>
+      </button>
+      <div id={panel} className={styles.swimPlanBody} hidden={!open} data-testid="coach-layout-swim-plan-body">
+        <SwimPlanBody swim={swim} />
+      </div>
+    </section>
   );
 }
 
@@ -231,6 +252,8 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
           {week.block.lifts && <p className={styles.blockLifts} data-testid="coach-layout-block-lifts">Main lifts: {week.block.lifts}</p>}
         </section>
       )}
+
+      {week.swim && <SwimPlanSection swim={week.swim} />}
 
       {week.reasons.length > 0 && (
         <div className={styles.reasons}>

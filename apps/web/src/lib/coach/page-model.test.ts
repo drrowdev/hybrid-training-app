@@ -712,9 +712,9 @@ describe("the coach's swimming plan, on the page", () => {
     coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", basis: BASIS, conversation: { replies: [], proposals: [], nothings: [], swimProposals }, ...over }));
   const swimItems = (model: ReturnType<typeof coachPageOf>) => model.thread.filter((item) => item.kind === "swim" || item.kind === "swim-ask" || (item.kind === "notice" && item.id.startsWith("stale-sw")));
 
-  it("is the plan to look at while it is open for the plan the athlete has, with the plan's own status, and the questions asked in its place", async () => {
+  it("is the questions asked in place of a plan, and no card of its own for a plan still to be accepted: that is the week's", async () => {
     const swim = await plan;
-    expect(swimItems(page([proposal({ plan: swim })]))).toMatchObject([{ kind: "swim", id: "sw1", swim: { status: "open", summary: "3 weeks · Tue, Fri · 45 min" } }]);
+    expect(swimItems(page([proposal({ plan: swim })]))).toEqual([]);
     expect(swimItems(page([proposal({ ask: ["How far can you swim without stopping?"] })]))).toMatchObject([{ kind: "swim-ask", id: "sw1", ask: { status: "open", questions: [{ id: "q0", text: "How far can you swim without stopping?" }] } }]);
   });
 
@@ -724,28 +724,55 @@ describe("the coach's swimming plan, on the page", () => {
     expect(swimItems(page([proposal({ status: "approved", ask: ["Q?"] })]))).toEqual([]);
   });
 
-  it("offers to take an accepted plan back out of the calendar only for the plans the page says can be, and never for one that is open", async () => {
+  it("offers to take an accepted plan back out of the calendar only for the plans the page says can be", async () => {
     const swim = await plan;
     expect(swimItems(page([proposal({ status: "approved", plan: swim })], { swimUndoable: new Set(["sw1"]) }))).toMatchObject([{ swim: { status: "accepted", undoable: true } }]);
     expect(swimItems(page([proposal({ status: "approved", plan: swim })], { swimUndoable: new Set(["other"]) }))[0]).toMatchObject({ swim: { status: "accepted" } });
     expect((swimItems(page([proposal({ status: "approved", plan: swim })]))[0] as { swim: object }).swim).not.toHaveProperty("undoable");
-    expect((swimItems(page([proposal({ plan: swim })], { swimUndoable: new Set(["sw1"]) }))[0] as { swim: object }).swim).not.toHaveProperty("undoable");
   });
 
-  it("says that it no longer holds when it was made for a plan the athlete no longer has or went stale, and shows nothing for one that was declined or replaced", async () => {
+  it("says that it no longer holds when a plan that was accepted on its own went stale, and shows nothing for one that was declined or replaced, or one still to be accepted for a plan the athlete no longer has", async () => {
     const swim = await plan;
-    for (const over of [{ basis: "r2:other" }, { status: "stale" as const }]) {
-      expect(swimItems(page([proposal({ plan: swim, ...over })])), JSON.stringify(over)).toEqual([{ kind: "notice", id: "stale-sw1", tone: "plain", text: STALE_SWIM }]);
-    }
-    for (const status of ["rejected", "superseded"] as const) expect(swimItems(page([proposal({ plan: swim, status })])), status).toEqual([]);
+    expect(swimItems(page([proposal({ plan: swim, status: "stale" })]))).toEqual([{ kind: "notice", id: "stale-sw1", tone: "plain", text: STALE_SWIM }]);
+    for (const over of [{ status: "rejected" as const }, { status: "superseded" as const }, { basis: "r2:other" }]) expect(swimItems(page([proposal({ plan: swim, ...over })])), JSON.stringify(over)).toEqual([]);
   });
 
   it("is the newest that was not replaced or declined, and only that one", async () => {
     const swim = await plan;
     const older = proposal({ id: "old", status: "approved", plan: swim, createdAt: "2027-01-20T10:00:00Z" });
-    const newer = proposal({ id: "new", plan: swim, createdAt: "2027-01-22T10:00:00Z" });
+    const newer = proposal({ id: "new", status: "approved", plan: swim, createdAt: "2027-01-22T10:00:00Z" });
     expect(swimItems(page([older, newer])).map((item) => item.id)).toEqual(["new"]);
     expect(swimItems(page([older, { ...newer, status: "rejected" }])).map((item) => item.id)).toEqual(["old"]);
+  });
+
+  describe("with the week it was made around", () => {
+    const WEEK_BASIS = "r1:2027-01-18";
+    const layout: WeekLayout = { weekStart: "2027-01-18", reasons: ["One."], days: { Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate" }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } };
+    const laid = (over: Partial<StoredWeekProposal> = {}): StoredWeekProposal => ({ id: "w1", createdAt: "2027-01-17T19:10:00Z", status: "pending", basis: WEEK_BASIS, weekStart: "2027-01-18", layout, warnings: [], unmatched: [], because: {}, lastDone: {}, detail: true, swimProposalId: "sw1", ...over });
+    const both = (swimProposals: StoredSwimProposal[], weekProposals: StoredWeekProposal[], over: Partial<CoachPageInput> = {}) => page(swimProposals, { conversation: { replies: [], proposals: [], nothings: [], swimProposals, weekProposals }, ...over });
+    const swimOf = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "week") as { week: WeekLayoutView } | undefined)?.week.swim;
+
+    it("is shown in the week's card, to look at while it is to be accepted with the week and as accepted once it was, and is no card of its own", async () => {
+      const swim = await plan;
+      const pending = both([proposal({ plan: swim })], [laid()]);
+      expect(swimOf(pending)).toMatchObject({ status: "open", summary: "3 weeks · Tue, Fri · 45 min" });
+      expect(swimItems(pending)).toEqual([]);
+      const accepted = both([proposal({ status: "approved", plan: swim })], [laid({ status: "approved" })]);
+      expect(swimOf(accepted)).toMatchObject({ status: "accepted" });
+      expect(swimItems(accepted)).toEqual([]);
+    });
+
+    it("is not in the card when the plan is not the one the layout was made around, or is no longer to be accepted: varying one input each", async () => {
+      const swim = await plan;
+      expect(swimOf(both([proposal({ plan: swim })], [laid({ swimProposalId: undefined })]))).toBeUndefined();
+      expect(swimOf(both([proposal({ plan: swim })], [laid({ swimProposalId: "other" })]))).toBeUndefined();
+      for (const status of ["stale", "rejected", "superseded"] as const) expect(swimOf(both([proposal({ plan: swim, status })], [laid()])), status).toBeUndefined();
+    });
+
+    it("is not hidden from the thread for a plan accepted on its own that no week holds", async () => {
+      const swim = await plan;
+      expect(swimItems(both([proposal({ status: "approved", plan: swim })], [laid({ swimProposalId: "other" })])).map((item) => item.kind)).toEqual(["swim"]);
+    });
   });
 
   describe("whether a swimming plan can be asked for", () => {
@@ -775,16 +802,16 @@ describe("the coach's swimming plan, on the page", () => {
       expect(can([], { swimWritable: false })).toBe(false);
     });
 
-    it("is not offered open when its first day has gone, which is said instead, and the plan can be asked for again; on its first day it is still offered: the module takes a start of today or later", async () => {
+    it("is not the week's to accept when its first day has gone, and the plan can be asked for again; on its first day it still is: the module takes a start of today or later", async () => {
       const swim = await plan;
       const over = proposal({ plan: { ...swim, start: "2027-01-12" } });
-      expect(swimItems(page([over]))).toEqual([{ kind: "notice", id: "stale-sw1", tone: "plain", text: STALE_SWIM }]);
+      expect(swimItems(page([over]))).toEqual([]);
       expect(can([over])).toBe(true);
       const yesterday = proposal({ plan: { ...swim, start: "2027-01-16" } });
-      expect(swimItems(page([yesterday])).map((item) => item.kind)).toEqual(["notice"]);
+      expect(swimItems(page([yesterday]))).toEqual([]);
       expect(can([yesterday])).toBe(true);
       const today = proposal({ plan: { ...swim, start: "2027-01-17" } });
-      expect(swimItems(page([today])).map((item) => item.kind)).toEqual(["swim"]);
+      expect(swimItems(page([today]))).toEqual([]);
       expect(can([today])).toBe(false);
     });
 

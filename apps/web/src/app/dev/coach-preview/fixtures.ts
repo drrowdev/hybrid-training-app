@@ -11,7 +11,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-block", "week-accepted", "week-review", "swim", "swim-ask", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "plan", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-block", "week-accepted", "week-review", "swim", "swim-ask", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "plan", "plan-swim", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -234,7 +234,7 @@ export const weekBlock: Block = {
 };
 
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false, block = false): WeekLayoutView =>
-  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}), ...(swimPlan ? { swim: swimPlanFixture(status === "accepted" ? "accepted" : "open") } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 /** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
 export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {

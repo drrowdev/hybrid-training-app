@@ -57,6 +57,8 @@ export type StoredWeekProposal = {
   done?: DoneBefore;
   /** The block the week is one of: the one it begins, or the one under way that it was laid out as the next of. It is the athlete's once they accept the week. */
   block?: Block;
+  /** The swimming plan this layout's swims are the plan's of, still to be accepted: accepting the week accepts it first, and it is shown with the week and not as a plan of its own. */
+  swimProposalId?: string;
 };
 
 /** The swimming plan the coach proposes, as it is kept: what it chose, what it rests on, and the swimming module's own preview of it. The athlete's tap writes it through the module; nothing is written before. */
@@ -243,6 +245,7 @@ export function parseWeekProposal(row: unknown): StoredWeekProposal | null {
     id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], weekStart: layout.weekStart, layout,
     warnings: strings(item["warnings"]), unmatched: strings(item["unmatched"]), because: becauseOf(item["because"]),
     lastDone: lastDoneOf(item["lastDone"]), detail: item["detail"] === true, ...(done ? { done } : {}), ...(block ? { block } : {}),
+    ...(typeof item["swimProposalId"] === "string" ? { swimProposalId: item["swimProposalId"] } : {}),
   };
 }
 
@@ -387,7 +390,7 @@ export type ReplyStore = {
    * athlete has accepted one, or one is open for this plan, nothing is written and that one is returned with `already`, and what asking cost is counted all the same. `again` is the athlete asking for the week to be laid out
    * once more after they accepted a layout: the accepted one does not stand then, and one still open for this plan still does. The accepted layout is left as it is until the new one is accepted.
    */
-  keepWeek(kept: { layout: WeekLayout; basis: string; warnings: readonly string[]; unmatched?: readonly string[]; because?: Because; lastDone?: LastDoneMap; detail?: boolean; done?: DoneBefore; block?: Block; again?: boolean; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
+  keepWeek(kept: { layout: WeekLayout; basis: string; warnings: readonly string[]; unmatched?: readonly string[]; because?: Because; lastDone?: LastDoneMap; detail?: boolean; done?: DoneBefore; block?: Block; swimProposalId?: string; again?: boolean; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** Keeps a change the coach proposes for the note given and what asking for it cost, and marks the ones it replaces that are still open as superseded. */
   keepSeason(kept: { noteId: string; proposal: SeasonProposal; costUsd: number }): Promise<{ proposalId: string }>;
   /** Keeps the words, what the coach made of them and what it cost, and says which proposal was made, if one was. */
@@ -555,8 +558,8 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       return { proposalId: String(made.data["id"]) };
     },
 
-    async keepWeek({ layout, basis, warnings, unmatched = [], because = {}, lastDone = {}, detail = false, done, block, again = false, costUsd }) {
-      const items = [{ kind: "week", weekStart: layout.weekStart, basis, layout, warnings, unmatched, because, lastDone, detail, ...(done ? { done } : {}), ...(block ? { block } : {}) }];
+    async keepWeek({ layout, basis, warnings, unmatched = [], because = {}, lastDone = {}, detail = false, done, block, swimProposalId, again = false, costUsd }) {
+      const items = [{ kind: "week", weekStart: layout.weekStart, basis, layout, warnings, unmatched, because, lastDone, detail, ...(done ? { done } : {}), ...(block ? { block } : {}), ...(swimProposalId ? { swimProposalId } : {}) }];
       if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       const EVER = "1970-01-01T00:00:00Z";
       // What stands for the week: the layout the athlete accepted, else one still open for this plan; when they ask for it again, only the one still open.

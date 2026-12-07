@@ -72,6 +72,18 @@ describe("the coach's layout of a week as it is kept", () => {
     expect(await store.weekProposals(SINCE, 10)).toEqual([expect.not.objectContaining({ block: expect.anything() })]);
   });
 
+  it("is kept with the swimming plan its swims are the plan's of, and read back with it; one kept without has none, and one with what is not an id has none", async () => {
+    const { store, tables } = setup();
+    const made = await store.keepWeek({ ...kept(), swimProposalId: "5f6c1f1e-8a52-4c4e-9b0e-1f0f2d3f9b11" });
+    expect(tables["coach_proposals"]![0]).toMatchObject({ items: [{ kind: "week", swimProposalId: "5f6c1f1e-8a52-4c4e-9b0e-1f0f2d3f9b11" }] });
+    expect(await store.weekProposal(made.proposalId)).toMatchObject({ swimProposalId: "5f6c1f1e-8a52-4c4e-9b0e-1f0f2d3f9b11" });
+    const item = (tables["coach_proposals"]![0]!["items"] as Record<string, unknown>[])[0]!;
+    item["swimProposalId"] = 7;
+    expect((await store.weekProposals(SINCE, 10))[0]).not.toHaveProperty("swimProposalId");
+    delete item["swimProposalId"];
+    expect((await store.weekProposals(SINCE, 10))[0]).not.toHaveProperty("swimProposalId");
+  });
+
   it("is read as one that says nothing of what its sessions are, with no record, when it was kept before they did", async () => {
     const { store, tables } = setup();
     await store.keepWeek(kept());

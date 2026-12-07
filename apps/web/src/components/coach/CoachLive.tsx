@@ -9,7 +9,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, editOutcomeOf, outcomeOf, replyOutcomeOf, swimOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, weekOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
+import { applyOutcomeOf, editOutcomeOf, outcomeOf, planTheWeek, replyOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
 import { liveThread, type LiveNotice } from "./live-thread";
 
 /** How often the page asks for what the coach has kept while a note is being written and this device did not ask for it. */
@@ -37,7 +37,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
   const reduced = useReducedMotion();
   const [refreshing, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
-  const [planning, setPlanning] = useState<"week" | "swims" | null>(null);
+  const [planning, setPlanning] = useState(false);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<Sent | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -94,14 +94,14 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     if (outcome.refresh) refresh();
   };
 
-  // Laying out the week, or planning the swims, is asked for with the same care as a note: one request at a time, and one line to say how it went.
-  const plan = async (what: "week" | "swims") => {
+  // Planning the week is asked for with the same care as a note: one request at a time, and one line to say how it went. A week with swimming in it and no swimming plan asks for the plan first, since the plan sets the week's swims: it is
+  // made with the week and shown in it, and the coach's questions, when it has any, come before the week.
+  const plan = async () => {
     if (busy || planning || model.writing) return;
-    setPlanning(what);
+    setPlanning(true);
     setNotice(null);
-    const answer = await post(what === "week" ? "/api/coach/week" : "/api/coach/swim");
-    const outcome = what === "week" ? weekOutcomeOf(answer.status, answer.body, model.resumes) : swimOutcomeOf(answer.status, answer.body, model.resumes);
-    setPlanning(null);
+    const outcome = await planTheWeek({ swimFirst: model.canPlanSwim, resumes: model.resumes, post });
+    setPlanning(false);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.refresh) refresh();
   };
@@ -188,24 +188,21 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     });
   };
 
-  const thread = liveThread(model.thread, { sent, sending, refreshing, working: busy || planning !== null, notice, dismissed, closed, undoable, reviews, written });
+  const thread = liveThread(model.thread, { sent, sending, refreshing, working: busy || planning, notice, dismissed, closed, undoable, reviews, written });
   const writing = busy || model.writing;
   return (
     <CoachPage
       status={busy ? { tone: "busy", text: "Writing note" } : model.status}
       writing={writing}
-      planning={planning !== null}
-      planningSwim={planning === "swims"}
+      planning={planning}
       thread={thread}
       season={model.season}
       enabled={model.enabled}
       canPlan={model.canPlan}
       planAgain={model.planAgain}
-      canPlanSwim={model.canPlanSwim}
       handlers={{
         onWrite: () => void write(),
-        onPlan: () => void plan("week"),
-        onPlanSwim: () => void plan("swims"),
+        onPlan: () => void plan(),
         onSend: send,
         onReadImage: (image) => readImage(image, model.resumes),
         onApply: apply,

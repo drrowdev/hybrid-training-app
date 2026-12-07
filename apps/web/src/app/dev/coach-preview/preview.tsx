@@ -26,10 +26,9 @@ type State = {
   canPlan: boolean;
   /** The week was accepted and can be laid out again. */
   planAgain: boolean;
-  /** The swims can be planned. */
+  /** Planning the week asks for the swimming plan first. */
   canPlanSwim: boolean;
   planning: boolean;
-  planningSwim: boolean;
 };
 
 const OK = { tone: "ok" as const, text: "Week of 16 Nov" };
@@ -43,7 +42,7 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 ];
 
 function initial(scenario: Scenario): State {
-  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS, canPlan: false, planAgain: false, canPlanSwim: true, planning: false, planningSwim: false };
+  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS, canPlan: false, planAgain: false, canPlanSwim: false, planning: false };
   switch (scenario) {
     case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
     case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
@@ -66,6 +65,7 @@ function initial(scenario: Scenario): State {
     case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };
     case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
+    case "plan-swim": return { ...base, items: readyItems(false), canPlan: true, canPlanSwim: true };
     default: return base;
   }
 }
@@ -151,20 +151,17 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     return "replaced";
   };
 
-  const plan = () => {
-    if (state.planning || state.writing) return;
+  const layOutWeek = (withSwimPlan = false) => {
     const typing = id("typing");
     const week = id("week");
     setState((s) => ({ ...s, planning: true, items: [...s.items, { kind: "typing", id: typing }] }));
-    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, items: [...s.items.filter((item) => item.id !== typing && !(s.planAgain && item.kind === "week")), { kind: "week", id: week, week: weekLayoutFixture() }] })));
+    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, canPlanSwim: false, items: [...s.items.filter((item) => item.id !== typing && !(s.planAgain && item.kind === "week")), { kind: "week", id: week, week: weekLayoutFixture("open", false, withSwimPlan) }] })));
   };
 
-  const planSwim = () => {
+  // With swimming in the week and no swimming plan, the plan is made with the week and is shown in its card.
+  const plan = () => {
     if (state.planning || state.writing) return;
-    const typing = id("typing");
-    const swim = id("swim");
-    setState((s) => ({ ...s, planning: true, planningSwim: true, items: [...s.items, { kind: "typing", id: typing }] }));
-    later(2400, () => setState((s) => ({ ...s, planning: false, planningSwim: false, canPlanSwim: false, items: [...s.items.filter((item) => item.id !== typing && item.kind !== "swim" && item.kind !== "swim-ask"), { kind: "swim", id: swim, swim: swimPlanFixture() }] })));
+    layOutWeek(state.canPlanSwim);
   };
 
   // A swim recorded or put aside is out of the thread, as it is when the page is read back; recording one says so.
@@ -226,17 +223,14 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
       status={state.status}
       writing={state.writing}
       planning={state.planning}
-      planningSwim={state.planningSwim}
       thread={state.items}
       season={view}
       enabled={state.enabled}
       canPlan={state.canPlan}
       planAgain={state.planAgain}
-      canPlanSwim={state.canPlanSwim}
       handlers={{
         onWrite: write,
         onPlan: plan,
-        onPlanSwim: planSwim,
         onSend: send,
         onDismissSuggestion: () => setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "note" && item.note.suggestion ? { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } } : item)) })),
         onApply: apply,

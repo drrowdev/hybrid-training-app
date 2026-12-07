@@ -3,11 +3,13 @@ import { headOf } from "./accepted-roadmap";
 import { blockWeeksOf, type Block } from "./block";
 import { coachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
+import { basisOf } from "./reply";
 import { intake, raw, roadmap } from "./reply-fixtures";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { replyStore } from "./reply-store";
 import { seedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
+import { storedSwimPlan } from "./swim-proposal-fixtures";
 import { swimPlanRows } from "./swim-plan-fixtures";
 import { syntheticExport } from "./synthetic-athlete";
 import { retryTask, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, type WeekLayout } from "./week-layout";
@@ -299,6 +301,61 @@ describe("laying out the coming week on request", () => {
       const made = await weekLayoutRequest(context.deps);
       expect(made).toEqual({ status: 200, body: { kind: "made" } });
       expect(itemOf(context.tables).warnings).toContain("Sat: your swim plan has a swim on a day you said you cannot train.");
+    });
+
+    describe("a plan the coach proposed and the athlete has not accepted yet", () => {
+      const BASIS = basisOf(headOf(roadmap.roadmap).id, intake);
+      const proposedFor = async (context: Awaited<ReturnType<typeof setup>>, over: Parameters<typeof storedSwimPlan>[0] = {}, basis = BASIS, options: Parameters<typeof storedSwimPlan>[1] = {}) =>
+        (await context.replies.keepSwim({ basis, plan: await storedSwimPlan(over, options), costUsd: 0 })).proposalId;
+      const linked = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables).find((row) => (row["items"] as { kind: string }[])[0]!.kind === "week")!["items"] as { swimProposalId?: string; layout: WeekLayout }[])[0]!;
+
+      it("sets the week's swims as an active plan does, and the layout is kept with the plan it is made around", async () => {
+        const context = await setup();
+        const id = await proposedFor(context);
+        expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+        expect(context.briefOf().training.week["swims"]).toMatchObject({ setBy: "the athlete's swimming plan", sessions: [{ day: "Tue", date: "2027-01-19", minutes: 45 }, { day: "Fri", date: "2027-01-22", minutes: 45 }] });
+        const item = linked(context.tables);
+        expect(item.swimProposalId).toBe(id);
+        const swims = swimsIn(item.layout);
+        expect(swims.map((swim) => swim.day)).toEqual(["Tue", "Fri"]);
+        expect(swims[0]!.entry).toMatchObject({ held: true, setBy: "swim_plan", minutes: 45, steps: expect.any(Array) });
+        expect(swims.every((swim) => swim.entry.title !== "swim session")).toBe(true);
+      });
+
+      it("is not the week's when it is not the plan's now, varying one input each: the coach's own swims stand and the layout is kept with no plan", async () => {
+        const cases: [string, (context: Awaited<ReturnType<typeof setup>>) => Promise<unknown>][] = [
+          ["another plan of the season", (context) => proposedFor(context, {}, "r9:other")],
+          ["an older generator", (context) => proposedFor(context, { generator: "an-older-generator" })],
+          ["a first day that has gone", (context) => proposedFor(context, {}, BASIS, { start: "2027-01-11" })],
+          ["a plan that begins after the week", (context) => proposedFor(context, {}, BASIS, { start: "2027-02-01" })],
+          ["questions in place of a plan", async (context) => context.replies.keepSwim({ basis: BASIS, ask: ["How far can you swim without stopping?"], costUsd: 0 })],
+          ["a plan that was declined", async (context) => context.replies.decide(await proposedFor(context), "rejected")],
+        ];
+        for (const [name, make] of cases) {
+          const context = await setup();
+          await make(context);
+          expect(await weekLayoutRequest(context.deps), name).toEqual({ status: 200, body: { kind: "made" } });
+          expect(context.briefOf().training.week, name).not.toHaveProperty("swims");
+          expect(linked(context.tables), name).not.toHaveProperty("swimProposalId");
+          expect(swimsIn(linked(context.tables).layout).map((swim) => swim.entry.title), name).toEqual(["swim session", "swim session"]);
+        }
+      });
+
+      it("is not used when an active plan covers the week: that plan's swims are the week's, and the layout is not linked to a proposal", async () => {
+        const context = await setup({ export: withPlan() });
+        await proposedFor(context);
+        expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+        expect(swimsIn(linked(context.tables).layout).map((swim) => swim.day)).toEqual(["Wed", "Sat"]);
+        expect(linked(context.tables)).not.toHaveProperty("swimProposalId");
+      });
+
+      it("is the swims still to come in a week that has begun, and not those of the days that have gone", async () => {
+        const context = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(answer({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 60)], Fri: [session("run", 45, "hard")], Sat: [session("run", 45, "easy")] })) });
+        const id = await proposedFor(context, {}, BASIS, { start: "2027-01-20" });
+        expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+        expect((context.briefOf().training.week["swims"] as { sessions: { day: string; minutes: number }[] }).sessions.map((swim) => [swim.day, swim.minutes])).toEqual([["Fri", 45]]);
+        expect(linked(context.tables).swimProposalId).toBe(id);
+      });
     });
   });
 

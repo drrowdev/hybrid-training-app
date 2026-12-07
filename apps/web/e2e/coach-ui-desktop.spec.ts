@@ -110,17 +110,28 @@ test.describe("@desktop coach page", () => {
     await expect(card.getByRole("button", { name: "Remove plan" })).toBeVisible();
   });
 
-  test("the Plan swims button asks for a plan, is held while it is made, and gives way to the plan", async ({ page }) => {
-    await page.goto(`${PREVIEW}?state=ready`);
-    const button = page.getByTestId("coach-plan-swim");
+  test("Plan this week makes the week around the swim plan, shows the plan in the week, and lets the plan be opened", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=plan-swim`);
+    await expect(page.getByTestId("coach-plan-swim")).toHaveCount(0);
+    const button = page.getByTestId("coach-plan");
     await expect(button).toBeVisible();
-    await expect(page.getByTestId("coach-swim")).toHaveCount(0);
+    await expect(page.getByTestId("coach-layout")).toHaveCount(0);
     await until(() => button.click(), () => expect(button).toBeDisabled({ timeout: 1_000 }));
     await expect(page.getByTestId("coach-write")).toBeDisabled();
-    const card = page.getByTestId("coach-swim");
-    await expect(card).toBeVisible({ timeout: 8_000 });
-    await expect(card).toHaveAttribute("data-status", "open");
-    await expect(page.getByTestId("coach-plan-swim")).toHaveCount(0);
+    const week = page.getByTestId("coach-layout");
+    await expect(week).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByTestId("coach-swim")).toHaveCount(0);
+    await expect(week.locator('[data-testid="coach-layout-session"][data-modality="swim"]').first()).toContainText("Swim plan");
+    const section = week.getByTestId("coach-layout-swim-plan");
+    const toggle = section.getByTestId("coach-layout-swim-plan-toggle");
+    await expect(section.getByTestId("coach-layout-swim-plan-summary")).toContainText("weeks");
+    await expect(section.getByTestId("coach-layout-swim-plan-body")).toBeHidden();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(section.getByTestId("coach-swim-fact")).toHaveCount(5);
+    await expect(section.getByTestId("coach-swim-week")).toHaveCount(6);
+    await expect(section.getByTestId("coach-swim-accept")).toHaveCount(0);
+    await expect(page.getByTestId("coach-plan")).toHaveCount(0);
     await expect(page.getByTestId("coach-write")).toBeEnabled();
   });
 
