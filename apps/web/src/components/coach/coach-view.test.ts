@@ -40,8 +40,9 @@ import {
   workoutLogView,
   weekLayoutView,
   weekOutcomeOf,
+  placeLine,
+  placesOf,
   weekWhyOf,
-  writtenLines,
   type MovementRowView,
   type PartRowView,
   type SeasonInput,
@@ -701,6 +702,62 @@ describe("the week laid out as the card shows it", () => {
     expect(view().total).toBe(155);
   });
 
+  it("says the week against the plan, and the days with a hard session, which are days and not sessions", () => {
+    expect(view()).toMatchObject({ planned: null, hardDays: 0 });
+    const hard: WeekLayout = { ...layout, days: { ...layout.days, Mon: [{ ...layout.days.Mon[0]!, intensity: "hard" }, { modality: "run", title: "Run", minutes: 20, intensity: "hard" }], Thu: [{ modality: "swim", title: "Swim", minutes: 30, intensity: "hard" }] } };
+    const built = weekLayoutView(hard, { warnings: [], unmatched: [], planned: 380 }, "open", day);
+    expect([built.planned, built.hardDays]).toEqual([380, 2]);
+  });
+
+  describe("where a session is found once the week is accepted", () => {
+    const lift: CoachPart[] = [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "RIR 2" }];
+    const laid: WeekLayout = {
+      weekStart: "2027-01-18", reasons: [],
+      days: {
+        Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate", parts: lift }], Tue: [{ modality: "swim", title: "Technique", minutes: 45, intensity: "moderate", held: true, setBy: "swim_plan", steps: ["Easy"] }],
+        Wed: [{ modality: "run", title: "Steady run", minutes: 45, intensity: "moderate", steps: ["40 min easy"] }], Thu: [{ modality: "run", title: "Set run", minutes: 40, intensity: "easy", held: true }],
+        Fri: [], Sat: [{ modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy", steps: ["Hips"] }], Sun: [],
+      },
+    };
+    const accepting = (extra: Partial<Parameters<typeof weekLayoutView>[1]> = {}, status: "open" | "accepted" = "open") => weekLayoutView(laid, { warnings: [], unmatched: [], schedule: { today: "2027-01-17" }, ...extra }, status, day);
+    const found = (week: ReturnType<typeof weekLayoutView>) => [...placesOf(week)];
+    const added = (titles: string[]): NonNullable<ReturnType<typeof weekLayoutView>["written"]> => ({ added: titles.map((title) => ({ date: title === "Lift" ? "2027-01-18" : "2027-01-21", title })), notAdded: [] });
+
+    it("puts what accepting writes on the schedule, and the rest on the card, and says nothing where accepting writes nothing", () => {
+      expect(found(accepting())).toEqual([["Mon-0", "schedule"], ["Tue-0", "schedule"], ["Wed-0", "card"], ["Thu-0", "schedule"], ["Sat-0", "card"]]);
+      expect(found(weekLayoutView(laid, { warnings: [], unmatched: [] }, "open", day))).toEqual([]);
+      expect(placeLine(placesOf(weekLayoutView(laid, { warnings: [], unmatched: [] }, "open", day)), false)).toBeNull();
+    });
+
+    it("tells where each went from what was added: a session that was not added is on the card only, and one the swimming plan holds stays on the schedule", () => {
+      const accepted = accepting({ undoable: true }, "accepted");
+      expect(found(accepted)).toEqual(found(accepting()));
+      expect(found({ ...accepted, written: added(["Lift", "Set run"]) })).toEqual(found(accepting()));
+      expect(found({ ...accepted, written: added(["Set run"]) })).toEqual([["Mon-0", "card"], ["Tue-0", "schedule"], ["Wed-0", "card"], ["Thu-0", "schedule"], ["Sat-0", "card"]]);
+      expect(found({ ...accepted, written: { added: [], notAdded: [] } }).map(([, place]) => place)).toEqual(["card", "schedule", "card", "card", "card"]);
+      expect(found({ ...accepted, written: { added: null, notAdded: [] } })).toEqual(found(accepting()));
+    });
+
+    it("says nothing of a week declined, or accepted with nothing known to have been written, where saying so would be a guess", () => {
+      expect(found(accepting({}, "accepted"))).toEqual([]);
+      expect(found(weekLayoutView(laid, { warnings: [], unmatched: [], schedule: { today: "2027-01-17" } }, "dismissed", day))).toEqual([]);
+      // Varying one input each: that it can be taken back, or what was added, is what it is known from.
+      expect(found(accepting({ undoable: true }, "accepted"))).not.toEqual([]);
+      expect(found({ ...accepting({}, "accepted"), written: added(["Lift"]) })).not.toEqual([]);
+    });
+
+    it("counts both in a line, before and after, and has none for a week with no session", () => {
+      const before = placeLine(placesOf(accepting()), false)!;
+      const after = placeLine(placesOf(accepting({ undoable: true }, "accepted")), true)!;
+      for (const line of [before, after]) expect(line).toMatch(/\b3\b.*\b2\b/);
+      expect(after).not.toBe(before);
+      const empty = { ...laid, days: { ...laid.days, Mon: [], Tue: [], Wed: [], Thu: [], Sat: [] } };
+      expect(placeLine(placesOf(weekLayoutView(empty, { warnings: [], unmatched: [], schedule: { today: "2027-01-17" } }, "open", day)), false)).toBeNull();
+      const onlyCard: WeekLayout = { ...laid, days: { ...empty.days, Wed: laid.days.Wed } };
+      expect(placeLine(placesOf(weekLayoutView(onlyCard, { warnings: [], unmatched: [], schedule: { today: "2027-01-17" } }, "open", day)), false)).toMatch(/^Nothing\b.*\b1\b/);
+    });
+  });
+
   it("says the block the week is one of: how many weeks from which day, where this week is in it, its weeks by kind with this one marked, what rises, and the lifts by name", () => {
     const block: Block = {
       weeks: [{ weekStart: "2027-01-11", kind: "build" }, { weekStart: "2027-01-18", kind: "build" }, { weekStart: "2027-01-25", kind: "return" }, { weekStart: "2027-02-01", kind: "deload" }, { weekStart: "2027-02-08", kind: "taper" }, { weekStart: "2027-02-15", kind: "recovery" }],
@@ -947,7 +1004,7 @@ describe("what the page does with the answer to applying a change", () => {
   it("says in one line when it could not be applied", () => {
     const warn = (text: string) => ({ applied: false, notice: { tone: "warn", text } });
     expect(apply(503, { kind: "failed", code: "export" })).toEqual(warn("Couldn't read your training. Try again."));
-    expect(apply(503, { kind: "failed", code: "not_written" })).toEqual(warn("Couldn't add that to your plan. Try again."));
+    expect(apply(503, { kind: "failed", code: "not_written" })).toEqual(warn("Couldn't add that to your schedule. Try again."));
     expect(apply(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
     expect(apply(200, { kind: "blocked", reason: "A week has gone by since the last note. Write this week's note first." })).toEqual(warn("A week has gone by since the last note. Write this week's note first."));
     for (const answer of [null, "x", { kind: "surprise" }]) expect(apply(500, answer)).toEqual(warn("Couldn't apply that. Try again."));
@@ -959,22 +1016,14 @@ describe("what the page does with the answer to applying a change", () => {
     expect(apply(200, asks)).toEqual({ applied: false, notice: null, review: { revision, replaces: "Hybrid block", replacesBlockId: "b1", overlaps: [{ date: "2027-01-19", title: "Easy swim" }] } });
     expect(apply(200, { kind: "review", revision, overlaps: [] })).toEqual({ applied: false, notice: null, review: { revision, replaces: null, replacesBlockId: null, overlaps: [] } });
     // Without the schedule it was read from there is nothing to confirm against.
-    expect(apply(200, { kind: "review", replaces: "Hybrid block" })).toEqual({ applied: false, notice: { tone: "warn", text: "Couldn't add that to your plan. Try again." } });
+    expect(apply(200, { kind: "review", replaces: "Hybrid block" })).toEqual({ applied: false, notice: { tone: "warn", text: "Couldn't add that to your schedule. Try again." } });
   });
 
-  it("carries what an accepted week added to the plan, and takes only the kinds the plan has", () => {
+  it("carries what an accepted week added to the schedule, and takes only the kinds the plan has", () => {
     const written = { added: [{ date: "2027-01-19", title: "Lift" }], notAdded: [{ modality: "run", count: 2 }, { modality: "tennis", count: 1 }, { modality: "swim" }] };
     expect(apply(200, { kind: "applied", written })).toEqual({ applied: true, undoable: false, notice: null, written: { added: [{ date: "2027-01-19", title: "Lift" }], notAdded: [{ modality: "run", count: 2 }] } });
     expect(apply(200, { kind: "applied", written: { added: null, notAdded: [] } })).toMatchObject({ written: { added: null, notAdded: [] } });
     expect(apply(200, { kind: "applied", written: "x" })).not.toHaveProperty("written");
-  });
-
-  it("says what is in the plan and what is not, each as a line", () => {
-    expect(writtenLines({ added: [{ date: "d", title: "a" }, { date: "d", title: "b" }, { date: "d", title: "c" }], notAdded: [{ modality: "run", count: 3 }, { modality: "bike", count: 1 }, { modality: "hyrox", count: 1 }] }))
-      .toEqual(["Added to your plan: 3 workouts", "Not in your plan: 3 runs, 1 ride, 1 HYROX session"]);
-    expect(writtenLines({ added: [{ date: "d", title: "a" }], notAdded: [] })).toEqual(["Added to your plan: 1 workout"]);
-    expect(writtenLines({ added: [], notAdded: [{ modality: "swim", count: 1 }] })).toEqual(["No workouts added to your plan", "Not in your plan: 1 swim"]);
-    expect(writtenLines({ added: null, notAdded: [] })).toEqual(["Added to your plan"]);
   });
 });
 

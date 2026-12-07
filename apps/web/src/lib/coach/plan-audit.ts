@@ -50,7 +50,7 @@ const RAMP_FLOOR_MINUTES = 30;
 /** What a ramp warning says of its guideline: a convention, so that it is not read as evidence. A fail says nothing of it. */
 const guideline = (level: "fail" | "warn") => (level === "warn" ? `; the ${Math.round((RAMP_WARN - 1) * 100)}% guideline is ${RISE_WARN_NOTE}` : "");
 /** A session this long or longer counts towards a heavy double; shorter ones are add-ons to a session. */
-const DOUBLE_MIN_MINUTES = 30;
+export const DOUBLE_MIN_MINUTES = 30;
 const BASELINE_LOW = 0.7;
 const BASELINE_HIGH = 1.15;
 const PEAK_LOW = 0.8;

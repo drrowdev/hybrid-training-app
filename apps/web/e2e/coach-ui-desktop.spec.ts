@@ -42,6 +42,33 @@ test.describe("@desktop coach page", () => {
     await expect(tabs.nth(2)).toHaveAttribute("data-testid", "topnav-tab-coach");
   });
 
+  test("a week says what Accept does with each session, and its warning count takes the athlete to the warnings", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week`);
+    const card = page.getByTestId("coach-layout");
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId("coach-layout-verdict")).toContainText("355");
+    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="schedule"]')).toHaveCount(4);
+    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="card"]')).toHaveCount(3);
+    // Accept is at the head of the card, above the days.
+    const accept = (await card.getByTestId("coach-layout-accept").boundingBox())!;
+    expect(accept.y).toBeLessThan((await card.getByTestId("coach-layout-day").first().boundingBox())!.y);
+
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+
+    await card.getByTestId("coach-layout-warnings-link").click();
+    await expect(card.getByTestId("coach-layout-warnings")).toBeFocused();
+    await expect(card.getByTestId("coach-layout-warning").first()).toBeVisible();
+  });
+
+  test("a week accepted says where its sessions are, and links to the schedule", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week-accepted`);
+    const card = page.getByTestId("coach-layout");
+    await expect(card).toHaveAttribute("data-status", "accepted");
+    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="schedule"]')).toHaveCount(4);
+    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="card"]')).toHaveCount(3);
+    await expect(card.getByTestId("coach-layout-schedule-link")).toHaveAttribute("href", "/app/plan");
+  });
+
   test("a swim plan says where each fact comes from, and opens a week, a swim, or everything", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim`);
     const card = page.getByTestId("coach-swim");

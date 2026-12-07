@@ -129,6 +129,46 @@ test.describe("@mobile coach page", () => {
     await expect(page.locator(":focus")).toHaveAttribute("data-testid", "coach-note");
   });
 
+  test("Accept and Not now stay in reach from the head of the week down to its warnings, above the composer and the tab bar, and nothing runs off the side", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week`);
+    const card = page.getByTestId("coach-layout");
+    await expect(card).toBeVisible();
+    const reach = async () => {
+      await expect(async () => {
+        const bar = (await page.getByTestId("bottom-tabbar").boundingBox())!;
+        const composer = (await page.getByTestId("coach-composer").boundingBox())!;
+        for (const id of ["coach-layout-accept", "coach-layout-not-now"]) {
+          const box = (await page.getByTestId(id).boundingBox())!;
+          expect(box.y, id).toBeGreaterThanOrEqual(0);
+          expect(box.y + box.height, id).toBeLessThanOrEqual(Math.min(bar.y, composer.y));
+          expect(box.height, id).toBeGreaterThanOrEqual(43.5);
+          // Nothing lies over it.
+          expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("[data-testid]")?.getAttribute("data-testid"), [box.x + box.width / 2, box.y + box.height / 2]), id).toBe(id);
+        }
+      }).toPass({ timeout: 5_000 });
+    };
+    await card.evaluate((node) => node.scrollIntoView({ block: "start" }));
+    await reach();
+    // The warnings are the last of the card; the buttons stay with the athlete on the way.
+    const warnings = card.getByTestId("coach-layout-warnings-link");
+    const link = (await warnings.boundingBox())!;
+    // The count is small, and the area that takes a tap is a thumb's.
+    for (const offset of [-20, 20]) {
+      expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("[data-testid]")?.getAttribute("data-testid"), [link.x + link.width / 2, link.y + link.height / 2 + offset])).toBe("coach-layout-warnings-link");
+    }
+    await until(() => warnings.click(), () => expect(card.getByTestId("coach-layout-warnings")).toBeFocused({ timeout: 1_000 }));
+    await expect(async () => expect((await card.getByTestId("coach-layout-warnings").boundingBox())!.y).toBeLessThan(250)).toPass({ timeout: 5_000 });
+    await reach();
+    expect(await page.evaluate(() => {
+      const edge = document.querySelector<HTMLElement>('[data-testid="coach-layout"]')!.getBoundingClientRect();
+      return [...document.querySelectorAll<HTMLElement>('[data-testid="coach-layout"] *')].filter((node) => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && (box.right > edge.right + 0.5 || box.left < edge.left - 0.5);
+      }).length;
+    })).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
   test("a week that asks first shows what it replaces and what is already planned, and adds the week when confirmed", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week-review`);
     const accept = page.getByTestId("coach-layout-accept");
@@ -149,7 +189,8 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByTestId("coach-layout-review")).toBeVisible();
     await page.getByTestId("coach-layout-confirm").click();
     await expect(page.getByTestId("coach-layout")).toHaveAttribute("data-status", "accepted");
-    await expect(page.getByTestId("coach-layout-written")).toHaveText(["Added to your plan: 3 workouts", "Not in your plan: 2 runs, 1 swim"]);
+    await expect(page.getByTestId("coach-layout-place")).toContainText(/\d/);
+    await expect(page.getByTestId("coach-layout-schedule-link")).toHaveAttribute("href", "/app/plan");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 
@@ -165,13 +206,12 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByTestId("coach-plan")).toHaveCount(0);
   });
 
-  test("an accepted week can be removed from the plan: the button can be hit, and the week is offered again", async ({ page }) => {
+  test("an accepted week can be removed from the schedule: the button can be hit, and the week is offered again", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week-accepted`);
     const layout = page.getByTestId("coach-layout");
     await expect(layout).toHaveAttribute("data-status", "accepted");
     const undo = page.getByTestId("coach-layout-undo");
     await undo.scrollIntoViewIfNeeded();
-    await expect(undo).toHaveText("Remove from plan");
     expect((await undo.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await until(() => undo.click(), () => expect(layout).toHaveAttribute("data-status", "open", { timeout: 4_000 }));

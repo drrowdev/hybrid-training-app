@@ -6,6 +6,7 @@ import type { LiftProgress } from "./lift-progress";
 import { DAYS } from "./plan-eval";
 import type { CatalogMovement, CoachPart } from "./session-parts";
 import type { WeekLayout } from "./week-layout";
+import { DAY_NAME, listOf } from "./week-words";
 
 /**
  * What coaches do, as guidelines for a layout and not rules for it: the coach may lay out a week that departs from one, and a departure is shown to the athlete with the coach's reason, or with none given (DC-K4: a default
@@ -135,7 +136,6 @@ export function recentFacts(history: readonly HistorySession[], weekStart: strin
 export type Finding = { id: GuidelineId; text: string; /** Set by someone else, so the coach's reason does not apply to it. */ held: boolean };
 
 const round = (value: number): number => Math.round(value);
-const times = (ratio: number): string => (Math.round(ratio * 10) / 10).toFixed(1);
 const kgText = (kg: number): string => String(Math.round(kg * 100) / 100);
 
 /** What the athlete's record holds that a layout is read against: their sessions, the catalog for what a movement is, and the lifts whose sets have been falling with the heaviest top set each was last taken to. */
@@ -162,7 +162,7 @@ export function fallingLifts(lifts: readonly Pick<LiftProgress, "slug" | "frame"
 }
 
 /**
- * Where a layout departs from the guidelines, measured against the athlete's own record. Each finding says both figures and what coaches do, and nothing of what the athlete should do. The days of the week that have gone by are
+ * Where a layout departs from the guidelines, measured against the athlete's own record. Each finding is a sentence a coach would say: the athlete's own figures, and the rule of thumb it is held to as the coach's own default, with no source claimed for it. It says nothing of what the athlete should do. The days of the week that have gone by are
  * counted from the record, since the layout holds none of them. Nothing is found when there is no record, or when what a guideline needs is not in it.
  */
 export function guidelineFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
@@ -176,7 +176,8 @@ function blockLiftFindings(layout: WeekLayout, input: GuidelineInput): Finding[]
   const outside = liftsOf(layout).filter((slug) => !blockLifts.includes(slug));
   if (outside.length === 0) return [];
   const name = (slug: string): string => input.name?.(slug) ?? readableSlug(slug);
-  return [{ id: "block-lifts", held: false, text: `Main lifts outside the block: ${outside.map(name).join(", ")}. The block's main lifts are ${blockLifts.map(name).join(", ")}. Coaches keep a block's main lifts.` }];
+  const one = outside.length === 1;
+  return [{ id: "block-lifts", held: false, text: `${listOf(outside.map(name))} ${one ? "is a main lift" : "are main lifts"} this week, but ${one ? "isn't" : "aren't"} among this block's main lifts (${listOf(blockLifts.map(name))}). I usually keep a block's main lifts the same, so you can compare week to week.` }];
 }
 
 /** The main lifts of a layout that go above what a lift whose sets have been falling was last taken to: one finding for all of them, each with both loads. */
@@ -195,9 +196,9 @@ function fallingLiftFindings(layout: WeekLayout, input: GuidelineInput): Finding
   const lines: string[] = [];
   for (const [slug, kg] of heaviest) {
     const was = Object.prototype.hasOwnProperty.call(falling, slug) ? falling[slug] : undefined;
-    if (was !== undefined && kg > was) lines.push(`${input.name?.(slug) ?? readableSlug(slug)} ${kgText(kg)} kg, over the ${kgText(was)} kg it was last taken to while its sets have been falling`);
+    if (was !== undefined && kg > was) lines.push(`${input.name?.(slug) ?? readableSlug(slug)} is at ${kgText(kg)} kg this week, above the ${kgText(was)} kg you last worked up to, and your numbers on it have been dropping.`);
   }
-  return lines.length === 0 ? [] : [{ id: "falling-lift", held: false, text: `${lines.join("; ")}. Coaches hold a lift whose sets are falling.` }];
+  return lines.length === 0 ? [] : [{ id: "falling-lift", held: false, text: `${lines.join(" ")} I usually hold a lift where it is while it's dropping.` }];
 }
 
 function historyFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
@@ -213,8 +214,8 @@ function historyFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
   const biggest = Math.max(...before);
   const first = history.reduce((earliest, entry) => (entry.day < earliest ? entry.day : earliest), history[0]!.day);
   if (laid > 0 && first <= addDaysToYmd(layout.weekStart, -7 * WEEK_RISE_MIN_RECORD_WEEKS)) {
-    if (biggest <= 0) out.push({ id: "week-rise", held: false, text: `The week comes to ${round(total)} min, and nothing is on record for the last ${WEEK_RISE_WEEKS} weeks to compare it with.` });
-    else if (total > WEEK_RISE_RATIO * biggest) out.push({ id: "week-rise", held: false, text: `The week comes to ${round(total)} min, ${times(total / biggest)} times the biggest of the last ${WEEK_RISE_WEEKS} weeks, ${round(biggest)} min. Coaches build about 10% a week.` });
+    if (biggest <= 0) out.push({ id: "week-rise", held: false, text: `This week is ${round(total)} minutes, and there's nothing logged in the last ${WEEK_RISE_WEEKS} weeks to compare it with.` });
+    else if (total > WEEK_RISE_RATIO * biggest) out.push({ id: "week-rise", held: false, text: `This week is ${round(total)} minutes, ${round((total / biggest - 1) * 100)}% more than your biggest of the last ${WEEK_RISE_WEEKS} weeks (${round(biggest)}). I usually stay within ${round((WEEK_RISE_RATIO - 1) * 100)}% of that.` });
   }
 
   const runs = sessions.filter(({ session }) => session.modality === "run").sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -224,9 +225,10 @@ function historyFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
     const recorded = longestBefore(history, "run", date <= from ? from : date, LONG_RUN_DAYS);
     const prior = Math.max(recorded ?? 0, ...earlier);
     const held = session.held === true;
-    if (prior <= 0) flagged.push({ minutes: session.minutes, held, text: `Running: ${session.minutes} min, and no run on record in the last ${LONG_RUN_DAYS} days to compare it with.` });
+    if (prior <= 0) flagged.push({ minutes: session.minutes, held, text: `${held ? `The run set elsewhere this week is ${session.minutes} minutes` : `You have a ${session.minutes}-minute run this week`}, and there's no run logged in the last ${LONG_RUN_DAYS} days to compare it with.` });
     else if (session.minutes > prior + Math.max(LONG_RUN_STEP_MINUTES, LONG_RUN_STEP_SHARE * prior)) {
-      flagged.push({ minutes: session.minutes, held, text: `Running: ${session.minutes} min, against your longest of ${round(prior)} min in the last ${LONG_RUN_DAYS} days. Coaches add 15 to 20 min at a time.` });
+      const longest = `Your longest run in the last ${LONG_RUN_DAYS} days is ${round(prior)} minutes, and ${held ? `the run set elsewhere this week is ${session.minutes} minutes` : `you have a ${session.minutes}-minute run this week`}.`;
+      flagged.push({ minutes: session.minutes, held, text: held ? longest : `${longest} I usually go no further than ${round(prior + Math.max(LONG_RUN_STEP_MINUTES, LONG_RUN_STEP_SHARE * prior))}.` });
     }
   });
   if (flagged.length > 0) {
@@ -236,23 +238,23 @@ function historyFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
 
   const streak = weeksWithoutLighterBefore(history, layout.weekStart);
   if (streak !== null && streak + 1 >= LIGHTER_DUE_WEEKS && !isLighter(total, before.slice(-LIGHTER_BASELINE_WEEKS))) {
-    out.push({ id: "lighter-week", held: false, text: `${streak + 1} weeks in a row without a lighter one, this week included. Coaches plan a lighter week every 3 to 6 weeks.` });
+    out.push({ id: "lighter-week", held: false, text: `That's ${streak + 1} weeks in a row without a lighter one, counting this week. I usually plan one at least every ${LIGHTER_DUE_WEEKS} weeks.` });
   }
 
   if (input.catalog) {
     const pattern = new Map(input.catalog.map((entry) => [entry.slug, entry.pattern]));
     const heavy = (parts: readonly CoachPart[]): boolean => movementsOf(parts).some((movement) => movement.role === "main" && ["squat", "hinge", "olympic"].includes(pattern.get(movement.slug) ?? ""));
     const days = sessions.filter(({ session }) => session.modality === "strength" && session.parts !== undefined && heavy(session.parts)).map(({ day }) => day);
-    if (days.length > MAX_HEAVY_LEG_SESSIONS) out.push({ id: "heavy-legs", held: false, text: `${days.length} sessions with heavy leg work (${days.join(", ")}). Coaches keep it to ${MAX_HEAVY_LEG_SESSIONS} a week.` });
+    if (days.length > MAX_HEAVY_LEG_SESSIONS) out.push({ id: "heavy-legs", held: false, text: `${days.length} sessions this week have heavy leg work (a main squat, hinge or Olympic lift), on ${listOf([...new Set(days)].map((day) => DAY_NAME[day]))}. I usually keep it to ${MAX_HEAVY_LEG_SESSIONS}.` });
   }
   return out;
 }
 
-/** A finding as the athlete is shown it: the figures and, unless someone else sets the session, the coach's reason for the departure or that none was given. */
+/** A finding as the athlete is shown it: the sentence and, unless someone else sets the session, the coach's reason for the departure when it gave one. A departure with no reason is shown without one. */
 export function findingLine(finding: Finding, departures: readonly Departure[]): string {
   if (finding.held) return finding.text;
   const reason = departures.find((entry) => entry.guideline === finding.id)?.why;
-  return `${finding.text} ${reason ? `Reason: ${reason}` : "No reason given."}`;
+  return reason ? `${finding.text} My reason: ${reason}` : finding.text;
 }
 
 /** The guidelines as the coach is told them: one line each, with the id its departure is given under. */
