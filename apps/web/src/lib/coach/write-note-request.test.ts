@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { headOf, phasesFrom } from "./accepted-roadmap";
+import { headOf, patchRoadmap, phasesFrom } from "./accepted-roadmap";
+import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
 import type { CoachRunView, CoachState } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
@@ -126,6 +127,26 @@ describe("bringing the data up to date before a note is written", () => {
     expect(read).toHaveBeenCalledTimes(1);
     expect((JSON.parse(bodies[0]!) as { brief: { garmin: { endsOn: string } } }).brief.garmin.endsOn).toBe("2027-01-21");
     expect(tables["coach_runs"]).toHaveLength(1);
+  });
+
+  it("brings the data up to date for a plan an earlier note moved past the week in progress, and writes it from what is stored when it cannot", async () => {
+    // A note written on Monday the 25th by the earlier rule moved the plan to the 1st of February, leaving the week of the 25th out of it.
+    const asOf = "2027-01-25";
+    const built = athleteSkeleton(syntheticExport({ asOf }), intake, { asOf, start: "2027-02-01" });
+    const moved = patchRoadmap(roadmap.roadmap, roadmapChangeOf(built, headOf(roadmap.roadmap).id, asOf));
+    if (!moved.committed) throw new Error(`refused: ${moved.reason}`);
+    const fake = fakeClient();
+    const store = coachStore(fake.client, "user-a");
+    await store.saveState({ intake, roadmap: { ...roadmap, roadmap: moved.roadmap }, shared: true });
+    const week = syntheticExport({ asOf });
+    const stored = { ...week, garmin_activities: (week["garmin_activities"] as Record<string, unknown>[]).map((row) => ({ ...row, fetched_at: "2027-01-23T10:00:00Z" })) };
+    const bodies: string[] = [];
+    const ask = vi.fn<NonNullable<NoteRequestDeps["ask"]>>(async (_config, call) => { bodies.push(call.prepared.body); return { text: JSON.stringify({ summary: "Summary.", questions: [], suggestion: null, change: null }), inputTokens: 1, outputTokens: 1, costUsd: 0.1, requestId: null, manifest: {} as never }; });
+    const freshen = vi.fn(async () => ({ ok: false as const, code: "unavailable" }));
+    expect(await writeNoteRequest({ store, readExport: exportOf(stored), env, ask, freshen })).toEqual({ status: 200, body: { kind: "written" } });
+    expect(freshen).toHaveBeenCalledTimes(1);
+    expect((JSON.parse(bodies[0]!) as { brief: { garmin: { endsOn: string } } }).brief.garmin.endsOn).toBe("2027-01-23");
+    expect(headOf((await store.state())!.roadmap!.roadmap).facts.start).toBe("2027-01-25");
   });
 
   it("says the day the record ends in the athlete's own time zone", async () => {

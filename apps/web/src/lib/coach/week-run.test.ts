@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { acceptCandidate, headOf } from "./accepted-roadmap";
-import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
+import { acceptCandidate, headOf, patchRoadmap } from "./accepted-roadmap";
+import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { CoachProviderError, type CoachResult } from "./provider";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
@@ -147,6 +147,68 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(result.status).toBe("done");
     const body = ask.mock.calls[0]![0].prepared.body;
     expect(body).toContain("\"held\"");
+  });
+});
+
+describe("the weekly note starts the weeks ahead in the week in progress", () => {
+  const done = (result: Awaited<ReturnType<typeof week>>) => { if (result.status !== "done") throw new Error(`expected a note, got ${JSON.stringify(result)}`); return result; };
+  const startOf = (result: ReturnType<typeof done>) => headOf(result.roadmap.roadmap).facts.start;
+  /** The plan as an earlier note left it when written before the week was over: moved to `start`, with the weeks before it dropped. */
+  const movedTo = (s: CoachState, asOf: string, start: string): CoachState => {
+    const built = athleteSkeleton(syntheticExport({ asOf }), intake, { asOf, start });
+    const moved = patchRoadmap(s.roadmap!.roadmap, roadmapChangeOf(built, headOf(s.roadmap!.roadmap).id, asOf));
+    if (!moved.committed) throw new Error(`refused: ${moved.reason}`);
+    return { ...s, roadmap: { ...s.roadmap!, roadmap: moved.roadmap } };
+  };
+
+  it("starts them on the Monday of the week the note is written in, and on the Monday after when it is written on the Sunday that ends it", async () => {
+    // The plan starts on Monday the 18th: its first week is over on the 24th, the second on the 31st.
+    const days: [string, string][] = [["2027-01-24", "2027-01-25"], ["2027-01-25", "2027-01-25"], ["2027-01-27", "2027-01-25"], ["2027-01-30", "2027-01-25"], ["2027-01-31", "2027-02-01"]];
+    for (const [day, start] of days) {
+      const result = done(await week(day, asking()));
+      expect([day, startOf(result), result.note.ahead[0]?.weekStart]).toEqual([day, start, start]);
+    }
+    // The same when the watch's record ends in an earlier week: the weeks ahead do not start from where the record ends.
+    const early = done(await writeWeekNote({ raw: syntheticExport({ asOf: "2027-02-03" }), state: state(), ask: asking(), record: { endsOn: "2027-01-20" } }));
+    expect(startOf(early)).toBe("2027-02-01");
+  });
+
+  it("gives a note written on the Monday the weeks the Sunday evening's would have given", async () => {
+    const totals = (result: ReturnType<typeof done>) => headOf(result.roadmap.roadmap).skeleton.weeks.map((entry) => [entry.weekStart, entry.total]);
+    expect(totals(done(await week("2027-01-25", asking())))).toEqual(totals(done(await week("2027-01-24", asking()))));
+  });
+
+  it("does the same for another plan and other days (held-out)", async () => {
+    // Kept on a Thursday, starting on Monday 8 February.
+    const planned = state({ roadmap: kept("2027-02-04") });
+    expect(headOf(planned.roadmap!.roadmap).facts.start).toBe("2027-02-08");
+    for (const [day, start] of [["2027-02-17", "2027-02-15"], ["2027-02-21", "2027-02-22"], ["2027-02-16", "2027-02-15"]] as const) expect([day, startOf(done(await week(day, asking(), planned)))]).toEqual([day, start]);
+  });
+
+  it("takes a plan back that an earlier note moved past the week in progress, and carries it forward again from that week", async () => {
+    const dropped = movedTo(state(), "2027-01-25", "2027-02-01");
+    expect(headOf(dropped.roadmap!.roadmap).facts.start).toBe("2027-02-01");
+    const ask = asking();
+    const result = done(await week("2027-01-25", ask, dropped));
+    expect(result.roadmap.roadmap.revisions.map((entry) => entry.id)).toEqual(["r1", "r2"]);
+    expect(headOf(result.roadmap.roadmap)).toMatchObject({ id: "r2", parent: "r1", cause: { kind: "rebase" }, facts: { start: "2027-01-25" } });
+    expect(result.note).toMatchObject({ roadmap: { from: "r1", to: "r2" } });
+    expect(result.note.ahead[0]?.weekStart).toBe("2027-01-25");
+    expect(result.note.last?.weekStart).toBe("2027-01-18");
+  });
+
+  it("takes back the same plan for another athlete and another week (held-out)", async () => {
+    const dropped = movedTo(state({ roadmap: kept("2027-02-04") }), "2027-02-16", "2027-02-22");
+    const result = done(await week("2027-02-16", asking(), dropped));
+    expect(startOf(result)).toBe("2027-02-15");
+    expect(result.roadmap.roadmap.revisions).toHaveLength(2);
+  });
+
+  it("leaves the plan as it is when it starts where a note written that day would start it", async () => {
+    // Moved to the 1st of February, which is where a note written on the Sunday the 31st puts it: there is nothing to take back, and no week of it is over.
+    const ask = asking();
+    expect(await week("2027-01-31", ask, movedTo(state(), "2027-01-31", "2027-02-01"))).toEqual({ status: "nothing_new" });
+    expect(ask).not.toHaveBeenCalled();
   });
 });
 

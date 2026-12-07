@@ -11,6 +11,7 @@ import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type
 import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readReply } from "./reply";
 import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
 import { NO_MATCH, NO_MINUTES, NO_REPS, NO_WORKOUT } from "./reply-text";
+import type { CheckedLog } from "./workout-log";
 import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view";
 import { reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
@@ -59,6 +60,9 @@ async function earlierWordsOf(replies: ReplyStore, now: Date, raw: Record<string
   const kept = await replies.earlier(now).catch(() => []);
   return kept.map((entry) => ({ on: localDate(entry.at, zone), said: entry.said, asked: entry.asked }));
 }
+
+/** What a workout that could not be written down is said to be: nothing of it is in the library, no minutes were given, no reps were, or else it is not a workout. */
+const noWorkoutText = (one: CheckedLog): string => (!one.ok && one.kind === "unmatched" ? (one.noMinutes ? NO_MINUTES : one.noReps ? NO_REPS : NO_MATCH) : NO_WORKOUT);
 
 /**
  * Reads what the athlete wrote to the coach, works out what it comes to and keeps both for the page to show. Nothing is changed in the athlete's plan: a change is applied only when they say so.
@@ -144,17 +148,29 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
     }
     workoutCost = Math.max(workout.costUsd, billed - before);
   }
-  const checked = workout?.status === "read" && workout.checked.ok ? workout.checked : null;
+  const cards = workout?.status === "read" ? [workout.checked, ...(workout.also ?? [])].flatMap((one) => (one.ok ? [one] : [])) : [];
+  const checked = cards[0] ?? null;
   // What the reader needs to know before it can write the workout down is asked of the athlete, and no workout is made of the words until they answer.
   const asking = workout?.status === "asking" ? workout.ask.map((text) => ({ tone: "ask" as const, text })) : [];
+  // What of the workouts they told could not be written down, as a line each when others could: it holds none of their words.
+  const leftOut = workout?.status === "read" && cards.length > 0 ? [workout.checked, ...(workout.also ?? [])].flatMap((one) => (one.ok ? [] : [{ tone: "warn" as const, text: noWorkoutText(one) }])) : [];
   // Why no workout came of what they said, as one line: it holds none of their words.
-  const noWorkout = asking.length > 0 ? asking : workout !== null && checked === null ? [{ tone: "warn" as const, text: workout.status === "read" && !workout.checked.ok && workout.checked.kind === "unmatched" ? (workout.checked.noMinutes ? NO_MINUTES : workout.checked.noReps ? NO_REPS : NO_MATCH) : NO_WORKOUT }] : [];
+  const noWorkout = asking.length > 0 ? asking : workout !== null && checked === null ? [{ tone: "warn" as const, text: workout.status === "read" ? noWorkoutText(workout.checked) : NO_WORKOUT }] : leftOut;
   // Only a workout: nothing they said changes the plan, and the line the plan's reading would give is not the answer to it. What was refused of the rest stands beside the words.
   const onlyWorkout = read.did && considered.taken.length === 0;
   // What the words left open, and why the changes in them were not taken, stand beside the words: the athlete is told of them when a workout is all that came of it.
-  const beside = [...readingLines(considered, read.unclear, deps.day), ...(read.held ? [{ tone: "warn" as const, text: read.held }] : [])];
+  const beside = [...readingLines(considered, read.unclear, deps.day), ...(read.held ? [{ tone: "warn" as const, text: read.held }] : []), ...leftOut];
 
   let owed = costUsd + workoutCost;
+  // Each separate workout they told is a card of its own, from the same words: the cost of reading them is counted once, with the first.
+  const keepCards = async (statementId: string) => {
+    let first: Awaited<ReturnType<ReplyStore["keepLog"]>> | undefined;
+    for (const [index, one] of cards.entries()) {
+      const made = await deps.replies.keepLog({ log: one.log, unmatched: one.unmatched, incomplete: one.incomplete, warnings: one.warnings, statementId, costUsd: index === 0 ? workoutCost : 0 });
+      if (index === 0) { first = made; owed -= workoutCost; }
+    }
+    return first!;
+  };
   try {
     if (onlyWorkout) {
       if (!workout || workout.status === "failed") {
@@ -168,7 +184,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
       // Changes the season could not take go with the workout as the line that says so, kept with the words.
       const { statementId } = await deps.replies.keep(beside.length > 0 ? { ...kept, reading: "nothing", lines: beside } : { ...kept, reading: "words" });
       owed -= costUsd;
-      const made = await deps.replies.keepLog({ log: checked.log, unmatched: checked.unmatched, incomplete: checked.incomplete, warnings: checked.warnings, statementId, costUsd: workoutCost });
+      const made = await keepCards(statementId);
       return reply(200, "log", made.already ? { already: true, status: made.status } : {});
     }
 
@@ -184,9 +200,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
       ({ statementId, proposalId } = await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "proposal", basis: considered.basis, tells: considered.taken, preview: { ...preview, lines: [...preview.lines, ...noWorkout] }, ...(read.redraw ? { redraw: read.redraw } : {}) }));
     }
     owed -= costUsd + withWorkout;
-    if (checked) {
-      await deps.replies.keepLog({ log: checked.log, unmatched: checked.unmatched, incomplete: checked.incomplete, warnings: checked.warnings, statementId, costUsd: workoutCost });
-    }
+    if (checked) await keepCards(statementId);
     return proposalId ? reply(200, "previewed", { proposalId }) : reply(200, "nothing");
   } catch {
     await deps.replies.keepCost(owed).catch(() => undefined);

@@ -54,7 +54,7 @@ describe("what the coach keeps for an athlete", () => {
     const { client, tables } = fakeClient();
     const row = (id: string, status: string, created: string) => ({ id, user_id: A, kind: "week_note", for_day: "2026-12-07", status, output: null, cost_usd: 0, error: null, created_at: created });
     tables["coach_runs"]!.push(row("held", "running", "2026-12-07T05:00:00Z"), row("failed-later", "failed", "2026-12-07T06:00:00Z"));
-    expect(await coachStore(client, A).claim("2026-12-07")).toMatchObject({ claimed: false, run: { id: "held", status: "running" } });
+    expect(await coachStore(client, A).claim("2026-12-07", new Date("2026-12-07T05:10:00Z"))).toMatchObject({ claimed: false, run: { id: "held", status: "running" } });
   });
 
   it("fails a run lost with its function after a while, so that the day can be tried again, and leaves a recent one alone", async () => {

@@ -6,6 +6,7 @@ import { assembleCoachContext } from "./context";
 import { type CoachState, type NoteWeek, type RoadmapState, type StoredNote } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
+import { roadmapForNote, weekAheadStart } from "./note-start";
 import { intakeToLedger, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { acceptedVsLived } from "./layout-lived";
 import { describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
@@ -58,8 +59,10 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
 
   // Runs the athlete says someone else sets are held, not planned.
   const externalRuns = runSourceFromIntake(state.intake) !== undefined;
-  const athlete = athleteSkeleton(raw, state.intake, { asOf: today, externalRuns });
-  const head = headOf(state.roadmap.roadmap);
+  const start = weekAheadStart(today);
+  const athlete = athleteSkeleton(raw, state.intake, { asOf: today, start, externalRuns });
+  const roadmap = roadmapForNote(state.roadmap.roadmap, today);
+  const head = headOf(roadmap);
   const whole = livedAgainstRoadmap(head, athlete.history, today);
   // No complete week of the plan has gone by: carrying the roadmap forward now would only drop the week the plan holds for them to start with, and there is nothing to say of it.
   if (whole.weeks.length === 0) return { status: "nothing_new" };
@@ -67,8 +70,8 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const covered = input.record ? addDaysToYmd(input.record.endsOn, -1) : null;
   const account = covered === null ? whole : withoutWeeksAfter(whole, covered);
   // What the weeks ahead start from: the weeks the record covers. The week after the last of them, which it does not, is not read as a week in which they trained little.
-  const basis = covered === null ? athlete : athleteSkeleton(raw, state.intake, { asOf: covered, start: athlete.start, externalRuns });
-  const patched = patchRoadmap(state.roadmap.roadmap, roadmapChangeOf(basis, head.id, today, { externalRuns }));
+  const basis = covered === null ? athlete :   athleteSkeleton(raw, state.intake, { asOf: covered, start, externalRuns });
+    const patched = patchRoadmap(roadmap,  roadmapChangeOf(basis, head.id, today, { externalRuns }));
   if (!patched.committed) {
     return patched.reason === "unchanged" ? { status: "nothing_new" } : { status: "stopped", reason: "carry_forward", detail: [patched.reason, ...patched.detail] };
   }
