@@ -2,6 +2,7 @@ import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
 import { CoachConfigError } from "./config";
+import type { CoachState } from "./coach-state";
 import { storedLedger, type CoachStore } from "./coach-store";
 import type { EarlierWords } from "./earlier";
 import { localDate, profileTimeZone } from "./effort-facts";
@@ -17,6 +18,7 @@ import { reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
 import type { SwimWriter } from "./swim-writer";
 import { SWIM_GENERATOR_VERSION } from "@hta/engine";
+import { swimAskAnswered } from "./swim-ask";
 import { undoPlanOf, type Held } from "./undo";
 import { layoutFits, weekBasisOf } from "./week-layout";
 import type { WeekWriteConfirm, WeekWriter } from "./week-write";
@@ -61,6 +63,16 @@ async function earlierWordsOf(replies: ReplyStore, now: Date, raw: Record<string
   return kept.map((entry) => ({ on: localDate(entry.at, zone), said: entry.said, asked: entry.asked }));
 }
 
+/** The questions the coach has put to the athlete for a swimming plan that they have not written since, as one text; none when it has none open or they cannot be read. The next thing they write may be the answer. */
+async function openSwimQuestions(replies: ReplyStore, state: CoachState): Promise<string | undefined> {
+  if (!state.roadmap) return undefined;
+  const basis = basisOf(headOf(state.roadmap.roadmap).id, state.intake);
+  const kept = await replies.swimProposals("1970-01-01T00:00:00Z", 50).catch(() => []);
+  const open = kept.filter((entry) => entry.status === "pending" && entry.ask.length > 0 && entry.basis === basis).at(-1);
+  if (!open || (await swimAskAnswered(replies, [open]))) return undefined;
+  return open.ask.join(" ");
+}
+
 /** What a workout that could not be written down is said to be: nothing of it is in the library, no minutes were given, no reps were, or else it is not a workout. */
 const noWorkoutText = (one: CheckedLog): string => (!one.ok && one.kind === "unmatched" ? (one.noMinutes ? NO_MINUTES : one.noReps ? NO_REPS : NO_MATCH) : NO_WORKOUT);
 
@@ -99,6 +111,8 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
   if (!exported.ok) return reply(503, "failed", { code: "export" });
   // What they said a little while ago and what the coach asked after it, so that an answer is read with the question it answers. Without it the words are read as they always were.
   const earlier = await earlierWordsOf(deps.replies, (deps.now ?? (() => new Date()))(), exported.payload);
+  // The questions the coach has open for a swimming plan: what they say next may answer them, and is then not asked what it refers to.
+  const open = quote ? undefined : await openSwimQuestions(deps.replies, state);
 
   // What the model costs is counted as it is billed, and not from what comes back: a reply that was paid for and then refused has a cost and no result.
   let billed = 0;
@@ -113,7 +127,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
   // Whatever goes wrong in the reading, what the model was billed is kept: a reply paid for and then lost to an error has a cost and no result.
   let read: Awaited<ReturnType<typeof readReply>>;
   try {
-    read = await readReply({ raw: exported.payload, state, said, answering: quote, earlier, ask, askRedraw });
+    read = await readReply({ raw: exported.payload, state, said, answering: quote, ...(open ? { open } : {}), earlier, ask, askRedraw });
   } catch {
     await deps.replies.keepCost(billed).catch(() => undefined);
     return reply(200, "failed", { code: "error" });

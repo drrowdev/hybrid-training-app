@@ -35,6 +35,16 @@ describe("what the interpreter is given of what was said before", () => {
     expect(TELL_SYSTEM).toMatch(/read it together with the earlier words it answers, and a change is only what the words they say now hold/);
     expect(TELL_SYSTEM).toMatch(/When what they say now is about something else, ignore earlier/);
   });
+
+  it("holds a question the coach has open apart from the one an answer answers, and is the same brief without it", () => {
+    const plain = tellBrief("800m", "2026-12-01", state);
+    expect(plain.training).not.toHaveProperty("open");
+    expect(JSON.stringify(tellBrief("800m", "2026-12-01", state, undefined, undefined, undefined))).toBe(JSON.stringify(plain));
+    const brief = tellBrief("800m", "2026-12-01", state, undefined, undefined, "How far can you swim without stopping?");
+    expect(brief.training).toMatchObject({ open: "How far can you swim without stopping?" });
+    expect(brief.training).not.toHaveProperty("answering");
+    expect(TELL_SYSTEM).toMatch(/brief\.training\.open is present it is a question the coach put to them that they have not answered yet/);
+  });
 });
 
 describe("a workout the athlete says they did, as the interpreter reads it", () => {

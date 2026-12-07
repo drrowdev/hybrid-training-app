@@ -431,6 +431,15 @@ describe("reading what the athlete wrote", () => {
     expect(body.brief.training["answering"]).toBe("What got in the way of the ride?");
   });
 
+  it("gives the model a question the coach has open as one they may be answering, apart from the question an answer answers", async () => {
+    const ask = asking(reading([]));
+    await read(ask, { said: "800m", open: "How far can you swim without stopping?" });
+    const body = JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: Record<string, unknown> } };
+    expect(body.brief.training["open"]).toBe("How far can you swim without stopping?");
+    expect(body.brief.training).not.toHaveProperty("answering");
+    expect(ask.mock.calls[0]![0].system).toContain("brief.training.open");
+  });
+
   it("holds what the model could not read as it said, and takes nothing it did not put in a change", async () => {
     const outcome = await read(asking(reading([{ kind: "teleport" }], ["When does it start?"])));
     expect(outcome.status === "read" && outcome.considered.effect).toBe("none");
