@@ -42,6 +42,39 @@ test.describe("@desktop coach page", () => {
     await expect(tabs.nth(2)).toHaveAttribute("data-testid", "topnav-tab-coach");
   });
 
+  test("a week says what Accept does with each session, and a warning opens to what it rests on", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week`);
+    const card = page.getByTestId("coach-layout");
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId("coach-layout-verdict")).toContainText("355");
+    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="schedule"]')).toHaveCount(4);
+    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="card"]')).toHaveCount(3);
+    // Accept is at the head of the card, above the days.
+    const accept = (await card.getByTestId("coach-layout-accept").boundingBox())!;
+    expect(accept.y).toBeLessThan((await card.getByTestId("coach-layout-day").first().boundingBox())!.y);
+
+    const toggle = card.getByTestId("coach-layout-warning-toggle").first();
+    const why = card.getByTestId("coach-layout-warning-why").first();
+    await expect(why).toBeHidden();
+    await until(() => toggle.click(), () => expect(why).toBeVisible({ timeout: 1_000 }));
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await toggle.click();
+    await expect(why).toBeHidden();
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+
+    await card.getByTestId("coach-layout-warnings-link").click();
+    await expect(card.getByTestId("coach-layout-warnings")).toBeFocused();
+  });
+
+  test("a week accepted says where its sessions are, and links to the schedule", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week-accepted`);
+    const card = page.getByTestId("coach-layout");
+    await expect(card).toHaveAttribute("data-status", "accepted");
+    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="schedule"]')).toHaveCount(4);
+    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="card"]')).toHaveCount(3);
+    await expect(card.getByTestId("coach-layout-schedule-link")).toHaveAttribute("href", "/app/plan");
+  });
+
   test("a swim plan says where each fact comes from, and opens a week, a swim, or everything", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim`);
     const card = page.getByTestId("coach-swim");

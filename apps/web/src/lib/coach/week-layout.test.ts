@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { PARTS_RULE_WITH_SPECIALISTS } from "./coach-prompts";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
-import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
+import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, plannedMinutesOf, retryTask, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
 import { intake, roadmap } from "./reply-fixtures";
 import { withSwimPlan } from "./swim-plan";
 import { GUIDELINES, type HistorySession } from "./plan-guidelines";
@@ -1070,5 +1070,12 @@ describe("what the athlete told the coach since a layout was written", () => {
     expect(runDaysOf({ runSchedule: { source: "the club", days: ["Fri", "Wed"], provenance: "reported" } }, ["Wed", "Sun"])).toEqual(["Wed", "Fri", "Sun"]);
     expect(runDaysOf({}, ["Tue"])).toEqual(["Tue"]);
     expect(runDaysOf({}, [])).toEqual([]);
+  });
+
+  it("reads the minutes the plan has for a week, all kinds together, and none for a week the plan does not have", () => {
+    const first = head.skeleton.weeks[0]!;
+    expect(plannedMinutesOf(head, first.weekStart)).toBe(first.total);
+    expect(plannedMinutesOf(head, first.weekStart)).toBeGreaterThan(0);
+    expect(plannedMinutesOf(head, "1999-01-04")).toBeNull();
   });
 });

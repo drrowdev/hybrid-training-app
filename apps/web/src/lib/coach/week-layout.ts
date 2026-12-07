@@ -632,6 +632,11 @@ export function layoutConflicts(layout: WeekLayout, head: Parameters<typeof stat
   return planSwimConflicts(layout, statedFactsOf(head, intake, from));
 }
 
+/** The minutes the season's plan has for a week, all kinds together, or null when the plan has no such week. */
+export function plannedMinutesOf(head: { skeleton: { weeks: readonly { weekStart: string; total: number }[] } }, weekStart: string): number | null {
+  return head.skeleton.weeks.find((entry) => entry.weekStart === weekStart)?.total ?? null;
+}
+
 /**
  * The layout the athlete accepted for a week, as every reader takes it: the latest of those accepted for it, `kept` being oldest first. A week has one accepted layout, and a late duplicate is not a second.
  */

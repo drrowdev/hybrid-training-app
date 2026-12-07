@@ -1,23 +1,107 @@
 .card { padding: 16px 18px 18px; }
 .card[data-status="dismissed"] { opacity: 0.5; }
 
+/* the verdict on the week, and what is asked of the athlete: the buttons stay in reach while the card is in view */
 .head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  scroll-margin-top: 72px;
 }
 .heading { margin: 0; font: 600 15px var(--cp-font-sans); }
-.total {
-  font: 500 12px var(--cp-font-mono);
-  color: var(--cp-text-muted);
-  white-space: nowrap;
+.verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 0;
+  margin: -14px 0 -14px -9px;
+  padding: 14px 0;
+  list-style: none;
+  overflow: hidden;
+  font: 500 12.5px var(--cp-font-mono);
+  color: var(--cp-text-soft);
 }
-.total b {
+/* the rule before an item is drawn at the left edge of its box, which is pulled out of the list's box: an item that starts a line has none */
+.verdict li {
+  position: relative;
+  margin-left: -1px;
+  padding: 0 9px;
+  line-height: 1.4;
+}
+.verdict li::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 0;
+  width: 1px;
+  background: var(--cp-border-strong);
+}
+.verdict b {
   color: var(--cp-text);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+.jump {
+  position: relative;
+  appearance: none;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--cp-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.jump::after {
+  content: "";
+  position: absolute;
+  inset: -14px -9px;
+}
+.jump:focus-visible {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.place {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--cp-text-soft);
+}
+.link {
+  color: var(--cp-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.link:focus-visible {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.head .accepted { margin-top: 4px; }
+.accepted button {
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+.head .review { margin-top: 4px; }
+.actions {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 -18px 6px;
+  padding: 8px 18px;
+  border-block: 1px solid var(--cp-border);
+  background: var(--cp-surface);
+}
+.actions > button { min-height: 44px; }
+@media (min-width: 769px) {
+  .actions { top: 64px; }
 }
 
 .days {
@@ -155,6 +239,12 @@
   background: transparent;
 }
 .session[data-done="true"] .what { color: var(--cp-text-soft); }
+.where {
+  font: 500 12px var(--cp-font-sans);
+  color: var(--cp-text);
+  white-space: nowrap;
+}
+.where[data-place="card"] { color: var(--cp-text-soft); }
 .note {
   flex: 1 0 100%;
   font-size: 12.5px;
@@ -173,7 +263,7 @@
 .tools {
   display: flex;
   justify-content: flex-end;
-  margin: -6px 0 6px;
+  margin: 0 0 6px;
 }
 .all {
   min-height: 32px;
@@ -315,7 +405,81 @@
   color: var(--cp-text-soft);
 }
 .reasons p { margin: 0; }
-.warnings { margin-top: 12px; }
+
+/* what the conventions said of the week: each line says what it is about and when, and what it rests on opens from it */
+.warnings {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cp-border);
+  scroll-margin-top: 72px;
+}
+.warnings:focus { outline: none; }
+@media (min-width: 769px) {
+  .warnings { scroll-margin-top: 136px; }
+}
+.warningsTitle { margin: 0 0 2px; font: 600 14px var(--cp-font-sans); }
+.warningList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.warning + .warning { border-top: 1px solid var(--cp-border); }
+.wRow {
+  display: grid;
+  gap: 3px;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 10px 6px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.wRow {
+  appearance: none;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+button.wRow:hover { background: var(--cp-surface-soft); }
+button.wRow:focus-visible {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: -2px;
+}
+.wHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.wSubject {
+  font: 600 14.5px var(--cp-font-sans);
+  color: var(--cp-text);
+}
+.chip {
+  padding: 0 7px;
+  border: 1px solid var(--cp-border);
+  border-radius: 999px;
+  font: 500 11px/18px var(--cp-font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cp-text-soft);
+  white-space: nowrap;
+}
+.wChev { margin-left: auto; }
+.wRow[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.wText {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--cp-text-soft);
+}
+.wWhy {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--cp-text-soft);
+}
+.wWhy[hidden] { display: none; }
 
 /* the swimming plan the week's swims are the plan's of: a line that opens to what it rests on and the weeks of swims */
 .swimPlan {
@@ -419,19 +583,14 @@
   list-style: none;
   color: var(--cp-text-soft);
 }
-.written {
-  display: grid;
-  gap: 2px;
-  margin: 8px 0 0 36px;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--cp-text-soft);
-}
-.written p { margin: 0; }
 
 /* a phone: each day is its own block, the name above its sessions */
 @media (max-width: 480px) {
   .card { padding: 14px 14px 16px; }
+  .actions {
+    margin-inline: -14px;
+    padding-inline: 14px;
+  }
   .day {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;

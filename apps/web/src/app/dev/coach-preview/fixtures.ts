@@ -234,17 +234,17 @@ export const weekBlock: Block = {
 };
 
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false, block = false): WeekLayoutView =>
-  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}), ...(swimPlan ? { swim: swimPlanFixture(status === "accepted" ? "accepted" : "open") } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+  weekLayoutView(weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, planned: 360, schedule: { today: TODAY }, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}), ...(swimPlan ? { swim: swimPlanFixture(status === "accepted" ? "accepted" : "open") } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 /** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
 export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {
   const [, tuesday] = weekLayoutFixture().days;
   return { revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "0b1f5a76-5d4e-4a3b-8f33-2f0c1c1d5a10", overlaps: [{ date: tuesday!.date, title: "Easy swim" }] };
 };
-/** What accepting the week added to the plan: its strength and HYROX sessions and its ride, and not the runs and swims. */
+/** What accepting the week added to the schedule: its strength and HYROX sessions and its ride, and not the run, the swim and the mobility session, which have no exercises to run. */
 export const weekWrittenFixture = (): NonNullable<WeekLayoutView["written"]> => ({
-  added: [{ date: "2026-12-03", title: "Strength" }, { date: "2026-12-05", title: "HYROX" }, { date: "2026-12-06", title: "Long ride" }],
-  notAdded: [{ modality: "run", count: 2 }, { modality: "swim", count: 1 }],
+  added: [{ date: "2026-11-30", title: "Upper body strength" }, { date: "2026-12-03", title: "Lower body strength" }, { date: "2026-12-05", title: "HYROX stations" }, { date: "2026-12-06", title: "Long ride" }],
+  notAdded: [{ modality: "run", count: 1 }, { modality: "swim", count: 1 }, { modality: "mobility", count: 1 }],
 });
 
 const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES };
