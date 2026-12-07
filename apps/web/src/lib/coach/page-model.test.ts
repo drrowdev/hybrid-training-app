@@ -755,7 +755,7 @@ describe("the coach's swimming plan, on the page", () => {
     it("is shown in the week's card, to look at while it is to be accepted with the week and as accepted once it was, and is no card of its own", async () => {
       const swim = await plan;
       const pending = both([proposal({ plan: swim })], [laid()]);
-      expect(swimOf(pending)).toMatchObject({ status: "open", summary: "3 weeks · Tue, Fri · 45 min" });
+      expect(swimOf(pending)).toMatchObject({ status: "open", summary: expect.stringContaining("3 weeks · Tue, Fri") });
       expect(swimItems(pending)).toEqual([]);
       const accepted = both([proposal({ status: "approved", plan: swim })], [laid({ status: "approved" })]);
       expect(swimOf(accepted)).toMatchObject({ status: "accepted" });
@@ -796,6 +796,11 @@ describe("the coach's swimming plan, on the page", () => {
       expect(can([], { swimPlanActive: false })).toBe(true);
     });
 
+    it("cannot where the swimming module cannot write a plan from the coach's swims, since it could not be accepted: varying only that", async () => {
+      expect(can([], { swimPlanAvailable: true })).toBe(true);
+      expect(can([], { swimPlanAvailable: false })).toBe(false);
+    });
+
     it("cannot where writing a plan is not switched on, since it could not be accepted: varying only that", async () => {
       expect(can([])).toBe(true);
       expect(can([], { swimWritable: true })).toBe(true);
@@ -821,6 +826,19 @@ describe("the coach's swimming plan, on the page", () => {
       expect(can([], { state: { roadmap: null, shared: true } })).toBe(false);
       expect(can([], { state: { roadmap: swimless(), shared: true } })).toBe(false);
       expect(can([], { today: "2028-01-01" })).toBe(false);
+    });
+
+    it("does not offer a plan that the coach did not write the swims of, and the swims can be asked for again: it was made from facts the athlete had not been asked for, varying only who wrote it", async () => {
+      const swim = await plan;
+      const earlier = proposal({ plan: { ...swim, generator: "swim-gen-1" } });
+      expect(can([earlier])).toBe(true);
+      expect(can([proposal({ plan: swim })])).toBe(false);
+      const WEEK = "2027-01-18";
+      const layout: WeekLayout = { weekStart: WEEK, reasons: ["One."], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } };
+      const week = (): StoredWeekProposal => ({ id: "w1", createdAt: "2027-01-17T19:10:00Z", status: "pending", basis: "r1:2027-01-18", weekStart: WEEK, layout, warnings: [], unmatched: [], because: {}, lastDone: {}, detail: true, swimProposalId: "sw1" });
+      const inCard = (stored: StoredSwimProposal) => (page([stored], { conversation: { replies: [], proposals: [], nothings: [], swimProposals: [stored], weekProposals: [week()] } }).thread.find((item) => item.kind === "week") as { week: WeekLayoutView } | undefined)?.week.swim;
+      expect(inCard(earlier)).toBeUndefined();
+      expect(inCard(proposal({ plan: swim }))).toBeDefined();
     });
 
     it("cannot while a plan or a question is open for the plan the athlete has, and can again when it was declined, went stale, was made for another plan or replaced", async () => {

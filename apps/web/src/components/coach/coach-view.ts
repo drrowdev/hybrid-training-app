@@ -669,8 +669,8 @@ export type ThreadItem =
 /* ─────────── the swimming plan the coach proposes ─────────── */
 
 /** One fact the swimming plan rests on, as the card says it: what it is, and what it rests on (`from` is the athlete's own words when they said it). */
-export type SwimFactView = { label: string; value: string; basis: "stated" | "record" | "assumed"; from: string | null };
-export type SwimDayView = { date: string; dateLabel: string; title: string; total: string; lines: string[] };
+export type SwimFactView = { label: string; value: string; basis: "stated" | "record"; from: string | null };
+export type SwimDayView = { date: string; dateLabel: string; title: string; total: string; lines: string[]; /** About how long the swim takes, where the coach put a time to it. */ about: string | null };
 export type SwimWeekView = { startLabel: string; swims: SwimDayView[] };
 /** The coach's swimming plan as the card draws it: what it is in a line, what it rests on, the module's own preview of its weeks, and what it is said to meet. */
 export type SwimPlanView = {
@@ -696,28 +696,27 @@ export type SwimAskView = { questions: { id: string; text: string; field?: SwimF
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const FACT_QUOTE_CHARS = 90;
 const MAX_NOTE_DATES = 4;
-const MAX_WEEK_NOTES = 3;
 const clipQuote = (quote: string): string => (quote.length > FACT_QUOTE_CHARS ? `${quote.slice(0, FACT_QUOTE_CHARS - 1).trimEnd()}…` : quote);
 const weekdayOf = (date: string): string => DAY_NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()]!;
 
 /** The swimming plan of a proposal as the card draws it. */
 export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"], day: DayLabel, undoable = false): SwimPlanView {
-  const days = [...plan.weekdays].sort((a, b) => a - b).map((value) => DAY_NAMES[value]!).join(", ");
+  const days = [...plan.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((value) => DAY_NAMES[value]!).join(", ");
   const notes: string[] = [];
   if (plan.notes.absentDates.length > 0) {
-    const shown = plan.notes.absentDates.slice(0, MAX_NOTE_DATES).map((date) => `${weekdayOf(date)} ${day(date)}`).join(", ");
+    const shown = plan.notes.absentDates.slice(0, MAX_NOTE_DATES).map((date) => `${weekdayOf(date)} ${day(date)}`);
     const more = plan.notes.absentDates.length - MAX_NOTE_DATES;
-    notes.push(`Swims on ${shown}${more > 0 ? ` and ${more} more` : ""} fall on days you said you cannot train.`);
+    notes.push(plan.notes.absentDates.length === 1 ? `You said you can't train on ${shown[0]}, and there's a swim then.` : `You said you can't train on ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}, and there are swims then.`);
   }
-  for (const week of plan.notes.weeksOff.slice(0, MAX_WEEK_NOTES)) notes.push(`Week of ${day(week.weekStart)}: ${week.plan} min of swimming here, ${week.season} min in your season.`);
-  if (plan.notes.weeksOff.length > MAX_WEEK_NOTES) notes.push(`${plan.notes.weeksOff.length - MAX_WEEK_NOTES} more weeks differ from your season.`);
+  if (plan.notes.firstWeek) notes.push(`The first week is ${plan.notes.firstWeek.metres} m of swimming. In your last full weeks you swam up to ${plan.notes.firstWeek.recentMetres} m.`);
+  if (plan.notes.repeats) notes.push("Several of these swims are the same.");
   if (plan.smaller) notes.push(`These swims are about ${plan.smaller.plannedMetres} m. Your last swims were about ${plan.smaller.recentMetres} m.`);
   return {
-    summary: `${plan.weeks} weeks · ${days} · ${plan.sessionMinutes} min`,
+    summary: `${plan.weeks} weeks · ${days}`,
     facts: plan.setup.map((fact) => ({ label: fact.label, value: fact.value, basis: fact.basis, from: fact.from ? clipQuote(fact.from) : null })),
     weeks: plan.preview.weeks.map((week) => ({
       startLabel: `Week of ${day(week.startDate)}`,
-      swims: week.swims.map((swim) => ({ date: swim.date, dateLabel: `${weekdayOf(swim.date)} ${day(swim.date)}`, title: swim.title, total: swim.total, lines: [...swim.lines] })),
+      swims: week.swims.map((swim) => ({ date: swim.date, dateLabel: `${weekdayOf(swim.date)} ${day(swim.date)}`, title: swim.title, total: swim.total, lines: [...swim.lines], about: swim.minutes ? `about ${Math.max(5, Math.round(swim.minutes / 5) * 5)} min` : null })),
     })),
     sameDay: plan.preview.sameDay.map((entry) => ({ dateLabel: `${weekdayOf(entry.date)} ${day(entry.date)}`, title: entry.title })),
     replaces: plan.replaces ? `Replaces your swim plan that ended ${day(plan.replaces.endedOn)}.` : null,
@@ -766,6 +765,8 @@ export function swimOutcomeOf(status: number, body: unknown, resumes: string): N
         case "no_swim": return warn("Your season has no swimming in it.");
         case "no_pool": return warn("There's no pool swim on your watch to take the pool from.");
         case "too_short": return warn("A pool plan needs at least one length without stopping.");
+        case "not_available": return warn("Swim plans from the coach aren't available yet.");
+        case "yard_pool": return warn("The coach can't write swims for a yard pool yet.");
         case "has_plan": return { refresh: true, notice: { tone: "plain", text: "You already have a swim plan." } };
         case "data_not_fresh": return warn("Couldn't update from Garmin. Try again later.");
         default: return warn(SWIM_FAILED);

@@ -84,5 +84,19 @@ describe("GET /api/cron/garmin-sync", () => {
     runGarminSync.mockResolvedValue({ status: "rate_limited", activities: 0, lapsFetched: 0, skipped: [] });
     const { body } = await call();
     expect(body).toMatchObject({ ok: false, status: "rate_limited", key_expires_soon: false, key_days_left: null });
+    expect(body).not.toHaveProperty("failure");
+  });
+
+  it("says where a failed run failed, in the response and in the log line, so that an outage at Garmin can be told from a fault here", async () => {
+    vi.stubEnv("GARMIN_PERSONAL_API_KEY", "sentinel-key");
+    vi.stubEnv("GARMIN_PERSONAL_USER_ID", USER);
+    const failure = { stage: "token", status: 500, ray: "a64b2c931f4556f1-DUB" };
+    runGarminSync.mockResolvedValue({ status: "unavailable", activities: 0, lapsFetched: 0, skipped: [], failure });
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const { body } = await call();
+    expect(body).toMatchObject({ ok: false, status: "unavailable", failure });
+    expect(JSON.parse(String(info.mock.calls[0]![0]))).toMatchObject({ event: "garmin_sync", status: "unavailable", failure });
+    expect(`${JSON.stringify(body)}${String(info.mock.calls[0]![0])}`).not.toContain("sentinel-key");
+    info.mockRestore();
   });
 });

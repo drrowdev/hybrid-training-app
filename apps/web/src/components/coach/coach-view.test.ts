@@ -335,7 +335,7 @@ describe("what the page does with the answer to a request to lay out the week", 
 describe("the swimming plan as the card shows it", () => {
   const plan = (over: Partial<StoredSwimPlan> = {}): StoredSwimPlan => ({
     form: {}, start: "2026-12-01", weekdays: [2, 5], sessionMinutes: 45, weeks: 6, goal: "endurance",
-    setup: [], preview: { course: "Endurance", weeks: [], sameDay: [] }, digest: "d", reasons: [], unmatched: [], notes: { absentDates: [], weeksOff: [] }, smaller: null, generator: "1", ...over,
+    setup: [], preview: { course: "Endurance", weeks: [], sameDay: [] }, digest: "d", reasons: [], unmatched: [], notes: { absentDates: [], firstWeek: null, repeats: false }, smaller: null, generator: "1", ...over,
   });
   const view = (over: Partial<StoredSwimPlan> = {}, status: "open" | "accepted" | "dismissed" = "open") => swimPlanView(plan(over), status, day);
 
@@ -346,17 +346,25 @@ describe("the swimming plan as the card shows it", () => {
     }
     expect(swimPlanView(plan(), "accepted", day, false)).not.toHaveProperty("undoable");
   });
-  it("says in a line how many weeks, on which days, in the order of the week, and for how long", () => {
-    expect(view().summary).toBe("6 weeks · Tue, Fri · 45 min");
-    // The days are put in the order of the week whatever order they were kept in.
-    expect(view({ weekdays: [5, 2] }).summary).toBe("6 weeks · Tue, Fri · 45 min");
-    expect(view({ weekdays: [6, 0, 3], weeks: 12, sessionMinutes: 30 }).summary).toBe("12 weeks · Sun, Wed, Sat · 30 min");
+  it("says in a line how many weeks and on which days, in the order of the week from Monday", () => {
+    expect(view().summary).toBe("6 weeks · Tue, Fri");
+    // The days are put in the order of the week whatever order they were kept in, and a Sunday swim is the last of the week.
+    expect(view({ weekdays: [5, 2] }).summary).toBe("6 weeks · Tue, Fri");
+    expect(view({ weekdays: [6, 0, 3], weeks: 4 }).summary).toBe("4 weeks · Wed, Sat, Sun");
+  });
+
+  it("puts about how long a swim takes beside its day when the coach put a time to it, rounded to five minutes, and nothing when it did not", () => {
+    const swim = { date: "2026-12-01", title: "Endurance", lines: [] };
+    const out = view({ preview: { course: "x", weeks: [{ startDate: "2026-11-30", swims: [{ ...swim, total: "1325 m", minutes: 38 }, { ...swim, date: "2026-12-04", total: "900 m" }] }], sameDay: [] } });
+    expect(out.weeks[0]!.swims.map((entry) => entry.total)).toEqual(["1325 m", "900 m"]);
+    expect(out.weeks[0]!.swims[0]!.about).toContain("40 min");
+    expect(out.weeks[0]!.swims[1]!.about).toBeNull();
   });
 
   it("names the weekday of each swim and of what is planned on the same days, and heads each week by its start", () => {
     const swim = { title: "Endurance", total: "1325 m", lines: ["Warm-up: 100 m freestyle"] };
     const out = view({ preview: { course: "x", weeks: [{ startDate: "2026-11-30", swims: [{ date: "2026-12-01", ...swim }, { date: "2026-12-04", ...swim }] }], sameDay: [{ date: "2026-12-01", title: "Mobility" }] } });
-    expect(out.weeks).toEqual([{ startLabel: "Week of 11-30", swims: [{ date: "2026-12-01", dateLabel: "Tue 12-01", ...swim }, { date: "2026-12-04", dateLabel: "Fri 12-04", ...swim }] }]);
+    expect(out.weeks).toEqual([{ startLabel: "Week of 11-30", swims: [{ date: "2026-12-01", dateLabel: "Tue 12-01", about: null, ...swim }, { date: "2026-12-04", dateLabel: "Fri 12-04", about: null, ...swim }] }]);
     expect(out.sameDay).toEqual([{ dateLabel: "Tue 12-01", title: "Mobility" }]);
   });
 
@@ -366,9 +374,9 @@ describe("the swimming plan as the card shows it", () => {
       { label: "Pool", value: "25 m", basis: "record" },
       { label: "Without stopping", value: "100 m", basis: "stated", from: "at least 100 m" },
       { label: "Equipment", value: "Fins", basis: "stated", from: long },
-      { label: "Strokes", value: "Freestyle", basis: "assumed" },
+      { label: "Strokes", value: "Freestyle", basis: "stated" },
     ] }).facts;
-    expect(out.map((fact) => [fact.label, fact.basis])).toEqual([["Pool", "record"], ["Without stopping", "stated"], ["Equipment", "stated"], ["Strokes", "assumed"]]);
+    expect(out.map((fact) => [fact.label, fact.basis])).toEqual([["Pool", "record"], ["Without stopping", "stated"], ["Equipment", "stated"], ["Strokes", "stated"]]);
     expect(out.map((fact) => fact.from === null)).toEqual([true, false, false, true]);
     expect(out[1]!.from).toBe("at least 100 m");
     expect(out[2]!.from!.length).toBeLessThanOrEqual(90);
@@ -376,19 +384,29 @@ describe("the swimming plan as the card shows it", () => {
     expect(long.startsWith(out[2]!.from!.slice(0, -1))).toBe(true);
   });
 
-  it("says where the plan swims on days they said they cannot train, and keeps to a few dates", () => {
+  it("says where the plan swims on days they said they cannot train, with the dates, and keeps to a few dates", () => {
     expect(view().notes).toEqual([]);
-    expect(view({ notes: { absentDates: ["2026-12-18"], weeksOff: [] } }).notes).toEqual(["Swims on Fri 12-18 fall on days you said you cannot train."]);
-    const many = view({ notes: { absentDates: ["2026-12-01", "2026-12-04", "2026-12-08", "2026-12-11", "2026-12-15", "2026-12-18"], weeksOff: [] } }).notes;
-    expect(many).toEqual(["Swims on Tue 12-01, Fri 12-04, Tue 12-08, Fri 12-11 and 2 more fall on days you said you cannot train."]);
+    const one = view({ notes: { absentDates: ["2026-12-18"], firstWeek: null, repeats: false } }).notes;
+    expect(one).toHaveLength(1);
+    expect(one[0]).toContain("Fri 12-18");
+    const many = view({ notes: { absentDates: ["2026-12-01", "2026-12-04", "2026-12-08", "2026-12-11", "2026-12-15", "2026-12-18"], firstWeek: null, repeats: false } }).notes;
+    expect(many).toHaveLength(1);
+    expect(many[0]).toContain("Tue 12-01, Fri 12-04, Tue 12-08, Fri 12-11");
+    expect(many[0]).toContain("2 more");
+    expect(many[0]).not.toContain("12-15");
   });
 
-  it("says where a week of swimming differs from the season, with both figures, and how many more there are", () => {
-    const off = (weekStart: string, plan: number, season: number) => ({ weekStart, plan, season });
-    expect(view({ notes: { absentDates: [], weeksOff: [off("2026-12-21", 90, 60)] } }).notes).toEqual(["Week of 12-21: 90 min of swimming here, 60 min in your season."]);
-    const out = view({ notes: { absentDates: [], weeksOff: [off("2026-12-07", 90, 60), off("2026-12-14", 90, 45), off("2026-12-21", 90, 60), off("2026-12-28", 90, 30), off("2027-01-04", 90, 30)] } }).notes;
-    expect(out).toHaveLength(4);
-    expect(out[3]).toBe("2 more weeks differ from your season.");
+  it("says when several of the swims are the same, and says nothing when they are not", () => {
+    expect(view({ notes: { absentDates: [], firstWeek: null, repeats: false } }).notes).toEqual([]);
+    expect(view({ notes: { absentDates: [], firstWeek: null, repeats: true } }).notes).toHaveLength(1);
+  });
+
+  it("says when the first week is more swimming than the athlete's last weeks, with both figures, and nothing when it is not", () => {
+    expect(view({ notes: { absentDates: [], firstWeek: null, repeats: false } }).notes).toEqual([]);
+    const out = view({ notes: { absentDates: [], firstWeek: { metres: 2300, recentMetres: 1700 }, repeats: false } }).notes;
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain("2300 m");
+    expect(out[0]).toContain("1700 m");
   });
 
   it("says that the swims are smaller than the athlete's last ones, with both distances", () => {
@@ -436,7 +454,7 @@ describe("what the page does with the answer to a request for a swimming plan", 
   });
 
   it("says in a line what stopped it: what the plan needs from the season and the watch, each apart", () => {
-    const reasons = ["no_roadmap", "no_season", "no_swim", "no_pool", "too_short", "data_not_fresh"];
+    const reasons = ["no_roadmap", "no_season", "no_swim", "no_pool", "too_short", "not_available", "yard_pool", "data_not_fresh"];
     const lines = reasons.map((reason) => out(200, { kind: "stopped", reason }));
     for (const outcome of lines) expect(outcome).toMatchObject({ refresh: false, notice: { tone: "warn" } });
     expect(new Set(lines.map((outcome) => outcome.notice?.text)).size).toBe(reasons.length);
@@ -477,7 +495,7 @@ describe("what the page does with the swimming plan asked for before the week", 
   it("goes on to the week when the plan is made or one is already there, since the plan is the week's, and when none could be made, whatever the reason: a season or a watch without what it needs, a plan refused, a call that failed or took too long", () => {
     const bodies = [
       { kind: "made" }, { kind: "already", status: "pending" },
-      ...["no_roadmap", "no_season", "no_swim", "no_pool", "too_short", "has_plan", "not_shared", "data_not_fresh", "surprise"].map((reason) => ({ kind: "stopped", reason })),
+      ...["no_roadmap", "no_season", "no_swim", "no_pool", "too_short", "not_available", "yard_pool", "has_plan", "not_shared", "data_not_fresh", "surprise"].map((reason) => ({ kind: "stopped", reason })),
       { kind: "refused" }, { kind: "failed" }, { kind: "failed", code: "timeout" }, { kind: "failed", code: "error" }, { kind: "surprise" }, null, "garbage",
     ];
     for (const body of bodies) expect(first(200, body), JSON.stringify(body)).toEqual({ next: "week" });

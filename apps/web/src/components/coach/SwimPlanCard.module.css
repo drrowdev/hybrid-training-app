@@ -44,10 +44,6 @@
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.fact[data-basis="assumed"] .factValue {
-  font-weight: 400;
-  color: var(--cp-text-soft);
-}
 .basis {
   grid-area: basis;
   justify-self: end;
@@ -59,12 +55,6 @@
   text-transform: uppercase;
   color: var(--cp-text-soft);
   white-space: nowrap;
-}
-.fact[data-basis="assumed"] .basis {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--cp-warning) 60%, transparent);
-  background: color-mix(in srgb, var(--cp-warning) 12%, transparent);
-  color: var(--cp-text);
 }
 .from {
   grid-area: from;
@@ -177,7 +167,10 @@
 }
 .row {
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "when when"
+    "what meta";
   align-items: center;
   gap: 2px 12px;
   min-width: 0;
@@ -185,16 +178,19 @@
   padding: 7px 10px 7px 12px;
 }
 .when {
+  grid-area: when;
   font: 500 11.5px var(--cp-font-mono);
   white-space: nowrap;
   color: var(--cp-text-muted);
 }
 .what {
+  grid-area: what;
   min-width: 0;
   font-size: 14.5px;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+.row > .meta { grid-area: meta; }
 .total {
   font: 600 12.5px var(--cp-font-mono);
   font-variant-numeric: tabular-nums;
@@ -282,15 +278,6 @@
       "from from";
     gap: 2px 12px;
   }
-  .row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "when when"
-      "what meta";
-  }
-  .when { grid-area: when; }
-  .what { grid-area: what; }
-  .row > .meta { grid-area: meta; }
 }
 
 @keyframes rowin {

@@ -111,3 +111,7 @@ checks the entire154-entry ledger, appends only0154 atomically, then deploys.
 Inspection remains the default; applying requires explicit selection.
 No production change, source reimport, account operation or feature-flag write
 is part of this approval.
+
+## The coach writes plans with it
+
+The athlete's coach (ADR 0096, "The swims the coach writes") writes the swims of a plan itself, in the `swim-course-1` shape, with the title "Swim block", the source reference "Your coach" and the start date as its edition, and has them previewed and imported through `previewPrivateSwimCourse` and `importPrivateSwimCourse` under the same flag, migrations and safeguards. Nothing here changes: the swims are kept as written, have no time budget, and an edit keeps its reason. The coach holds them to the athlete's strokes, equipment and pool before the module's own compile does, and keeps its own estimate of a swim's minutes (at the athlete's recent pace) with the proposal, not in the plan. The flag is not set by that change.

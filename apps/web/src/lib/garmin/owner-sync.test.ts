@@ -56,6 +56,20 @@ describe("bringing the athlete's Garmin activities up to date before the coach r
     broken.makeClient.mockImplementation(() => { throw new Error("no client"); });
     expect(await syncOwnerGarmin({ env: ENV, userId: USER, now: NOW, client: broken.makeClient, store: broken.store })).toEqual({ ok: false, code: "error" });
   });
+  it("logs where a failed sync failed, once and without content, and logs nothing when it worked: the athlete is told only that Garmin is down", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const detail = { stage: "token" as const, ray: "a64b2c931f4556f1-DUB" };
+    const { makeClient, store } = deps(new GarminError("unavailable", 500, detail));
+    expect(await syncOwnerGarmin({ env: ENV, userId: USER, now: NOW, client: makeClient, store })).toEqual({ ok: false, code: "unavailable" });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(warn.mock.calls[0]![0]))).toEqual({ event: "garmin_sync_failed", status: "unavailable", failure: { stage: "token", status: 500, ray: "a64b2c931f4556f1-DUB" } });
+    expect(String(warn.mock.calls[0]![0])).not.toContain("the-key");
+    warn.mockClear();
+    const ok = deps();
+    expect(await syncOwnerGarmin({ env: ENV, userId: USER, now: NOW, client: ok.makeClient, store: ok.store })).toEqual({ ok: true, synced: true });
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });
 
 describe("bringing the athlete's Garmin activities up to date when they open the app", () => {
@@ -120,8 +134,9 @@ describe("bringing the athlete's Garmin activities up to date when they open the
       return made;
     };
 
-    it("gives up on a sync that is not done within the budget and says Garmin is unavailable", async () => {
+    it("gives up on a sync that is not done within the budget and says Garmin is unavailable, logging that it ran out of time", async () => {
       vi.useFakeTimers();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       try {
         const made = hung();
         const result = syncOwnerGarmin({ env: ENV, userId: USER, now: NOW, client: made.makeClient, store: made.store, budgetMs: OPEN_SYNC_BUDGET_MS });
@@ -132,7 +147,9 @@ describe("bringing the athlete's Garmin activities up to date when they open the
         expect(settled).toBe(false);
         await vi.advanceTimersByTimeAsync(1);
         expect(await result).toEqual({ ok: false, code: "unavailable" });
+        expect(JSON.parse(String(warn.mock.calls[0]![0]))).toEqual({ event: "garmin_sync_failed", status: "unavailable", failure: { network: "over_budget" } });
       } finally {
+        warn.mockRestore();
         vi.useRealTimers();
       }
     });

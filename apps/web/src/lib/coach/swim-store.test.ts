@@ -190,9 +190,11 @@ describe("reading a kept swimming proposal", () => {
   };
   const planOf = (item: Record<string, unknown>) => item["plan"] as Record<string, unknown>;
 
-  it("reads what it was kept as, and a note's weeks as they were", async () => {
-    const row = await rowOf((item) => { planOf(item)["notes"] = { absentDates: ["2027-01-26"], weeksOff: [{ weekStart: "2027-02-01", plan: 90, season: 40 }, { weekStart: 5, plan: 1, season: 2 }] }; planOf(item)["smaller"] = { plannedMetres: 650, recentMetres: 1250 }; });
-    expect(parseSwimProposal(row)).toMatchObject({ plan: { notes: { absentDates: ["2027-01-26"], weeksOff: [{ weekStart: "2027-02-01", plan: 90, season: 40 }] }, smaller: { plannedMetres: 650, recentMetres: 1250 } } });
+  it("reads what it was kept as, and a note's figures as they were", async () => {
+    const row = await rowOf((item) => { planOf(item)["notes"] = { absentDates: ["2027-01-26"], firstWeek: { metres: 2300, recentMetres: 1700 }, repeats: true }; planOf(item)["smaller"] = { plannedMetres: 650, recentMetres: 1250 }; });
+    expect(parseSwimProposal(row)).toMatchObject({ plan: { notes: { absentDates: ["2027-01-26"], firstWeek: { metres: 2300, recentMetres: 1700 }, repeats: true }, smaller: { plannedMetres: 650, recentMetres: 1250 } } });
+    const damaged = await rowOf((item) => { planOf(item)["notes"] = { absentDates: [], firstWeek: { metres: "lots", recentMetres: 1700 } }; });
+    expect(parseSwimProposal(damaged)).toMatchObject({ plan: { notes: { absentDates: [], firstWeek: null } } });
   });
 
   it("is not a proposal when what the plan needs is not there: the days, the length, the weeks, what it is for, the digest, the generator or the preview", async () => {

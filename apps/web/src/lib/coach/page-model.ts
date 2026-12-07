@@ -6,6 +6,7 @@ import { STALE_RUN_MS } from "./coach-store";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
+import { COACH_SWIM_WRITER } from "./swim-block";
 import { swimStartOf } from "./swim-choice";
 import type { SwimResultCandidate } from "./swim-result-match";
 import type { SwimProgressionFacts } from "./swim-progression";
@@ -122,6 +123,8 @@ export type CoachPageInput = {
   swimAskAnswered?: boolean;
   /** Accepted swimming plans are written where this deployment has switched writing on: without it the plan cannot be asked for, since it could not be accepted. Taken as on when it is not given. */
   swimWritable?: boolean;
+  /** The swimming module can write a plan from the coach's swims on this deployment: without it the plan cannot be asked for, since it could not be accepted. Taken as on when it is not given. */
+  swimPlanAvailable?: boolean;
   /** The watch swims the athlete can record as swims of their swimming plan: each is offered as a card. */
   swimResults?: readonly SwimResultCandidate[];
   /** The week of swims just ended: the question about its effort, or the swimming module's recommendation for the week ahead. Shown as a card; none when this is not given. */
@@ -192,8 +195,8 @@ function weekItem(proposal: StoredWeekProposal, basis: string | null, today: str
 /** What the page says of a swimming proposal that no longer holds. */
 export const STALE_SWIM = "That swim plan no longer holds.";
 
-/** A plan whose first day has gone can no longer be written (the module takes a start of today or later): it is not offered. */
-const swimExpired = (proposal: StoredSwimProposal, today: string): boolean => proposal.plan !== null && proposal.plan.start < today;
+/** A plan whose first day has gone can no longer be written (the module takes a start of today or later), and one that the coach did not write the swims of was made from facts the athlete had not been asked for: neither is offered. */
+const swimExpired = (proposal: StoredSwimProposal, today: string): boolean => proposal.plan !== null && (proposal.plan.start < today || proposal.plan.generator !== COACH_SWIM_WRITER);
 
 /**
  * A swimming proposal as the thread shows it: the questions asked in place of a plan, the plan once accepted (when it was accepted on its own, before plans came with the week), or a line that it no longer holds. A plan still to be accepted, and one accepted
@@ -350,7 +353,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   // The swimming plan a layout's swims are the plan's of is shown with the week, to look at, and is not a card of its own: while it is to be accepted with the week, and once it has been.
   const swimProposals = input.conversation?.swimProposals ?? [];
   const linkedSwim = laid?.swimProposalId ? swimProposals.find((entry) => entry.id === laid.swimProposalId) : undefined;
-  const swimInWeek = linkedSwim?.plan && (linkedSwim.status === "pending" || linkedSwim.status === "approved") ? swimPlanView(linkedSwim.plan, linkedSwim.status === "approved" ? "accepted" : "open", labels.day) : undefined;
+  const swimInWeek = linkedSwim?.plan && (linkedSwim.status === "approved" || (linkedSwim.status === "pending" && linkedSwim.plan.generator === COACH_SWIM_WRITER)) ? swimPlanView(linkedSwim.plan, linkedSwim.status === "approved" ? "accepted" : "open", labels.day) : undefined;
   const laidItem = laid ? weekItem(laid, weekBasis, input.today, fits, labels, { ...(input.movementName ? { name: input.movementName } : {}), toldRuns: input.toldRuns ?? [], conflicts: input.weekConflicts ?? (() => []), ...(input.weekUndoable ? { undoable: input.weekUndoable } : {}), ...(swimInWeek ? { swim: swimInWeek } : {}) }) : null;
   if (laid && laidItem) groups.push({ at: laid.createdAt, items: [laidItem] });
   // The newest swimming proposal that was not replaced: a plan to look at, the questions asked in place of one, what was accepted, or in a line that it no longer holds. One the athlete declined is gone.
@@ -392,7 +395,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const swimKept = (input.conversation?.swimProposals ?? []).filter((entry) => entry.status !== "superseded");
   const swimOpen = swimKept.some((entry) => entry.status === "pending" && input.basis != null && entry.basis === input.basis && (entry.plan !== null ? !swimExpired(entry, input.today) : input.swimAskAnswered !== true));
   const swimAhead = head !== null && head.skeleton.weeks.some((week) => week.weekStart >= swimStartOf(input.today) && (week.minutes.swim ?? 0) > 0);
-  const canPlanSwim = enabled && head !== null && swimAhead && input.swimPlanActive !== true && input.swimWritable !== false && !swimOpen;
+  const canPlanSwim = enabled && head !== null && swimAhead && input.swimPlanActive !== true && input.swimWritable !== false && input.swimPlanAvailable !== false && !swimOpen;
   return { status, writing, thread, season: seasonInput ? seasonView(seasonInput, labels.day) : null, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan, planAgain, canPlanSwim };
 }
 

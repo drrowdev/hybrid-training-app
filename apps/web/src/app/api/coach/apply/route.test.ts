@@ -7,16 +7,16 @@ const applyRequest = vi.fn();
 const getAuthUser = vi.fn();
 const weekWriter = vi.fn((_client: unknown, _userId: string) => ({ marker: "weeks" }));
 const swimWriter = vi.fn((...args: unknown[]) => ({ marker: "swims", count: args.length }));
-const previewSwimPlan = vi.fn();
-const createSwimPlan = vi.fn();
+const previewPrivateSwimCourse = vi.fn();
+const importPrivateSwimCourse = vi.fn();
 const admin = { marker: "admin" };
 const own = { marker: "own", from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { timezone: "UTC" } }) }) }) }) };
 
 vi.mock("@/lib/supabase/server", () => ({ createAdmin: () => admin, createClient: async () => own, getAuthUser }));
 vi.mock("@/lib/coach/reply-request", () => ({ applyRequest }));
 vi.mock("@/lib/coach/week-writer", () => ({ weekWriter }));
-vi.mock("@/lib/coach/swim-writer", () => ({ swimWriter }));
-vi.mock("@/lib/swim/actions", () => ({ previewSwimPlan, createSwimPlan }));
+vi.mock("@/lib/coach/swim-writer", () => ({ swimWriter, courseSwimActions: (actions: unknown) => actions }));
+vi.mock("@/lib/swim/course-actions", () => ({ previewPrivateSwimCourse, importPrivateSwimCourse }));
 vi.mock("@/lib/coach/coach-store", () => ({ coachStore: () => ({ marker: "store" }) }));
 vi.mock("@/lib/coach/reply-store", () => ({ replyStore: () => ({ marker: "replies" }) }));
 vi.mock("@/lib/coach/workout-writer", () => ({ workoutWriter: () => ({ marker: "workouts" }) }));
@@ -107,6 +107,6 @@ describe("POST /api/coach/apply", () => {
     process.env["COACH_WRITE_WEEKS"] = "1";
     await post({ proposalId: "p1" });
     expect(applyRequest.mock.calls.at(-1)![0]).toMatchObject({ swims: { marker: "swims" } });
-    expect(swimWriter).toHaveBeenCalledWith(own, USER, { preview: previewSwimPlan, create: createSwimPlan });
+    expect(swimWriter).toHaveBeenCalledWith(own, USER, { preview: previewPrivateSwimCourse, import: importPrivateSwimCourse });
   });
 });

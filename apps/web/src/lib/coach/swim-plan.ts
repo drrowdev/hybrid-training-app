@@ -1,7 +1,9 @@
 import { formatSwimDistance, SWIM_COURSE_VERSION, type SwimStroke, type SwimWorkout } from "@hta/domain";
-import { SWIM_STROKE_LABEL, swimFocusTitle } from "@/lib/swim/presentation";
+import { SWIM_EQUIPMENT_LABEL, SWIM_STROKE_LABEL, swimFocusTitle } from "@/lib/swim/presentation";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { MAX_STEPS, readSteps } from "./layout-detail";
+import { metresPerMinuteOf } from "./swim-block";
+import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
 import { DAYS, type Day, type Intensity } from "./plan-eval";
 import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftSession } from "./week-layout";
 import type { StoredSwimPlan } from "./reply-store";
@@ -21,19 +23,27 @@ const EFFORT: Record<string, string> = { easy: "easy", steady: "steady", brisk: 
 const isIssued = (value: unknown): value is SwimWorkout =>
   isRow(value) && value["kind"] === "swim_workout" && Array.isArray(value["sections"]) && isRow(value["snapshot"]) && isRow(value["snapshot"]["course"]) && isRow(value["budget"]);
 
-/** The minutes the swimming plan gives the swim: the time the athlete set for it, else what the plan estimates, else the least it takes (the stated rest and the turnarounds). Never a figure the plan does not hold: an imported course has no time budget, whatever an older import kept in it. */
-function minutesOf(workout: SwimWorkout): number {
+/** The minutes the swimming plan gives the swim: the time the athlete set for it, else what the plan estimates, else the least it takes (the stated rest and the turnarounds). An imported course has no time budget, whatever an older import kept in it: the coach's own swims are given the time they take at the pace of the athlete's recent swims when their record has one. */
+function minutesOf(workout: SwimWorkout, metresPerMinute: number | null): number {
   const { accountedMs } = workout.budget;
-  const minutes = workout.snapshot.versions.generator === SWIM_COURSE_VERSION ? null : workout.budget.minutes;
-  const raw = minutes ?? (workout.estimatedMs !== null ? Math.ceil(workout.estimatedMs / 60_000) : Math.ceil(accountedMs / 60_000));
+  const imported = workout.snapshot.versions.generator === SWIM_COURSE_VERSION;
+  const pool = workout.snapshot.course;
+  const metres = imported && pool.unit === "m" ? (workout.totalLengths * pool.numerator) / pool.denominator : null;
+  const paced = metres !== null && metresPerMinute !== null ? Math.ceil(metres / metresPerMinute) : null;
+  const raw = (imported ? null : workout.budget.minutes) ?? paced ?? (workout.estimatedMs !== null ? Math.ceil(workout.estimatedMs / 60_000) : Math.ceil(accountedMs / 60_000));
   return Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, Number.isFinite(raw) ? raw : MIN_SESSION_MINUTES));
 }
 
-/** What the swim is, one line to a section of it, in the swimming plan's own words for the sections and in its own distances. */
+/** What the swim is, one line to a section of it, in the swimming plan's own words for the sections and in its own distances: each item with its stroke and what it is swum with, and a drill the coach named. */
 function linesOf(workout: SwimWorkout): string[] {
   const course = workout.snapshot.course;
+  const imported = workout.snapshot.versions.generator === SWIM_COURSE_VERSION;
   const lines = workout.sections.map((section) => {
-    const items = section.items.map((item) => `${item.repeats > 1 ? `${item.repeats} × ` : ""}${formatSwimDistance(item.lengths, course)} ${SWIM_STROKE_LABEL[item.stroke as SwimStroke].toLowerCase()}`);
+    const items = section.items.map((item) => {
+      const gear = item.equipment.length > 0 ? ` with ${item.equipment.map((piece) => SWIM_EQUIPMENT_LABEL[piece].toLowerCase()).join(" and ")}` : "";
+      const drill = imported && item.drill ? ` (${item.drill})` : "";
+      return `${item.repeats > 1 ? `${item.repeats} × ` : ""}${formatSwimDistance(item.lengths, course)} ${SWIM_STROKE_LABEL[item.stroke as SwimStroke].toLowerCase()}${gear}${drill}`;
+    });
     const main = section.kind === "main" ? section.items[0] : undefined;
     const how = main ? [EFFORT[main.effort], main.restSeconds ? `rest ${main.restSeconds} s` : null].filter(Boolean).join(", ") : "";
     return `${section.label}${section.rounds > 1 ? ` × ${section.rounds}` : ""}: ${items.join(", ")}${how ? `, ${how}` : ""}`;
@@ -42,7 +52,7 @@ function linesOf(workout: SwimWorkout): string[] {
   return "steps" in read && read.steps ? read.steps : [];
 }
 
-function swimOf(row: Row, weekStart: string): PlanSwim | null {
+function swimOf(row: Row, weekStart: string, metresPerMinute: number | null): PlanSwim | null {
   const date = row["scheduled_date"];
   const definition = row["definition"];
   if (typeof date !== "string" || !isRow(definition) || !isIssued(definition["issued"])) return null;
@@ -55,7 +65,7 @@ function swimOf(row: Row, weekStart: string): PlanSwim | null {
   if (!day) return null;
   const total = formatSwimDistance(workout.totalLengths, workout.snapshot.course);
   return {
-    day, date, title: `${source || swimFocusTitle(workout.focus)} · ${total}`, minutes: minutesOf(workout),
+    day, date, title: `${source || swimFocusTitle(workout.focus)} · ${total}`, minutes: minutesOf(workout, metresPerMinute),
     intensity: INTENT[String(definition["intent"])] ?? "moderate", lines,
   };
 }
@@ -72,12 +82,13 @@ export function swimPlanWeek(raw: Record<string, unknown>, weekStart: string, to
   if (plans.length === 0) return null;
   const ids = new Set(plans.map((plan) => plan["id"]));
   const from = today > weekStart ? today : weekStart;
+  const metresPerMinute = metresPerMinuteOf(recentSwimsFromExport(raw), swimFromExport(raw)?.weeks ?? []);
   const sessions = rowsOf(raw["swim_workouts"]).flatMap((row) => {
     const date = row["scheduled_date"];
     if (!ids.has(row["plan_id"]) || typeof date !== "string" || date < from || date > end) return [];
     if (row["status"] !== "scheduled" && row["status"] !== "started") return [];
     try {
-      const swim = swimOf(row, weekStart);
+      const swim = swimOf(row, weekStart, metresPerMinute);
       return swim ? [swim] : [];
     } catch {
       return [];
@@ -101,7 +112,7 @@ export function proposedSwimWeek(plan: Pick<StoredSwimPlan, "preview" | "session
     const day = DAYS[daysBetweenYmd(weekStart, swim.date)];
     const read = readSteps(swim.lines.slice(0, MAX_STEPS));
     if (!day || !("steps" in read) || !read.steps || read.steps.length === 0) return [];
-    return [{ day, date: swim.date, title: `${swim.title} · ${swim.total}`, minutes: Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, plan.sessionMinutes)), intensity: "moderate", lines: read.steps }];
+    return [{ day, date: swim.date, title: `${swim.title} · ${swim.total}`, minutes: Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, swim.minutes ?? plan.sessionMinutes)), intensity: "moderate", lines: read.steps }];
   }).sort((a, b) => a.date.localeCompare(b.date));
   return { sessions };
 }

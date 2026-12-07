@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
-import { swimWriter } from "@/lib/coach/swim-writer";
+import { courseSwimActions, swimWriter } from "@/lib/coach/swim-writer";
 import { undoRequest } from "@/lib/coach/undo-request";
 import { weekWriter } from "@/lib/coach/week-writer";
 import { deleteSession } from "@/lib/sessions/actions";
-import { changeSwimPlanStatus, createSwimPlan, previewSwimPlan } from "@/lib/swim/actions";
+import { changeSwimPlanStatus } from "@/lib/swim/actions";
+import { importPrivateSwimCourse, previewPrivateSwimCourse } from "@/lib/swim/course-actions";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
 export const maxDuration = 30;
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
     },
     ...(writing ? {
       weeks: weekWriter(own, user.id),
-      swims: swimWriter(own, user.id, { preview: previewSwimPlan, create: createSwimPlan, archive: (planId, revision) => changeSwimPlanStatus(planId, revision, "archived") }),
+      swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse, archive: (planId, revision) => changeSwimPlanStatus(planId, revision, "archived") })),
     } : {}),
   }, await request.json().catch(() => null));
   // What was taken out of their plan changes what Today, the plan, the programs and the swimming hub show.
