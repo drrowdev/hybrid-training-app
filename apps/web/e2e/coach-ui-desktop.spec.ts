@@ -237,21 +237,29 @@ test.describe("@desktop coach page", () => {
     await expect(page.locator('[data-tone="warn"]')).toHaveCount(0);
   });
 
-  test("answering a swim question quotes it, and the reply goes under it", async ({ page }) => {
+  test("the questions about how they swim are one form: nothing is sent until each has an answer, and sending takes the card away", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");
-    await expect(ask.getByTestId("coach-swim-question")).toHaveCount(2);
-    const question = (await ask.getByTestId("coach-swim-question").first().locator("div").first().textContent())!;
-    await until(() => ask.getByTestId("coach-swim-answer").first().click(), () => expect(page.getByTestId("coach-quote")).toBeVisible({ timeout: 1_000 }));
-    await expect(page.getByTestId("coach-quote")).toContainText(question);
-
-    const field = page.getByLabel("Message to your coach");
-    await field.fill("About 200 m.");
-    await field.press("Enter");
-    await expect(page.getByTestId("coach-quote")).toHaveCount(0);
-    const thread = page.getByTestId("coach-thread");
-    await expect(thread.getByText("About 200 m.")).toBeVisible();
-    // The question is in the thread twice: where it was asked, and quoted over the reply.
-    await expect(thread.getByText(question, { exact: true })).toHaveCount(2);
+    await expect(ask.getByTestId("coach-swim-field")).toHaveCount(4);
+    const send = ask.getByTestId("coach-swim-send");
+    await expect(send).toBeDisabled();
+    const chip = (name: string) => ask.getByRole("button", { name, exact: true });
+    await until(() => chip("Freestyle").click(), () => expect(chip("Freestyle")).toHaveAttribute("aria-pressed", "true", { timeout: 1_000 }));
+    await ask.getByTestId("coach-swim-distance").fill("800");
+    await chip("Kickboard").click();
+    await chip("Fins").click();
+    await chip("Trained").click();
+    await expect(send).toBeEnabled();
+    // None of the equipment takes the items out, and a form without equipment is not ready.
+    await chip("None").click();
+    await expect(chip("Fins")).toHaveAttribute("aria-pressed", "false");
+    await expect(chip("Kickboard")).toHaveAttribute("aria-pressed", "false");
+    await chip("None").click();
+    await expect(chip("None")).toHaveAttribute("aria-pressed", "false");
+    await expect(send).toBeDisabled();
+    await chip("Pull buoy").click();
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(ask).toHaveCount(0);
   });
 });

@@ -9,6 +9,7 @@ import { IconChevron, IconWarn } from "./CoachIcons";
 import { useReducedMotion } from "./coach-motion";
 import { revealMs, splitWords, type EditOutcome, type ThreadItem } from "./coach-view";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
+import type { SwimAnswer } from "@/lib/coach/swim-questions";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import styles from "./CoachThread.module.css";
 import { SwimAskCard } from "./SwimAskCard";
@@ -21,6 +22,8 @@ import { WorkoutLogCard } from "./WorkoutLogCard";
 export type ThreadHandlers = {
   /** Absent where the athlete cannot reply. `itemId` is the note, or the swimming proposal, the question is in. */
   onAnswer?: (itemId: string, questionId: string) => void;
+  /** Absent where the athlete cannot answer the questions about how they swim. */
+  onSwimAnswer?: (answer: SwimAnswer) => void | Promise<void>;
   onDismissSuggestion: (noteId: string) => void;
   /** Absent where there are no changes to apply. */
   onApply?: (previewId: string, confirm?: WeekWriteConfirm) => void | Promise<void>;
@@ -134,7 +137,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "swim-ask":
       return (
         <Row orb={{ state: "idle" }}>
-          <SwimAskCard ask={item.ask} onAnswer={handlers.onAnswer ? (questionId) => handlers.onAnswer?.(item.id, questionId) : undefined} />
+          <SwimAskCard ask={item.ask} onAnswer={handlers.onAnswer ? (questionId) => handlers.onAnswer?.(item.id, questionId) : undefined} {...(handlers.onSwimAnswer ? { onSend: handlers.onSwimAnswer } : {})} />
         </Row>
       );
     case "swim-result":

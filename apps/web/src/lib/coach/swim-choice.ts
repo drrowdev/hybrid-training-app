@@ -6,6 +6,7 @@ import type { SpecialistBrief } from "./outbound";
 import type { Conversation } from "./conversation";
 import type { UsualDays } from "./layout-lived";
 import type { RecentSwims } from "./swim-facts";
+import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "./swim-questions";
 import { verifiedFacts, type ClaimedFacts, type StatedFacts, type SwimEquipment, type SwimExperience, type SwimStroke } from "./swim-stated";
 
 /** The bounds the swimming module holds a plan to: a swim of 10 to 240 minutes, a plan of 2 to 16 weeks. */
@@ -35,9 +36,6 @@ export const SWIM_PLAN_SYSTEM = [
 ].join(" ");
 
 export const SWIM_PLAN_TASK = "Set up the athlete's swimming plan, as the system instructions describe.";
-
-/** What is asked when the plan cannot be made without how far they swim without stopping and the coach did not ask it itself: with the unit, so that the answer is a distance that can be held to their words. */
-export const COMFORTABLE_QUESTION = "How far can you swim without stopping? Include the unit, for example 400 m or 16 lengths.";
 
 /** What the plan starts on: today when it is a Monday, else the next Monday, so that its weeks are the coach's. */
 export function swimStartOf(today: string): string {
@@ -185,9 +183,8 @@ export function swimFactsOf(stated: StatedFacts, poolM: number): SwimFacts {
   };
 }
 
-export const STROKES_QUESTION = "Which strokes do you swim? For example: freestyle and breaststroke.";
-export const EQUIPMENT_QUESTION = "What equipment do you use at the pool? For example: a kickboard and fins, or none.";
-export const LEVEL_QUESTION = "How would you describe your swimming: beginner, returning after a break, regular or trained?";
+/** What is asked when the plan cannot be made without a fact the athlete has not said: the page draws these as one form, and the words are in `swim-questions.ts`. */
+export { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION };
 
 /** The facts the swimming module needs, once the athlete has said every one of them. */
 export type CompleteSwimFacts = {

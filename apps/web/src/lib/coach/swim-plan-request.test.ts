@@ -11,6 +11,7 @@ import { swimPlanRows, SWIM_PLAN_ID } from "./swim-plan-fixtures";
 import { syntheticExport } from "./synthetic-athlete";
 import { planMovedPastTheWeek } from "./week-in-progress-fixtures";
 import { SWIM_PLAN_SYSTEM, COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "./swim-choice";
+import { swimAnswerText } from "./swim-questions";
 import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 
@@ -302,6 +303,19 @@ describe("setting up a swimming plan on request", () => {
           { label: "Equipment", value: "None", basis: "stated", from: "None" }, { label: "Level", value: "Returning", basis: "stated", from: "Returning after a break" },
         ],
       });
+    });
+
+    it("is made from what the form kept as the athlete's words, each fact in the sentence the form wrote for it", async () => {
+      const context = await setup({ intake: said() });
+      expect(await swimPlanRequest(context.deps)).toEqual({ status: 200, body: { kind: "asked" } });
+      const text = swimAnswerText({ distance: { amount: 16, unit: "lengths" }, strokes: ["freestyle", "butterfly"], equipment: ["pull_buoy", "paddles"], level: "trained" });
+      await context.replies.keep({ text, noteId: null, questionId: null, quote: null, costUsd: 0, reading: "words" });
+      context.answer(async () => result(JSON.stringify(plan({ facts: {
+        comfortableMetres: { value: 400, from: "16 lengths" }, strokes: { value: ["freestyle", "butterfly"], from: "Freestyle and butterfly" },
+        equipment: { value: ["pull_buoy", "paddles"], from: "Pull buoy and paddles" }, experience: { value: "trained", from: "Trained" },
+      } }))));
+      expect(await swimPlanRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(itemOf(context.tables, 1).plan).toMatchObject({ form: { strokes: ["freestyle", "butterfly"], equipment: ["pull_buoy", "paddles"], experience: "trained", comfortableDistance: "400" } });
     });
 
     it("is asked again for what the reply did not say: an answer that is not one of the forms is not a fact, and nothing takes its place", async () => {
