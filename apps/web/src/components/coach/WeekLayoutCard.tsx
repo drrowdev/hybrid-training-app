@@ -4,6 +4,7 @@ import { useId, useState, type CSSProperties, type ReactElement } from "react";
 import { IconCheck, IconChevron, IconWarn } from "./CoachIcons";
 import { UndoButton } from "./UndoButton";
 import { SwimPlanBody } from "./SwimPlanBody";
+import { WeekWhy } from "./WeekWhy";
 import { detailKeysOf, sectionsOf, toggleAll, toggleKey, writtenLines, type MovementRowView, type PartRowView, type SessionDetailView, type SwimPlanView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import thread from "./CoachThread.module.css";
@@ -130,6 +131,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
         <h3 className={styles.heading}>{week.title}</h3>
         <span className={styles.total}><b>{week.total}</b> min</span>
       </header>
+      {week.why && <WeekWhy why={week.why} reasons={week.reasons} />}
       {keys.length > 0 && (
         <div className={styles.tools}>
           <button type="button" className={styles.all} data-testid="coach-layout-toggle-all" onClick={() => setOpen(toggleAll(open, keys))}>
@@ -255,7 +257,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
 
       {week.swim && <SwimPlanSection swim={week.swim} />}
 
-      {week.reasons.length > 0 && (
+      {!week.why && week.reasons.length > 0 && (
         <div className={styles.reasons}>
           {week.reasons.map((reason, i) => <p key={i} data-testid="coach-layout-reason">{reason}</p>)}
         </div>

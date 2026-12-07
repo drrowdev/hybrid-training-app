@@ -72,6 +72,19 @@ describe("the coach's layout of a week as it is kept", () => {
     expect(await store.weekProposals(SINCE, 10)).toEqual([expect.not.objectContaining({ block: expect.anything() })]);
   });
 
+  it("is kept with what kind of week it is, the coach's words for the phase and the event, and read back with it; one kept without has none, and one with what is not that has none", async () => {
+    const { store, tables } = setup();
+    const why = { kind: "taper" as const, objective: "Keep a brief reminder of station pace.", event: { name: "Doubles", date: "2027-01-24", inWeek: true } };
+    const made = await store.keepWeek({ ...kept(), why });
+    expect(tables["coach_proposals"]![0]).toMatchObject({ items: [{ kind: "week", why }] });
+    expect(await store.weekProposal(made.proposalId)).toMatchObject({ why });
+    const item = (tables["coach_proposals"]![0]!["items"] as Record<string, unknown>[])[0]!;
+    item["why"] = { ...why, kind: "peak" };
+    expect((await store.weekProposals(SINCE, 10))[0]).not.toHaveProperty("why");
+    delete item["why"];
+    expect((await store.weekProposals(SINCE, 10))[0]).not.toHaveProperty("why");
+  });
+
   it("is kept with the swimming plan its swims are the plan's of, and read back with it; one kept without has none, and one with what is not an id has none", async () => {
     const { store, tables } = setup();
     const made = await store.keepWeek({ ...kept(), swimProposalId: "5f6c1f1e-8a52-4c4e-9b0e-1f0f2d3f9b11" });

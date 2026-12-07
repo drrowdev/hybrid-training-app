@@ -12,6 +12,7 @@ import { SWIM_FIELD_OF, type SwimField } from "@/lib/coach/swim-questions";
 import type { Block } from "@/lib/coach/block";
 import { formatSwimTime } from "@/lib/swim/time";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
+import type { KeptWhy } from "@/lib/coach/week-account";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
 import { toldRunOn, type ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
@@ -325,9 +326,31 @@ export type DoneSessionView = { modality: Modality; label: string; minutes: numb
 export type WeekReviewView = { replaces: string | null; replacesBlockId: string | null; overlaps: { date: string; title: string }[]; revision: string };
 /** What accepting a week did to the plan: the sessions added to it, none when the page was not told which, and what of the week is not in it, by kind. */
 export type WeekWrittenView = { added: { date: string; title: string }[] | null; notAdded: { modality: Modality; count: number }[] };
+/** What kind of week it is, as the card says it: the kind of week, the event it is before or has in it, and what the coach said the phase is for, in its words. The reasons for this week are the coach's too and are in `reasons`. */
+export type WeekWhyView = {
+  /** "Taper week". */
+  title: string;
+  /** "HYROX Mens Doubles Open is this week, Sun 20 Dec" or "Next: HYROX Mens Doubles Open, Sun 20 Dec". */
+  event: string | null;
+  /** What the coach said the phase is for, as it said it. */
+  objective: string | null;
+};
+
+/** The kind of week as the card says it. */
+export function weekWhyOf(why: KeptWhy, day: DayLabel): WeekWhyView {
+  const on = why.event ? `${why.event.name ?? "Event"}, ${weekdayOf(why.event.date)} ${day(why.event.date)}` : null;
+  return {
+    title: `${PHASE_LABEL[why.kind]} week`,
+    event: why.event === null || on === null ? null : why.event.inWeek ? `This week: ${on}` : `Next: ${on}`,
+    objective: why.objective,
+  };
+}
+
 export type WeekLayoutView = {
   /** "Week of 25 Jan". */
   title: string;
+  /** What kind of week it is and what the phase is for. Absent for a week kept before it was recorded. */
+  why?: WeekWhyView;
   /** The minutes of all the sessions of the week, with what the athlete had done on the days gone when the layout was made. */
   total: number;
   days: LayoutDayView[];
@@ -483,7 +506,7 @@ function doneViewOf(session: DoneSession, name?: MovementName): DoneSessionView 
 
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView; why?: KeptWhy }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => ({
@@ -501,6 +524,7 @@ export function weekLayoutView(
   }));
   return {
     title: `Week of ${day(layout.weekStart)}`,
+    ...(extra.why ? { why: weekWhyOf(extra.why, day) } : {}),
     total: days.reduce((sum, entry) => sum + entry.sessions.reduce((inDay, session) => inDay + session.minutes, 0) + (entry.done ?? []).reduce((inDay, session) => inDay + session.minutes, 0), 0),
     days,
     hasDetail: days.some((entry) => entry.sessions.some((session) => session.detail !== null) || (entry.done ?? []).some((session) => session.detail !== null)),
