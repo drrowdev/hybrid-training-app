@@ -204,6 +204,26 @@ test.describe("@desktop coach page", () => {
     await until(() => card.getByTestId("coach-swim-progression-apply").click(), () => expect(card).toHaveCount(0, { timeout: 2_000 }));
   });
 
+  test("why the week is what it is sits above the days: the kind of week, the coach's words, the figures, and under each modality what the plan came to against what was asked", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week-why`);
+    const why = page.getByTestId("coach-week-why");
+    await expect(why).toBeVisible();
+    await expect(why.getByTestId("coach-week-why-title")).toHaveText("Taper week");
+    await expect(why.getByTestId("coach-week-why-figures")).toHaveText("Plan 335 min · usual 255");
+    await expect(why.getByTestId("coach-week-why-event")).toContainText("is this week");
+    await expect(why.getByTestId("coach-week-why-objective")).toContainText("station pace");
+    await expect(why.getByTestId("coach-week-why-evidence")).toContainText("Bosquet et al. 2007");
+    await expect(why.getByTestId("coach-week-why-row")).toHaveCount(5);
+    await expect(why.locator('[data-changed="true"]')).toHaveCount(2);
+    await expect(why.locator('[data-modality="swim"]').getByTestId("coach-week-why-note")).toContainText("Nielsen et al. 2014");
+    const a = (await why.boundingBox())!;
+    const b = (await page.getByTestId("coach-layout-day").first().boundingBox())!;
+    expect(a.y + a.height).toBeLessThanOrEqual(b.y + 0.5);
+    await page.goto(`${PREVIEW}?state=week`);
+    await expect(page.getByTestId("coach-layout")).toBeVisible();
+    await expect(page.getByTestId("coach-week-why")).toHaveCount(0);
+  });
+
   test("the block a week is one of is under its days and above its reasons: where the week is in it, its weeks by kind, what rises and its lifts", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week-block`);
     const block = page.getByTestId("coach-layout-block");

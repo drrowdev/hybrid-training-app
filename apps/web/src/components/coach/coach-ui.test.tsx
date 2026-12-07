@@ -265,6 +265,22 @@ describe("WeekLayoutCard", () => {
     expect(card("accepted", { swim: swimPlanFixture("accepted") })).toContain('data-testid="coach-layout-swim-plan"');
   });
 
+  it("draws why the week is what it is above the days: the kind of week, the coach's words, the figures, and each modality with what the plan came to against what was asked; and nothing of one when the plan kept none", () => {
+    const why = weekLayoutFixture("open", false, false, false, true).why!;
+    const html = card("open", { why });
+    expect(html.indexOf('data-testid="coach-week-why"')).toBeGreaterThan(-1);
+    expect(html.indexOf('data-testid="coach-week-why"')).toBeLessThan(html.indexOf('data-testid="coach-layout-day"'));
+    expect(html).toContain(why.title);
+    expect(html).toContain(why.figures);
+    expect(html).toContain(why.objective!.replace(/'/g, "&#x27;"));
+    expect(html).toContain(why.evidence!);
+    expect(count(html, 'data-testid="coach-week-why-row"')).toBe(why.rows.length);
+    expect(count(html, 'data-testid="coach-week-why-note"')).toBe(why.rows.filter((row) => row.note !== null).length);
+    expect(count(html, 'data-changed="true"')).toBe(why.rows.filter((row) => row.note !== null).length);
+    for (const absent of ["coach-week-why"]) expect(card("open")).not.toContain(absent);
+    expect(card("accepted", { why })).toContain('data-testid="coach-week-why"');
+  });
+
   it("draws the block the week is one of: its title, where the week is in it, its weeks by kind with this one marked, what rises and its lifts; and nothing of one when it is not", () => {
     const block = weekLayoutFixture("open", false, false, true).block!;
     const html = card("open", { block });

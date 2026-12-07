@@ -27,7 +27,7 @@ async function cardAgain(deps: UndoDeps, log: StoredLogProposal): Promise<string
 async function weekCardAgain(deps: UndoDeps, week: StoredWeekProposal, swimProposalId?: string | null): Promise<string | null> {
   const made = await deps.replies.keepWeek({
     layout: week.layout, basis: week.basis, warnings: week.warnings, unmatched: week.unmatched, because: week.because, lastDone: week.lastDone, detail: week.detail,
-    ...(week.done ? { done: week.done } : {}), ...(week.block ? { block: week.block } : {}), ...(swimProposalId ? { swimProposalId } : {}), costUsd: 0,
+    ...(week.done ? { done: week.done } : {}), ...(week.block ? { block: week.block } : {}), ...(week.account ? { account: week.account } : {}), ...(swimProposalId ? { swimProposalId } : {}), costUsd: 0,
   });
   return made.proposalId === week.id ? null : made.proposalId;
 }

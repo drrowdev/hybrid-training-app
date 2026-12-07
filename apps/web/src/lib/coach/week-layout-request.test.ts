@@ -121,6 +121,24 @@ describe("laying out the coming week on request", () => {
     expect(spent(tables)).toEqual([{ costUsd: 0.08, for: "week" }]);
   });
 
+  it("keeps with the week what it is and what became of what the coach asked for it, from the plan as it stands, and not from the model: the same answer on another plan keeps another account", async () => {
+    const { deps, tables, store } = await setup();
+    expect(await weekLayoutRequest(deps)).toEqual({ status: 200, body: { kind: "made" } });
+    const head = headOf((await store.state())!.roadmap!.roadmap);
+    const week = head.skeleton.weeks.find((entry) => entry.weekStart === WEEK)!;
+    const [item] = proposals(tables)[0]!["items"] as { account?: { kind: string; total: number; usual: number; lines: { modality: string; minutes: number }[] } }[];
+    expect(item!.account).toMatchObject({ kind: week.kind, total: week.total, usual: head.skeleton.baseline.total });
+    expect(item!.account!.lines.find((line) => line.modality === "strength")!.minutes).toBe(week.minutes.strength);
+    const other = await setup();
+    const state = (await other.store.state())!;
+    const heads = state.roadmap!.roadmap;
+    const changed = { ...heads, revisions: heads.revisions.map((revision, index, all) => (index === all.length - 1 ? { ...revision, skeleton: { ...revision.skeleton, weeks: revision.skeleton.weeks.map((entry) => (entry.weekStart === WEEK ? { ...entry, kind: "taper" as const } : entry)) } } : revision)) };
+    await other.store.saveState({ intake, roadmap: { ...state.roadmap!, roadmap: changed }, shared: true });
+    await weekLayoutRequest(other.deps);
+    const [kept] = proposals(other.tables)[0]!["items"] as { account?: { kind: string } }[];
+    expect(kept!.account!.kind).toBe("taper");
+  });
+
   it("writes nothing to the athlete's programs, sessions or plan, and changes no state", async () => {
     const { deps, tables } = await setup();
     const before = JSON.stringify([tables["coach_state"], tables["coach_runs"]]);

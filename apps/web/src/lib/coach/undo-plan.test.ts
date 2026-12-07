@@ -119,15 +119,16 @@ describe("taking an accepted week back out of the plan", () => {
     expect(tables["coach_memory"]!.filter((row) => row["topic"] !== "coach-undone")).toHaveLength(spent);
   });
 
-  it("brings the week back with everything the card was made with: the block it is one of, what was done on the days before it began, why, and what was last done of each lift", async () => {
+  it("brings the week back with everything the card was made with: the block it is one of, what was done on the days before it began, why, what was last done of each lift, and what the week is", async () => {
     const { deps, accepted, replies } = setup();
     const block = { weeks: [{ weekStart: WEEK, kind: "build" as const }, { weekStart: "2027-01-25", kind: "deload" as const }], levers: [{ modality: "strength" as const, lever: "Top sets rise." }], lifts: ["bench-press-flat"] };
     const done = { from: "2027-01-20", days: [{ date: "2027-01-18", sessions: [{ modality: "strength" as const, minutes: 63 }] }] };
     const lastDone = { "bench-press-flat": { on: "2027-01-11", sets: 4, reps: 5, topKg: 77.5, heaviestKg: 80 } };
     const because = { athleteSaid: "I'm away that week.", coachSuggested: "Keep it light." };
-    const id = await accepted({ block, done, lastDone, because });
+    const account = { kind: "taper" as const, race: false, total: 300, usual: 280, objective: "Ease off.", protect: [], event: null, lines: [{ modality: "strength" as const, minutes: 50, usual: 95, setElsewhere: 0, asked: 75, because: ["easier" as const] }] };
+    const id = await accepted({ block, done, lastDone, because, account });
     const again = await replies.weekProposal(returnedOf(await undoRequest(deps, { proposalId: id })));
-    expect(again).toMatchObject({ block, done, lastDone, because, detail: true, weekStart: WEEK });
+    expect(again).toMatchObject({ block, done, lastDone, because, account, detail: true, weekStart: WEEK });
   });
 
   it("is taken out once: asked again it is already out, nothing more is removed, and the card that stands in its place is the one named", async () => {

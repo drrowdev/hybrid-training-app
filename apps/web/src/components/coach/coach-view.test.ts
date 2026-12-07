@@ -40,6 +40,7 @@ import {
   workoutLogView,
   weekLayoutView,
   weekOutcomeOf,
+  weekWhyOf,
   writtenLines,
   type MovementRowView,
   type PartRowView,
@@ -47,6 +48,7 @@ import {
 } from "./coach-view";
 type MovementRowViewRole = MovementRowView["role"];
 import type { WeekLayout } from "@/lib/coach/week-layout";
+import type { WeekAccount } from "@/lib/coach/week-account";
 import type { CoachPart } from "@/lib/coach/session-parts";
 import type { DoneSession } from "@/lib/coach/done-before";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
@@ -1073,5 +1075,50 @@ describe("a workout the athlete told the coach, as the card shows it", () => {
     expect(applyOutcomeOf(200, { kind: "applied" })).toEqual({ applied: true, undoable: false, notice: null });
     expect(applyOutcomeOf(503, { kind: "failed", code: "not_kept" })).toMatchObject({ applied: false, notice: { tone: "warn", text: expect.any(String) } });
     expect(applyOutcomeOf(200, { kind: "decided", status: "approved" })).toEqual({ applied: false, notice: null });
+  });
+});
+
+describe("why the week is what it is, as the card shows it", () => {
+  const layout: WeekLayout = { weekStart: "2027-01-18", reasons: [], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } };
+  const account: WeekAccount = {
+    kind: "taper", race: true, total: 335, usual: 255, objective: "Keep a brief reminder of station pace.", protect: ["hyrox", "bike"],
+    event: { name: "Doubles", date: "2027-01-24", priority: "B", inWeek: true },
+    lines: [
+      { modality: "strength", minutes: 50, usual: 95, setElsewhere: 0, asked: 130, because: ["ramp", "held"] },
+      { modality: "run", minutes: 60, usual: 45, setElsewhere: 58, asked: null, because: [] },
+      { modality: "hyrox", minutes: 40, usual: 20, setElsewhere: 0, asked: 75, because: ["easier"] },
+    ],
+  };
+  const why = (own: Partial<WeekAccount> = {}) => weekWhyOf({ ...account, ...own }, day);
+
+  it("names the kind of week and the event, gives the coach's words and what it kept first, and the week's minutes against the usual week", () => {
+    expect(why()).toMatchObject({
+      title: "Taper week", event: "Doubles is this week, Sun 01-24 · priority B", objective: "Keep a brief reminder of station pace.", keeps: "Kept first: HYROX, Riding", figures: "Plan 335 min · usual 255",
+    });
+    expect(why({ kind: "build", race: false, event: { ...account.event!, inWeek: false } })).toMatchObject({ title: "Build week", event: "Next: Doubles, Sun 01-24 · priority B", evidence: null });
+    expect(why({ event: null, objective: null, protect: [] })).toMatchObject({ event: null, objective: null, keeps: null });
+  });
+
+  it("says what the plan came to against what the coach asked in the words of each limit that made it, with the rise limit's source, and nothing for a modality that came to what was asked", () => {
+    const rows = why().rows;
+    expect(rows.map((row) => [row.label, row.minutes, row.usual, row.held])).toEqual([["Strength", 50, 95, 0], ["Running", 60, 45, 58], ["HYROX", 40, 20, 0]]);
+    expect(rows[0]!.note).toBe("Asked for 130 min. Came to 50: a week may be at most 30% above your last two weeks (Nielsen et al. 2014); sessions someone else sets come first.");
+    expect(rows[1]!.note).toBeNull();
+    expect(rows[2]!.note).toBe("Asked for 75 min. Came to 40: an easier week stays under the week before it.");
+    for (const because of ["weekly time", "session limit", "riding share"] as const) {
+      expect(why({ lines: [{ ...account.lines[0]!, because: [because] }] }).rows[0]!.note, because).toMatch(/^Asked for 130 min\. Came to 50: your|the share/);
+    }
+  });
+
+  it("gives what studies of a taper found, with where, for a taper before an event only, and says it does not cover an event of lower priority", () => {
+    expect(why().evidence).toBe("Studies of a taper found about 2 weeks with training volume cut 41 to 60% and intensity and frequency kept (Bosquet et al. 2007, a meta-analysis of tapering studies, mostly endurance sport). They do not cover an event of priority B.");
+    expect(why({ event: { ...account.event!, priority: "A" } }).evidence).not.toContain("do not cover");
+    expect(why({ kind: "deload" }).evidence).toBeNull();
+    expect(why({ event: null }).evidence).toBeNull();
+  });
+
+  it("is on the week's view only when the plan kept an account for it", () => {
+    expect(weekLayoutView(layout, { warnings: [], unmatched: [], account }, "open", day).why).toMatchObject({ title: "Taper week" });
+    expect(weekLayoutView(layout, { warnings: [], unmatched: [] }, "open", day)).not.toHaveProperty("why");
   });
 });

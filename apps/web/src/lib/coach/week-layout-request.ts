@@ -28,6 +28,7 @@ import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailabl
 import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
+import { weekAccountOf } from "./week-account";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 export type WeekRequestDeps = {
@@ -250,9 +251,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const done = doneBeforeOf(doneSoFar, weekStart, today);
     // The block is the one under way, or the one the coach wrote levers for with this week: what it said that cannot be read is left out, and never a reason to refuse the week.
     const block = underWay ?? (newBlock.length > 0 ? readBlock(draft.block, checked.layout, newBlock) : null);
+    // What the week is and what became of what the coach asked for it, from the plan as it stands now: the card says it without asking the model.
+    const account = weekAccountOf(headOf(now.roadmap.roadmap), weekStart);
     const stored = await deps.replies.keepWeek({
       layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
       ...(swimProposalId ? { swimProposalId } : {}),
+      ...(account ? { account } : {}),
       lastDone: lastDoneFor(lastDone, layoutSlugs(checked.layout), LAST_DONE_KEPT),
     });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };

@@ -12,6 +12,9 @@ import { SWIM_FIELD_OF, type SwimField } from "@/lib/coach/swim-questions";
 import type { Block } from "@/lib/coach/block";
 import { formatSwimTime } from "@/lib/swim/time";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
+import { RISE_EVIDENCE } from "@/lib/coach/rise";
+import { TAPER_EVIDENCE } from "@/lib/coach/taper";
+import type { WeekAccount } from "@/lib/coach/week-account";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
 import { toldRunOn, type ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
@@ -325,9 +328,58 @@ export type DoneSessionView = { modality: Modality; label: string; minutes: numb
 export type WeekReviewView = { replaces: string | null; replacesBlockId: string | null; overlaps: { date: string; title: string }[]; revision: string };
 /** What accepting a week did to the plan: the sessions added to it, none when the page was not told which, and what of the week is not in it, by kind. */
 export type WeekWrittenView = { added: { date: string; title: string }[] | null; notAdded: { modality: Modality; count: number }[] };
+/** Why a week is what it is, as the card draws it: the kind of week and the coach's words for it, the week's minutes against the athlete's usual, and where the plan came to something other than what the coach asked and why. */
+export type WeekWhyView = {
+  /** "Taper week". */
+  title: string;
+  /** The event the week is before or has in it: "HYROX Mens Doubles Open is this week, Sun 20 Dec · priority B". */
+  event: string | null;
+  /** What the coach said the phase is for, as it said it. */
+  objective: string | null;
+  /** What the coach kept before the rest, by name. */
+  keeps: string | null;
+  /** What studies of this kind of week found, with where: a taper only. */
+  evidence: string | null;
+  /** "Plan 335 min · usual 255". */
+  figures: string;
+  rows: { modality: Modality; label: string; minutes: number; usual: number; held: number; note: string | null }[];
+};
+
+const BECAUSE_TEXT: Record<WeekAccount["lines"][number]["because"][number], string> = {
+  ramp: `a week may be at most ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% above your last two weeks (${RISE_EVIDENCE.cite})`,
+  held: "sessions someone else sets come first",
+  easier: "an easier week stays under the week before it",
+  "weekly time": "your weekly time limit",
+  "session limit": "your session limit",
+  "riding share": "the share of the week riding can take",
+};
+
+/** A week's account as the card draws it. */
+export function weekWhyOf(account: WeekAccount, day: DayLabel): WeekWhyView {
+  const named = account.event ? (account.event.name ?? "Event") : null;
+  const on = account.event ? `${weekdayOf(account.event.date)} ${day(account.event.date)} · priority ${account.event.priority}` : null;
+  const taper = account.kind === "taper" && account.event !== null;
+  return {
+    title: `${PHASE_LABEL[account.kind]} week`,
+    event: named === null || on === null ? null : account.event!.inWeek ? `${named} is this week, ${on}` : `Next: ${named}, ${on}`,
+    objective: account.objective,
+    keeps: account.protect.length > 0 ? `Kept first: ${account.protect.map((modality) => MODALITY_LABEL[modality]).join(", ")}` : null,
+    evidence: taper
+      ? `Studies of a taper found about ${TAPER_EVIDENCE.weeks} weeks with training volume cut ${Math.round(TAPER_EVIDENCE.minCut * 100)} to ${Math.round(TAPER_EVIDENCE.maxCut * 100)}% and intensity and frequency kept (${TAPER_EVIDENCE.source}).${account.event!.priority === "A" ? "" : " They do not cover an event of priority " + account.event!.priority + "."}`
+      : null,
+    figures: `Plan ${account.total} min · usual ${account.usual}`,
+    rows: account.lines.map((line) => ({
+      modality: line.modality, label: MODALITY_LABEL[line.modality], minutes: line.minutes, usual: line.usual, held: line.setElsewhere,
+      note: line.asked === null ? null : `Asked for ${line.asked} min. Came to ${line.minutes}: ${line.because.map((reason) => BECAUSE_TEXT[reason]).join("; ")}.`,
+    })),
+  };
+}
+
 export type WeekLayoutView = {
   /** "Week of 25 Jan". */
   title: string;
+  /** Why the week is what it is: its kind, the coach's words for it and where the plan came to something other than what was asked. Absent for a week kept before it was recorded. */
+  why?: WeekWhyView;
   /** The minutes of all the sessions of the week, with what the athlete had done on the days gone when the layout was made. */
   total: number;
   days: LayoutDayView[];
@@ -483,7 +535,7 @@ function doneViewOf(session: DoneSession, name?: MovementName): DoneSessionView 
 
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView; account?: WeekAccount }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => ({
@@ -501,6 +553,7 @@ export function weekLayoutView(
   }));
   return {
     title: `Week of ${day(layout.weekStart)}`,
+    ...(extra.account ? { why: weekWhyOf(extra.account, day) } : {}),
     total: days.reduce((sum, entry) => sum + entry.sessions.reduce((inDay, session) => inDay + session.minutes, 0) + (entry.done ?? []).reduce((inDay, session) => inDay + session.minutes, 0), 0),
     days,
     hasDetail: days.some((entry) => entry.sessions.some((session) => session.detail !== null) || (entry.done ?? []).some((session) => session.detail !== null)),
