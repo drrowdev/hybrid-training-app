@@ -42,7 +42,7 @@ test.describe("@desktop coach page", () => {
     await expect(tabs.nth(2)).toHaveAttribute("data-testid", "topnav-tab-coach");
   });
 
-  test("a week says what Accept does with each session, and a warning opens to what it rests on", async ({ page }) => {
+  test("a week says what Accept does with each session, and its warning count takes the athlete to the warnings", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week`);
     const card = page.getByTestId("coach-layout");
     await expect(card).toBeVisible();
@@ -53,17 +53,11 @@ test.describe("@desktop coach page", () => {
     const accept = (await card.getByTestId("coach-layout-accept").boundingBox())!;
     expect(accept.y).toBeLessThan((await card.getByTestId("coach-layout-day").first().boundingBox())!.y);
 
-    const toggle = card.getByTestId("coach-layout-warning-toggle").first();
-    const why = card.getByTestId("coach-layout-warning-why").first();
-    await expect(why).toBeHidden();
-    await until(() => toggle.click(), () => expect(why).toBeVisible({ timeout: 1_000 }));
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await toggle.click();
-    await expect(why).toBeHidden();
     expect(await overflowOf(page)).toBeLessThanOrEqual(0);
 
     await card.getByTestId("coach-layout-warnings-link").click();
     await expect(card.getByTestId("coach-layout-warnings")).toBeFocused();
+    await expect(card.getByTestId("coach-layout-warning").first()).toBeVisible();
   });
 
   test("a week accepted says where its sessions are, and links to the schedule", async ({ page }) => {

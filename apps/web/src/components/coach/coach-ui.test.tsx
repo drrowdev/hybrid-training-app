@@ -457,55 +457,38 @@ describe("WeekLayoutCard", () => {
     expect(card("dismissed")).not.toContain("Accepted");
   });
 
-  it("shows the coach's reasons and what the conventions said, each as a line, and only when there are some", () => {
+  it("shows the coach's reasons and what the checks said, each as a line, and only when there are some", () => {
     const html = card();
     expect(count(html, 'data-testid="coach-layout-reason"')).toBe(2);
-    expect(count(html, 'data-testid="coach-layout-warning"')).toBe(4);
+    expect(count(html, 'data-testid="coach-layout-warning"')).toBe(weekLayoutFixture().warnings.length);
     const bare = card("open", { reasons: [], warnings: [], unmatched: [] });
     for (const id of ["coach-layout-reason", "coach-layout-warning", "coach-layout-unmatched"]) expect(bare).not.toContain(id);
-    expect(card("open", { unmatched: ["40", "12.5"] })).toContain("40, 12.5");
+    expect(card("open", { unmatched: ["40", "12.5"] })).toMatch(/40.*12\.5/);
   });
 
-  it("heads the card with the week against the plan, its hard days and its warnings, and takes the athlete to the warnings from the count", () => {
+  it("heads the card with the week against what was planned, its hard days and its warnings, and takes the athlete to the warnings from the count", () => {
     const html = card();
     const verdict = /data-testid="coach-layout-verdict"[^>]*>(.*?)<\/ul>/.exec(html)![1]!;
     expect(verdict).toMatch(/<b>355<\/b>/);
-    expect(verdict).toContain("360");
+    expect(/data-testid="coach-layout-versus"[^>]*>([^<]+)</.exec(verdict)![1]).toMatch(/\b5\b.*\bless\b/);
+    expect(/data-testid="coach-layout-versus"[^>]*>([^<]+)</.exec(card("open", { planned: 355 }))![1]).not.toMatch(/\d/);
+    expect(/data-testid="coach-layout-versus"[^>]*>([^<]+)</.exec(card("open", { planned: 300 }))![1]).toMatch(/\b55\b.*\bmore\b/);
     expect(verdict).toMatch(/\b2\b/);
-    expect(verdict).toMatch(/<button[^>]*data-testid="coach-layout-warnings-link"[^>]*>4\b/);
+    expect(verdict).toMatch(new RegExp(`<button[^>]*data-testid="coach-layout-warnings-link"[^>]*>${weekLayoutFixture().warnings.length}\\b`));
     const quiet = card("open", { warnings: [], planned: null, hardDays: 1 });
     const bare = /data-testid="coach-layout-verdict"[^>]*>(.*?)<\/ul>/.exec(quiet)![1]!;
-    expect(bare).not.toContain("360");
+    expect(bare).not.toContain("coach-layout-versus");
     expect(bare).toMatch(/\b1\b/);
     expect(bare).not.toContain("coach-layout-warnings-link");
     expect(quiet).not.toContain('data-testid="coach-layout-warnings"');
   });
 
-  it("draws each warning with what it is about and the days it is about, firmest basis first, and opens what a rule rests on from the line", () => {
-    const html = card();
-    const rows = html.split('data-testid="coach-layout-warning"').slice(1);
-    expect(rows).toHaveLength(4);
-    // The record and the plan's minutes are read in that order, whatever order the checks gave them in.
-    const subjects = rows.map((row) => /<span class="[^"]*wSubject[^"]*">([^<]+)</.exec(row)?.[1]);
-    expect(subjects).toEqual(["Weekly rise", "Longest run", "Falling lift", "Strength against plan"]);
-    // A warning about the week as a whole has no day on it, and one about a day has that day.
-    for (const row of rows) expect(row).not.toContain("chip");
-    expect(card("open", { warnings: ["Mon has 4 sessions, more than 3."] }).split('data-testid="coach-layout-warning"')[1]).toMatch(/<span class="[^"]*chip[^"]*">Mon</);
-    // A line with a rule behind it is a button that is closed and controls its own panel; one with none is not.
-    const toggles = rows.filter((row) => row.includes('data-testid="coach-layout-warning-toggle"'));
-    expect(toggles).toHaveLength(3);
-    for (const row of toggles) {
-      expect(row).toContain('aria-expanded="false"');
-      expect(row).toMatch(/hidden=""[^>]*data-testid="coach-layout-warning-why"|data-testid="coach-layout-warning-why"[^>]*hidden=""/);
-    }
-    const why = [...html.matchAll(/data-testid="coach-layout-warning-why"[^>]*>([^<]+)</g)].map((match) => match[1]);
-    expect(why[0]).toContain("Coaches build about 10% a week.");
-    expect(why[0]).toContain("Reason: The last two weeks were cut short by travel.");
-    expect(rows[3]).not.toContain("coach-layout-warning-why");
-    // What it found is in the line itself, with its figures.
-    expect(rows[0]).toContain("The week comes to 345 min, 1.3 times the biggest of the last 8 weeks, 265 min.");
+  it("writes each warning as the sentence the coach said, in the order it was given", () => {
+    const warnings = ["Monday has 4 sessions. I usually stop at 3 in a day.", "Six weeks in a row without a lighter one, counting this week."];
+    const html = card("open", { warnings });
+    const lines = [...html.matchAll(/data-testid="coach-layout-warning"[^>]*>([^<]+)</g)].map((match) => match[1]);
+    expect(lines).toEqual(warnings);
   });
-
   it("is the card of the thread, under the coach's orb, and can be answered through the thread's handlers", () => {
     const html = renderToStaticMarkup(
       <CoachThread items={[{ kind: "week", id: "w1", week: weekLayoutFixture() }]} handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop }} />,

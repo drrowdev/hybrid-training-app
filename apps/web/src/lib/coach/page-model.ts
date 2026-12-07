@@ -167,10 +167,10 @@ export const NOTE_OVERDUE = "This week's note isn't written yet.";
 export const STALE_SEASON = "The plan has changed since this was proposed.";
 
 /** What a layout of a week made for a plan that has since changed is said to be. */
-export const STALE_WEEK = "The plan has changed since this week was laid out.";
+export const STALE_WEEK = "Your plan has changed since I wrote this week.";
 
 /** What a layout that the athlete's own words since have made impossible is said to be. */
-export const LAYOUT_NO_LONGER_FITS = "This layout no longer fits what you told the coach.";
+export const LAYOUT_NO_LONGER_FITS = "This week no longer fits what you told me.";
 
 /**
  * A layout of a week the coach proposed: the layout to look at, what was accepted or declined, or in a line why it is not open. One that a newer layout replaced is not shown, and nor is one left unanswered, or found stale,

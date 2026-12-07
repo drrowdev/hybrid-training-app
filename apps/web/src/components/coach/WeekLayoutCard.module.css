@@ -423,63 +423,13 @@
   margin: 0;
   padding: 0;
 }
-.warning + .warning { border-top: 1px solid var(--cp-border); }
-.wRow {
-  display: grid;
-  gap: 3px;
-  width: calc(100% + 12px);
-  margin: 0 -6px;
-  padding: 10px 6px;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-button.wRow {
-  appearance: none;
-  background: none;
-  border: 0;
-  border-radius: 6px;
-  cursor: pointer;
-}
-button.wRow:hover { background: var(--cp-surface-soft); }
-button.wRow:focus-visible {
-  outline: 2px solid var(--cp-accent);
-  outline-offset: -2px;
-}
-.wHead {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-.wSubject {
-  font: 600 14.5px var(--cp-font-sans);
+.warning {
+  padding: 10px 0;
+  font-size: 14.5px;
+  line-height: 1.5;
   color: var(--cp-text);
 }
-.chip {
-  padding: 0 7px;
-  border: 1px solid var(--cp-border);
-  border-radius: 999px;
-  font: 500 11px/18px var(--cp-font-mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--cp-text-soft);
-  white-space: nowrap;
-}
-.wChev { margin-left: auto; }
-.wRow[aria-expanded="true"] .chev { transform: rotate(90deg); }
-.wText {
-  font-size: 14px;
-  line-height: 1.45;
-  color: var(--cp-text-soft);
-}
-.wWhy {
-  margin: 0 0 10px;
-  font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--cp-text-soft);
-}
-.wWhy[hidden] { display: none; }
+.warning + .warning { border-top: 1px solid var(--cp-border); }
 
 /* the swimming plan the week's swims are the plan's of: a line that opens to what it rests on and the weeks of swims */
 .swimPlan {

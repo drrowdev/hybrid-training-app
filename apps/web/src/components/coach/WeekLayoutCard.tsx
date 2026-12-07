@@ -7,7 +7,7 @@ import { UndoButton } from "./UndoButton";
 import { SwimPlanBody } from "./SwimPlanBody";
 import { WeekWhy } from "./WeekWhy";
 import { detailKeysOf, placeLine, placesOf, sectionsOf, toggleAll, toggleKey, type MovementRowView, type PartRowView, type SessionDetailView, type SwimPlanView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
-import { warningRows, type WarningRow } from "@/lib/coach/warning-view";
+import { listOf } from "@/lib/coach/week-words";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import thread from "./CoachThread.module.css";
 import styles from "./WeekLayoutCard.module.css";
@@ -15,6 +15,9 @@ import styles from "./WeekLayoutCard.module.css";
 const style = (vars: Record<string, string | number>): CSSProperties => vars as CSSProperties;
 
 const countOf = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+/** The week against what the coach had planned for it, in minutes. */
+const versus = (total: number, planned: number): string => (total === planned ? "as planned" : `${Math.abs(total - planned)} ${total > planned ? "more" : "less"} than planned`);
 
 function Movement({ row }: { row: MovementRowView }): ReactElement {
   return (
@@ -96,38 +99,6 @@ function Detail({ detail }: { detail: NonNullable<SessionDetailView> }): ReactEl
   );
 }
 
-/** A warning: what it is about and the days it is about, then what it found. What it rests on, when the line has a rule behind it, opens from the line. */
-function Warning({ row }: { row: WarningRow }): ReactElement {
-  const [open, setOpen] = useState(false);
-  const panel = useId();
-  const known = row.subject !== null;
-  const why = known ? row.why : null;
-  const head = known && (
-    <span className={styles.wHead}>
-      <span className={styles.wSubject}>{row.subject}</span>
-      {row.where.map((where) => <span key={where} className={styles.chip}>{where}</span>)}
-      {why && <span className={`${styles.chev} ${styles.wChev}`}><IconChevron size={14} /></span>}
-    </span>
-  );
-  const text = <span className={styles.wText}>{known ? row.text : [row.text, row.why].filter(Boolean).join(" ")}</span>;
-  return (
-    <li className={styles.warning} data-testid="coach-layout-warning">
-      {why ? (
-        <button type="button" className={styles.wRow} aria-expanded={open} aria-controls={panel} data-testid="coach-layout-warning-toggle" onClick={() => setOpen(!open)}>
-          {head}
-          {text}
-        </button>
-      ) : (
-        <div className={styles.wRow}>
-          {head}
-          {text}
-        </div>
-      )}
-      {why && <p id={panel} className={styles.wWhy} hidden={!open} data-testid="coach-layout-warning-why">{why}</p>}
-    </li>
-  );
-}
-
 /**
  * The coach's layout of a week: the verdict on it, the seven days with their sessions and what each is, the reasons the coach gave, and what the conventions said of it, to accept or to leave. A session that says what it is opens in place, one
  * at a time or all together; `defaultOpen` starts them open.
@@ -160,7 +131,6 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
     revision: review.revision, ...(review.replacesBlockId ? { replaceBlockId: review.replacesBlockId } : {}), ...(review.overlaps.length > 0 ? { acceptOverlap: true } : {}),
   });
   const labelOf = (date: string) => week.days.find((entry) => entry.date === date)?.dateLabel ?? date;
-  const rows = warningRows(week.warnings);
   const places = placesOf(week);
   const scheduleLine = placeLine(places, week.status === "accepted");
   const headRef = useRef<HTMLElement>(null);
@@ -182,11 +152,11 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
         <h3 className={styles.heading}>{week.title}</h3>
         <ul className={styles.verdict} data-testid="coach-layout-verdict">
           <li><b>{week.total}</b> min</li>
-          {week.planned !== null && <li>plan {week.planned}</li>}
+          {week.planned !== null && <li data-testid="coach-layout-versus">{versus(week.total, week.planned)}</li>}
           <li>{week.hardDays === 0 ? "No hard days" : countOf(week.hardDays, "hard day", "hard days")}</li>
           <li>
-            {rows.length === 0 ? "No warnings" : (
-              <button type="button" className={styles.jump} data-testid="coach-layout-warnings-link" onClick={toWarnings}>{countOf(rows.length, "warning", "warnings")}</button>
+            {week.warnings.length === 0 ? "No warnings" : (
+              <button type="button" className={styles.jump} data-testid="coach-layout-warnings-link" onClick={toWarnings}>{countOf(week.warnings.length, "warning", "warnings")}</button>
             )}
           </li>
         </ul>
@@ -367,15 +337,15 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
           {week.reasons.map((reason, i) => <p key={i} data-testid="coach-layout-reason">{reason}</p>)}
         </div>
       )}
-      {rows.length > 0 && (
+      {week.warnings.length > 0 && (
         <section ref={warningsRef} className={styles.warnings} aria-labelledby={`${uid}-warnings-title`} tabIndex={-1} data-testid="coach-layout-warnings">
           <h4 id={`${uid}-warnings-title`} className={styles.warningsTitle}>Warnings</h4>
           <ul className={styles.warningList}>
-            {rows.map((row, i) => <Warning key={i} row={row} />)}
+            {week.warnings.map((warning, i) => <li key={i} className={styles.warning} data-testid="coach-layout-warning">{warning}</li>)}
           </ul>
         </section>
       )}
-      {week.unmatched.length > 0 && <p className={thread.unmatched} data-testid="coach-layout-unmatched">Not matched to your record: {week.unmatched.join(", ")}</p>}
+      {week.unmatched.length > 0 && <p className={thread.unmatched} data-testid="coach-layout-unmatched">I can&apos;t match {listOf(week.unmatched)} to anything in your training.</p>}
     </article>
   );
 }
