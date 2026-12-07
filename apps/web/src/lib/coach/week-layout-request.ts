@@ -27,6 +27,7 @@ import { SWIM_GENERATOR_VERSION } from "@hta/engine";
 import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
+import { carriedToThisWeek } from "./week-in-progress";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 export type WeekRequestDeps = {
@@ -63,7 +64,7 @@ export const RETRY_MIN_MS = 75_000;
  */
 export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequest> {
   const started = Date.now();
-  const state = await deps.store.state();
+  let state = await deps.store.state();
   if (!state) return { status: 404, body: { kind: "no_coach" } };
   if (!state.shared) return { status: 200, body: { kind: "stopped", reason: "not_shared" } };
 
@@ -79,6 +80,13 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
   const today = exportDay(exported.payload);
   if (!today) return { status: 200, body: { kind: "stopped", reason: "no_date" } };
+
+  // A plan an earlier note moved past the week in progress has no week to lay out: it is brought back to that week first, as the week's note does, and the week in progress is the one laid out. A run on a schedule only lays out a week that has not begun.
+  if (deps.scheduled !== true) {
+    const carried = await carriedToThisWeek({ store: deps.store, state, raw: exported.payload, today, readExport: deps.readExport, ...(deps.freshen ? { freshen: deps.freshen } : {}), ...(deps.timezone ? { timezone: deps.timezone } : {}) });
+    if (carried) state = carried;
+    if (!state.roadmap) return { status: 200, body: { kind: "stopped", reason: "no_roadmap" } };
+  }
 
   // The week is the plan's first: when its seventh day has gone by the week's note is due and the plan has no week to lay out, and a run on a schedule lays out only a week that has not begun.
   const head = headOf(state.roadmap.roadmap);

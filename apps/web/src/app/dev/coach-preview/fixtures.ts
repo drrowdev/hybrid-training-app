@@ -298,7 +298,12 @@ export const storedSwimPlan = (over: Partial<StoredSwimPlan> = {}): StoredSwimPl
 export const swimPlanFixture = (status: SwimPlanView["status"] = "open", over: Partial<StoredSwimPlan> = {}): SwimPlanView => swimPlanView(storedSwimPlan(over), status, day);
 
 /** What the coach asks instead of a plan when it cannot choose one without the answers. */
-export const swimAskFixture = (): SwimAskView => swimAskView(["How far can you swim without stopping, in metres or pool lengths?", "Which strokes do you swim, and do you use any equipment?"]);
+export const swimAskFixture = (): SwimAskView => swimAskView([
+  "How far can you swim without stopping? Include the unit, for example 400 m or 16 lengths.",
+  "Which strokes do you swim? For example: freestyle and breaststroke.",
+  "What equipment do you use at the pool? For example: a kickboard and fins, or none.",
+  "How would you describe your swimming: beginner, returning after a break, regular or trained?",
+]);
 
 /** Two swims of the watch to record as swims of the plan: one on the day it was planned for and as long as planned, and one swum a day later and shorter. */
 export const swimResultFixtures = (): SwimResultView[] => [

@@ -236,6 +236,67 @@ describe("how far they swim without stopping, from a reply to the coach's questi
   });
 });
 
+describe("how they swim, from a reply to the coach's questions about it", () => {
+  const strokesAnswer = (reply: string, value: SwimStroke[], texts: string[] = []) => verifiedFacts({ strokes: { value, from: reply } }, texts, 25, [reply]).strokes?.value;
+  const equipmentAnswer = (reply: string, value: SwimEquipment[], texts: string[] = []) => verifiedFacts({ equipment: { value, from: reply } }, texts, 25, [reply]).equipment?.value;
+  const levelAnswer = (reply: string, value: SwimExperience, texts: string[] = []) => verifiedFacts({ experience: { value, from: reply } }, texts, 25, [reply]).experience?.value;
+
+  it("is each stroke of a reply that is only the names of strokes, whatever it calls them and however it lists them: held out from the cases it was made on", () => {
+    for (const [reply, value] of [
+      ["Freestyle", ["freestyle"]], ["freestyle.", ["freestyle"]], ["Freestyle and breaststroke", ["freestyle", "breaststroke"]], ["freestyle, backstroke and butterfly", ["freestyle", "backstroke", "butterfly"]],
+      ["Front crawl and breast stroke", ["freestyle", "breaststroke"]], ["mostly freestyle, some backstroke", ["freestyle", "backstroke"]], ["Freestyle & breaststroke", ["freestyle", "breaststroke"]], ["breaststroke, and a bit of butterfly", ["breaststroke", "butterfly"]],
+    ] as const) expect(strokesAnswer(reply, [...value]), reply).toEqual([...value]);
+  });
+
+  it("is not a stroke when the reply says more than their names, asks, or is not written after the coach asked: a want, a dislike, a question, or the same words elsewhere", () => {
+    for (const reply of ["I want to learn butterfly", "freestyle but not breaststroke", "Freestyle?", "no freestyle", "freestyle in the past", "I hate butterfly", "freestyle and kicking", "freestyle, 400 m"]) {
+      expect(strokesAnswer(reply, ["freestyle"]), reply).toBeUndefined();
+    }
+    expect(verifiedFacts({ strokes: { value: ["freestyle"], from: "Freestyle" } }, ["Freestyle"], 25, []).strokes).toBeUndefined();
+    // A stroke the reply does not name takes the claim with it.
+    expect(strokesAnswer("Freestyle", ["freestyle", "butterfly"])).toBeUndefined();
+    expect(strokesAnswer("Freestyle and butterfly", ["butterfly"])).toEqual(["butterfly"]);
+  });
+
+  it("is each item of equipment of a reply that is only the names of equipment, and no equipment of a reply that says only that: held out from the cases it was made on", () => {
+    for (const [reply, value] of [
+      ["Fins", ["fins"]], ["fins and a kickboard", ["fins", "kickboard"]], ["a pull buoy", ["pull_buoy"]], ["Kick board, paddles and snorkel", ["kickboard", "paddles", "snorkel"]], ["Flippers, a buoy", ["fins", "pull_buoy"]],
+      ["None", []], ["none.", []], ["Nothing", []], ["No equipment", []], ["no equipment at all", []], ["No gear", []], ["I don't use any equipment", []], ["I do not have any", []],
+    ] as const) expect(equipmentAnswer(reply, [...value]), reply).toEqual([...value]);
+  });
+
+  it("is not equipment when the reply says more than the names, or is no reply to the question: what they lack of it, a want, a question, or none given as something they said before", () => {
+    for (const reply of ["no fins", "I want fins", "fins?", "fins, but they are banned", "none of the fins", "no kickboard, fins or pull buoy", "fins on Tuesdays"]) {
+      expect(equipmentAnswer(reply, ["fins"]), reply).toBeUndefined();
+    }
+    for (const reply of ["no fins", "none of the above", "I don't have fins", "none, but I want fins"]) expect(equipmentAnswer(reply, []), reply).toBeUndefined();
+    // None stands only in a reply written after the coach asked, and an item claimed beside none does not stand.
+    expect(verifiedFacts({ equipment: { value: [], from: "None" } }, ["None"], 25, []).equipment).toBeUndefined();
+    expect(equipmentAnswer("None", ["fins"])).toBeUndefined();
+    expect(verifiedFacts({ equipment: { value: [], from: "I don't have fins." } }, ["I don't have fins."], 25, []).equipment).toBeUndefined();
+  });
+
+  it("is the level of a reply that is only that: the words the question offers and the others a swimmer uses, and no other", () => {
+    for (const [reply, value] of [
+      ["Beginner", "beginner"], ["I'm a beginner", "beginner"], ["novice", "beginner"], ["Returning", "returning"], ["Returning after a break", "returning"], ["coming back after a long break", "returning"], ["returning to swimming after the summer", "returning"],
+      ["Regular", "regular"], ["regular swimmer", "regular"], ["I'm a recreational swimmer", "regular"], ["intermediate", "regular"], ["Trained", "trained"], ["competitive swimmer", "trained"], ["advanced", "trained"],
+    ] as const) expect(levelAnswer(reply, value), reply).toBe(value);
+    for (const [reply, value] of [
+      ["Beginner?", "beginner"], ["not a beginner", "beginner"], ["beginner, I think", "beginner"], ["Beginner", "trained"], ["regular", "beginner"], ["Regular and trained", "regular"], ["elite", "trained"], ["I was trained as a kid", "trained"], ["returning from a knee injury", "returning"],
+    ] as const) expect(levelAnswer(reply, value), `${reply} / ${value}`).toBeUndefined();
+    expect(verifiedFacts({ experience: { value: "beginner", from: "Beginner" } }, ["Beginner"], 25, []).experience).toBeUndefined();
+  });
+
+  it("is each answer of one reply that answers all the questions: one sentence to a fact, each read apart from the others", () => {
+    const reply = "Freestyle and breaststroke. Fins and a kickboard. Regular. About 800 m without stopping.";
+    const facts = verifiedFacts({
+      strokes: { value: ["freestyle", "breaststroke"], from: "Freestyle and breaststroke" }, equipment: { value: ["fins", "kickboard"], from: "Fins and a kickboard" },
+      experience: { value: "regular", from: "Regular" }, comfortableMetres: { value: 800, from: "About 800 m without stopping" },
+    }, [reply], 25, [reply]);
+    expect(facts).toMatchObject({ strokes: { value: ["freestyle", "breaststroke"] }, equipment: { value: ["fins", "kickboard"] }, experience: { value: "regular" }, comfortableMetres: { value: 800 } });
+  });
+});
+
 describe("what they have and swim, from what they said", () => {
   it("is each item whatever verb they say they have it with, and each stroke whatever verb they say they swim it with", () => {
     for (const [words, item] of [

@@ -35,6 +35,20 @@ const LEVEL: Record<SwimExperience, RegExp> = {
   trained: /^(?:i(?:'m| am) a (?:trained|competitive) swimmer|i(?:'m| am) (?:in|on) (?:a|the) (?:masters|swim) (?:team|group|club|squad)|i swim (?:with|in) (?:a|the) (?:masters|swim) (?:team|group|club|squad))$/,
 };
 
+/**
+ * The levels as a reply to the coach's question about them says them, a sentence that is only the level: the words the question offers and the words for the same level that a swimmer uses.
+ * Only a reply written after the coach asked is read this way.
+ */
+const LEVEL_ANSWER: Record<SwimExperience, RegExp> = {
+  beginner: /^(?:i(?:'m| am) )?(?:a )?(?:beginner|novice)(?: swimmer)?$/,
+  returning: /^(?:i(?:'m| am) )?(?:returning|coming back)(?: to swimming)?(?: after (?:a|an|the|my)(?: [a-z]+){1,3})?$/,
+  regular: /^(?:i(?:'m| am) )?(?:a )?(?:regular|recreational|intermediate)(?: swimmer)?$/,
+  trained: /^(?:i(?:'m| am) )?(?:a )?(?:trained|competitive|advanced)(?: swimmer)?$/,
+};
+
+/** No equipment, as a reply to the coach's question about it says so, a sentence that is only that. */
+const NO_EQUIPMENT = /^(?:none|nothing|no equipment(?: at all)?|no gear|no kit|i (?:don't|do not) (?:use|have) (?:any|anything)(?: equipment| gear| kit)?)$/;
+
 const HARD = "\u0001";
 /** What they wrote, ready to be read: curly quotes plain, a new line marked as the end of a sentence, spaces collapsed. Case is kept, since a capital is what tells a sentence's end from an abbreviation's full stop. */
 const prep = (value: string): string => value.replace(/[\u2018\u2019]/g, "'").replace(/\s*\r?\n\s*/g, HARD).replace(/\s+/g, " ").trim();
@@ -158,6 +172,26 @@ function levelled(quote: string, texts: readonly string[], level: SwimExperience
   return clausesOf(quote, texts, LIST_BREAK).some((clause) => LEVEL[level].test(clause));
 }
 
+/** The names a sentence lists when it lists nothing else: "Freestyle and breaststroke", "a kickboard, some fins". Null when any piece is not a name the module knows. */
+function namesOnly<K extends string>(sentence: string, names: Record<K, string[]>): K[] | null {
+  const pieces = norm(sentence).replace(/[.!]+$/, "").split(/\s*(?:,\s*and\b|,|\band\b|&|\+)\s*/).map((piece) => piece.trim().replace(QUANTIFIERS, ""));
+  const found: K[] = [];
+  for (const piece of pieces) {
+    const key = (Object.keys(names) as K[]).find((candidate) => names[candidate].some((word) => plural(piece, word)));
+    if (!key) return null;
+    found.push(key);
+  }
+  return found;
+}
+
+/** Whether a reply they wrote after the coach asked is, in the sentence the quote is in, only the names the claim lists: an answer to the question about strokes or about equipment. */
+function answeredWith<K extends string>(quote: string, answers: readonly string[], names: Record<K, string[]>, claimed: readonly K[]): boolean {
+  return clausesOf(quote, answers, null).some((sentence) => {
+    const found = namesOnly(sentence, names);
+    return found !== null && claimed.every((item) => found.includes(item));
+  });
+}
+
 /** The topics of the athlete's own statements that hold their words about how they swim, and not their goals, their races, their limitations or who they are. */
 const SWIM_TOPICS: readonly string[] = ["swim", "preference"];
 
@@ -245,7 +279,8 @@ function disputed(found: number, texts: readonly string[], answers: readonly str
  * statement of theirs: nothing counts that is not said in one of them, and nothing that a word of saying no is anywhere in. A distance stands as how far they swim without stopping when the clause says they swim it in one go ("I can swim 400 m without
  * stopping"), when an intake field named for it gives it, or when a reply they wrote after the coach asked gives it: as a clause that says one go ("about 400 m without stopping, freestyle mostly"), or as a whole sentence that says only the distance ("400 m",
  * "about 16 lengths", "I can do 400 m"). It does not stand when something else they said gives another figure for it. The kept figure is the one in their words. Strokes and equipment stand when a clause of what they have or swim lists them in a plain list ("I have
- * fins and a kickboard", "only a pull buoy"). A level stands when a clause says only that ("I'm a beginner"). What is left over, including what they wished, wanted, lost, used to have, asked or said in any other way, is not a fact of theirs: it is returned as
+ * fins and a kickboard", "only a pull buoy"), or, in a reply they wrote after the coach asked, when the sentence is only the names ("Freestyle and breaststroke", "Fins, a kickboard"); no equipment stands only in a reply that is only that ("None", "No equipment").
+ * A level stands when a clause says only that ("I'm a beginner"), or a reply they wrote after the coach asked is only the level ("Beginner", "Regular", "Returning after a break", "Trained"). What is left over, including what they wished, wanted, lost, used to have, asked or said in any other way, is not a fact of theirs: it is returned as
  * unknown, to be asked or to be assumed, never kept.
  */
 export function verifiedFacts(claimed: ClaimedFacts, texts: readonly string[], poolM: number | null, answers: readonly string[] = []): StatedFacts {
@@ -265,10 +300,18 @@ export function verifiedFacts(claimed: ClaimedFacts, texts: readonly string[], p
     if (value !== null && !disputed(value, texts, answers, poolM)) out.comfortableMetres = { value, from: metres.from };
   }
   const strokes = claimed.strokes;
-  if (strokes && strokes.value.length > 0 && strokes.value.every((stroke) => SWIM_STROKES.includes(stroke) && listed(strokes.from, texts, ITEM_WORDS.stroke[stroke], SWIM))) out.strokes = { value: [...new Set(strokes.value)], from: strokes.from };
+  if (strokes && strokes.value.length > 0 && strokes.value.every((stroke) => SWIM_STROKES.includes(stroke))
+    && (strokes.value.every((stroke) => listed(strokes.from, texts, ITEM_WORDS.stroke[stroke], SWIM)) || answeredWith(strokes.from, answers, ITEM_WORDS.stroke, strokes.value))) out.strokes = { value: [...new Set(strokes.value)], from: strokes.from };
   const equipment = claimed.equipment;
-  if (equipment && equipment.value.length > 0 && equipment.value.every((item) => SWIM_EQUIPMENT.includes(item) && listed(equipment.from, texts, ITEM_WORDS.equipment[item], HAVE))) out.equipment = { value: [...new Set(equipment.value)], from: equipment.from };
+  if (equipment && equipment.value.every((item) => SWIM_EQUIPMENT.includes(item))) {
+    const had = equipment.value.length > 0 && equipment.value.every((item) => listed(equipment.from, texts, ITEM_WORDS.equipment[item], HAVE));
+    const replied = equipment.value.length > 0
+      ? answeredWith(equipment.from, answers, ITEM_WORDS.equipment, equipment.value)
+      : clausesOf(equipment.from, answers, null).some((sentence) => NO_EQUIPMENT.test(sentence));
+    if (had || replied) out.equipment = { value: [...new Set(equipment.value)], from: equipment.from };
+  }
   const experience = claimed.experience;
-  if (experience && SWIM_EXPERIENCES.includes(experience.value) && levelled(experience.from, texts, experience.value)) out.experience = experience;
+  if (experience && SWIM_EXPERIENCES.includes(experience.value)
+    && (levelled(experience.from, texts, experience.value) || clausesOf(experience.from, answers, null).some((sentence) => LEVEL_ANSWER[experience.value].test(sentence)))) out.experience = experience;
   return out;
 }

@@ -139,7 +139,7 @@ describe("CoachThread", () => {
     expect(html).toContain('data-testid="coach-swim"');
     expect(html).toContain('data-testid="coach-swim-accept"');
     expect(html).toContain('data-testid="coach-swim-ask"');
-    expect(count(html, 'data-testid="coach-swim-answer"')).toBe(2);
+    expect(count(html, 'data-testid="coach-swim-answer"')).toBe(swimAskFixture().questions.length);
     expect(count(html, 'data-state="idle"')).toBeGreaterThanOrEqual(2);
     // Without a way to reply the questions have no button.
     const quiet = renderToStaticMarkup(<CoachThread handlers={{ onDismissSuggestion: noop, onApply: noop, onNotNow: noop }} items={items} />);
@@ -690,7 +690,7 @@ describe("SwimAskCard", () => {
 
   it("shows the questions without a button where the athlete cannot reply", () => {
     const html = renderToStaticMarkup(<SwimAskCard ask={swimAskFixture()} />);
-    expect(count(html, 'data-testid="coach-swim-question"')).toBe(2);
+    expect(count(html, 'data-testid="coach-swim-question"')).toBe(swimAskFixture().questions.length);
     expect(html).not.toContain("coach-swim-answer");
   });
 });
@@ -1026,8 +1026,8 @@ describe("CoachLive", () => {
     expect(accepted).not.toContain('data-testid="coach-swim-accept"');
     expect(accepted).toContain("Accepted");
     const asked = live({ thread: [{ kind: "swim-ask", id: "a1", ask: swimAskFixture() }] });
-    expect(count(asked, 'data-testid="coach-swim-question"')).toBe(2);
-    expect(count(asked, 'data-testid="coach-swim-answer"')).toBe(2);
+    expect(count(asked, 'data-testid="coach-swim-question"')).toBe(swimAskFixture().questions.length);
+    expect(count(asked, 'data-testid="coach-swim-answer"')).toBe(swimAskFixture().questions.length);
   });
 
   it("shows a change from what was kept, open to apply, and one that was applied without the choice", () => {
