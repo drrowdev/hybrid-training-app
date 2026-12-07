@@ -126,6 +126,52 @@ describe("a reply to the coach", () => {
     }
   });
 
+  describe("while the coach has questions open for a swimming plan", () => {
+    const QUESTIONS = ["How far can you swim without stopping? Give the distance and the unit, for example 400 m or 16 lengths.", "Which strokes do you swim?"];
+    const basis = basisOf(headOf(roadmap.roadmap).id, intake);
+    const opened = async (over: { ask?: string[]; basis?: string; plan?: boolean; decided?: boolean } = {}) => {
+      const context = await setup();
+      const kept = over.plan
+        ? await context.replies.keepSwim({ basis: over.basis ?? basis, plan: await storedSwimPlan(), costUsd: 0 })
+        : await context.replies.keepSwim({ basis: over.basis ?? basis, ask: over.ask ?? QUESTIONS, costUsd: 0 });
+      if (over.decided) await context.replies.decide(kept.proposalId, "rejected");
+      return context;
+    };
+    const training = (context: Awaited<ReturnType<typeof setup>>, call = 0) => (JSON.parse(context.ask.mock.calls[call]![1].prepared.body) as { brief: { training: Record<string, unknown> } }).brief.training;
+
+    it("gives the reading the questions, which what they write next may answer, and keeps their words as they wrote them", async () => {
+      const context = await opened();
+      await tellRequest(context.deps, { text: "800m" });
+      expect(training(context)["open"]).toBe(QUESTIONS.join(" "));
+      expect(training(context)).not.toHaveProperty("answering");
+      expect(context.tables["coach_memory"]![0]!["data"]).toEqual({ text: "800m" });
+      expect(context.ask.mock.calls[0]![1].system).toContain("brief.training.open");
+    });
+
+    it("gives none when there are none open for what the coach knows now, varying one input each: no questions, a plan in their place, questions for another plan, questions already dropped, or none that have not been written to since", async () => {
+      const none = await setup();
+      await tellRequest(none.deps, { text: "800m" });
+      expect(training(none)).not.toHaveProperty("open");
+      for (const over of [{ plan: true }, { basis: "r9:other" }, { decided: true }]) {
+        const context = await opened(over);
+        await tellRequest(context.deps, { text: "800m" });
+        expect(training(context), JSON.stringify(over)).not.toHaveProperty("open");
+      }
+      const answered = await opened();
+      await tellRequest(answered.deps, { text: "800m" });
+      await tellRequest(answered.deps, { text: "Thanks" });
+      expect(training(answered, 0)).toHaveProperty("open");
+      expect(training(answered, 1)).not.toHaveProperty("open");
+    });
+
+    it("leaves an answer to one of the note's questions as it was: that is the question it answers", async () => {
+      const context = await opened();
+      await tellRequest(context.deps, { text: "A work trip", noteId: "note-1", questionId: "q1" });
+      expect(training(context)["answering"]).toBe("Did the legs feel heavy?");
+      expect(training(context)).not.toHaveProperty("open");
+    });
+  });
+
   it("asks nothing and keeps nothing for words that are empty, too long or not words", async () => {
     const { deps, tables, ask, readExport } = await setup();
     for (const body of [{}, { text: "" }, { text: "   " }, { text: 7 }, { text: "x".repeat(2001) }, null, "text", []]) {
