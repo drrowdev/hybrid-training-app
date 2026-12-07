@@ -267,9 +267,8 @@ migration.
 **Found.** A week above the range lifts the weeks after it: the first planned week (495 minutes) is above
 the week that was 1.62 times the mean, because the weeks ahead start from the week that was lived. Whether the plan should
 step from a week above the range is the coach's to propose and the athlete's to accept (see "A change the coach proposes"),
-and code does not decide it. A note written on a Monday leaves the week in progress unplanned: the plan starts on the next
-Monday after the day it is written, so only a note written on the Sunday the week ends starts the plan the next day. That is
-for the coach to propose a change to when it sees fit, and is not a rule.
+and code does not decide it. A note written from Monday to Saturday used to leave the week in progress unplanned, and no longer
+does: the plan starts on the Monday of the week the note is written in (see "The week in progress when a note is written").
 
 ## What the coach remembers
 
@@ -396,8 +395,8 @@ plan starts the next day. It is authorised like the other cron routes (`Authoriz
 athlete from `GARMIN_PERSONAL_USER_ID`, the application's one personal account, and does what the button does
 (`writeNoteRequest`): nothing is read until the athlete has a coach and has chosen to share, and the model is asked only
 when a week of the plan is over and the day has no note yet. A note the athlete wrote themselves is found done, and once
-Sunday's note is written a run on another day finds nothing new; a run after a missed Sunday writes the note then, which
-leaves the week in progress unplanned (see "When a note can be written").
+Sunday's note is written a run on another day finds nothing new; a run after a missed Sunday writes the note then, and the plan
+starts in the week in progress (see "The week in progress when a note is written").
 
 **A session of the athlete's own, asked for and ended.** The export is read with the athlete's own client so that row-level
 security scopes every read, which a job with the service role would have to do by hand for every table. With no browser,
@@ -716,6 +715,18 @@ does not run; a free session has no planned session to stamp), and the first Sav
 **Limits.** The week the record does not cover gets no note of its own: the plan moves on, and a later note reads the weeks since. The weeks ahead are carried from an older week, which for the owner is the week of 23 November, a lighter week, so what they start from is lower than a whole record might show, and the layout the athlete accepts is held to the cited bounds as before. When no week is covered at all, the note card's header names the week before the day the note was written, since there is no week to show. What strength and HYROX the athlete logged in the app in the week the record does not cover is not read either.
 
 **Evidence.** Unit tests varying one input: the day the record ends (inside the week, the day before it is whole, the day after), the run of the athlete whose running stops on the 19th (the weeks ahead keep their running when the record ends there and lose it when it is whole), the start of the weeks ahead however early the record ends, another athlete and another end than those the code was written against (ill from Tuesday to Friday), the brief with and without the end and without anything else the watch shows, the instructions, and the request (the note written from what is stored, in the athlete's time zone, the export read once, stopped when nothing is stored). 22 mutants, 2 survived and were closed. The real model on the owner's export of 5 December with the plan as it stood (the record ending on 3 December), 5 of 5 notes: each said the record ends on 3 December, read the week of 23 November as the last it covers, gave no verdict on the week of 30 November and carried the weeks ahead on from 278 minutes (about $0.04 a note); the synthetic athlete with two weeks over and the record ending in the second, 2 of 2, held-out. Not verified: the hosted app, and the first run on a Sunday with Garmin out of reach.
+
+## The week in progress when a note is written
+
+**The owner's report,** on Monday 7 December: they pressed *Write this week's note* and the card said where the watch's record ends and where the weeks ahead start, and nothing of what to do that week; there was no program for it. The plan's first week was the week of 14 December. The week of 7 December, the last before the taper, was not in the plan at all.
+
+**What was found.** A note carried the plan forward to the Monday after the day it was written, whatever the day. Written on a Sunday evening, which is what the scheduled run does, that is the next day. Written on any other day it dropped the week in progress: the plan's first week, which is the week *Plan this week* lays out, moved past it. This was in the record of the design (the earlier text of "What the weekly note says" called it "for the coach to propose a change to when it sees fit, and is not a rule") and was not weighed against the athlete pressing the button on a Monday, which is when the previous week is first complete. The advice given the evening before, to press the button once and then *Plan this week*, was right only for a press made that Sunday.
+
+**What it does now.** The weeks ahead start on the Monday of the week the note is written in, and on the Monday after when it is written on the Sunday that ends it (`weekAheadStart`, `note-start.ts`), so a note written on the Monday carries the same weeks as the one the evening before. The week in progress is then the plan's first week, and the layout lays out what is left of it as it already does for a week begun (what they did so far is read, and the minutes left are what the week holds less that). The start is given to the carry-forward and to the carry-forward from the last week the record covers alike (`week-run.ts`). A plan that an earlier note, written before this change, moved past the week in progress (its last revision a carry-forward that starts after the day a note would start it) is taken back to the revision before it when the next note is written, and carried forward again from the week in progress (`roadmapForNote`); the note and its gate read the plan the same way (`write-note-request.ts`), so the data is brought up to date for it, or the record's end told, as for any note. Only a carry-forward is taken back: a revision the athlete's words made (hours, a limit, a day they cannot) is not. No migration.
+
+**Limits.** A week written of from Monday to Saturday asks for the week's minutes with fewer days to hold them; the layout's checks on what is left of the week (`remainingPlan`) are as they were. The first week of a plan kept mid-week still starts on the next Monday, as the first roadmap always did. The scheduled run is unchanged: on the Sunday it carries the plan to the next Monday and the layout run lays that week out.
+
+**Evidence.** Unit tests varying one input: the day the note is written (Sunday, Monday, Wednesday, Saturday and the Sunday that ends the next week), the same note with the record ending in an earlier week, the Monday against the Sunday evening (the same weeks), another plan and other days than those the code was written against, a plan moved past the week by the earlier rule (taken back and carried forward from the week; with Garmin out of reach, brought up to date or written from what is stored), a plan that starts where a note written that day would start it (left alone), and a last revision that is not a carry-forward (left alone). 15 mutants over the start, the take-back and the three places that use them, all caught after one test was added for the take-back's kind check. The real model on the owner's export of 5 December with the record ending on 3 December and the day Monday 7 December, 3 of 3 notes: the weeks ahead start on 7 December (420 minutes, "was 485") and each note says so ("This week targets 420 minutes instead of 485"), where the same run before started on 14 December. Not verified: the hosted app, and the owner's own plan taken back.
 
 ## A ride laid out as one cardio part
 

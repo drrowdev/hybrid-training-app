@@ -9,6 +9,7 @@ import { exportDay } from "./effort-facts";
 import { watchRecordEnds } from "./garmin-health";
 import { conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
 import { completeWeeks } from "./lived-vs-roadmap";
+import { roadmapForNote } from "./note-start";
 import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import type { ReplyStore } from "./reply-store";
 import { proposeSeason } from "./season-proposal";
@@ -144,7 +145,7 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   // anything is, with the day the watch's record ends: the weeks the record does not cover are not read as weeks the athlete did little in, and the plan is carried forward from the last week it does cover. With nothing stored there is no record to carry forward from.
   const today = exportDay(exported.payload);
   let record: { endsOn: string } | null = null;
-  if (deps.freshen && state.roadmap && today && completeWeeks(headOf(state.roadmap.roadmap), today).length > 0) {
+  if (deps.freshen && state.roadmap && today && completeWeeks(headOf(roadmapForNote(state.roadmap.roadmap, today)), today).length > 0) {
     const fresh = await deps.freshen().catch((): { ok: false; code: string } => ({ ok: false, code: "error" }));
     if (fresh.ok) {
       exported = await deps.readExport();
