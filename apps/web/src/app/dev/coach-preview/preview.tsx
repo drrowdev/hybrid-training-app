@@ -242,6 +242,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
         onSwimEffort: () => settleProgression("effort"),
         onSwimEffortSkip: () => settleProgression("skip"),
         onSwimDecide: (_planId, _proposalId, choice) => settleProgression(choice),
+        onSwimAnswer: () => setState((s) => ({ ...s, items: s.items.filter((item) => item.kind !== "swim-ask") })),
       }}
     />
   );

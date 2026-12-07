@@ -4,6 +4,7 @@ import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { Block } from "@/lib/coach/block";
 import type { StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
+import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
 import type { ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
 import { logWarnings, type WorkoutLog } from "@/lib/coach/workout-log";
@@ -298,7 +299,7 @@ export const storedSwimPlan = (over: Partial<StoredSwimPlan> = {}): StoredSwimPl
 export const swimPlanFixture = (status: SwimPlanView["status"] = "open", over: Partial<StoredSwimPlan> = {}): SwimPlanView => swimPlanView(storedSwimPlan(over), status, day);
 
 /** What the coach asks instead of a plan when it cannot choose one without the answers. */
-export const swimAskFixture = (): SwimAskView => swimAskView(["How far can you swim without stopping, in metres or pool lengths?", "Which strokes do you swim, and do you use any equipment?"]);
+export const swimAskFixture = (): SwimAskView => swimAskView([COMFORTABLE_QUESTION, STROKES_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION]);
 
 /** Two swims of the watch to record as swims of the plan: one on the day it was planned for and as long as planned, and one swum a day later and shorter. */
 export const swimResultFixtures = (): SwimResultView[] => [

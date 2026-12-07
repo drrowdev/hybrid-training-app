@@ -6,6 +6,7 @@ import type { SpecialistBrief } from "./outbound";
 import type { Conversation } from "./conversation";
 import type { UsualDays } from "./layout-lived";
 import type { RecentSwims } from "./swim-facts";
+import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "./swim-questions";
 import { verifiedFacts, type ClaimedFacts, type StatedFacts, type SwimEquipment, type SwimExperience, type SwimStroke } from "./swim-stated";
 
 /** The bounds the swimming module holds a plan to: a swim of 10 to 240 minutes, a plan of 2 to 16 weeks. */
@@ -30,14 +31,11 @@ export const SWIM_PLAN_SYSTEM = [
   "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they swam after it is not known, and recent stops there. Say so in reasons.",
   "Choose weekdays (0 Sunday to 6 Saturday, each once, at least one) on days that have room for a swim and not on a day they said they cannot train; sessionMinutes (a whole number from 10 to 240, and not over a limit they gave for swimming) so that the swimming of a week comes close to the weeks' swimMinutes on the days you chose; weeks (from 2 to maxWeeks); goal \"technique\" or \"endurance\". Give a reason for the days and the length when the season's weeks differ from them. Do not choose from what you suppose they can swim: what they can swim comes from what they told you, and nothing else.",
   "facts is what they told you that the swimming module needs, each only when what they told you says it, with from a quote copied exactly, whole, from what they said in memory: comfortableMetres (how far they can swim without stopping, in metres), strokes (freestyle, backstroke, breaststroke, butterfly), equipment (kickboard, pull_buoy, fins, paddles, snorkel) and experience (beginner, returning, regular, trained). A distance they gave as a minimum (at least), as a total, a session or in repeats is not how far they can swim without stopping. Leave out what they did not say: it is unknown, and you never guess it.",
-  "When you cannot choose well without something only they can tell you and it is not in memory, reply {\"ask\": [one or two short questions in the second person]} and nothing else: ask for how far they can swim without stopping, and say it is to be given with the unit (metres or pool lengths, not laps), when it is not in memory, and for anything else the plan cannot do without. Never ask what the payload or memory already says.",
+  "When you cannot choose well without something only they can tell you and it is not in memory, reply {\"ask\": [one or two short questions in the second person]} and nothing else, and never ask what the payload or memory already says. Do not ask for the facts above (how far they can swim without stopping, strokes, equipment, level): the application asks for each of them that is not in what they told you, so leave out what is not and go on with the plan.",
   'Reply {"weekdays": [integers], "sessionMinutes": integer, "weeks": integer, "goal": "technique" | "endurance", "facts": {"comfortableMetres": {"value": integer, "from": string}, "strokes": {"value": [string], "from": string}, "equipment": {"value": [string], "from": string}, "experience": {"value": string, "from": string}}, "reasons": string[]}, or {"ask": [string]}. "reasons" are at most three short sentences the athlete reads, in plain words in the second person: why these days and this length, and where the plan differs from the season. Every figure or claim in them says what it rests on: what they told you, their record, a sum of those, or an assumption. Never say what they can or cannot swim or do at an event. Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given: do not say how they feel or recover. No encouragement for its own sake. Say nothing in reasons about how the plan is made.',
 ].join(" ");
 
 export const SWIM_PLAN_TASK = "Set up the athlete's swimming plan, as the system instructions describe.";
-
-/** What is asked when the plan cannot be made without how far they swim without stopping and the coach did not ask it itself: with the unit, so that the answer is a distance that can be held to their words. */
-export const COMFORTABLE_QUESTION = "How far can you swim without stopping? Include the unit, for example 400 m or 16 lengths.";
 
 /** What the plan starts on: today when it is a Monday, else the next Monday, so that its weeks are the coach's. */
 export function swimStartOf(today: string): string {
@@ -161,31 +159,47 @@ export function parseSwimReply(reply: string): { ask: string[] } | { draft: Swim
 
 /* ─────────── what code holds the plan to ─────────── */
 
-/** What each fact the swimming module needs is resting on, for the athlete to see: their own words, what the watch recorded, or a named default that stands for it until they say. */
+/** What each fact the swimming module needs is resting on, for the athlete to see: their own words, what the watch recorded, or a named default that stood for it in a plan made before the coach asked. */
 export type SwimFactBasis = "stated" | "record" | "assumed";
 export type SwimSetupFact = { label: "Pool" | "Without stopping" | "Strokes" | "Equipment" | "Level"; value: string; basis: SwimFactBasis; from?: string };
 
-/** The named, replaceable defaults for what they did not say. None of them is a measure of the athlete: the plan moves from their swims. */
-export const SWIM_DEFAULTS = { strokes: ["freestyle"] as SwimStroke[], equipment: [] as SwimEquipment[], experience: "regular" as SwimExperience };
-
+/** What they told the coach, each fact only when their words say it: what is not said is unknown, and the plan is not made until they say it. */
 export type SwimFacts = {
   poolM: number;
-  strokes: { value: SwimStroke[]; basis: SwimFactBasis; from?: string };
-  equipment: { value: SwimEquipment[]; basis: SwimFactBasis; from?: string };
-  experience: { value: SwimExperience; basis: SwimFactBasis; from?: string };
-  /** Unknown until they say it: the plan is not made without it, and they are asked. */
+  strokes: { value: SwimStroke[]; basis: SwimFactBasis; from?: string } | null;
+  equipment: { value: SwimEquipment[]; basis: SwimFactBasis; from?: string } | null;
+  experience: { value: SwimExperience; basis: SwimFactBasis; from?: string } | null;
   comfortableMetres: { value: number; from: string } | null;
 };
 
-/** The facts a plan is made from: what they told the coach where it is in their words, else the default for it. */
+/** The facts a plan is made from: what they told the coach, where it is in their words. */
 export function swimFactsOf(stated: StatedFacts, poolM: number): SwimFacts {
   return {
     poolM,
-    strokes: stated.strokes ? { value: stated.strokes.value, basis: "stated", from: stated.strokes.from } : { value: SWIM_DEFAULTS.strokes, basis: "assumed" },
-    equipment: stated.equipment ? { value: stated.equipment.value, basis: "stated", from: stated.equipment.from } : { value: SWIM_DEFAULTS.equipment, basis: "assumed" },
-    experience: stated.experience ? { value: stated.experience.value, basis: "stated", from: stated.experience.from } : { value: SWIM_DEFAULTS.experience, basis: "assumed" },
+    strokes: stated.strokes ? { value: stated.strokes.value, basis: "stated", from: stated.strokes.from } : null,
+    equipment: stated.equipment ? { value: stated.equipment.value, basis: "stated", from: stated.equipment.from } : null,
+    experience: stated.experience ? { value: stated.experience.value, basis: "stated", from: stated.experience.from } : null,
     comfortableMetres: stated.comfortableMetres ?? null,
   };
+}
+
+/** What is asked when the plan cannot be made without a fact the athlete has not said: the page draws these as one form, and the words are in `swim-questions.ts`. */
+export { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION };
+
+/** The facts the swimming module needs, once the athlete has said every one of them. */
+export type CompleteSwimFacts = {
+  poolM: number;
+  strokes: NonNullable<SwimFacts["strokes"]>;
+  equipment: NonNullable<SwimFacts["equipment"]>;
+  experience: NonNullable<SwimFacts["experience"]>;
+  comfortableMetres: NonNullable<SwimFacts["comfortableMetres"]>;
+};
+
+/** Every fact the athlete has said, or the questions for those they have not: how far they swim without stopping, their strokes, their equipment and their level. None has a default. */
+export function completeSwimFacts(facts: SwimFacts): { facts: CompleteSwimFacts } | { ask: string[] } {
+  const { strokes, equipment, experience, comfortableMetres } = facts;
+  if (strokes && equipment && experience && comfortableMetres) return { facts: { poolM: facts.poolM, strokes, equipment, experience, comfortableMetres } };
+  return { ask: [...(comfortableMetres ? [] : [COMFORTABLE_QUESTION]), ...(strokes ? [] : [STROKES_QUESTION]), ...(equipment ? [] : [EQUIPMENT_QUESTION]), ...(experience ? [] : [LEVEL_QUESTION])] };
 }
 
 /** What the weekly swimming of the plan is against the season's: the weeks where they differ by more than the convention, with both figures. */
@@ -210,8 +224,8 @@ export type SwimCheckInput = {
 
 /**
  * Holds the coach's choice to what the swimming module can write and to what the athlete stated. Refused: days that are not a weekday of the module, repeated or none; a swim not a whole number of minutes from 10 to 240, or over the limit
- * they gave for swimming on a day it holds; a plan of fewer than 2 weeks or more than the season has, or than 16; a goal that is not one. The facts it says they told it stand only where their words say them (`verifiedFacts`); the rest are the
- * defaults, and how far they can swim without stopping is unknown, which is for the request to ask. Said and not refused (DC-K4: what they said is not overruled, and a plan is not refused for a week it cannot fit): the dates of swims on days they said
+ * they gave for swimming on a day it holds; a plan of fewer than 2 weeks or more than the season has, or than 16; a goal that is not one. The facts it says they told it stand only where their words say them (`verifiedFacts`); the rest are
+ * unknown, which is for the request to ask (`completeSwimFacts`): none has a default. Said and not refused (DC-K4: what they said is not overruled, and a plan is not refused for a week it cannot fit): the dates of swims on days they said
  * they cannot train, and the weeks whose swimming differs from the season's by more than 15% or 15 minutes, a convention with no source.
  */
 export function checkSwimDraft(draft: SwimDraft, input: SwimCheckInput): SwimCheck {
@@ -270,7 +284,7 @@ function poolFields(metres: number): SwimForm {
  * What the swimming module's `previewSwimPlan` and `createSwimPlan` are given: the athlete's setup as its own form has it, and what the coach chose for the schedule. There is no benchmark, so there are no pace targets until
  * the athlete gives one. The module's own parser holds it to its own bounds.
  */
-export function swimFormOf(choice: SwimChoice, facts: SwimFacts & { comfortableMetres: { value: number } }, start: string, replacePlanId?: string): SwimForm {
+export function swimFormOf(choice: SwimChoice, facts: CompleteSwimFacts, start: string, replacePlanId?: string): SwimForm {
   return {
     ...poolFields(facts.poolM),
     goal: choice.goal, experience: FORM_EXPERIENCE[facts.experience.value],
@@ -291,12 +305,12 @@ export function formDataOf(form: SwimForm, extra: Record<string, string> = {}): 
 }
 
 /** The setup the card says, one line to a fact with what it rests on. */
-export function setupFactsOf(facts: SwimFacts, label: (metres: number) => string): SwimSetupFact[] {
+export function setupFactsOf(facts: CompleteSwimFacts, label: (metres: number) => string): SwimSetupFact[] {
   const strokeLabel = (stroke: SwimStroke) => stroke.charAt(0).toUpperCase() + stroke.slice(1);
   const equipmentLabel = (item: SwimEquipment) => (item === "pull_buoy" ? "Pull buoy" : item.charAt(0).toUpperCase() + item.slice(1));
   return [
     { label: "Pool", value: label(facts.poolM), basis: "record" },
-    ...(facts.comfortableMetres ? [{ label: "Without stopping" as const, value: `${facts.comfortableMetres.value} m`, basis: "stated" as const, from: facts.comfortableMetres.from }] : []),
+    { label: "Without stopping", value: `${facts.comfortableMetres.value} m`, basis: "stated", from: facts.comfortableMetres.from },
     { label: "Strokes", value: facts.strokes.value.map(strokeLabel).join(", "), basis: facts.strokes.basis, ...(facts.strokes.from ? { from: facts.strokes.from } : {}) },
     { label: "Equipment", value: facts.equipment.value.length > 0 ? facts.equipment.value.map(equipmentLabel).join(", ") : "None", basis: facts.equipment.basis, ...(facts.equipment.from ? { from: facts.equipment.from } : {}) },
     { label: "Level", value: facts.experience.value === "regular" ? "Regular swimmer" : facts.experience.value.charAt(0).toUpperCase() + facts.experience.value.slice(1), basis: facts.experience.basis, ...(facts.experience.from ? { from: facts.experience.from } : {}) },
