@@ -144,5 +144,15 @@ describe("Garmin sync run", () => {
     const result = await runGarminSync({ client: fakeClient().client, store: store.api, now: NOW });
     expect(result.status).toBe("error");
     expect(JSON.stringify(result)).not.toContain("secret");
+    expect(result).not.toHaveProperty("failure");
+  });
+
+  it("says where a run failed when Garmin's refusal is known, and not otherwise: a token endpoint that answers 500 is told from a list that does", async () => {
+    const detail = { stage: "token" as const, ray: "a64b2c931f4556f1-DUB" };
+    const asked = async (error: GarminError) => runGarminSync({ client: fakeClient({ activities: async () => { throw error; } }).client, store: memoryStore().api, now: NOW });
+    expect(await asked(new GarminError("unavailable", 500, detail))).toMatchObject({ status: "unavailable", failure: { stage: "token", status: 500, ray: "a64b2c931f4556f1-DUB" } });
+    expect(await asked(new GarminError("unavailable", undefined, { stage: "activities", network: "ETIMEDOUT" }))).toMatchObject({ failure: { stage: "activities", network: "ETIMEDOUT" } });
+    expect(await asked(new GarminError("unavailable"))).not.toHaveProperty("failure");
+    expect(await runGarminSync({ client: fakeClient().client, store: memoryStore().api, now: NOW })).not.toHaveProperty("failure");
   });
 });

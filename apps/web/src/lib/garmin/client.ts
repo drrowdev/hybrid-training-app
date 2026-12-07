@@ -17,6 +17,13 @@ const TOKEN_MARGIN_MS = 60_000;
 export type GarminFailure = "key_rejected" | "rate_limited" | "unavailable" | "error";
 /** `endpoint` is a refusal of one request (not found, not allowed); the rest of a run can continue. */
 export type GarminErrorKind = GarminFailure | "endpoint";
+/** Which of a run's requests failed: the exchange of the key for a token, the list of activities, or one activity's detail. */
+export type GarminStage = "token" | "activities" | "detail";
+/**
+ * Where a request failed, as far as it can be said without content: the stage, Garmin's HTTP status, the ray id Garmin's edge gave the request (what Garmin's support asks for), and for a request that never got an answer the
+ * code of the network error. Never the key, a token, a URL or anything Garmin returned.
+ */
+export interface GarminFailureDetail { stage?: GarminStage; status?: number; ray?: string; network?: string }
 
 const MESSAGES: Record<GarminErrorKind, string> = {
   key_rejected: "Garmin rejected the API key",
@@ -28,11 +35,23 @@ const MESSAGES: Record<GarminErrorKind, string> = {
 
 export class GarminError extends Error {
   /** `status` is Garmin's HTTP status for a refused request; it carries no content. */
-  constructor(readonly kind: GarminErrorKind, readonly status?: number) {
+  constructor(readonly kind: GarminErrorKind, readonly status?: number, readonly where: Omit<GarminFailureDetail, "status"> = {}) {
     super(MESSAGES[kind]);
     this.name = "GarminError";
   }
+
+  /** What is known of the failed request, without content. */
+  get detail(): GarminFailureDetail {
+    return { ...(this.where.stage ? { stage: this.where.stage } : {}), ...(this.status !== undefined ? { status: this.status } : {}), ...(this.where.ray ? { ray: this.where.ray } : {}), ...(this.where.network ? { network: this.where.network } : {}) };
+  }
 }
+
+/** A header value or an error code kept only when it is a short plain token: nothing else is ever logged. */
+const plain = (value: unknown): string | undefined => (typeof value === "string" && /^[\w.-]{1,48}$/.test(value) ? value : undefined);
+const networkCode = (error: unknown): string => {
+  const own = error as { cause?: { code?: unknown }; code?: unknown; name?: unknown } | null;
+  return plain(own?.cause?.code) ?? plain(own?.code) ?? plain(own?.name) ?? "unknown";
+};
 
 export interface GarminClientOptions {
   apiKey: string;
@@ -83,20 +102,23 @@ export function createGarminClient(options: GarminClientOptions): GarminClient {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let cached: { token: string; expiresAt: number } | null = null;
 
-  async function call(url: string, init: RequestInit): Promise<Response> {
+  async function call(url: string, init: RequestInit, stage: GarminStage): Promise<Response> {
     try {
       return await send(url, { ...init, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
-    } catch {
-      throw new GarminError("unavailable");
+    } catch (error) {
+      throw new GarminError("unavailable", undefined, { stage, network: networkCode(error) });
     }
   }
 
-  function refuse(status: number, auth: boolean): never {
-    if (status === 401 || (auth && (status === 400 || status === 403))) throw new GarminError("key_rejected", status);
-    if (status === 429) throw new GarminError("rate_limited", status);
-    if (status >= 500) throw new GarminError("unavailable", status);
-    if (!auth && (status === 400 || status === 403 || status === 404)) throw new GarminError("endpoint", status);
-    throw new GarminError("error", status);
+  function refuse(res: Response, auth: boolean, stage: GarminStage): never {
+    const { status } = res;
+    const ray = plain(res.headers.get("cf-ray"));
+    const where = { stage, ...(ray ? { ray } : {}) };
+    if (status === 401 || (auth && (status === 400 || status === 403))) throw new GarminError("key_rejected", status, where);
+    if (status === 429) throw new GarminError("rate_limited", status, where);
+    if (status >= 500) throw new GarminError("unavailable", status, where);
+    if (!auth && (status === 400 || status === 403 || status === 404)) throw new GarminError("endpoint", status, where);
+    throw new GarminError("error", status, where);
   }
 
   async function token(): Promise<string> {
@@ -104,32 +126,32 @@ export function createGarminClient(options: GarminClientOptions): GarminClient {
     const res = await call(`${baseUrl}${TOKEN_PATH}`, {
       method: "POST",
       headers: { authorization: `ApiKey ${options.apiKey}`, accept: "application/json, text/plain" },
-    });
-    if (!res.ok) refuse(res.status, true);
+    }, "token");
+    if (!res.ok) refuse(res, true, "token");
     const value = readToken(await res.text().catch(() => ""));
-    if (!value) throw new GarminError("error");
+    if (!value) throw new GarminError("error", undefined, { stage: "token" });
     cached = { token: value, expiresAt: tokenExpiry(value, now()) };
     return value;
   }
 
-  async function get(path: string, params: Record<string, string | number>): Promise<unknown> {
+  async function get(path: string, params: Record<string, string | number>, stage: GarminStage): Promise<unknown> {
     const url = new URL(`${baseUrl}${path}`);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
     for (let attempt = 0; ; attempt++) {
       const res = await call(url.toString(), {
         method: "GET",
         headers: { authorization: `Bearer ${await token()}`, accept: "application/json" },
-      });
+      }, stage);
       if (res.status === 401 && attempt === 0) {
         cached = null;
         continue;
       }
-      if (!res.ok) refuse(res.status, false);
+      if (!res.ok) refuse(res, false, stage);
       if (res.status === 204) return null;
       try {
         return await res.json();
       } catch {
-        throw new GarminError("error");
+        throw new GarminError("error", undefined, { stage });
       }
     }
   }
@@ -142,13 +164,13 @@ export function createGarminClient(options: GarminClientOptions): GarminClient {
       for (let page = 0; page < MAX_PAGES; page++) {
         const body = await get("/activitylist-service/activities/search/activities", {
           ...span(range), start: page * PAGE_SIZE, limit: PAGE_SIZE,
-        });
+        }, "activities");
         const batch = Array.isArray(body) ? body : [];
         out.push(...batch);
         if (batch.length < PAGE_SIZE) break;
       }
       return out;
     },
-    activityDetail: (activityId) => get(`/activity-service/activity/${encodeURIComponent(String(activityId))}`, {}),
+    activityDetail: (activityId) => get(`/activity-service/activity/${encodeURIComponent(String(activityId))}`, {}, "detail"),
   };
 }

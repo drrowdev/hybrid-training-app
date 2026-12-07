@@ -102,11 +102,35 @@ describe("Garmin client", () => {
       expect(error.message).not.toContain("secret");
     });
 
+  it("names the request that failed, Garmin's status and ray id, and the code of a network error, and never the key, a token, or anything Garmin sent", async () => {
+    const token500 = (ray?: string) => fakeGarmin({ [TOKEN_PATH]: [() => new Response("body with sentinel-api-key-value", { status: 500, ...(ray ? { headers: { "cf-ray": ray } } : {}) })] }).impl;
+    const refused = await failure(createGarminClient({ apiKey: KEY, fetch: token500("a64b2c931f4556f1-DUB") }).activities(range));
+    expect(refused.kind).toBe("unavailable");
+    expect(refused.detail).toEqual({ stage: "token", status: 500, ray: "a64b2c931f4556f1-DUB" });
+    expect((await failure(createGarminClient({ apiKey: KEY, fetch: token500() }).activities(range))).detail).toEqual({ stage: "token", status: 500 });
+    // A header that is not a plain token is not kept, whatever it holds.
+    expect((await failure(createGarminClient({ apiKey: KEY, fetch: token500(`has spaces ${KEY}`) }).activities(range))).detail).toEqual({ stage: "token", status: 500 });
+
+    const afterToken = (path: string, status: number) => fakeGarmin({ [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400))], [path]: [() => new Response("", { status, headers: { "cf-ray": "abc123-LHR" } })] }).impl;
+    expect((await failure(createGarminClient({ apiKey: KEY, fetch: afterToken("/activitylist-service/activities/search/activities", 503), now: () => NOW }).activities(range))).detail).toEqual({ stage: "activities", status: 503, ray: "abc123-LHR" });
+    expect((await failure(createGarminClient({ apiKey: KEY, fetch: afterToken("/activity-service/activity/42", 404), now: () => NOW }).activityDetail(42))).detail).toEqual({ stage: "detail", status: 404, ray: "abc123-LHR" });
+
+    const reset = (async () => { throw new TypeError(`fetch failed for ${KEY}`, { cause: { code: "ECONNRESET", message: KEY } }); }) as typeof fetch;
+    const dropped = await failure(createGarminClient({ apiKey: KEY, fetch: reset }).activities(range));
+    expect(dropped.detail).toEqual({ stage: "token", network: "ECONNRESET" });
+    const silent = (async () => { throw new Error(`down ${KEY}`); }) as typeof fetch;
+    expect((await failure(createGarminClient({ apiKey: KEY, fetch: silent }).activities(range))).detail).toEqual({ stage: "token", network: "Error" });
+    for (const error of [refused, dropped]) expect(JSON.stringify(error.detail) + error.message).not.toContain(KEY);
+  });
+
   it("treats a network failure or an unreadable body as a fixed-category error", async () => {
     const down = (async () => { throw new Error(`connect failed for ${KEY}`); }) as typeof fetch;
     const unreachable = await failure(createGarminClient({ apiKey: KEY, fetch: down }).activityDetail(42));
     expect(unreachable.kind).toBe("unavailable");
     expect(unreachable.message).not.toContain(KEY);
+
+    const unreadable = fakeGarmin({ [TOKEN_PATH]: [text("not a token at all")] });
+    expect((await failure(createGarminClient({ apiKey: KEY, fetch: unreadable.impl }).activities(range))).detail).toEqual({ stage: "token" });
 
     const { impl } = fakeGarmin({
       [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400))],

@@ -4,7 +4,7 @@
  * pulled or kept. The client and the store are injected so
  * the run is testable without Garmin or a database.
  */
-import { GarminError, type GarminClient } from "./client";
+import { GarminError, type GarminClient, type GarminFailureDetail } from "./client";
 import { parseActivity, parseActivityDetail, withDetail, type ActivityRow } from "./parse";
 
 export type GarminSyncStatus = "ok" | "key_missing" | "key_rejected" | "rate_limited" | "unavailable" | "error";
@@ -28,6 +28,8 @@ export interface GarminSyncResult {
   lapsFetched: number;
   /** Parts Garmin refused or returned empty, named with its HTTP status: `laps:404`, `laps:empty`. */
   skipped: string[];
+  /** Where the run failed, when it did and it is known: the request, Garmin's HTTP status, its ray id and the code of a network error. No content. */
+  failure?: GarminFailureDetail;
 }
 
 export const ACTIVITY_OVERLAP_DAYS = 3;
@@ -93,6 +95,7 @@ export async function runGarminSync(input: { client: GarminClient; store: Garmin
     return result;
   } catch (error) {
     result.status = error instanceof GarminError && error.kind !== "endpoint" ? error.kind : "error";
+    if (error instanceof GarminError && Object.keys(error.detail).length > 0) result.failure = error.detail;
     await store.saveState({ lastRunAt: now.toISOString(), lastStatus: result.status }).catch(() => undefined);
     return result;
   }
