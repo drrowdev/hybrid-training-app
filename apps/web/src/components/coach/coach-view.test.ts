@@ -42,12 +42,14 @@ import {
   weekOutcomeOf,
   placeLine,
   placesOf,
+  weekWhyOf,
   type MovementRowView,
   type PartRowView,
   type SeasonInput,
 } from "./coach-view";
 type MovementRowViewRole = MovementRowView["role"];
 import type { WeekLayout } from "@/lib/coach/week-layout";
+import type { KeptWhy } from "@/lib/coach/week-account";
 import type { CoachPart } from "@/lib/coach/session-parts";
 import type { DoneSession } from "@/lib/coach/done-before";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
@@ -1122,5 +1124,31 @@ describe("a workout the athlete told the coach, as the card shows it", () => {
     expect(applyOutcomeOf(200, { kind: "applied" })).toEqual({ applied: true, undoable: false, notice: null });
     expect(applyOutcomeOf(503, { kind: "failed", code: "not_kept" })).toMatchObject({ applied: false, notice: { tone: "warn", text: expect.any(String) } });
     expect(applyOutcomeOf(200, { kind: "decided", status: "approved" })).toEqual({ applied: false, notice: null });
+  });
+});
+
+describe("what kind of week it is, as the card says it", () => {
+  const layout: WeekLayout = { weekStart: "2027-01-18", reasons: ["Your race is on Sunday."], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } };
+  const kept: KeptWhy = { kind: "taper", objective: "Keep a brief reminder of station pace.", event: { name: "Doubles", date: "2027-01-24", inWeek: true } };
+  const why = (own: Partial<KeptWhy> = {}) => weekWhyOf({ ...kept, ...own }, day);
+
+  it("names the kind of week, says the event with its day and whether it is this week's, and gives the coach's words for the phase", () => {
+    expect(why()).toEqual({ title: "Taper week", event: "This week: Doubles, Sun 01-24", objective: "Keep a brief reminder of station pace." });
+    expect(why({ kind: "build", event: { name: "Doubles", date: "2027-01-24", inWeek: false } })).toEqual({ title: "Build week", event: "Next: Doubles, Sun 01-24", objective: "Keep a brief reminder of station pace." });
+    expect(why({ event: { date: "2027-01-24", inWeek: true } }).event).toBe("This week: Event, Sun 01-24");
+    expect(why({ event: null, objective: null })).toEqual({ title: "Taper week", event: null, objective: null });
+    for (const [kind, title] of [["deload", "Deload week"], ["recovery", "Recovery week"], ["return", "Return week"]] as const) expect(why({ kind }).title).toBe(title);
+  });
+
+  it("says nothing of figures, limits, studies or priorities: only the kind, the event and the coach's own words", () => {
+    expect(Object.keys(why()).sort()).toEqual(["event", "objective", "title"]);
+    expect(JSON.stringify(why())).not.toMatch(/priority|studies|usual|asked for|came to|plan \d/i);
+  });
+
+  it("is on the week's view only when the plan kept it for the week, and the coach's reasons stay the layout's", () => {
+    const built = weekLayoutView(layout, { warnings: [], unmatched: [], why: kept }, "open", day);
+    expect(built.why).toMatchObject({ title: "Taper week" });
+    expect(built.reasons).toEqual(["Your race is on Sunday."]);
+    expect(weekLayoutView(layout, { warnings: [], unmatched: [] }, "open", day)).not.toHaveProperty("why");
   });
 });

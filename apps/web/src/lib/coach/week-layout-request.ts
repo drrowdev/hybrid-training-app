@@ -28,6 +28,7 @@ import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailabl
 import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
+import { changesOf, keptWhyOf, weekAccountOf } from "./week-account";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 export type WeekRequestDeps = {
@@ -94,6 +95,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const week = head.skeleton.weeks.find((entry) => entry.weekStart === weekStart);
   if (!week || addDaysToYmd(weekStart, 6) < today || (deps.scheduled === true && today >= weekStart)) return { status: 200, body: { kind: "nothing_new" } };
   const basis = weekBasisOf(head);
+  // What the week is and what became of what the season asked for it, from the plan as it stands: the coach is told it to explain the week, and the card keeps the week's kind with the event.
+  const account = weekAccountOf(head, weekStart);
+  const explain = account !== null && (account.kind !== "build" || changesOf(account).length > 0);
 
   let kept: StoredWeekProposal[];
   try {
@@ -197,6 +201,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const checked = checkLayout(withSwimPlan(read.draft, swimPlan), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
+      ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
     });
@@ -253,6 +258,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const stored = await deps.replies.keepWeek({
       layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
       ...(swimProposalId ? { swimProposalId } : {}),
+      ...(account ? { why: keptWhyOf(account) } : {}),
       lastDone: lastDoneFor(lastDone, layoutSlugs(checked.layout), LAST_DONE_KEPT),
     });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };

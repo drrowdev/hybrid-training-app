@@ -387,6 +387,30 @@ test.describe("@mobile coach page", () => {
     }).toPass({ timeout: 5_000 });
   });
 
+  test("what kind of week it is reads on a phone: nothing runs off the side of the section or the page", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=week-why`);
+    const why = page.getByTestId("coach-week-why");
+    await why.scrollIntoViewIfNeeded();
+    await expect(why).toBeVisible();
+    await expect(why.getByTestId("coach-week-why-title")).toHaveText("Taper week");
+    await expect(why.getByTestId("coach-layout-reason")).toHaveCount(3);
+    await expect(async () => {
+      expect(await page.evaluate(() => {
+        const found: string[] = [];
+        const section = document.querySelector<HTMLElement>('[data-testid="coach-week-why"]')!;
+        const edge = section.getBoundingClientRect();
+        section.querySelectorAll<HTMLElement>("*").forEach((node) => {
+          const box = node.getBoundingClientRect();
+          if (box.width === 0 || box.height === 0) return;
+          if (box.right > edge.right + 0.5 || box.left < edge.left - 0.5) found.push(`outside ${node.tagName} ${node.getAttribute("data-testid") ?? node.textContent?.slice(0, 20)}`);
+        });
+        if (section.scrollWidth > section.clientWidth) found.push(`scrolls ${section.scrollWidth}>${section.clientWidth}`);
+        return found;
+      })).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+  });
+
   test("the questions about how they swim are one form that can be filled with a thumb: nothing is sent until each has an answer, and sending takes the card away", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");
