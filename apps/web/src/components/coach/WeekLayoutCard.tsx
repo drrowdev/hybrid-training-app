@@ -1,16 +1,23 @@
 "use client";
 
-import { useId, useState, type CSSProperties, type ReactElement } from "react";
-import { IconCheck, IconChevron, IconWarn } from "./CoachIcons";
+import Link from "next/link";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { IconCheck, IconChevron } from "./CoachIcons";
 import { UndoButton } from "./UndoButton";
 import { SwimPlanBody } from "./SwimPlanBody";
 import { WeekWhy } from "./WeekWhy";
-import { detailKeysOf, sectionsOf, toggleAll, toggleKey, writtenLines, type MovementRowView, type PartRowView, type SessionDetailView, type SwimPlanView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
+import { detailKeysOf, placeLine, placesOf, sectionsOf, toggleAll, toggleKey, type MovementRowView, type PartRowView, type SessionDetailView, type SwimPlanView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
+import { listOf } from "@/lib/coach/week-words";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import thread from "./CoachThread.module.css";
 import styles from "./WeekLayoutCard.module.css";
 
 const style = (vars: Record<string, string | number>): CSSProperties => vars as CSSProperties;
+
+const countOf = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+/** The week against what the coach had planned for it, in minutes. */
+const versus = (total: number, planned: number): string => (total === planned ? "as planned" : `${Math.abs(total - planned)} ${total > planned ? "more" : "less"} than planned`);
 
 function Movement({ row }: { row: MovementRowView }): ReactElement {
   return (
@@ -93,14 +100,14 @@ function Detail({ detail }: { detail: NonNullable<SessionDetailView> }): ReactEl
 }
 
 /**
- * The coach's layout of a week: the seven days with their sessions and what each is, the reasons the coach gave, and what the conventions said of it, to accept or to leave. A session that says what it is opens in place, one
+ * The coach's layout of a week: the verdict on it, the seven days with their sessions and what each is, the reasons the coach gave, and what the conventions said of it, to accept or to leave. A session that says what it is opens in place, one
  * at a time or all together; `defaultOpen` starts them open.
  */
 export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen = false }: {
   week: WeekLayoutView;
   onAccept: (confirm?: WeekWriteConfirm) => void | Promise<void>;
   onNotNow: () => void;
-  /** Takes the accepted week back out of the plan; absent where nothing can be taken back. */
+  /** Takes the accepted week back out of the schedule; absent where nothing can be taken back. */
   onUndo?: () => void | Promise<void>;
   defaultOpen?: boolean;
 }): ReactElement {
@@ -124,13 +131,79 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
     revision: review.revision, ...(review.replacesBlockId ? { replaceBlockId: review.replacesBlockId } : {}), ...(review.overlaps.length > 0 ? { acceptOverlap: true } : {}),
   });
   const labelOf = (date: string) => week.days.find((entry) => entry.date === date)?.dateLabel ?? date;
+  const places = placesOf(week);
+  const scheduleLine = placeLine(places, week.status === "accepted");
+  const headRef = useRef<HTMLElement>(null);
+  const warningsRef = useRef<HTMLElement>(null);
+  const smooth = (): ScrollBehavior => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
+  // The question is at the head of the card, so it is brought into view when it is asked from further down.
+  useEffect(() => {
+    if (review) headRef.current?.scrollIntoView({ block: "nearest", behavior: smooth() });
+  }, [review]);
+  const toWarnings = () => {
+    warningsRef.current?.scrollIntoView({ block: "start", behavior: smooth() });
+    warningsRef.current?.focus({ preventScroll: true });
+  };
 
   return (
     <article className={`cp-card cp-card--bracket ${styles.card}`} data-status={week.status} data-testid="coach-layout">
-      <header className={styles.head}>
+      <header ref={headRef} className={styles.head}>
         <h3 className={styles.heading}>{week.title}</h3>
-        <span className={styles.total}><b>{week.total}</b> min</span>
+        <ul className={styles.verdict} data-testid="coach-layout-verdict">
+          <li><b>{week.total}</b> min</li>
+          {week.planned !== null && <li data-testid="coach-layout-versus">{versus(week.total, week.planned)}</li>}
+          <li>{week.hardDays === 0 ? "No hard days" : countOf(week.hardDays, "hard day", "hard days")}</li>
+          <li>
+            {week.warnings.length === 0 ? "No warnings" : (
+              <button type="button" className={styles.jump} data-testid="coach-layout-warnings-link" onClick={toWarnings}>{countOf(week.warnings.length, "warning", "warnings")}</button>
+            )}
+          </li>
+        </ul>
+        {week.status === "accepted" && (
+          <div className={`${thread.done} ${styles.accepted}`}>
+            <span className={thread.tick}><IconCheck /></span>
+            Accepted
+            {week.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-layout-undo" label="Remove from schedule" busyLabel="Removing" />}
+          </div>
+        )}
+        {scheduleLine && (
+          <p className={styles.place} data-testid="coach-layout-place">
+            {scheduleLine}
+            {week.status === "accepted" && <> <Link href="/app/plan" className={styles.link} data-testid="coach-layout-schedule-link">Open schedule</Link></>}
+          </p>
+        )}
+        {week.status === "open" && review && (
+          <div className={styles.review} data-testid="coach-layout-review">
+            {review.replaces && <p data-testid="coach-layout-replaces">This replaces your current program, {review.replaces}.</p>}
+            {review.overlaps.length > 0 && (
+              <>
+                <p>Already planned on these days:</p>
+                <ul>{review.overlaps.map((entry, i) => <li key={i} data-testid="coach-layout-overlap">{labelOf(entry.date)} · {entry.title}</li>)}</ul>
+              </>
+            )}
+          </div>
+        )}
       </header>
+      {week.status === "open" && (
+        <div className={styles.actions}>
+          {review ? (
+            <>
+              <button type="button" className={`cp-btn primary ${thread.apply}`} data-testid="coach-layout-confirm" onClick={confirm} disabled={pending}>
+                {pending ? <span className={thread.spin} role="status" aria-label="Adding" /> : review.replacesBlockId ? "Replace and add" : "Add anyway"}
+              </button>
+              <button type="button" className="cp-btn ghost" data-testid="coach-layout-cancel" onClick={() => setDeclined(week.review ?? null)} disabled={pending}>Cancel</button>
+            </>
+          ) : (
+            <>
+              <button type="button" className={`cp-btn primary ${thread.apply}`} data-testid="coach-layout-accept" onClick={() => accept()} disabled={pending}>
+                {pending ? <span className={thread.spin} role="status" aria-label="Accepting" /> : "Accept"}
+              </button>
+              <button type="button" className="cp-btn ghost" data-testid="coach-layout-not-now" onClick={onNotNow} disabled={pending}>Not now</button>
+            </>
+          )}
+        </div>
+      )}
       {week.why && <WeekWhy why={week.why} reasons={week.reasons} />}
       {keys.length > 0 && (
         <div className={styles.tools}>
@@ -187,6 +260,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
               <ul className={styles.sessions}>
                 {entry.sessions.map((session, i) => {
                   const key = `${entry.day}-${i}`;
+                  const place = places.get(key);
                   const expanded = open.has(key);
                   const panel = `${uid}-${key}`;
                   const face = (
@@ -195,6 +269,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
                       <span className={styles.meta}>
                         <span className={styles.min}>{session.minutes} min</span>
                         <span className={styles.tag}>{session.setBy === "swim_plan" ? "Swim plan" : session.held ? "Set elsewhere" : session.intensity}</span>
+                        {place && <span className={styles.where} data-testid="coach-layout-session-place" data-place={place}>{place === "schedule" ? "On schedule" : "Not scheduled"}</span>}
                         {session.detail && <span className={styles.chev}><IconChevron size={14} /></span>}
                       </span>
                       {session.note && <span className={styles.note}>{session.note}</span>}
@@ -263,57 +338,14 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
         </div>
       )}
       {week.warnings.length > 0 && (
-        <ul className={`${thread.lines} ${styles.warnings}`}>
-          {week.warnings.map((warning, i) => (
-            <li key={i} className={thread.line} data-tone="warn" data-testid="coach-layout-warning">
-              <IconWarn />
-              <span>{warning}</span>
-            </li>
-          ))}
-        </ul>
+        <section ref={warningsRef} className={styles.warnings} aria-labelledby={`${uid}-warnings-title`} tabIndex={-1} data-testid="coach-layout-warnings">
+          <h4 id={`${uid}-warnings-title`} className={styles.warningsTitle}>Warnings</h4>
+          <ul className={styles.warningList}>
+            {week.warnings.map((warning, i) => <li key={i} className={styles.warning} data-testid="coach-layout-warning">{warning}</li>)}
+          </ul>
+        </section>
       )}
-      {week.unmatched.length > 0 && <p className={thread.unmatched} data-testid="coach-layout-unmatched">Not matched to your record: {week.unmatched.join(", ")}</p>}
-
-      {week.status === "open" && review && (
-        <div className={styles.review} data-testid="coach-layout-review">
-          {review.replaces && <p data-testid="coach-layout-replaces">This replaces your current program, {review.replaces}.</p>}
-          {review.overlaps.length > 0 && (
-            <>
-              <p>Already planned on these days:</p>
-              <ul>{review.overlaps.map((entry, i) => <li key={i} data-testid="coach-layout-overlap">{labelOf(entry.date)} · {entry.title}</li>)}</ul>
-            </>
-          )}
-        </div>
-      )}
-      {week.status === "open" && (
-        <div className={thread.actions}>
-          {review ? (
-            <>
-              <button type="button" className={`cp-btn primary ${thread.apply}`} data-testid="coach-layout-confirm" onClick={confirm} disabled={pending}>
-                {pending ? <span className={thread.spin} role="status" aria-label="Adding" /> : review.replacesBlockId ? "Replace and add" : "Add anyway"}
-              </button>
-              <button type="button" className="cp-btn ghost" data-testid="coach-layout-cancel" onClick={() => setDeclined(week.review ?? null)} disabled={pending}>Cancel</button>
-            </>
-          ) : (
-            <>
-              <button type="button" className={`cp-btn primary ${thread.apply}`} data-testid="coach-layout-accept" onClick={() => accept()} disabled={pending}>
-                {pending ? <span className={thread.spin} role="status" aria-label="Accepting" /> : "Accept"}
-              </button>
-              <button type="button" className="cp-btn ghost" data-testid="coach-layout-not-now" onClick={onNotNow} disabled={pending}>Not now</button>
-            </>
-          )}
-        </div>
-      )}
-      {week.status === "accepted" && (
-        <>
-          <div className={thread.done}>
-            <span className={thread.tick}><IconCheck /></span>
-            Accepted
-            {week.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-layout-undo" label="Remove from plan" busyLabel="Removing" />}
-          </div>
-          {week.written && <div className={styles.written}>{writtenLines(week.written).map((line, i) => <p key={i} data-testid="coach-layout-written">{line}</p>)}</div>}
-        </>
-      )}
+      {week.unmatched.length > 0 && <p className={thread.unmatched} data-testid="coach-layout-unmatched">I can&apos;t match {listOf(week.unmatched)} to anything in your training.</p>}
     </article>
   );
 }

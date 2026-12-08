@@ -7,7 +7,8 @@ import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
 import type { ToldRun } from "@/lib/coach/told-runs";
 import type { KeptWhy } from "@/lib/coach/week-account";
-import type { WeekLayout } from "@/lib/coach/week-layout";
+import type { HistorySession } from "@/lib/coach/plan-guidelines";
+import { layoutWarnings, type WeekLayout } from "@/lib/coach/week-layout";
 import { logWarnings, type WorkoutLog } from "@/lib/coach/workout-log";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
@@ -221,12 +222,17 @@ export const toldRuns: ToldRun[] = [
   { date: "2026-12-05", text: "9 km conversational" },
 ];
 
-const WEEK_WARNINGS = [
-  "Strength: 120 min laid out, and the plan has 150 min this week.",
-  "The week comes to 345 min, 1.3 times the biggest of the last 8 weeks, 265 min. Coaches build about 10% a week. Reason: The last two weeks were cut short by travel.",
-  "Running: 90 min, against your longest of 45 min in the last 30 days. Coaches add 15 to 20 min at a time. No reason given.",
-  "Bench press 100 kg, over the 95 kg it was last taken to while its sets have been falling. Coaches hold a lift whose sets are falling. No reason given.",
+/** What the athlete's record shows: eight weeks of training, the biggest 265 minutes, a lighter one among them, and one 25-minute run. */
+const WEEK_RECORD: HistorySession[] = [
+  ...[220, 240, 150, 250, 265, 230, 245, 235].flatMap((minutes, index): HistorySession[] =>
+    [0, 2, 4].map((offset) => ({ day: ymdOf(FIRST_WEEK - (8 - index) * 7 * 86_400_000 + offset * 86_400_000), modality: "strength", minutes: minutes / 3 }))),
+  { day: ymdOf(FIRST_WEEK - 10 * 86_400_000), modality: "run", minutes: 25 },
 ];
+
+/** What the checks say of the week of 30 November, as the code writes it: the athlete's own figures, and the coach's reason for the week that is bigger than the athlete's record. */
+const WEEK_WARNINGS = layoutWarnings(weekLayout(false, false), {
+  planned: { strength: 150, run: 45, hyrox: 60, swim: 40, bike: 70 }, externalRuns: false, history: WEEK_RECORD, fallingLifts: { "bench-press-flat": 75 }, weekStart: "2026-11-30", today: TODAY,
+}, [{ guideline: "week-rise", why: "The last two weeks were cut short by travel." }]);
 
 /** The block the week of 30 November is the first of: three build weeks and a lighter one from the season, what the coach said rises, and the lifts of the week's strength sessions. */
 export const weekBlock: Block = {
@@ -248,17 +254,17 @@ const WHY_REASONS = [
 ];
 
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false, block = false, why = false): WeekLayoutView =>
-  weekLayoutView(why ? { ...weekLayout(held, swimPlan), reasons: WHY_REASONS } : weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}), ...(why ? { why: weekWhyFixture } : {}), ...(swimPlan ? { swim: swimPlanFixture(status === "accepted" ? "accepted" : "open") } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+  weekLayoutView(why ? { ...weekLayout(held, swimPlan), reasons: WHY_REASONS } : weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, planned: 360, schedule: { today: TODAY }, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}), ...(why ? { why: weekWhyFixture } : {}), ...(swimPlan ? { swim: swimPlanFixture(status === "accepted" ? "accepted" : "open") } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 /** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
 export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {
   const [, tuesday] = weekLayoutFixture().days;
   return { revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "0b1f5a76-5d4e-4a3b-8f33-2f0c1c1d5a10", overlaps: [{ date: tuesday!.date, title: "Easy swim" }] };
 };
-/** What accepting the week added to the plan: its strength and HYROX sessions and its ride, and not the runs and swims. */
+/** What accepting the week added to the schedule: its strength and HYROX sessions and its ride, and not the run, the swim and the mobility session, which have no exercises to run. */
 export const weekWrittenFixture = (): NonNullable<WeekLayoutView["written"]> => ({
-  added: [{ date: "2026-12-03", title: "Strength" }, { date: "2026-12-05", title: "HYROX" }, { date: "2026-12-06", title: "Long ride" }],
-  notAdded: [{ modality: "run", count: 2 }, { modality: "swim", count: 1 }],
+  added: [{ date: "2026-11-30", title: "Upper body strength" }, { date: "2026-12-03", title: "Lower body strength" }, { date: "2026-12-05", title: "HYROX stations" }, { date: "2026-12-06", title: "Long ride" }],
+  notAdded: [{ modality: "run", count: 1 }, { modality: "swim", count: 1 }, { modality: "mobility", count: 1 }],
 });
 
 const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES };
