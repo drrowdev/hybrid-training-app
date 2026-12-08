@@ -7,12 +7,12 @@ export const SWIM_PLAN_ID = "00000000-0000-4000-8000-0000000000a1";
 /**
  * The rows of an athlete's swimming plan as their export holds them: the plan and its workouts, as the swimming module's own generator wrote them. `weekdays` are the days the module swims on, 0 for Sunday to 6 for Saturday.
  */
-export function swimPlanRows(options: { start: string; weeks?: number; weekdays?: number[]; status?: string; budget?: number; unit?: "m" | "yd"; endsOn?: string; planId?: string }) {
+export function swimPlanRows(options: { start: string; weeks?: number; weekdays?: number[]; status?: string; budget?: number; unit?: "m" | "yd"; endsOn?: string; planId?: string; poolM?: number }) {
   const weeks = options.weeks ?? 2;
   const weekdays = options.weekdays ?? [2, 5];
   const planId = options.planId ?? SWIM_PLAN_ID;
   const setup: SwimSetup = {
-    goal: "technique_base", experience: "recreational", course: { numerator: 25, denominator: 1, unit: options.unit ?? "m" },
+    goal: "technique_base", experience: "recreational", course: { numerator: options.poolM ?? 25, denominator: 1, unit: options.unit ?? "m" },
     knownStrokes: ["freestyle", "backstroke"], equipment: ["kickboard", "pull_buoy"], recentComfortableLengths: 24, sessionBudgetMinutes: options.budget ?? 45,
   };
   const generated = generateSwimPlan({ setup, calibration: null, weeks: standaloneWeekRequests(options.start, weeks, weekdays) });

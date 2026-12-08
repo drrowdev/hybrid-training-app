@@ -18,6 +18,9 @@ const median = (values: readonly number[]): number | null => {
 export const POOL_METRES = { min: 10, max: 100 } as const;
 export const YARD_POOL_M = 22.86;
 
+/** A pool's length as it is said: "25 m", "50 m", "25 yd" for the length the watch gives a 25-yard pool. */
+export const poolLabel = (metres: number): string => (Math.abs(metres - YARD_POOL_M) < 0.15 ? "25 yd" : `${metres} m`);
+
 export type SwimWeek = {
   weekStart: string;
   swims: number;
@@ -143,6 +146,35 @@ function latestPoolSwim(raw: Record<string, unknown>, rules?: readonly WatchRule
 /** The pool the athlete swims in now: the pool of the latest pool swim that recorded its length, in metres. Null when no pool swim did. */
 export function currentPoolFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[]): number | null {
   return latestPoolSwim(raw, rules)?.poolLengthM ?? null;
+}
+
+/**
+ * The pool a swimming plan was written for, in metres, from the course its setup holds. Null when it holds none, or not a length a pool has. A pool in yards is given in metres, the length the watch gives a 25-yard pool.
+ */
+export function planPoolM(plan: Record<string, unknown>): number | null {
+  const definition = isRow(plan["definition"]) ? plan["definition"] : {};
+  const setup = isRow(definition["setup"]) ? definition["setup"] : {};
+  const course = isRow(setup["course"]) ? setup["course"] : null;
+  const numerator = course ? num(course, "numerator") : null;
+  const denominator = course ? num(course, "denominator") : null;
+  if (!course || numerator === null || denominator === null || denominator <= 0) return null;
+  const length = (numerator / denominator) * (course["unit"] === "yd" ? 0.9144 : course["unit"] === "m" ? 1 : NaN);
+  return Number.isFinite(length) && length >= POOL_METRES.min && length <= POOL_METRES.max ? Math.round(length * 100) / 100 : null;
+}
+
+/** Whether two pools are of different lengths: a 25-yard pool as the watch gives it and one a hundredth off are the same pool. */
+export const poolsDiffer = (a: number, b: number): boolean => Math.abs(a - b) > 0.15;
+
+/** The shape of a swimming plan as it stands: the days it swims on (0 is Sunday), the longest a swim is held to, and what it is for, as its setup holds them. */
+export function planShapeOf(plan: Record<string, unknown>): { weekdays: number[]; sessionMinutes: number | null; goal: string | null } {
+  const definition = isRow(plan["definition"]) ? plan["definition"] : {};
+  const setup = isRow(definition["setup"]) ? definition["setup"] : {};
+  const schedule = isRow(definition["schedule"]) ? definition["schedule"] : {};
+  return {
+    weekdays: Array.isArray(schedule["weekdays"]) ? schedule["weekdays"].filter((day): day is number => typeof day === "number") : [],
+    sessionMinutes: num(setup, "sessionBudgetMinutes"),
+    goal: text(setup, "goal"),
+  };
 }
 
 /**

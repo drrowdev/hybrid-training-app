@@ -18,7 +18,7 @@ import { basisOf } from "./reply";
 import type { ReplyStore, StoredSwimPlan } from "./reply-store";
 import { BLOCK_REPEATS_SAYS, checkSwimBlock, COACH_SWIM_WRITER, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimBlockRetryTask, SWIM_BLOCK_SYSTEM, SWIM_BLOCK_TASK, type BlockCheck } from "./swim-block";
 import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, type SwimForm } from "./swim-choice";
-import { poolToPlanFor, recentSwimsFromExport, swimFromExport, YARD_POOL_M } from "./swim-facts";
+import { planPoolM, planShapeOf, poolLabel, poolToPlanFor, poolsDiffer, recentSwimsFromExport, swimFromExport, YARD_POOL_M } from "./swim-facts";
 import { statedTexts } from "./swim-stated";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
@@ -58,8 +58,9 @@ const MIN_PLAN_WEEKS = SWIM_WEEKS.min;
 /** The least time left for the coach to write the weeks of swims, and for it to write them again when the first answer cannot be used. */
 const MIN_BLOCK_MS = 40_000;
 const RETRY_BLOCK_MS = 60_000;
-const poolLabel = (metres: number): string => (metres === 25 ? "25 m" : metres === 50 ? "50 m" : Math.abs(metres - YARD_POOL_M) < 0.15 ? "25 yd" : `${metres} m`);
 const askedBefore = (kept: readonly { ask: readonly string[] }[]): string[] => kept.filter((entry) => entry.ask.length > 0).at(-1)?.ask.slice() ?? [];
+/** The athlete's active plan the new one takes the place of: one that is over, or one that is running and was written for another pool (`poolM`, with its shape and the day it started). */
+type Replacing = { id: string; endedOn: string; poolM?: number; shape?: ReturnType<typeof planShapeOf>; startedOn?: string };
 
 /**
  * Sets up a swimming plan for the athlete the store is for and keeps it for them to accept or decline, or keeps the questions it needs answered first. The coach decides what is the head coach's to decide: the days, the weeks, what the swimming is for and
@@ -96,10 +97,17 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const maxWeeks = Math.min(SWIM_WEEKS.max, weeks.length);
   if (maxWeeks < MIN_PLAN_WEEKS) return { status: 200, body: { kind: "stopped", reason: "no_season" } };
   if (weeks.slice(0, maxWeeks).every((week) => (week.minutes.swim ?? 0) === 0)) return { status: 200, body: { kind: "stopped", reason: "no_swim" } };
-  // The module holds one active swimming plan at a time. One that has not ended is the athlete's. One that is over and was never finished, which the module does not do on its own, is replaced by the plan the athlete accepts, as the module's own replacing does.
+  // The module holds one active swimming plan at a time. One that has not ended is the athlete's, unless it was written for a pool other than the one they have told the coach they swim in now: the swims are written again for that pool and replace it. One that is over
+  // and was never finished, which the module does not do on its own, is replaced by the plan the athlete accepts, as the module's own replacing does.
+  const rules = watchRulesFromIntake(state.intake);
   const planned = Array.isArray(exported.payload["swim_plans"]) ? (exported.payload["swim_plans"] as Record<string, unknown>[]) : [];
   const active = planned.find((plan) => plan["status"] === "active");
-  const replacing = active && typeof active["ends_on"] === "string" && active["ends_on"] < today && typeof active["id"] === "string" ? { id: active["id"], endedOn: active["ends_on"] } : null;
+  const activeId = active && typeof active["id"] === "string" ? active["id"] : null;
+  const activeEnds = active && typeof active["ends_on"] === "string" ? active["ends_on"] : null;
+  const statedPool = poolToPlanFor(exported.payload, state.intake, rules);
+  const activePool = active ? planPoolM(active) : null;
+  const poolMoved = activePool !== null && statedPool?.basis === "stated" && poolsDiffer(activePool, statedPool.poolM);
+  const replacing: Replacing | null = activeId && activeEnds ? (activeEnds < today ? { id: activeId, endedOn: activeEnds } : poolMoved ? { id: activeId, endedOn: activeEnds, poolM: activePool, shape: planShapeOf(active!), startedOn: typeof active!["started_on"] === "string" ? (active!["started_on"] as string) : today } : null) : null;
   if (active && !replacing) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
 
   const basis = basisOf(head.id, state.intake);
@@ -130,10 +138,11 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     }
   }
   const raw = exported.payload;
-  const rules = watchRulesFromIntake(state.intake);
   const pool = poolToPlanFor(raw, state.intake, rules);
   if (pool === null) return { status: 200, body: { kind: "stopped", reason: "no_pool" } };
   const poolM = pool.poolM;
+  // A plan that is running is replaced only for the pool they said: where the watch has since recorded another, the pool is the watch's and the plan is theirs as it stands.
+  if (replacing?.poolM !== undefined && !(pool.basis === "stated" && poolsDiffer(replacing.poolM, poolM))) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
   // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is said before anything is asked.
   if (Math.abs(poolM - YARD_POOL_M) < 0.15 || poolCourseOf(poolM) === null) return { status: 200, body: { kind: "stopped", reason: "yard_pool" } };
   const left = REQUEST_BUDGET_MS - (Date.now() - started);
@@ -149,8 +158,9 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const sessions = fusedSessionsWithSources(raw, rules);
   const conversation = await conversationFor(deps.store, deps.replies, deps.timezone);
   const memory = intakeToLedger(state.intake, today);
-  // What they answered the coach and wrote to it lately is theirs too, and is read for the same facts as what they put in their intake. When it cannot be read the plan is made from the rest.
-  const said = await deps.replies.replies(`${addDaysToYmd(today, -SAID_DAYS)}T00:00:00Z`, SAID_READ).catch(() => []);
+  // What they answered the coach and wrote to it lately is theirs too, and is read for the same facts as what they put in their intake. A plan being replaced was set up from what they said when it began, so it is read back to then. When it cannot be read the plan is made from the rest.
+  const saidDays = Math.max(SAID_DAYS, replacing?.startedOn ? Math.ceil((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${replacing.startedOn}T00:00:00Z`)) / 86_400_000) + 1 : 0);
+  const said = await deps.replies.replies(`${addDaysToYmd(today, -saidDays)}T00:00:00Z`, SAID_READ).catch(() => []);
   const texts = [...statedTexts(memory, today), ...said.map((reply) => reply.text)];
   // What they wrote after the coach first asked them, since the last plan it made, is read as the answer to it: the questions are put again when something is still missing, and what they answered stands.
   const sincePlan = kept.slice(kept.map((entry) => entry.plan !== null).lastIndexOf(true) + 1).find((entry) => entry.plan === null);
@@ -169,6 +179,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       today, start, maxWeeks, skeleton, recent, poolM, unavailable: athlete.unavailable, sessionLimits: athlete.sessionLimits,
       ...(externalRuns ? { held } : {}),
       program: programDaysFromExport(raw, start), usualDays: usualTrainingDays(sessions, start), conversation, asked: askedBefore(kept),
+      ...(replacing?.poolM !== undefined && replacing.shape ? { replacing: { poolM: replacing.poolM, endsOn: replacing.endedOn, weekdays: replacing.shape.weekdays, sessionMinutes: replacing.shape.sessionMinutes, goal: replacing.shape.goal } } : {}),
       ...(garminEndsOn ? { garminEndsOn } : {}),
 
     }),
@@ -315,7 +326,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       form, start, weekdays: choice.weekdays, sessionMinutes: choice.sessionMinutes, weeks: written.course.weeks.length, goal: choice.goal,
       setup: setupFactsOf(facts, poolLabel, pool.basis), preview, digest: previewDigestOf(preview), reasons: written.reasons, notes: written.notes,
       smaller: smallerThanRecent(preview, recent?.medianMetres ?? null), unmatched, generator: COACH_SWIM_WRITER,
-      ...(replacing ? { replaces: { endedOn: replacing.endedOn } } : {}),
+      ...(replacing ? { replaces: { endedOn: replacing.endedOn, ...(replacing.poolM !== undefined ? { poolM: replacing.poolM } : {}) } } : {}),
     };
     const stored = await deps.replies.keepSwim({ basis, plan, costUsd: spent() });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };

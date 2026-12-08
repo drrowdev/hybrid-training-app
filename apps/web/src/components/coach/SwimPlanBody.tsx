@@ -22,7 +22,7 @@ function openableKeys(swim: SwimPlanView): string[] {
  * What the swimming plan rests on and what it holds: each fact it rests on and where it comes from, the weeks of swims, the reasons the coach gave and where the plan differs from what the athlete said. The first week is open and the rest are closed;
  * a swim opens to its lines, one at a time or all together, and `defaultOpen` starts them all open. It is drawn in the swim plan's card and in the week's card that the plan is the swims of.
  */
-export function SwimPlanBody({ swim, defaultOpen = false }: { swim: SwimPlanView; defaultOpen?: boolean }): ReactElement {
+export function SwimPlanBody({ swim, defaultOpen = false, showReplaces = true }: { swim: SwimPlanView; defaultOpen?: boolean; showReplaces?: boolean }): ReactElement {
   const keys = openableKeys(swim);
   const first: ReadonlySet<string> = new Set(swim.weeks.length > 0 ? [weekKey(0)] : []);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(defaultOpen ? keys : first));
@@ -119,7 +119,7 @@ export function SwimPlanBody({ swim, defaultOpen = false }: { swim: SwimPlanView
           ))}
         </ul>
       )}
-      {swim.replaces && <p className={styles.replaces} data-testid="coach-swim-replaces">{swim.replaces}</p>}
+      {swim.replaces && showReplaces && <p className={styles.replaces} data-testid="coach-swim-replaces">{swim.replaces}</p>}
       {swim.sameDay.length > 0 && (
         <div className={styles.same} data-testid="coach-swim-same-day">
           <p>Already planned on these days:</p>

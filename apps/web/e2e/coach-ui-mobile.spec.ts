@@ -430,6 +430,18 @@ test.describe("@mobile coach page", () => {
     await until(() => send.click(), () => expect(ask).toHaveCount(0, { timeout: 1_000 }));
   });
 
+  test("the offer to write the swims again reads on a phone: nothing runs off the side, and both buttons can be hit with a thumb above the composer and the tab bar", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-offer`);
+    const offer = page.getByTestId("coach-swim-offer");
+    await expect(offer).toBeVisible();
+    await expect(async () => expect(await faults(page, "coach-swim-offer")).toEqual([])).toPass({ timeout: 5_000 });
+    for (const id of ["coach-swim-offer-write", "coach-swim-offer-not-now"]) {
+      const button = offer.getByTestId(id);
+      await button.scrollIntoViewIfNeeded();
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    }
+  });
+
   test("the week's button and the note's sit in one row on a small phone, and the week it makes holds the swim plan, which opens without running off the side", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto(`${PREVIEW}?state=plan-swim`);

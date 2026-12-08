@@ -1136,6 +1136,15 @@ describe("CoachLive", () => {
     expect(own).not.toContain("coach-swim-form");
   });
 
+  it("shows the offer to write the swims again for the pool they swim in now, with both pools and a way to say not now", () => {
+    const html = live({ thread: [{ kind: "swim-offer", id: "swim-offer", offer: { was: "50 m", now: "25 m" } }] });
+    expect(html).toContain('data-testid="coach-swim-offer"');
+    expect(html).toContain("written for a 50 m pool");
+    expect(html).toContain("Write the swims for 25 m");
+    expect(html).toContain('data-testid="coach-swim-offer-not-now"');
+    expect(live()).not.toContain("coach-swim-offer");
+  });
+
   it("shows a change from what was kept, open to apply, and one that was applied without the choice", () => {
     const open = live({ thread: [{ kind: "preview", id: "p1", preview: { ...previewView("travel"), status: "open" } }] });
     expect(open).toContain('data-testid="coach-apply"');

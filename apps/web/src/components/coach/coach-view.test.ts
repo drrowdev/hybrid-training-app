@@ -417,6 +417,11 @@ describe("the swimming plan as the card shows it", () => {
     expect(view({ replaces: { endedOn: "2026-11-29" } }).replaces).toBe("Replaces your swim plan that ended 11-29.");
   });
 
+  it("says that accepting the plan replaces the swim plan that is running, with the pool it was written for, and not a day it ended", () => {
+    expect(view({ replaces: { endedOn: "2026-12-20", poolM: 50 } }).replaces).toBe("Replaces your swim plan for a 50 m pool.");
+    expect(view({ replaces: { endedOn: "2026-12-20", poolM: 22.86 } }).replaces).toBe("Replaces your swim plan for a 25 yd pool.");
+  });
+
   it("carries the reasons, the figures that matched nothing and the status as they are, apart from the plan it was made from", () => {
     const stored = plan({ reasons: ["One.", "Two."], unmatched: ["1500 m"] });
     const out = swimPlanView(stored, "accepted", day);

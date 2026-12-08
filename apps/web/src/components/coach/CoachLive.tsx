@@ -9,7 +9,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, editOutcomeOf, outcomeOf, planTheWeek, replyOutcomeOf, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
+import { applyOutcomeOf, editOutcomeOf, outcomeOf, planTheWeek, replyOutcomeOf, SWIM_OFFER_ID, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
 import type { SwimAnswer } from "@/lib/coach/swim-questions";
 import { liveThread, type LiveNotice } from "./live-thread";
 
@@ -107,6 +107,17 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     if (outcome.refresh) refresh();
   };
 
+  // The swims are written again for the pool the athlete has said they swim in now. They are the week's swims, so they are asked for first and the week is laid out around them, as when the week is planned with no swimming plan: the athlete accepts them in the week's card.
+  const planSwim = async (): Promise<void> => {
+    if (busy || planning || model.writing) return;
+    setPlanning(true);
+    setNotice(null);
+    const outcome = await planTheWeek({ swimFirst: true, resumes: model.resumes, post });
+    setPlanning(false);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.refresh) refresh();
+  };
+
   // The newest note's questions are the ones that can be answered, and the question quoted is the one the server kept.
   const questionText = (questionId: string | null): string | null => {
     const latest = model.thread.find((item) => item.kind === "note");
@@ -199,6 +210,8 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
 
   const notNow = (proposalId: string): void => {
     setClosed((current) => new Map(current).set(proposalId, "dismissed"));
+    // The offer to write the swims again was never kept, so there is nothing to save: it is put away until the page is opened again.
+    if (proposalId === SWIM_OFFER_ID) return;
     dismissCoachReply(proposalId).then(refresh, () => {
       setClosed((current) => { const next = new Map(current); next.delete(proposalId); return next; });
       say("warn", "Couldn't save that. Try again.");
@@ -232,6 +245,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onSwimEffortSkip: (planId, week) => swimProgression(swimProgressionRequestOf({ action: "skip", planId, week })),
         onSwimDecide: (planId, proposalId, choice) => swimProgression(swimProgressionRequestOf({ action: choice, planId, proposalId })),
         onSwimAnswer: swimAnswer,
+        onPlanSwim: planSwim,
         onDismissSuggestion: (noteId) => {
           setDismissed((current) => new Set(current).add(noteId));
           void dismissCoachSuggestion(noteId);

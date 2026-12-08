@@ -9,6 +9,7 @@ import type { SavedWatch, StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimResultCandidate } from "@/lib/coach/swim-result-match";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
 import { SWIM_FIELD_OF, type SwimField } from "@/lib/coach/swim-questions";
+import { poolLabel } from "@/lib/coach/swim-facts";
 import type { Block } from "@/lib/coach/block";
 import { formatSwimTime } from "@/lib/swim/time";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
@@ -662,6 +663,7 @@ export type ThreadItem =
   | { kind: "week"; id: string; week: WeekLayoutView }
   | { kind: "swim"; id: string; swim: SwimPlanView }
   | { kind: "swim-ask"; id: string; ask: SwimAskView }
+  | { kind: "swim-offer"; id: string; offer: SwimOfferView }
   | { kind: "swim-result"; id: string; result: SwimResultView }
   | { kind: "swim-progression"; id: string; progression: SwimProgressionView }
   | { kind: "log"; id: string; log: WorkoutLogView }
@@ -682,7 +684,7 @@ export type SwimPlanView = {
   weeks: SwimWeekView[];
   /** What the athlete has planned on the days the plan swims on: the card says so, and accepting means both. */
   sameDay: { dateLabel: string; title: string }[];
-  /** Said when accepting the plan replaces the athlete's swimming plan that is over and was never finished. */
+  /** Said when accepting the plan replaces the athlete's swimming plan: one that is over and was never finished, or one that is running and was written for another pool. */
   replaces: string | null;
   reasons: string[];
   /** Where the plan differs from what the athlete said or the season holds, each a line with its figures; the plan is not refused for them. */
@@ -694,6 +696,10 @@ export type SwimPlanView = {
 };
 /** What the coach asked the athlete instead of proposing a plan: the questions about how they swim are answered in one form, and any other is answered in their own words. */
 export type SwimAskView = { questions: { id: string; text: string; field?: SwimField }[]; status: "open" };
+/** The offer to write the swims again, when the pool the athlete said they swim in now is not the pool their running swim plan was written for: both pools as they are said. */
+export type SwimOfferView = { was: string; now: string };
+/** The id of the offer in the thread: it is made by the page and is no proposal that was kept. */
+export const SWIM_OFFER_ID = "swim-offer";
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const FACT_QUOTE_CHARS = 90;
@@ -721,7 +727,7 @@ export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"
       swims: week.swims.map((swim) => ({ date: swim.date, dateLabel: `${weekdayOf(swim.date)} ${day(swim.date)}`, title: swim.title, total: swim.total, lines: [...swim.lines], about: swim.minutes ? `about ${Math.max(5, Math.round(swim.minutes / 5) * 5)} min` : null })),
     })),
     sameDay: plan.preview.sameDay.map((entry) => ({ dateLabel: `${weekdayOf(entry.date)} ${day(entry.date)}`, title: entry.title })),
-    replaces: plan.replaces ? `Replaces your swim plan that ended ${day(plan.replaces.endedOn)}.` : null,
+    replaces: plan.replaces ? (plan.replaces.poolM !== undefined ? `Replaces your swim plan for a ${poolLabel(plan.replaces.poolM)} pool.` : `Replaces your swim plan that ended ${day(plan.replaces.endedOn)}.`) : null,
     reasons: [...plan.reasons],
     notes,
     unmatched: [...plan.unmatched],

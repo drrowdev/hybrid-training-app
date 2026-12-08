@@ -831,6 +831,31 @@ describe("the coach's swimming plan, on the page", () => {
       expect(can([today])).toBe(false);
     });
 
+    it("offers the swims written again for the pool the athlete said they swim in, when the swimming plan they have running was written for another, and for no other reason: varying only the pools, and where the swims cannot be asked for", async () => {
+      const offer = (over: Partial<CoachPageInput> = {}, swimProposals: StoredSwimProposal[] = []) => page(swimProposals, { swimPlanActive: true, swimPoolMoved: { was: 50, now: 25 }, ...over }).thread.find((item) => item.kind === "swim-offer");
+      expect(offer()).toMatchObject({ offer: { was: "50 m", now: "25 m" } });
+      // A running plan that stands is asked for again only for another pool: its pool is the pool they swim in, or nothing is known of it.
+      expect(page([], { swimPlanActive: true, swimPoolMoved: { was: 50, now: 25 } }).canPlanSwim).toBe(true);
+      expect(page([], { swimPlanActive: true, swimPoolMoved: null }).canPlanSwim).toBe(false);
+      expect(offer({ swimPoolMoved: null })).toBeUndefined();
+      // Held out of the pools above: a plan in yards, and a pool in thirds of a hundred.
+      expect(offer({ swimPoolMoved: { was: 22.86, now: 33.33 } })).toMatchObject({ offer: { was: "25 yd", now: "33.33 m" } });
+      // Where the swims cannot be asked for, or are asked for already, nothing is offered.
+      expect(offer({ swimWritable: false })).toBeUndefined();
+      expect(offer({ swimPlanAvailable: false })).toBeUndefined();
+      expect(offer({ state: { roadmap: roadmap(), shared: false } })).toBeUndefined();
+      expect(offer({ state: { roadmap: swimless(), shared: true } })).toBeUndefined();
+    });
+
+    it("offers it where the week can be laid out, since the swims are the week's and are accepted with it", () => {
+      const WEEK = "2027-01-18";
+      const layout: WeekLayout = { weekStart: WEEK, reasons: ["One."], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } };
+      const open: StoredWeekProposal = { id: "w1", createdAt: "2027-01-17T19:10:00Z", status: "pending", basis: "r1:2027-01-18", weekStart: WEEK, layout, warnings: [], unmatched: [], because: {}, lastDone: {}, detail: true };
+      const make = (weekProposals: StoredWeekProposal[]) => page([], { swimPlanActive: true, swimPoolMoved: { was: 50, now: 25 }, conversation: { replies: [], proposals: [], nothings: [], weekProposals } }).thread.some((item) => item.kind === "swim-offer");
+      expect(make([])).toBe(true);
+      expect(make([open])).toBe(false);
+    });
+
     it("cannot when the athlete has a swimming plan, when the coach is off, with no season, or with no swimming in the weeks ahead: varying one input each", () => {
       expect(can([], { swimPlanActive: true })).toBe(false);
       expect(can([], { state: { roadmap: roadmap(), shared: false } })).toBe(false);

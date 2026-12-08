@@ -33,6 +33,8 @@ export function liveThread(base: readonly ThreadItem[], state: LiveState): Threa
     if (item.kind === "log") return closed === "returned" && (item.log.status === "saved" || item.log.status === "removed");
     if (item.kind === "week") return (closed === "returned" || closed === "undone") && item.week.status === "accepted";
     if (item.kind === "swim") return (closed === "returned" || closed === "undone") && item.swim.status === "accepted";
+    // The offer to write the swims again is the page's and not a proposal that was kept: it is gone once the athlete says not now.
+    if (item.kind === "swim-offer") return closed === "dismissed";
     return false;
   };
   const shown = base.filter((item) => !away(item)).map((item): ThreadItem => {

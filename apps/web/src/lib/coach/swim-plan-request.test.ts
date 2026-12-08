@@ -30,6 +30,8 @@ const KNOWN = [FOUR_HUNDRED, STROKES, GEAR, LEVEL];
 /** The words that say how they swim apart from how far: what a test that varies the distance holds still. */
 const THE_REST = [STROKES, GEAR, LEVEL];
 const said = (...texts: string[]) => ({ ...intake, goals: { ...(intake["goals"] as Record<string, unknown>), constraints: texts.map((text) => ({ text, provenance: "reported" })) } });
+/** What the athlete said about the pool they swim in, with all they have said about how they swim. */
+const statedPool = (lengthM: number, reportedOn: string, over: Record<string, unknown> = {}) => ({ ...said(...KNOWN), swimming: { pool: { value: `${lengthM} m`, lengthM, provenance: "reported", reportedOn, ...over } } });
 /** The watch's record of one pool swim a few days before the export, in a pool of the length given in centimetres. */
 const pool = (centimetres: number) => ({
   ...raw,
@@ -157,6 +159,45 @@ describe("setting up a swimming plan on request", () => {
       const rows = swimPlanRows({ start: "2027-01-11", weeks: 2, endsOn: "2027-01-16" });
       await stoppedFor(await setup({ export: { ...pool(2500), swim_plans: [{ ...rows.swim_plans[0], id: undefined }], swim_workouts: [] } }), "has_plan");
       await stoppedFor(await setup({ export: { ...pool(2500), swim_plans: [{ ...rows.swim_plans[0], ends_on: undefined }], swim_workouts: [] } }), "has_plan");
+    });
+
+    describe("a swimming plan that is running, written for another pool than the one they said they swim in now", () => {
+      const running = (over: Partial<Parameters<typeof swimPlanRows>[0]> = {}) => swimPlanRows({ start: "2027-01-11", weeks: 2, ...over });
+      /** The pool they said on the 17th, with the watch's last swim (the 12th, in 50 m) before it. */
+      const told = (lengthM: number) => statedPool(lengthM, "2027-01-17");
+
+      it("is replaced by swims written for that pool, which the card says, with what the plan being replaced is given to the coach; varying only the pool they said, the same pool as the plan's is no reason to replace it", async () => {
+        const moved = await setup({ intake: told(25), export: { ...pool(5000), ...running({ poolM: 50 }) } });
+        expect(await swimPlanRequest(moved.deps)).toEqual({ status: 200, body: { kind: "made" } });
+        expect(itemOf(moved.tables).plan).toMatchObject({ form: { pool: "25m", replacePlanId: SWIM_PLAN_ID }, replaces: { endedOn: "2027-01-24", poolM: 50 } });
+        expect(moved.previewSwim).toHaveBeenCalledWith(expect.objectContaining({ replacePlanId: SWIM_PLAN_ID }));
+        expect(moved.swimOf()).toMatchObject({ poolM: 25, replacing: { poolM: 50, endsOn: "2027-01-24", weekdays: [2, 5], sessionMinutes: 45 } });
+        const same = await setup({ intake: told(50), export: { ...pool(5000), ...running({ poolM: 50 }) } });
+        expect(await swimPlanRequest(same.deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "has_plan" } });
+        expect(same.calls).toHaveLength(0);
+      });
+
+      it("is replaced for a pool in another length than a plan in yards was written for, and not for a swim of the watch's in another pool: only what they said moves a plan they have", async () => {
+        // Held out of what the first case was made from: a plan in yards, and a pool said in metres.
+        const yards = await setup({ intake: told(25), export: { ...pool(5000), ...running({ unit: "yd" }) } });
+        expect(await swimPlanRequest(yards.deps)).toEqual({ status: 200, body: { kind: "made" } });
+        expect(itemOf(yards.tables).plan).toMatchObject({ replaces: { poolM: 22.86 } });
+        // With nothing said, the watch's 50 m swim does not take a plan in 25 m away.
+        const watch = await setup({ export: { ...pool(5000), ...running({ poolM: 25 }) } });
+        expect(await swimPlanRequest(watch.deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "has_plan" } });
+        // What they said is overtaken by a swim of the watch's after it, in another length: the pool is the watch's, and the plan is theirs as it stands.
+        const overtaken = await setup({ intake: statedPool(25, "2027-01-10"), export: { ...pool(5000), ...running({ poolM: 50 }) } });
+        expect(await swimPlanRequest(overtaken.deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "has_plan" } });
+        expect(overtaken.calls).toHaveLength(0);
+      });
+
+      it("reads what they said about how they swim back to the day the plan began, so that the facts they gave then are not asked for again", async () => {
+        const context = await setup({ intake: told(25), export: { ...pool(5000), ...running({ poolM: 50, start: "2026-10-12", weeks: 16 }) } });
+        const read = vi.spyOn(context.replies, "replies");
+        await swimPlanRequest(context.deps);
+        const from = read.mock.calls[0]![0];
+        expect(from <= "2026-10-12T00:00:00Z").toBe(true);
+      });
     });
 
     it("has data that could not be freshened, and makes the plan from what is stored, telling the coach where the watch's record ends", async () => {
@@ -782,7 +823,7 @@ describe("setting up a swimming plan on request", () => {
   });
 
   it("is made for the pool the athlete said they swim in, when the watch has none or records another from before they said it, and for the watch's pool when it recorded a swim after they said it: varying only what they said (DC-K4)", async () => {
-    const stated = (lengthM: number, reportedOn: string, over: Record<string, unknown> = {}) => ({ ...said(...KNOWN), swimming: { pool: { value: `${lengthM} m`, lengthM, provenance: "reported", reportedOn, ...over } } });
+    const stated = statedPool;
     const old = { ...raw, garmin_activities: (raw["garmin_activities"] as Record<string, unknown>[]).filter((activity) => !String(activity["sport"]).includes("swim")) };
     const poolOf = (made: Awaited<ReturnType<typeof setup>>) => ({ form: itemOf(made.tables).plan!.form, fact: itemOf(made.tables).plan!.setup.find((entry) => entry.label === "Pool") });
     // No pool swim on the watch: without what they said there is no pool, and with it the plan is for that pool.
