@@ -2,7 +2,8 @@ import { isRunId } from "./ids";
 import type { ReplyDeps, ReplyRequest } from "./reply-request";
 import type { StoredLogProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
 import type { SwimRemover } from "./swim-writer";
-import { undoneState } from "./undo";
+import type { InjuryWriter } from "./injury-writer";
+import { changesState, undoneState } from "./undo";
 import type { WeekRemover } from "./week-write";
 
 export type UndoDeps = Pick<ReplyDeps, "store" | "replies"> & {
@@ -12,6 +13,8 @@ export type UndoDeps = Pick<ReplyDeps, "store" | "replies"> & {
   weeks?: WeekRemover;
   /** Takes an accepted swimming plan back with the swimming module's own action. Absent where plans are not written. */
   swims?: SwimRemover;
+  /** Takes what a change put on their injuries list back off it. */
+  injuries?: InjuryWriter;
 };
 
 const reply = (status: number, kind: string, more: Record<string, unknown> = {}): ReplyRequest => ({ status, body: { kind, ...more } });
@@ -127,10 +130,19 @@ export async function undoRequest(deps: UndoDeps, body: unknown): Promise<ReplyR
     if (await deps.replies.wasUndone(id)) return reply(200, "undone");
     const state = await deps.store.state();
     if (!state?.updatedAt) return reply(404, "no_coach");
-    const back = undoneState({ intake: state.intake, roadmap: state.roadmap }, undo.plan);
+    const moves = changesState(undo.plan);
+    const back = moves ? undoneState({ intake: state.intake, roadmap: state.roadmap }, undo.plan) : { intake: state.intake, roadmap: state.roadmap };
     if (!back) return reply(200, "changed");
-    const kept = await deps.replies.keepTold({ intake: back.intake, roadmap: back.roadmap, expectedUpdatedAt: state.updatedAt });
-    if (!kept) return reply(200, "changed");
+    // What the change put on their injuries list comes off it first, while the injuries are as the change left them: one the athlete has resolved or set to something else since is theirs and is not put back.
+    if (undo.plan.limitations) {
+      const put = deps.injuries ? await deps.injuries.undo(undo.plan.limitations) : null;
+      if (put?.status === "changed") return reply(200, "changed");
+      if (put?.status !== "undone") return reply(503, "failed", { code: "not_kept" });
+    }
+    if (moves) {
+      const kept = await deps.replies.keepTold({ intake: back.intake, roadmap: back.roadmap, expectedUpdatedAt: state.updatedAt });
+      if (!kept) return reply(200, "changed");
+    }
     await deps.replies.keepUndone({ proposalId: id, statementId: undo.statementId, sessionId: null }).catch(() => undefined);
     return reply(200, "undone");
   } catch {

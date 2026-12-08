@@ -18,8 +18,10 @@ import { redrawSeason, type Redraw } from "./season-redraw";
 import { CHECK_REASON, redrawFacts, scopeLine, stateWith } from "./season-state";
 import { seedCatalog } from "./seed-catalog";
 import { catalogLines, type CatalogMovement } from "./session-parts";
-import { applyTell, compareSkeletons, TellError, warningsOf, type Tell } from "./tell";
+import { applyTell, compareSkeletons, isRecordTell, TellError, warningsOf, type Tell } from "./tell";
 import { parseTells, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
+import { activeInjuriesOf, injuryName, injuryReach, injuryRef, type ActiveInjury } from "./injuries";
+import { statedPoolFromIntake } from "./swim-facts";
 import type { EarlierWords } from "./earlier";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 
@@ -90,6 +92,8 @@ export type Considered = {
   /** Why it cannot be applied, when it cannot. */
   blocked: string | null;
   warnings: string[];
+  /** What else it does that the athlete is shown beside what they said, such as the movements a new injury leaves out. */
+  effects: string[];
   /** The intake as it would be. */
   told: Row;
   /** The roadmap as it would be, when the season gets a next revision. */
@@ -107,7 +111,18 @@ export type Considered = {
 };
 
 /** What a reading that did not draw the season again says of that. */
-const undrawn = (): Pick<Considered, "redraw" | "reasons" | "scope" | "digest"> => ({ redraw: false, reasons: [], scope: null, digest: null });
+const undrawn = (): Pick<Considered, "redraw" | "reasons" | "scope" | "digest" | "effects"> => ({ redraw: false, reasons: [], scope: null, digest: null, effects: [] });
+
+/** The most movements an injury is said to leave out by name: the rest are counted. */
+const REACH_NAMED = 4;
+const reachLine = (names: readonly string[]): string | null => (names.length === 0 ? null : `Left out: ${names.slice(0, REACH_NAMED).join(", ")}${names.length > REACH_NAMED ? ` and ${names.length - REACH_NAMED} more` : ""}`);
+
+/** An injury they said is better or healed, with what their list calls it: the card says which, and the id alone does not. */
+function named(tell: Tell, injuries: readonly ActiveInjury[]): Tell {
+  if (tell.kind !== "injury-change" && tell.kind !== "injury-resolved") return tell;
+  const held = injuries.find((injury) => injury.id === tell.id);
+  return held ? { ...tell, area: injuryName(held) } : tell;
+}
 
 /** What the weeks of `now` are, by modality, from `from` on. */
 const weeksDigest = (now: Revision, from: string): string => stableId(now.skeleton.weeks.filter((week) => week.weekStart >= from).map((week) => [week.weekStart, week.kind, MODALITIES.map((key) => week.minutes[key])]));
@@ -146,10 +161,11 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   let told = intake;
   const taken: Tell[] = [];
   const refused: Considered["refused"] = [];
+  const world = { injuries: activeInjuriesOf(raw) };
   for (const tell of input.tells) {
     try {
-      told = applyTell(told, tell, today, movementCatalog());
-      taken.push(tell);
+      told = applyTell(told, tell, today, movementCatalog(), world);
+      taken.push(named(tell, world.injuries));
     } catch (error) {
       if (!(error instanceof TellError)) throw error;
       refused.push({ tell, reason: error.message });
@@ -157,6 +173,9 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   }
   if (taken.length === 0) return none(taken, refused);
 
+  const effects = taken.flatMap((tell) => (tell.kind === "injury" ? (reachLine(injuryReach({ region: tell.region, muscles: tell.muscles }, movementCatalog())) ?? []) : []));
+  // Where they swim and what is on their injuries list do not move the season, so they are taken whatever week it is and the weeks are not worked out for them.
+  if (taken.every(isRecordTell)) return { basis, taken, refused, effect: "intake", blocked: null, warnings: [], told, revised: null, ahead: [], ...undrawn(), effects };
   const blocked = (reason: string, warnings: string[] = []): Considered => ({ basis, taken, refused, effect: "blocked", blocked: reason, warnings, told, revised: null, ahead: [], ...undrawn() });
   // A season that is a week behind is carried forward by the week's note, not by a reply: what a reply changes is then what the athlete told the coach and nothing else.
   if (noteWritable(head, today)) return blocked(WEEK_GONE_BY);
@@ -171,7 +190,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   }
   if (!before || !after) return blocked(NOT_ENOUGH_TRAINING);
   const warnings = warningsOf(compareSkeletons(before.skeleton, after.skeleton));
-  const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn() };
+  const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn(), effects };
 
   const change = roadmapChangeOf(after, head.id, today, { externalRuns, facts: (facts) => toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
   const patched = patchRoadmap(roadmap.roadmap, change);
@@ -247,6 +266,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     brief: tellBrief(input.said, today, {
       events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
       commitments: commitmentsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
+      ...(statedPoolFromIntake(state.intake) ? { pool: statedPoolFromIntake(state.intake)! } : {}), injuries: activeInjuriesOf(raw),
     }, input.answering ?? undefined, input.earlier, input.open),
   }, { granted: false });
 
@@ -258,12 +278,19 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   }
   const read = parseTells(reply.text);
   if ("errors" in read) return { status: "failed", code: "not_read", costUsd: reply.costUsd };
-  if (behind && read.tells.length > 0) {
+  // An injury the model names by the ref it was given is the row of the list that ref stood for; a ref that stands for none is left as it is and is refused as an injury that is not on the list.
+  const injuries = activeInjuriesOf(raw);
+  const tells = read.tells.map((tell) => {
+    if (tell.kind !== "injury-change" && tell.kind !== "injury-resolved") return tell;
+    const at = injuries.findIndex((_injury, index) => injuryRef(index) === tell.id);
+    return at < 0 ? tell : { ...tell, id: injuries[at]!.id };
+  });
+  if (behind && tells.some((tell) => !isRecordTell(tell))) {
     // What changes the plan waits for the week's note. A workout they told with it goes on, and nothing of the plan is worked out for the changes.
     if (!read.did) return { status: "stopped", reason: "week_gone_by", costUsd: reply.costUsd };
     return { status: "read", considered: consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: [], today }), unclear: read.unclear, costUsd: reply.costUsd, did: true, held: WEEK_GONE_BY };
   }
-  const considered = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: read.tells, today });
+  const considered = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells, today });
   if (!considered.redraw || !input.askRedraw) return { status: "read", considered, unclear: read.unclear, costUsd: reply.costUsd, did: read.did };
 
   // Whatever goes wrong in drawing the season again leaves the reading as it was: blocked, and with what the calls cost counted.
@@ -272,7 +299,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw });
     if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
     if (redrawn.status === "redrawn") {
-      const drawn = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: read.tells, today, redraw: redrawn.redraw });
+      const drawn = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells, today, redraw: redrawn.redraw });
       return { status: "read", considered: drawn, unclear: read.unclear, costUsd, did: read.did, ...(drawn.effect === "revision" && drawn.digest ? { redraw: { ...redrawn.redraw, digest: drawn.digest } } : {}) };
     }
   } catch {

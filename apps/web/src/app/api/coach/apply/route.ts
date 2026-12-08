@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
 import { applyRequest } from "@/lib/coach/reply-request";
+import { injuryWriter } from "@/lib/coach/injury-writer";
 import { watchRulesFromIntake } from "@/lib/coach/intake";
 import { runMatch } from "@/lib/coach/watch-match-run";
 import { matchWriter } from "@/lib/coach/watch-match-writer";
@@ -41,6 +42,8 @@ export async function POST(request: Request) {
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };
     },
     workouts: workoutWriter(own, user.id, { addCardioBlock, completeSessionResult }),
+    // What they tell the coach of their injuries goes on their own injuries list.
+    injuries: injuryWriter(own, user.id),
     // Off until it is switched on for the deployment: accepting a week then marks it and writes nothing.
     ...(process.env.COACH_WRITE_WEEKS === "1" ? { weeks: weekWriter(own, user.id), swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse })) } : {}),
   }, await request.json().catch(() => null));

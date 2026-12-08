@@ -1,6 +1,7 @@
 import { aheadView, type AheadWeekInput, type DayLabel, type PreviewView } from "@/components/coach/coach-view";
 import type { Modality } from "./plan-eval";
 import type { Considered } from "./reply";
+import { injuryKind, injuryName, isInjuryTell } from "./injuries";
 import { isCalendarDay, type Tell } from "./tell";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
@@ -40,6 +41,10 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "avoid": return `No ${tell.label}${tell.from ? ` from ${day(tell.from)}` : ""}${tell.until ? ` until ${day(tell.until)}` : ""}`;
     case "clear-avoid": return `${tell.label[0]!.toUpperCase()}${tell.label.slice(1)} again`;
     case "runs": return `Runs: ${tell.runs.map((run) => `${day(run.date)}: ${run.text}`).join("; ")}`;
+    case "pool": return `${tell.lengthM} m pool${tell.from ? ` from ${day(tell.from)}` : ""}`;
+    case "injury": { const name = injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) }); return `${name[0]!.toUpperCase()}${name.slice(1)}, ${tell.severity}`; }
+    case "injury-change": return `${tell.area ? `${tell.area[0]!.toUpperCase()}${tell.area.slice(1)}` : "Injury"}: now ${tell.severity}`;
+    case "injury-resolved": return `${tell.area ? `${tell.area[0]!.toUpperCase()}${tell.area.slice(1)}` : "Injury"}: healed`;
     case "note": return `Remember: ${tell.text.replace(ISO, (iso) => day(iso))}`;
   }
 }
@@ -66,6 +71,7 @@ export function readingLines(considered: Considered, unclear: readonly string[],
   const dated = (text: string) => text.replace(ISO, (iso) => day(iso));
   return [
     ...considered.taken.flatMap((tell) => tellLines(tell, day).map((text) => ({ tone: "ok" as const, text }))),
+    ...considered.effects.map((text) => ({ tone: "ok" as const, text })),
     ...considered.reasons.map((text) => ({ tone: "ok" as const, text: dated(text) })),
     ...(considered.scope ? [{ tone: "ok" as const, text: dated(considered.scope) }] : []),
     ...considered.refused.map(({ tell, reason }) => ({ tone: "warn" as const, text: `${tellLine(tell, day)}: ${dated(reason)}` })),
@@ -78,8 +84,10 @@ export function readingLines(considered: Considered, unclear: readonly string[],
 export function previewRecordOf(considered: Considered, unclear: readonly string[], day: DayLabel): PreviewRecord {
   const onlyNotes = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "note" || tell.kind === "runs");
   const onlyRuns = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "runs");
+  const onlyPool = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "pool");
+  const onlyInjuries = considered.taken.length > 0 && considered.taken.every(isInjuryTell);
   return {
-    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : "Plan change",
+    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlyInjuries ? "Injury" : "Plan change",
     lines: readingLines(considered, unclear, day),
     blocked: considered.blocked,
     ahead: considered.ahead.length > 0 ? considered.ahead : null,

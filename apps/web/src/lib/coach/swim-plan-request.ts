@@ -18,7 +18,7 @@ import { basisOf } from "./reply";
 import type { ReplyStore, StoredSwimPlan } from "./reply-store";
 import { BLOCK_REPEATS_SAYS, checkSwimBlock, COACH_SWIM_WRITER, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimBlockRetryTask, SWIM_BLOCK_SYSTEM, SWIM_BLOCK_TASK, type BlockCheck } from "./swim-block";
 import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, type SwimForm } from "./swim-choice";
-import { currentPoolFromExport, recentSwimsFromExport, swimFromExport } from "./swim-facts";
+import { poolToPlanFor, recentSwimsFromExport, swimFromExport, YARD_POOL_M } from "./swim-facts";
 import { statedTexts } from "./swim-stated";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
@@ -58,9 +58,6 @@ const MIN_PLAN_WEEKS = SWIM_WEEKS.min;
 /** The least time left for the coach to write the weeks of swims, and for it to write them again when the first answer cannot be used. */
 const MIN_BLOCK_MS = 40_000;
 const RETRY_BLOCK_MS = 60_000;
-/** A pool of this length is the 25-yard pool the watch gives in metres: the swims the coach writes are in whole lengths of a pool in metres. */
-const YARD_POOL_M = 22.86;
-
 const poolLabel = (metres: number): string => (metres === 25 ? "25 m" : metres === 50 ? "50 m" : Math.abs(metres - YARD_POOL_M) < 0.15 ? "25 yd" : `${metres} m`);
 const askedBefore = (kept: readonly { ask: readonly string[] }[]): string[] => kept.filter((entry) => entry.ask.length > 0).at(-1)?.ask.slice() ?? [];
 
@@ -134,8 +131,9 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   }
   const raw = exported.payload;
   const rules = watchRulesFromIntake(state.intake);
-  const poolM = currentPoolFromExport(raw, rules);
-  if (poolM === null) return { status: 200, body: { kind: "stopped", reason: "no_pool" } };
+  const pool = poolToPlanFor(raw, state.intake, rules);
+  if (pool === null) return { status: 200, body: { kind: "stopped", reason: "no_pool" } };
+  const poolM = pool.poolM;
   // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is said before anything is asked.
   if (Math.abs(poolM - YARD_POOL_M) < 0.15 || poolCourseOf(poolM) === null) return { status: 200, body: { kind: "stopped", reason: "yard_pool" } };
   const left = REQUEST_BUDGET_MS - (Date.now() - started);
@@ -315,7 +313,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const unmatched = numbersNotGiven({ summary: written.reasons.join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, choice: { ...choice, reasons: [] }, preview }));
     const plan: StoredSwimPlan = {
       form, start, weekdays: choice.weekdays, sessionMinutes: choice.sessionMinutes, weeks: written.course.weeks.length, goal: choice.goal,
-      setup: setupFactsOf(facts, poolLabel), preview, digest: previewDigestOf(preview), reasons: written.reasons, notes: written.notes,
+      setup: setupFactsOf(facts, poolLabel, pool.basis), preview, digest: previewDigestOf(preview), reasons: written.reasons, notes: written.notes,
       smaller: smallerThanRecent(preview, recent?.medianMetres ?? null), unmatched, generator: COACH_SWIM_WRITER,
       ...(replacing ? { replaces: { endedOn: replacing.endedOn } } : {}),
     };

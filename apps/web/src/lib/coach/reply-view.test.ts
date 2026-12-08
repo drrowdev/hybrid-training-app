@@ -9,7 +9,7 @@ import type { Tell } from "./tell";
 const day = (ymd: string) => `d:${ymd.slice(5)}`;
 const week = (weekStart: string, was: number | null, total: number): AheadWeekInput => ({ weekStart, kind: "build", total, was, minutes: { run: total } });
 const considered = (over: Partial<Considered> = {}): Considered => ({
-  basis: "b", taken: [], refused: [], effect: "revision", blocked: null, warnings: [], told: {}, revised: null, ahead: [], redraw: false, reasons: [], scope: null, digest: null, ...over,
+  basis: "b", taken: [], refused: [], effect: "revision", blocked: null, warnings: [], effects: [], told: {}, revised: null, ahead: [], redraw: false, reasons: [], scope: null, digest: null, ...over,
 });
 
 describe("what a change says to the athlete", () => {

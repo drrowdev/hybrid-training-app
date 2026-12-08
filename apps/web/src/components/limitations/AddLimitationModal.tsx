@@ -157,8 +157,8 @@ export function AddLimitationModal({
       setError("Kind is required");
       return;
     }
-    if (muscles.length === 0 && movements.length === 0) {
-      setError("Pick at least one muscle or one movement");
+    if (muscles.length === 0 && movements.length === 0 && (regionChoice === "auto" || regionChoice === "none")) {
+      setError("Pick a muscle, a movement or a region");
       return;
     }
 

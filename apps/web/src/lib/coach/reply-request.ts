@@ -19,7 +19,10 @@ import { sharedSeedCatalog } from "./seed-catalog";
 import type { SwimWriter } from "./swim-writer";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { swimAskAnswered } from "./swim-ask";
-import { undoPlanOf, type Held } from "./undo";
+import { undoPlanOf, type Held, type LimitationUndo } from "./undo";
+import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
+import { injuryWritesOf } from "./injury-writes";
+import type { InjuryWriter } from "./injury-writer";
 import { layoutFits, weekBasisOf } from "./week-layout";
 import type { WeekWriteConfirm, WeekWriter } from "./week-write";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
@@ -231,6 +234,8 @@ export type ApplyDeps = Pick<ReplyDeps, "store" | "replies" | "readExport"> & {
   weeks?: WeekWriter;
   /** Writes an accepted swimming plan through the swimming module. Without it accepting a swimming plan writes nothing and is not marked. */
   swims?: SwimWriter;
+  /** Puts what they told the coach of their injuries on their injuries list. Without it a reading that holds an injury cannot be applied. */
+  injuries?: InjuryWriter;
   now?: () => Date;
 };
 
@@ -278,18 +283,30 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   if (applied.status === "stale" || !state.updatedAt) return stale();
 
   const { considered } = applied;
+  // What they told the coach of their injuries goes on their injuries list first, which is put there once however many times this is applied: a change to what the coach holds that then could not be kept takes it off again, and a write
+  // that failed leaves nothing on the list, so the athlete applies it again.
+  const writes = injuryWritesOf(proposal.tells, activeInjuriesOf(exported.payload), proposal.id);
+  let limitations: LimitationUndo | undefined;
+  if (writes.length > 0) {
+    const written = deps.injuries ? await deps.injuries.write(writes) : null;
+    if (written?.status !== "written") return reply(503, "failed", { code: "not_kept" });
+    limitations = written.undo;
+  }
   const kept = await deps.replies.keepTold({ intake: considered.told, roadmap: considered.revised, expectedUpdatedAt: state.updatedAt });
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab, and the page shows an open proposal against a changed plan as stale on its own.
-  if (!kept) return reply(200, "stale");
-  const undoable = await keepUndoOf(deps.replies, id, proposal.statementId, state, { intake: considered.told, roadmap: considered.revised ?? state.roadmap });
+  if (!kept) {
+    if (limitations && deps.injuries) await deps.injuries.undo(limitations).catch(() => undefined);
+    return reply(200, "stale");
+  }
+  const undoable = await keepUndoOf(deps.replies, id, proposal.statementId, state, { intake: considered.told, roadmap: considered.revised ?? state.roadmap }, limitations);
   // What they told the coach is kept by now: that it could not be marked as decided does not undo it.
   await deps.replies.decide(id, "approved").catch(() => false);
   return reply(200, "applied", { undoable });
 }
 
 /** Keeps how to put a change back, and says whether it can be: a change that moved nothing it could take back, or whose record was not kept, is applied all the same. */
-async function keepUndoOf(replies: ReplyStore, proposalId: string, statementId: string | null, before: Held, after: Held): Promise<boolean> {
-  const plan = undoPlanOf(before, after);
+async function keepUndoOf(replies: ReplyStore, proposalId: string, statementId: string | null, before: Held, after: Held, limitations?: LimitationUndo): Promise<boolean> {
+  const plan = undoPlanOf(before, after, limitations);
   if (!plan) return false;
   return replies.keepUndo({ proposalId, statementId, plan }).then(() => true, () => false);
 }
@@ -335,7 +352,7 @@ async function applyLog(deps: ApplyDeps, proposal: StoredLogProposal): Promise<R
  * not marked, so that accepting it again tries again. It is accepted only while the week is not over, the plan's first week is still this one on the revision it was laid out for, and what the athlete has stated since
  * still holds it (a day or kind they cannot train, a limit on a session, runs set elsewhere); otherwise it is stale.
  */
-async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string; weeks?: WeekWriter; swims?: SwimWriter }, proposal: StoredWeekProposal, confirm?: WeekWriteConfirm): Promise<ReplyRequest> {
+async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string; weeks?: WeekWriter; swims?: SwimWriter; readExport?: ReplyDeps["readExport"] }, proposal: StoredWeekProposal, confirm?: WeekWriteConfirm): Promise<ReplyRequest> {
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
@@ -346,7 +363,9 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   if (deps.today && addDaysToYmd(proposal.weekStart, 6) < deps.today) return stale();
   // The days before today are not held against it: they were the coming days when it was laid out. What the athlete has stated since is: when it no longer fits, it is final as stale and the page says so in its own line.
   const from = deps.today ?? proposal.weekStart;
-  if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog())) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
+  // The injuries on their list are stated too, and not in what they told the coach: a list that cannot be read holds nothing against the layout, and what is written to the plan is held to the list again.
+  const injuries = deps.readExport ? await deps.readExport().then((read) => (read.ok ? avoidFromInjuries(activeInjuriesOf(read.payload)) : []), () => []) : [];
+  if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog(), injuries)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
   // The week's swims are the swimming plan's it was laid out around, which is accepted with the week and first, so that the swims the week holds are there: a plan that is gone, or stale, leaves the week laid out around swims that will not be. One
   // that was accepted by an earlier try of this week is accepted already.
   if (proposal.swimProposalId) {
