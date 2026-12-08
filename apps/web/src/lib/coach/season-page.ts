@@ -167,9 +167,9 @@ function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] 
   const stated = statedPoolFromIntake(intake);
   const swimming = isRow(intake["swimming"]) ? intake["swimming"] : {};
   const planPool = input.swimPlan ? planPoolM(input.swimPlan) : null;
-  if (stated) swim.push({ id: "pool", label: "Pool", value: poolLabel(stated.poolM), basis: toldOn(isRow(swimming["pool"]) ? swimming["pool"] : null, day) });
-  else if (planPool !== null) swim.push({ id: "pool", label: "Pool", value: poolLabel(planPool), basis: "From your swim plan" });
-  else if (swimInSeason) swim.push({ id: "pool", label: "Pool", value: null, basis: null });
+  if (stated) swim.push({ id: "pool", label: "Pool", value: poolLabel(stated.poolM), basis: toldOn(isRow(swimming["pool"]) ? swimming["pool"] : null, day), edit: { kind: "pool", lengthM: stated.poolM } });
+  else if (planPool !== null) swim.push({ id: "pool", label: "Pool", value: poolLabel(planPool), basis: "From your swim plan", edit: { kind: "pool", lengthM: planPool } });
+  else if (swimInSeason) swim.push({ id: "pool", label: "Pool", value: null, basis: null, edit: { kind: "pool", lengthM: null } });
   if (input.swimPlan) {
     const definition = isRow(input.swimPlan["definition"]) ? input.swimPlan["definition"] : {};
     const setup = isRow(definition["setup"]) ? definition["setup"] : {};
@@ -185,12 +185,12 @@ function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] 
 
   const time: SeasonDetailRow[] = [];
   const weekly = head.statedWeeklyMinutes;
-  if (weekly !== undefined) time.push({ id: "weekly", label: "Weekly time", value: `Up to ${hoursOf(weekly)}`, basis: "You told it" });
-  else time.push({ id: "weekly", label: "Weekly time", value: null, basis: head.facts.maxWeeklyMinutes ? `Planned at ${hoursOf(head.facts.maxWeeklyMinutes)}` : null });
+  if (weekly !== undefined) time.push({ id: "weekly", label: "Weekly time", value: `Up to ${hoursOf(weekly)}`, basis: "You told it", edit: { kind: "weekly", hours: weekly / 60 } });
+  else time.push({ id: "weekly", label: "Weekly time", value: null, basis: head.facts.maxWeeklyMinutes ? `Planned at ${hoursOf(head.facts.maxWeeklyMinutes)}` : null, edit: { kind: "weekly", hours: null } });
   const limits = sessionLimitsFromIntake(intake, today);
   if (limits.length > 0) time.push({ id: "session", label: "Session length", value: limits.map((limit) => `${SEASON_LABEL[limit.modality]} up to ${limit.maxMinutes} min${limit.days ? ` on ${limit.days.join(", ")}` : ""}`).join(". "), basis: "You told it" });
   const away = unavailableFromIntake(intake, today);
-  for (const [index, entry] of away.entries()) time.push({ id: `away-${index}`, label: "Away", value: `${entry.from === entry.until ? day(entry.from) : `${day(entry.from)} – ${day(entry.until)}`}${entry.modality ? `, no ${SEASON_LABEL[entry.modality].toLowerCase()}` : ""}`, basis: "You told it" });
+  for (const [index, entry] of away.entries()) time.push({ id: `away-${index}`, label: "Away", value: `${entry.from === entry.until ? day(entry.from) : `${day(entry.from)} – ${day(entry.until)}`}${entry.modality ? `, no ${SEASON_LABEL[entry.modality].toLowerCase()}` : ""}`, basis: "You told it", edit: { kind: "away", modality: entry.modality ?? null, from: entry.from, until: entry.until } });
   groups.push({ title: "Time", rows: time });
 
   const fixed: SeasonDetailRow[] = [];

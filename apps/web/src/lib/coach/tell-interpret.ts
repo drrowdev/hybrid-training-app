@@ -73,7 +73,8 @@ const number = (value: unknown): number | undefined => (typeof value === "number
 const strings = (value: unknown): string[] | undefined => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : undefined);
 const MODALITIES: readonly string[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
 
-function readChange(row: Row): Tell | string {
+/** One change as the interpreter or a form gives it: the change, or what was missing from it. Nothing is repaired. */
+export function readChange(row: Row): Tell | string {
   const kind = row["kind"];
   // Days that are not weekdays are not dropped: a limit meant for some days would then hold on every day.
   const days = (): Day[] | undefined | null => {

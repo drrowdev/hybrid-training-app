@@ -296,22 +296,43 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     if (!read.did) return { status: "stopped", reason: "week_gone_by", costUsd: reply.costUsd };
     return { status: "read", considered: consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: [], today }), unclear: read.unclear, costUsd: reply.costUsd, did: true, held: WEEK_GONE_BY };
   }
-  const considered = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells, today });
-  if (!considered.redraw || !input.askRedraw) return { status: "read", considered, unclear: read.unclear, costUsd: reply.costUsd, did: read.did };
+  return propose({ raw, state, tells, today, said: input.said, unclear: read.unclear, did: read.did, costUsd: reply.costUsd, ...(input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+}
+
+/**
+ * What changes the athlete made with a form come to, with no model reading them: the changes are given, each is checked in code as any is, and the season is drawn again by the coach when they are to its events.
+ * `said` is what the athlete is shown of what they did, and the coach is given it as the reason for the change.
+ */
+export async function readChanges(input: { raw: Row; state: CoachState; tells: readonly Tell[]; said: string; askRedraw?: Ask }): Promise<ReplyRead> {
+  const { raw, state } = input;
+  if (!state.shared) return { status: "stopped", reason: "not_shared" };
+  if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
+  const today = exportDay(raw);
+  if (!today) return { status: "stopped", reason: "no_date" };
+  if (noteWritable(headOf(state.roadmap.roadmap), today) && input.tells.some((tell) => !isRecordTell(tell))) return { status: "stopped", reason: "week_gone_by" };
+  return propose({ raw, state, tells: input.tells, today, said: input.said, unclear: [], did: false, costUsd: 0, ...(input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+}
+
+/** What the changes come to, with the season drawn again by the coach when they need it and it can be. */
+async function propose(input: { raw: Row; state: CoachState; tells: readonly Tell[]; today: string; said: string; unclear: string[]; did: boolean; costUsd: number; askRedraw?: Ask }): Promise<ReplyRead> {
+  const { raw, state, tells, today } = input;
+  const roadmap = state.roadmap!;
+  const considered = consider({ raw, intake: state.intake, roadmap, tells, today });
+  if (!considered.redraw || !input.askRedraw) return { status: "read", considered, unclear: input.unclear, costUsd: input.costUsd, did: input.did };
 
   // Whatever goes wrong in drawing the season again leaves the reading as it was: blocked, and with what the calls cost counted.
-  let costUsd = reply.costUsd;
+  let costUsd = input.costUsd;
   try {
     const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw });
     if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
     if (redrawn.status === "redrawn") {
-      const drawn = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells, today, redraw: redrawn.redraw });
-      return { status: "read", considered: drawn, unclear: read.unclear, costUsd, did: read.did, ...(drawn.effect === "revision" && drawn.digest ? { redraw: { ...redrawn.redraw, digest: drawn.digest } } : {}) };
+      const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });
+      return { status: "read", considered: drawn, unclear: input.unclear, costUsd, did: input.did, ...(drawn.effect === "revision" && drawn.digest ? { redraw: { ...redrawn.redraw, digest: drawn.digest } } : {}) };
     }
   } catch {
     // The reading stands as it is.
   }
-  return { status: "read", considered, unclear: read.unclear, costUsd, did: read.did };
+  return { status: "read", considered, unclear: input.unclear, costUsd, did: input.did };
 }
 
 export type ReplyApply =

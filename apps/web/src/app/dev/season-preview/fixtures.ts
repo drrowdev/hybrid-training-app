@@ -107,15 +107,15 @@ export function seasonFixture(over: Partial<SeasonPageModel> = {}): SeasonPageMo
     sports,
     details: [
       { title: "Swimming", rows: [
-        { id: "pool", label: "Pool", value: "25 m", basis: "You told it · 4 Dec" },
+        { id: "pool", label: "Pool", value: "25 m", basis: "You told it · 4 Dec", edit: { kind: "pool", lengthM: 25 } },
         { id: "strokes", label: "Strokes", value: "Freestyle, Backstroke", basis: "From your swim plan" },
         { id: "equipment", label: "Equipment", value: "Kickboard, Pull buoy", basis: "From your swim plan" },
         { id: "swim-days", label: "Swim days", value: "Tue and Fri, up to 45 min", basis: "From your swim plan" },
       ] },
       { title: "Time", rows: [
-        { id: "weekly", label: "Weekly time", value: null, basis: "Planned at 8 h" },
+        { id: "weekly", label: "Weekly time", value: null, basis: "Planned at 8 h", edit: { kind: "weekly", hours: null } },
         { id: "session", label: "Session length", value: "Running up to 60 min on Mon, Tue, Wed, Thu, Fri", basis: "You told it" },
-        { id: "away-0", label: "Away", value: "24 Dec – 31 Dec", basis: "You told it" },
+        { id: "away-0", label: "Away", value: "24 Dec – 31 Dec", basis: "You told it", edit: { kind: "away", modality: null, from: "2026-12-24", until: "2026-12-31" } },
       ] },
       { title: "Fixed in your week", rows: [
         { id: "runs", label: "Runs", value: "Wed (quality) and Sat (long), set in Runna", basis: "You told it" },

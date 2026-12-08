@@ -176,12 +176,12 @@ describe("the season page", () => {
 
     it("is the pool they said, with when they said it, else the pool of their swim plan, else none told: varying only what is told", () => {
       const told = (lengthM: number) => ({ ...baseIntake, swimming: { pool: { value: `${lengthM} m`, lengthM, provenance: "reported", reportedOn: "2027-01-12" } } });
-      expect(row(page({ intake: told(25) }), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: "25 m", basis: "You told it · 01-12" });
+      expect(row(page({ intake: told(25) }), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: "25 m", basis: "You told it · 01-12", edit: { kind: "pool", lengthM: 25 } });
       const plan = swimPlanRows({ start: "2027-01-18", weeks: 2, poolM: 50 }).swim_plans[0]!;
-      expect(row(page({ swimPlan: plan }), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: "50 m", basis: "From your swim plan" });
+      expect(row(page({ swimPlan: plan }), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: "50 m", basis: "From your swim plan", edit: { kind: "pool", lengthM: 50 } });
       // What they said beats the plan they have, which is the pool it was written for.
       expect(row(page({ intake: told(25), swimPlan: plan }), "Swimming", "pool")!.value).toBe("25 m");
-      expect(row(page(), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: null, basis: null });
+      expect(row(page(), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: null, basis: null, edit: { kind: "pool", lengthM: null } });
     });
 
     it("has the swim plan's strokes, equipment and days, and none of them without a plan", () => {
@@ -194,10 +194,17 @@ describe("the season page", () => {
     });
 
     it("is the weekly time they gave, and says it was never told, with what the plan uses, when they did not", () => {
-      expect(row(page(), "Time", "weekly")!.value).toBeNull();
+      expect(row(page(), "Time", "weekly")).toMatchObject({ value: null, edit: { kind: "weekly", hours: null } });
       const stated = structuredClone(roadmap);
       headOf(stated.roadmap).statedWeeklyMinutes = 480;
-      expect(row(page({ roadmap: stated }), "Time", "weekly")).toEqual({ id: "weekly", label: "Weekly time", value: "Up to 8 h", basis: "You told it" });
+      expect(row(page({ roadmap: stated }), "Time", "weekly")).toEqual({ id: "weekly", label: "Weekly time", value: "Up to 8 h", basis: "You told it", edit: { kind: "weekly", hours: 8 } });
+    });
+
+    it("has what a form needs to take a day away back: its days and what it was for, and nothing to change for a limit or the runs", () => {
+      const told = { ...baseIntake, sessionLimits: [{ modality: "swim", maxMinutes: 45, provenance: "reported" }], unavailable: [{ from: "2027-01-24", until: "2027-01-31", provenance: "reported" }, { modality: "swim", from: "2027-02-02", until: "2027-02-02", provenance: "reported" }] };
+      const model = page({ intake: told });
+      expect(rows(model, "Time").filter((entry) => entry.label === "Away").map((entry) => entry.edit)).toEqual([{ kind: "away", modality: null, from: "2027-01-24", until: "2027-01-31" }, { kind: "away", modality: "swim", from: "2027-02-02", until: "2027-02-02" }]);
+      expect(row(model, "Time", "session")!.edit).toBeUndefined();
     });
 
     it("has the session limits and the days away they told it that have not ended, and none that have", () => {
