@@ -107,6 +107,15 @@ describe("POST /api/coach/apply", () => {
     process.env["COACH_WRITE_WEEKS"] = "1";
     await post({ proposalId: "p1" });
     expect(applyRequest.mock.calls.at(-1)![0]).toMatchObject({ swims: { marker: "swims" } });
-    expect(swimWriter).toHaveBeenCalledWith(own, USER, { preview: previewPrivateSwimCourse, import: importPrivateSwimCourse });
+    expect(swimWriter).toHaveBeenCalledWith(own, USER, { preview: previewPrivateSwimCourse, import: importPrivateSwimCourse }, expect.any(Function));
+  });
+
+  it("has the pages that read how they swim read again when it was changed, and only then", async () => {
+    await post({ proposalId: "p1" });
+    expect(revalidatePath).not.toHaveBeenCalled();
+    applyRequest.mockResolvedValue({ status: 200, body: { kind: "applied", swimFacts: true } });
+    await post({ proposalId: "p1" });
+    expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(["/app/settings", "/app/settings/swim", "/app/swim/setup"]);
+    expect(applyRequest.mock.calls.at(-1)![0]).toHaveProperty("swimFacts");
   });
 });

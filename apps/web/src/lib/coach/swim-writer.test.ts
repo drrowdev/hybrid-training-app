@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fakeClient } from "./fake-client";
 import { scheduleRequestId } from "../schedule/storage";
 import type { StoredSwimPlan } from "./reply-store";
 import { formDataOf } from "./swim-choice";
@@ -155,6 +156,33 @@ describe("writing an accepted swimming plan with the swimming module", () => {
     }
     const saving = actions({ create: async () => ({ error: "no", errorCode: "validation" }) });
     expect(await swimWriter(own(), "user-a", saving.actions).write({ proposalId: "p", plan })).toEqual({ status: "changed" });
+  });
+
+  describe("what the plan was written from that they said", () => {
+    const kept = (profile: unknown = null) => fakeClient({ swim_plans: [], profiles: [{ id: "user-a", swim_profile: profile }] });
+    const profileOf = (fake: ReturnType<typeof kept>) => fake.tables["profiles"]![0]!["swim_profile"];
+
+    it("is kept in their profile on the day the plan was accepted, so that the next plan and Settings have it: the facts that rest on their words, and not the pool", async () => {
+      const fake = kept();
+      expect(await swimWriter(fake.client, "user-a", actions().actions, () => "2027-01-17").write({ proposalId: "p", plan: await storedSwimPlan() })).toEqual({ status: "written", swims: 6 });
+      expect(profileOf(fake)).toEqual({
+        version: 1, strokes: { value: ["freestyle", "backstroke"], on: "2027-01-17" }, equipment: { value: ["pull_buoy", "fins"], on: "2027-01-17" },
+        experience: { value: "regular", on: "2027-01-17" }, comfortableMetres: { value: 400, on: "2027-01-17" },
+      });
+    });
+
+    it("leaves what the profile holds as it is, and does not fail the plan when it cannot be written: varying only the plan's facts being theirs words", async () => {
+      const held = { version: 1, strokes: { value: ["freestyle", "backstroke"], on: "2027-01-02" } };
+      const fake = kept(held);
+      const plan = await storedSwimPlan();
+      const fromProfile = { ...plan, setup: plan.setup.map((fact) => ({ ...fact, basis: "profile" as const })) };
+      expect(await swimWriter(fake.client, "user-a", actions().actions, () => "2027-01-17").write({ proposalId: "p", plan: fromProfile })).toMatchObject({ status: "written" });
+      expect(profileOf(fake)).toEqual(held);
+      fake.failing.add("profiles");
+      expect(await swimWriter(fake.client, "user-a", actions().actions, () => "2027-01-17").write({ proposalId: "q", plan })).toEqual({ status: "written", swims: 6 });
+      fake.failing.delete("profiles");
+      expect(profileOf(fake)).toEqual(held);
+    });
   });
 });
 

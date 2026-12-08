@@ -10,9 +10,11 @@ import { DAYS } from "./plan-eval";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 import type { StoredWeekProposal } from "./reply-store";
-import { SEASON_LABEL, type SeasonBlockView, type SeasonDayView, type SeasonDetailGroup, type SeasonDetailRow, type SeasonModality, type SeasonPageModel, type SeasonRaceView, type SeasonSessionView, type SeasonSportView, type SeasonWeekView } from "./season-view";
+import { SEASON_LABEL, type DetailEdit, type SeasonBlockView, type SeasonDayView, type SeasonDetailGroup, type SeasonDetailRow, type SeasonModality, type SeasonPageModel, type SeasonRaceView, type SeasonSessionView, type SeasonSportView, type SeasonWeekView } from "./season-view";
 import { focusFromIntake, outcomeOf, sportPlanOf } from "./focus";
 import { planPoolM, planShapeOf, poolLabel, statedPoolFromIntake } from "./swim-facts";
+import { kitWords, latestPool, levelWords, statedPoolFromProfile, strokesWords } from "./swim-profile-facts";
+import { SWIM_KIT, SWIM_STROKES, type SwimProfile } from "../settings/swim-profile";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -29,6 +31,8 @@ export type SeasonPageInput = {
   injuries: readonly ActiveInjury[];
   /** The athlete's active swimming plan, as the app holds it. */
   swimPlan: Row | null;
+  /** What they keep in their profile of how they swim, and whether the database has a place for it: where it has none, nothing of it can be changed. */
+  swimProfile?: { available: boolean; profile: SwimProfile | null };
   resumes: string;
 };
 
@@ -164,21 +168,34 @@ function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] 
   const swimInSeason = head.skeleton.weeks.some((week) => week.minutes.swim > 0);
 
   const swim: SeasonDetailRow[] = [];
-  const stated = statedPoolFromIntake(intake);
+  const kept = input.swimProfile?.profile ?? null;
+  const keepable = input.swimProfile?.available === true;
+  const profilePool = statedPoolFromProfile(kept);
+  const toldPool = statedPoolFromIntake(intake);
+  const stated = latestPool([profilePool, toldPool]);
   const swimming = isRow(intake["swimming"]) ? intake["swimming"] : {};
   const planPool = input.swimPlan ? planPoolM(input.swimPlan) : null;
-  if (stated) swim.push({ id: "pool", label: "Pool", value: poolLabel(stated.poolM), basis: toldOn(isRow(swimming["pool"]) ? swimming["pool"] : null, day), edit: { kind: "pool", lengthM: stated.poolM } });
+  const given = (on: string) => `You told it · ${day(on)}`;
+  if (stated) swim.push({ id: "pool", label: "Pool", value: poolLabel(stated.poolM), basis: stated === profilePool ? given(kept!.pool!.on) : toldOn(isRow(swimming["pool"]) ? swimming["pool"] : null, day), edit: { kind: "pool", lengthM: stated.poolM } });
   else if (planPool !== null) swim.push({ id: "pool", label: "Pool", value: poolLabel(planPool), basis: "From your swim plan", edit: { kind: "pool", lengthM: planPool } });
   else if (swimInSeason) swim.push({ id: "pool", label: "Pool", value: null, basis: null, edit: { kind: "pool", lengthM: null } });
+  const definition = input.swimPlan && isRow(input.swimPlan["definition"]) ? input.swimPlan["definition"] : {};
+  const setup = isRow(definition["setup"]) ? definition["setup"] : {};
+  const planStrokes = SWIM_STROKES.filter((stroke) => strings(setup["knownStrokes"]).includes(stroke));
+  const planKit = Array.isArray(setup["equipment"]) ? SWIM_KIT.filter((item) => strings(setup["equipment"]).includes(item)) : null;
+  // What a form changes: each fact as it is held, from their profile and, for the strokes and the equipment, from the plan they have.
+  const edit: DetailEdit | undefined = keepable ? { kind: "swim", strokes: kept?.strokes?.value ?? (planStrokes.length > 0 ? planStrokes : null), equipment: kept?.equipment?.value ?? planKit, experience: kept?.experience?.value ?? null, comfortableMetres: kept?.comfortableMetres?.value ?? null } : undefined;
+  const fact = (id: string, label: string, held: { value: string; on: string } | null, fromPlan: string | null) => {
+    if (held) swim.push({ id, label, value: held.value, basis: given(held.on), ...(edit ? { edit } : {}) });
+    else if (fromPlan !== null) swim.push({ id, label, value: fromPlan, basis: "From your swim plan", ...(edit ? { edit } : {}) });
+    else if (swimInSeason || kept) swim.push({ id, label, value: null, basis: null, ...(edit ? { edit } : {}) });
+  };
+  fact("strokes", "Strokes", kept?.strokes ? { value: strokesWords(kept.strokes.value), on: kept.strokes.on } : null, planStrokes.length > 0 ? strokesWords(planStrokes) : null);
+  fact("equipment", "Equipment", kept?.equipment ? { value: kitWords(kept.equipment.value), on: kept.equipment.on } : null, planKit !== null ? kitWords(planKit) : null);
+  fact("level", "Level", kept?.experience ? { value: levelWords(kept.experience.value), on: kept.experience.on } : null, null);
+  fact("distance", "Without stopping", kept?.comfortableMetres ? { value: `${kept.comfortableMetres.value} m`, on: kept.comfortableMetres.on } : null, null);
   if (input.swimPlan) {
-    const definition = isRow(input.swimPlan["definition"]) ? input.swimPlan["definition"] : {};
-    const setup = isRow(definition["setup"]) ? definition["setup"] : {};
     const shape = planShapeOf(input.swimPlan);
-    const strokes = strings(setup["knownStrokes"]);
-    const equipment = strings(setup["equipment"]);
-    const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " ");
-    if (strokes.length > 0) swim.push({ id: "strokes", label: "Strokes", value: strokes.map(label).join(", "), basis: "From your swim plan" });
-    swim.push({ id: "equipment", label: "Equipment", value: equipment.length > 0 ? equipment.map(label).join(", ") : "None", basis: "From your swim plan" });
     if (shape.weekdays.length > 0) swim.push({ id: "swim-days", label: "Swim days", value: `${listOf([...shape.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((value) => dayNames[value]!))}${shape.sessionMinutes ? `, up to ${shape.sessionMinutes} min` : ""}`, basis: "From your swim plan" });
   }
   if (swim.length > 0) groups.push({ title: "Swimming", rows: swim });

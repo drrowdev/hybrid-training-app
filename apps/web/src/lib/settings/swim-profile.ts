@@ -43,6 +43,9 @@ export type SwimFactsChange = {
   comfortableMetres?: number | null;
 };
 
+/** One change of the facts and the day it is given. */
+export type SwimFactsStep = { change: SwimFactsChange; on: string };
+
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const isDay = (value: unknown): value is string => typeof value === "string" && DAY.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
@@ -124,8 +127,11 @@ export function withSwimFacts(previous: SwimProfile | null, change: SwimFactsCha
   return next;
 }
 
-/** Whether two profiles hold the same facts, each given the same day. */
-export const sameSwimProfile = (a: SwimProfile | null, b: SwimProfile | null): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** Whether two profiles hold the same facts, each given the same day: one that holds no fact is the same as none. */
+export const sameSwimProfile = (a: SwimProfile | null, b: SwimProfile | null): boolean => {
+  const held = (profile: SwimProfile | null): SwimProfile | null => (profile && Object.keys(profile).length > 1 ? profile : null);
+  return JSON.stringify(held(a)) === JSON.stringify(held(b));
+};
 
 /** What the swimming setup starts from: the facts the athlete gave before, and the ones they did not left as the setup's own first choices. */
 export type SwimSetupDefaults = {

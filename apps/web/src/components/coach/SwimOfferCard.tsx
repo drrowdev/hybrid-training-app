@@ -4,7 +4,7 @@ import { useState, type ReactElement } from "react";
 import type { SwimOfferView } from "./coach-view";
 import styles from "./CoachThread.module.css";
 
-/** The offer to write the swims again for the pool the athlete says they swim in now: the swim plan they have is written for another. */
+/** The offer to write the swims again for what the athlete holds true of their swimming now: the swim plan they have is written for something else. */
 export function SwimOfferCard({ offer, onWrite, onNotNow }: { offer: SwimOfferView; onWrite?: () => void | Promise<void>; onNotNow?: () => void }): ReactElement {
   const [pending, setPending] = useState(false);
   const write = async () => {
@@ -19,7 +19,7 @@ export function SwimOfferCard({ offer, onWrite, onNotNow }: { offer: SwimOfferVi
   return (
     <article className={`cp-card cp-card--bracket ${styles.preview}`} data-testid="coach-swim-offer">
       <h3 className={styles.previewTitle}>Swim plan</h3>
-      <p className={styles.offerText}>{`It's written for a ${offer.was} pool.`}</p>
+      <p className={styles.offerText}>{`It's written for ${offer.was}.`}</p>
       <div className={`${styles.actions} ${styles.offerActions}`}>
         {onWrite && (
           <button type="button" className="cp-btn primary" data-testid="coach-swim-offer-write" onClick={write} disabled={pending}>

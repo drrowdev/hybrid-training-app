@@ -3,6 +3,7 @@ import type { ReplyDeps, ReplyRequest } from "./reply-request";
 import type { StoredLogProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
 import type { SwimRemover } from "./swim-writer";
 import type { InjuryWriter } from "./injury-writer";
+import type { SwimFactsWriter } from "./swim-facts-writer";
 import { changesState, undoneState } from "./undo";
 import type { WeekRemover } from "./week-write";
 
@@ -15,6 +16,8 @@ export type UndoDeps = Pick<ReplyDeps, "store" | "replies"> & {
   swims?: SwimRemover;
   /** Takes what a change put on their injuries list back off it. */
   injuries?: InjuryWriter;
+  /** Puts back what a change kept in their profile of how they swim. */
+  swimFacts?: SwimFactsWriter;
 };
 
 const reply = (status: number, kind: string, more: Record<string, unknown> = {}): ReplyRequest => ({ status, body: { kind, ...more } });
@@ -133,6 +136,12 @@ export async function undoRequest(deps: UndoDeps, body: unknown): Promise<ReplyR
     const moves = changesState(undo.plan);
     const back = moves ? undoneState({ intake: state.intake, roadmap: state.roadmap }, undo.plan) : { intake: state.intake, roadmap: state.roadmap };
     if (!back) return reply(200, "changed");
+    // What the change put in their profile goes back first, while the facts are as the change left them: one the athlete has changed since is theirs and is not put back.
+    if (undo.plan.swimFacts) {
+      const put = deps.swimFacts ? await deps.swimFacts.undo(undo.plan.swimFacts) : null;
+      if (put?.status === "changed") return reply(200, "changed");
+      if (put?.status !== "undone") return reply(503, "failed", { code: "not_kept" });
+    }
     // What the change put on their injuries list comes off it first, while the injuries are as the change left them: one the athlete has resolved or set to something else since is theirs and is not put back.
     if (undo.plan.limitations) {
       const put = deps.injuries ? await deps.injuries.undo(undo.plan.limitations) : null;
@@ -144,7 +153,7 @@ export async function undoRequest(deps: UndoDeps, body: unknown): Promise<ReplyR
       if (!kept) return reply(200, "changed");
     }
     await deps.replies.keepUndone({ proposalId: id, statementId: undo.statementId, sessionId: null }).catch(() => undefined);
-    return reply(200, "undone");
+    return reply(200, "undone", undo.plan.swimFacts ? { swimFacts: true } : {});
   } catch {
     return reply(503, "failed", { code: "not_kept" });
   }

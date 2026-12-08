@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { parseSwimProfile, type SwimProfile } from "../settings/swim-profile";
 import { headOf } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
 import { basisOf } from "./reply";
@@ -19,7 +20,12 @@ export type UndoPlan = {
   after: string;
   /** What the change did to the athlete's injuries list, which is not in what they told the coach. */
   limitations?: LimitationUndo;
+  /** What the change did to the swimming facts in their profile, which is not in what they told the coach either. */
+  swimFacts?: SwimFactsUndo;
 };
+
+/** What it takes to put back what a change did to the swimming facts in their profile: the facts as they were, and as the change left them, which are the only facts they are put back from. */
+export type SwimFactsUndo = { before: SwimProfile | null; left: SwimProfile };
 
 /** What it takes to put back what a change did to the injuries list: the injuries it added (each with a digest of the row as it was written, so that one the athlete has edited since is left), the severity it changed (what it was and what it made it), and the injuries it resolved. */
 export type LimitationUndo = { created: { id: string; sig: string }[]; severity: { id: string; was: string; now: string }[]; resolved: string[] };
@@ -39,7 +45,7 @@ const canon = (value: unknown): string => {
 export const heldKey = (held: Held): string => basisOf(held.roadmap ? headOf(held.roadmap.roadmap).id : "none", held.intake);
 
 /** The plan for putting back what a change moved, or null when it moved nothing, moved the season by anything but new revisions after the ones it had, or is too large to keep. */
-export function undoPlanOf(before: Held, after: Held, limitations?: LimitationUndo): UndoPlan | null {
+export function undoPlanOf(before: Held, after: Held, limitations?: LimitationUndo, swimFacts?: SwimFactsUndo | null): UndoPlan | null {
   const set: Row = {};
   const remove: string[] = [];
   for (const key of new Set([...Object.keys(before.intake), ...Object.keys(after.intake)])) {
@@ -58,8 +64,8 @@ export function undoPlanOf(before: Held, after: Held, limitations?: LimitationUn
       season = { head: headOf(before.roadmap.roadmap).id, assumptions: before.roadmap.assumptions, tradeoffs: before.roadmap.tradeoffs };
     }
   } else if (before.roadmap !== after.roadmap) return null;
-  if (Object.keys(set).length === 0 && remove.length === 0 && !season && emptyUndo(limitations)) return null;
-  const plan: UndoPlan = { set, remove, season, after: heldKey(after), ...(!emptyUndo(limitations) ? { limitations: limitations! } : {}) };
+  if (Object.keys(set).length === 0 && remove.length === 0 && !season && emptyUndo(limitations) && !swimFacts) return null;
+  const plan: UndoPlan = { set, remove, season, after: heldKey(after), ...(!emptyUndo(limitations) ? { limitations: limitations! } : {}), ...(swimFacts ? { swimFacts } : {}) };
   return JSON.stringify(plan).length > MAX_UNDO_CHARS ? null : plan;
 }
 
@@ -105,13 +111,25 @@ export function readUndoPlan(value: unknown): UndoPlan | null {
   if (typeof set !== "object" || set === null || Array.isArray(set) || !remove || typeof after !== "string") return null;
   const limitations = kept["limitations"] === undefined ? undefined : readLimitationUndo(kept["limitations"]);
   if (limitations === null) return null;
-  const extra = limitations ? { limitations } : {};
+  const swimFacts = kept["swimFacts"] === undefined ? undefined : readSwimFactsUndo(kept["swimFacts"]);
+  if (swimFacts === null) return null;
+  const extra = { ...(limitations ? { limitations } : {}), ...(swimFacts ? { swimFacts } : {}) };
   const seasonKept = kept["season"];
   if (seasonKept === null) return { set: set as Row, remove, season: null, after, ...extra };
   if (typeof seasonKept !== "object" || Array.isArray(seasonKept)) return null;
   const { head, assumptions, tradeoffs } = seasonKept as Row;
   const [said, traded] = [strings(assumptions), strings(tradeoffs)];
   return typeof head === "string" && said && traded ? { set: set as Row, remove, season: { head, assumptions: said, tradeoffs: traded }, after, ...extra } : null;
+}
+
+function readSwimFactsUndo(value: unknown): SwimFactsUndo | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { before, left } = value as Row;
+  const after = parseSwimProfile(left);
+  if (!after) return null;
+  if (before === null) return { before: null, left: after };
+  const was = parseSwimProfile(before);
+  return was ? { before: was, left: after } : null;
 }
 
 function readLimitationUndo(value: unknown): LimitationUndo | null {

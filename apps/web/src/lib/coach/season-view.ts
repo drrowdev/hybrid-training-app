@@ -1,4 +1,5 @@
 import type { SeasonEventView } from "@/components/coach/coach-view";
+import type { SwimExperienceFact, SwimKitFact, SwimStrokeFact } from "@/lib/settings/swim-profile";
 import type { Stance } from "./focus";
 import type { ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
@@ -30,6 +31,8 @@ export type SeasonDayView = { date: string; weekday: string; dateLabel: string; 
 /** What a row of the details lets the athlete change: a fact the coach holds that a form can set exactly. */
 export type DetailEdit =
   | { kind: "pool"; lengthM: number | null }
+  /** How they swim, each as it is held, or null when it is not: the form changes the ones the athlete touches. */
+  | { kind: "swim"; strokes: SwimStrokeFact[] | null; equipment: SwimKitFact[] | null; experience: SwimExperienceFact | null; comfortableMetres: number | null }
   | { kind: "weekly"; hours: number | null }
   | { kind: "away"; modality: SeasonModality | null; from: string; until: string };
 /** What the coach works from: a line says what it is, and what it rests on, or that it was never told. */

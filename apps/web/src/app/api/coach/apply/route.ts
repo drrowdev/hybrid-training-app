@@ -4,6 +4,8 @@ import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
 import { applyRequest } from "@/lib/coach/reply-request";
 import { injuryWriter } from "@/lib/coach/injury-writer";
+import { swimFactsWriter } from "@/lib/coach/swim-facts-writer";
+import type { ProfileClient } from "@/lib/settings/swim-profile-store";
 import { watchRulesFromIntake } from "@/lib/coach/intake";
 import { runMatch } from "@/lib/coach/watch-match-run";
 import { matchWriter } from "@/lib/coach/watch-match-writer";
@@ -17,6 +19,9 @@ import { addCardioBlock, completeSessionResult } from "@/lib/sessions/actions";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
 export const maxDuration = 60;
+
+/** The pages that read the swimming facts in the athlete's profile. */
+const SWIM_SETTINGS_PATHS = ["/app/settings", "/app/settings/swim", "/app/swim/setup"];
 
 /**
  * POST /api/coach/apply
@@ -44,8 +49,10 @@ export async function POST(request: Request) {
     workouts: workoutWriter(own, user.id, { addCardioBlock, completeSessionResult }),
     // What they tell the coach of their injuries goes on their own injuries list.
     injuries: injuryWriter(own, user.id),
+    // What they tell the coach of how they swim goes in their profile.
+    swimFacts: swimFactsWriter(own as unknown as ProfileClient, user.id),
     // Off until it is switched on for the deployment: accepting a week then marks it and writes nothing.
-    ...(process.env.COACH_WRITE_WEEKS === "1" ? { weeks: weekWriter(own, user.id), swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse })) } : {}),
+    ...(process.env.COACH_WRITE_WEEKS === "1" ? { weeks: weekWriter(own, user.id), swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse }), () => today) } : {}),
   }, await request.json().catch(() => null));
   // A week added to their plan changes what Today, the plan and the programs show.
   if (result.body.kind === "applied" && result.body["written"] !== undefined) {
@@ -63,5 +70,7 @@ export async function POST(request: Request) {
     revalidatePath("/app/plan");
     revalidatePath("/app/programs");
   }
+  // What they told the coach of how they swim is in their profile, which Settings and the swimming setup read.
+  if (result.body.kind === "applied" && result.body["swimFacts"] === true) for (const path of SWIM_SETTINGS_PATHS) revalidatePath(path);
   return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

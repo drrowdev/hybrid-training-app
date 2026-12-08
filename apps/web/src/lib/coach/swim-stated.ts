@@ -22,7 +22,7 @@ export type ClaimedFacts = {
 export type StatedFacts = ClaimedFacts;
 
 /** The names the athlete uses for what the module knows, whole, as one item of a list: "fins", "a pull buoy", "some breaststroke". */
-const ITEM_WORDS: { stroke: Record<SwimStroke, string[]>; equipment: Record<SwimEquipment, string[]> } = {
+export const ITEM_WORDS: { stroke: Record<SwimStroke, string[]>; equipment: Record<SwimEquipment, string[]> } = {
   stroke: { freestyle: ["freestyle", "front crawl"], backstroke: ["backstroke", "back stroke", "back crawl"], breaststroke: ["breaststroke", "breast stroke"], butterfly: ["butterfly"] },
   equipment: { kickboard: ["kickboard", "kick board"], pull_buoy: ["pull buoy", "pull-buoy", "pullbuoy", "buoy"], fins: ["fins", "flippers"], paddles: ["paddles"], snorkel: ["snorkel"] },
 };
@@ -56,6 +56,8 @@ const norm = (value: string): string => prep(value).toLowerCase();
 const LETTER = /[\p{L}\p{N}]/u;
 /** What turns a statement of what they have into one of what they lack, however it is worded: one such word anywhere in the clause and the clause says nothing of what they have. */
 const NEGATION = /(?<![\p{L}\p{N}])(?:no|not|never|without|neither|nor|none|except|lack|lacks|avoid|avoids|avoiding|banned|unable|cannot)(?![\p{L}\p{N}])|n't/u;
+/** What turns a statement of what they have into a wish, a plan, a doubt or what is no longer so. */
+const NOT_NOW = /(?<![\p{L}\p{N}])(?:would|wish|wanna|want|wants|hope|plan|plans|planned|planning|thinking|considering|used|if|might|maybe|perhaps|could|lost|sold|broke|broken|gave|going to)(?![\p{L}\p{N}])|'d(?![\p{L}])/u;
 
 /** The most of one text that is read, and of one quote in it: a longer text is not read as theirs. */
 const MAX_TEXT = 20_000;
@@ -172,6 +174,26 @@ function levelled(quote: string, texts: readonly string[], level: SwimExperience
   return clausesOf(quote, texts, LIST_BREAK).some((clause) => LEVEL[level].test(clause));
 }
 
+/** Whether a quote names one of the words, whole. */
+export const mentions = (quote: string, words: readonly string[]): boolean => named(norm(quote), words);
+
+/** The words a person uses of their own level, wherever they are in a sentence. */
+export const LEVEL_CUES: Record<SwimExperience, RegExp> = {
+  beginner: /\b(?:beginner|novice|new to swimming|learning to swim)\b/,
+  returning: /\b(?:returning|coming back|getting back|back into swimming|back to swimming)\b/,
+  regular: /\b(?:regular|recreational|intermediate)\b/,
+  trained: /\b(?:trained|competitive|advanced|masters|experienced)\b/,
+};
+
+/**
+ * Whether a quote is theirs and is said of what they have or are now: it is in a sentence they wrote, at word edges, and nothing in that sentence says no, a wish, a plan or a loss. A looser reading than the one a plan is made from, for a change they are
+ * shown and apply themselves.
+ */
+export function saidNow(quote: string, texts: readonly string[]): boolean {
+  const sentences = clausesOf(quote, texts, null);
+  return sentences.length > 0 && sentences.every((sentence) => !NEGATION.test(sentence) && !NOT_NOW.test(sentence));
+}
+
 /** The names a sentence lists when it lists nothing else: "Freestyle and breaststroke", "a kickboard, some fins". Null when any piece is not a name the module knows. */
 function namesOnly<K extends string>(sentence: string, names: Record<K, string[]>): K[] | null {
   const pieces = norm(sentence).replace(/[.!]+$/, "").split(/\s*(?:,\s*and\b|,|\band\b|&|\+)\s*/).map((piece) => piece.trim().replace(QUANTIFIERS, ""));
@@ -236,7 +258,7 @@ const SELF = String.raw`(?:(?:i|i'm|i am)\s+)?(?:(?:can|usually|comfortably|able
 /** "I swim", "I can swim", "I usually swim", "I'm able to swim": what they say of swimming, of themselves, now. Another sport, or no sport, is not it. */
 const SWIMS = String.raw`(?:i\s+(?:(?:can|usually|comfortably|manage to)\s+)*|(?:i'm|i am)\s+able to\s+)swim\s+`;
 const ONE_GO = String.raw`(?:without\s+(?:stopping|a\s+stop|stops|a\s+break|breaks|resting|a\s+rest|rest|pausing|a\s+pause)|non-?stop|non\s+stop|continuously|straight|in\s+one\s+go|unbroken)`;
-const EASE = String.raw`(?:\s+(?:at\s+(?:an?\s+)?(?:easy|steady|relaxed|comfortable)\s+pace|comfortably|easily))*`;
+const EASE = String.raw`(?:\s+(?:at\s+(?:an?\s+)?(?:easy|steady|relaxed|comfortable)\s+pace|comfortably|easily|now|these\s+days|at\s+the\s+moment|currently|nowadays))*`;
 /** A distance they give as what they swim in one go, of themselves: nothing else in the clause. */
 const STATED_DISTANCE = new RegExp(`^${SWIMS}${APPROX}${AMOUNT}\\s+${ONE_GO}${EASE}$`);
 /** An intake field named for it, with a distance as its value. */

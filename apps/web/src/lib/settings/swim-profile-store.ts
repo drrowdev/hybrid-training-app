@@ -1,4 +1,4 @@
-import { parseSwimProfile, withSwimFacts, sameSwimProfile, type SwimFactsChange, type SwimProfile } from "./swim-profile";
+import { parseSwimProfile, withSwimFacts, sameSwimProfile, type SwimFactsChange, type SwimFactsStep, type SwimProfile } from "./swim-profile";
 
 /** The part of a Supabase client this reads and writes with: the athlete's own, so that row-level security scopes both to them. */
 export type ProfileClient = {
@@ -22,16 +22,20 @@ export async function readSwimProfile(client: ProfileClient, userId: string): Pr
 
 export type SwimProfileWrite = { ok: true; before: SwimProfile | null; after: SwimProfile; changed: boolean } | { ok: false; reason: "unavailable" | "failed" };
 
-/** Sets the facts a change gives, on `on`, and keeps the rest. Nothing is written when it changes nothing. */
-export async function writeSwimFacts(client: ProfileClient, userId: string, change: SwimFactsChange, on: string): Promise<SwimProfileWrite> {
+/** Sets the facts the steps give, each on its day, in order, and keeps the rest; written once. Nothing is written when they change nothing. */
+export async function writeSwimSteps(client: ProfileClient, userId: string, steps: readonly SwimFactsStep[]): Promise<SwimProfileWrite> {
   const read = await readSwimProfile(client, userId);
   if (!read.available) return { ok: false, reason: "unavailable" };
-  const after = withSwimFacts(read.profile, change, on);
-  if (sameSwimProfile(read.profile, after)) return { ok: true, before: read.profile, after, changed: false };
+  let after = read.profile;
+  for (const step of steps) after = withSwimFacts(after, step.change, step.on);
+  if (after === null || sameSwimProfile(read.profile, after)) return { ok: true, before: read.profile, after: after ?? { version: 1 }, changed: false };
   const { error } = await client.from("profiles").update({ swim_profile: after }).eq("id", userId);
   if (error) return { ok: false, reason: missingColumn(error) ? "unavailable" : "failed" };
   return { ok: true, before: read.profile, after, changed: true };
 }
+
+/** Sets the facts a change gives, on `on`, and keeps the rest. Nothing is written when it changes nothing. */
+export const writeSwimFacts = (client: ProfileClient, userId: string, change: SwimFactsChange, on: string): Promise<SwimProfileWrite> => writeSwimSteps(client, userId, [{ change, on }]);
 
 /** Puts the facts back as they were before a change, only if they are still as the change left them: what the athlete changed since is theirs. */
 export async function restoreSwimFacts(client: ProfileClient, userId: string, left: SwimProfile | null, before: SwimProfile | null): Promise<"restored" | "changed" | "failed"> {

@@ -2,6 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { scheduleRequestId } from "../schedule/storage";
 import type { StoredSwimPlan } from "./reply-store";
 import { formDataOf, previewDigestOf, storedPreviewOf, type SwimForm } from "./swim-choice";
+import { swimFactsOfPlan } from "./swim-facts-tell";
+import { writeSwimSteps, type ProfileClient } from "../settings/swim-profile-store";
 import type { SwimPreviewed } from "./swim-plan-request";
 
 /** What the swimming module's own server actions answer, as far as the coach reads it. */
@@ -81,7 +83,7 @@ const swimsOf = (plan: StoredSwimPlan): number => plan.preview.weeks.reduce((sum
  * Writes an accepted swimming plan with the swimming module's own actions, so that its generator, its checks and its schedule commit are the ones that write every swimming plan, and row-level security scopes the write. A plan already
  * active from this proposal is found first and is not written again. The module's preview is taken again, and the plan is written only if it is the plan they were shown; one request id belongs to a proposal, so a request made twice is made once.
  */
-export function swimWriter(own: SupabaseClient, userId: string, actions: SwimActions): SwimWriter & SwimRemover {
+export function swimWriter(own: SupabaseClient, userId: string, actions: SwimActions, today: () => string = () => new Date().toISOString().slice(0, 10)): SwimWriter & SwimRemover {
   return {
     async write({ proposalId, plan }) {
       try {
@@ -111,6 +113,9 @@ export function swimWriter(own: SupabaseClient, userId: string, actions: SwimAct
           ...(plan.form["replacePlanId"] !== undefined ? { acceptReplacement: "on" } : {}),
         }));
         if (created.error) return created.errorCode === "validation" ? { status: "changed" } : { status: "failed" };
+        // What the plan was written from that rests on their words is theirs to keep: it goes in their profile, so that the next plan and Settings have it and they are not asked again. A profile that cannot be written leaves the plan as it is.
+        const facts = swimFactsOfPlan(plan);
+        if (Object.keys(facts).length > 0) await writeSwimSteps(own as unknown as ProfileClient, userId, [{ change: facts, on: today() }]).catch(() => undefined);
         return { status: "written", swims: swimsOf(plan) };
       } catch (error) {
         console.error(JSON.stringify({ event: "coach_swim_write_failed", step: error instanceof Error ? error.message : "unknown" }));

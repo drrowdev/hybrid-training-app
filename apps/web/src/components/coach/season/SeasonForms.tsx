@@ -2,8 +2,9 @@
 
 import { useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 import { sportLabel } from "@/lib/coach/focus";
-import type { SeasonModality } from "@/lib/coach/season-view";
-import { EVENT_NAME_MAX, WEEKLY_HOURS_RANGE, type Tell } from "@/lib/coach/tell";
+import type { DetailEdit, SeasonModality } from "@/lib/coach/season-view";
+import { EVENT_NAME_MAX, WEEKLY_HOURS_RANGE, type SwimFactsTell, type Tell } from "@/lib/coach/tell";
+import { COMFORTABLE_METRES_MAX, EXPERIENCE_LABEL, KIT_LABEL, STROKE_LABEL, SWIM_EXPERIENCE, SWIM_KIT, SWIM_STROKES, type SwimExperienceFact, type SwimKitFact, type SwimStrokeFact } from "@/lib/settings/swim-profile";
 import styles from "./season.module.css";
 
 /** Sends what a form made as changes for the coach to put to the athlete; true when it was sent, and the form is then done with. */
@@ -72,6 +73,60 @@ export function PoolForm({ current, submit, onCancel }: FormProps & { current: n
       <label className={styles.field}>
         <span>From, if not today</span>
         <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+      </label>
+    </Frame>
+  );
+}
+
+function MultiChips<T extends string>({ label, options, value, onPick }: { label: string; options: readonly { value: T; label: string }[]; value: readonly T[] | null; onPick: (value: T) => void }): ReactElement {
+  return (
+    <div className={styles.field} role="group" aria-label={label}>
+      <span>{label}</span>
+      <div className={styles.picks}>
+        {options.map((option) => (
+          <button key={option.value} type="button" className={styles.pick} aria-pressed={value?.includes(option.value) ?? false} onClick={() => onPick(option.value)}>{option.label}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const sameList = (a: readonly string[] | null, b: readonly string[] | null): boolean => a === b || (a !== null && b !== null && a.length === b.length && a.every((item) => b.includes(item)));
+
+/** How they swim: the strokes, the equipment, their level and how far they swim without stopping. Only what they change is sent. */
+export function SwimFactsForm({ current, submit, onCancel }: FormProps & { current: Extract<DetailEdit, { kind: "swim" }> }): ReactElement {
+  const [strokes, setStrokes] = useState<SwimStrokeFact[] | null>(current.strokes);
+  const [kit, setKit] = useState<SwimKitFact[] | null>(current.equipment);
+  const [level, setLevel] = useState<SwimExperienceFact | null>(current.experience);
+  const [metres, setMetres] = useState(current.comfortableMetres !== null ? String(current.comfortableMetres) : "");
+  const [busy, setBusy] = useState(false);
+  const distance = Number(metres);
+  const distanceChanged = metres.trim() !== "" && distance !== current.comfortableMetres;
+  const changes: SwimFactsTell = {
+    kind: "swim-facts",
+    ...(strokes !== null && !sameList(strokes, current.strokes) ? { strokes } : {}),
+    ...(kit !== null && !sameList(kit, current.equipment) ? { equipment: kit } : {}),
+    ...(level !== null && level !== current.experience ? { experience: level } : {}),
+    ...(distanceChanged ? { comfortableMetres: distance } : {}),
+  };
+  const valid = Object.keys(changes).length > 1 && (changes.strokes === undefined || changes.strokes.length > 0) && (!distanceChanged || (Number.isInteger(distance) && distance >= 1 && distance <= COMFORTABLE_METRES_MAX));
+  const toggle = <T extends string>(held: readonly T[] | null, item: T): T[] => (held?.includes(item) ? held.filter((entry) => entry !== item) : [...(held ?? []), item]);
+  return (
+    <Frame label="Swimming" valid={valid} busy={busy} onCancel={onCancel} onSubmit={async () => { setBusy(true); const sent = await submit([changes]); if (!sent) setBusy(false); }}>
+      <MultiChips label="Strokes" options={SWIM_STROKES.map((value) => ({ value, label: STROKE_LABEL[value] }))} value={strokes} onPick={(stroke) => setStrokes(toggle(strokes, stroke))} />
+      <div className={styles.field} role="group" aria-label="Equipment">
+        <span>Equipment</span>
+        <div className={styles.picks}>
+          {SWIM_KIT.map((item) => (
+            <button key={item} type="button" className={styles.pick} aria-pressed={kit?.includes(item) ?? false} onClick={() => setKit(toggle(kit, item))}>{KIT_LABEL[item]}</button>
+          ))}
+          <button type="button" className={styles.pick} aria-pressed={kit !== null && kit.length === 0} onClick={() => setKit([])}>None</button>
+        </div>
+      </div>
+      <Chips label="Level" options={SWIM_EXPERIENCE.map((value) => ({ value, label: EXPERIENCE_LABEL[value] }))} value={level} onPick={(value) => setLevel(value ?? current.experience)} />
+      <label className={styles.field}>
+        <span>Without stopping, in metres</span>
+        <input type="number" inputMode="numeric" min={1} max={COMFORTABLE_METRES_MAX} step={1} value={metres} onChange={(event) => setMetres(event.target.value)} />
       </label>
     </Frame>
   );

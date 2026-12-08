@@ -7,6 +7,7 @@ import { MODALITIES } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
 import type { CatalogMovement } from "./session-parts";
 import { POOL_METRES, YARD_POOL_M } from "./swim-facts";
+import { COMFORTABLE_METRES_MAX, sameSwimProfile, SWIM_EXPERIENCE, SWIM_KIT, SWIM_STROKES, withSwimFacts, type SwimExperienceFact, type SwimFactsChange, type SwimKitFact, type SwimProfile, type SwimStrokeFact } from "../settings/swim-profile";
 import { TOLD_RUN_DAYS_AHEAD, TOLD_RUN_DAYS_BACK, TOLD_RUN_KEEP_DAYS, TOLD_RUN_TEXT_MAX, TOLD_RUNS_MAX, toldRunsOf, type ToldRun } from "./told-runs";
 
 type Row = Record<string, unknown>;
@@ -38,15 +39,21 @@ export type Tell =
   | { kind: "runs"; runs: ToldRun[] }
   /** The pool they swim in, in metres, from the day they gave, or from the day they said it. */
   | { kind: "pool"; lengthM: number; from?: string }
+  /** How they swim: the strokes they know, the kit they have, how they call their level and how far they swim without stopping. Kept with them in their profile, each with the words it rests on when it was read from what they said. */
+  | SwimFactsTell
   /** An injury they have, one that is better or worse, or one that has healed: kept on their injuries list in the app. */
   | InjuryTells
   | { kind: "note"; text: string };
 
-/** A tell that moves nothing the season is worked out from: where they swim, and what is on their injuries list. It is taken in any week. */
-export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || isInjuryTell(tell);
+export type SwimFactsTell = { kind: "swim-facts"; strokes?: SwimStrokeFact[]; equipment?: SwimKitFact[]; experience?: SwimExperienceFact; comfortableMetres?: number; from?: Partial<Record<SwimFactKey, string>> };
+export type SwimFactKey = "strokes" | "equipment" | "experience" | "comfortableMetres";
+export const SWIM_FACT_KEYS: readonly SwimFactKey[] = ["strokes", "equipment", "experience", "comfortableMetres"];
+
+/** A tell that moves nothing the season is worked out from: where they swim, how they swim, and what is on their injuries list. It is taken in any week. */
+export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || tell.kind === "swim-facts" || isInjuryTell(tell);
 
 /** The changes a form on the Season page makes: each is one a person can state exactly, so none is read by the model. */
-export const FORM_KINDS: readonly Tell["kind"][] = ["pool", "weekly-hours", "clear-weekly-hours", "add-event", "remove-event", "unavailable", "clear-unavailable"];
+export const FORM_KINDS: readonly Tell["kind"][] = ["pool", "swim-facts", "weekly-hours", "clear-weekly-hours", "add-event", "remove-event", "unavailable", "clear-unavailable"];
 /** The most changes one form sends. */
 export const MAX_FORM_CHANGES = 4;
 
@@ -69,6 +76,7 @@ export function describeTell(tell: Tell): string {
     case "clear-focus": return `no stance on ${SPORT[tell.modality]}: the coach decides`;
     case "runs": return `runs set for them: ${tell.runs.map((run) => `${run.date} ${run.text}`).join("; ")}`;
     case "pool": return `swims in a ${tell.lengthM} m pool${tell.from ? ` from ${tell.from}` : ""}`;
+    case "swim-facts": return `swimming: ${[tell.strokes ? `strokes ${tell.strokes.join(", ")}` : null, tell.equipment ? `equipment ${tell.equipment.length > 0 ? tell.equipment.join(", ") : "none"}` : null, tell.experience ? `level ${tell.experience}` : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ")}`;
     case "injury": return `injury: ${injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) })}, ${tell.severity}`;
     case "injury-change": return `injury ${tell.area ?? tell.id} is ${tell.severity}`;
     case "injury-resolved": return `injury ${tell.area ?? tell.id} has healed`;
@@ -106,8 +114,31 @@ const positive = (value: number | undefined, what: string): number | undefined =
   return value;
 };
 
-/** What a tell is checked against that the coach's own record does not hold: the injuries on the athlete's list in the app. */
-export type TellWorld = { injuries: readonly ActiveInjury[] };
+/** What a tell is checked against that the coach's own record does not hold: the injuries on the athlete's list in the app, and what they have kept of how they swim (where the database has a place for it). */
+export type TellWorld = { injuries: readonly ActiveInjury[]; swim?: { available: boolean; profile: SwimProfile | null } };
+
+/** The change of the profile that a tell of how they swim makes, with what is wrong with it said in words for the athlete. */
+export function swimFactsChangeOfTell(tell: SwimFactsTell): SwimFactsChange {
+  const change: SwimFactsChange = {};
+  if (tell.strokes !== undefined) {
+    if (!Array.isArray(tell.strokes) || tell.strokes.length === 0 || tell.strokes.some((stroke) => !SWIM_STROKES.includes(stroke))) throw new TellError(`Strokes are from ${SWIM_STROKES.join(", ")}, and at least one.`);
+    change.strokes = tell.strokes;
+  }
+  if (tell.equipment !== undefined) {
+    if (!Array.isArray(tell.equipment) || tell.equipment.some((item) => !SWIM_KIT.includes(item))) throw new TellError(`Equipment is from ${SWIM_KIT.join(", ")}, or none.`);
+    change.equipment = tell.equipment;
+  }
+  if (tell.experience !== undefined) {
+    if (!SWIM_EXPERIENCE.includes(tell.experience)) throw new TellError(`A level is one of ${SWIM_EXPERIENCE.join(", ")}.`);
+    change.experience = tell.experience;
+  }
+  if (tell.comfortableMetres !== undefined) {
+    if (!Number.isInteger(tell.comfortableMetres) || tell.comfortableMetres < 1 || tell.comfortableMetres > COMFORTABLE_METRES_MAX) throw new TellError("How far you swim without stopping is a whole number of metres.");
+    change.comfortableMetres = tell.comfortableMetres;
+  }
+  if (Object.keys(change).length === 0) throw new TellError("Say which swimming detail changes.");
+  return change;
+}
 
 /**
  * What the athlete's record says once they have told the coach this. A new thing is reported, dated, and replaces what it contradicts: an event
@@ -213,6 +244,11 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     if (Math.round(metres * 10) / 10 !== metres || !parsePoolLengthInput(String(metres), "m").ok) throw new TellError("A pool's length is given to one decimal at most, such as 33.3 m.");
     if (tell.from !== undefined && !isCalendarDay(tell.from)) throw new TellError("The day you start swimming in it is given as YYYY-MM-DD.");
     next["swimming"] = { ...(isRow(next["swimming"]) ? next["swimming"] : {}), pool: { value: `${metres} m`, lengthM: metres, ...(tell.from ? { from: tell.from } : {}), ...stamp } };
+  } else if (tell.kind === "swim-facts") {
+    // How they swim is kept in their profile, not in what they told the coach: here it is held to what the profile takes, and what the coach holds does not change.
+    if (!world?.swim?.available) throw new TellError("Swimming details can't be saved yet.");
+    const change = swimFactsChangeOfTell(tell);
+    if (sameSwimProfile(world.swim.profile, withSwimFacts(world.swim.profile, change, today))) throw new TellError("That's already saved.");
   } else if (tell.kind === "injury" || tell.kind === "injury-change" || tell.kind === "injury-resolved") {
     // An injury is kept on the athlete's list in the app, not in what they told the coach: here it is held to what that list takes, and what the coach holds does not change.
     if (!world) throw new TellError("An injury can't be put on your list from here.");

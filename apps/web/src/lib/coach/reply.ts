@@ -21,7 +21,9 @@ import { catalogLines, type CatalogMovement } from "./session-parts";
 import { applyTell, compareSkeletons, isRecordTell, TellError, warningsOf, type Tell } from "./tell";
 import { parseTells, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
 import { activeInjuriesOf, injuryName, injuryReach, injuryRef, type ActiveInjury } from "./injuries";
-import { statedPoolFromIntake } from "./swim-facts";
+import { statedPoolOf } from "./swim-facts";
+import { swimFactsBrief, swimProfileOfExport } from "./swim-profile-facts";
+import { verifySwimFacts } from "./swim-facts-tell";
 import { focusFromIntake, unbuiltFocus } from "./focus";
 import type { EarlierWords } from "./earlier";
 import { NOTE_WEEKS, type Ask } from "./week-run";
@@ -167,7 +169,8 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   let told = intake;
   const taken: Tell[] = [];
   const refused: Considered["refused"] = [];
-  const world = { injuries: activeInjuriesOf(raw) };
+  const profileRow = typeof raw["profile"] === "object" && raw["profile"] !== null ? (raw["profile"] as Row) : null;
+  const world = { injuries: activeInjuriesOf(raw), swim: { available: profileRow !== null && "swim_profile" in profileRow, profile: swimProfileOfExport(raw) } };
   for (const tell of input.tells) {
     try {
       told = applyTell(told, tell, today, movementCatalog(), world);
@@ -272,7 +275,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     brief: tellBrief(input.said, today, {
       events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
       commitments: commitmentsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
-      ...(statedPoolFromIntake(state.intake) ? { pool: statedPoolFromIntake(state.intake)! } : {}), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
+      ...(statedPoolOf(raw, state.intake) ? { pool: statedPoolOf(raw, state.intake)! } : {}), swim: swimFactsBrief(swimProfileOfExport(raw)), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
     }, input.answering ?? undefined, input.earlier, input.open),
   }, { granted: false });
 
@@ -286,17 +289,21 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   if ("errors" in read) return { status: "failed", code: "not_read", costUsd: reply.costUsd };
   // An injury the model names by the ref it was given is the row of the list that ref stood for; a ref that stands for none is left as it is and is refused as an injury that is not on the list.
   const injuries = activeInjuriesOf(raw);
-  const tells = read.tells.map((tell) => {
+  const named = read.tells.map((tell) => {
     if (tell.kind !== "injury-change" && tell.kind !== "injury-resolved") return tell;
     const at = injuries.findIndex((_injury, index) => injuryRef(index) === tell.id);
     return at < 0 ? tell : { ...tell, id: injuries[at]!.id };
   });
+  // What they say of how they swim stands only where their words say it; what does not is asked for again.
+  const checked = verifySwimFacts(named, { texts: [input.said, ...(input.earlier ?? []).map((entry) => entry.said)], poolM: statedPoolOf(raw, state.intake)?.poolM ?? null, held: swimProfileOfExport(raw) });
+  const tells = checked.tells;
+  const unclear = [...read.unclear, ...checked.unclear];
   if (behind && tells.some((tell) => !isRecordTell(tell))) {
     // What changes the plan waits for the week's note. A workout they told with it goes on, and nothing of the plan is worked out for the changes.
     if (!read.did) return { status: "stopped", reason: "week_gone_by", costUsd: reply.costUsd };
-    return { status: "read", considered: consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: [], today }), unclear: read.unclear, costUsd: reply.costUsd, did: true, held: WEEK_GONE_BY };
+    return { status: "read", considered: consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: [], today }), unclear, costUsd: reply.costUsd, did: true, held: WEEK_GONE_BY };
   }
-  return propose({ raw, state, tells, today, said: input.said, unclear: read.unclear, did: read.did, costUsd: reply.costUsd, ...(input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+  return propose({ raw, state, tells, today, said: input.said, unclear, did: read.did, costUsd: reply.costUsd, ...(input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
 }
 
 /**

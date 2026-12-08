@@ -1,6 +1,8 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS, exportDay, localDate, profileTimeZone } from "./effort-facts";
 import { classifyActivity, type WatchRule } from "./garmin-modality";
+import { effectivePool, latestPool, statedPoolFromProfile, swimProfileOfExport, type StatedPool } from "./swim-profile-facts";
+import { SWIM_KIT, SWIM_STROKES, type SwimKitFact, type SwimProfile, type SwimStrokeFact } from "../settings/swim-profile";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -181,7 +183,7 @@ export function planShapeOf(plan: Record<string, unknown>): { weekdays: number[]
  * The pool the athlete said they swim in, in metres, the day it holds from (the day they said it when they gave none), and the first day a swim of the watch's is later than what they said: the day they gave, or the day after they said it,
  * since a swim on the day they said it was most likely before they did. Only when `swimming.pool` is their own report of a length.
  */
-export function statedPoolFromIntake(intake: Record<string, unknown>): { poolM: number; from: string; laterFrom: string } | null {
+export function statedPoolFromIntake(intake: Record<string, unknown>): StatedPool | null {
   const swimming = isRow(intake["swimming"]) ? intake["swimming"] : {};
   const pool = swimming["pool"];
   if (!isRow(pool) || pool["provenance"] !== "reported" || typeof pool["lengthM"] !== "number" || !Number.isFinite(pool["lengthM"])) return null;
@@ -197,10 +199,37 @@ export function statedPoolFromIntake(intake: Record<string, unknown>): { poolM: 
  */
 export function poolToPlanFor(raw: Record<string, unknown>, intake: Record<string, unknown>, rules?: readonly WatchRule[]): { poolM: number; basis: "stated" | "record" } | null {
   const today = exportDay(raw);
-  const stated = statedPoolFromIntake(intake);
+  const stated = today ? effectivePool([statedPoolFromProfile(swimProfileOfExport(raw)), statedPoolFromIntake(intake)], today) : null;
   const latest = latestPoolSwim(raw, rules);
-  if (stated && today && stated.from <= today && !(latest && latest.date >= stated.laterFrom && latest.poolLengthM !== stated.poolM)) return { poolM: stated.poolM, basis: "stated" };
+  if (stated && !(latest && latest.date >= stated.laterFrom && poolsDiffer(latest.poolLengthM, stated.poolM))) return { poolM: stated.poolM, basis: "stated" };
   return latest ? { poolM: latest.poolLengthM, basis: "record" } : null;
+}
+
+/** The pool they gave last, to the coach or to their profile: held from the day they gave. */
+export const statedPoolOf = (raw: Record<string, unknown>, intake: Record<string, unknown>): StatedPool | null =>
+  latestPool([statedPoolFromProfile(swimProfileOfExport(raw)), statedPoolFromIntake(intake)]);
+
+/** What a running swimming plan was written for that is not what they hold true of their swimming now: the pool, and the strokes and the equipment. Each is only what they have given; a fact they never gave is not one the plan has moved from. */
+export type PlanMoved = {
+  pool?: { was: number; now: number };
+  strokes?: { was: SwimStrokeFact[]; now: SwimStrokeFact[] };
+  equipment?: { was: SwimKitFact[]; now: SwimKitFact[] };
+};
+
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((item) => b.includes(item));
+
+/** How a plan's setup differs from what they hold true now: `pool` is the pool they swim in now in metres, when they gave one for a day that has come. Null when it differs in none. A plan that holds no strokes or no equipment list cannot be said to differ in them. */
+export function planMovedOf(plan: Record<string, unknown>, held: { pool: number | null; profile: SwimProfile | null }): PlanMoved | null {
+  const definition = isRow(plan["definition"]) ? plan["definition"] : {};
+  const setup = isRow(definition["setup"]) ? definition["setup"] : {};
+  const moved: PlanMoved = {};
+  const was = planPoolM(plan);
+  if (held.pool !== null && was !== null && poolsDiffer(was, held.pool)) moved.pool = { was, now: held.pool };
+  const strokes = Array.isArray(setup["knownStrokes"]) ? SWIM_STROKES.filter((stroke) => (setup["knownStrokes"] as unknown[]).includes(stroke)) : [];
+  if (held.profile?.strokes && strokes.length > 0 && !sameSet(strokes, held.profile.strokes.value)) moved.strokes = { was: strokes, now: held.profile.strokes.value };
+  const kit = Array.isArray(setup["equipment"]) ? SWIM_KIT.filter((item) => (setup["equipment"] as unknown[]).includes(item)) : null;
+  if (held.profile?.equipment && kit !== null && !sameSet(kit, held.profile.equipment.value)) moved.equipment = { was: kit, now: held.profile.equipment.value };
+  return Object.keys(moved).length > 0 ? moved : null;
 }
 
 /**

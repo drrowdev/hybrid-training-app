@@ -4,6 +4,7 @@ import type { Considered } from "./reply";
 import { injuryKind, injuryName, isInjuryTell } from "./injuries";
 import { SPORT, sportLabel, STANCE_LABEL } from "./focus";
 import { isCalendarDay, type Tell } from "./tell";
+import { kitWords, levelWords, strokesWords } from "./swim-profile-facts";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
 export type PreviewRecord = {
@@ -42,6 +43,7 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "clear-avoid": return `${tell.label[0]!.toUpperCase()}${tell.label.slice(1)} again`;
     case "runs": return `Runs: ${tell.runs.map((run) => `${day(run.date)}: ${run.text}`).join("; ")}`;
     case "pool": return `${tell.lengthM} m pool${tell.from ? ` from ${day(tell.from)}` : ""}`;
+    case "swim-facts": return [tell.strokes ? strokesWords(tell.strokes) : null, tell.equipment ? kitWords(tell.equipment) : null, tell.experience ? levelWords(tell.experience) : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ");
     case "focus": return `${STANCE_LABEL[tell.stance]} ${SPORT[tell.modality]}`;
     case "clear-focus": return `${sportLabel(tell.modality)}: no stance, the coach decides`;
     case "injury": { const name = injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) }); return `${name[0]!.toUpperCase()}${name.slice(1)}, ${tell.severity}`; }
@@ -51,9 +53,17 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
   }
 }
 
-/** The lines a change is shown as: one for each run they told, and one for any other change. */
+/** The lines a change is shown as: one for each run they told, one for each swimming detail, and one for any other change. */
 export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
   const day = labelled(dayLabel);
+  if (tell.kind === "swim-facts") {
+    return [
+      ...(tell.strokes ? [`Strokes: ${strokesWords(tell.strokes)}`] : []),
+      ...(tell.equipment ? [`Equipment: ${kitWords(tell.equipment)}`] : []),
+      ...(tell.experience ? [`Level: ${levelWords(tell.experience)}`] : []),
+      ...(tell.comfortableMetres !== undefined ? [`Without stopping: ${tell.comfortableMetres} m`] : []),
+    ];
+  }
   return tell.kind === "runs" ? tell.runs.map((run) => `Run ${day(run.date)}: ${run.text}`) : [tellLine(tell, dayLabel)];
 }
 
@@ -87,9 +97,10 @@ export function previewRecordOf(considered: Considered, unclear: readonly string
   const onlyNotes = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "note" || tell.kind === "runs");
   const onlyRuns = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "runs");
   const onlyPool = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "pool");
+  const onlySwimming = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "pool" || tell.kind === "swim-facts");
   const onlyInjuries = considered.taken.length > 0 && considered.taken.every(isInjuryTell);
   return {
-    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlyInjuries ? "Injury" : "Plan change",
+    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlySwimming ? "Swimming" : onlyInjuries ? "Injury" : "Plan change",
     lines: readingLines(considered, unclear, day),
     blocked: considered.blocked,
     ahead: considered.ahead.length > 0 ? considered.ahead : null,
