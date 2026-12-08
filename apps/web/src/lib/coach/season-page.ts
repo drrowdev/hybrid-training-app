@@ -1,0 +1,193 @@
+import { addDaysToYmd } from "../dates";
+import { seasonView } from "@/components/coach/coach-view";
+import { headOf, type Revision } from "./accepted-roadmap";
+import type { RoadmapState } from "./coach-state";
+import { injuryName, type ActiveInjury } from "./injuries";
+import { commitmentsFromIntake, runScheduleFromIntake, runSourceFromIntake } from "./intake";
+import { sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
+import { seasonInputOf } from "./page-model";
+import { DAYS } from "./plan-eval";
+import { MODALITIES, type ModalityMinutes } from "./progression-eval";
+import type { SkeletonKind } from "./progression-skeleton";
+import type { StoredWeekProposal } from "./reply-store";
+import { SEASON_LABEL, type SeasonBlockView, type SeasonDayView, type SeasonDetailGroup, type SeasonDetailRow, type SeasonModality, type SeasonPageModel, type SeasonRaceView, type SeasonSessionView, type SeasonWeekView } from "./season-view";
+import { planPoolM, planShapeOf, poolLabel, statedPoolFromIntake } from "./swim-facts";
+
+type Row = Record<string, unknown>;
+const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
+
+export type SeasonPageInput = {
+  roadmap: RoadmapState | null;
+  intake: Row;
+  enabled: boolean;
+  today: string;
+  day: (ymd: string) => string;
+  weekday: (ymd: string) => string;
+  weekProposals: readonly StoredWeekProposal[];
+  injuries: readonly ActiveInjury[];
+  /** The athlete's active swimming plan, as the app holds it. */
+  swimPlan: Row | null;
+  resumes: string;
+};
+
+/** The weeks of a block that build, and the modalities whose minutes rise across them: a rise of at least a seventh and ten minutes from the first of them to the highest. A lighter week does not count. */
+const RISE_SHARE = 1 / 7;
+const RISE_MINUTES = 10;
+export function buildingOf(weeks: readonly { kind: SkeletonKind; minutes: ModalityMinutes }[]): SeasonModality[] {
+  const built = weeks.filter((week) => week.kind === "build");
+  if (built.length < 2) return [];
+  return MODALITIES.filter((modality) => {
+    const first = built[0]!.minutes[modality];
+    const peak = Math.max(...built.map((week) => week.minutes[modality]));
+    return peak - first >= RISE_MINUTES && (first === 0 || (peak - first) / first >= RISE_SHARE);
+  });
+}
+
+const KIND_TITLE: Record<SkeletonKind, string> = { build: "Build", deload: "Lighter week", taper: "Taper", recovery: "Recovery", return: "Return" };
+
+/**
+ * The season's weeks in blocks: a run of building weeks with the lighter week that follows it is one block, and a taper, a recovery and a return each stand alone. A kind that comes more than once is numbered, so that a block can be told from the one before it.
+ */
+export function blocksOf(head: Revision, day: (ymd: string) => string): SeasonBlockView[] {
+  const weeks = head.skeleton.weeks;
+  const spans: { from: number; to: number; kind: SkeletonKind }[] = [];
+  weeks.forEach((week, index) => {
+    const last = spans.at(-1);
+    const previous = weeks[index - 1];
+    const joinsBuild = last !== undefined && last.kind === "build" && previous?.kind === "build" && (week.kind === "build" || week.kind === "deload");
+    const continuesRun = last !== undefined && last.kind === week.kind && (week.kind === "return" || (week.kind === "taper" && previous?.race === false));
+    if (joinsBuild || continuesRun) last!.to = index;
+    else spans.push({ from: index, to: index, kind: week.kind });
+  });
+  const total = (kind: SkeletonKind) => spans.filter((span) => span.kind === kind).length;
+  const seen = new Map<SkeletonKind, number>();
+  return spans.map((span) => {
+    const number = (seen.get(span.kind) ?? 0) + 1;
+    seen.set(span.kind, number);
+    const first = weeks[span.from]!;
+    const intent = head.intents.find((entry) => entry.role === span.kind && entry.from <= first.weekStart && first.weekStart <= entry.until);
+    const held = weeks.slice(span.from, span.to + 1);
+    const protects = (intent?.protect ?? []).filter((modality): modality is SeasonModality => (MODALITIES as readonly string[]).includes(modality));
+    return {
+      id: `block-${span.from}`,
+      title: total(span.kind) > 1 ? `${KIND_TITLE[span.kind]} ${number}` : KIND_TITLE[span.kind],
+      from: span.from,
+      to: span.to,
+      rangeLabel: `${day(first.weekStart)} – ${day(addDaysToYmd(weeks[span.to]!.weekStart, 6))}`,
+      purpose: intent ? objectiveOf(intent.objective) : "",
+      building: buildingOf(held),
+      protects,
+    };
+  });
+}
+
+/** What a phase is for, as the athlete reads it: the first sentence, to a length a line holds. */
+const OBJECTIVE_WORDS = 25;
+function objectiveOf(objective: string): string {
+  const first = (objective.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+(?=[A-Z"'\u201C\u2018(])/)[0] ?? "").trim();
+  const words = first.split(" ");
+  return words.length > OBJECTIVE_WORDS ? `${words.slice(0, OBJECTIVE_WORDS).join(" ").replace(/[,;:\s]+$/, "")}\u2026` : first;
+}
+
+/** The week's layout the page shows: the one the athlete accepted, else the newest still open. A declined or replaced one is not shown. */
+function layoutOf(proposals: readonly StoredWeekProposal[], weekStart: string): StoredWeekProposal | null {
+  const mine = proposals.filter((entry) => entry.weekStart === weekStart && (entry.status === "approved" || entry.status === "pending"));
+  return mine.filter((entry) => entry.status === "approved").at(-1) ?? mine.at(-1) ?? null;
+}
+
+const hoursOf = (minutes: number): string => (minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`);
+const sentence = (value: string): string => (value === "" ? value : `${value[0]!.toUpperCase()}${value.slice(1)}`);
+const listOf = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+const dayNames: Record<number, string> = { 0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat" };
+
+/** The season page as the athlete sees it, from what the coach keeps: the weeks in blocks, the races, the week in progress, what they said they are training for and what the coach works from. Null while there is no season. */
+export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
+  if (!input.roadmap) return null;
+  const head = headOf(input.roadmap.roadmap);
+  const skeleton = head.skeleton.weeks;
+  if (skeleton.length === 0) return null;
+  const { day, intake, today } = input;
+  const weeks = skeleton.map((week): SeasonWeekView => ({ start: week.weekStart, startLabel: day(week.weekStart), kind: week.kind, minutes: week.minutes, total: week.total }));
+  const found = skeleton.findIndex((week) => week.weekStart <= today && today <= addDaysToYmd(week.weekStart, 6));
+  const now = found >= 0 ? found : today < skeleton[0]!.weekStart ? 0 : skeleton.length - 1;
+
+  const races = head.facts.events.map((event, index): SeasonRaceView => ({ id: `race-${index}`, name: event.name?.trim() || event.kind.charAt(0).toUpperCase() + event.kind.slice(1), date: event.date, dateLabel: day(event.date), priority: event.priority }));
+  // Where the races and today fall along the weeks, and the rows their labels take so that none sits on another: the Coach page's season card works the same out.
+  const placed = seasonView(seasonInputOf(input.roadmap, today)!, day);
+
+  const kept = layoutOf(input.weekProposals, skeleton[now]!.weekStart);
+  const runSource = runSourceFromIntake(intake);
+  const thisWeek = kept
+    ? {
+        startLabel: day(kept.weekStart),
+        days: DAYS.map((name, index): SeasonDayView => {
+          const date = addDaysToYmd(kept.weekStart, index);
+          return {
+            date, weekday: input.weekday(date), dateLabel: day(date), today: date === today,
+            sessions: kept.layout.days[name].map((session): SeasonSessionView => ({ modality: session.modality, title: session.title, minutes: session.minutes, held: session.setBy === "swim_plan" ? "Swim plan" : session.held ? (session.modality === "run" && runSource ? runSource : "Fixed") : null })),
+          };
+        }),
+      }
+    : null;
+
+  const goals = isRow(intake["goals"]) ? intake["goals"] : {};
+  const main = typeof goals["main"] === "string" && goals["provenance"] === "reported" && goals["main"].trim() !== "" ? goals["main"].trim() : null;
+  const saidOn = typeof goals["reportedOn"] === "string" ? goals["reportedOn"] : typeof intake["receivedOn"] === "string" ? intake["receivedOn"] : null;
+
+  return { rangeLabel: `${day(skeleton[0]!.weekStart)} – ${day(addDaysToYmd(skeleton.at(-1)!.weekStart, 6))}`, weeks, now, nowAt: placed?.nowAt ?? 0, blocks: blocksOf(head, day), events: placed?.events ?? [], races, thisWeek, said: main ? { text: main, on: saidOn ? day(saidOn) : null } : null, details: detailsOf(input, head), resumes: input.resumes, enabled: input.enabled };
+}
+
+/** What a thing the athlete told the coach rests on, in a few words: that they told it, and when when it is known. */
+const toldOn = (item: Row | null, day: (ymd: string) => string): string | null => {
+  if (!item || item["provenance"] !== "reported") return null;
+  return typeof item["reportedOn"] === "string" ? `You told it · ${day(item["reportedOn"])}` : "You told it";
+};
+
+function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] {
+  const { intake, today, day } = input;
+  const groups: SeasonDetailGroup[] = [];
+  const swimInSeason = head.skeleton.weeks.some((week) => week.minutes.swim > 0);
+
+  const swim: SeasonDetailRow[] = [];
+  const stated = statedPoolFromIntake(intake);
+  const swimming = isRow(intake["swimming"]) ? intake["swimming"] : {};
+  const planPool = input.swimPlan ? planPoolM(input.swimPlan) : null;
+  if (stated) swim.push({ id: "pool", label: "Pool", value: poolLabel(stated.poolM), basis: toldOn(isRow(swimming["pool"]) ? swimming["pool"] : null, day) });
+  else if (planPool !== null) swim.push({ id: "pool", label: "Pool", value: poolLabel(planPool), basis: "From your swim plan" });
+  else if (swimInSeason) swim.push({ id: "pool", label: "Pool", value: null, basis: null });
+  if (input.swimPlan) {
+    const definition = isRow(input.swimPlan["definition"]) ? input.swimPlan["definition"] : {};
+    const setup = isRow(definition["setup"]) ? definition["setup"] : {};
+    const shape = planShapeOf(input.swimPlan);
+    const strokes = strings(setup["knownStrokes"]);
+    const equipment = strings(setup["equipment"]);
+    const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " ");
+    if (strokes.length > 0) swim.push({ id: "strokes", label: "Strokes", value: strokes.map(label).join(", "), basis: "From your swim plan" });
+    swim.push({ id: "equipment", label: "Equipment", value: equipment.length > 0 ? equipment.map(label).join(", ") : "None", basis: "From your swim plan" });
+    if (shape.weekdays.length > 0) swim.push({ id: "swim-days", label: "Swim days", value: `${listOf([...shape.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((value) => dayNames[value]!))}${shape.sessionMinutes ? `, up to ${shape.sessionMinutes} min` : ""}`, basis: "From your swim plan" });
+  }
+  if (swim.length > 0) groups.push({ title: "Swimming", rows: swim });
+
+  const time: SeasonDetailRow[] = [];
+  const weekly = head.statedWeeklyMinutes;
+  if (weekly !== undefined) time.push({ id: "weekly", label: "Weekly time", value: `Up to ${hoursOf(weekly)}`, basis: "You told it" });
+  else time.push({ id: "weekly", label: "Weekly time", value: null, basis: head.facts.maxWeeklyMinutes ? `Planned at ${hoursOf(head.facts.maxWeeklyMinutes)}` : null });
+  const limits = sessionLimitsFromIntake(intake, today);
+  if (limits.length > 0) time.push({ id: "session", label: "Session length", value: limits.map((limit) => `${SEASON_LABEL[limit.modality]} up to ${limit.maxMinutes} min${limit.days ? ` on ${limit.days.join(", ")}` : ""}`).join(". "), basis: "You told it" });
+  const away = unavailableFromIntake(intake, today);
+  for (const [index, entry] of away.entries()) time.push({ id: `away-${index}`, label: "Away", value: `${entry.from === entry.until ? day(entry.from) : `${day(entry.from)} – ${day(entry.until)}`}${entry.modality ? `, no ${SEASON_LABEL[entry.modality].toLowerCase()}` : ""}`, basis: "You told it" });
+  groups.push({ title: "Time", rows: time });
+
+  const fixed: SeasonDetailRow[] = [];
+  const runs = runScheduleFromIntake(intake);
+  if (runs.length > 0) fixed.push({ id: "runs", label: "Runs", value: `${listOf(runs.map((run) => (run.kind ? `${run.day} (${run.kind})` : run.day)))}${runSourceFromIntake(intake) ? `, set in ${runSourceFromIntake(intake)}` : ""}`, basis: "You told it" });
+  const held = commitmentsFromIntake(intake, { held: true });
+  for (const modality of MODALITIES) if (held[modality]) fixed.push({ id: `held-${modality}`, label: SEASON_LABEL[modality], value: `${held[modality]} min a week`, basis: "You told it" });
+  if (fixed.length > 0) groups.push({ title: "Fixed in your week", rows: fixed });
+
+  if (input.injuries.length > 0) {
+    groups.push({ title: "Injuries", rows: input.injuries.map((injury) => ({ id: `injury-${injury.id}`, label: sentence(injuryName(injury)), value: injury.severity.charAt(0).toUpperCase() + injury.severity.slice(1), basis: `You told it · ${day(injury.startedOn.slice(0, 10))}` })) });
+  }
+  return groups;
+}

@@ -29,7 +29,7 @@ export function ImageChip({ reading, notice, onClose }: { reading: { preview: st
 }
 
 /** The field the athlete writes to the coach in. When they answer a question, the question rides above the field until it is sent or removed. An image pasted or attached is read into words in the field, for them to look at before sending. */
-export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend, onReadImage }: {
+export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend, onReadImage, placeholder }: {
   enabled: boolean;
   quote: string | null;
   /** Changes each time the field should take focus. */
@@ -39,6 +39,8 @@ export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend, 
   onSend: (text: string) => void | Promise<boolean>;
   /** Absent where an image cannot be read: there is then no way to add one. */
   onReadImage?: (image: Blob) => Promise<ImageOutcome>;
+  /** What the empty field says, when the page has a better word for it than "Message your coach". */
+  placeholder?: string;
 }): ReactElement {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -144,7 +146,7 @@ export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend, 
           rows={1}
           value={draft}
           disabled={!enabled}
-          placeholder={!enabled ? "Coach is off" : quote ? "Your answer" : "Message your coach"}
+          placeholder={!enabled ? "Coach is off" : quote ? "Your answer" : placeholder ?? "Message your coach"}
           aria-label="Message to your coach"
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}

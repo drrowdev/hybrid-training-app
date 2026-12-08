@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest";
+import { headOf, type Revision } from "./accepted-roadmap";
+import type { ActiveInjury } from "./injuries";
+import { intake as baseIntake, roadmap } from "./reply-fixtures";
+import type { StoredWeekProposal } from "./reply-store";
+import { swimPlanRows } from "./swim-plan-fixtures";
+import { blocksOf, buildingOf, seasonPageOf, type SeasonPageInput } from "./season-page";
+import type { WeekLayout } from "./week-layout";
+import type { ModalityMinutes } from "./progression-eval";
+import type { SkeletonKind } from "./progression-skeleton";
+
+const day = (ymd: string) => ymd.slice(5);
+const weekday = () => "Mon";
+const minutes = (over: Partial<ModalityMinutes> = {}): ModalityMinutes => ({ strength: 100, run: 90, hyrox: 30, swim: 40, mobility: 0, bike: 60, ...over });
+
+/** The head of the fixture's roadmap with its weeks set to the kinds given, from the same Monday. */
+function headWith(kinds: readonly SkeletonKind[], weekMinutes: (index: number) => ModalityMinutes = () => minutes()): Revision {
+  const head = structuredClone(headOf(roadmap.roadmap));
+  head.skeleton.weeks = kinds.map((kind, index) => ({ ...head.skeleton.weeks[index % head.skeleton.weeks.length]!, weekStart: new Date(Date.parse(`${head.skeleton.weeks[0]!.weekStart}T00:00:00Z`) + index * 7 * 86_400_000).toISOString().slice(0, 10), kind, race: false, minutes: weekMinutes(index), total: 0 }));
+  head.intents = [];
+  return head;
+}
+const spans = (head: Revision) => blocksOf(head, day).map((block) => [block.title, block.from, block.to]);
+
+describe("the season in blocks", () => {
+  it("is a run of building weeks with the lighter week that follows it, and a taper, a recovery and a return each on their own", () => {
+    const head = headWith(["build", "build", "build", "deload", "build", "build", "deload", "taper", "recovery", "return", "return"]);
+    expect(spans(head)).toEqual([["Build 1", 0, 3], ["Build 2", 4, 6], ["Taper", 7, 7], ["Recovery", 8, 8], ["Return", 9, 10]]);
+  });
+
+  it("holds every week once, in order, whatever the kinds: varying only the weeks", () => {
+    for (const kinds of [["build"], ["build", "deload", "build", "deload"], ["taper", "taper", "taper", "recovery", "build", "build"], ["deload", "build", "build", "build", "build"]] as SkeletonKind[][]) {
+      const blocks = blocksOf(headWith(kinds), day);
+      expect(blocks.flatMap((block) => Array.from({ length: block.to - block.from + 1 }, (_, i) => block.from + i)), kinds.join()).toEqual(kinds.map((_, i) => i));
+    }
+  });
+
+  it("does not join a lighter week to the weeks before it unless they build, and does not run a block across it", () => {
+    expect(spans(headWith(["recovery", "deload", "build", "build"]))).toEqual([["Recovery", 0, 0], ["Lighter week", 1, 1], ["Build", 2, 3]]);
+    expect(spans(headWith(["build", "deload", "deload"]))).toEqual([["Build", 0, 1], ["Lighter week", 2, 2]]);
+  });
+
+  it("keeps the weeks of a taper together up to its race week, which is the taper's last", () => {
+    const head = headWith(["build", "taper", "taper", "taper", "recovery"]);
+    head.skeleton.weeks[3]!.race = true;
+    expect(spans(head)).toEqual([["Build", 0, 0], ["Taper", 1, 3], ["Recovery", 4, 4]]);
+    head.skeleton.weeks[2]!.race = true;
+    expect(spans(head)).toEqual([["Build", 0, 0], ["Taper 1", 1, 2], ["Taper 2", 3, 3], ["Recovery", 4, 4]]);
+  });
+
+  it("says what the coach said the block is for, and what it protects, from the phase that holds its first week; a phase of another kind is not its", () => {
+    const head = headWith(["build", "build", "taper"]);
+    const [first, second, third] = head.skeleton.weeks.map((week) => week.weekStart) as [string, string, string];
+    head.intents = [
+      { id: "a", role: "build", from: first, until: second, objective: "Raise the swim and the ride. Lift twice a week.", targets: {}, protect: ["strength", "run"], basis: "derived" },
+      { id: "b", role: "deload", from: third, until: third, objective: "Not for the taper.", targets: {}, basis: "derived" },
+    ];
+    const [build, taper] = blocksOf(head, day);
+    expect(build).toMatchObject({ purpose: "Raise the swim and the ride.", protects: ["strength", "run"] });
+    expect(taper).toMatchObject({ purpose: "", protects: [] });
+  });
+
+  describe("what a block builds", () => {
+    const weeks = (list: Partial<ModalityMinutes>[], kinds: SkeletonKind[] = list.map(() => "build")) => list.map((over, i) => ({ kind: kinds[i]!, minutes: minutes(over) }));
+
+    it("is what rises across its building weeks by a seventh and ten minutes, and not what stays or moves a little", () => {
+      expect(buildingOf(weeks([{ swim: 60 }, { swim: 70 }, { swim: 80 }]))).toEqual(["swim"]);
+      expect(buildingOf(weeks([{ swim: 60 }, { swim: 62 }, { swim: 64 }]))).toEqual([]);
+      expect(buildingOf(weeks([{ swim: 60, bike: 60 }, { swim: 60, bike: 95 }]))).toEqual(["bike"]);
+    });
+
+    it("counts a modality that starts at nothing, and not one weeks of a lighter kind move", () => {
+      expect(buildingOf(weeks([{ hyrox: 0 }, { hyrox: 30 }]))).toEqual(["hyrox"]);
+      expect(buildingOf(weeks([{ swim: 60 }, { swim: 20 }, { swim: 60 }], ["build", "deload", "build"]))).toEqual([]);
+    });
+
+    it("is nothing for a block with fewer than two weeks that build: one week is no rise", () => {
+      expect(buildingOf(weeks([{ swim: 60 }]))).toEqual([]);
+      expect(buildingOf(weeks([{ swim: 60 }, { swim: 90 }], ["taper", "taper"]))).toEqual([]);
+    });
+  });
+});
+
+describe("the season page", () => {
+  const TODAY = "2027-01-20";
+  const input = (over: Partial<SeasonPageInput> = {}): SeasonPageInput => ({ roadmap, intake: baseIntake, enabled: true, today: TODAY, day, weekday, weekProposals: [], injuries: [], swimPlan: null, resumes: "1 Feb", ...over });
+  const page = (over: Partial<SeasonPageInput> = {}) => seasonPageOf(input(over))!;
+  const layout = (weekStart: string): WeekLayout => ({
+    weekStart, reasons: [],
+    days: { Mon: [], Tue: [{ modality: "swim", title: "Swim", minutes: 45, intensity: "easy", setBy: "swim_plan", held: true }], Wed: [{ modality: "run", title: "Run", minutes: 45, intensity: "easy", held: true }], Thu: [], Fri: [], Sat: [], Sun: [] },
+  });
+  const proposal = (status: StoredWeekProposal["status"], weekStart: string, id = "w1"): StoredWeekProposal => ({ id, createdAt: "2027-01-17T19:10:00Z", status, basis: "b", weekStart, layout: layout(weekStart), warnings: [], unmatched: [], because: {}, lastDone: {}, detail: true });
+
+  it("is nothing while there is no season", () => {
+    expect(seasonPageOf(input({ roadmap: null }))).toBeNull();
+  });
+
+  it("has the weeks as the plan holds them, the week the athlete is in, and a block for every week", () => {
+    const model = page();
+    expect(model.weeks).toHaveLength(headOf(roadmap.roadmap).skeleton.weeks.length);
+    expect(model.weeks[model.now]!.start <= TODAY && TODAY <= new Date(Date.parse(`${model.weeks[model.now]!.start}T00:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10)).toBe(true);
+    expect(model.blocks.flatMap((block) => Array.from({ length: block.to - block.from + 1 }, (_, i) => block.from + i))).toEqual(model.weeks.map((_, i) => i));
+    expect(page({ today: "2020-01-01" }).now).toBe(0);
+    expect(page({ today: "2099-01-01" }).now).toBe(model.weeks.length - 1);
+  });
+
+  it("has the races the plan is for, with their priority", () => {
+    expect(page().races).toEqual([
+      expect.objectContaining({ name: "HYROX Open", date: "2027-04-16", priority: "B" }),
+      expect.objectContaining({ name: "Half marathon", date: "2027-06-06", priority: "A" }),
+    ]);
+  });
+
+  describe("the week in progress", () => {
+    const week = () => page().weeks[page().now]!.start;
+
+    it("is the layout the athlete accepted, else the newest still open, and none that was declined or replaced: varying only the status", () => {
+      expect(page({ weekProposals: [] }).thisWeek).toBeNull();
+      expect(page({ weekProposals: [proposal("pending", week())] }).thisWeek).not.toBeNull();
+      expect(page({ weekProposals: [proposal("approved", week(), "a"), proposal("pending", week(), "b")] }).thisWeek!.days[1]!.sessions[0]!.title).toBe("Swim");
+      for (const status of ["rejected", "superseded", "stale"] as const) expect(page({ weekProposals: [proposal(status, week())] }).thisWeek, status).toBeNull();
+    });
+
+    it("is not the layout of another week", () => {
+      expect(page({ weekProposals: [proposal("approved", "2020-01-06")] }).thisWeek).toBeNull();
+    });
+
+    it("says who sets a session that is not the coach's: the swim plan, and a run another coach programs, with the name they gave it", () => {
+      const days = page({ weekProposals: [proposal("approved", week())], intake: { ...baseIntake, runSchedule: { provenance: "reported", source: "Runna", days: ["Wed"] } } }).thisWeek!.days;
+      expect(days[1]!.sessions[0]).toMatchObject({ modality: "swim", held: "Swim plan" });
+      expect(days[2]!.sessions[0]).toMatchObject({ modality: "run", held: "Runna" });
+      const unnamed = page({ weekProposals: [proposal("approved", week())] }).thisWeek!.days;
+      expect(unnamed[2]!.sessions[0]!.held).toBe("Fixed");
+    });
+
+    it("marks today", () => {
+      expect(page({ weekProposals: [proposal("approved", week())] }).thisWeek!.days.filter((entry) => entry.today)).toHaveLength(1);
+    });
+  });
+
+  describe("what they said they are training for", () => {
+    it("is their own words, with the day when it is known, and only when they reported it", () => {
+      const said = (provenance: string, over: Record<string, unknown> = {}) => ({ ...baseIntake, goals: { ...(baseIntake["goals"] as Record<string, unknown>), main: "HYROX first, then the ride.", provenance, ...over } });
+      expect(page({ intake: said("reported", { reportedOn: "2027-01-10" }) }).said).toEqual({ text: "HYROX first, then the ride.", on: "01-10" });
+      expect(page({ intake: said("reported") }).said).toEqual({ text: "HYROX first, then the ride.", on: null });
+      expect(page({ intake: said("inferred") }).said).toBeNull();
+    });
+  });
+
+  describe("what the coach works from", () => {
+    const rows = (model: ReturnType<typeof page>, title: string) => model.details.find((group) => group.title === title)?.rows ?? [];
+    const row = (model: ReturnType<typeof page>, title: string, id: string) => rows(model, title).find((entry) => entry.id === id);
+
+    it("is the pool they said, with when they said it, else the pool of their swim plan, else none told: varying only what is told", () => {
+      const told = (lengthM: number) => ({ ...baseIntake, swimming: { pool: { value: `${lengthM} m`, lengthM, provenance: "reported", reportedOn: "2027-01-12" } } });
+      expect(row(page({ intake: told(25) }), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: "25 m", basis: "You told it · 01-12" });
+      const plan = swimPlanRows({ start: "2027-01-18", weeks: 2, poolM: 50 }).swim_plans[0]!;
+      expect(row(page({ swimPlan: plan }), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: "50 m", basis: "From your swim plan" });
+      // What they said beats the plan they have, which is the pool it was written for.
+      expect(row(page({ intake: told(25), swimPlan: plan }), "Swimming", "pool")!.value).toBe("25 m");
+      expect(row(page(), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: null, basis: null });
+    });
+
+    it("has the swim plan's strokes, equipment and days, and none of them without a plan", () => {
+      const plan = swimPlanRows({ start: "2027-01-18", weeks: 2, weekdays: [2, 5] }).swim_plans[0]!;
+      const model = page({ swimPlan: plan });
+      expect(row(model, "Swimming", "strokes")).toMatchObject({ value: "Freestyle, Backstroke", basis: "From your swim plan" });
+      expect(row(model, "Swimming", "equipment")).toMatchObject({ value: "Kickboard, Pull buoy" });
+      expect(row(model, "Swimming", "swim-days")).toMatchObject({ value: "Tue and Fri, up to 45 min" });
+      expect(row(page(), "Swimming", "strokes")).toBeUndefined();
+    });
+
+    it("is the weekly time they gave, and says it was never told, with what the plan uses, when they did not", () => {
+      expect(row(page(), "Time", "weekly")!.value).toBeNull();
+      const stated = structuredClone(roadmap);
+      headOf(stated.roadmap).statedWeeklyMinutes = 480;
+      expect(row(page({ roadmap: stated }), "Time", "weekly")).toEqual({ id: "weekly", label: "Weekly time", value: "Up to 8 h", basis: "You told it" });
+    });
+
+    it("has the session limits and the days away they told it that have not ended, and none that have", () => {
+      const told = { ...baseIntake, sessionLimits: [{ modality: "swim", maxMinutes: 45, provenance: "reported" }], unavailable: [{ from: "2027-01-24", until: "2027-01-31", provenance: "reported" }, { from: "2026-12-01", until: "2026-12-05", provenance: "reported" }] };
+      const model = page({ intake: told });
+      expect(row(model, "Time", "session")).toMatchObject({ value: "Swimming up to 45 min", basis: "You told it" });
+      expect(rows(model, "Time").filter((entry) => entry.label === "Away").map((entry) => entry.value)).toEqual(["01-24 – 01-31"]);
+    });
+
+    it("has the runs another coach sets, and the injuries on their list with when they started", () => {
+      const told = { ...baseIntake, runSchedule: { provenance: "reported", source: "Runna", days: [{ day: "Wed", kind: "quality" }, "Sat"] } };
+      expect(row(page({ intake: told }), "Fixed in your week", "runs")!.value).toBe("Wed (quality) and Sat, set in Runna");
+      const injury: ActiveInjury = { id: "i1", region: "knee", kind: "Knee strain", severity: "moderate", side: "left", muscles: [], startedOn: "2027-01-12T10:00:00Z" };
+      expect(page({ injuries: [injury] }).details.find((group) => group.title === "Injuries")!.rows[0]).toMatchObject({ label: "Left knee strain", value: "Moderate", basis: "You told it · 01-12" });
+      expect(page().details.find((group) => group.title === "Injuries")).toBeUndefined();
+    });
+  });
+});

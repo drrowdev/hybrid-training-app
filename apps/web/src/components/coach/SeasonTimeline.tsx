@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import Link from "next/link";
 import { PHASE_LABEL, seasonPath, type SeasonView } from "./coach-view";
 import { useInView, useReducedMotion } from "./coach-motion";
 import styles from "./SeasonTimeline.module.css";
@@ -114,6 +115,7 @@ export function SeasonTimeline({ view }: { view: SeasonView }): ReactElement {
           <span key={kind} style={style({ "--c": `var(--k-${kind})` })}><i />{PHASE_LABEL[kind]}</span>
         ))}
       </div>
+      <Link href="/app/coach/season" className={`cp-link ${styles.more}`} data-testid="coach-season-link">Season plan</Link>
     </section>
   );
 }
