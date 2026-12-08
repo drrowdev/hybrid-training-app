@@ -22,6 +22,7 @@ import { applyTell, compareSkeletons, isRecordTell, TellError, warningsOf, type 
 import { parseTells, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
 import { activeInjuriesOf, injuryName, injuryReach, injuryRef, type ActiveInjury } from "./injuries";
 import { statedPoolFromIntake } from "./swim-facts";
+import { focusFromIntake, unbuiltFocus } from "./focus";
 import type { EarlierWords } from "./earlier";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 
@@ -117,6 +118,11 @@ const undrawn = (): Pick<Considered, "redraw" | "reasons" | "scope" | "digest" |
 const REACH_NAMED = 4;
 const reachLine = (names: readonly string[]): string | null => (names.length === 0 ? null : `Left out: ${names.slice(0, REACH_NAMED).join(", ")}${names.length > REACH_NAMED ? ` and ${names.length - REACH_NAMED} more` : ""}`);
 
+/** A swim plan that is still running keeps its swims in their weeks whatever they said of swimming, and they are told so. */
+export const SWIM_PLAN_RUNNING = "Your swim plan is still running, so its swims stay in your weeks. Pause it under Swimming to stop them.";
+const stillSwimming = (taken: readonly Tell[], raw: Row): string[] =>
+  taken.some((tell) => tell.kind === "focus" && tell.modality === "swim" && tell.stance === "pause") && (Array.isArray(raw["swim_plans"]) ? raw["swim_plans"] : []).some((plan) => typeof plan === "object" && plan !== null && (plan as Row)["status"] === "active") ? [SWIM_PLAN_RUNNING] : [];
+
 /** An injury they said is better or healed, with what their list calls it: the card says which, and the id alone does not. */
 function named(tell: Tell, injuries: readonly ActiveInjury[]): Tell {
   if (tell.kind !== "injury-change" && tell.kind !== "injury-resolved") return tell;
@@ -189,7 +195,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
     throw error;
   }
   if (!before || !after) return blocked(NOT_ENOUGH_TRAINING);
-  const warnings = warningsOf(compareSkeletons(before.skeleton, after.skeleton));
+  const warnings = [...warningsOf(compareSkeletons(before.skeleton, after.skeleton)), ...stillSwimming(taken, raw)];
   const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn(), effects };
 
   const change = roadmapChangeOf(after, head.id, today, { externalRuns, facts: (facts) => toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
@@ -219,7 +225,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // it would be, and not against the weeks code builds, which are not the weeks the athlete would have.
   const shown = weekChanges(head.skeleton, now.skeleton, head.facts.start)[0]?.weekStart ?? after.start;
   return {
-    ...intakeOnly, effect: "revision", warnings: warningsOf(compareSkeletons(head.skeleton, now.skeleton)), revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown),
+    ...intakeOnly, effect: "revision", warnings: [...warningsOf(compareSkeletons(head.skeleton, now.skeleton)), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown),
     reasons: redraw.candidate.tradeoffs ?? [], scope: scopeLine(head, now), digest: weeksDigest(now, shown),
   };
 }
@@ -266,7 +272,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     brief: tellBrief(input.said, today, {
       events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
       commitments: commitmentsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
-      ...(statedPoolFromIntake(state.intake) ? { pool: statedPoolFromIntake(state.intake)! } : {}), injuries: activeInjuriesOf(raw),
+      ...(statedPoolFromIntake(state.intake) ? { pool: statedPoolFromIntake(state.intake)! } : {}), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
     }, input.answering ?? undefined, input.earlier, input.open),
   }, { granted: false });
 

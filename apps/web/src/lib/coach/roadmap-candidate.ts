@@ -1,5 +1,6 @@
 import { addDaysISO } from "@hta/domain";
 import type { TrainingEvent } from "./events";
+import type { FocusFacts } from "./focus";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { RAIL_RISE, type RisePolicy } from "./rise";
 import { baselineFrom, heldToRamp, mondayOf, phasesOf, longRideRoom, weeksBetween, withCommitments, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
@@ -77,11 +78,13 @@ export type RoadmapFacts = {
   longRideShare?: number;
   /** Where the athlete is now when that is not their typical week: the last week they lived, for a plan that carries on from weeks already gone. */
   level?: Partial<ModalityMinutes>;
+  /** What the athlete said they want of a sport across the season. A sport left out is for the coach to decide. */
+  focus?: FocusFacts;
 };
 
 /** What code did to a proposed week and why: the proposal is never silently changed. */
 /** `of` says the entry is the week's longest ride rather than its minutes. */
-export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; of?: "long ride"; because: "ramp" | "weekly time" | "held" | "session limit" | "riding share" | "easier" };
+export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; of?: "long ride"; because: "ramp" | "weekly time" | "held" | "session limit" | "riding share" | "easier" | "your focus" };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
@@ -192,6 +195,9 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   // The athlete's typical week with what is held in it, as big as their weeks show and only mixed differently.
   let level: ModalityMinutes = facts.level ? filled(facts.level) : filled(withCommitments(baseline, held));
   let previousLong: number | undefined;
+  // What they said they want of a sport is held to: a sport they put down has nothing but what is held in it, and one they keep where it is does not rise above where they are now.
+  const started = { ...level };
+  const ceilingOf = (key: keyof ModalityMinutes): number | undefined => (facts.focus?.[key] === "pause" ? held[key] : facts.focus?.[key] === "maintain" ? Math.max(started[key], held[key]) : undefined);
 
   for (const phase of candidate.phases) {
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
@@ -207,6 +213,8 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         // An easier week is lighter than the week it eases from, in every modality, whatever was proposed for it.
         proposed[key] = easier ? Math.min(stepped, level[key]) : stepped;
         if (easier) note(key, stepped, proposed[key], "easier");
+        const ceiling = ceilingOf(key);
+        if (ceiling !== undefined && proposed[key] > ceiling) { note(key, proposed[key], ceiling, "your focus"); proposed[key] = ceiling; }
         if (held[key] > proposed[key]) { note(key, proposed[key], held[key], "held"); proposed[key] = held[key]; }
       }
       // A step is taken from the last two weeks of the plan, as the audit reads it, and from the athlete's own weeks only for the first.

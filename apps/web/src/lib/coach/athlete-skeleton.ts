@@ -10,6 +10,7 @@ import type { RoadmapChange } from "./accepted-roadmap";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
 import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, unavailableFromIntake, type SessionLimit, type Unavailable } from "./limits";
 import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
+import { focusFactsOf, type FocusFacts } from "./focus";
 import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
 import { longRideShareFromExport, ridingFromExport, type LongRideShare } from "./riding";
 import type { Trigger } from "./triggers";
@@ -42,6 +43,8 @@ export type AthleteSkeleton = {
   availability: { weeklyMinutes: number; stated: boolean; sustainedMinutes?: number };
   /** The longest ride they have recorded in the last year, in minutes. */
   longestRideMinutes: number | null;
+  /** What the athlete said they want of each sport across the season. */
+  focus: FocusFacts;
   /** The most of a week's riding a long ride may be for this athlete, from their own long-ride weeks, or the default. */
   longRideShare: LongRideShare;
 };
@@ -84,7 +87,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   return {
     skeleton, events, start, recent, history, garminSummary, progress: modalityProgressFromExport(raw, rules), program: programFactsFromExport(raw), runner, commitments, held, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
-    longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare,
+    longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare, focus: focusFactsOf(intake),
   };
 }
 
@@ -102,6 +105,7 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
     // Only a time the athlete gave is a limit. What their own best weeks show is for the coach to read, not a ceiling for the plan.
     ...(built.availability.stated ? { maxWeeklyMinutes: built.availability.weeklyMinutes } : {}), ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
     ...(built.longRideShare.basis === "measured" ? { longRideShare: built.longRideShare.share } : {}),
+    ...(Object.keys(built.focus).length > 0 ? { focus: built.focus } : {}),
   };
 }
 
@@ -112,6 +116,6 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
 export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean; facts?: (facts: RoadmapFacts) => RoadmapFacts } = {}): RoadmapChange {
   const facts = options.facts ? options.facts(roadmapFactsOf(built, options)) : roadmapFactsOf(built, options);
   const stated = built.availability.stated ? built.availability.weeklyMinutes : undefined;
-  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, stated ?? null, built.unavailable])}`;
+  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, stated ?? null, built.unavailable, ...(facts.focus ? [facts.focus] : [])])}`;
   return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton };
 }

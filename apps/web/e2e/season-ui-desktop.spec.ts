@@ -85,4 +85,18 @@ test.describe("@desktop season page", () => {
     await page.goto("/dev/coach-preview?state=ready");
     await expect(page.getByTestId("coach-season-link")).toHaveAttribute("href", "/app/coach/season");
   });
+
+  test("lists each sport with what they asked of it and what the plan does, and marks one the plan does not build", async ({ page }) => {
+    await page.goto(PREVIEW);
+    const sports = page.getByTestId("season-sports");
+    await expect(sports.locator("li")).toHaveCount(5);
+    await expect(sports.locator('li[data-stance="build"]')).toContainText("Swimming");
+    await expect(sports.locator('li[data-stance="build"]')).toContainText("Build");
+    await expect(sports.locator('li[data-stance="none"]').first()).not.toContainText("Build");
+    await expect(sports.locator('li[data-misses="true"]')).toHaveCount(0);
+    await page.goto(`${PREVIEW}?state=unmet`);
+    await expect(page.getByTestId("season-sports").locator('li[data-misses="true"]')).toContainText("Stays at 45 min a week");
+    await expect(page.getByTestId("season-sports").locator('li[data-stance="pause"]')).toContainText("None planned");
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+  });
 });

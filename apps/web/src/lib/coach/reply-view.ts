@@ -2,6 +2,7 @@ import { aheadView, type AheadWeekInput, type DayLabel, type PreviewView } from 
 import type { Modality } from "./plan-eval";
 import type { Considered } from "./reply";
 import { injuryKind, injuryName, isInjuryTell } from "./injuries";
+import { SPORT, sportLabel, STANCE_LABEL } from "./focus";
 import { isCalendarDay, type Tell } from "./tell";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
@@ -13,8 +14,7 @@ export type PreviewRecord = {
   fact: { label: string; value: string } | null;
 };
 
-const KIND: Record<Modality, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "mobility", bike: "riding" };
-const kind = (modality: Modality | undefined): string => (modality === undefined ? "training" : KIND[modality]);
+const kind = (modality: Modality | undefined): string => (modality === undefined ? "training" : SPORT[modality]);
 const ISO = /\d{4}-\d{2}-\d{2}/g;
 
 /** A date the athlete's format can be applied to: a refused change holds what the model wrote, which need not be a day, and is shown as it was written. */
@@ -42,6 +42,8 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "clear-avoid": return `${tell.label[0]!.toUpperCase()}${tell.label.slice(1)} again`;
     case "runs": return `Runs: ${tell.runs.map((run) => `${day(run.date)}: ${run.text}`).join("; ")}`;
     case "pool": return `${tell.lengthM} m pool${tell.from ? ` from ${day(tell.from)}` : ""}`;
+    case "focus": return `${STANCE_LABEL[tell.stance]} ${SPORT[tell.modality]}`;
+    case "clear-focus": return `${sportLabel(tell.modality)}: no stance, the coach decides`;
     case "injury": { const name = injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) }); return `${name[0]!.toUpperCase()}${name.slice(1)}, ${tell.severity}`; }
     case "injury-change": return `${tell.area ? `${tell.area[0]!.toUpperCase()}${tell.area.slice(1)}` : "Injury"}: now ${tell.severity}`;
     case "injury-resolved": return `${tell.area ? `${tell.area[0]!.toUpperCase()}${tell.area.slice(1)}` : "Injury"}: healed`;

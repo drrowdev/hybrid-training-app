@@ -1,7 +1,8 @@
 import { seasonView, type SeasonInput } from "@/components/coach/coach-view";
-import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
+import { outcomeOf, sportPlanOf, type Stance } from "@/lib/coach/focus";
+import type { Skeleton, SkeletonKind } from "@/lib/coach/progression-skeleton";
 import { buildingOf } from "@/lib/coach/season-page";
-import type { SeasonBlockView, SeasonDayView, SeasonModality, SeasonPageModel, SeasonWeekView } from "@/lib/coach/season-view";
+import { SEASON_LABEL, type SeasonBlockView, type SeasonDayView, type SeasonModality, type SeasonPageModel, type SeasonSportView, type SeasonWeekView } from "@/lib/coach/season-view";
 
 /** Sample data for the season page: a made-up athlete, with the weeks and blocks as the coach's roadmap holds them. */
 
@@ -88,6 +89,14 @@ const placed = (() => {
   return seasonView(input, day)!;
 })();
 
+const STANCES_TOLD: Partial<Record<SeasonModality, Stance>> = { swim: "build", strength: "maintain" };
+const sports: SeasonSportView[] = (["swim", "strength", "bike", "run", "hyrox"] as const).map((modality) => {
+  const told = STANCES_TOLD[modality];
+  const plan = sportPlanOf({ weeks: weeks.map((week) => ({ weekStart: week.start, minutes: week.minutes })) } as unknown as Skeleton, modality, weeks[0]!.start);
+  const outcome = outcomeOf(told ?? null, plan, 0, day);
+  return { modality, label: SEASON_LABEL[modality], stance: told ?? null, plan: outcome.text, misses: outcome.misses };
+});
+
 export function seasonFixture(over: Partial<SeasonPageModel> = {}): SeasonPageModel {
   return {
     rangeLabel: `${day(weeks[0]!.start)} – ${day(ymd(Date.parse(`${weeks.at(-1)!.start}T00:00:00Z`) + 6 * DAY_MS))}`,
@@ -95,6 +104,7 @@ export function seasonFixture(over: Partial<SeasonPageModel> = {}): SeasonPageMo
     races: RACES.map((race, i) => ({ id: `race-${i}`, ...race, dateLabel: day(race.date) })),
     thisWeek: { startLabel: day(weeks[0]!.start), days },
     said: { text: "HYROX first until April, then the ride for the 300 km. Keep lifting twice a week and build up the swimming.", on: "24 Nov" },
+    sports,
     details: [
       { title: "Swimming", rows: [
         { id: "pool", label: "Pool", value: "25 m", basis: "You told it · 4 Dec" },

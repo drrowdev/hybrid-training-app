@@ -111,6 +111,29 @@ describe("the season page", () => {
     ]);
   });
 
+  describe("the sports and what the athlete asked of them", () => {
+    const sport = (modality: string, over: Partial<SeasonPageInput> = {}) => page(over).sports.find((entry) => entry.modality === modality)!;
+
+    it("holds the sports the plan has minutes in, with where each starts and gets to, and no stance for what was not told", () => {
+      const run = sport("run");
+      expect(run).toMatchObject({ label: "Running", stance: null, misses: false });
+      expect(run.plan).toMatch(/^90 \u2192 \d+ min a week by /);
+      expect(page().sports.map((entry) => entry.modality)).not.toContain("mobility");
+    });
+
+    it("says what they asked, shows the ones they asked of first, and says when the plan does not build what they asked to build: varying only the stance", () => {
+      const told = (stance: string) => ({ ...baseIntake, focus: [{ modality: "swim", stance, provenance: "reported", reportedOn: "2027-01-18" }] });
+      expect(page({ intake: told("build") }).sports[0]).toMatchObject({ modality: "swim", stance: "build", plan: "Stays at 80 min a week", misses: true });
+      expect(page({ intake: told("maintain") }).sports[0]).toMatchObject({ modality: "swim", stance: "maintain", plan: "Stays at 80 min a week", misses: false });
+      expect(page({ intake: { ...baseIntake, focus: [{ modality: "run", stance: "build", provenance: "reported", reportedOn: "2027-01-18" }] } }).sports[0]).toMatchObject({ modality: "run", stance: "build", misses: false });
+    });
+
+    it("keeps a sport they put down in the list with none planned, even when the plan has no minutes in it", () => {
+      const paused = { ...baseIntake, focus: [{ modality: "mobility", stance: "pause", provenance: "reported", reportedOn: "2027-01-18" }] };
+      expect(page({ intake: paused }).sports[0]).toMatchObject({ modality: "mobility", stance: "pause", plan: "None planned", misses: false });
+    });
+  });
+
   describe("the week in progress", () => {
     const week = () => page().weeks[page().now]!.start;
 
