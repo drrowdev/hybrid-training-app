@@ -40,8 +40,6 @@ import {
   workoutLogView,
   weekLayoutView,
   weekOutcomeOf,
-  placeLine,
-  placesOf,
   weekWhyOf,
   type MovementRowView,
   type PartRowView,
@@ -696,66 +694,11 @@ describe("the week laid out as the card shows it", () => {
     expect(view().title).toBe("Week of 01-18");
   });
 
-  it("carries each session's kind, its label, minutes, hardness, whether someone else sets it and its note, and the week's minutes", () => {
+  it("carries each session's kind, its label, minutes, hardness, whether someone else sets it and its note, and no figures of the week", () => {
     expect(view().days[0]!.sessions[0]).toEqual({ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, setBy: null, note: "Heavy.", told: null, detail: null });
     expect(view().days[2]!.sessions[0]).toMatchObject({ held: true, note: null });
-    expect(view().total).toBe(155);
-  });
-
-  it("says the week against the plan, and the days with a hard session, which are days and not sessions", () => {
-    expect(view()).toMatchObject({ planned: null, hardDays: 0 });
-    const hard: WeekLayout = { ...layout, days: { ...layout.days, Mon: [{ ...layout.days.Mon[0]!, intensity: "hard" }, { modality: "run", title: "Run", minutes: 20, intensity: "hard" }], Thu: [{ modality: "swim", title: "Swim", minutes: 30, intensity: "hard" }] } };
-    const built = weekLayoutView(hard, { warnings: [], unmatched: [], planned: 380 }, "open", day);
-    expect([built.planned, built.hardDays]).toEqual([380, 2]);
-  });
-
-  describe("where a session is found once the week is accepted", () => {
-    const lift: CoachPart[] = [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "RIR 2" }];
-    const laid: WeekLayout = {
-      weekStart: "2027-01-18", reasons: [],
-      days: {
-        Mon: [{ modality: "strength", title: "Lift", minutes: 60, intensity: "moderate", parts: lift }], Tue: [{ modality: "swim", title: "Technique", minutes: 45, intensity: "moderate", held: true, setBy: "swim_plan", steps: ["Easy"] }],
-        Wed: [{ modality: "run", title: "Steady run", minutes: 45, intensity: "moderate", steps: ["40 min easy"] }], Thu: [{ modality: "run", title: "Set run", minutes: 40, intensity: "easy", held: true }],
-        Fri: [], Sat: [{ modality: "mobility", title: "Mobility", minutes: 20, intensity: "easy", steps: ["Hips"] }], Sun: [],
-      },
-    };
-    const accepting = (extra: Partial<Parameters<typeof weekLayoutView>[1]> = {}, status: "open" | "accepted" = "open") => weekLayoutView(laid, { warnings: [], unmatched: [], schedule: { today: "2027-01-17" }, ...extra }, status, day);
-    const found = (week: ReturnType<typeof weekLayoutView>) => [...placesOf(week)];
-    const added = (titles: string[]): NonNullable<ReturnType<typeof weekLayoutView>["written"]> => ({ added: titles.map((title) => ({ date: title === "Lift" ? "2027-01-18" : "2027-01-21", title })), notAdded: [] });
-
-    it("puts what accepting writes on the schedule, and the rest on the card, and says nothing where accepting writes nothing", () => {
-      expect(found(accepting())).toEqual([["Mon-0", "schedule"], ["Tue-0", "schedule"], ["Wed-0", "card"], ["Thu-0", "schedule"], ["Sat-0", "card"]]);
-      expect(found(weekLayoutView(laid, { warnings: [], unmatched: [] }, "open", day))).toEqual([]);
-      expect(placeLine(placesOf(weekLayoutView(laid, { warnings: [], unmatched: [] }, "open", day)), false)).toBeNull();
-    });
-
-    it("tells where each went from what was added: a session that was not added is on the card only, and one the swimming plan holds stays on the schedule", () => {
-      const accepted = accepting({ undoable: true }, "accepted");
-      expect(found(accepted)).toEqual(found(accepting()));
-      expect(found({ ...accepted, written: added(["Lift", "Set run"]) })).toEqual(found(accepting()));
-      expect(found({ ...accepted, written: added(["Set run"]) })).toEqual([["Mon-0", "card"], ["Tue-0", "schedule"], ["Wed-0", "card"], ["Thu-0", "schedule"], ["Sat-0", "card"]]);
-      expect(found({ ...accepted, written: { added: [], notAdded: [] } }).map(([, place]) => place)).toEqual(["card", "schedule", "card", "card", "card"]);
-      expect(found({ ...accepted, written: { added: null, notAdded: [] } })).toEqual(found(accepting()));
-    });
-
-    it("says nothing of a week declined, or accepted with nothing known to have been written, where saying so would be a guess", () => {
-      expect(found(accepting({}, "accepted"))).toEqual([]);
-      expect(found(weekLayoutView(laid, { warnings: [], unmatched: [], schedule: { today: "2027-01-17" } }, "dismissed", day))).toEqual([]);
-      // Varying one input each: that it can be taken back, or what was added, is what it is known from.
-      expect(found(accepting({ undoable: true }, "accepted"))).not.toEqual([]);
-      expect(found({ ...accepting({}, "accepted"), written: added(["Lift"]) })).not.toEqual([]);
-    });
-
-    it("counts both in a line, before and after, and has none for a week with no session", () => {
-      const before = placeLine(placesOf(accepting()), false)!;
-      const after = placeLine(placesOf(accepting({ undoable: true }, "accepted")), true)!;
-      for (const line of [before, after]) expect(line).toMatch(/\b3\b.*\b2\b/);
-      expect(after).not.toBe(before);
-      const empty = { ...laid, days: { ...laid.days, Mon: [], Tue: [], Wed: [], Thu: [], Sat: [] } };
-      expect(placeLine(placesOf(weekLayoutView(empty, { warnings: [], unmatched: [], schedule: { today: "2027-01-17" } }, "open", day)), false)).toBeNull();
-      const onlyCard: WeekLayout = { ...laid, days: { ...empty.days, Wed: laid.days.Wed } };
-      expect(placeLine(placesOf(weekLayoutView(onlyCard, { warnings: [], unmatched: [], schedule: { today: "2027-01-17" } }, "open", day)), false)).toMatch(/^Nothing\b.*\b1\b/);
-    });
+    for (const absent of ["total", "planned", "hardDays"]) expect(view()).not.toHaveProperty(absent);
+    for (const entry of view().days) for (const session of entry.sessions) expect(session).not.toHaveProperty("place");
   });
 
   it("says the block the week is one of: how many weeks from which day, where this week is in it, its weeks by kind with this one marked, what rises, and the lifts by name", () => {
@@ -792,10 +735,8 @@ describe("the week laid out as the card shows it", () => {
     expect(made("2027-01-20").days.map((entry) => entry.done)).toEqual([
       [{ modality: "strength", label: "Strength", minutes: 63, detail: null }, { modality: "run", label: "Running", minutes: 25, detail: null }, { modality: "run", label: "Running", minutes: 43, detail: null }], [], null, null, null, null, null,
     ]);
-    expect(made("2027-01-20").total).toBe(95 + 131);
     // Varying one input: from the day they did it there is nothing gone, and from the week's start nothing either; a layout kept without what they did draws no day as gone.
     expect(made("2027-01-18").days.every((entry) => entry.done === null)).toBe(true);
-    expect(made("2027-01-18").total).toBe(95);
     expect(weekLayoutView(midweek, { warnings: [], unmatched: [] }, "open", day).days.every((entry) => entry.done === null)).toBe(true);
   });
 
@@ -1145,27 +1086,35 @@ describe("a workout the athlete told the coach, as the card shows it", () => {
   });
 });
 
-describe("what kind of week it is, as the card says it", () => {
+describe("what the week is before or has in it, as the card says it", () => {
   const layout: WeekLayout = { weekStart: "2027-01-18", reasons: ["Your race is on Sunday."], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } };
   const kept: KeptWhy = { kind: "taper", objective: "Keep a brief reminder of station pace.", event: { name: "Doubles", date: "2027-01-24", inWeek: true } };
-  const why = (own: Partial<KeptWhy> = {}) => weekWhyOf({ ...kept, ...own }, day);
+  const why = (own: Partial<KeptWhy> = {}, today?: string) => weekWhyOf({ ...kept, ...own }, day, today);
 
-  it("names the kind of week, says the event with its day and whether it is this week's, and gives the coach's words for the phase", () => {
-    expect(why()).toEqual({ title: "Taper week", event: "This week: Doubles, Sun 01-24", objective: "Keep a brief reminder of station pace." });
-    expect(why({ kind: "build", event: { name: "Doubles", date: "2027-01-24", inWeek: false } })).toEqual({ title: "Build week", event: "Next: Doubles, Sun 01-24", objective: "Keep a brief reminder of station pace." });
-    expect(why({ event: { date: "2027-01-24", inWeek: true } }).event).toBe("This week: Event, Sun 01-24");
-    expect(why({ event: null, objective: null })).toEqual({ title: "Taper week", event: null, objective: null });
-    for (const [kind, title] of [["deload", "Deload week"], ["recovery", "Recovery week"], ["return", "Return week"]] as const) expect(why({ kind }).title).toBe(title);
+  it("says the event with its day and whether it is this week's, and how far away it is when the day is known", () => {
+    expect(why()).toEqual({ event: "Doubles is this week, Sun 01-24" });
+    const later = { name: "Doubles", date: "2027-01-24", inWeek: false };
+    expect(why({ event: later }, "2027-01-12")).toEqual({ event: "Doubles is in 12 days, Sun 01-24" });
+    expect(why({ event: later }, "2027-01-23").event).toBe("Doubles is tomorrow, Sun 01-24");
+    expect(why({ event: later }, "2027-01-24").event).toBe("Doubles is today, Sun 01-24");
+    expect(why({ event: later }, "2027-01-04").event).toBe("Doubles is in 20 days, Sun 01-24");
+    expect(why({ event: later }, "2026-12-27").event).toBe("Doubles is in 4 weeks, Sun 01-24");
+    expect(why({ event: later }, "2026-12-20").event).toBe("Doubles is in 5 weeks, Sun 01-24");
+    // With no day to count from, or an event that has gone, it is named with its day and nothing is counted.
+    expect(why({ event: later }).event).toBe("Doubles, Sun 01-24");
+    expect(why({ event: later }, "2027-02-01").event).toBe("Doubles, Sun 01-24");
+    expect(why({ event: { date: "2027-01-24", inWeek: true } }).event).toBe("Event is this week, Sun 01-24");
+    expect(why({ event: null })).toEqual({ event: null });
   });
 
-  it("says nothing of figures, limits, studies or priorities: only the kind, the event and the coach's own words", () => {
-    expect(Object.keys(why()).sort()).toEqual(["event", "objective", "title"]);
-    expect(JSON.stringify(why())).not.toMatch(/priority|studies|usual|asked for|came to|plan \d/i);
+  it("says nothing of the kind of week, the phase's objective, figures, limits, studies or priorities: only the event", () => {
+    expect(Object.keys(why())).toEqual(["event"]);
+    expect(JSON.stringify(why())).not.toMatch(/Next:|week\b.*taper|priority|studies|usual|asked for|came to|plan \d/i);
   });
 
   it("is on the week's view only when the plan kept it for the week, and the coach's reasons stay the layout's", () => {
-    const built = weekLayoutView(layout, { warnings: [], unmatched: [], why: kept }, "open", day);
-    expect(built.why).toMatchObject({ title: "Taper week" });
+    const built = weekLayoutView(layout, { warnings: [], unmatched: [], why: kept, today: "2027-01-12" }, "open", day);
+    expect(built.why).toEqual({ event: "Doubles is this week, Sun 01-24" });
     expect(built.reasons).toEqual(["Your race is on Sunday."]);
     expect(weekLayoutView(layout, { warnings: [], unmatched: [] }, "open", day)).not.toHaveProperty("why");
   });

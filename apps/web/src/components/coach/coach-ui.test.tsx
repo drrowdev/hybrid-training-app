@@ -265,17 +265,15 @@ describe("WeekLayoutCard", () => {
     expect(card("accepted", { swim: swimPlanFixture("accepted") })).toContain('data-testid="coach-layout-swim-plan"');
   });
 
-  it("says what kind of week it is above the days, with the event, the coach's words for the phase and its reasons for the week, and nothing but those; and with no such record the reasons stay below the days", () => {
+  it("says what the week is for above the days, with the event and the coach's reasons for the week, and nothing but those; and with no such record the reasons stay below the days", () => {
     const week = weekLayoutFixture("open", false, false, false, true);
     const html = card("open", week);
     expect(html.indexOf('data-testid="coach-week-why"')).toBeGreaterThan(-1);
     expect(html.indexOf('data-testid="coach-week-why"')).toBeLessThan(html.indexOf('data-testid="coach-layout-day"'));
-    expect(html).toContain(week.why!.title);
     expect(html).toContain(week.why!.event!);
-    expect(html).toContain(week.why!.objective!.replace(/'/g, "&#x27;"));
     expect(count(html, 'data-testid="coach-layout-reason"')).toBe(week.reasons.length);
     expect(html.lastIndexOf('data-testid="coach-layout-reason"')).toBeLessThan(html.indexOf('data-testid="coach-layout-day"'));
-    for (const absent of ["coach-week-why-rows", "coach-week-why-note", "coach-week-why-figures", "coach-week-why-evidence"]) expect(html).not.toContain(absent);
+    for (const absent of ["coach-week-why-title", "coach-week-why-objective", "coach-week-why-rows", "coach-week-why-note", "coach-week-why-figures", "coach-week-why-evidence"]) expect(html).not.toContain(absent);
     const bare = card("open");
     expect(bare).not.toContain("coach-week-why");
     expect(bare.indexOf('data-testid="coach-layout-reason"')).toBeGreaterThan(bare.indexOf('data-testid="coach-layout-day"'));
@@ -397,22 +395,16 @@ describe("WeekLayoutCard", () => {
     expect(accepted).not.toContain('data-testid="coach-layout-confirm"');
   });
 
-  it("says where the week's sessions go before it is accepted, marks each, and says where they are once it is: on the schedule with a way there, or only on the card", () => {
+  it("offers a way to the schedule once the week is accepted and something of it was written there, and says nothing of where the sessions go before", () => {
     const open = card();
-    // The fixture has four sessions that are written to the schedule, and three that have no exercises to run.
-    expect(count(open, 'data-place="schedule"')).toBe(4);
-    expect(count(open, 'data-place="card"')).toBe(3);
-    expect(open).toMatch(/data-testid="coach-layout-place"[^>]*>[^<]*\b4\b[^<]*\b3\b/);
-    expect(open).not.toContain('data-testid="coach-layout-schedule-link"');
+    for (const absent of ["coach-layout-place", "coach-layout-session-place", "coach-layout-schedule-link", "On schedule", "Not scheduled", "go on your schedule"]) expect(open).not.toContain(absent);
     const written = { added: [{ date: "2026-11-30", title: "Upper body strength" }], notAdded: [] };
     const accepted = card("accepted", { written });
-    expect(count(accepted, 'data-place="schedule"')).toBe(1);
-    expect(count(accepted, 'data-place="card"')).toBe(6);
-    expect(accepted).toMatch(/data-testid="coach-layout-place"[^>]*>[^<]*\b1\b[^<]*\b6\b/);
     expect(accepted).toMatch(/<a [^>]*href="\/app\/plan"[^>]*data-testid="coach-layout-schedule-link"|<a [^>]*data-testid="coach-layout-schedule-link"[^>]*href="\/app\/plan"/);
-    // Where accepting writes nothing to the schedule, nothing is said of it.
-    const unwritten = card("open", { days: weekLayoutFixture().days.map((entry) => ({ ...entry, sessions: entry.sessions.map((session) => { const bare = { ...session }; delete bare.place; return bare; }) })) });
-    for (const absent of ["coach-layout-place", "coach-layout-session-place", "coach-layout-schedule-link"]) expect(unwritten).not.toContain(absent);
+    for (const absent of ["coach-layout-session-place", "On schedule", "Not scheduled", "stay on this card"]) expect(accepted).not.toContain(absent);
+    // Where accepting wrote nothing to the schedule there is no way to it.
+    expect(card("accepted")).not.toContain("coach-layout-schedule-link");
+    expect(card("accepted", { written: { added: [], notAdded: [] } })).not.toContain("coach-layout-schedule-link");
   });
 
   it("offers to take an accepted week back out of the schedule only when it can be taken back and there is a way to", () => {
@@ -430,7 +422,7 @@ describe("WeekLayoutCard", () => {
     expect(count(renderToStaticMarkup(<WeekLayoutCard week={weekLayoutFixture("open", true)} onAccept={noop} onNotNow={noop} />), 'data-held="true"')).toBe(2);
   });
 
-  it("names a swim the swimming plan sets by the plan and opens to its lines, where any other session someone else sets is named as set elsewhere", () => {
+  it("names a swim the swimming plan sets by the plan and opens to its lines, where any other session someone else sets carries no tag of its own", () => {
     const week = weekLayoutFixture("open", true);
     const days = week.days.map((entry) => entry.day === "Tue"
       ? { ...entry, sessions: [{ modality: "swim" as const, label: "Swimming", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate" as const, held: true, setBy: "swim_plan" as const, note: null, told: null, detail: { kind: "steps" as const, lines: ["Warm-up: 100 m freestyle", "Main set: 20 × 50 m freestyle, steady, rest 25 s"] } }] }
@@ -438,9 +430,10 @@ describe("WeekLayoutCard", () => {
     const html = renderToStaticMarkup(<WeekLayoutCard week={{ ...week, days }} onAccept={noop} onNotNow={noop} defaultOpen />);
     const planned = html.split('data-testid="coach-layout-session"').find((part) => part.includes("Technique &amp; base"))!;
     expect(planned).toContain(">Swim plan<");
-    expect(planned).not.toContain("Set elsewhere");
     expect(planned).toContain("Warm-up: 100 m freestyle");
-    expect(html).toContain("Set elsewhere");
+    expect(html).not.toContain("Set elsewhere");
+    const held = html.split('data-testid="coach-layout-session"').find((part) => part.includes('data-held="true"') && !part.includes("Technique &amp; base"))!;
+    expect(held).not.toMatch(/>(easy|moderate|hard)</);
   });
 
   it("offers Accept and Not now while it is open, and neither once it was answered", () => {
@@ -466,27 +459,21 @@ describe("WeekLayoutCard", () => {
     expect(card("open", { unmatched: ["40", "12.5"] })).toMatch(/40.*12\.5/);
   });
 
-  it("heads the card with the week against what was planned, its hard days and its warnings, and takes the athlete to the warnings from the count", () => {
+  it("is headed by the week's name and nothing else: no total, no comparison with a plan, no count of hard days and no count of warnings; any warnings are lines under the coach's words, before the days", () => {
     const html = card();
-    const verdict = /data-testid="coach-layout-verdict"[^>]*>(.*?)<\/ul>/.exec(html)![1]!;
-    expect(verdict).toMatch(/<b>355<\/b>/);
-    expect(/data-testid="coach-layout-versus"[^>]*>([^<]+)</.exec(verdict)![1]).toMatch(/\b5\b.*\bless\b/);
-    expect(/data-testid="coach-layout-versus"[^>]*>([^<]+)</.exec(card("open", { planned: 355 }))![1]).not.toMatch(/\d/);
-    expect(/data-testid="coach-layout-versus"[^>]*>([^<]+)</.exec(card("open", { planned: 300 }))![1]).toMatch(/\b55\b.*\bmore\b/);
-    expect(verdict).toMatch(/\b2\b/);
-    expect(verdict).toMatch(new RegExp(`<button[^>]*data-testid="coach-layout-warnings-link"[^>]*>${weekLayoutFixture().warnings.length}\\b`));
-    const quiet = card("open", { warnings: [], planned: null, hardDays: 1 });
-    const bare = /data-testid="coach-layout-verdict"[^>]*>(.*?)<\/ul>/.exec(quiet)![1]!;
-    expect(bare).not.toContain("coach-layout-versus");
-    expect(bare).toMatch(/\b1\b/);
-    expect(bare).not.toContain("coach-layout-warnings-link");
+    expect(html).toContain(weekLayoutFixture().title);
+    for (const absent of ["coach-layout-verdict", "coach-layout-versus", "coach-layout-warnings-link", "No warnings", "No hard days", "than planned", "as planned"]) expect(html).not.toContain(absent);
+    expect(html.indexOf('data-testid="coach-layout-warnings"')).toBeGreaterThan(-1);
+    expect(html.indexOf('data-testid="coach-layout-warnings"')).toBeLessThan(html.indexOf('data-testid="coach-layout-day"'));
+    const quiet = card("open", { warnings: [] });
     expect(quiet).not.toContain('data-testid="coach-layout-warnings"');
+    expect(quiet).not.toContain("No warnings");
   });
 
   it("writes each warning as the sentence the coach said, in the order it was given", () => {
     const warnings = ["Monday has 4 sessions. I usually stop at 3 in a day.", "Six weeks in a row without a lighter one, counting this week."];
     const html = card("open", { warnings });
-    const lines = [...html.matchAll(/data-testid="coach-layout-warning"[^>]*>([^<]+)</g)].map((match) => match[1]);
+    const lines = [...html.matchAll(/data-testid="coach-layout-warning"[\s\S]*?<span>([^<]+)<\/span>/g)].map((match) => match[1]);
     expect(lines).toEqual(warnings);
   });
   it("is the card of the thread, under the coach's orb, and can be answered through the thread's handlers", () => {

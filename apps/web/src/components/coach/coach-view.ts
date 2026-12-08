@@ -16,7 +16,6 @@ import type { KeptWhy } from "@/lib/coach/week-account";
 import type { CoachPart, PartMovement } from "@/lib/coach/session-parts";
 import { toldRunOn, type ToldRun } from "@/lib/coach/told-runs";
 import type { WeekLayout } from "@/lib/coach/week-layout";
-import { placesOfDay, scheduleTitle, type Place } from "@/lib/coach/week-place";
 import type { LoggedSet, WorkoutLog } from "@/lib/coach/workout-log";
 import type { EditedSet } from "@/lib/coach/workout-edit";
 
@@ -314,8 +313,8 @@ export type SessionDetailView = { kind: "parts"; rows: PartRowView[] } | { kind:
 /** The name of a movement to read, from its slug, when the catalog has one. */
 export type MovementName = (slug: string) => string | undefined;
 
-/** `told` is what the athlete said of a run that someone else sets, on the day of it. `setBy` is the swimming plan, for a swim it sets. `place` is where the session is found once the week is accepted; none where accepting does not write to the schedule. */
-export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; setBy: "swim_plan" | null; note: string | null; told: string | null; detail: SessionDetailView; place?: Place };
+/** `told` is what the athlete said of a run that someone else sets, on the day of it. `setBy` is the swimming plan, for a swim it sets. */
+export type LayoutSessionView = { modality: Modality; label: string; title: string; minutes: number; intensity: Intensity; held: boolean; setBy: "swim_plan" | null; note: string | null; told: string | null; detail: SessionDetailView };
 export type LayoutDayView = {
   day: Day; /** The day's date, as the server holds it. */ date: string; dateLabel: string; sessions: LayoutSessionView[];
   /** What the athlete had done on the day, for a day that was gone when the layout was made: none when nothing is logged. Null for a day the layout covers. */
@@ -327,37 +326,33 @@ export type DoneSessionView = { modality: Modality; label: string; minutes: numb
 export type WeekReviewView = { replaces: string | null; replacesBlockId: string | null; overlaps: { date: string; title: string }[]; revision: string };
 /** What accepting a week did to the plan: the sessions added to it, none when the page was not told which, and what of the week is not in it, by kind. */
 export type WeekWrittenView = { added: { date: string; title: string }[] | null; notAdded: { modality: Modality; count: number }[] };
-/** What kind of week it is, as the card says it: the kind of week, the event it is before or has in it, and what the coach said the phase is for, in its words. The reasons for this week are the coach's too and are in `reasons`. */
+/** What the card says of the event the week is before or has in it: "HYROX Mens Doubles Open is this week, Sun 20 Dec" or "HYROX Mens Doubles Open is in 12 days, Sun 20 Dec". */
 export type WeekWhyView = {
-  /** "Taper week". */
-  title: string;
-  /** "HYROX Mens Doubles Open is this week, Sun 20 Dec" or "Next: HYROX Mens Doubles Open, Sun 20 Dec". */
   event: string | null;
-  /** What the coach said the phase is for, as it said it. */
-  objective: string | null;
 };
 
-/** The kind of week as the card says it. */
-export function weekWhyOf(why: KeptWhy, day: DayLabel): WeekWhyView {
-  const on = why.event ? `${why.event.name ?? "Event"}, ${weekdayOf(why.event.date)} ${day(why.event.date)}` : null;
-  return {
-    title: `${PHASE_LABEL[why.kind]} week`,
-    event: why.event === null || on === null ? null : why.event.inWeek ? `This week: ${on}` : `Next: ${on}`,
-    objective: why.objective,
-  };
+/** How far an event is, in words: "today", "tomorrow", "in 12 days" or, from a month, "in 5 weeks". */
+function awayText(days: number): string {
+  if (days <= 0) return "today";
+  if (days === 1) return "tomorrow";
+  return days < 28 ? `in ${days} days` : `in ${Math.round(days / 7)} weeks`;
+}
+
+/** The kind of week as the card says it: what the week is before or has in it. `today`, when known, says how far the event is. */
+export function weekWhyOf(why: KeptWhy, day: DayLabel, today?: string): WeekWhyView {
+  if (why.event === null) return { event: null };
+  const on = `${weekdayOf(why.event.date)} ${day(why.event.date)}`;
+  const name = why.event.name ?? "Event";
+  if (why.event.inWeek) return { event: `${name} is this week, ${on}` };
+  if (today !== undefined && why.event.date >= today) return { event: `${name} is ${awayText(Math.round((dayMs(why.event.date) - dayMs(today)) / DAY_MS))}, ${on}` };
+  return { event: `${name}, ${on}` };
 }
 
 export type WeekLayoutView = {
   /** "Week of 25 Jan". */
   title: string;
-  /** What kind of week it is and what the phase is for. Absent for a week kept before it was recorded. */
+  /** The event the week is before or has in it. Absent for a week kept before it was recorded. */
   why?: WeekWhyView;
-  /** The minutes of all the sessions of the week, with what the athlete had done on the days gone when the layout was made. */
-  total: number;
-  /** The minutes the season's plan has for the week, when the plan is read. */
-  planned: number | null;
-  /** The days of the week with a hard session. */
-  hardDays: number;
   days: LayoutDayView[];
   /** Some session of the week says what it is. */
   hasDetail: boolean;
@@ -509,14 +504,13 @@ function doneViewOf(session: DoneSession, name?: MovementName): DoneSessionView 
   return { modality: session.modality, label: MODALITY_LABEL[session.modality], minutes: session.minutes, detail: lines.length > 0 ? { kind: "steps", lines } : null };
 }
 
-/** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. `schedule` is given where accepting the week writes to the athlete's schedule, with the day it writes from. */
+/** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. `today` is the athlete's own day, which says how far an event is. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView; why?: KeptWhy; planned?: number | null; schedule?: { today: string } }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView; why?: KeptWhy; today?: string }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => {
     const date = addDays(layout.weekStart, index);
-    const places = extra.schedule ? placesOfDay(layout.days[entry], date, extra.schedule.today) : null;
     return {
       day: entry,
       date,
@@ -524,20 +518,16 @@ export function weekLayoutView(
       done: extra.done && date < extra.done.from
         ? (extra.done.days.find((one) => one.date === date)?.sessions ?? []).map((session) => doneViewOf(session, name))
         : null,
-      sessions: layout.days[entry].map((session, at) => ({
+      sessions: layout.days[entry].map((session) => ({
         modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, setBy: session.setBy ?? null, note: session.note ?? null,
         told: session.held === true && session.modality === "run" ? toldRunOn(extra.toldRuns ?? [], date) : null,
         detail: session.parts && session.parts.length > 0 ? { kind: "parts" as const, rows: partRowsOf(session.parts, context) } : session.steps && session.steps.length > 0 ? { kind: "steps" as const, lines: [...session.steps] } : null,
-        ...(places ? { place: places[at]! } : {}),
       })),
     };
   });
   return {
     title: `Week of ${day(layout.weekStart)}`,
-    ...(extra.why ? { why: weekWhyOf(extra.why, day) } : {}),
-    total: days.reduce((sum, entry) => sum + entry.sessions.reduce((inDay, session) => inDay + session.minutes, 0) + (entry.done ?? []).reduce((inDay, session) => inDay + session.minutes, 0), 0),
-    planned: extra.planned ?? null,
-    hardDays: days.filter((entry) => entry.sessions.some((session) => session.intensity === "hard")).length,
+    ...(extra.why ? { why: weekWhyOf(extra.why, day, extra.today) } : {}),
     days,
     hasDetail: days.some((entry) => entry.sessions.some((session) => session.detail !== null) || (entry.done ?? []).some((session) => session.detail !== null)),
     reasons: [...layout.reasons],
@@ -1120,43 +1110,6 @@ export function applyOutcomeOf(status: number, body: unknown): ApplyOutcome {
     case "failed": return answer["code"] === "not_written" ? warn("Couldn't add that to your schedule. Try again.") : warn(replyFailureText(typeof answer["code"] === "string" ? answer["code"] : null, ""));
     default: return warn("Couldn't apply that. Try again.");
   }
-}
-
-/**
- * Where each session of a week is found, by its day and its place in the day (`Mon-0`): as accepting the week puts it while it is open, and once it is accepted, where each went, from the sessions added when they are known, or as it
- * was to be while the week is still in the schedule. Nothing is said of a week declined, or accepted where nothing is known to have been written, and nothing where accepting writes nothing to the schedule.
- */
-export function placesOf(week: WeekLayoutView): Map<string, Place> {
-  const places = new Map<string, Place>();
-  if (week.status === "dismissed" || (week.status === "accepted" && !week.written && !week.undoable)) return places;
-  const added = week.written?.added ? [...week.written.added] : null;
-  for (const entry of week.days) {
-    entry.sessions.forEach((session, index) => {
-      if (!session.place) return;
-      let place = session.place;
-      if (added && session.setBy === null) {
-        const at = added.findIndex((one) => one.date === entry.date && one.title === scheduleTitle(session, entry.day));
-        if (at >= 0) added.splice(at, 1);
-        place = at >= 0 ? "schedule" : "card";
-      }
-      places.set(`${entry.day}-${index}`, place);
-    });
-  }
-  return places;
-}
-
-const sessionsOf = (count: number): string => `${count} ${count === 1 ? "session" : "sessions"}`;
-
-/** What of a week is on the schedule and what stays on its card, in a line; none when the week has no session. Before the week is accepted it says where each will go, and after, where each is. */
-export function placeLine(places: ReadonlyMap<string, Place>, accepted: boolean): string | null {
-  const counts = [...places.values()];
-  const schedule = counts.filter((place) => place === "schedule").length;
-  const card = counts.length - schedule;
-  if (counts.length === 0) return null;
-  const on = schedule === 0
-    ? (accepted ? "Nothing from this week is on your schedule" : "Nothing goes on your schedule")
-    : `${sessionsOf(schedule)} ${accepted ? (schedule === 1 ? "is" : "are") : (schedule === 1 ? "goes" : "go")} on your schedule`;
-  return `${on}.${card > 0 ? ` ${card} ${card === 1 ? "stays" : "stay"} on this card.` : ""}`;
 }
 
 export type UndoOutcome = { undone: boolean; /** The workout came back as a card of its own, which the page shows in place of the one put back. */ returned?: true; notice: { tone: "plain" | "warn"; text: string } | null };

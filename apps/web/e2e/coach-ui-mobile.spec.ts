@@ -129,7 +129,7 @@ test.describe("@mobile coach page", () => {
     await expect(page.locator(":focus")).toHaveAttribute("data-testid", "coach-note");
   });
 
-  test("Accept and Not now stay in reach from the head of the week down to its warnings, above the composer and the tab bar, and nothing runs off the side", async ({ page }) => {
+  test("Accept and Not now stay in reach from the head of the week down to its days, above the composer and the tab bar, and nothing runs off the side", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week`);
     const card = page.getByTestId("coach-layout");
     await expect(card).toBeVisible();
@@ -149,15 +149,8 @@ test.describe("@mobile coach page", () => {
     };
     await card.evaluate((node) => node.scrollIntoView({ block: "start" }));
     await reach();
-    // The warnings are the last of the card; the buttons stay with the athlete on the way.
-    const warnings = card.getByTestId("coach-layout-warnings-link");
-    const link = (await warnings.boundingBox())!;
-    // The count is small, and the area that takes a tap is a thumb's.
-    for (const offset of [-20, 20]) {
-      expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("[data-testid]")?.getAttribute("data-testid"), [link.x + link.width / 2, link.y + link.height / 2 + offset])).toBe("coach-layout-warnings-link");
-    }
-    await until(() => warnings.click(), () => expect(card.getByTestId("coach-layout-warnings")).toBeFocused({ timeout: 1_000 }));
-    await expect(async () => expect((await card.getByTestId("coach-layout-warnings").boundingBox())!.y).toBeLessThan(250)).toPass({ timeout: 5_000 });
+    // The buttons stay with the athlete on the way down to the last day.
+    await card.getByTestId("coach-layout-day").last().evaluate((node) => node.scrollIntoView({ block: "center" }));
     await reach();
     expect(await page.evaluate(() => {
       const edge = document.querySelector<HTMLElement>('[data-testid="coach-layout"]')!.getBoundingClientRect();
@@ -189,7 +182,7 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByTestId("coach-layout-review")).toBeVisible();
     await page.getByTestId("coach-layout-confirm").click();
     await expect(page.getByTestId("coach-layout")).toHaveAttribute("data-status", "accepted");
-    await expect(page.getByTestId("coach-layout-place")).toContainText(/\d/);
+    await expect(page.getByTestId("coach-layout-place")).toHaveCount(0);
     await expect(page.getByTestId("coach-layout-schedule-link")).toHaveAttribute("href", "/app/plan");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
@@ -387,12 +380,12 @@ test.describe("@mobile coach page", () => {
     }).toPass({ timeout: 5_000 });
   });
 
-  test("what kind of week it is reads on a phone: nothing runs off the side of the section or the page", async ({ page }) => {
+  test("what the week is for reads on a phone: nothing runs off the side of the section or the page", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week-why`);
     const why = page.getByTestId("coach-week-why");
     await why.scrollIntoViewIfNeeded();
     await expect(why).toBeVisible();
-    await expect(why.getByTestId("coach-week-why-title")).toHaveText("Taper week");
+    await expect(why.getByTestId("coach-week-why-title")).toHaveCount(0);
     await expect(why.getByTestId("coach-layout-reason")).toHaveCount(3);
     await expect(async () => {
       expect(await page.evaluate(() => {

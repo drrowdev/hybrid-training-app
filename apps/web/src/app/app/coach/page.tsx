@@ -18,7 +18,7 @@ import { swimResultCandidates } from "@/lib/coach/swim-result-match";
 import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
 import { sharedSeedCatalog } from "@/lib/coach/seed-catalog";
 import { toldRunsOf } from "@/lib/coach/told-runs";
-import { layoutConflicts, layoutFits, plannedMinutesOf } from "@/lib/coach/week-layout";
+import { layoutConflicts, layoutFits } from "@/lib/coach/week-layout";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 
 export default async function CoachRoute() {
@@ -98,7 +98,6 @@ export default async function CoachRoute() {
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
     weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog) : true),
     weekConflicts: (layout) => (state?.roadmap ? layoutConflicts(layout, headOf(state.roadmap.roadmap), state.intake, today) : []),
-    weekPlanned: (weekStart) => (state?.roadmap ? plannedMinutesOf(headOf(state.roadmap.roadmap), weekStart) : null),
     movementName: (slug) => names.get(slug),
     toldRuns: state ? toldRunsOf(state.intake) : [],
     weekUndoable,

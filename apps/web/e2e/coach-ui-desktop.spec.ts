@@ -42,30 +42,31 @@ test.describe("@desktop coach page", () => {
     await expect(tabs.nth(2)).toHaveAttribute("data-testid", "topnav-tab-coach");
   });
 
-  test("a week says what Accept does with each session, and its warning count takes the athlete to the warnings", async ({ page }) => {
+  test("a week has no figures at its head: Accept is above the days and any warnings are plain lines above them", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week`);
     const card = page.getByTestId("coach-layout");
     await expect(card).toBeVisible();
-    await expect(card.getByTestId("coach-layout-verdict")).toContainText("355");
-    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="schedule"]')).toHaveCount(4);
-    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="card"]')).toHaveCount(3);
+    await expect(card.getByTestId("coach-layout-verdict")).toHaveCount(0);
+    await expect(card.getByTestId("coach-layout-session-place")).toHaveCount(0);
+    await expect(card).not.toContainText(/than planned|No warnings|No hard days|on your schedule|Not scheduled|Set elsewhere/);
     // Accept is at the head of the card, above the days.
     const accept = (await card.getByTestId("coach-layout-accept").boundingBox())!;
-    expect(accept.y).toBeLessThan((await card.getByTestId("coach-layout-day").first().boundingBox())!.y);
+    const firstDay = (await card.getByTestId("coach-layout-day").first().boundingBox())!;
+    expect(accept.y).toBeLessThan(firstDay.y);
 
     expect(await overflowOf(page)).toBeLessThanOrEqual(0);
 
-    await card.getByTestId("coach-layout-warnings-link").click();
-    await expect(card.getByTestId("coach-layout-warnings")).toBeFocused();
     await expect(card.getByTestId("coach-layout-warning").first()).toBeVisible();
+    const warnings = (await card.getByTestId("coach-layout-warnings").boundingBox())!;
+    expect(warnings.y + warnings.height).toBeLessThanOrEqual(firstDay.y + 0.5);
   });
 
-  test("a week accepted says where its sessions are, and links to the schedule", async ({ page }) => {
+  test("a week accepted links to the schedule and says nothing of where its sessions are", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week-accepted`);
     const card = page.getByTestId("coach-layout");
     await expect(card).toHaveAttribute("data-status", "accepted");
-    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="schedule"]')).toHaveCount(4);
-    await expect(card.locator('[data-testid="coach-layout-session-place"][data-place="card"]')).toHaveCount(3);
+    await expect(card.getByTestId("coach-layout-session-place")).toHaveCount(0);
+    await expect(card.getByTestId("coach-layout-place")).toHaveCount(0);
     await expect(card.getByTestId("coach-layout-schedule-link")).toHaveAttribute("href", "/app/plan");
   });
 
@@ -230,13 +231,13 @@ test.describe("@desktop coach page", () => {
     await until(() => card.getByTestId("coach-swim-progression-apply").click(), () => expect(card).toHaveCount(0, { timeout: 2_000 }));
   });
 
-  test("what kind of week it is sits above the days: the kind of week, the event, the coach's words for the phase and its reasons for this week, and nothing else", async ({ page }) => {
+  test("what the week is for sits above the days: the event and the coach's reasons for this week, and nothing else", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week-why`);
     const why = page.getByTestId("coach-week-why");
     await expect(why).toBeVisible();
-    await expect(why.getByTestId("coach-week-why-title")).toHaveText("Taper week");
-    await expect(why.getByTestId("coach-week-why-event")).toHaveText("This week: HYROX Mens Doubles Open, Sun 6 Dec");
-    await expect(why.getByTestId("coach-week-why-objective")).toContainText("station pace");
+    await expect(why.getByTestId("coach-week-why-title")).toHaveCount(0);
+    await expect(why.getByTestId("coach-week-why-objective")).toHaveCount(0);
+    await expect(why.getByTestId("coach-week-why-event")).toHaveText("HYROX Mens Doubles Open is this week, Sun 6 Dec");
     await expect(why.getByTestId("coach-layout-reason")).toHaveCount(3);
     await expect(why.getByTestId("coach-layout-reason").first()).toContainText("race is on Sunday");
     await expect(page.getByTestId("coach-week-why-rows")).toHaveCount(0);

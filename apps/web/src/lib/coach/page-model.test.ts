@@ -151,7 +151,7 @@ describe("the coach page", () => {
   });
 
   it("says the week the newest note is about, and that there is none yet", () => {
-    expect(coachPageOf(input({ notes: [done("c", "2027-01-26")] })).status).toEqual({ tone: "ok", text: "Week of 01-18" });
+    expect(coachPageOf(input({ notes: [done("c", "2027-01-26")] })).status).toEqual({ tone: "ok", text: "Last note: week of 01-18" });
     const empty = coachPageOf(input());
     expect(empty.status).toEqual({ tone: "ok", text: "No notes yet" });
     expect(empty.thread).toEqual([]);
@@ -395,18 +395,16 @@ describe("the coach's layout of the week", () => {
     coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-17", conversation: { replies: [], proposals: [], nothings: [], weekProposals }, ...over }));
   const week = (model: ReturnType<typeof coachPageOf>) => (model.thread.find((item) => item.kind === "week") as { id: string; week: WeekLayoutView } | undefined);
 
-  it("says the minutes the plan has for the week, when it is read, and where the sessions are found only where accepting writes to the schedule", () => {
+  it("carries no minutes against the plan and no place for a session: nothing of how the plan counts the week or where a session is found reaches the card", () => {
     const lifting: WeekLayout = { ...layout, days: { ...layout.days, Mon: [{ ...layout.days.Mon[0]!, parts: [{ kind: "movement", slug: "bench-press-flat", role: "main", sets: 3, reps: "5", load: "RIR 2" }] }] } };
-    const sessions = (model: ReturnType<typeof coachPageOf>) => week(model)!.week.days.flatMap((entry) => entry.sessions);
-    expect(week(page([laid()], { weekPlanned: (weekStart) => (weekStart === "2027-01-18" ? 380 : null) }))?.week.planned).toBe(380);
-    expect(week(page([laid()], { weekPlanned: () => null }))?.week.planned).toBeNull();
-    expect(week(page([laid()]))?.week.planned).toBeNull();
-    // Taken as writing when it is not said otherwise: the session with exercises goes on the schedule, and the run someone else sets has a place on its day.
-    expect(sessions(page([laid({ layout: lifting })])).map((session) => session.place)).toEqual(["schedule", "schedule"]);
-    expect(sessions(page([laid({ layout: lifting })], { swimWritable: true })).map((session) => session.place)).toEqual(["schedule", "schedule"]);
-    for (const session of sessions(page([laid({ layout: lifting })], { swimWritable: false }))) expect(session).not.toHaveProperty("place");
-    // A day that has gone is no longer written.
-    expect(sessions(page([laid({ layout: lifting })], { today: "2027-01-19" })).map((session) => session.place)).toEqual(["card", "schedule"]);
+    const view = week(page([laid({ layout: lifting })]))!.week;
+    for (const absent of ["total", "planned", "hardDays"]) expect(view).not.toHaveProperty(absent);
+    for (const session of view.days.flatMap((entry) => entry.sessions)) expect(session).not.toHaveProperty("place");
+  });
+
+  it("says how far the event is from the athlete's own day", () => {
+    const kept = { kind: "build" as const, objective: null, event: { name: "Doubles", date: "2027-01-30", inWeek: false } };
+    expect(week(page([laid({ why: kept })]))?.week.why).toEqual({ event: "Doubles is in 13 days, Sat 01-30" });
   });
 
   it("is above the note it follows, open while the plan's first week is the one it was laid out for", () => {
@@ -456,9 +454,8 @@ describe("the coach's layout of the week", () => {
     const view = week(page([laid()]))!.week;
     expect(view.days.map((entry) => entry.day)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
     expect(view.days.map((entry) => entry.dateLabel)).toEqual(["01-18", "01-19", "01-20", "01-21", "01-22", "01-23", "01-24"]);
-    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, setBy: null, note: null, told: null, detail: null, place: "card" }]);
+    expect(view.days[0]!.sessions).toEqual([{ modality: "strength", label: "Strength", title: "Lift", minutes: 60, intensity: "moderate", held: false, setBy: null, note: null, told: null, detail: null }]);
     expect(view.days[2]!.sessions[0]).toMatchObject({ held: true });
-    expect(view.total).toBe(105);
     expect(view.reasons).toEqual(["One.", "Two.", "Three."]);
     expect(view.warnings).toEqual(["Too much (a convention with no source)."]);
     expect(view.unmatched).toEqual(["40"]);
