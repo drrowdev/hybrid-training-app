@@ -1,5 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
-import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, SWIM_OFFER_ID, swimAskView, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type SwimPlanView, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
+import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, SWIM_OFFER_ID, swimAskView, swimOfferOf, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type SwimPlanView, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
@@ -8,7 +8,7 @@ import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, Sto
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { swimStartOf } from "./swim-choice";
-import { poolLabel } from "./swim-facts";
+import { type PlanMoved } from "./swim-facts";
 import type { SwimResultCandidate } from "./swim-result-match";
 import type { SwimProgressionFacts } from "./swim-progression";
 import type { ToldRun } from "./told-runs";
@@ -120,8 +120,8 @@ export type CoachPageInput = {
   weekConflicts?: (layout: WeekLayout) => string[];
   /** The athlete has a swimming plan that has not ended: the coach does not propose another. */
   swimPlanActive?: boolean;
-  /** The athlete's running swimming plan was written for another pool than the one they have said they swim in now (`was` and `now`, in metres): the swims can be written again for that pool, and the plan replaces it. */
-  swimPoolMoved?: { was: number; now: number } | null;
+  /** The athlete's running swimming plan was written for something other than what they hold true of their swimming now: another pool than the one they have said they swim in, or other strokes or equipment than they have kept. The swims can be written again, and the plan replaces it. */
+  swimMoved?: PlanMoved | null;
   /** The athlete has written to the coach since it asked them the questions it has open for a swimming plan: the questions are answered, and the plan can be asked for again. */
   swimAskAnswered?: boolean;
   /** Accepted swimming plans are written where this deployment has switched writing on: without it the plan cannot be asked for, since it could not be accepted. Taken as on when it is not given. */
@@ -384,7 +384,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const swimKept = (input.conversation?.swimProposals ?? []).filter((entry) => entry.status !== "superseded");
   const swimOpen = swimKept.some((entry) => entry.status === "pending" && input.basis != null && entry.basis === input.basis && (entry.plan !== null ? !swimExpired(entry, input.today) : input.swimAskAnswered !== true));
   const swimAhead = head !== null && head.skeleton.weeks.some((week) => week.weekStart >= swimStartOf(input.today) && (week.minutes.swim ?? 0) > 0);
-  const swimMoved = input.swimPoolMoved ?? null;
+  const swimMoved = input.swimMoved ?? null;
   const canPlanSwim = enabled && head !== null && swimAhead && (input.swimPlanActive !== true || swimMoved !== null) && input.swimWritable !== false && input.swimPlanAvailable !== false && !swimOpen;
   // The week can be laid out while it is not over and no layout of it is open: one the athlete declined, one made for a plan that has moved, one that no longer fits what they told the coach, or one made before layouts said what each
   // session is, can be asked for again. When they accepted one, the week can be laid out again, as a proposal beside it.
@@ -393,7 +393,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const canPlan = enabled && head !== null && weekEnds !== null && weekEnds >= input.today && !weekOpen;
   const planAgain = canPlan && ofHead.some((entry) => entry.status === "approved");
   // The swims written again are the week's, shown in its card and accepted with it: the offer is made where the week can be laid out.
-  if (canPlan && canPlanSwim && swimMoved) groups.push({ at: NOW, items: [{ kind: "swim-offer", id: SWIM_OFFER_ID, offer: { was: poolLabel(swimMoved.was), now: poolLabel(swimMoved.now) } }] });
+  if (canPlan && canPlanSwim && swimMoved) groups.push({ at: NOW, items: [{ kind: "swim-offer", id: SWIM_OFFER_ID, offer: swimOfferOf(swimMoved) }] });
   const thread = newestFirst(groups);
 
   const status: CoachPageModel["status"] = writing ? { tone: "busy", text: "Writing note" }

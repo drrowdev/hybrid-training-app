@@ -120,4 +120,13 @@ describe("POST /api/coach/undo", () => {
     await post({ proposalId: "p1" });
     expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(["/app", "/app/plan", "/app/programs", "/app/swim", "/app/coach"]);
   });
+
+  it("has the pages that read how they swim read again when what was put back was that, and only then", async () => {
+    await post({ proposalId: "p1" });
+    expect(revalidatePath).not.toHaveBeenCalled();
+    undoRequest.mockResolvedValue({ status: 200, body: { kind: "undone", swimFacts: true } });
+    await post({ proposalId: "p1" });
+    expect(revalidatePath.mock.calls.map(([path]) => path)).toEqual(["/app/settings", "/app/settings/swim", "/app/swim/setup"]);
+    expect(undoRequest.mock.calls.at(-1)![0]).toHaveProperty("swimFacts");
+  });
 });

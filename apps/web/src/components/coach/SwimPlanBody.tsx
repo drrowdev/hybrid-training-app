@@ -8,7 +8,7 @@ import styles from "./SwimPlanCard.module.css";
 
 const style = (vars: Record<string, string | number>): CSSProperties => vars as CSSProperties;
 
-const BASIS_LABEL: Record<SwimFactView["basis"], string> = { record: "Watch", stated: "Your words" };
+const BASIS_LABEL: Record<SwimFactView["basis"], string> = { record: "Watch", stated: "Your words", profile: "Settings" };
 
 const weekKey = (week: number) => `w${week}`;
 const swimKey = (week: number, swim: number) => `s${week}-${swim}`;

@@ -3,6 +3,8 @@ import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
 import { injuryWriter } from "@/lib/coach/injury-writer";
+import { swimFactsWriter } from "@/lib/coach/swim-facts-writer";
+import type { ProfileClient } from "@/lib/settings/swim-profile-store";
 import { courseSwimActions, swimWriter } from "@/lib/coach/swim-writer";
 import { undoRequest } from "@/lib/coach/undo-request";
 import { weekWriter } from "@/lib/coach/week-writer";
@@ -12,6 +14,9 @@ import { importPrivateSwimCourse, previewPrivateSwimCourse } from "@/lib/swim/co
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
 export const maxDuration = 30;
+
+/** The pages that read the swimming facts in the athlete's profile. */
+const SWIM_SETTINGS_PATHS = ["/app/settings", "/app/settings/swim", "/app/swim/setup"];
 
 /**
  * POST /api/coach/undo
@@ -35,6 +40,7 @@ export async function POST(request: Request) {
       return (await deleteSession(form)).ok;
     },
     injuries: injuryWriter(own, user.id),
+    swimFacts: swimFactsWriter(own as unknown as ProfileClient, user.id),
     ...(writing ? {
       weeks: weekWriter(own, user.id),
       swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse, archive: (planId, revision) => changeSwimPlanStatus(planId, revision, "archived") })),
@@ -44,5 +50,6 @@ export async function POST(request: Request) {
   if (result.body.kind === "undone" && writing) {
     for (const path of ["/app", "/app/plan", "/app/programs", "/app/swim", "/app/coach"]) revalidatePath(path);
   }
+  if (result.body.kind === "undone" && result.body["swimFacts"] === true) for (const path of SWIM_SETTINGS_PATHS) revalidatePath(path);
   return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

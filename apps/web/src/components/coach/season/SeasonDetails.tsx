@@ -2,7 +2,7 @@
 
 import { Fragment, useState, type ReactElement } from "react";
 import type { SeasonDetailRow, SeasonPageModel } from "@/lib/coach/season-view";
-import { AwayForm, HoursForm, PoolForm, RaceForm, type Submit } from "./SeasonForms";
+import { AwayForm, HoursForm, PoolForm, RaceForm, SwimFactsForm, type Submit } from "./SeasonForms";
 import styles from "./season.module.css";
 
 /** What the coach works from: the races, and what the athlete told it or their plans and record show, each with what it rests on. What was never told says so. Where `submit` is given, the athlete can change what a form can set exactly. */
@@ -21,6 +21,7 @@ export function SeasonDetails({ model, submit }: { model: SeasonPageModel; submi
   const formFor = (row: SeasonDetailRow): ReactElement | null => {
     if (!row.edit || open !== row.id) return null;
     if (row.edit.kind === "pool") return <PoolForm current={row.edit.lengthM} submit={submit!} onCancel={close} />;
+    if (row.edit.kind === "swim") return <SwimFactsForm current={row.edit} submit={submit!} onCancel={close} />;
     if (row.edit.kind === "weekly") return <HoursForm current={row.edit.hours} submit={submit!} onCancel={close} />;
     return null;
   };

@@ -12,7 +12,9 @@ import { coachPageOf } from "@/lib/coach/page-model";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
 import { swimAskAnswered } from "@/lib/coach/swim-ask";
-import { planPoolM, poolsDiffer, statedPoolFromIntake } from "@/lib/coach/swim-facts";
+import { planMovedOf, statedPoolFromIntake } from "@/lib/coach/swim-facts";
+import { effectivePool, statedPoolFromProfile } from "@/lib/coach/swim-profile-facts";
+import { readSwimProfile, type ProfileClient } from "@/lib/settings/swim-profile-store";
 import { undoableSwimPlans, undoableWeeks } from "@/lib/coach/undoable";
 import { effortsAsked, swimProgressionRead } from "@/lib/coach/swim-progression-read";
 import { swimResultCandidates } from "@/lib/coach/swim-result-match";
@@ -51,11 +53,11 @@ export default async function CoachRoute() {
   // The swimming module holds one active plan: while the athlete has one that has not ended, or swimming cannot be read, none is proposed.
   const swimPlans = await supabase.from("swim_plans").select("id, ends_on, definition").eq("user_id", user.id).eq("status", "active");
   const swimPlanActive = swimPlans.error ? true : (swimPlans.data ?? []).some((plan) => typeof plan.ends_on === "string" && plan.ends_on >= today);
-  // One that is running was written for the pool it was set up in: when the athlete has said they swim in another from a day that has come, the swims can be written again for it. A plan that cannot be read for its pool is left as it is.
-  const stated = state ? statedPoolFromIntake(state.intake) : null;
+  // One that is running was written for the pool they swim in, the strokes they swim and the equipment they have: when they have given other from a day that has come, the swims can be written again for them. A plan that cannot be read for them is left as it is.
+  const swimKept = await readSwimProfile(supabase as unknown as ProfileClient, user.id).catch(() => ({ available: false, profile: null }));
+  const stated = effectivePool([statedPoolFromProfile(swimKept.profile), state ? statedPoolFromIntake(state.intake) : null], today);
   const running = swimPlans.error ? undefined : (swimPlans.data ?? []).find((plan) => typeof plan.ends_on === "string" && plan.ends_on >= today);
-  const runningPool = running ? planPoolM(running) : null;
-  const swimPoolMoved = stated && stated.from <= today && runningPool !== null && poolsDiffer(runningPool, stated.poolM) ? { was: runningPool, now: stated.poolM } : null;
+  const swimMoved = running ? planMovedOf(running, { pool: stated?.poolM ?? null, profile: swimKept.profile }) : null;
   // The swims of the watch the athlete can record as swims of their plan: read only where recording is switched on and the coach is, and a swim that cannot be read is not offered.
   const swimWritable = process.env.COACH_WRITE_WEEKS === "1";
   const swimResults = state?.shared && swimWritable
@@ -100,7 +102,7 @@ export default async function CoachRoute() {
     now: new Date(),
     conversation: { ...conversation, seasonProposals, weekProposals, swimProposals, logProposals, saved, undoable, undone },
     swimPlanActive,
-    swimPoolMoved,
+    swimMoved,
     swimAskAnswered: swimAskIsAnswered,
     swimWritable,
     swimPlanAvailable: process.env.SWIM_PRIVATE_COURSE_ENABLED === "true",

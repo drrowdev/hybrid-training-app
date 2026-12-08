@@ -178,6 +178,38 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "clear-unavailable", from: "2026-12-24", until: "2026-12-31" }]);
   });
 
+  test("how they swim is changed with one form that sends only what was changed, and keeps at least one stroke", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Change strokes" }).click(), () => expect(details(page).getByRole("form", { name: "Swimming" })).toBeVisible({ timeout: 1_000 }));
+    const form = details(page).getByRole("form", { name: "Swimming" });
+    const pressed = (name: string) => form.getByRole("button", { name, exact: true });
+    await expect(pressed("Freestyle")).toHaveAttribute("aria-pressed", "true");
+    await expect(pressed("Butterfly")).toHaveAttribute("aria-pressed", "false");
+    await expect(pressed("Kickboard")).toHaveAttribute("aria-pressed", "true");
+    await expect(form.getByLabel("Without stopping, in metres")).toHaveValue("400");
+    // Nothing changed, nothing to save.
+    await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await pressed("Freestyle").click();
+    await pressed("Backstroke").click();
+    await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await pressed("Freestyle").click();
+    await pressed("Butterfly").click();
+    await pressed("None").click();
+    await pressed("Regular swimmer").click();
+    await form.getByLabel("Without stopping, in metres").fill("1.5");
+    await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await form.getByLabel("Without stopping, in metres").fill("1200");
+    await form.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "swim-facts", strokes: ["freestyle", "butterfly"], equipment: [], experience: "regular", comfortableMetres: 1200 }]);
+
+    // A detail they did not touch is not sent.
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Add level" }).click(), () => expect(details(page).getByRole("form", { name: "Swimming" })).toBeVisible({ timeout: 1_000 }));
+    await details(page).getByRole("form", { name: "Swimming" }).getByRole("button", { name: "Experienced", exact: true }).click();
+    await details(page).getByRole("form", { name: "Swimming" }).getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "swim-facts", experience: "trained" }]);
+  });
+
   test("cancelling puts a form away, and with the coach off there is nothing to change", async ({ page }) => {
     await page.goto(PREVIEW);
     await until(() => details(page).getByRole("button", { name: "Add a race" }).click(), () => expect(details(page).getByRole("form", { name: "Race" })).toBeVisible({ timeout: 1_000 }));

@@ -17,8 +17,9 @@ import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type 
 import { basisOf } from "./reply";
 import type { ReplyStore, StoredSwimPlan } from "./reply-store";
 import { BLOCK_REPEATS_SAYS, checkSwimBlock, COACH_SWIM_WRITER, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimBlockRetryTask, SWIM_BLOCK_SYSTEM, SWIM_BLOCK_TASK, type BlockCheck } from "./swim-block";
-import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, type SwimForm } from "./swim-choice";
-import { planPoolM, planShapeOf, poolLabel, poolToPlanFor, poolsDiffer, recentSwimsFromExport, swimFromExport, YARD_POOL_M } from "./swim-facts";
+import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, withProfileFacts, type SwimForm } from "./swim-choice";
+import { planMovedOf, planPoolM, planShapeOf, poolLabel, poolToPlanFor, recentSwimsFromExport, swimFromExport, YARD_POOL_M } from "./swim-facts";
+import { profileFactsOf, swimFactsBrief, swimProfileOfExport } from "./swim-profile-facts";
 import { statedTexts } from "./swim-stated";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
@@ -106,8 +107,9 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const activeEnds = active && typeof active["ends_on"] === "string" ? active["ends_on"] : null;
   const statedPool = poolToPlanFor(exported.payload, state.intake, rules);
   const activePool = active ? planPoolM(active) : null;
-  const poolMoved = activePool !== null && statedPool?.basis === "stated" && poolsDiffer(activePool, statedPool.poolM);
-  const replacing: Replacing | null = activeId && activeEnds ? (activeEnds < today ? { id: activeId, endedOn: activeEnds } : poolMoved ? { id: activeId, endedOn: activeEnds, poolM: activePool, shape: planShapeOf(active!), startedOn: typeof active!["started_on"] === "string" ? (active!["started_on"] as string) : today } : null) : null;
+  const movedOf = (pool: typeof statedPool, payload: Record<string, unknown>) => (active ? planMovedOf(active, { pool: pool?.basis === "stated" ? pool.poolM : null, profile: swimProfileOfExport(payload) }) : null);
+  const moved = activePool !== null && movedOf(statedPool, exported.payload) !== null;
+  const replacing: Replacing | null = activeId && activeEnds ? (activeEnds < today ? { id: activeId, endedOn: activeEnds } : moved ? { id: activeId, endedOn: activeEnds, poolM: activePool, shape: planShapeOf(active!), startedOn: typeof active!["started_on"] === "string" ? (active!["started_on"] as string) : today } : null) : null;
   if (active && !replacing) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
 
   const basis = basisOf(head.id, state.intake);
@@ -141,8 +143,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const pool = poolToPlanFor(raw, state.intake, rules);
   if (pool === null) return { status: 200, body: { kind: "stopped", reason: "no_pool" } };
   const poolM = pool.poolM;
-  // A plan that is running is replaced only for the pool they said: where the watch has since recorded another, the pool is the watch's and the plan is theirs as it stands.
-  if (replacing?.poolM !== undefined && !(pool.basis === "stated" && poolsDiffer(replacing.poolM, poolM))) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
+  // A plan that is running is replaced only for what they hold true of their swimming now: where the watch has since recorded another pool, the pool is the watch's and the plan is theirs as it stands.
+  if (replacing?.poolM !== undefined && movedOf(pool, raw) === null) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
   // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is said before anything is asked.
   if (Math.abs(poolM - YARD_POOL_M) < 0.15 || poolCourseOf(poolM) === null) return { status: 200, body: { kind: "stopped", reason: "yard_pool" } };
   const left = REQUEST_BUDGET_MS - (Date.now() - started);
@@ -172,13 +174,14 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const runSource = runSourceFromIntake(state.intake) ?? "another coach";
   const held = runDays.map((day) => ({ day, kind: `run set by ${runSource}${runKinds.get(day) ? `: ${runKinds.get(day)}` : ""}` }));
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
+  const swimProfile = swimProfileOfExport(raw);
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: swimPlanBrief({
       today, start, maxWeeks, skeleton, recent, poolM, unavailable: athlete.unavailable, sessionLimits: athlete.sessionLimits,
       ...(externalRuns ? { held } : {}),
-      program: programDaysFromExport(raw, start), usualDays: usualTrainingDays(sessions, start), conversation, asked: askedBefore(kept),
+      program: programDaysFromExport(raw, start), usualDays: usualTrainingDays(sessions, start), conversation, asked: askedBefore(kept), known: swimFactsBrief(swimProfile),
       ...(replacing?.poolM !== undefined && replacing.shape ? { replacing: { poolM: replacing.poolM, endsOn: replacing.endedOn, weekdays: replacing.shape.weekdays, sessionMinutes: replacing.shape.sessionMinutes, goal: replacing.shape.goal } } : {}),
       ...(garminEndsOn ? { garminEndsOn } : {}),
 
@@ -228,7 +231,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       return { status: 200, body: { kind: "refused" } };
     }
     // The swimming module needs how far they swim without stopping, their strokes, their equipment and their level, and none has a default: each they have not said is asked for, all in one go.
-    const complete = completeSwimFacts(checked.facts);
+    // What they have kept in the application of how they swim stands for what the plan is made from, and what the coach asked before is asked only of what it does not hold.
+    const complete = completeSwimFacts(withProfileFacts(checked.facts, profileFactsOf(swimProfile)));
     if ("ask" in complete) return await keepQuestions(complete.ask);
     const facts = complete.facts;
     // The module makes no pool plan from less than one length without stopping: that is said, and is not retried as a plan that could not be made.

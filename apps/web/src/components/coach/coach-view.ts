@@ -9,7 +9,8 @@ import type { SavedWatch, StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimResultCandidate } from "@/lib/coach/swim-result-match";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
 import { SWIM_FIELD_OF, type SwimField } from "@/lib/coach/swim-questions";
-import { poolLabel } from "@/lib/coach/swim-facts";
+import { poolLabel, type PlanMoved } from "@/lib/coach/swim-facts";
+import { KIT_LABEL } from "@/lib/settings/swim-profile";
 import type { Block } from "@/lib/coach/block";
 import { formatSwimTime } from "@/lib/swim/time";
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
@@ -673,7 +674,7 @@ export type ThreadItem =
 /* ─────────── the swimming plan the coach proposes ─────────── */
 
 /** One fact the swimming plan rests on, as the card says it: what it is, and what it rests on (`from` is the athlete's own words when they said it). */
-export type SwimFactView = { label: string; value: string; basis: "stated" | "record"; from: string | null };
+export type SwimFactView = { label: string; value: string; basis: "stated" | "record" | "profile"; from: string | null };
 export type SwimDayView = { date: string; dateLabel: string; title: string; total: string; lines: string[]; /** About how long the swim takes, where the coach put a time to it. */ about: string | null };
 export type SwimWeekView = { startLabel: string; swims: SwimDayView[] };
 /** The coach's swimming plan as the card draws it: what it is in a line, what it rests on, the module's own preview of its weeks, and what it is said to meet. */
@@ -696,10 +697,26 @@ export type SwimPlanView = {
 };
 /** What the coach asked the athlete instead of proposing a plan: the questions about how they swim are answered in one form, and any other is answered in their own words. */
 export type SwimAskView = { questions: { id: string; text: string; field?: SwimField }[]; status: "open" };
-/** The offer to write the swims again, when the pool the athlete said they swim in now is not the pool their running swim plan was written for: both pools as they are said. */
+/** The offer to write the swims again, when what the athlete holds true of their swimming now is not what their running swim plan was written for: `was` is what it is written for and `now` what they hold, each as it is said ("a 50 m pool", "fins and a pull buoy"). */
 export type SwimOfferView = { was: string; now: string };
 /** The id of the offer in the thread: it is made by the page and is no proposal that was kept. */
 export const SWIM_OFFER_ID = "swim-offer";
+
+const wordsOf = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)!}`);
+
+/** What a running swim plan is written for against what they hold now, in the words the card says it in. */
+export function swimOfferOf(moved: PlanMoved): SwimOfferView {
+  const was: string[] = [];
+  const now: string[] = [];
+  if (moved.pool) { was.push(`a ${poolLabel(moved.pool.was)} pool`); now.push(poolLabel(moved.pool.now)); }
+  if (moved.strokes) { was.push(wordsOf(moved.strokes.was.map((stroke) => stroke))); now.push(wordsOf(moved.strokes.now.map((stroke) => stroke))); }
+  if (moved.equipment) {
+    const kit = (items: readonly string[]) => (items.length === 0 ? "no equipment" : wordsOf(items.map((item) => KIT_LABEL[item as keyof typeof KIT_LABEL].toLowerCase())));
+    was.push(kit(moved.equipment.was));
+    now.push(kit(moved.equipment.now));
+  }
+  return { was: wordsOf(was), now: wordsOf(now) };
+}
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const FACT_QUOTE_CHARS = 90;

@@ -831,15 +831,20 @@ describe("the coach's swimming plan, on the page", () => {
       expect(can([today])).toBe(false);
     });
 
-    it("offers the swims written again for the pool the athlete said they swim in, when the swimming plan they have running was written for another, and for no other reason: varying only the pools, and where the swims cannot be asked for", async () => {
-      const offer = (over: Partial<CoachPageInput> = {}, swimProposals: StoredSwimProposal[] = []) => page(swimProposals, { swimPlanActive: true, swimPoolMoved: { was: 50, now: 25 }, ...over }).thread.find((item) => item.kind === "swim-offer");
-      expect(offer()).toMatchObject({ offer: { was: "50 m", now: "25 m" } });
-      // A running plan that stands is asked for again only for another pool: its pool is the pool they swim in, or nothing is known of it.
-      expect(page([], { swimPlanActive: true, swimPoolMoved: { was: 50, now: 25 } }).canPlanSwim).toBe(true);
-      expect(page([], { swimPlanActive: true, swimPoolMoved: null }).canPlanSwim).toBe(false);
-      expect(offer({ swimPoolMoved: null })).toBeUndefined();
+    it("offers the swims written again for what the athlete holds true of their swimming, when the swimming plan they have running was written for something else, and for no other reason: varying only the pool, the equipment and the strokes, and where the swims cannot be asked for", async () => {
+      const offer = (over: Partial<CoachPageInput> = {}, swimProposals: StoredSwimProposal[] = []) => page(swimProposals, { swimPlanActive: true, swimMoved: { pool: { was: 50, now: 25 } }, ...over }).thread.find((item) => item.kind === "swim-offer");
+      expect(offer()).toMatchObject({ offer: { was: "a 50 m pool", now: "25 m" } });
+      // A running plan that stands is asked for again only for something it was not written for.
+      expect(page([], { swimPlanActive: true, swimMoved: { pool: { was: 50, now: 25 } } }).canPlanSwim).toBe(true);
+      expect(page([], { swimPlanActive: true, swimMoved: null }).canPlanSwim).toBe(false);
+      expect(offer({ swimMoved: null })).toBeUndefined();
       // Held out of the pools above: a plan in yards, and a pool in thirds of a hundred.
-      expect(offer({ swimPoolMoved: { was: 22.86, now: 33.33 } })).toMatchObject({ offer: { was: "25 yd", now: "33.33 m" } });
+      expect(offer({ swimMoved: { pool: { was: 22.86, now: 33.33 } } })).toMatchObject({ offer: { was: "a 25 yd pool", now: "33.33 m" } });
+      // The equipment and the strokes they have kept are offered the same way, each as it is said, and together with a pool.
+      expect(offer({ swimMoved: { equipment: { was: ["fins"], now: ["fins", "paddles"] } } })).toMatchObject({ offer: { was: "fins", now: "fins and paddles" } });
+      expect(offer({ swimMoved: { equipment: { was: ["fins"], now: [] } } })).toMatchObject({ offer: { was: "fins", now: "no equipment" } });
+      expect(offer({ swimMoved: { strokes: { was: ["freestyle"], now: ["freestyle", "backstroke"] } } })).toMatchObject({ offer: { was: "freestyle", now: "freestyle and backstroke" } });
+      expect(offer({ swimMoved: { pool: { was: 50, now: 25 }, equipment: { was: ["fins"], now: ["paddles"] } } })).toMatchObject({ offer: { was: "a 50 m pool and fins", now: "25 m and paddles" } });
       // Where the swims cannot be asked for, or are asked for already, nothing is offered.
       expect(offer({ swimWritable: false })).toBeUndefined();
       expect(offer({ swimPlanAvailable: false })).toBeUndefined();
@@ -851,7 +856,7 @@ describe("the coach's swimming plan, on the page", () => {
       const WEEK = "2027-01-18";
       const layout: WeekLayout = { weekStart: WEEK, reasons: ["One."], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } };
       const open: StoredWeekProposal = { id: "w1", createdAt: "2027-01-17T19:10:00Z", status: "pending", basis: "r1:2027-01-18", weekStart: WEEK, layout, warnings: [], unmatched: [], because: {}, lastDone: {}, detail: true };
-      const make = (weekProposals: StoredWeekProposal[]) => page([], { swimPlanActive: true, swimPoolMoved: { was: 50, now: 25 }, conversation: { replies: [], proposals: [], nothings: [], weekProposals } }).thread.some((item) => item.kind === "swim-offer");
+      const make = (weekProposals: StoredWeekProposal[]) => page([], { swimPlanActive: true, swimMoved: { pool: { was: 50, now: 25 } }, conversation: { replies: [], proposals: [], nothings: [], weekProposals } }).thread.some((item) => item.kind === "swim-offer");
       expect(make([])).toBe(true);
       expect(make([open])).toBe(false);
     });

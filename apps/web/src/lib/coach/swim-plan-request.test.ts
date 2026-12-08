@@ -533,6 +533,68 @@ describe("setting up a swimming plan on request", () => {
     });
   });
 
+  describe("how they swim, as they keep it in their profile", () => {
+    const on = "2027-01-05";
+    const KEPT = { version: 1, strokes: { value: ["freestyle"], on }, equipment: { value: ["fins"], on }, experience: { value: "regular", on }, comfortableMetres: { value: 400, on } };
+    const withProfile = (payload: Record<string, unknown>, swim: unknown) => ({ ...payload, profile: { ...(payload["profile"] as object), swim_profile: swim } });
+    const NO_FACTS = async () => result(JSON.stringify({ weekdays: [2, 5], sessionMinutes: 40, weeks: 3, goal: "technique" }));
+
+    it("is made from it with none of it asked for, and the plan says where each fact came from: varying only what the profile holds, the fact it does not hold is asked", async () => {
+      const kept = await setup({ intake: said(), export: withProfile(pool(2500), KEPT), reply: NO_FACTS });
+      expect(await swimPlanRequest(kept.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(itemOf(kept.tables).plan).toMatchObject({
+        form: { strokes: ["freestyle"], equipment: ["fins"], experience: "regular", comfortableDistance: "400" },
+        setup: [{ label: "Pool" }, { label: "Without stopping", basis: "profile" }, { label: "Strokes", basis: "profile" }, { label: "Equipment", value: "Fins", basis: "profile" }, { label: "Level", basis: "profile" }],
+      });
+      expect(kept.swimOf()["known"]).toMatchObject({ equipment: { value: ["fins"], on }, comfortableMetres: { value: 400, on } });
+      const { equipment: _equipment, ...rest } = KEPT;
+      const missing = await setup({ intake: said(), export: withProfile(pool(2500), rest), reply: NO_FACTS });
+      expect(await swimPlanRequest(missing.deps)).toEqual({ status: 200, body: { kind: "asked" } });
+      expect(itemOf(missing.tables).ask).toEqual([EQUIPMENT_QUESTION]);
+    });
+
+    it("stands for what the plan is made from over what they said earlier, and their words fill what it does not hold", async () => {
+      const paddles = { ...KEPT, equipment: { value: ["paddles"], on } };
+      const context = await setup({ intake: said(...KNOWN), export: withProfile(pool(2500), paddles) });
+      expect(await swimPlanRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(itemOf(context.tables).plan).toMatchObject({ form: { equipment: ["paddles"] }, setup: [{ label: "Pool" }, { basis: "profile" }, { basis: "profile" }, { label: "Equipment", value: "Paddles", basis: "profile" }, { basis: "profile" }] });
+      const { strokes: _strokes, ...gap } = KEPT;
+      const filled = await setup({ intake: said(...KNOWN), export: withProfile(pool(2500), gap) });
+      expect(await swimPlanRequest(filled.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(itemOf(filled.tables).plan!.setup.map((fact) => [fact.label, fact.basis])).toEqual([["Pool", "record"], ["Without stopping", "profile"], ["Strokes", "stated"], ["Equipment", "profile"], ["Level", "profile"]]);
+    });
+
+    it("replaces a running plan that was written for other equipment or strokes than they keep, and not one written for what they keep: varying only the equipment", async () => {
+      const running = swimPlanRows({ start: "2027-01-11", weeks: 2 });
+      const equipped = (kit: string[], strokes = ["freestyle", "backstroke"]) => withProfile({ ...pool(2500), ...running }, { ...KEPT, equipment: { value: kit, on }, strokes: { value: strokes, on } });
+      const moved = await setup({ intake: said(), export: equipped(["fins"]), reply: NO_FACTS });
+      expect(await swimPlanRequest(moved.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(itemOf(moved.tables).plan).toMatchObject({ form: { replacePlanId: SWIM_PLAN_ID, equipment: ["fins"] }, replaces: { poolM: 25 } });
+      // The equipment the plan was written for, in another order, is the same equipment.
+      const same = await setup({ intake: said(), export: equipped(["pull_buoy", "kickboard"], ["backstroke", "freestyle"]), reply: NO_FACTS });
+      expect(await swimPlanRequest(same.deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "has_plan" } });
+      expect(same.calls).toHaveLength(0);
+      // Held out: other strokes alone, and a profile that holds neither.
+      const strokes = await setup({ intake: said(), export: equipped(["pull_buoy", "kickboard"], ["butterfly"]), reply: NO_FACTS });
+      expect(await swimPlanRequest(strokes.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      const none = await setup({ intake: said(...KNOWN), export: { ...pool(2500), ...running } });
+      expect(await swimPlanRequest(none.deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "has_plan" } });
+    });
+
+    it("writes for the pool they keep, from the day they gave it, and the pool they said to the coach when that is later: the later of the two", async () => {
+      const kept = (poolOn: string) => withProfile(pool(5000), { ...KEPT, pool: { numerator: 25, denominator: 1, unit: "m", on: poolOn } });
+      const profile = await setup({ intake: said(...KNOWN), export: kept("2027-01-16") });
+      await swimPlanRequest(profile.deps);
+      expect(profile.swimOf()["poolM"]).toBe(25);
+      const told = await setup({ intake: statedPool(20, "2027-01-17"), export: kept("2027-01-16") });
+      await swimPlanRequest(told.deps);
+      expect(told.swimOf()["poolM"]).toBe(20);
+      const profileLater = await setup({ intake: statedPool(20, "2027-01-10"), export: kept("2027-01-16") });
+      await swimPlanRequest(profileLater.deps);
+      expect(profileLater.swimOf()["poolM"]).toBe(25);
+    });
+  });
+
   describe("how far they can swim without stopping, which is theirs to tell and has no default", () => {
   // Here the athlete has said how they swim apart from how far.
   const intake = said(...THE_REST);

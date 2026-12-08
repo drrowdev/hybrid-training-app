@@ -59,7 +59,8 @@ function initial(scenario: Scenario): State {
     case "week-review": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "swim": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture() }], canPlanSwim: false };
     case "swim-ask": return { ...base, items: [...readyItems(false), { kind: "swim-ask", id: "swim-ask-0", ask: swimAskFixture() }], canPlanSwim: false };
-    case "swim-offer": return { ...base, items: [...readyItems(false), { kind: "swim-offer", id: "swim-offer", offer: { was: "50 m", now: "25 m" } }], canPlan: true, canPlanSwim: true };
+    case "swim-offer": return { ...base, items: [...readyItems(false), { kind: "swim-offer", id: "swim-offer", offer: { was: "a 50 m pool", now: "25 m" } }], canPlan: true, canPlanSwim: true };
+    case "swim-offer-kit": return { ...base, items: [...readyItems(false), { kind: "swim-offer", id: "swim-offer", offer: { was: "fins", now: "fins and paddles" } }], canPlan: true, canPlanSwim: true };
     case "swim-accepted": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: { ...swimPlanFixture("accepted"), undoable: true } }], canPlanSwim: false };
     case "swim-result": return { ...base, items: [...readyItems(false), ...swimResultFixtures().map((result): ThreadItem => ({ kind: "swim-result", id: `swim-result-${result.activityId}`, result }))], canPlanSwim: false };
     case "swim-effort": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().effort }], canPlanSwim: false };
@@ -106,7 +107,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     const typing = id("typing");
     const preview = id("preview");
     const quote = asked ?? state.items.flatMap((item) => (item.kind === "note" ? item.note.questions : [])).find((question) => question.id === questionId)?.text ?? null;
-    const kind = questionId || asked ? "answer" : /knee|hurt|injur|strain/i.test(text) ? "injury" : /\bpool\b/i.test(text) ? "pool" : /\bfocus\b|\bpause\b|on hold/i.test(text) ? "focus" : /move|postpone|resched|later|earlier/i.test(text) ? "blocked" : "travel";
+    const kind = questionId || asked ? "answer" : /knee|hurt|injur|strain/i.test(text) ? "injury" : /\bpool\b/i.test(text) ? "pool" : /paddles|\bfins\b|equipment/i.test(text) ? "swim" : /\bfocus\b|\bpause\b|on hold/i.test(text) ? "focus" : /move|postpone|resched|later|earlier/i.test(text) ? "blocked" : "travel";
     const workout = !questionId && !asked && /\b(squat|bench|deadlift|lifted|rode|ran)\b/i.test(text);
     setState((s) => ({
       ...s,

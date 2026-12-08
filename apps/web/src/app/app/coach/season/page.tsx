@@ -9,6 +9,7 @@ import { coachLabels } from "@/lib/coach/labels";
 import { firstOfNextMonth } from "@/lib/coach/page-model";
 import { replyStore } from "@/lib/coach/reply-store";
 import { seasonPageOf } from "@/lib/coach/season-page";
+import { readSwimProfile, type ProfileClient } from "@/lib/settings/swim-profile-store";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 
 const weekdayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
@@ -31,6 +32,7 @@ export default async function SeasonRoute() {
   const injuriesRead = await supabase.from("limitations").select("id, region, kind, severity, affected_side, affected_muscles, started_at, resolved_at").eq("user_id", user.id).is("resolved_at", null);
   const swimPlans = await supabase.from("swim_plans").select("id, ends_on, definition").eq("user_id", user.id).eq("status", "active");
   const swimPlan = swimPlans.error ? null : ((swimPlans.data ?? []).find((plan) => typeof plan.ends_on === "string" && plan.ends_on >= today) ?? null);
+  const swimKept = await readSwimProfile(supabase as unknown as ProfileClient, user.id).catch(() => ({ available: false, profile: null }));
 
   const model = state ? seasonPageOf({
     roadmap: state.roadmap,
@@ -42,6 +44,7 @@ export default async function SeasonRoute() {
     weekProposals,
     injuries: injuriesRead.error ? [] : activeInjuriesOf({ limitations: injuriesRead.data }),
     swimPlan,
+    swimProfile: swimKept,
     resumes: labels.day(firstOfNextMonth(today)),
   }) : null;
 

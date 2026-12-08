@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MemoryLedger } from "./memory";
-import { metresIn, statedTexts, verifiedFacts, type SwimEquipment, type SwimExperience, type SwimStroke } from "./swim-stated";
+import { metresIn, saidNow, statedTexts, verifiedFacts, type SwimEquipment, type SwimExperience, type SwimStroke } from "./swim-stated";
 
 const ledger = (...entries: { source?: "athlete" | "app" | "coach"; kind?: "statement" | "proposal"; topic?: string; data: unknown }[]): MemoryLedger =>
   entries.map((entry, index) => ({ id: `m${index}`, kind: entry.kind ?? "statement", topic: entry.topic ?? "swim", source: entry.source ?? "athlete", recordedAt: "2027-01-17", standing: true, data: entry.data }));
@@ -14,6 +14,24 @@ const stroke = (words: string, value: SwimStroke) => verifiedFacts({ strokes: { 
 const level = (words: string, value: SwimExperience) => verifiedFacts({ experience: { value, from: words } }, [words], 25).experience?.value;
 
 describe("what the athlete said, whole, for a fact to be found in", () => {
+  it("takes how far they swim now as how far they swim, and not what they swam, a minimum or a session: varying only the words after the distance", () => {
+    for (const words of ["I can swim 800 m without stopping now.", "I swim 800 m without stopping at the moment", "I can swim 800 m without stopping, comfortably, these days"]) expect(distance(words, 800), words).toBe(800);
+    for (const words of ["I could swim 800 m without stopping.", "I can swim at least 800 m without stopping now.", "I swim 800 m in a session now."]) expect(distance(words, 800), words).toBeUndefined();
+  });
+
+  it("is said of what they have or are now when the quote is in a sentence they wrote that says no wish, plan, loss or doubt: varying only the sentence", () => {
+    const now = (quote: string, text: string) => saidNow(quote, [text]);
+    expect(now("paddles and a pull buoy", "I have paddles and a pull buoy as well now.")).toBe(true);
+    expect(now("I just bought a kickboard", "I just bought a kickboard")).toBe(true);
+    for (const text of ["I'd like paddles and a pull buoy.", "I don't have paddles and a pull buoy.", "I used to have paddles and a pull buoy.", "I sold my paddles and a pull buoy.", "I might get paddles and a pull buoy."]) expect(now("paddles and a pull buoy", text), text).toBe(false);
+    // A quote that is not in what they wrote, or is inside a word, is not theirs.
+    expect(now("I have fins", "I have paddles.")).toBe(false);
+    expect(now("fin", "I have fins.")).toBe(false);
+    expect(now("I have fins", "")).toBe(false);
+    // The other sentences of what they wrote say nothing of this one.
+    expect(now("I have fins", "I don't have a kickboard. I have fins.")).toBe(true);
+  });
+
   it("is every string of what the athlete themselves said about swimming, and nothing the coach or the app wrote or proposed", () => {
     const texts = statedTexts(ledger(
       { data: { continuousDistance: "at least 100 m with flip turns", notes: ["working on flip turns"] } },

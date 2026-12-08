@@ -5,7 +5,7 @@ import { CoachConfigError } from "./config";
 import type { CoachState } from "./coach-state";
 import { storedLedger, type CoachStore } from "./coach-store";
 import type { EarlierWords } from "./earlier";
-import { localDate, profileTimeZone } from "./effort-facts";
+import { localDate, profileTimeZone, exportDay } from "./effort-facts";
 import { isRunId } from "./ids";
 import { watchRulesFromIntake } from "./intake";
 import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
@@ -21,10 +21,12 @@ import { sharedSeedCatalog } from "./seed-catalog";
 import type { SwimWriter } from "./swim-writer";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { swimAskAnswered } from "./swim-ask";
-import { undoPlanOf, type Held, type LimitationUndo } from "./undo";
+import { undoPlanOf, type Held, type LimitationUndo, type SwimFactsUndo } from "./undo";
 import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { injuryWritesOf } from "./injury-writes";
 import type { InjuryWriter } from "./injury-writer";
+import { swimFactsWritesOf } from "./swim-facts-tell";
+import type { SwimFactsWriter } from "./swim-facts-writer";
 import { layoutFits, weekBasisOf } from "./week-layout";
 import type { WeekWriteConfirm, WeekWriter } from "./week-write";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
@@ -254,6 +256,8 @@ export type ApplyDeps = Pick<ReplyDeps, "store" | "replies" | "readExport"> & {
   swims?: SwimWriter;
   /** Puts what they told the coach of their injuries on their injuries list. Without it a reading that holds an injury cannot be applied. */
   injuries?: InjuryWriter;
+  /** Keeps what they told the coach of how they swim in their profile. Without it a reading that holds one cannot be applied. */
+  swimFacts?: SwimFactsWriter;
   now?: () => Date;
 };
 
@@ -310,21 +314,33 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
     if (written?.status !== "written") return reply(503, "failed", { code: "not_kept" });
     limitations = written.undo;
   }
+  // What they told the coach of how they swim goes in their profile, where Settings and the swimming setup read it: a pool, once the day they gave has come, and the strokes, equipment, level and distance. Written once however many times this is applied.
+  const steps = swimFactsWritesOf(proposal.tells, exportDay(exported.payload) ?? deps.today ?? "");
+  let swimFacts: SwimFactsUndo | undefined;
+  if (steps.length > 0 && (deps.swimFacts || proposal.tells.some((tell) => tell.kind === "swim-facts"))) {
+    const written = deps.swimFacts ? await deps.swimFacts.write(steps) : null;
+    if (written?.status !== "written") {
+      if (limitations && deps.injuries) await deps.injuries.undo(limitations).catch(() => undefined);
+      return reply(503, "failed", { code: "not_kept" });
+    }
+    swimFacts = written.undo ?? undefined;
+  }
   const kept = await deps.replies.keepTold({ intake: considered.told, roadmap: considered.revised, expectedUpdatedAt: state.updatedAt });
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab, and the page shows an open proposal against a changed plan as stale on its own.
   if (!kept) {
     if (limitations && deps.injuries) await deps.injuries.undo(limitations).catch(() => undefined);
+    if (swimFacts && deps.swimFacts) await deps.swimFacts.undo(swimFacts).catch(() => undefined);
     return reply(200, "stale");
   }
-  const undoable = await keepUndoOf(deps.replies, id, proposal.statementId, state, { intake: considered.told, roadmap: considered.revised ?? state.roadmap }, limitations);
-  // What they told the coach is kept by now: that it could not be marked as decided does not undo it.
+  const undoable = await keepUndoOf(deps.replies, id, proposal.statementId, state, { intake: considered.told, roadmap: considered.revised ?? state.roadmap }, limitations, swimFacts);
+  // What they told the coach of how they swim is kept by now: that it could not be marked as decided does not undo it.
   await deps.replies.decide(id, "approved").catch(() => false);
-  return reply(200, "applied", { undoable });
+  return reply(200, "applied", { undoable, ...(swimFacts ? { swimFacts: true } : {}) });
 }
 
 /** Keeps how to put a change back, and says whether it can be: a change that moved nothing it could take back, or whose record was not kept, is applied all the same. */
-async function keepUndoOf(replies: ReplyStore, proposalId: string, statementId: string | null, before: Held, after: Held, limitations?: LimitationUndo): Promise<boolean> {
-  const plan = undoPlanOf(before, after, limitations);
+async function keepUndoOf(replies: ReplyStore, proposalId: string, statementId: string | null, before: Held, after: Held, limitations?: LimitationUndo, swimFacts?: SwimFactsUndo): Promise<boolean> {
+  const plan = undoPlanOf(before, after, limitations, swimFacts);
   if (!plan) return false;
   return replies.keepUndo({ proposalId, statementId, plan }).then(() => true, () => false);
 }

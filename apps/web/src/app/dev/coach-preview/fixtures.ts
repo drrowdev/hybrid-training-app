@@ -14,7 +14,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-swim-replace", "week-block", "week-why", "week-accepted", "week-review", "swim", "swim-ask", "swim-offer", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "plan", "plan-swim", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-swim-replace", "week-block", "week-why", "week-accepted", "week-review", "swim", "swim-ask", "swim-offer", "swim-offer-kit", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "plan", "plan-swim", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -117,7 +117,10 @@ export const earlier = (): ThreadItem[] => [
   { kind: "earlier", id: "e2", eyebrow: "Week of 9 Nov", answered: 2, text: "A lighter week at 298 of 340 planned minutes. Running was 25 minutes and HYROX 72." },
 ];
 
-export function previewView(kind: "travel" | "answer" | "blocked" | "injury" | "pool" | "focus"): PreviewView {
+export function previewView(kind: "travel" | "answer" | "blocked" | "injury" | "pool" | "focus" | "swim"): PreviewView {
+  if (kind === "swim") {
+    return { title: "Swimming", lines: [{ tone: "ok", text: "Equipment: Pull buoy, Fins, Paddles" }], blocked: null, ahead: null, fact: null, status: "open" };
+  }
   if (kind === "focus") {
     return {
       title: "Plan change",

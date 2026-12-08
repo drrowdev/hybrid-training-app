@@ -2,7 +2,7 @@ import { seasonView, type SeasonInput } from "@/components/coach/coach-view";
 import { outcomeOf, sportPlanOf, type Stance } from "@/lib/coach/focus";
 import type { Skeleton, SkeletonKind } from "@/lib/coach/progression-skeleton";
 import { buildingOf } from "@/lib/coach/season-page";
-import { SEASON_LABEL, type SeasonBlockView, type SeasonDayView, type SeasonModality, type SeasonPageModel, type SeasonSportView, type SeasonWeekView } from "@/lib/coach/season-view";
+import { SEASON_LABEL, type DetailEdit, type SeasonBlockView, type SeasonDayView, type SeasonModality, type SeasonPageModel, type SeasonSportView, type SeasonWeekView } from "@/lib/coach/season-view";
 
 /** Sample data for the season page: a made-up athlete, with the weeks and blocks as the coach's roadmap holds them. */
 
@@ -90,6 +90,7 @@ const placed = (() => {
 })();
 
 const STANCES_TOLD: Partial<Record<SeasonModality, Stance>> = { swim: "build", strength: "maintain" };
+const SWIM_EDIT = { kind: "swim", strokes: ["freestyle", "backstroke"], equipment: ["kickboard", "pull_buoy"], experience: null, comfortableMetres: 400 } as const satisfies DetailEdit;
 const sports: SeasonSportView[] = (["swim", "strength", "bike", "run", "hyrox"] as const).map((modality) => {
   const told = STANCES_TOLD[modality];
   const plan = sportPlanOf({ weeks: weeks.map((week) => ({ weekStart: week.start, minutes: week.minutes })) } as unknown as Skeleton, modality, weeks[0]!.start);
@@ -108,8 +109,10 @@ export function seasonFixture(over: Partial<SeasonPageModel> = {}): SeasonPageMo
     details: [
       { title: "Swimming", rows: [
         { id: "pool", label: "Pool", value: "25 m", basis: "You told it · 4 Dec", edit: { kind: "pool", lengthM: 25 } },
-        { id: "strokes", label: "Strokes", value: "Freestyle, Backstroke", basis: "From your swim plan" },
-        { id: "equipment", label: "Equipment", value: "Kickboard, Pull buoy", basis: "From your swim plan" },
+        { id: "strokes", label: "Strokes", value: "Freestyle, Backstroke", basis: "You told it · 4 Dec", edit: SWIM_EDIT },
+        { id: "equipment", label: "Equipment", value: "Kickboard, Pull buoy", basis: "You told it · 4 Dec", edit: SWIM_EDIT },
+        { id: "level", label: "Level", value: null, basis: null, edit: SWIM_EDIT },
+        { id: "distance", label: "Without stopping", value: "400 m", basis: "You told it · 4 Dec", edit: SWIM_EDIT },
         { id: "swim-days", label: "Swim days", value: "Tue and Fri, up to 45 min", basis: "From your swim plan" },
       ] },
       { title: "Time", rows: [

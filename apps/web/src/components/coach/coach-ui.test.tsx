@@ -1136,8 +1136,8 @@ describe("CoachLive", () => {
     expect(own).not.toContain("coach-swim-form");
   });
 
-  it("shows the offer to write the swims again for the pool they swim in now, with both pools and a way to say not now", () => {
-    const html = live({ thread: [{ kind: "swim-offer", id: "swim-offer", offer: { was: "50 m", now: "25 m" } }] });
+  it("shows the offer to write the swims again for what they hold true of their swimming now, with what it is written for and what they hold and a way to say not now", () => {
+    const html = live({ thread: [{ kind: "swim-offer", id: "swim-offer", offer: { was: "a 50 m pool", now: "25 m" } }] });
     expect(html).toContain('data-testid="coach-swim-offer"');
     expect(html).toContain("written for a 50 m pool");
     expect(html).toContain("Write the swims for 25 m");

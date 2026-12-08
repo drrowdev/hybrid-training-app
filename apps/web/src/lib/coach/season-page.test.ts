@@ -4,6 +4,7 @@ import type { ActiveInjury } from "./injuries";
 import { intake as baseIntake, roadmap } from "./reply-fixtures";
 import type { StoredWeekProposal } from "./reply-store";
 import { swimPlanRows } from "./swim-plan-fixtures";
+import type { SwimProfile } from "../settings/swim-profile";
 import { blocksOf, buildingOf, seasonPageOf, type SeasonPageInput } from "./season-page";
 import type { WeekLayout } from "./week-layout";
 import type { ModalityMinutes } from "./progression-eval";
@@ -184,13 +185,36 @@ describe("the season page", () => {
       expect(row(page(), "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: null, basis: null, edit: { kind: "pool", lengthM: null } });
     });
 
-    it("has the swim plan's strokes, equipment and days, and none of them without a plan", () => {
+    it("has the swim plan's strokes, equipment and days, and says what was never told without one", () => {
       const plan = swimPlanRows({ start: "2027-01-18", weeks: 2, weekdays: [2, 5] }).swim_plans[0]!;
       const model = page({ swimPlan: plan });
       expect(row(model, "Swimming", "strokes")).toMatchObject({ value: "Freestyle, Backstroke", basis: "From your swim plan" });
       expect(row(model, "Swimming", "equipment")).toMatchObject({ value: "Kickboard, Pull buoy" });
       expect(row(model, "Swimming", "swim-days")).toMatchObject({ value: "Tue and Fri, up to 45 min" });
-      expect(row(page(), "Swimming", "strokes")).toBeUndefined();
+      expect(row(page(), "Swimming", "strokes")).toEqual({ id: "strokes", label: "Strokes", value: null, basis: null });
+      expect(row(page(), "Swimming", "swim-days")).toBeUndefined();
+    });
+
+    it("is what they keep in their profile of how they swim, with the day they gave each, and a form to change it only where it can be kept: varying only what the profile holds", () => {
+      const kept: SwimProfile = {
+        version: 1, pool: { numerator: 50, denominator: 1, unit: "m", on: "2027-01-14" }, strokes: { value: ["freestyle"], on: "2027-01-14" }, equipment: { value: [], on: "2027-01-14" },
+        experience: { value: "regular", on: "2027-01-14" }, comfortableMetres: { value: 800, on: "2027-01-15" },
+      };
+      const edit = { kind: "swim", strokes: ["freestyle"], equipment: [], experience: "regular", comfortableMetres: 800 };
+      const model = page({ swimProfile: { available: true, profile: kept } });
+      expect(row(model, "Swimming", "pool")).toEqual({ id: "pool", label: "Pool", value: "50 m", basis: "You told it · 01-14", edit: { kind: "pool", lengthM: 50 } });
+      expect(rows(model, "Swimming").map((entry) => [entry.id, entry.value, entry.basis])).toEqual([
+        ["pool", "50 m", "You told it · 01-14"], ["strokes", "Freestyle", "You told it · 01-14"], ["equipment", "None", "You told it · 01-14"], ["level", "Regular swimmer", "You told it · 01-14"], ["distance", "800 m", "You told it · 01-15"],
+      ]);
+      for (const id of ["strokes", "equipment", "level", "distance"]) expect(row(model, "Swimming", id)!.edit, id).toEqual(edit);
+      // Where the database has no place for it, there is nothing to change.
+      expect(row(page({ swimProfile: { available: false, profile: null } }), "Swimming", "strokes")).toEqual({ id: "strokes", label: "Strokes", value: null, basis: null });
+      // What they told the coach later than the profile holds is the pool, and a fact the profile lacks is the plan's.
+      const told = { ...baseIntake, swimming: { pool: { value: "25 m", lengthM: 25, provenance: "reported", reportedOn: "2027-01-16" } } };
+      expect(row(page({ intake: told, swimProfile: { available: true, profile: kept } }), "Swimming", "pool")).toMatchObject({ value: "25 m", basis: "You told it · 01-16" });
+      const plan = swimPlanRows({ start: "2027-01-18", weeks: 2 }).swim_plans[0]!;
+      const partial = row(page({ swimPlan: plan, swimProfile: { available: true, profile: { version: 1, experience: kept.experience! } } }), "Swimming", "equipment")!;
+      expect(partial).toMatchObject({ value: "Kickboard, Pull buoy", basis: "From your swim plan", edit: { kind: "swim", equipment: ["kickboard", "pull_buoy"], strokes: ["freestyle", "backstroke"], experience: "regular", comfortableMetres: null } });
     });
 
     it("is the weekly time they gave, and says it was never told, with what the plan uses, when they did not", () => {

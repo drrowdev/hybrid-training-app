@@ -10,6 +10,7 @@ import type { RecentSwims } from "./swim-facts";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "./swim-questions";
 import { BLOCK_WEEKS, MAX_BLOCK_SWIMS, type BlockNotes } from "./swim-block";
 import { verifiedFacts, type ClaimedFacts, type StatedFacts, type SwimEquipment, type SwimExperience, type SwimStroke } from "./swim-stated";
+import type { ProfileFacts } from "./swim-profile-facts";
 
 /** The bounds the swimming module holds a swim to: a swim of 10 to 240 minutes. The coach writes up to six weeks at a time. */
 export const SWIM_MINUTES = { min: 10, max: 240 } as const;
@@ -29,9 +30,9 @@ export const SWIM_PLAN_SYSTEM = [
   "You are the athlete's coach, setting up their swimming: which days they swim, about how long a swim is, how many weeks you write swims for and what the swimming is for. You write the swims themselves afterwards, week by week, so you write none here. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.swim.start is the first day and maxWeeks the most weeks you can write. skeleton is the weeks from start as the application has worked them out from the season: swimMinutes is the swimming the season holds for the week, total all training, kind the week's kind. They are the application's and you do not change them. The weeks use the same days, and a week with fewer swims uses the first of them, so choose the days that have room for a swim in most weeks and the length of a usual swim. recent is what the watch recorded of their pool swims over the last weeks: swims, medianMetres and medianMinutes of a swim, shortestMetres, longestMetres and the weekdays (0 is Sunday) they swam on. poolM is the length of their pool in metres. cannot is what they said they cannot train, with its dates; sessionLimits the longest a session may be. other is the days of their week that others hold: program, held runs, usualDays. Memory and context hold what they told you.",
   "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they swam after it is not known, and recent stops there.",
-  "replacing, when present, is the plan of theirs that this one takes the place of because the pool they swim in is not the pool it was written for: poolM there is that pool, weekdays the days it swims on, sessionMinutes the longest a swim is held to and goal what it is for. Choose as you would, with what they have told you since, and keep what they have not changed.",
+  "replacing, when present, is the plan of theirs that this one takes the place of because what they hold true of their swimming (the pool they swim in, their strokes or their equipment) is not what it was written for: poolM there is the pool it was written for, weekdays the days it swims on, sessionMinutes the longest a swim is held to and goal what it is for. Choose as you would, with what they have told you since, and keep what they have not changed.",
   `Choose weekdays (0 Sunday to 6 Saturday, each once, at least one) on days that have room for a swim and not on a day they said they cannot train; sessionMinutes (a whole number from 10 to 240, and not over a limit they gave for swimming) so that the swimming of a week comes close to the weeks' swimMinutes on the days you chose; weeks (from ${BLOCK_WEEKS.min} to ${BLOCK_WEEKS.max}, and no more than maxWeeks; four unless the season's weeks call for another number, since you write the weeks after them from how these went; the weeks times the days at most ${MAX_BLOCK_SWIMS} swims); goal "technique" or "endurance". Do not choose from what you suppose they can swim: what they can swim comes from what they told you, and nothing else.`,
-  "facts is what they told you that the swims need, each only when what they told you says it, with from a quote copied exactly, whole, from what they said in memory: comfortableMetres (how far they can swim without stopping, in metres), strokes (freestyle, backstroke, breaststroke, butterfly), equipment (kickboard, pull_buoy, fins, paddles, snorkel) and experience (beginner, returning, regular, trained). A distance they gave as a minimum (at least), as a total, a session or in repeats is not how far they can swim without stopping. Leave out what they did not say: it is unknown, and you never guess it.",
+  "facts is what they told you that the swims need, each only when what they told you says it, with from a quote copied exactly, whole, from what they said in memory: comfortableMetres (how far they can swim without stopping, in metres), strokes (freestyle, backstroke, breaststroke, butterfly), equipment (kickboard, pull_buoy, fins, paddles, snorkel) and experience (beginner, returning, regular, trained). A distance they gave as a minimum (at least), as a total, a session or in repeats is not how far they can swim without stopping. Leave out what they did not say: it is unknown, and you never guess it. known, when present, is what they have kept in the application of how they swim, each with the day they gave it: it is theirs and counts as what they told you, so leave it out of facts.",
   "When you cannot choose well without something only they can tell you and it is not in memory, reply {\"ask\": [one or two short questions in the second person]} and nothing else, and never ask what the payload or memory already says. Do not ask for the facts above (how far they can swim without stopping, strokes, equipment, level): the application asks for each of them that is not in what they told you, so leave out what is not and go on.",
   'Reply {"weekdays": [integers], "sessionMinutes": integer, "weeks": integer, "goal": "technique" | "endurance", "facts": {"comfortableMetres": {"value": integer, "from": string}, "strokes": {"value": [string], "from": string}, "equipment": {"value": [string], "from": string}, "experience": {"value": string, "from": string}}}, or {"ask": [string]}.',
 ].join(" ");
@@ -62,8 +63,10 @@ export type SwimBriefInput = {
   conversation?: Conversation | null;
   /** The days they swim on, the longest a swim is held to and what it is for, in the plan of theirs these swims replace. */
   replacing?: { poolM: number; endsOn: string; weekdays: readonly number[]; sessionMinutes: number | null; goal: string | null };
-  /** What the coach asked the athlete about the plan the last time, which they may have answered since. */
+  /** What they asked the coach about the plan the last time, which they may have answered since. */
   asked?: readonly string[];
+  /** What they have kept in the application of how they swim, each with the day they gave it. */
+  known?: Record<string, unknown> | null;
 };
 
 export function swimPlanBrief(input: SwimBriefInput): SpecialistBrief {
@@ -82,6 +85,7 @@ export function swimPlanBrief(input: SwimBriefInput): SpecialistBrief {
           ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
         },
         ...(input.asked && input.asked.length > 0 ? { asked: input.asked } : {}),
+        ...(input.known ? { known: input.known } : {}),
         ...(input.replacing ? { replacing: { ...input.replacing, weekdays: [...input.replacing.weekdays] } } : {}),
         ...(input.conversation ? { conversation: input.conversation } : {}),
       },
@@ -163,8 +167,8 @@ export function parseSwimReply(reply: string): { ask: string[] } | { draft: Swim
 
 /* ─────────── what code holds the plan to ─────────── */
 
-/** What each fact the swimming module needs is resting on, for the athlete to see: their own words, what the watch recorded, or a named default that stood for it in a plan made before the coach asked. */
-export type SwimFactBasis = "stated" | "record";
+/** What each fact the swimming module needs is resting on, for the athlete to see: their own words, what the watch recorded, or what they have kept in their profile. */
+export type SwimFactBasis = "stated" | "record" | "profile";
 export type SwimSetupFact = { label: "Pool" | "Without stopping" | "Strokes" | "Equipment" | "Level"; value: string; basis: SwimFactBasis; from?: string };
 
 /** What they told the coach, each fact only when their words say it: what is not said is unknown, and the plan is not made until they say it. */
@@ -173,7 +177,7 @@ export type SwimFacts = {
   strokes: { value: SwimStroke[]; basis: SwimFactBasis; from?: string } | null;
   equipment: { value: SwimEquipment[]; basis: SwimFactBasis; from?: string } | null;
   experience: { value: SwimExperience; basis: SwimFactBasis; from?: string } | null;
-  comfortableMetres: { value: number; from: string } | null;
+  comfortableMetres: { value: number; from?: string; basis?: SwimFactBasis } | null;
 };
 
 /** The facts a plan is made from: what they told the coach, where it is in their words. */
@@ -186,6 +190,18 @@ export function swimFactsOf(stated: StatedFacts, poolM: number): SwimFacts {
     comfortableMetres: stated.comfortableMetres ?? null,
   };
 }
+
+/** What they gave their profile stands for what the plan is made from: a fact they kept there is the fact, and their words fill what it does not hold. */
+export function withProfileFacts(facts: SwimFacts, profile: ProfileFacts): SwimFacts {
+  return {
+    poolM: facts.poolM,
+    strokes: profile.strokes ? { value: profile.strokes.value, basis: "profile" } : facts.strokes,
+    equipment: profile.equipment ? { value: profile.equipment.value, basis: "profile" } : facts.equipment,
+    experience: profile.experience ? { value: profile.experience.value, basis: "profile" } : facts.experience,
+    comfortableMetres: profile.comfortableMetres ? { value: profile.comfortableMetres.value, basis: "profile" } : facts.comfortableMetres,
+  };
+}
+
 
 /** What is asked when the plan cannot be made without a fact the athlete has not said: the page draws these as one form, and the words are in `swim-questions.ts`. */
 export { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION };
@@ -293,7 +309,7 @@ export function setupFactsOf(facts: CompleteSwimFacts, label: (metres: number) =
   const equipmentLabel = (item: SwimEquipment) => (item === "pull_buoy" ? "Pull buoy" : item.charAt(0).toUpperCase() + item.slice(1));
   return [
     { label: "Pool", value: label(facts.poolM), basis: poolBasis },
-    { label: "Without stopping", value: `${facts.comfortableMetres.value} m`, basis: "stated", from: facts.comfortableMetres.from },
+    { label: "Without stopping", value: `${facts.comfortableMetres.value} m`, basis: facts.comfortableMetres.basis ?? "stated", ...(facts.comfortableMetres.from ? { from: facts.comfortableMetres.from } : {}) },
     { label: "Strokes", value: facts.strokes.value.map(strokeLabel).join(", "), basis: facts.strokes.basis, ...(facts.strokes.from ? { from: facts.strokes.from } : {}) },
     { label: "Equipment", value: facts.equipment.value.length > 0 ? facts.equipment.value.map(equipmentLabel).join(", ") : "None", basis: facts.equipment.basis, ...(facts.equipment.from ? { from: facts.equipment.from } : {}) },
     { label: "Level", value: facts.experience.value === "regular" ? "Regular swimmer" : facts.experience.value.charAt(0).toUpperCase() + facts.experience.value.slice(1), basis: facts.experience.basis, ...(facts.experience.from ? { from: facts.experience.from } : {}) },
