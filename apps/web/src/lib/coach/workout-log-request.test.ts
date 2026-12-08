@@ -33,7 +33,7 @@ describe("reading a workout the athlete told", () => {
 
   it("is worked out against the athlete's record: a load the record does not back comes back as a warning", async () => {
     const read = await readWorkoutLog({ raw, said: "bench 3x5 at 800", ask: asking(workout({ exercises: [{ name: "bench", slug: "bench-press-flat", sets: [{ count: 3, reps: 5, kg: 800, seconds: null, metres: null, rpe: null }] }] })) });
-    expect(read).toMatchObject({ status: "read", checked: { ok: true, warnings: [expect.stringContaining("800 kg, over 10% above the heaviest set logged in 10 weeks")] } });
+    expect(read).toMatchObject({ status: "read", checked: { ok: true, warnings: [expect.stringContaining("800 kg is more than double the heaviest you've logged in the last 10 weeks")] } });
   });
 
   it("reports what it cost on every path, and says why when it failed", async () => {

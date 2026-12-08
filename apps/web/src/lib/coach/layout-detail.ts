@@ -150,13 +150,16 @@ export function loadKg(load: string | undefined): number | null {
   return match ? Number(match[1]!.replace(",", ".")) : null;
 }
 
-/** How far over the heaviest working set logged a load in kilograms may be before it is warned of: a threshold with no source. */
-export const LOAD_SLACK = 0.1;
+/** How many times the heaviest working set logged a load in kilograms may be before it is warned of: a load that far over is more likely a slip of the keys than a step up. A threshold with no source. */
+export const LOAD_SLIP_FACTOR = 2;
 
 const kgText = (kg: number): string => String(Math.round(kg * 100) / 100);
 
+/** What is said of a load that is far over the heaviest set logged: both figures, and nothing of what the load should be. */
+export const loadOverLine = (name: string, kg: number, heaviestKg: number, weeks: number): string => `${name} at ${kgText(kg)} kg is more than double the heaviest you've logged in the last ${weeks} weeks (${kgText(heaviestKg)} kg).`;
+
 /**
- * The loads in kilograms that the athlete's record does not back: for each movement, its heaviest load among the parts given, when the movement has no working set logged in the window or the load is more than a tenth over
+ * The loads in kilograms that the athlete's record does not back: for each movement, its heaviest load among the parts given, when the movement has no working set logged in the window or the load is more than double
  * the heaviest set logged of it. Each line names the movement and both figures, says a load with nothing behind it is the coach's guess, and says nothing of what the load should be.
  */
 export function loadWarnings(parts: readonly CoachPart[], done: LastDoneMap, name: (slug: string) => string, weeks: number): string[] {
@@ -169,7 +172,7 @@ export function loadWarnings(parts: readonly CoachPart[], done: LastDoneMap, nam
   for (const [slug, kg] of heaviest) {
     const last = Object.prototype.hasOwnProperty.call(done, slug) ? done[slug] : undefined;
     if (!last) out.push(`You haven't logged ${name(slug)} in the last ${weeks} weeks, so ${kgText(kg)} kg is my guess.`);
-    else if (kg > last.heaviestKg * (1 + LOAD_SLACK)) out.push(`${name(slug)} at ${kgText(kg)} kg is more than ${Math.round(LOAD_SLACK * 100)}% above the heaviest you've logged in the last ${weeks} weeks (${kgText(last.heaviestKg)} kg).`);
+    else if (kg > last.heaviestKg * LOAD_SLIP_FACTOR) out.push(loadOverLine(name(slug), kg, last.heaviestKg, weeks));
   }
   return out;
 }
