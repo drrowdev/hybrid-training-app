@@ -146,6 +146,7 @@
   color: var(--cp-text-muted);
 }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
+.more { display: inline-flex; align-items: center; min-height: 44px; margin-top: 4px; font-size: 13px; }
 .legend i {
   width: 8px;
   height: 8px;

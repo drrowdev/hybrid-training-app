@@ -93,7 +93,7 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
   };
 }
 
-const firstOfNextMonth = (day: string): string => new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 1)).toISOString().slice(0, 10);
+export const firstOfNextMonth = (day: string): string => new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 1)).toISOString().slice(0, 10);
 
 export type CoachPageInput = {
   state: { roadmap: RoadmapState | null; shared: boolean };

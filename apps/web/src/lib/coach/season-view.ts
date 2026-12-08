@@ -1,0 +1,54 @@
+import type { SeasonEventView } from "@/components/coach/coach-view";
+import type { ModalityMinutes } from "./progression-eval";
+import type { SkeletonKind } from "./progression-skeleton";
+
+/** What the season page is drawn from: plain data, with every date already said in the athlete's own format. Free of anything the server alone holds, so the page's components can take it. */
+
+export type SeasonModality = keyof ModalityMinutes;
+export const SEASON_LABEL: Record<SeasonModality, string> = { strength: "Strength", run: "Running", hyrox: "HYROX", swim: "Swimming", mobility: "Mobility", bike: "Riding" };
+
+export type SeasonWeekView = { start: string; startLabel: string; kind: SkeletonKind; minutes: ModalityMinutes; total: number };
+/** A block of the season: the weeks the coach built up and the lighter week that follows them, or a taper, a recovery or a return on its own. */
+export type SeasonBlockView = {
+  id: string;
+  title: string;
+  /** The weeks it holds, as indexes into the season's weeks, first and last inclusive. */
+  from: number;
+  to: number;
+  rangeLabel: string;
+  /** What the coach said it is for, as the athlete reads it. Empty when it said none. */
+  purpose: string;
+  /** The modalities whose weeks rise across it, from the plan's own minutes. */
+  building: SeasonModality[];
+  /** What the coach said the block gives up last when time is short. */
+  protects: SeasonModality[];
+};
+export type SeasonRaceView = { id: string; name: string; date: string; dateLabel: string; priority: "A" | "B" | "C" };
+export type SeasonSessionView = { modality: SeasonModality; title: string; minutes: number; held: string | null };
+export type SeasonDayView = { date: string; weekday: string; dateLabel: string; today: boolean; sessions: SeasonSessionView[] };
+/** What the coach works from: a line says what it is, and what it rests on, or that it was never told. */
+export type SeasonDetailRow = { id: string; label: string; value: string | null; basis: string | null };
+export type SeasonDetailGroup = { title: string; rows: SeasonDetailRow[] };
+
+export type SeasonPageModel = {
+  /** The first and last day the weeks cover. */
+  rangeLabel: string;
+  weeks: SeasonWeekView[];
+  /** The week the athlete is in. */
+  now: number;
+  /** Where today falls along the weeks, 0 to 1. */
+  nowAt: number;
+  blocks: SeasonBlockView[];
+  /** The races that fall in the weeks, as the chart places them. */
+  events: SeasonEventView[];
+  races: SeasonRaceView[];
+  /** The week in progress laid out, from the layout the athlete accepted or the newest open one; null when none was made. */
+  thisWeek: { startLabel: string; days: SeasonDayView[] } | null;
+  /** What the athlete told the coach they are training for, in their words. */
+  said: { text: string; on: string | null } | null;
+  details: SeasonDetailGroup[];
+  /** When notes resume once the month's limit is used. */
+  resumes: string;
+  /** The coach is on, so the athlete can write to it. */
+  enabled: boolean;
+};

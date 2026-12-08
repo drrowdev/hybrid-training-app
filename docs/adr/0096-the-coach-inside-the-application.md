@@ -985,6 +985,20 @@ The request is the one that sets up a plan, with the plan to replace in it: `rep
 
 *Evidence.* Unit tests, one input at a time: a running plan for 50 m with 25 m said is replaced (the form, the card line, what the model is given), the same pool is not, the pool the watch recorded is not, a swim of the watch after what they said overtakes it; held out of the first case, a plan in yards; the answers read back to the plan's first day; the pool of a plan from its course; the offer where the week can be laid out and not where a layout is open, the swims cannot be written or the coach is off; the week laid out around the replacing plan from its first day and with the coach's own swims before it; the card line in the week's card. The real model on the owner's export with a running 50 m plan and the facts they gave: a plan for 25 m on Tuesday and Friday that replaces it, the facts quoted in their words.
 
+## The season page
+
+The coach's season, as a page the athlete can read: `/app/coach/season`, linked from the Coach page's season card. It is read from what the coach keeps (`seasonPageOf`, `lib/coach/season-page.ts`) and writes nothing.
+
+*Focus* quotes what the athlete told the coach they are training for (`goals.main`, only when they reported it) and says what the block they are in is for, in the coach's own objective for the phase, what rises across it and what the coach said it gives up last (`protect` on the phase). What rises is worked out from the plan's minutes: a modality whose building weeks climb from the first to the highest by at least a seventh and ten minutes (`buildingOf`); a lighter week does not count and a block with fewer than two building weeks builds nothing.
+
+*Season, Block and Week* are one card at three distances. The season is the weeks as stacked minutes by sport, grouped in blocks, with the races and where today is, placed as the Coach page's season card places them. A block is a run of building weeks with the lighter week after it, and a taper, a recovery and a return each stand alone (`blocksOf`); a kind that comes twice is numbered. A block opens to its weeks by sport, as the plan holds them, and a week to its days: the week in progress from the layout the athlete accepted, else the newest still open, with who sets a session that is not the coach's (the swim plan, a run another coach programs); a week later says its days are set when it starts, and one with no layout says so.
+
+*Your details* are what the coach works from, each with what it rests on: the races with their priority; the pool they said, with when (else the pool of their swim plan, else not told), the swim plan's strokes, equipment and days; the weekly time they gave (else not told, with what the plan uses); session limits and days away; the runs another coach sets and the fixed minutes of a class; and the injuries on their list. A thing never told says so, and is not filled in.
+
+Writing in the field under the page sends the words to the coach as the Coach page does, and the athlete lands on the Coach page, where the coach answers with the change to apply and put back. The page has no form of its own to change a fact, and no setting for how hard a sport is pushed: both are next.
+
+*Evidence.* Unit tests, one input at a time: the blocks (build with its lighter week, taper to its race week, recovery, return, numbering, every week once), what a block builds (a rise, a small move, a start at nothing, a lighter week, one week), the purpose and the protected sports from the phase that holds the block's first week, the week in progress (accepted over open, declined or replaced or another week's none, who sets a session), what they said, and each detail (the pool said, the plan's, none; the weekly time; limits and days away that have ended; runs; injuries). In the browser (fixture page, phone and desktop): nothing runs off the side, every control meets the touch floor, the field stays above the tab bar. Not verified: the hosted app.
+
 ## Not built yet
 
 
