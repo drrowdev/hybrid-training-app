@@ -6,7 +6,7 @@ import { z } from "zod";
 import {
   estimateCriticalSwimSpeed, poolCourseEquals, normalizePoolCourse, SWIM_POOL_CHANGE_VERSION,
   trainingScheduleAdvice,
-  SWIM_ASSESSMENT_VERSION, type SwimError,
+  SWIM_ASSESSMENT_VERSION, type SwimError, type SwimSetup,
 } from "@hta/domain";
 import {
   generateSwimPlan, applySwimProposal, applyAcceptedBenchmark, recordSwimDecision, proposeSwimAdjustment,
@@ -39,6 +39,8 @@ import { swimPoolEditingAvailable, swimProgrammePool } from "./pool-editing";
 import type { SwimPoolEditInput, SwimPoolEditPreview } from "./view-types";
 import { loadTrainingSchedule, scheduleReplay, scheduleRequestId, scheduleReviewSchema } from "@/lib/schedule/storage";
 import { loadSwimReplacement, replacementPlanId } from "./replacement";
+import { experienceOfSetup, SWIM_STROKES, type SwimStrokeFact } from "@/lib/settings/swim-profile";
+import { writeSwimFacts, type ProfileClient } from "@/lib/settings/swim-profile-store";
 
 function refreshSwims(sessionId?: string) {
   for (const path of ["/app", "/app/plan", "/app/swim", "/app/stats", "/app/sessions"]) revalidatePath(path);
@@ -198,8 +200,26 @@ export async function createSwimPlan(form: FormData): Promise<SwimSetupResponse>
         ],
       }, workouts,
     });
+    await rememberSwimFacts(context, input.setup, form);
     return { ...refreshSavedSwim(), planId: created.plan.id };
   } catch (error) { return swimActionFailure(error); }
+}
+
+/** What a plan was set up with that is true of the athlete and not of the plan, kept with them so that the next setup starts from it. A plan that was made stands whether this is kept or not. */
+async function rememberSwimFacts(context: { client: unknown; user: { id: string } }, setup: SwimSetup, form: FormData): Promise<void> {
+  try {
+    const { today } = await swimToday(context.client as Parameters<typeof swimToday>[0], context.user.id);
+    const metres = Number(form.get("comfortableDistance"));
+    await writeSwimFacts(context.client as ProfileClient, context.user.id, {
+      pool: setup.course,
+      strokes: setup.knownStrokes.filter((stroke): stroke is SwimStrokeFact => (SWIM_STROKES as readonly string[]).includes(stroke)),
+      equipment: [...setup.equipment],
+      experience: experienceOfSetup(setup.experience),
+      ...(Number.isInteger(metres) && metres >= 0 ? { comfortableMetres: metres } : {}),
+    }, today);
+  } catch {
+    // The plan is made; what is kept of the athlete is not part of it.
+  }
 }
 
 export async function startSwimWorkout(workoutId: string, revision: number): Promise<ActionResult & { warning?: string; view?: SwimWorkoutView }> {

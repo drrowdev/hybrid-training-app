@@ -15,6 +15,8 @@ import { CoachSettings } from "@/components/coach/CoachSettings";
 import { monthlyCapUsd } from "@/lib/coach/app-config";
 import { coachSummary } from "@/lib/coach/coach-server";
 import { coachStore } from "@/lib/coach/coach-store";
+import { poolWords } from "@/lib/settings/swim-profile";
+import { readSwimProfile, type ProfileClient } from "@/lib/settings/swim-profile-store";
 
 export default async function SettingsPage() {
   const supabase = await createClient();
@@ -33,6 +35,8 @@ export default async function SettingsPage() {
 
   const equipment = resolveEquipment(profile ?? null);
   const isBodyweightOnly = equipment.preset === "bodyweight_only";
+  // Whether the database has a place for what they hold true of their swimming is its own question: this repo deploys app-first, database-second.
+  const swimFacts = await readSwimProfile(supabase as unknown as ProfileClient, user.id);
 
   // BW progression card follows the active equipment preset only.
   // Latent bw_progress rows from a past BW phase stay in the DB, but
@@ -133,6 +137,16 @@ export default async function SettingsPage() {
           badge={PRESET_LABEL[equipment.preset]}
           testId="settings-hub-equipment"
         />
+        {swimFacts.available && (
+          <SettingsHubCard
+            href="/app/settings/swim"
+            icon={<SettingsIcon name="preferences" />}
+            title="Swimming"
+            description="Pool, strokes, kit."
+            badge={poolWords(swimFacts.profile?.pool)}
+            testId="settings-hub-swim"
+          />
+        )}
         <SettingsHubCard
           href="/app/settings/training-maxes"
           icon={<SettingsIcon name="training-maxes" />}

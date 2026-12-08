@@ -196,6 +196,16 @@ export const profiles = pgTable("profiles", {
    */
   equipment: jsonb("equipment").$type<Record<string, unknown>>(),
   /**
+   * What the athlete holds true of their swimming — pool, strokes, kit,
+   * experience and the distance they swim without stopping — each fact
+   * with the day it was given. Nullable: NULL is nothing told. Read by
+   * the swimming setup and the coach (see `SwimProfile` in
+   * `apps/web/src/lib/settings/swim-profile.ts`); a plan keeps what it
+   * was set up with. A JSON object of at most 4 KB, enforced by
+   * `profiles_swim_profile_object` (migration 0177).
+   */
+  swimProfile: jsonb("swim_profile").$type<Record<string, unknown>>(),
+  /**
    * Wall-clock time-format preference. NULL = derive from locale at
    * read time (see `resolveTimeFormat` in
    * `apps/web/src/lib/format/datetime.ts`). Constrained at DB level

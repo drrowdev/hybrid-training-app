@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DEFAULT_SWIM_POOL, MAX_SESSION_BUDGET_MINUTES, SWIM_WEEKDAYS, swimScheduleAdvice, type TrainingCommitment } from "@hta/domain";
 import { createSwimPlan, previewSwimPlan } from "@/lib/swim/actions";
+import type { SwimKitFact, SwimSetupDefaults, SwimStrokeFact } from "@/lib/settings/swim-profile";
 import type { SwimSetupPreview } from "@/lib/swim/view-types";
 import { PlanPreview } from "./PlanPreview";
 import { ProgramConfirmation } from "@/components/program/ProgramDialog";
@@ -36,9 +37,9 @@ export function StrokeSelect({ name, defaultValue = "freestyle" }: { name: strin
   </select>;
 }
 
-export function SetupForm({ today, schedule = [], replacePlanId }: { today: string; schedule?: TrainingCommitment[]; replacePlanId?: string }) {
+export function SetupForm({ today, schedule = [], replacePlanId, defaults }: { today: string; schedule?: TrainingCommitment[]; replacePlanId?: string; defaults?: SwimSetupDefaults }) {
   const router = useRouter();
-  const [pool, setPool] = useState(`${DEFAULT_SWIM_POOL.numerator}m`);
+  const [pool, setPool] = useState<string>(defaults?.pool ?? `${DEFAULT_SWIM_POOL.numerator}m`);
   const [error, setError] = useState<string | null>(null);
   const [options, setOptions] = useState<string[]>([]);
   const [guidance, setGuidance] = useState<string | null>(null);
@@ -121,21 +122,21 @@ export function SetupForm({ today, schedule = [], replacePlanId }: { today: stri
           </select>
         </label>
         <label className={styles.field}>Experience
-          <select name="experience" defaultValue="beginner">
+          <select name="experience" defaultValue={defaults?.experience ?? "beginner"}>
             <option value="beginner">Beginner</option><option value="returning">Returning</option><option value="regular">Regular swimmer</option><option value="trained">Experienced</option>
           </select>
         </label>
         <label className={styles.field}>Recent comfortable non-stop distance (m)
-          <input name="comfortableDistance" type="number" inputMode="numeric" required min="0" step="1" defaultValue="50" />
+          <input name="comfortableDistance" type="number" inputMode="numeric" required min="0" step="1" defaultValue={defaults?.comfortableMetres ?? 50} />
         </label>
         <fieldset className={styles.choices}><legend>Known strokes</legend>
           {[["freestyle", "Freestyle"], ["backstroke", "Backstroke"], ["breaststroke", "Breaststroke"], ["butterfly", "Butterfly"]].map(([value, label]) => (
-            <label key={value} className={styles.choice}><input type="checkbox" name="strokes" value={value} defaultChecked={value === "freestyle"} />{label}</label>
+            <label key={value} className={styles.choice}><input type="checkbox" name="strokes" value={value} defaultChecked={defaults?.strokes ? defaults.strokes.includes(value as SwimStrokeFact) : value === "freestyle"} />{label}</label>
           ))}
         </fieldset>
         <fieldset className={styles.choices}><legend>Equipment</legend>
           {[["kickboard", "Kickboard"], ["pull_buoy", "Pull buoy"], ["fins", "Fins"], ["paddles", "Paddles"], ["snorkel", "Snorkel"]].map(([value, label]) => (
-            <label key={value} className={styles.choice}><input type="checkbox" name="equipment" value={value} />{label}</label>
+            <label key={value} className={styles.choice}><input type="checkbox" name="equipment" value={value} defaultChecked={defaults?.equipment?.includes(value as SwimKitFact) ?? false} />{label}</label>
           ))}
         </fieldset>
       </section>
@@ -148,8 +149,8 @@ export function SetupForm({ today, schedule = [], replacePlanId }: { today: stri
         </label>
         {pool === "custom" && <>
           <div className={styles.columns}>
-            <label className={styles.field}>Custom length<input name="poolLength" maxLength={64} required placeholder="33 1/3" /></label>
-            <label className={styles.field}>Unit<select name="poolUnit"><option value="m">Metres</option><option value="yd">Yards</option></select></label>
+            <label className={styles.field}>Custom length<input name="poolLength" maxLength={64} required placeholder="33 1/3" defaultValue={defaults?.customLength ?? ""} /></label>
+            <label className={styles.field}>Unit<select name="poolUnit" defaultValue={defaults?.customUnit ?? "m"}><option value="m">Metres</option><option value="yd">Yards</option></select></label>
           </div>
         </>}
       </section>
