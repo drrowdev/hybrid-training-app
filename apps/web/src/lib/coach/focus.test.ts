@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { headOf } from "./accepted-roadmap";
-import { describeFocus, focusFactsOf, focusFromIntake, outcomeOf, sportPlanOf, unbuiltFocus } from "./focus";
+import { describeFocus, focusFactsOf, focusFromIntake, focusUntilOf, outcomeOf, sportPlanOf, unbuiltFocus } from "./focus";
+import { withFocus } from "./focus-skeleton";
+import { athleteSkeleton } from "./athlete-skeleton";
+import { sportsOf } from "./season-page";
 import { intakeToLedger } from "./intake";
 import { consider, readReply, REDRAW_FAILED, SWIM_PLAN_RUNNING } from "./reply";
 import { AS_OF, intake, raw, roadmap, roadmapFor, weeks } from "./reply-fixtures";
@@ -201,5 +204,136 @@ describe("what the coach is told of a season it writes", () => {
     const told = roadmapBrief({ ...input, facts: { ...head.facts, focus: { swim: "build", run: "pause" } } });
     expect((told.training as { roadmap: { focus: unknown } }).roadmap.focus).toEqual([{ modality: "swim", stance: "build", basis: "stated" }, { modality: "run", stance: "pause", basis: "stated" }]);
     expect(JSON.stringify(roadmapBrief({ ...input, facts: head.facts }))).not.toContain('"focus"');
+    // A stance that has a last day says so.
+    const until = roadmapBrief({ ...input, facts: { ...head.facts, focus: { swim: "pause" }, focusUntil: { swim: "2027-03-14" } } });
+    expect((until.training as { roadmap: { focus: unknown } }).roadmap.focus).toEqual([{ modality: "swim", stance: "pause", until: "2027-03-14", basis: "stated" }]);
+  });
+});
+
+describe("a stance that lasts until a day (DC-K4: held to in the open, and let go of on its last day)", () => {
+  const FEB = "2027-02-14";
+  const pauseUntil: Tell = { kind: "focus", modality: "swim", stance: "pause", until: FEB };
+  const facts = head.facts;
+
+  it("is kept with its last day, replaces the stance of the same sport, and is read back as one: a build has none", () => {
+    const told = minutesOf(pauseUntil);
+    expect(told["focus"]).toEqual([{ modality: "swim", stance: "pause", until: FEB, provenance: "reported", reportedOn: AS_OF }]);
+    expect(focusFromIntake(told)).toEqual([{ modality: "swim", stance: "pause", on: AS_OF, until: FEB }]);
+    expect(focusUntilOf(told)).toEqual({ swim: FEB });
+    expect(focusUntilOf(minutesOf({ kind: "focus", modality: "swim", stance: "pause" }))).toEqual({});
+    // The last day of another sport is kept when one is told, and a day a build somehow holds is not read.
+    const both = applyTell(told, { kind: "focus", modality: "run", stance: "maintain", until: "2027-03-01" }, AS_OF);
+    expect(focusUntilOf(both)).toEqual({ swim: FEB, run: "2027-03-01" });
+    expect(focusUntilOf({ focus: [{ modality: "swim", stance: "build", until: FEB, provenance: "reported", reportedOn: AS_OF }] })).toEqual({});
+  });
+
+  it("says why when it cannot be taken: a build with a last day, a day that has passed or is not one or is over a year off, and the same stance and day again; the same stance with another day is a change", () => {
+    expect(() => minutesOf({ kind: "focus", modality: "swim", stance: "build", until: FEB })).toThrow("Only keeping a sport where it is, or putting it down, has an end date.");
+    for (const until of ["2027-01-10", "2027-02-30", "next month", "2028-02-01"]) expect(() => minutesOf({ ...pauseUntil, until }), until).toThrow(TellError);
+    expect(() => applyTell(minutesOf(pauseUntil), pauseUntil, AS_OF)).toThrow(`Swimming is already set to pause until ${FEB}.`);
+    expect(focusUntilOf(applyTell(minutesOf(pauseUntil), { ...pauseUntil, until: "2027-03-01" }, AS_OF))).toEqual({ swim: "2027-03-01" });
+    expect(focusUntilOf(applyTell(minutesOf(pauseUntil), { kind: "focus", modality: "swim", stance: "pause" }, AS_OF))).toEqual({});
+  });
+
+  it("is read from the interpreter's change, with the day as it gave it, and is in what it is given of what the coach holds", () => {
+    expect(parseTells(JSON.stringify({ changes: [{ kind: "focus", modality: "swim", stance: "pause", until: FEB }] }))).toMatchObject({ tells: [pauseUntil] });
+    const brief = tellBrief("x", AS_OF, { events: [], sessionLimits: [], avoid: [], focus: [{ modality: "swim", stance: "pause", until: FEB }] });
+    expect(brief.training).toMatchObject({ state: { focus: [{ modality: "swim", stance: "pause", until: FEB }] } });
+    expect(intakeToLedger(minutesOf(pauseUntil), AS_OF).map((entry) => (entry.data as { text?: string }).text)).toContain(`${describeFocus({ modality: "swim", stance: "pause", until: FEB })}, as told on ${AS_OF}`);
+  });
+
+  it("holds the weeks up to its last day and lets the sport go after it: the same proposal with and without the day, and held out on another sport", () => {
+    const swim = (over: Partial<typeof facts>) => reconcileCandidate(candidate, { ...facts, ...over }).skeleton.weeks.map((week) => [week.weekStart, week.minutes.swim] as const);
+    const without = swim({ focus: { swim: "pause" } });
+    const until = swim({ focus: { swim: "pause" }, focusUntil: { swim: FEB } });
+    const during = until.filter(([weekStart]) => weekStart <= FEB);
+    expect(during.length).toBeGreaterThan(0);
+    expect(during.every(([, minutes]) => minutes === 0)).toBe(true);
+    // After it the sport comes back in the steps the weeks allow, and the season holds swimming again.
+    const after = until.filter(([weekStart]) => weekStart > FEB);
+    expect(after.some(([, minutes]) => minutes > 0)).toBe(true);
+    expect(without.every(([, minutes]) => minutes === 0)).toBe(true);
+    // A day before the season starts holds nothing, and one past its end holds all of it.
+    expect(swim({ focus: { swim: "pause" }, focusUntil: { swim: "2020-01-01" } })).toEqual(swim({}));
+    expect(swim({ focus: { swim: "pause" }, focusUntil: { swim: "2099-01-01" } })).toEqual(without);
+    // Keeping running where it is, until a day: held up to it and not after.
+    const run = (over: Partial<typeof facts>) => reconcileCandidate(candidate, { ...facts, ...over }).skeleton.weeks.map((week) => [week.weekStart, week.minutes.run] as const);
+    const start = head.skeleton.baseline.run;
+    const kept = run({ focus: { run: "maintain" }, focusUntil: { run: FEB } });
+    expect(Math.max(...kept.filter(([weekStart]) => weekStart <= FEB).map(([, minutes]) => minutes))).toBeLessThanOrEqual(start);
+    expect(Math.max(...kept.map(([, minutes]) => minutes))).toBeGreaterThan(start);
+  });
+
+  it("is a change the season has to be drawn again for when it is a new last day, and the season holds it", () => {
+    const redraw = { candidate: { id: "c9", phases: head.intents, assumptions: [], tradeoffs: ["Swimming waits."] }, because: { athleteSaid: "No swimming until the 14th" } };
+    const considered = consider({ raw, intake, roadmap, tells: [pauseUntil], today: AS_OF });
+    expect(considered).toMatchObject({ effect: "blocked", blocked: REDRAW_FAILED, redraw: true });
+    const drawn = consider({ raw, intake, roadmap, tells: [pauseUntil], today: AS_OF, redraw });
+    expect(drawn.effect).toBe("revision");
+    const now = headOf(drawn.revised!.roadmap);
+    expect(now.facts).toMatchObject({ focus: { swim: "pause" }, focusUntil: { swim: FEB } });
+    expect(now.skeleton.weeks.filter((week) => week.weekStart <= FEB).every((week) => week.minutes.swim === 0)).toBe(true);
+    expect(now.skeleton.weeks.some((week) => week.weekStart > FEB && week.minutes.swim > 0)).toBe(true);
+    // The same stance with another day is another change of what the season is for.
+    const held = roadmapFor(minutesOf(pauseUntil));
+    expect(consider({ raw, intake: applyTell(minutesOf(pauseUntil), { ...pauseUntil, until: "2027-03-01" }, AS_OF), roadmap: held, tells: [], today: AS_OF })).toMatchObject({ effect: "none" });
+  });
+});
+
+describe("the season the code builds when the coach's proposal is not used holds to what they said of a sport", () => {
+  const facts = { focus: {}, focusUntil: {} };
+  const held = { swim: 20 };
+
+  it("cuts a sport they put down to what is held and one they keep where it is to where they are, and gives none of it to another sport: varying only the stance", () => {
+    const base = head.skeleton;
+    expect(withFocus(base, facts, {})).toBe(base);
+    const paused = withFocus(base, { focus: { swim: "pause" }, focusUntil: {} }, held);
+    expect(paused.weeks.every((week) => week.minutes.swim === 20)).toBe(true);
+    expect(paused.weeks.map((week) => week.minutes.run)).toEqual(base.weeks.map((week) => week.minutes.run));
+    expect(paused.weeks.every((week, index) => week.total === base.weeks[index]!.total - (base.weeks[index]!.minutes.swim - 20))).toBe(true);
+    const kept = withFocus(base, { focus: { run: "maintain" }, focusUntil: {} }, {});
+    expect(Math.max(...kept.weeks.map((week) => week.minutes.run))).toBeLessThanOrEqual(base.baseline.run);
+    expect(Math.max(...base.weeks.map((week) => week.minutes.run))).toBeGreaterThan(base.baseline.run);
+    // A build changes nothing here.
+    expect(withFocus(base, { focus: { swim: "build" }, focusUntil: {} }, {})).toBe(base);
+  });
+
+  it("holds only the weeks up to the stance's last day, and cuts the long ride of a week that has no riding left", () => {
+    const base = head.skeleton;
+    const until = base.weeks[3]!.weekStart;
+    const paused = withFocus(base, { focus: { swim: "pause" }, focusUntil: { swim: until } }, {});
+    expect(paused.weeks.map((week) => (week.weekStart <= until ? week.minutes.swim : null)).filter((minutes) => minutes !== null).every((minutes) => minutes === 0)).toBe(true);
+    expect(paused.weeks.slice(4)).toEqual(base.weeks.slice(4));
+    const noRide = withFocus(base, { focus: { bike: "pause" }, focusUntil: {} }, {});
+    expect(noRide.weeks.every((week) => week.minutes.bike === 0 && week.longRide === undefined)).toBe(true);
+  });
+
+  it("is the athlete's skeleton for an athlete with a stance and the same for one without: the weeks they are shown start from it", () => {
+    const options = { asOf: AS_OF };
+    const free = athleteSkeleton(raw, intake, options);
+    const told = athleteSkeleton(raw, minutesOf({ kind: "focus", modality: "swim", stance: "pause", until: "2027-02-14" }), options);
+    expect(free.focusUntil).toEqual({});
+    expect(told.focus).toEqual({ swim: "pause" });
+    expect(told.focusUntil).toEqual({ swim: "2027-02-14" });
+    expect(told.skeleton.weeks.filter((week) => week.weekStart <= "2027-02-14").every((week) => week.minutes.swim === 0)).toBe(true);
+    expect(free.skeleton.weeks.filter((week) => week.weekStart <= "2027-02-14").some((week) => week.minutes.swim > 0)).toBe(true);
+    expect(told.skeleton.weeks.filter((week) => week.weekStart > "2027-02-14")).toEqual(free.skeleton.weeks.filter((week) => week.weekStart > "2027-02-14"));
+    // Held out of the sport it was written against: running kept where it is.
+    const run = athleteSkeleton(raw, minutesOf({ kind: "focus", modality: "run", stance: "pause" }), options);
+    expect(run.skeleton.weeks.every((week) => week.minutes.run === (free.held.run ?? 0))).toBe(true);
+  });
+});
+
+describe("what the season page says of a stance that lasts until a day", () => {
+  const day = (ymd: string) => ymd.slice(5);
+  const told = (until?: string) => minutesOf({ kind: "focus", modality: "swim", stance: "pause", ...(until ? { until } : {}) });
+  const swim = (intakeWith: Record<string, unknown>, from = head.facts.start) => sportsOf(head, intakeWith, from, day).find((sport) => sport.modality === "swim");
+
+  it("says the day, from the week they are in, and shows no stance once its last day has passed: varying only the day", () => {
+    expect(swim(told("2027-12-01"))).toMatchObject({ stance: "pause", plan: expect.stringContaining("until 12-01") });
+    expect(swim(told(head.skeleton.weeks[2]!.weekStart))).toMatchObject({ stance: "pause", plan: expect.stringMatching(/^(None planned|\d+ min a week) until /) });
+    expect(swim(told(), head.facts.start)).toMatchObject({ stance: "pause", plan: expect.not.stringContaining("until") });
+    // Its last day was before the week they are in: the sport is the coach's again.
+    expect(swim(told("2027-01-17"), "2027-01-25")?.stance).toBeNull();
   });
 });

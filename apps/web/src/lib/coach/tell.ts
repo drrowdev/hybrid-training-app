@@ -31,8 +31,8 @@ export type Tell =
   /** Dates on which a kind of training, or any, cannot be done. What falls in them is not made up. */
   | { kind: "unavailable"; modality?: Modality; from: string; until: string }
   | { kind: "clear-unavailable"; modality?: Modality; from: string; until: string }
-  /** What they want of a sport across the season: to build it, keep it where it is, or put it down. */
-  | { kind: "focus"; modality: Modality; stance: Stance }
+  /** What they want of a sport across the season: to build it, keep it where it is, or put it down, until a day when they gave one (only for keeping it or putting it down). */
+  | { kind: "focus"; modality: Modality; stance: Stance; until?: string }
   /** They no longer want to say what they want of a sport: the coach decides. */
   | { kind: "clear-focus"; modality: Modality }
   /** The runs someone else, or an app, sets for them on days to come, in their words, each on its day. Shown on the week, never planned from. */
@@ -72,7 +72,7 @@ export function describeTell(tell: Tell): string {
     case "clear-limit": return `no limit on ${tell.modality} sessions${days(tell.days)}`;
     case "avoid": return `cannot do ${tell.label}${tell.from ? ` from ${tell.from}` : ""}${tell.until ? ` until ${tell.until}` : ""} (${[...(tell.slugs ?? []), ...(tell.patterns ?? [])].join(", ")})`;
     case "clear-avoid": return `can do ${tell.label} again`;
-    case "focus": return `wants to ${tell.stance === "maintain" ? "keep" : tell.stance} ${SPORT[tell.modality]}${tell.stance === "maintain" ? " where it is" : ""}`;
+    case "focus": return `wants to ${tell.stance === "maintain" ? "keep" : tell.stance} ${SPORT[tell.modality]}${tell.stance === "maintain" ? " where it is" : ""}${tell.until ? ` until ${tell.until}` : ""}`;
     case "clear-focus": return `no stance on ${SPORT[tell.modality]}: the coach decides`;
     case "runs": return `runs set for them: ${tell.runs.map((run) => `${run.date} ${run.text}`).join("; ")}`;
     case "pool": return `swims in a ${tell.lengthM} m pool${tell.from ? ` from ${tell.from}` : ""}`;
@@ -103,6 +103,8 @@ const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
 export const SESSION_MINUTES_RANGE = { min: 10, max: 720 } as const;
 /** The longest a single absence is taken to be: beyond it the athlete's plan or events are what has changed. */
 export const MAX_ABSENCE_DAYS = 180;
+/** The longest a stance is held to an end date: a convention with no source. After it the sport is the coach's to decide again, and a longer wish is said again when it nears. */
+export const MAX_STANCE_DAYS = 366;
 /** A stop of all training longer than this is the four weeks the plan reads a week against, and changes where it starts from: what the athlete can do now is what to say. */
 export const MAX_TOTAL_STOP_DAYS = 28;
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -271,10 +273,15 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       if (!held) throw new TellError(`You haven't said what you want of ${SPORT[tell.modality]}.`);
     } else {
       if (!STANCES.includes(tell.stance)) throw new TellError(`A stance is one of ${STANCES.join(", ")}.`);
-      if (held?.stance === tell.stance) throw new TellError(`${sportLabel(tell.modality)} is already set to ${tell.stance}.`);
+      if (tell.until !== undefined) {
+        if (tell.stance === "build") throw new TellError("Only keeping a sport where it is, or putting it down, has an end date.");
+        if (!isCalendarDay(tell.until) || tell.until < today) throw new TellError("The day it lasts until must be a day to come, as YYYY-MM-DD.");
+        if (addDays(today, MAX_STANCE_DAYS) < tell.until) throw new TellError(`A stance lasts at most ${MAX_STANCE_DAYS} days; after that the coach decides again.`);
+      }
+      if (held?.stance === tell.stance && (held.until ?? null) === (tell.until ?? null)) throw new TellError(`${sportLabel(tell.modality)} is already set to ${tell.stance}${tell.until ? ` until ${tell.until}` : ""}.`);
     }
-    const kept = told.filter((entry) => entry.modality !== tell.modality).map((entry) => ({ modality: entry.modality, stance: entry.stance, provenance: "reported", reportedOn: entry.on }));
-    const entries = tell.kind === "focus" ? [...kept, { modality: tell.modality, stance: tell.stance, ...stamp }] : kept;
+    const kept = told.filter((entry) => entry.modality !== tell.modality).map((entry) => ({ modality: entry.modality, stance: entry.stance, ...(entry.until ? { until: entry.until } : {}), provenance: "reported", reportedOn: entry.on }));
+    const entries = tell.kind === "focus" ? [...kept, { modality: tell.modality, stance: tell.stance, ...(tell.until ? { until: tell.until } : {}), ...stamp }] : kept;
     if (entries.length === 0) delete next["focus"];
     else next["focus"] = entries;
   } else if (tell.kind === "runs") {

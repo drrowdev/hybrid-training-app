@@ -147,10 +147,12 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
 export function sportsOf(head: Revision, intake: Row, from: string, day: (ymd: string) => string): SeasonSportView[] {
   const told = new Map(focusFromIntake(intake).map((focus) => [focus.modality, focus]));
   const rows = MODALITIES.flatMap((modality): SeasonSportView[] => {
-    const stance = told.get(modality) ?? null;
-    const plan = sportPlanOf(head.skeleton, modality, from);
+    // A stance whose last day has passed is no longer one the plan is held to, and is not shown as what they ask.
+    const said = told.get(modality);
+    const stance = said && !(said.until !== undefined && said.until < from) ? said : null;
+    const plan = sportPlanOf(head.skeleton, modality, from, stance?.until);
     if (!stance && plan.peak <= 0) return [];
-    const outcome = outcomeOf(stance?.stance ?? null, plan, head.facts.held?.[modality] ?? 0, day);
+    const outcome = outcomeOf(stance?.stance ?? null, plan, head.facts.held?.[modality] ?? 0, day, stance?.until);
     return [{ modality, label: SEASON_LABEL[modality], stance: stance?.stance ?? null, plan: outcome.text, misses: outcome.misses }];
   });
   return [...rows.filter((row) => row.stance), ...rows.filter((row) => !row.stance)];

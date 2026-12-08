@@ -44,7 +44,7 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "runs": return `Runs: ${tell.runs.map((run) => `${day(run.date)}: ${run.text}`).join("; ")}`;
     case "pool": return `${tell.lengthM} m pool${tell.from ? ` from ${day(tell.from)}` : ""}`;
     case "swim-facts": return [tell.strokes ? strokesWords(tell.strokes) : null, tell.equipment ? kitWords(tell.equipment) : null, tell.experience ? levelWords(tell.experience) : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ");
-    case "focus": return `${STANCE_LABEL[tell.stance]} ${SPORT[tell.modality]}`;
+    case "focus": return `${STANCE_LABEL[tell.stance]} ${SPORT[tell.modality]}${tell.until ? ` until ${day(tell.until)}` : ""}`;
     case "clear-focus": return `${sportLabel(tell.modality)}: no stance, the coach decides`;
     case "injury": { const name = injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) }); return `${name[0]!.toUpperCase()}${name.slice(1)}, ${tell.severity}`; }
     case "injury-change": return `${tell.area ? `${tell.area[0]!.toUpperCase()}${tell.area.slice(1)}` : "Injury"}: now ${tell.severity}`;
