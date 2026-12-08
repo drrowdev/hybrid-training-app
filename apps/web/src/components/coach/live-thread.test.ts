@@ -90,6 +90,14 @@ describe("the thread as it is drawn while something is in flight", () => {
     expect(liveThread([ask], { ...base, closed: new Map([["a", "dismissed"]]) })).toEqual([ask]);
   });
 
+  it("puts the offer to write the swims again away once the athlete says not now, and keeps it otherwise; a card that is not the offer is not put away by the same word", () => {
+    const offer = { kind: "swim-offer", id: "swim-offer", offer: { was: "50 m", now: "25 m" } } as unknown as ThreadItem;
+    const ask = { kind: "swim-ask", id: "a", ask: { status: "open", questions: [] } } as unknown as ThreadItem;
+    expect(liveThread([offer], base)).toEqual([offer]);
+    expect(liveThread([offer], { ...base, closed: new Map([["swim-offer", "dismissed"]]) })).toEqual([]);
+    expect(liveThread([ask], { ...base, closed: new Map([["a", "dismissed"]]) })).toEqual([ask]);
+  });
+
   it("takes a workout that came back as a card out of the way until the page is read back, and does not take one that did not", () => {
     const saved = { kind: "log", id: "l", log: { status: "saved", undoable: true } } as unknown as ThreadItem;
     const removed = { kind: "log", id: "r", log: { status: "removed" } } as unknown as ThreadItem;

@@ -13,6 +13,7 @@ import type { SwimAnswer } from "@/lib/coach/swim-questions";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import styles from "./CoachThread.module.css";
 import { SwimAskCard } from "./SwimAskCard";
+import { SwimOfferCard } from "./SwimOfferCard";
 import { SwimPlanCard } from "./SwimPlanCard";
 import { SwimProgressionCard } from "./SwimProgressionCard";
 import { SwimResultCard } from "./SwimResultCard";
@@ -39,6 +40,8 @@ export type ThreadHandlers = {
   onSwimEffort?: (planId: string, week: number, rpe: number) => void | Promise<void>;
   onSwimEffortSkip?: (planId: string, week: number) => void | Promise<void>;
   onSwimDecide?: (planId: string, proposalId: string, choice: "apply" | "keep") => void | Promise<void>;
+  /** Absent where the swims cannot be written again for another pool. */
+  onPlanSwim?: () => void | Promise<void>;
 };
 
 function Row({ orb, children }: { orb: { state: OrbState; attention?: boolean } | null; children: ReactNode }): ReactElement {
@@ -138,6 +141,12 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
       return (
         <Row orb={{ state: "idle" }}>
           <SwimAskCard ask={item.ask} onAnswer={handlers.onAnswer ? (questionId) => handlers.onAnswer?.(item.id, questionId) : undefined} {...(handlers.onSwimAnswer ? { onSend: handlers.onSwimAnswer } : {})} />
+        </Row>
+      );
+    case "swim-offer":
+      return (
+        <Row orb={{ state: "idle" }}>
+          <SwimOfferCard offer={item.offer} {...(handlers.onPlanSwim ? { onWrite: handlers.onPlanSwim } : {})} onNotNow={() => handlers.onNotNow?.(item.id)} />
         </Row>
       );
     case "swim-result":

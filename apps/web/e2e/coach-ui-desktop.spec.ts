@@ -162,6 +162,24 @@ test.describe("@desktop coach page", () => {
     await expect(page.getByTestId("coach-write")).toBeEnabled();
   });
 
+  test("an offer to write the swims again names both pools; writing them makes the week, which says what it replaces, and takes the offer away; Not now takes it away and makes nothing", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=swim-offer`);
+    const offer = page.getByTestId("coach-swim-offer");
+    await expect(offer).toContainText("written for a 50 m pool");
+    const write = offer.getByTestId("coach-swim-offer-write");
+    await expect(write).toHaveText("Write the swims for 25 m");
+    await until(() => write.click(), () => expect(offer).toHaveCount(0, { timeout: 1_000 }));
+    const week = page.getByTestId("coach-layout");
+    await expect(week).toBeVisible({ timeout: 8_000 });
+    await expect(week.getByTestId("coach-swim-replaces")).toHaveText("Replaces your swim plan for a 50 m pool.");
+    await expect(page.getByTestId("coach-swim-offer")).toHaveCount(0);
+
+    await page.goto(`${PREVIEW}?state=swim-offer`);
+    const again = page.getByTestId("coach-swim-offer");
+    await until(() => again.getByTestId("coach-swim-offer-not-now").click(), () => expect(again).toHaveCount(0, { timeout: 1_000 }));
+    await expect(page.getByTestId("coach-layout")).toHaveCount(0);
+  });
+
   test("a watch swim is recorded with the effort chosen, and leaves the conversation; Not this swim does the same without recording", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-result`);
     const cards = page.getByTestId("coach-swim-result");

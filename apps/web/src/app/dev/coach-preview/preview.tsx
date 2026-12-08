@@ -52,12 +52,14 @@ function initial(scenario: Scenario): State {
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
     case "week-swim": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }] };
+    case "week-swim-replace": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("open", false, true), swim: swimPlanFixture("open", { replaces: { endedOn: "2026-12-20", poolM: 50 } }) } }] };
     case "week-block": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, true) }] };
     case "week-why": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, false, true) }] };
     case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture(), undoable: true } }], canPlan: true, planAgain: true };
     case "week-review": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "swim": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture() }], canPlanSwim: false };
     case "swim-ask": return { ...base, items: [...readyItems(false), { kind: "swim-ask", id: "swim-ask-0", ask: swimAskFixture() }], canPlanSwim: false };
+    case "swim-offer": return { ...base, items: [...readyItems(false), { kind: "swim-offer", id: "swim-offer", offer: { was: "50 m", now: "25 m" } }], canPlan: true, canPlanSwim: true };
     case "swim-accepted": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: { ...swimPlanFixture("accepted"), undoable: true } }], canPlanSwim: false };
     case "swim-result": return { ...base, items: [...readyItems(false), ...swimResultFixtures().map((result): ThreadItem => ({ kind: "swim-result", id: `swim-result-${result.activityId}`, result }))], canPlanSwim: false };
     case "swim-effort": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().effort }], canPlanSwim: false };
@@ -165,6 +167,16 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     layOutWeek(state.canPlanSwim);
   };
 
+  // The swims written again for the pool they swim in now are the week's: the offer is put away and the week comes with them, replacing the plan they have.
+  const planSwim = async (): Promise<void> => {
+    if (state.planning || state.writing) return;
+    const typing = id("typing");
+    const week = id("week");
+    setState((s) => ({ ...s, planning: true, items: [...s.items.filter((item) => item.kind !== "swim-offer"), { kind: "typing", id: typing }] }));
+    await new Promise((resolve) => later(2400, () => resolve(null)));
+    setState((s) => ({ ...s, planning: false, canPlan: false, canPlanSwim: false, items: [...s.items.filter((item) => item.id !== typing), { kind: "week", id: week, week: { ...weekLayoutFixture("open", false, true), swim: swimPlanFixture("open", { replaces: { endedOn: "2026-12-20", poolM: 50 } }) } }] }));
+  };
+
   // A swim recorded or put aside is out of the thread, as it is when the page is read back; recording one says so.
   const settleSwim = async (activityId: string, recorded: boolean): Promise<void> => {
     await new Promise((resolve) => later(600, () => resolve(null)));
@@ -235,7 +247,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
         onSend: send,
         onDismissSuggestion: () => setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "note" && item.note.suggestion ? { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } } : item)) })),
         onApply: apply,
-        onNotNow: (previewId) => setPreview(previewId, "dismissed"),
+        onNotNow: (previewId) => (previewId === "swim-offer" ? setState((s) => ({ ...s, items: s.items.filter((item) => item.id !== previewId) })) : setPreview(previewId, "dismissed")),
         onUndo: undo,
         onEdit: edit,
         onRecordSwim: (activityId) => settleSwim(activityId, true),
@@ -244,6 +256,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
         onSwimEffortSkip: () => settleProgression("skip"),
         onSwimDecide: (_planId, _proposalId, choice) => settleProgression(choice),
         onSwimAnswer: () => setState((s) => ({ ...s, items: s.items.filter((item) => item.kind !== "swim-ask") })),
+        onPlanSwim: planSwim,
       }}
     />
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS } from "./effort-facts";
-import { currentPoolFromExport, poolToPlanFor, recentSwimsFromExport, statedPoolFromIntake, swimFromExport } from "./swim-facts";
+import { currentPoolFromExport, planPoolM, poolsDiffer, poolToPlanFor, recentSwimsFromExport, statedPoolFromIntake, swimFromExport } from "./swim-facts";
 
 // A Tuesday: the week of Monday 2026-11-23 has begun and is not a week yet.
 const EXPORTED_AT = "2026-11-24T10:00:00Z";
@@ -69,6 +69,20 @@ describe("the pool swims are written for", () => {
     expect(statedPoolFromIntake({ swimming: { pool: { value: "25 m", provenance: "reported", reportedOn: "2026-11-20" } } })).toBeNull();
     expect(statedPoolFromIntake(stated(25, "2026-11-20"))).toEqual({ poolM: 25, from: "2026-11-20", laterFrom: "2026-11-21" });
     expect(statedPoolFromIntake(stated(25, "2026-11-20", { from: "2026-12-01" }))).toEqual({ poolM: 25, from: "2026-12-01", laterFrom: "2026-12-01" });
+  });
+
+  it("is the pool a swimming plan was written for, from its course, in metres: a plan in yards is 22.86 m, and a course that is no pool length is none", () => {
+    const course = (numerator: number, denominator: number, unit: string) => ({ definition: { setup: { course: { numerator, denominator, unit } } } });
+    expect(planPoolM(course(25, 1, "m"))).toBe(25);
+    expect(planPoolM(course(50, 1, "m"))).toBe(50);
+    expect(planPoolM(course(25, 1, "yd"))).toBe(22.86);
+    expect(planPoolM(course(100, 3, "m"))).toBe(33.33);
+    expect(planPoolM(course(3, 1, "m"))).toBeNull();
+    expect(planPoolM(course(25, 0, "m"))).toBeNull();
+    expect(planPoolM(course(25, 1, "lengths"))).toBeNull();
+    expect(planPoolM({ definition: {} })).toBeNull();
+    expect(poolsDiffer(25, 25.1)).toBe(false);
+    expect(poolsDiffer(22.86, 25)).toBe(true);
   });
 });
 

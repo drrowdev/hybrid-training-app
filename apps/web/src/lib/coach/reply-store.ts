@@ -82,8 +82,8 @@ export type StoredSwimPlan = {
   unmatched: string[];
   notes: SwimNotes;
   smaller: { plannedMetres: number; recentMetres: number } | null;
-  /** The plan this one replaces: the athlete's active plan, which is over and was not finished. The module marks it finished when this is accepted. */
-  replaces?: { endedOn: string };
+  /** The plan this one replaces: the athlete's active plan, which the module marks finished when this is accepted. It is over and was not finished, or it is still running and was written for another pool (`poolM`). `endedOn` is the day it ended or ends: it is the plan they were shown only while it still does. */
+  replaces?: { endedOn: string; poolM?: number };
   /** The version of the module's course format the swims were written in: the coach's own swims, as the module keeps them. */
   generator: string;
 };
@@ -291,7 +291,7 @@ export function parseSwimProposal(row: unknown): StoredSwimProposal | null {
       form: plan["form"] as SwimForm, start: plan["start"], weekdays, sessionMinutes: plan["sessionMinutes"], weeks: plan["weeks"], goal: plan["goal"],
       setup: Array.isArray(plan["setup"]) ? (plan["setup"] as SwimSetupFact[]) : [], preview: plan["preview"] as unknown as StoredSwimPreview, digest: plan["digest"],
       reasons: strings(plan["reasons"]), unmatched: strings(plan["unmatched"]), notes: { absentDates: strings(notes["absentDates"]), firstWeek, repeats: notes["repeats"] === true }, smaller, generator: plan["generator"],
-      ...(isRow(plan["replaces"]) && typeof plan["replaces"]["endedOn"] === "string" ? { replaces: { endedOn: plan["replaces"]["endedOn"] } } : {}),
+      ...(isRow(plan["replaces"]) && typeof plan["replaces"]["endedOn"] === "string" ? { replaces: { endedOn: plan["replaces"]["endedOn"], ...(typeof plan["replaces"]["poolM"] === "number" ? { poolM: plan["replaces"]["poolM"] } : {}) } } : {}),
     },
   };
 }

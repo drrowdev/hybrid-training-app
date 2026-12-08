@@ -325,6 +325,9 @@
   margin-top: 16px;
 }
 .apply { min-width: 104px; }
+.offerText { margin: 0; font-size: 14.5px; line-height: 1.45; color: var(--cp-text-soft); }
+.offerActions { flex-wrap: wrap; }
+.offerActions > button { white-space: nowrap; }
 .actions > button { min-height: 44px; }
 .done {
   display: flex;

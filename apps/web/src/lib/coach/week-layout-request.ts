@@ -158,18 +158,18 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));
   // The days their runs are on, which a run placed as held has to be on: what they said and what their record shows.
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
-  // The swims of their own swimming plan, when an active one covers the week: the swimming module sets them, and the week is laid out around them. Failing that, the swims of the plan the coach proposed for what it knows now and the athlete has not
-  // accepted yet: they are the week's swims, and accepting the week accepts the plan.
+  // The swims of their own swimming plan, when an active one covers the week: the swimming module sets them, and the week is laid out around them. Failing that, or when the plan the coach proposed replaces the active one because it was written for
+  // another pool than the athlete swims in now, the swims of the plan the coach proposed for what it knows now and the athlete has not accepted yet: they are the week's swims, and accepting the week accepts the plan.
   let swimPlan = swimPlanWeek(raw, weekStart, today);
   let swimProposalId: string | undefined;
-  if (!swimPlan) {
-    const proposed = await deps.replies.swimProposals("1970-01-01T00:00:00Z", READ_LIMIT).catch(() => []);
-    const standing = proposed.filter((entry) => entry.status === "pending" && entry.plan !== null && entry.basis === basisOf(head.id, state.intake) && entry.plan.generator === COACH_SWIM_WRITER && entry.plan.start >= today).at(-1);
-    const proposedWeek = standing?.plan ? proposedSwimWeek(standing.plan, weekStart, today) : null;
-    if (standing && proposedWeek) {
-      swimPlan = proposedWeek;
-      swimProposalId = standing.id;
-    }
+  const proposed = await deps.replies.swimProposals("1970-01-01T00:00:00Z", READ_LIMIT).catch(() => []);
+  const standingSwim = proposed.filter((entry) => entry.status === "pending" && entry.plan !== null && entry.basis === basisOf(head.id, state.intake) && entry.plan.generator === COACH_SWIM_WRITER && entry.plan.start >= today).at(-1);
+  const proposedWeek = standingSwim?.plan ? proposedSwimWeek(standingSwim.plan, weekStart, today) : null;
+  // A plan that replaces the athlete's running one starts on a Monday after today, and the old one is finished when it is accepted: until then the week's swims are the coach's own, and the plan is accepted with the week all the same.
+  const replacesRunning = standingSwim?.plan?.replaces?.poolM !== undefined;
+  if (standingSwim && (replacesRunning || (!swimPlan && proposedWeek))) {
+    swimPlan = proposedWeek;
+    swimProposalId = standingSwim.id;
   }
 
   const memory = intakeToLedger(state.intake, today);

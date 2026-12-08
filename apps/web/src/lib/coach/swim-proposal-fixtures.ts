@@ -60,7 +60,7 @@ export function fixtureCourse(weeks = 3, perWeek = 2): SwimCourse {
 /**
  * A swimming plan as the coach keeps it for the athlete to accept: the swims it wrote for two days a week, as the module's own preview of them has them, with the digest of what it came to.
  */
-export async function storedSwimPlan(over: Partial<StoredSwimPlan> = {}, options: { sameDay?: readonly { date: string; title: string }[]; choice?: Partial<SwimChoice>; start?: string; replaces?: { id: string; endedOn: string } } = {}): Promise<StoredSwimPlan> {
+export async function storedSwimPlan(over: Partial<StoredSwimPlan> = {}, options: { sameDay?: readonly { date: string; title: string }[]; choice?: Partial<SwimChoice>; start?: string; replaces?: { id: string; endedOn: string; poolM?: number } } = {}): Promise<StoredSwimPlan> {
   const start = options.start ?? "2027-01-18";
   const choice: SwimChoice = { weekdays: [2, 5], sessionMinutes: 45, weeks: 3, goal: "technique", reasons: ["The first week is easy swimming with drills to get the stroke right. The second week is longer repeats, and the third is lighter."], ...options.choice };
   const stated = {
@@ -80,6 +80,6 @@ export async function storedSwimPlan(over: Partial<StoredSwimPlan> = {}, options
   return {
     form, start, weekdays: choice.weekdays, sessionMinutes: choice.sessionMinutes, weeks: choice.weeks, goal: choice.goal, setup: setupFactsOf(facts, (metres) => `${metres} m`),
     preview, digest: previewDigestOf(preview), reasons: choice.reasons, unmatched: [], notes: { absentDates: [], firstWeek: null, repeats: false }, smaller: null, generator: COACH_SWIM_WRITER,
-    ...(options.replaces ? { replaces: { endedOn: options.replaces.endedOn } } : {}), ...over,
+    ...(options.replaces ? { replaces: { endedOn: options.replaces.endedOn, ...(options.replaces.poolM !== undefined ? { poolM: options.replaces.poolM } : {}) } } : {}), ...over,
   };
 }

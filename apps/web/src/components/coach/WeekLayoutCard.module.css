@@ -374,6 +374,7 @@
   color: var(--cp-text-muted);
 }
 .swimPlanBody { padding: 10px 0 0; }
+.swimPlanReplaces { margin: 2px 0 0; padding: 0 8px; font-size: 13px; line-height: 1.45; color: var(--cp-text-soft); }
 .swimPlanBody[hidden] { display: none; }
 
 /* the block the week is one of: its weeks by kind, what the coach said rises across them, and its lifts */

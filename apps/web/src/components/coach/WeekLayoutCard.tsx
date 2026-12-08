@@ -70,8 +70,9 @@ function SwimPlanSection({ swim }: { swim: SwimPlanView }): ReactElement {
           <span className={styles.chev}><IconChevron size={14} /></span>
         </span>
       </button>
+      {swim.replaces && <p className={styles.swimPlanReplaces} data-testid="coach-swim-replaces">{swim.replaces}</p>}
       <div id={panel} className={styles.swimPlanBody} hidden={!open} data-testid="coach-layout-swim-plan-body">
-        <SwimPlanBody swim={swim} />
+        <SwimPlanBody swim={swim} showReplaces={false} />
       </div>
     </section>
   );
