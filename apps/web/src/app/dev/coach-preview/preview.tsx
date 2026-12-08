@@ -106,7 +106,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     const typing = id("typing");
     const preview = id("preview");
     const quote = asked ?? state.items.flatMap((item) => (item.kind === "note" ? item.note.questions : [])).find((question) => question.id === questionId)?.text ?? null;
-    const kind = questionId || asked ? "answer" : /knee|hurt|injur|strain/i.test(text) ? "injury" : /\bpool\b/i.test(text) ? "pool" : /move|postpone|resched|later|earlier/i.test(text) ? "blocked" : "travel";
+    const kind = questionId || asked ? "answer" : /knee|hurt|injur|strain/i.test(text) ? "injury" : /\bpool\b/i.test(text) ? "pool" : /\bfocus\b|\bpause\b|on hold/i.test(text) ? "focus" : /move|postpone|resched|later|earlier/i.test(text) ? "blocked" : "travel";
     const workout = !questionId && !asked && /\b(squat|bench|deadlift|lifted|rode|ran)\b/i.test(text);
     setState((s) => ({
       ...s,

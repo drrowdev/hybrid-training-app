@@ -38,6 +38,19 @@ test.describe("@mobile season page", () => {
     await expect(async () => expect(await overflowOf(page)).toBeLessThanOrEqual(0)).toPass({ timeout: 5_000 });
   });
 
+  test("the sports list fits the width and its stance and plan stay readable", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=unmet`);
+    const sports = page.getByTestId("season-sports");
+    await expect(sports.locator("li")).toHaveCount(5);
+    await expect(sports.locator('li[data-misses="true"]')).toContainText("Stays at 45 min a week");
+    await expect(async () => expect(await overflowOf(page)).toBeLessThanOrEqual(0)).toPass({ timeout: 5_000 });
+    for (const item of await sports.locator("li").all()) {
+      const box = (await item.boundingBox())!;
+      const page_ = page.viewportSize()!;
+      expect(box.x + box.width).toBeLessThanOrEqual(page_.width);
+    }
+  });
+
   test("the field to tell the coach sits above the tab bar", async ({ page }) => {
     await page.goto(PREVIEW);
     const composer = page.getByTestId("coach-composer");

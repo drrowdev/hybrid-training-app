@@ -191,6 +191,9 @@ const eventChanges = (earlier: RoadmapFacts, later: RoadmapFacts, from: string):
   ];
 };
 const byDate = (entries: readonly Unavailable[]) => [...entries].sort((a, b) => a.from.localeCompare(b.from) || (a.modality ?? "").localeCompare(b.modality ?? "") || a.until.localeCompare(b.until));
+/** What the athlete wants of each sport is what the season is for, as the events are: a change in it is not one the weeks can be patched for. */
+const focusChanges = (earlier: RoadmapFacts, later: RoadmapFacts): string[] =>
+  MODALITIES.flatMap((key) => (same(earlier.focus?.[key], later.focus?.[key]) ? [] : [`the focus on ${key} is now ${later.focus?.[key] ?? "left to the coach"}`]));
 
 /**
  * A change in what the athlete has told the coach as the next revision: the time they have, the longest ride they can fit in, what is held,
@@ -206,13 +209,13 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
 
   // A plan that starts on a later day carries on from the weeks that have gone: that is a rebase, which also takes in whatever else changed.
   if (change.facts.start > head.facts.start) return rebaseRoadmap(roadmap, change);
-  const needs = eventChanges(head.facts, change.facts, head.facts.start);
+  const needs = [...eventChanges(head.facts, change.facts, head.facts.start), ...focusChanges(head.facts, change.facts)];
   if (change.facts.start < head.facts.start) needs.push(`the plan now starts ${change.facts.start}, before ${head.facts.start}`);
   if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
 
   // What the athlete can change is taken from the change; everything else the revision was worked out from stays as it was, the week the plan carries on from included.
   const facts: RoadmapFacts = {
-    start: head.facts.start, events: head.facts.events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.level ? { level: head.facts.level } : {}),
+    start: head.facts.start, events: head.facts.events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.level ? { level: head.facts.level } : {}), ...(head.facts.focus ? { focus: head.facts.focus } : {}),
     ...(change.facts.maxWeeklyMinutes !== undefined ? { maxWeeklyMinutes: change.facts.maxWeeklyMinutes } : {}),
     ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}), ...(change.facts.longRideShare !== undefined ? { longRideShare: change.facts.longRideShare } : {}),
   };
@@ -290,7 +293,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const head = headOf(roadmap);
   if (change.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${change.base}, the roadmap is at ${head.id}`] };
   if (change.facts.start <= head.facts.start) return { committed: false, reason: "unchanged", detail: [`the plan does not start later than ${head.facts.start}`] };
-  const needs = eventChanges(head.facts, change.facts, change.facts.start);
+  const needs = [...eventChanges(head.facts, change.facts, change.facts.start), ...focusChanges(head.facts, change.facts)];
   if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
   if (head.intents.length === 0) return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to carry forward"] };
 

@@ -36,4 +36,19 @@ describe("the season page", () => {
     expect(html({ enabled: false })).toMatch(/<textarea[^>]*disabled/);
     expect(html()).not.toMatch(/<textarea[^>]*disabled/);
   });
+
+  it("lists the sports with the stance they asked for beside it, and nothing beside the ones they did not, and marks one the plan does not build", () => {
+    const page = html();
+    expect(count(page, 'data-testid="season-sports"')).toBe(1);
+    expect(page).toContain("Build");
+    expect(page).toContain("Maintain");
+    expect(page).toMatch(/data-stance="build"/);
+    expect(page).toMatch(/data-stance="none"/);
+    expect(page).not.toContain('data-misses="true"');
+    const base = seasonFixture();
+    const unmet = html({ sports: base.sports.map((sport) => (sport.modality === "swim" ? { ...sport, plan: "Stays at 45 min a week", misses: true } : sport)) });
+    expect(unmet).toContain('data-misses="true"');
+    expect(unmet).toContain("Stays at 45 min a week");
+    expect(html({ sports: [] })).not.toContain('data-testid="season-sports"');
+  });
 });

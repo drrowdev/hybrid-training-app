@@ -1,5 +1,6 @@
 import type { EventKind, EventPriority } from "./events";
 import { parsePoolLengthInput } from "@hta/domain";
+import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
 import { injuryKind, injuryName, injuryProblem, isInjuryTell, SEVERITIES, type ActiveInjury, type InjuryTells } from "./injuries";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
@@ -29,6 +30,10 @@ export type Tell =
   /** Dates on which a kind of training, or any, cannot be done. What falls in them is not made up. */
   | { kind: "unavailable"; modality?: Modality; from: string; until: string }
   | { kind: "clear-unavailable"; modality?: Modality; from: string; until: string }
+  /** What they want of a sport across the season: to build it, keep it where it is, or put it down. */
+  | { kind: "focus"; modality: Modality; stance: Stance }
+  /** They no longer want to say what they want of a sport: the coach decides. */
+  | { kind: "clear-focus"; modality: Modality }
   /** The runs someone else, or an app, sets for them on days to come, in their words, each on its day. Shown on the week, never planned from. */
   | { kind: "runs"; runs: ToldRun[] }
   /** The pool they swim in, in metres, from the day they gave, or from the day they said it. */
@@ -55,6 +60,8 @@ export function describeTell(tell: Tell): string {
     case "clear-limit": return `no limit on ${tell.modality} sessions${days(tell.days)}`;
     case "avoid": return `cannot do ${tell.label}${tell.from ? ` from ${tell.from}` : ""}${tell.until ? ` until ${tell.until}` : ""} (${[...(tell.slugs ?? []), ...(tell.patterns ?? [])].join(", ")})`;
     case "clear-avoid": return `can do ${tell.label} again`;
+    case "focus": return `wants to ${tell.stance === "maintain" ? "keep" : tell.stance} ${SPORT[tell.modality]}${tell.stance === "maintain" ? " where it is" : ""}`;
+    case "clear-focus": return `no stance on ${SPORT[tell.modality]}: the coach decides`;
     case "runs": return `runs set for them: ${tell.runs.map((run) => `${run.date} ${run.text}`).join("; ")}`;
     case "pool": return `swims in a ${tell.lengthM} m pool${tell.from ? ` from ${tell.from}` : ""}`;
     case "injury": return `injury: ${injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) })}, ${tell.severity}`;
@@ -213,6 +220,20 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
         if (held.severity === tell.severity) throw new TellError(`${injuryName(held)} is already ${tell.severity}.`);
       }
     }
+  } else if (tell.kind === "focus" || tell.kind === "clear-focus") {
+    if (!MODALITY_LIST.includes(tell.modality)) throw new TellError(`A sport is one of ${MODALITY_LIST.join(", ")}.`);
+    const told = focusFromIntake(next);
+    const held = told.find((entry) => entry.modality === tell.modality);
+    if (tell.kind === "clear-focus") {
+      if (!held) throw new TellError(`You haven't said what you want of ${SPORT[tell.modality]}.`);
+    } else {
+      if (!STANCES.includes(tell.stance)) throw new TellError(`A stance is one of ${STANCES.join(", ")}.`);
+      if (held?.stance === tell.stance) throw new TellError(`${sportLabel(tell.modality)} is already set to ${tell.stance}.`);
+    }
+    const kept = told.filter((entry) => entry.modality !== tell.modality).map((entry) => ({ modality: entry.modality, stance: entry.stance, provenance: "reported", reportedOn: entry.on }));
+    const entries = tell.kind === "focus" ? [...kept, { modality: tell.modality, stance: tell.stance, ...stamp }] : kept;
+    if (entries.length === 0) delete next["focus"];
+    else next["focus"] = entries;
   } else if (tell.kind === "runs") {
     if (tell.runs.length < 1 || tell.runs.length > TOLD_RUNS_MAX) throw new TellError(`Runs are told between 1 and ${TOLD_RUNS_MAX} at a time.`);
     const [first, last] = [addDays(today, -TOLD_RUN_DAYS_BACK), addDays(today, TOLD_RUN_DAYS_AHEAD)];

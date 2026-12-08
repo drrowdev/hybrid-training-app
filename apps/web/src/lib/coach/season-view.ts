@@ -1,4 +1,5 @@
 import type { SeasonEventView } from "@/components/coach/coach-view";
+import type { Stance } from "./focus";
 import type { ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 
@@ -29,6 +30,16 @@ export type SeasonDayView = { date: string; weekday: string; dateLabel: string; 
 /** What the coach works from: a line says what it is, and what it rests on, or that it was never told. */
 export type SeasonDetailRow = { id: string; label: string; value: string | null; basis: string | null };
 export type SeasonDetailGroup = { title: string; rows: SeasonDetailRow[] };
+/** What the plan does with a sport and, when the athlete said what they want of it, what that was. */
+export type SeasonSportView = {
+  modality: SeasonModality;
+  label: string;
+  stance: Stance | null;
+  /** What the plan does with it across the season. */
+  plan: string;
+  /** The plan does not do what they asked. */
+  misses: boolean;
+};
 
 export type SeasonPageModel = {
   /** The first and last day the weeks cover. */
@@ -46,6 +57,8 @@ export type SeasonPageModel = {
   thisWeek: { startLabel: string; days: SeasonDayView[] } | null;
   /** What the athlete told the coach they are training for, in their words. */
   said: { text: string; on: string | null } | null;
+  /** The sports the plan holds or the athlete said something of, with what the plan does with each. */
+  sports: SeasonSportView[];
   details: SeasonDetailGroup[];
   /** When notes resume once the month's limit is used. */
   resumes: string;

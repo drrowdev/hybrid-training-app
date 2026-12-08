@@ -10,7 +10,8 @@ import { DAYS } from "./plan-eval";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 import type { StoredWeekProposal } from "./reply-store";
-import { SEASON_LABEL, type SeasonBlockView, type SeasonDayView, type SeasonDetailGroup, type SeasonDetailRow, type SeasonModality, type SeasonPageModel, type SeasonRaceView, type SeasonSessionView, type SeasonWeekView } from "./season-view";
+import { SEASON_LABEL, type SeasonBlockView, type SeasonDayView, type SeasonDetailGroup, type SeasonDetailRow, type SeasonModality, type SeasonPageModel, type SeasonRaceView, type SeasonSessionView, type SeasonSportView, type SeasonWeekView } from "./season-view";
+import { focusFromIntake, outcomeOf, sportPlanOf } from "./focus";
 import { planPoolM, planShapeOf, poolLabel, statedPoolFromIntake } from "./swim-facts";
 
 type Row = Record<string, unknown>;
@@ -135,7 +136,20 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   const main = typeof goals["main"] === "string" && goals["provenance"] === "reported" && goals["main"].trim() !== "" ? goals["main"].trim() : null;
   const saidOn = typeof goals["reportedOn"] === "string" ? goals["reportedOn"] : typeof intake["receivedOn"] === "string" ? intake["receivedOn"] : null;
 
-  return { rangeLabel: `${day(skeleton[0]!.weekStart)} – ${day(addDaysToYmd(skeleton.at(-1)!.weekStart, 6))}`, weeks, now, nowAt: placed?.nowAt ?? 0, blocks: blocksOf(head, day), events: placed?.events ?? [], races, thisWeek, said: main ? { text: main, on: saidOn ? day(saidOn) : null } : null, details: detailsOf(input, head), resumes: input.resumes, enabled: input.enabled };
+  return { rangeLabel: `${day(skeleton[0]!.weekStart)} – ${day(addDaysToYmd(skeleton.at(-1)!.weekStart, 6))}`, weeks, now, nowAt: placed?.nowAt ?? 0, blocks: blocksOf(head, day), events: placed?.events ?? [], races, thisWeek, said: main ? { text: main, on: saidOn ? day(saidOn) : null } : null, sports: sportsOf(head, intake, skeleton[now]!.weekStart, day), details: detailsOf(input, head), resumes: input.resumes, enabled: input.enabled };
+}
+
+/** The sports the season holds and the ones the athlete said something of, with what the plan does with each from the week they are in; the ones they said something of first. */
+export function sportsOf(head: Revision, intake: Row, from: string, day: (ymd: string) => string): SeasonSportView[] {
+  const told = new Map(focusFromIntake(intake).map((focus) => [focus.modality, focus]));
+  const rows = MODALITIES.flatMap((modality): SeasonSportView[] => {
+    const stance = told.get(modality) ?? null;
+    const plan = sportPlanOf(head.skeleton, modality, from);
+    if (!stance && plan.peak <= 0) return [];
+    const outcome = outcomeOf(stance?.stance ?? null, plan, head.facts.held?.[modality] ?? 0, day);
+    return [{ modality, label: SEASON_LABEL[modality], stance: stance?.stance ?? null, plan: outcome.text, misses: outcome.misses }];
+  });
+  return [...rows.filter((row) => row.stance), ...rows.filter((row) => !row.stance)];
 }
 
 /** What a thing the athlete told the coach rests on, in a few words: that they told it, and when when it is known. */

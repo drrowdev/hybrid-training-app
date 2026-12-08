@@ -117,7 +117,20 @@ export const earlier = (): ThreadItem[] => [
   { kind: "earlier", id: "e2", eyebrow: "Week of 9 Nov", answered: 2, text: "A lighter week at 298 of 340 planned minutes. Running was 25 minutes and HYROX 72." },
 ];
 
-export function previewView(kind: "travel" | "answer" | "blocked" | "injury" | "pool"): PreviewView {
+export function previewView(kind: "travel" | "answer" | "blocked" | "injury" | "pool" | "focus"): PreviewView {
+  if (kind === "focus") {
+    return {
+      title: "Plan change",
+      lines: [
+        { tone: "ok", text: "Build swimming" },
+        { tone: "ok", text: "Pause HYROX" },
+        { tone: "ok", text: "I moved some lifting into the pool and left the Runna runs as they are." },
+        { tone: "ok", text: "11 weeks change, through 28 Feb." },
+        { tone: "warn", text: "Riding stays at 40 min a week, though you asked to build it." },
+      ],
+      blocked: null, ahead: null, fact: null, status: "open",
+    };
+  }
   if (kind === "injury") {
     return {
       title: "Injury",
