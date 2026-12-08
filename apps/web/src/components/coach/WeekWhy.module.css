@@ -5,7 +5,6 @@
   padding-bottom: 14px;
   border-bottom: 1px solid var(--cp-border);
 }
-.title { margin: 0; font: 600 14px var(--cp-font-sans); }
 .event {
   margin: 0;
   font: 500 12.5px var(--cp-font-sans);

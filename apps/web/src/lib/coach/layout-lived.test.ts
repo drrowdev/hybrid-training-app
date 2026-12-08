@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import { fusedSessions, fusedSessionsWithSources, fusedWeeklyLoad } from "./load-fusion";
-import { acceptedVsLived, layoutVsLived, livedSoFar, programDaysFromExport, remainingPlan, USUAL_WEEKS, usualTrainingDays } from "./layout-lived";
+import { acceptedVsLived, layoutVsLived, livedSoFar, programDaysFromExport, remainingPlan, USUAL_WEEKS, usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import { datedWeeksByModality } from "./skeleton-plan";
 import { syntheticExport } from "./synthetic-athlete";
 import type { LayoutSession, WeekLayout } from "./week-layout";
@@ -92,6 +92,46 @@ describe("the layout the athlete accepted, as every reader takes it", () => {
     expect(acceptedVsLived([kept("approved", accepted), kept("approved", other)], LAST, sessions, AS_OF)?.week["strength"]).toEqual({ layout: 30, did: 123 });
     for (const status of ["pending", "rejected", "stale", "superseded"]) expect(acceptedVsLived([kept(status, accepted)], LAST, sessions, AS_OF), status).toBeNull();
     expect(acceptedVsLived([kept("approved", accepted)], "2027-01-18", sessions, AS_OF)).toBeNull();
+  });
+});
+
+describe("what the athlete usually does of each kind", () => {
+  const WEEK = "2027-01-18";
+  const at = (back: number, offset: number) => addDaysToYmd(WEEK, -7 * back + offset);
+  const record = (modality: string, back: number, offset: number, minutes: number) => ({ date: at(back, offset), day: at(back, offset), modality, minutes });
+  // Eight complete weeks of a lift on Monday and another on Thursday, 60 and 50 minutes.
+  const lifting = Array.from({ length: 8 }, (_, index) => index + 1).flatMap((back) => [record("strength", back, 0, 60), record("strength", back, 3, 50)]);
+
+  it("says how many sessions of a kind a week they usually do and how long one is, over the complete weeks, in fives of minutes", () => {
+    expect(usualSessionsOf(lifting as never, WEEK)).toEqual({ weeks: 8, kinds: { strength: { perWeek: 2, minutes: 55 } } });
+    const withRun = [...lifting, ...[1, 2, 3, 4].map((back) => record("run", back, 2, 47))];
+    expect(usualSessionsOf(withRun as never, WEEK)).toMatchObject({ weeks: 8, kinds: { run: { perWeek: 0.5, minutes: 45 } } });
+    // Only the weeks asked for are read, and a session of a few minutes is a glitch of the record and not a session.
+    expect(usualSessionsOf(lifting as never, WEEK, { weeks: 3 })).toEqual({ weeks: 3, kinds: { strength: { perWeek: 2, minutes: 55 } } });
+    const glitch = [...lifting, record("strength", 1, 1, 3), record("strength", 2, 1, 3), record("strength", 3, 1, 3)];
+    expect(usualSessionsOf(glitch as never, WEEK)).toEqual(usualSessionsOf(lifting as never, WEEK));
+  });
+
+  it("leaves out a kind with too few sessions to say, and kinds the plan has none for, and is nothing when there is nothing to read", () => {
+    const few = [...lifting, record("swim", 2, 1, 40), record("swim", 5, 1, 40), record("walk", 1, 1, 30), record("walk", 2, 1, 30), record("walk", 3, 1, 30)];
+    const usual = usualSessionsOf(few as never, WEEK)!;
+    expect(Object.keys(usual.kinds)).toEqual(["strength"]);
+    expect(usualSessionsOf([], WEEK)).toBeNull();
+    expect(usualSessionsOf([record("swim", 1, 0, 40)] as never, WEEK)).toBeNull();
+  });
+
+  it("is read over the weeks the record has when it holds fewer than asked for", () => {
+    expect(usualSessionsOf(lifting.filter((entry) => entry.date >= at(3, 0)) as never, WEEK)).toEqual({ weeks: 3, kinds: { strength: { perWeek: 2, minutes: 55 } } });
+  });
+
+  it("leaves out a week the watch's record does not reach the end of, so that a gap in the record is not a week of doing nothing", () => {
+    // The last three weeks hold nothing because the record stops at the end of the fifth week back.
+    const gap = lifting.filter((entry) => entry.date < at(3, 0));
+    const recordEnds = addDaysToYmd(at(4, 0), 6);
+    expect(usualSessionsOf(gap as never, WEEK)).toMatchObject({ kinds: { strength: { perWeek: 1.5 } } });
+    expect(usualSessionsOf(gap as never, WEEK, { recordEnds })).toEqual({ weeks: 5, kinds: { strength: { perWeek: 2, minutes: 55 } } });
+    // A record that reaches the end of the last week leaves every week in.
+    expect(usualSessionsOf(lifting as never, WEEK, { recordEnds: addDaysToYmd(WEEK, -1) })).toEqual(usualSessionsOf(lifting as never, WEEK));
   });
 });
 

@@ -97,6 +97,46 @@ export function usualTrainingDays(sessions: readonly FusedSession[], weekStart: 
 /** What the programs the athlete runs in the app have on each weekday of one week: the number of sessions their program weeks plan. */
 export type ProgramDays = { family?: string; week: number; days: Partial<Record<Day, number>> };
 
+/** How many sessions of a kind they need in the weeks read before it is said what is usual: fewer say nothing. */
+export const USUAL_SESSIONS_MIN = 3;
+
+/** What the athlete usually does of each kind of training: how many sessions in a week and how long one is. */
+export type UsualSessions = { weeks: number; kinds: Partial<Record<Modality, { perWeek: number; minutes: number }>> };
+
+const median = (values: readonly number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+
+/**
+ * How many sessions of each kind the athlete does in a week and how long one runs, over their latest complete weeks before `weekStart`, from their record: what they have done, and not a rule for the week to come. A week the watch's record
+ * does not reach the end of (`recordEnds`) is not complete and is left out, so that a gap in the record is not read as a week of doing nothing. A kind with fewer than `USUAL_SESSIONS_MIN` sessions in the weeks read is left out, and null is
+ * returned when no week is complete or no kind has enough.
+ */
+export function usualSessionsOf(sessions: readonly FusedSession[], weekStart: string, options: { weeks?: number; recordEnds?: string | null } = {}): UsualSessions | null {
+  const weeks = options.weeks ?? USUAL_WEEKS;
+  const starts: string[] = [];
+  for (let back = 1; back <= weeks; back++) {
+    const start = addDaysToYmd(weekStart, -7 * back);
+    if (options.recordEnds && addDaysToYmd(start, 6) > options.recordEnds) continue;
+    starts.push(start);
+  }
+  const counted = sessions.filter((session) => PLANNED[session.modality] && session.minutes > 0 && starts.includes(mondayOfYmd(session.day)));
+  if (counted.length === 0) return null;
+  // A record that is shorter than the weeks asked for is read over the weeks it has, so that a kind is not said to be rare for want of weeks.
+  const earliest = counted.reduce((least, session) => (session.day < least ? session.day : least), counted[0]!.day);
+  const read = starts.filter((start) => start >= mondayOfYmd(earliest)).length;
+  if (read === 0) return null;
+  const kinds: UsualSessions["kinds"] = {};
+  for (const modality of MODALITIES) {
+    const own = counted.filter((session) => PLANNED[session.modality] === modality && session.minutes >= 5);
+    if (own.length < USUAL_SESSIONS_MIN) continue;
+    kinds[modality] = { perWeek: Math.round((own.length / read) * 2) / 2, minutes: Math.round(median(own.map((session) => session.minutes)) / 5) * 5 };
+  }
+  return Object.keys(kinds).length > 0 ? { weeks: read, kinds } : null;
+}
+
 /**
  * The days the athlete's active programs plan sessions on in the week starting `weekStart`, from the app's own planned sessions: a program's week counts from the Monday of its start, and a
  * rest day is no session. Programs that do not reach the week are left out, and so is the coach's own, which is the layout this is read for. No free text of the athlete's goes with it.

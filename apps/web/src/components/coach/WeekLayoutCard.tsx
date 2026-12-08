@@ -2,22 +2,17 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactElement } from "react";
-import { IconCheck, IconChevron } from "./CoachIcons";
+import { IconCheck, IconChevron, IconWarn } from "./CoachIcons";
 import { UndoButton } from "./UndoButton";
 import { SwimPlanBody } from "./SwimPlanBody";
 import { WeekWhy } from "./WeekWhy";
-import { detailKeysOf, placeLine, placesOf, sectionsOf, toggleAll, toggleKey, type MovementRowView, type PartRowView, type SessionDetailView, type SwimPlanView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
+import { detailKeysOf, sectionsOf, toggleAll, toggleKey, type MovementRowView, type PartRowView, type SessionDetailView, type SwimPlanView, type WeekLayoutView, type WeekReviewView } from "./coach-view";
 import { listOf } from "@/lib/coach/week-words";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import thread from "./CoachThread.module.css";
 import styles from "./WeekLayoutCard.module.css";
 
 const style = (vars: Record<string, string | number>): CSSProperties => vars as CSSProperties;
-
-const countOf = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
-
-/** The week against what the coach had planned for it, in minutes. */
-const versus = (total: number, planned: number): string => (total === planned ? "as planned" : `${Math.abs(total - planned)} ${total > planned ? "more" : "less"} than planned`);
 
 function Movement({ row }: { row: MovementRowView }): ReactElement {
   return (
@@ -131,35 +126,18 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
     revision: review.revision, ...(review.replacesBlockId ? { replaceBlockId: review.replacesBlockId } : {}), ...(review.overlaps.length > 0 ? { acceptOverlap: true } : {}),
   });
   const labelOf = (date: string) => week.days.find((entry) => entry.date === date)?.dateLabel ?? date;
-  const places = placesOf(week);
-  const scheduleLine = placeLine(places, week.status === "accepted");
   const headRef = useRef<HTMLElement>(null);
-  const warningsRef = useRef<HTMLElement>(null);
   const smooth = (): ScrollBehavior => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
 
   // The question is at the head of the card, so it is brought into view when it is asked from further down.
   useEffect(() => {
     if (review) headRef.current?.scrollIntoView({ block: "nearest", behavior: smooth() });
   }, [review]);
-  const toWarnings = () => {
-    warningsRef.current?.scrollIntoView({ block: "start", behavior: smooth() });
-    warningsRef.current?.focus({ preventScroll: true });
-  };
 
   return (
     <article className={`cp-card cp-card--bracket ${styles.card}`} data-status={week.status} data-testid="coach-layout">
       <header ref={headRef} className={styles.head}>
         <h3 className={styles.heading}>{week.title}</h3>
-        <ul className={styles.verdict} data-testid="coach-layout-verdict">
-          <li><b>{week.total}</b> min</li>
-          {week.planned !== null && <li data-testid="coach-layout-versus">{versus(week.total, week.planned)}</li>}
-          <li>{week.hardDays === 0 ? "No hard days" : countOf(week.hardDays, "hard day", "hard days")}</li>
-          <li>
-            {week.warnings.length === 0 ? "No warnings" : (
-              <button type="button" className={styles.jump} data-testid="coach-layout-warnings-link" onClick={toWarnings}>{countOf(week.warnings.length, "warning", "warnings")}</button>
-            )}
-          </li>
-        </ul>
         {week.status === "accepted" && (
           <div className={`${thread.done} ${styles.accepted}`}>
             <span className={thread.tick}><IconCheck /></span>
@@ -167,11 +145,8 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
             {week.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-layout-undo" label="Remove from schedule" busyLabel="Removing" />}
           </div>
         )}
-        {scheduleLine && (
-          <p className={styles.place} data-testid="coach-layout-place">
-            {scheduleLine}
-            {week.status === "accepted" && <> <Link href="/app/plan" className={styles.link} data-testid="coach-layout-schedule-link">Open schedule</Link></>}
-          </p>
+        {week.status === "accepted" && (week.undoable === true || (week.written?.added?.length ?? 0) > 0) && (
+          <p className={styles.place}><Link href="/app/plan" className={styles.link} data-testid="coach-layout-schedule-link">Open schedule</Link></p>
         )}
         {week.status === "open" && review && (
           <div className={styles.review} data-testid="coach-layout-review">
@@ -205,6 +180,16 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
         </div>
       )}
       {week.why && <WeekWhy why={week.why} reasons={week.reasons} />}
+      {week.warnings.length > 0 && (
+        <ul className={`${thread.lines} ${styles.warnings}`} data-testid="coach-layout-warnings">
+          {week.warnings.map((warning, i) => (
+            <li key={i} className={thread.line} data-tone="warn" data-testid="coach-layout-warning">
+              <IconWarn />
+              <span>{warning}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {keys.length > 0 && (
         <div className={styles.tools}>
           <button type="button" className={styles.all} data-testid="coach-layout-toggle-all" onClick={() => setOpen(toggleAll(open, keys))}>
@@ -260,7 +245,6 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
               <ul className={styles.sessions}>
                 {entry.sessions.map((session, i) => {
                   const key = `${entry.day}-${i}`;
-                  const place = places.get(key);
                   const expanded = open.has(key);
                   const panel = `${uid}-${key}`;
                   const face = (
@@ -268,8 +252,7 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
                       <span className={styles.what}><span className={styles.sr}>{session.label}: </span>{session.title}</span>
                       <span className={styles.meta}>
                         <span className={styles.min}>{session.minutes} min</span>
-                        <span className={styles.tag}>{session.setBy === "swim_plan" ? "Swim plan" : session.held ? "Set elsewhere" : session.intensity}</span>
-                        {place && <span className={styles.where} data-testid="coach-layout-session-place" data-place={place}>{place === "schedule" ? "On schedule" : "Not scheduled"}</span>}
+                        {(session.setBy === "swim_plan" || !session.held) && <span className={styles.tag}>{session.setBy === "swim_plan" ? "Swim plan" : session.intensity}</span>}
                         {session.detail && <span className={styles.chev}><IconChevron size={14} /></span>}
                       </span>
                       {session.note && <span className={styles.note}>{session.note}</span>}
@@ -336,14 +319,6 @@ export function WeekLayoutCard({ week, onAccept, onNotNow, onUndo, defaultOpen =
         <div className={styles.reasons}>
           {week.reasons.map((reason, i) => <p key={i} data-testid="coach-layout-reason">{reason}</p>)}
         </div>
-      )}
-      {week.warnings.length > 0 && (
-        <section ref={warningsRef} className={styles.warnings} aria-labelledby={`${uid}-warnings-title`} tabIndex={-1} data-testid="coach-layout-warnings">
-          <h4 id={`${uid}-warnings-title`} className={styles.warningsTitle}>Warnings</h4>
-          <ul className={styles.warningList}>
-            {week.warnings.map((warning, i) => <li key={i} className={styles.warning} data-testid="coach-layout-warning">{warning}</li>)}
-          </ul>
-        </section>
       )}
       {week.unmatched.length > 0 && <p className={thread.unmatched} data-testid="coach-layout-unmatched">I can&apos;t match {listOf(week.unmatched)} to anything in your training.</p>}
     </article>

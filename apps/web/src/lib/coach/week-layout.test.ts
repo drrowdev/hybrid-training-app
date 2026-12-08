@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { PARTS_RULE_WITH_SPECIALISTS } from "./coach-prompts";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
-import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, plannedMinutesOf, retryTask, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
+import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
 import { intake, roadmap } from "./reply-fixtures";
 import { withSwimPlan } from "./swim-plan";
 import { GUIDELINES, type HistorySession } from "./plan-guidelines";
@@ -290,30 +290,22 @@ describe("what a layout is warned of", () => {
     return checked.warnings;
   };
 
-  it("says a modality is far from the plan week's, with both figures, and does not refuse the layout", () => {
-    const warnings = warned(week({ Tue: [session("swim", 20, "easy")], Sat: [] }));
-    expect(warnings).toHaveLength(1);
-    shows(warnings[0], "swimming", 20, 80);
+  it("does not say a modality is far from the plan's: the split by modality is a guide, and the layout is made from the sessions", () => {
+    expect(warned(week({ Tue: [session("swim", 20, "easy")], Sat: [] }))).toEqual([]);
+    expect(warned(week({ Tue: [], Sat: [] }))).toEqual([]);
+    expect(warned(week({ Mon: [session("strength", 60), session("mobility", 20, "easy")] }), { planned: { ...planned, mobility: 0 } })).toEqual([]);
+    // A lift much longer than the plan's strength minutes is a whole lift and not a warning, while the week as a whole is still held to the plan's total.
+    expect(warned(week({ Thu: [session("strength", 100)], Sat: [] }))).toEqual([]);
   });
 
-  it("says nothing is laid out of a modality the plan has minutes for, and that the plan has none of one it has not", () => {
-    const none = warned(week({ Tue: [], Sat: [] }));
-    expect(none).toHaveLength(1);
-    shows(none[0], "swimming", 80);
-    const unplanned = warned(week({ Mon: [session("strength", 60), session("mobility", 20, "easy")] }), { planned: { ...planned, mobility: 0 } });
-    expect(unplanned).toHaveLength(1);
-    shows(unplanned[0], "mobility", 20);
+  it("says when the week is over the plan's total by more than a tenth, with both totals", () => {
+    // 330 is a tenth over the plan's 300 and 331 is more.
+    const days = (strength: number) => week({ Mon: [session("strength", 65), session("hyrox", 20, "easy")], Thu: [session("strength", strength)], Wed: [session("run", 50)], Fri: [session("run", 50, "hard")], Tue: [session("swim", 45, "easy")], Sat: [session("swim", 45, "easy")] });
+    expect(warned(days(55))).toEqual([]);
+    expect(warned(days(56))).toHaveLength(1);
+    shows(warned(days(56))[0], 331, 300);
   });
-
-  it("says the plan's minutes are what is left of them when the layout is made from the middle of the week, and not otherwise", () => {
-    const days = week({ Mon: [], Tue: [], Wed: [], Thu: [session("swim", 20, "easy")], Sat: [] });
-    const swimming = (today: string) => warned(days, { today }).filter((line) => line.startsWith("Swimming"));
-    for (const today of ["2027-01-18", "2027-01-20"]) {
-      expect(swimming(today)).toHaveLength(1);
-      shows(swimming(today)[0], "swimming", 20, 80);
-    }
-    expect(swimming("2027-01-20")).not.toEqual(swimming("2027-01-18"));
-    // The days ahead, and not the week, when what is left of the plan is what the layout is over.
+  it("says it again from the middle of the week, against what is left of the plan's total and not the whole of it", () => {
     const ahead = week({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 65)], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")] });
     const total = (today: string) => warned(ahead, { today, planned: { strength: 60, run: 40, swim: 35 } });
     for (const today of ["2027-01-20", "2027-01-18"]) {
@@ -321,24 +313,6 @@ describe("what a layout is warned of", () => {
       shows(total(today)[0], 150, 135);
     }
     expect(total("2027-01-20")).not.toEqual(total("2027-01-18"));
-  });
-
-  it("allows the larger of 15 percent of the plan's minutes and 15 minutes", () => {
-    // Strength 125: 15% is 18.75, so 143 is within and 144 is not. HYROX 5: 15 minutes, so 20 is within and 21 is not.
-    expect(warned(week({ Thu: [session("strength", 83)] }))).toEqual([]);
-    expect(warned(week({ Thu: [session("strength", 84)] }))).toHaveLength(1);
-    shows(warned(week({ Thu: [session("strength", 84)] }))[0], "strength", 144, 125);
-    expect(warned(week({ Mon: [session("strength", 60), session("hyrox", 20, "easy")] }))).toEqual([]);
-    expect(warned(week({ Mon: [session("strength", 60), session("hyrox", 21, "easy")] }))).toHaveLength(1);
-    shows(warned(week({ Mon: [session("strength", 60), session("hyrox", 21, "easy")] }))[0], "hyrox", 21, 5);
-  });
-
-  it("says when the week is over the plan's by more than a tenth, with both totals, though no modality is far from its own", () => {
-    // 330 is a tenth over the plan's 300 and 331 is more; each modality here is within its own allowance.
-    const days = (strength: number) => week({ Mon: [session("strength", 65), session("hyrox", 20, "easy")], Thu: [session("strength", strength)], Wed: [session("run", 50)], Fri: [session("run", 50, "hard")], Tue: [session("swim", 45, "easy")], Sat: [session("swim", 45, "easy")] });
-    expect(warned(days(55))).toEqual([]);
-    expect(warned(days(56))).toHaveLength(1);
-    shows(warned(days(56))[0], 331, 300);
   });
 
   it("warns of hard sessions on consecutive days in the week's own days", () => {
@@ -364,11 +338,16 @@ describe("what a layout is warned of", () => {
     expect(lines.length).toBeGreaterThan(8);
     for (const line of lines) expect(line, line).not.toMatch(/convention|guideline|laid out|the plan has|coaches|no reason given|season|\bpairs?\b|canonical|derived|mapped/i);
   });
-  it("reads the runs someone else sets out of the plan's minutes and the layout's, so that leaving them out is no gap", () => {
-    const external = week({ Wed: [], Fri: [] });
-    expect(warned(external, { externalRuns: true })).toEqual([]);
-    expect(warned(external, { externalRuns: false })).toHaveLength(1);
-    shows(warned(external, { externalRuns: false })[0], "running", 90);
+  it("leaves the runs someone else sets out of the plan's total and the layout's, so that they are no part of the week's size", () => {
+    const long = drafted(week({ Wed: [{ ...session("run", 120), held: true }], Fri: [{ ...session("run", 120), held: true }] }));
+    const warnings = (externalRuns: boolean) => {
+      const checked = checkLayout(long, facts({ planned, externalRuns }));
+      if (!checked.ok) throw new Error(checked.reasons.join(" "));
+      return checked.warnings;
+    };
+    expect(warnings(true)).toEqual([]);
+    expect(warnings(false)).toHaveLength(1);
+    shows(warnings(false)[0], 445, 300);
   });
 
   it("reads nothing against the plan when the plan week is not given", () => {
@@ -585,6 +564,24 @@ describe("what the coach is given of the week", () => {
   const input = { head, weekStart: WEEK, today: "2027-01-17", unavailable: [], sessionLimits: [] };
   const trainingOf = (brief: ReturnType<typeof weekLayoutBrief>) => (brief.training as { week: BriefWeek }).week;
 
+  it("gives what they usually do of each kind as sessions a week and how long one is, and nothing of how the season split the plan's minutes", () => {
+    const given = trainingOf(weekLayoutBrief({ ...input, usualSessions: { weeks: 8, kinds: { strength: { perWeek: 2.5, minutes: 60 } } } }));
+    expect(given.usualSessions).toEqual({ weeksRead: 8, strength: { sessionsPerWeek: 2.5, typicalMinutes: 60 } });
+    for (const absent of ["usual", "changes"]) expect(given).not.toHaveProperty(absent);
+    expect(trainingOf(weekLayoutBrief(input))).not.toHaveProperty("usualSessions");
+    expect(trainingOf(weekLayoutBrief({ ...input, usualSessions: null }))).not.toHaveProperty("usualSessions");
+  });
+
+  it("tells the coach to build the week from sessions: the plan's split is a guide, a lift is never cut to what is left of its minutes, and the reasons say nothing of how minutes were counted", () => {
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/The split by modality is where the season started from and is a guide, not a quota/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A session is never cut down to what is left of its modality's minutes: a lifting session is a whole lifting session/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/a movement a physio prescribed, is one movement of a whole session and not a session of its own/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/usualSessions, when present, is measured from their record/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/never how many minutes were left/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/Never describe how the week was worked out/);
+    expect(WEEK_LAYOUT_SYSTEM).not.toMatch(/brief\.training\.week\.changes|brief\.training\.week\.usual is/);
+  });
+
   it("is the plan's week by modality with its kind, the seven days and the first that can hold a session, and the events with the days to each", () => {
     const week = trainingOf(weekLayoutBrief(input));
     expect(week.plan).toEqual({ kind: "build", minutes: { strength: 125, run: 90, hyrox: 5, swim: 80 }, total: 300 });
@@ -717,7 +714,7 @@ describe("what the coach is given of the week", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/"main" is only the one or two lifts the session is built around, and "accessory" is all the rest, supplemental volume included/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A run, ride, row or swim lists cardio, with only what their record has: distanceM in metres, seconds it moved for, avgHr its average heart rate, and for a run paceSecPerKm and for a swim secPer100m/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/by day and by kind in minutes, and, on each day they did something, sessions listing each session as soFar does/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/It warns when a modality or the week is far from the plan's minutes/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/It warns when the week is far over the plan's total/);
     expect(WEEK_LAYOUT_SYSTEM).not.toMatch(/says it has no source/);
   });
 
@@ -1127,12 +1124,5 @@ describe("what the athlete told the coach since a layout was written", () => {
     expect(runDaysOf({ runSchedule: { source: "the club", days: ["Fri", "Wed"], provenance: "reported" } }, ["Wed", "Sun"])).toEqual(["Wed", "Fri", "Sun"]);
     expect(runDaysOf({}, ["Tue"])).toEqual(["Tue"]);
     expect(runDaysOf({}, [])).toEqual([]);
-  });
-
-  it("reads the minutes the plan has for a week, all kinds together, and none for a week the plan does not have", () => {
-    const first = head.skeleton.weeks[0]!;
-    expect(plannedMinutesOf(head, first.weekStart)).toBe(first.total);
-    expect(plannedMinutesOf(head, first.weekStart)).toBeGreaterThan(0);
-    expect(plannedMinutesOf(head, "1999-01-04")).toBeNull();
   });
 });

@@ -13,7 +13,7 @@ import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { lastDoneFor, lastDoneFromExport, LAST_DONE_KEPT } from "./last-done";
 import { coachSessionOf } from "./done-detail";
-import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, usualTrainingDays } from "./layout-lived";
+import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import { doneBeforeOf } from "./done-before";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
@@ -28,7 +28,7 @@ import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailabl
 import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
-import { changesOf, keptWhyOf, weekAccountOf } from "./week-account";
+import { keptWhyOf, weekAccountOf } from "./week-account";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 export type WeekRequestDeps = {
@@ -97,7 +97,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const basis = weekBasisOf(head);
   // What the week is and what became of what the season asked for it, from the plan as it stands: the coach is told it to explain the week, and the card keeps the week's kind with the event.
   const account = weekAccountOf(head, weekStart);
-  const explain = account !== null && (account.kind !== "build" || changesOf(account).length > 0);
+  const explain = account !== null && account.kind !== "build";
 
   let kept: StoredWeekProposal[];
   try {
@@ -182,7 +182,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake) } } : {}),
       ...(swimPlan ? { swimPlan } : {}),
-      program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart), soFar, lastWeek, conversation,
+      program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart),
+      usualSessions: usualSessionsOf(sessions, weekStart, { recordEnds: garminEndsOn }), soFar, lastWeek, conversation,
       recent: recentFacts(history, weekStart, today), ...(athlete.progress ? { progress: athlete.progress } : {}),
       lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
       ...(underWay ? { block: underWay } : newBlock.length > 0 ? { newBlock } : {}),

@@ -248,13 +248,13 @@ export const weekWhyFixture: KeptWhy = {
   event: { name: "HYROX Mens Doubles Open", date: "2026-12-06", inWeek: true },
 };
 const WHY_REASONS = [
-  "Your race is on Sunday, so this week is lighter and sharper: the sessions get shorter and you arrive fresh.",
-  "Your lifts are two shorter sessions. I'd planned a bigger week, but you trained 131 minutes last week, so I'm not taking you straight back up to a full one. The class and your Runna runs stay as they are.",
-  "Swimming is 55 minutes rather than the 80 I wanted, for the same reason.",
+  "Your race is on Sunday, so this week is lighter and sharper: shorter sessions, and you arrive fresh.",
+  "Thursday is your lower-body lift, with the single-leg RDLs your physio gave you inside it, since you already lifted on Monday.",
+  "Your Runna runs and the class stay as they are, and the swim is easy so your legs are fresh for Saturday.",
 ];
 
 export const weekLayoutFixture = (status: WeekLayoutView["status"] = "open", held = false, swimPlan = false, block = false, why = false): WeekLayoutView =>
-  weekLayoutView(why ? { ...weekLayout(held, swimPlan), reasons: WHY_REASONS } : weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, planned: 360, schedule: { today: TODAY }, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}), ...(why ? { why: weekWhyFixture } : {}), ...(swimPlan ? { swim: swimPlanFixture(status === "accepted" ? "accepted" : "open") } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
+  weekLayoutView(why ? { ...weekLayout(held, swimPlan), reasons: WHY_REASONS } : weekLayout(held, swimPlan), { warnings: held ? [] : WEEK_WARNINGS, unmatched: [], lastDone: weekLastDone, today: TODAY, ...(held ? { toldRuns } : {}), ...(block ? { block: weekBlock } : {}), ...(why ? { why: weekWhyFixture } : {}), ...(swimPlan ? { swim: swimPlanFixture(status === "accepted" ? "accepted" : "open") } : {}) }, status, day, (slug) => MOVEMENT_NAMES[slug]);
 
 /** What accepting the week asks first: a program it would replace, and a session already planned on one of its days. */
 export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {

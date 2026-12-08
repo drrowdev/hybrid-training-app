@@ -31,7 +31,7 @@ type State = {
   planning: boolean;
 };
 
-const OK = { tone: "ok" as const, text: "Week of 16 Nov" };
+const OK = { tone: "ok" as const, text: "Last note: week of 16 Nov" };
 const unavailable = async (): Promise<void> => { throw new Error("Actions are unavailable in this fixture."); };
 const indices = { pages: [], movements: [], blocks: [], sessions: [], events: [] };
 

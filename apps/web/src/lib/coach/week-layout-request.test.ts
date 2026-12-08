@@ -146,18 +146,18 @@ describe("laying out the coming week on request", () => {
     expect(kept!.why!.kind).toBe("taper");
   });
 
-  it("tells the coach what kind of week it is, the athlete's usual week, and where the week has less than the season asked for, and asks it to say so in plain words without the application's terms or any study", async () => {
-    const { deps, briefOf, calls, store } = await setup();
+  it("tells the coach what kind of week it is and what the athlete usually does of each kind, and asks it to say so in plain words without the application's terms or any study, and gives it nothing of how the season counted the week's minutes", async () => {
+    const { deps, briefOf, calls } = await setup();
     await weekLayoutRequest(deps);
-    const head = headOf((await store.state())!.roadmap!.roadmap);
-    const brief = briefOf().training.week as BriefWeek & { usual?: { basis: string; minutes: Record<string, number> }; changes?: unknown[] };
-    expect(brief.usual).toEqual({ basis: "measured", minutes: expect.objectContaining({ strength: head.skeleton.baseline.strength }) });
+    const brief = briefOf().training.week as BriefWeek & { usual?: unknown; changes?: unknown; usualSessions?: Record<string, unknown> };
+    expect(brief.usualSessions).toMatchObject({ weeksRead: expect.any(Number), strength: { sessionsPerWeek: expect.any(Number), typicalMinutes: expect.any(Number) } });
+    for (const absent of ["usual", "changes"]) expect(brief[absent]).toBeUndefined();
     expect(JSON.stringify(brief)).not.toMatch(/Nielsen|Bosquet|ramp/);
-    expect(calls[0]!.system).toMatch(/Never use the application's words/);
+    expect(calls[0]!.system).toMatch(/Never describe how the week was worked out/);
     expect(calls[0]!.system).toMatch(/no studies, papers or guidelines by name/);
   });
 
-  it("tells the coach where a week has less than the season asked for and refuses an explanation that is missing for it, even in a build week: varying only the recorded changes", async () => {
+  it("does not tell the coach where the season cut a week's minutes, and does not refuse a build week for saying nothing of it: varying only the recorded changes", async () => {
     const withChanges = async (changed: boolean) => {
       const context = await setup({ reply: async () => result(answer({}, [])) });
       const state = (await context.store.state())!;
@@ -166,12 +166,11 @@ describe("laying out the coming week on request", () => {
       await context.store.saveState({ intake, roadmap: { ...state.roadmap!, roadmap: edited }, shared: true });
       return { context, result: await weekLayoutRequest(context.deps) };
     };
-    const plain = await withChanges(false);
-    expect(plain.result.body).toEqual({ kind: "made" });
-    expect((plain.context.briefOf().training.week as BriefWeek)["changes"]).toBeUndefined();
-    const cut = await withChanges(true);
-    expect(cut.result.body).toEqual({ kind: "refused" });
-    expect((cut.context.briefOf().training.week as BriefWeek)["changes"]).toEqual([{ modality: "strength", asked: 400, inPlan: expect.any(Number), because: ["a week may be at most 30% above the larger of the last two weeks"] }]);
+    for (const changed of [false, true]) {
+      const made = await withChanges(changed);
+      expect(made.result.body, String(changed)).toEqual({ kind: "made" });
+      expect((made.context.briefOf().training.week as BriefWeek)["changes"], String(changed)).toBeUndefined();
+    }
   });
 
   it("refuses a layout of a week that is not a plain build week and says nothing of why, and asks again with what was wrong; a build week with nothing changed may say nothing: varying only the week's kind", async () => {
@@ -345,7 +344,7 @@ describe("laying out the coming week on request", () => {
       }
     });
 
-    it("is a week with no swim when the plan covers it and has none left, and the plan's minutes are the week's swimming against the plan's: the shortfall is warned of", async () => {
+    it("is a week with no swim when the plan covers it and has none left, and the plan's swimming minutes are not held against it", async () => {
       const done = withPlan({ start: WEEK, weekdays: [3, 6] });
       const none = { ...done, swim_workouts: [] };
       const context = await setup({ export: none });
@@ -353,9 +352,7 @@ describe("laying out the coming week on request", () => {
       expect(context.briefOf().training.week["swims"]).toEqual({ setBy: "the athlete's swimming plan", sessions: [] });
       const item = itemOf(context.tables);
       expect(swimsIn(item.layout)).toEqual([]);
-      const swimming = item.warnings.filter((line) => /swimming/i.test(line));
-      expect(swimming).toHaveLength(1);
-      shows(swimming[0], 80);
+      expect(item.warnings.filter((line) => /swimming/i.test(line))).toEqual([]);
     });
 
     it("is not a layout when the coach said nothing of its own: the plan's swims alone are refused and paid for, and with a reason they are made", async () => {
@@ -473,16 +470,14 @@ describe("laying out the coming week on request", () => {
     const remaining = answer({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 60)], Fri: [session("run", 45, "hard")], Sat: [session("run", 45, "easy"), session("swim", 40, "easy")] });
     const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => withoutDue((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings);
 
-    it("is read against what is left of the plan's week, so that days that match it with what they did are not warned of", async () => {
+    it("is read against what is left of the plan's week, so that days that match it with what they did are not warned of, and no modality is warned of from the start of the week either", async () => {
       const midweek = await setup({ export: syntheticExport({ asOf: "2027-01-20" }), reply: async () => result(remaining) });
       expect(await weekLayoutRequest(midweek.deps)).toEqual({ status: 200, body: { kind: "made" } });
       expect(warningsOf(midweek.tables)).toEqual([]);
-      // Varying one input: the same days laid out when the week is only beginning are far from the plan's week.
+      // The same days laid out when the week is only beginning: the plan's split by modality is a guide, and none of it is a warning.
       const monday = await setup({ export: syntheticExport({ asOf: "2027-01-18" }), reply: async () => result(remaining) });
       await weekLayoutRequest(monday.deps);
-      const strength = warningsOf(monday.tables).filter((line) => /strength/i.test(line));
-      expect(strength).toHaveLength(1);
-      shows(strength[0], 60, 125);
+      expect(warningsOf(monday.tables).filter((line) => /strength|running|swimming|HYROX/i.test(line))).toEqual([]);
     });
 
     it("keeps with the layout what they did on the days before it, with what each session held, for the card to show, and keeps nothing for a week that has not begun; the coach is given each session with its exercises or its cardio figures", async () => {
@@ -1023,6 +1018,17 @@ describe("bringing the data up to date first", () => {
       const helsinki = await setup({ export: stored("2027-01-17T23:30:00Z") });
       expect(await weekLayoutRequest({ ...helsinki.deps, timezone: "Europe/Helsinki", freshen: async () => { throw new Error("boom"); } })).toMatchObject({ body: { kind: "made" } });
       expect(helsinki.briefOf().garmin).toMatchObject({ endsOn: "2027-01-18" });
+    });
+
+    it("tells the coach what they usually do over the complete weeks the watch's record reaches the end of, and over all of them when the data was brought up to date", async () => {
+      // The record ends on the 13th, in the middle of the week before this one: that week is not complete and is not read as a week of doing nothing.
+      const cut = await setup({ export: stored("2027-01-13T10:00:00Z") });
+      await weekLayoutRequest({ ...cut.deps, freshen: unreachable });
+      const fresh = await setup({ export: stored("2027-01-13T10:00:00Z") });
+      await weekLayoutRequest({ ...fresh.deps, freshen: async () => ({ ok: true as const }) });
+      const weeksRead = (context: typeof cut) => (context.briefOf().training.week as { usualSessions?: { weeksRead: number } }).usualSessions?.weeksRead;
+      expect(weeksRead(cut)).toBeDefined();
+      expect(weeksRead(fresh)).toBe(weeksRead(cut)! + 1);
     });
 
     it("tells the coach nothing of an end when the data was brought up to date, or when nothing from the watch was ever stored, and keeps what it was given otherwise", async () => {
