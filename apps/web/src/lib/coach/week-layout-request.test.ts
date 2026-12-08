@@ -1219,12 +1219,12 @@ describe("what each session of the layout is", () => {
   });
 
   it("warns, and does not refuse, of a load in kilograms the record does not back, and keeps the warning with the layout", async () => {
-    const heavy = week([move("bench-press-flat", "120 kg", { role: "main" }), move("pull-up-overhand", "10 kg", { reps: "8" }), move("leg-press-45", "RIR 2", { reps: "10", restSeconds: 120 })]);
+    const heavy = week([move("bench-press-flat", "180 kg", { role: "main" }), move("pull-up-overhand", "10 kg", { reps: "8" }), move("leg-press-45", "RIR 2", { reps: "10", restSeconds: 120 })]);
     const context = await setup({ export: exported, reply: async () => result(heavy) });
     expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
     const warnings = itemOf(context.tables).warnings;
     expect(warnings.filter((line) => line.includes("kg"))).toEqual([
-      expect.stringMatching(/120.*10 weeks.*87\.5/),
+      expect.stringMatching(/180.*10 weeks.*87\.5/),
       expect.stringMatching(/10 weeks.*10 kg/),
     ]);
   });

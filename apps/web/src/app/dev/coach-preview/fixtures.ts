@@ -348,12 +348,12 @@ export const swimProgressionFixtures = (): { effort: SwimProgressionView; progre
   };
 };
 
-/** A workout told to the coach: equal sets, sets of one load that differ, sets of two loads, bodyweight sets with no load, a heavier last set than the record backs, and a ride. */
+/** A workout told to the coach: equal sets, sets of one load that differ, sets of two loads, bodyweight sets with no load, a last set of a slip of the keys (1000 kg for 100), and a ride. */
 export const workoutLog: WorkoutLog = {
   date: "2026-11-24", time: null, title: "Lower body", notes: null,
   exercises: [
     { slug: "back-squat-high-bar", sets: [1, 2, 3].map(() => ({ reps: 5, kg: 100, seconds: null, metres: null, rpe: 8 })) },
-    { slug: "hip-thrust-bb", sets: [8, 8, 6].map((reps, i) => ({ reps, kg: i < 2 ? 100 : 120, seconds: null, metres: null, rpe: null })) },
+    { slug: "hip-thrust-bb", sets: [8, 8, 6].map((reps, i) => ({ reps, kg: i < 2 ? 100 : 1000, seconds: null, metres: null, rpe: null })) },
     { slug: "walking-lunge-db", sets: [1, 2, 3].map(() => ({ reps: 10, kg: 24, seconds: null, metres: null, rpe: null })) },
     { slug: "pull-up-overhand", sets: [5, 5, 4].map((reps) => ({ reps, kg: null, seconds: null, metres: null, rpe: null })) },
   ],

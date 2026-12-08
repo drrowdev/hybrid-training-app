@@ -980,17 +980,18 @@ describe("what each session of a layout is", () => {
       expect(ok(lift(padded([bench({ load: "RIR 2" })]))).warnings.filter((line) => line.includes("Monday"))).toEqual([]);
     });
 
-    it("says that a load in kilograms has nothing logged behind it, or is more than a tenth over the heaviest set logged, and each says it has no source; it varies with the record and with nothing else", () => {
+    it("says that a load in kilograms has nothing logged behind it, or is more than double the heaviest set logged, and each says it has no source; it varies with the record and with nothing else", () => {
       const days = lift(padded([bench({ load: "91 kg" })]));
       const at = (load: string, heaviestKg: number) => warned(lift(padded([bench({ load })])), { lastDone: { "bench-press-flat": { ...done["bench-press-flat"], heaviestKg } } });
       // No record given: nothing is read against it.
       expect(warned(days)).toEqual([]);
       // A record with no sets of the movement.
       expect(warned(days, { lastDone: {} })).toEqual([expect.stringMatching(/Bench.*10 weeks.*91/)]);
-      // Over a tenth above the heaviest it is, and at exactly a tenth it is not.
-      expect(warned(days, { lastDone: done })).toEqual([expect.stringMatching(/Bench.*91.*10 weeks.*82/)]);
-      expect(at("110 kg", 100)).toEqual([]);
-      expect(at("111 kg", 100)).toHaveLength(1);
+      // Over double the heaviest it is, and at exactly double it is not: a step up is not warned of.
+      expect(warned(lift(padded([bench({ load: "170 kg" })])), { lastDone: done })).toEqual([expect.stringMatching(/Bench.*170.*10 weeks.*82/)]);
+      expect(warned(days, { lastDone: done })).toEqual([]);
+      expect(at("200 kg", 100)).toEqual([]);
+      expect(at("201 kg", 100)).toHaveLength(1);
       expect(at("91 kg", 91)).toEqual([]);
       // A load that is not in kilograms is not asked of the record, and a movement is told once however often it is used.
       expect(warned(lift(padded([bench({ load: "RIR 2" })])), { lastDone: {} })).toEqual([]);

@@ -251,18 +251,20 @@ describe("a load the record does not back (DC-K4: a warning, never a block)", ()
     return checked.ok ? checked.warnings : null;
   };
 
-  it("warns of a load more than a tenth over the heaviest set logged, with both figures, and not at the tenth or below it", () => {
-    const [warning, ...more] = warnings(111)!;
+  it("warns of a load more than double the heaviest set logged, with both figures, and not at double or below it: a step up on a light lift is not a slip", () => {
+    const [warning, ...more] = warnings(201)!;
     expect(more).toEqual([]);
-    expect(warning).toContain("111 kg");
+    expect(warning).toContain("201 kg");
     expect(warning).toContain("100 kg");
     expect(warning).not.toContain("no source");
-    expect(warnings(110)).toEqual([]);
+    expect(warnings(200)).toEqual([]);
+    expect(warnings(111)).toEqual([]);
     expect(warnings(100)).toEqual([]);
-    // Exactly a tenth over is not over it: 22 kg against a heaviest set of 20.
-    const light: LastDoneMap = { [SQUAT]: { ...RECORD[SQUAT]!, heaviestKg: 20 } };
-    expect(warnings(22, light)).toEqual([]);
-    expect(warnings(22.5, light)).toHaveLength(1);
+    // A hammer curl of 17.5 kg against a heaviest set of 15 is a step up, and 35.5 is not one.
+    const curl: LastDoneMap = { [SQUAT]: { ...RECORD[SQUAT]!, heaviestKg: 15 } };
+    expect(warnings(17.5, curl)).toEqual([]);
+    expect(warnings(30, curl)).toEqual([]);
+    expect(warnings(30.5, curl)).toHaveLength(1);
   });
 
   it("warns of a load that is a slip of the keys, in a record of 100 kg, and still shows it for them to save or leave", () => {
@@ -278,8 +280,8 @@ describe("a load the record does not back (DC-K4: a warning, never a block)", ()
 
   it("says nothing of sets with no load, and takes the heaviest of a movement once", () => {
     expect(warnings(null as unknown as number, {})).toEqual([]);
-    const checked = check(draft({ exercises: [{ name: "squats", slug: SQUAT, sets: [set({ kg: 120, count: 2 }), set({ kg: 130, count: 1 })] }] }));
-    expect(checked).toMatchObject({ ok: true, warnings: [expect.stringContaining("130 kg")] });
+    const checked = check(draft({ exercises: [{ name: "squats", slug: SQUAT, sets: [set({ kg: 220, count: 2 }), set({ kg: 230, count: 1 })] }] }));
+    expect(checked).toMatchObject({ ok: true, warnings: [expect.stringContaining("230 kg")] });
     expect(checked.ok && checked.warnings).toHaveLength(1);
   });
 

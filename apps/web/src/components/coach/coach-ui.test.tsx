@@ -875,7 +875,7 @@ describe("WorkoutLogCard", () => {
   it("shows what the checks said as a warning line, and each of them", () => {
     const html = card();
     expect(count(html, 'data-testid="coach-log-warning"')).toBe(1);
-    expect(html).toMatch(/data-testid="coach-log-warning"[\s\S]*?120 kg/);
+    expect(html).toMatch(/data-testid="coach-log-warning"[\s\S]*?1000 kg/);
   });
 
   it("offers Save and Not now while it is open, Saved with a tick once it is saved, and nothing once it was dismissed", () => {

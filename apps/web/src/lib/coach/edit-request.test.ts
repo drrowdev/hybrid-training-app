@@ -67,7 +67,7 @@ describe("changing a workout card before it is saved", () => {
     const slip = await editRequest(deps(), { proposalId: first.proposalId, edit: { ...same(), exercises: [[set({ kg: 1000 }), set(), set()]] } });
     const shown = await store.logProposal(String(slip.body["proposalId"]));
     expect(shown?.warnings).toHaveLength(1);
-    expect(shown?.warnings[0]).toMatch(/1000 kg, over 10% above the heaviest set logged in 10 weeks, 100 kg/);
+    expect(shown?.warnings[0]).toMatch(/1000 kg is more than double the heaviest you've logged in the last 10 weeks \(100 kg\)/);
     const fixed = await editRequest(deps(), { proposalId: String(slip.body["proposalId"]), edit: { ...same(), exercises: [[set({ kg: 105 }), set(), set()]] } });
     expect((await store.logProposal(String(fixed.body["proposalId"])))?.warnings).toEqual([]);
   });
