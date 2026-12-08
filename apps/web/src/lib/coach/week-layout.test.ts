@@ -9,6 +9,7 @@ import { GUIDELINES, type HistorySession } from "./plan-guidelines";
 import type { ModalityProgress } from "./modality-progress";
 import { addDaysToYmd } from "../dates";
 import { seedCatalog } from "./seed-catalog";
+import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { weekLayout, weekLayoutFixture } from "@/app/dev/coach-preview/fixtures";
 
 const WEEK = "2027-01-18";
@@ -1060,6 +1061,16 @@ describe("what each session of a layout is", () => {
       expect(layoutFits(stored(), noPlanAbsence, { avoid: [{ ...told.avoid[0]!, from: "2027-01-20" }] }, WEEK, catalog)).toBe(true);
       // The days that have gone by are not held against it.
       expect(layoutFits(stored(), noPlanAbsence, told, "2027-01-19", catalog)).toBe(true);
+    });
+
+    it("no longer fits when an injury on their list in the app loads what a session uses, and does when the list holds none, or only an injury that is resolved (DC-V1)", () => {
+      const injury = (over: Record<string, unknown> = {}) => ({ id: "6f1c2a40-5d9e-4a51-9c7e-0b8a1f2d3c4e", region: "knee", kind: "strain", severity: "moderate", affected_muscles: ["quads"], resolved_at: null, ...over });
+      const listed = (...rows: Record<string, unknown>[]) => avoidFromInjuries(activeInjuriesOf({ limitations: rows }));
+      expect(layoutFits(stored(), noPlanAbsence, {}, WEEK, catalog, listed())).toBe(true);
+      expect(layoutFits(stored(), noPlanAbsence, {}, WEEK, catalog, listed(injury()))).toBe(false);
+      expect(layoutFits(stored(), noPlanAbsence, {}, WEEK, catalog, listed(injury({ resolved_at: "2027-01-10T00:00:00Z" })))).toBe(true);
+      // The days that have gone by are not held against it.
+      expect(layoutFits(stored(), noPlanAbsence, {}, "2027-01-19", catalog, listed(injury()))).toBe(true);
     });
 
     it("does not need the detail again when it is read for a fit: a layout whose detail was lost still fits", () => {

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
+import { injuryWriter } from "@/lib/coach/injury-writer";
 import { courseSwimActions, swimWriter } from "@/lib/coach/swim-writer";
 import { undoRequest } from "@/lib/coach/undo-request";
 import { weekWriter } from "@/lib/coach/week-writer";
@@ -33,6 +34,7 @@ export async function POST(request: Request) {
       form.set("id", id);
       return (await deleteSession(form)).ok;
     },
+    injuries: injuryWriter(own, user.id),
     ...(writing ? {
       weeks: weekWriter(own, user.id),
       swims: swimWriter(own, user.id, courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse, archive: (planId, revision) => changeSwimPlanStatus(planId, revision, "archived") })),

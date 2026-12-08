@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { headOf, type AcceptedRoadmap, type Revision } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
 import { roadmap } from "./reply-fixtures";
-import { heldKey, MAX_UNDO_CHARS, readUndoPlan, undoneState, undoPlanOf, type Held } from "./undo";
+import { changesState, heldKey, MAX_UNDO_CHARS, readUndoPlan, undoneState, undoPlanOf, type Held } from "./undo";
 
 const next = (state: RoadmapState, id: string, over: Partial<Revision> = {}): RoadmapState => {
   const head = headOf(state.roadmap);
@@ -16,6 +16,19 @@ describe("putting back a change the athlete applied", () => {
   it("has nothing to put back when nothing moved", () => {
     expect(undoPlanOf(before, { intake: { ...before.intake }, roadmap })).toBeNull();
     expect(undoPlanOf({ intake: { limits: { a: 1, b: [1, { c: 2, d: 3 }] } }, roadmap }, { intake: { limits: { b: [1, { d: 3, c: 2 }], a: 1 } }, roadmap })).toBeNull();
+  });
+
+  it("is kept for what a change did to the injuries list even when nothing it told the coach moved, and is read back as it was kept; a damaged one is not read", () => {
+    const limitations = { created: [{ id: "a", sig: "s" }], severity: [{ id: "b", was: "moderate", now: "mild" }], resolved: ["c"] };
+    const plan = undoPlanOf(before, { intake: { ...before.intake }, roadmap }, limitations)!;
+    expect(plan).toMatchObject({ set: {}, remove: [], season: null, limitations });
+    expect(readUndoPlan(JSON.parse(JSON.stringify(plan)))).toEqual(plan);
+    expect(undoPlanOf(before, { intake: { ...before.intake }, roadmap }, { created: [], severity: [], resolved: [] })).toBeNull();
+    expect(changesState(plan)).toBe(false);
+    expect(changesState(undoPlanOf(before, { intake: { goals: before.intake["goals"] }, roadmap }, limitations)!)).toBe(true);
+    for (const damaged of [{ created: "a", severity: [], resolved: [] }, { created: ["a"], severity: [], resolved: [] }, { created: [{ id: "a" }], severity: [], resolved: [] }, { created: [], severity: [{ id: "b" }], resolved: [] }, { created: [], severity: {}, resolved: [] }, "none"]) {
+      expect(readUndoPlan({ ...JSON.parse(JSON.stringify(plan)), limitations: damaged })).toBeNull();
+    }
   });
 
   it("is a change when a list is in another order, and when a fact was taken away", () => {

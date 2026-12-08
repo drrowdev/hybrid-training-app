@@ -13,6 +13,7 @@ import {
 } from "@/lib/planner/remaining-sessions";
 import { buildLimitationResponse, buildSelectedUpdates } from "./response";
 import { recordLimitationAdjustments } from "./record-adjustments";
+import { insertLimitation, setLimitationResolved } from "./write";
 import { getUserTimezone } from "@/lib/planner/queries";
 import { REGIONS, resolveRegion } from "./region";
 import {
@@ -154,49 +155,12 @@ export async function createLimitation(
   } = await getAuthUser();
   if (!user) redirect("/login");
 
-  const region = resolveRegion(
-    parsed.data.region,
-    parsed.data.affectedMuscles,
-  );
-
-  const { data, error } = await supabase
-    .from("limitations")
-    .insert({
-      user_id: user.id,
-      kind: parsed.data.kind,
-      severity: parsed.data.severity,
-      region,
-      affected_muscles: parsed.data.affectedMuscles,
-      affected_movement_ids: parsed.data.affectedMovementIds,
-      allowed_movement_ids: parsed.data.allowedMovementIds,
-      affected_side: parsed.data.affectedSide,
-      notes: parsed.data.notes ?? null,
-    })
-    .select("id")
-    .single();
-
-  if (error || !data) {
-    return { ok: false, error: error?.message ?? "Insert failed" };
-  }
-
-  // Append-only audit row for the lifecycle timeline (migration 0070).
-  // Best-effort: if the events insert fails we still return ok so the
-  // limitation isn't orphaned UX-wise. Errors are logged for ops.
-  const eventInsert = await supabase.from("limitation_events").insert({
-    limitation_id: data.id,
-    user_id: user.id,
-    kind: "started",
-  });
-  if (eventInsert.error) {
-    console.warn(
-      "[limitations] started-event insert failed",
-      eventInsert.error.message,
-    );
-  }
+  const made = await insertLimitation(supabase, user.id, parsed.data);
+  if (!made.ok) return { ok: false, error: made.error };
 
   revalidatePath("/app");
   revalidatePath("/app/recovery/injuries");
-  return { ok: true, id: data.id };
+  return { ok: true, id: made.id };
 }
 
 export async function updateLimitation(
@@ -284,38 +248,8 @@ export async function resolveLimitationById(
   } = await getAuthUser();
   if (!user) redirect("/login");
 
-  const { data: existing, error: readErr } = await supabase
-    .from("limitations")
-    .select("id, resolved_at")
-    .eq("id", id)
-    .maybeSingle();
-  if (readErr) return { ok: false, error: readErr.message };
-  if (!existing) return { ok: false, error: "Not found" };
-  if (existing.resolved_at !== null) {
-    // Idempotent — already resolved, no-op.
-    return { ok: true, id };
-  }
-
-  const now = new Date().toISOString();
-  const { error } = await supabase
-    .from("limitations")
-    .update({ resolved_at: now })
-    .eq("id", id);
-  if (error) return { ok: false, error: error.message };
-
-  const eventInsert = await supabase.from("limitation_events").insert({
-    limitation_id: id,
-    user_id: user.id,
-    kind: "resolved",
-    occurred_at: now,
-    note: note ?? null,
-  });
-  if (eventInsert.error) {
-    console.warn(
-      "[limitations] resolved-event insert failed",
-      eventInsert.error.message,
-    );
-  }
+  const done = await setLimitationResolved(supabase, user.id, id, true, note);
+  if (!done.ok) return { ok: false, error: done.error };
 
   revalidatePath("/app");
   revalidatePath("/app/recovery/injuries");
@@ -339,38 +273,8 @@ export async function reopenLimitationById(
   } = await getAuthUser();
   if (!user) redirect("/login");
 
-  const { data: existing, error: readErr } = await supabase
-    .from("limitations")
-    .select("id, resolved_at")
-    .eq("id", id)
-    .maybeSingle();
-  if (readErr) return { ok: false, error: readErr.message };
-  if (!existing) return { ok: false, error: "Not found" };
-  if (existing.resolved_at === null) {
-    // Idempotent — already active, no-op.
-    return { ok: true, id };
-  }
-
-  const now = new Date().toISOString();
-  const { error } = await supabase
-    .from("limitations")
-    .update({ resolved_at: null })
-    .eq("id", id);
-  if (error) return { ok: false, error: error.message };
-
-  const eventInsert = await supabase.from("limitation_events").insert({
-    limitation_id: id,
-    user_id: user.id,
-    kind: "reopened",
-    occurred_at: now,
-    note: note ?? null,
-  });
-  if (eventInsert.error) {
-    console.warn(
-      "[limitations] reopened-event insert failed",
-      eventInsert.error.message,
-    );
-  }
+  const done = await setLimitationResolved(supabase, user.id, id, false, note);
+  if (!done.ok) return { ok: false, error: done.error };
 
   revalidatePath("/app");
   revalidatePath("/app/recovery/injuries");

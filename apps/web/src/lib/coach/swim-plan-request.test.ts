@@ -781,6 +781,31 @@ describe("setting up a swimming plan on request", () => {
     expect(itemOf(fifty.tables).plan!.form).toMatchObject({ pool: "50m" });
   });
 
+  it("is made for the pool the athlete said they swim in, when the watch has none or records another from before they said it, and for the watch's pool when it recorded a swim after they said it: varying only what they said (DC-K4)", async () => {
+    const stated = (lengthM: number, reportedOn: string, over: Record<string, unknown> = {}) => ({ ...said(...KNOWN), swimming: { pool: { value: `${lengthM} m`, lengthM, provenance: "reported", reportedOn, ...over } } });
+    const old = { ...raw, garmin_activities: (raw["garmin_activities"] as Record<string, unknown>[]).filter((activity) => !String(activity["sport"]).includes("swim")) };
+    const poolOf = (made: Awaited<ReturnType<typeof setup>>) => ({ form: itemOf(made.tables).plan!.form, fact: itemOf(made.tables).plan!.setup.find((entry) => entry.label === "Pool") });
+    // No pool swim on the watch: without what they said there is no pool, and with it the plan is for that pool.
+    expect(await swimPlanRequest((await setup({ export: old })).deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "no_pool" } });
+    const none = await setup({ intake: stated(25, "2027-01-17"), export: old });
+    expect(await swimPlanRequest(none.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(poolOf(none)).toMatchObject({ form: { pool: "25m" }, fact: { value: "25 m", basis: "stated" } });
+    // The watch recorded 50 m on the 12th. They said 25 m on the 17th: the plan is for 25 m, and without what they said it is for 50 m.
+    const said25 = await setup({ intake: stated(25, "2027-01-17"), export: pool(5000) });
+    expect(await swimPlanRequest(said25.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(poolOf(said25)).toMatchObject({ form: { pool: "25m" }, fact: { value: "25 m", basis: "stated" } });
+    const unsaid = await setup({ export: pool(5000) });
+    await swimPlanRequest(unsaid.deps);
+    expect(poolOf(unsaid)).toMatchObject({ form: { pool: "50m" }, fact: { value: "50 m", basis: "record" } });
+    // What they said begins on a day: the watch's 50 m swim on the 12th is after the 10th, so it is later than what they said.
+    const later = await setup({ intake: stated(25, "2027-01-10"), export: pool(5000) });
+    await swimPlanRequest(later.deps);
+    expect(poolOf(later)).toMatchObject({ form: { pool: "50m" }, fact: { basis: "record" } });
+    const ahead = await setup({ intake: stated(25, "2027-01-10", { from: "2027-02-01" }), export: pool(5000) });
+    await swimPlanRequest(ahead.deps);
+    expect(poolOf(ahead)).toMatchObject({ form: { pool: "50m" }, fact: { basis: "record" } });
+  });
+
   it("is made for the week in progress when an earlier note moved the plan past it: the plan is brought back to that week first, and its first week is the plan's first", async () => {
     const week = syntheticExport({ asOf: "2027-01-25" });
     const swum = { garmin_activity_id: 7001, started_at: "2027-01-23T07:00:00Z", sport: "lap_swimming", duration_s: 2400, distance_m: 1500, summary: { poolLength: 2500, movingDuration: 1900 } };

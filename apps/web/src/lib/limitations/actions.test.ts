@@ -36,13 +36,21 @@ describe("limitationFormSchema", () => {
     expect(r.success).toBe(false);
   });
 
-  it("requires at least one muscle or movement", () => {
+  it("requires a muscle, a movement or a region", () => {
     const r = limitationFormSchema.safeParse({
       ...base,
       affectedMuscles: [],
       affectedMovementIds: [],
     });
     expect(r.success).toBe(false);
+    expect(r.success === false && r.error.issues[0]?.message).toBe("Pick a muscle, a movement or a region");
+  });
+
+  it("accepts a region with no muscle or movement, as an injury in a joint is, and not a region left out or cleared", () => {
+    const joint = { ...base, affectedMuscles: [], affectedMovementIds: [] };
+    expect(limitationFormSchema.safeParse({ ...joint, region: "knee" }).success).toBe(true);
+    expect(limitationFormSchema.safeParse({ ...joint, region: null }).success).toBe(false);
+    expect(limitationFormSchema.safeParse({ ...joint, region: undefined }).success).toBe(false);
   });
 
   it("accepts movement-only selections", () => {

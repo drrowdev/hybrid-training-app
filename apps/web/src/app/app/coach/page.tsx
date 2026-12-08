@@ -19,6 +19,7 @@ import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
 import { sharedSeedCatalog } from "@/lib/coach/seed-catalog";
 import { toldRunsOf } from "@/lib/coach/told-runs";
 import { layoutConflicts, layoutFits } from "@/lib/coach/week-layout";
+import { activeInjuriesOf, avoidFromInjuries } from "@/lib/coach/injuries";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
 
 export default async function CoachRoute() {
@@ -77,6 +78,9 @@ export default async function CoachRoute() {
 
   const catalog = sharedSeedCatalog();
   const names = new Map(catalog.map((entry) => [entry.slug, entry.displayName]));
+  // The injuries on their list in the app: a layout open for a week that loads one is no longer one that fits. A list that cannot be read holds nothing against it.
+  const injuriesRead = await supabase.from("limitations").select("id, region, kind, severity, affected_side, affected_muscles, started_at, resolved_at").eq("user_id", user.id).is("resolved_at", null);
+  const injuryTriggers = injuriesRead.error ? [] : avoidFromInjuries(activeInjuriesOf({ limitations: injuriesRead.data }));
   const model = coachPageOf({
     state: { roadmap: state?.roadmap ?? null, shared: state?.shared ?? false },
     notes,
@@ -96,7 +100,7 @@ export default async function CoachRoute() {
     swimResults,
     swimProgression,
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
-    weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog) : true),
+    weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog, injuryTriggers) : true),
     weekConflicts: (layout) => (state?.roadmap ? layoutConflicts(layout, headOf(state.roadmap.roadmap), state.intake, today) : []),
     movementName: (slug) => names.get(slug),
     toldRuns: state ? toldRunsOf(state.intake) : [],

@@ -150,6 +150,7 @@ function shareLimitation(trigger: Trigger, identity: readonly string[]): Trigger
   if (trigger.patterns) shared.patterns = strings(trigger.patterns, identity);
   if (trigger.slugs) shared.slugs = strings(trigger.slugs, identity);
   if (trigger.muscles) shared.muscles = strings(trigger.muscles, identity);
+  if (trigger.regions) shared.regions = strings(trigger.regions, identity);
   if (trigger.except) shared.except = strings(trigger.except, identity);
   return shared;
 }

@@ -14,6 +14,10 @@ const median = (values: readonly number[]): number | null => {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
 
+/** The lengths in metres a pool is taken to have, and the length of a 25-yard pool as the watch gives it in metres: the swims the coach writes are in whole lengths of a pool in metres. */
+export const POOL_METRES = { min: 10, max: 100 } as const;
+export const YARD_POOL_M = 22.86;
+
 export type SwimWeek = {
   weekStart: string;
   swims: number;
@@ -50,7 +54,7 @@ function poolLengthM(summary: Row): number | null {
   const value = num(summary, "poolLength");
   if (value === null || value <= 0) return null;
   const metres = value >= 100 ? value / 100 : value;
-  return metres >= 10 && metres <= 100 ? Math.round(metres * 10) / 10 : null;
+  return metres >= POOL_METRES.min && metres <= POOL_METRES.max ? Math.round(metres * 10) / 10 : null;
 }
 
 function swims(raw: Record<string, unknown>, rules: readonly WatchRule[] | undefined, from: string, until: string): Swim[] {
@@ -127,13 +131,44 @@ export function swimFromExport(raw: Record<string, unknown>, rules?: readonly Wa
   return { weeks, pace };
 }
 
-/** The pool the athlete swims in now: the pool of the latest pool swim that recorded its length, in metres. Null when no pool swim did. */
-export function currentPoolFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[]): number | null {
+/** The latest pool swim that recorded its length, with the day it was on. Null when no pool swim in the weeks did. */
+function latestPoolSwim(raw: Record<string, unknown>, rules?: readonly WatchRule[]): { date: string; poolLengthM: number } | null {
   const today = exportDay(raw);
   if (!today) return null;
   const from = addDaysToYmd(mondayOfYmd(today), -EFFORT_WEEKS * 7);
   const latest = swims(raw, rules, from, today).filter((swim) => !swim.open && swim.poolLengthM !== null).sort((a, b) => b.at - a.at)[0];
-  return latest?.poolLengthM ?? null;
+  return latest ? { date: latest.date, poolLengthM: latest.poolLengthM! } : null;
+}
+
+/** The pool the athlete swims in now: the pool of the latest pool swim that recorded its length, in metres. Null when no pool swim did. */
+export function currentPoolFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[]): number | null {
+  return latestPoolSwim(raw, rules)?.poolLengthM ?? null;
+}
+
+/**
+ * The pool the athlete said they swim in, in metres, the day it holds from (the day they said it when they gave none), and the first day a swim of the watch's is later than what they said: the day they gave, or the day after they said it,
+ * since a swim on the day they said it was most likely before they did. Only when `swimming.pool` is their own report of a length.
+ */
+export function statedPoolFromIntake(intake: Record<string, unknown>): { poolM: number; from: string; laterFrom: string } | null {
+  const swimming = isRow(intake["swimming"]) ? intake["swimming"] : {};
+  const pool = swimming["pool"];
+  if (!isRow(pool) || pool["provenance"] !== "reported" || typeof pool["lengthM"] !== "number" || !Number.isFinite(pool["lengthM"])) return null;
+  const given = typeof pool["from"] === "string" ? pool["from"] : null;
+  const said = typeof pool["reportedOn"] === "string" ? pool["reportedOn"] : null;
+  if (!given && !said) return null;
+  return { poolM: pool["lengthM"], from: (given ?? said)!, laterFrom: given ?? addDaysToYmd(said!, 1) };
+}
+
+/**
+ * The pool swims are written for: the one the athlete said they swim in, from the day they said it holds. A pool swim the watch recorded after what they said, in another length, is later than what they said, and is the pool instead.
+ * With nothing said, it is the watch's. Null when neither gives one.
+ */
+export function poolToPlanFor(raw: Record<string, unknown>, intake: Record<string, unknown>, rules?: readonly WatchRule[]): { poolM: number; basis: "stated" | "record" } | null {
+  const today = exportDay(raw);
+  const stated = statedPoolFromIntake(intake);
+  const latest = latestPoolSwim(raw, rules);
+  if (stated && today && stated.from <= today && !(latest && latest.date >= stated.laterFrom && latest.poolLengthM !== stated.poolM)) return { poolM: stated.poolM, basis: "stated" };
+  return latest ? { poolM: latest.poolLengthM, basis: "record" } : null;
 }
 
 /**

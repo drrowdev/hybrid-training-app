@@ -509,7 +509,8 @@ describe("accepting the coach's layout of a week", () => {
     expect(JSON.stringify([tables["coach_state"], tables["coach_runs"], tables["coach_memory"]])).toBe(before);
     expect(Object.keys(tables).sort()).toEqual(["coach_memory", "coach_proposals", "coach_runs", "coach_state"]);
     expect(ask).not.toHaveBeenCalled();
-    expect(readExport).not.toHaveBeenCalled();
+    // The export is read once, for the injuries on their list that the layout is held against.
+    expect(readExport).toHaveBeenCalledTimes(1);
   });
 
   it("is accepted once: asked again it is already decided", async () => {
@@ -657,6 +658,27 @@ describe("accepting the coach's layout of a week", () => {
     expect(await applyRequest(told.deps, { proposalId: told.proposalId })).toEqual({ status: 200, body: { kind: "stale", reason: "stated" } });
     const untold = await laidOutSquatting();
     expect(await applyRequest(untold.deps, { proposalId: untold.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+  });
+
+  it("is stale when an injury on their list loads an exercise in it, which is not in what they told the coach, and is accepted when the list holds none or one that is resolved (DC-V1)", async () => {
+    const squatting: WeekLayout = { ...layout, days: { ...layout.days, Mon: [{ modality: "strength", title: "strength session", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "back-squat-high-bar", role: "main", sets: 3, reps: "5", load: "RIR 2", restSeconds: 150 }] }] } };
+    const injury = (over: Record<string, unknown> = {}) => ({ id: "6f1c2a40-5d9e-4a51-9c7e-0b8a1f2d3c4e", region: "knee", kind: "Knee strain", severity: "moderate", affected_muscles: ["quads"], resolved_at: null, ...over });
+    const laidOutWith = async (limitations: Record<string, unknown>[]) => {
+      const context = await setup();
+      const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
+      const { proposalId } = await context.replies.keepWeek({ layout: squatting, basis: `${head}:${WEEK}`, warnings: [], detail: true, costUsd: 0 });
+      const readExport = async () => { const read = await context.deps.readExport(); return read.ok ? { ok: true as const, payload: { ...read.payload, limitations } } : read; };
+      return { ...context, proposalId, deps: { ...context.deps, readExport, today: "2027-01-17" } };
+    };
+    const hurt = await laidOutWith([injury()]);
+    expect(await applyRequest(hurt.deps, { proposalId: hurt.proposalId })).toEqual({ status: 200, body: { kind: "stale", reason: "stated" } });
+    for (const rows of [[], [injury({ resolved_at: "2027-01-10T00:00:00Z" })]]) {
+      const fine = await laidOutWith(rows);
+      expect(await applyRequest(fine.deps, { proposalId: fine.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    }
+    // A list that cannot be read holds nothing against the layout.
+    const unread = await laidOutWith([injury()]);
+    expect(await applyRequest({ ...unread.deps, readExport: async () => ({ ok: false as const }) }, { proposalId: unread.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
   });
 
   it("is not stale for the plan's reason when the plan moved and the athlete's words changed as well: the plan's is the one said", async () => {

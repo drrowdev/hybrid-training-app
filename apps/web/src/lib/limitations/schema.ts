@@ -46,9 +46,9 @@ export const limitationFormSchema = z
     notes: z.string().trim().max(2000).optional().nullable(),
   })
   .refine(
-    (v) => v.affectedMuscles.length > 0 || v.affectedMovementIds.length > 0,
+    (v) => v.affectedMuscles.length > 0 || v.affectedMovementIds.length > 0 || (v.region !== null && v.region !== undefined),
     {
-      message: "Pick at least one muscle or one movement",
+      message: "Pick a muscle, a movement or a region",
       path: ["affectedMuscles"],
     },
   );

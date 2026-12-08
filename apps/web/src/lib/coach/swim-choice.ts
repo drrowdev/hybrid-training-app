@@ -284,11 +284,11 @@ export function formDataOf(form: SwimForm, extra: Record<string, string> = {}): 
 }
 
 /** The setup the card says, one line to a fact with what it rests on. */
-export function setupFactsOf(facts: CompleteSwimFacts, label: (metres: number) => string): SwimSetupFact[] {
+export function setupFactsOf(facts: CompleteSwimFacts, label: (metres: number) => string, poolBasis: SwimFactBasis = "record"): SwimSetupFact[] {
   const strokeLabel = (stroke: SwimStroke) => stroke.charAt(0).toUpperCase() + stroke.slice(1);
   const equipmentLabel = (item: SwimEquipment) => (item === "pull_buoy" ? "Pull buoy" : item.charAt(0).toUpperCase() + item.slice(1));
   return [
-    { label: "Pool", value: label(facts.poolM), basis: "record" },
+    { label: "Pool", value: label(facts.poolM), basis: poolBasis },
     { label: "Without stopping", value: `${facts.comfortableMetres.value} m`, basis: "stated", from: facts.comfortableMetres.from },
     { label: "Strokes", value: facts.strokes.value.map(strokeLabel).join(", "), basis: facts.strokes.basis, ...(facts.strokes.from ? { from: facts.strokes.from } : {}) },
     { label: "Equipment", value: facts.equipment.value.length > 0 ? facts.equipment.value.map(equipmentLabel).join(", ") : "None", basis: facts.equipment.basis, ...(facts.equipment.from ? { from: facts.equipment.from } : {}) },

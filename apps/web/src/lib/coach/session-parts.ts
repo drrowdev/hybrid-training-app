@@ -206,7 +206,7 @@ export function checkSessionPartsOf(
   for (const slug of slugsOf(read.parts)) {
     const entry = bySlug.get(slug);
     if (!entry) continue;
-    const hit = triggeredBy({ slug, pattern: entry.pattern, ...(entry.primaryRegion ? { primaryRegion: entry.primaryRegion } : {}),
+    const hit = triggeredBy({ slug, pattern: entry.pattern, ...(entry.primaryRegion ? { primaryRegion: entry.primaryRegion } : {}), ...(entry.secondaryRegions ? { secondaryRegions: entry.secondaryRegions } : {}),
       ...(entry.primaryMuscles ? { primaryMuscles: entry.primaryMuscles } : {}), ...(entry.secondaryMuscles ? { secondaryMuscles: entry.secondaryMuscles } : {}) }, triggers);
     if (hit) add("fail", "limitation", `${slug} matches "${hit.label}".`, slug);
   }

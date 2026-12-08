@@ -172,7 +172,7 @@ export async function buildPersonalExport(
 
   if ([trainingBlocks, plannedSessions, programInstances, programRecommendations, trainingSeasons,
     seasonBlocks, rehabProtocols, programRehabBindings, swimRehabBindings, engineOverrideEvents, sessions, setLogs,
-    coachMemory, coachProposals, garminActivities, garminSyncState]
+    coachMemory, coachProposals, garminActivities, garminSyncState, limitations, limitationEvents]
     .some((result) => result.error)) {
     return { ok: false, status: 503, error: "Program history could not be exported. Try again." };
   }

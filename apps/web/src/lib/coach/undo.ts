@@ -17,7 +17,14 @@ export type UndoPlan = {
   remove: string[];
   season: { head: string; assumptions: string[]; tradeoffs: string[] } | null;
   after: string;
+  /** What the change did to the athlete's injuries list, which is not in what they told the coach. */
+  limitations?: LimitationUndo;
 };
+
+/** What it takes to put back what a change did to the injuries list: the injuries it added (each with a digest of the row as it was written, so that one the athlete has edited since is left), the severity it changed (what it was and what it made it), and the injuries it resolved. */
+export type LimitationUndo = { created: { id: string; sig: string }[]; severity: { id: string; was: string; now: string }[]; resolved: string[] };
+
+const emptyUndo = (undo: LimitationUndo | undefined): boolean => !undo || (undo.created.length === 0 && undo.severity.length === 0 && undo.resolved.length === 0);
 
 /** The most of a plan that is kept: the ledger holds an entry of 16 KB, and a change that does not fit is applied without one. */
 export const MAX_UNDO_CHARS = 12_000;
@@ -32,7 +39,7 @@ const canon = (value: unknown): string => {
 export const heldKey = (held: Held): string => basisOf(held.roadmap ? headOf(held.roadmap.roadmap).id : "none", held.intake);
 
 /** The plan for putting back what a change moved, or null when it moved nothing, moved the season by anything but new revisions after the ones it had, or is too large to keep. */
-export function undoPlanOf(before: Held, after: Held): UndoPlan | null {
+export function undoPlanOf(before: Held, after: Held, limitations?: LimitationUndo): UndoPlan | null {
   const set: Row = {};
   const remove: string[] = [];
   for (const key of new Set([...Object.keys(before.intake), ...Object.keys(after.intake)])) {
@@ -51,8 +58,8 @@ export function undoPlanOf(before: Held, after: Held): UndoPlan | null {
       season = { head: headOf(before.roadmap.roadmap).id, assumptions: before.roadmap.assumptions, tradeoffs: before.roadmap.tradeoffs };
     }
   } else if (before.roadmap !== after.roadmap) return null;
-  if (Object.keys(set).length === 0 && remove.length === 0 && !season) return null;
-  const plan: UndoPlan = { set, remove, season, after: heldKey(after) };
+  if (Object.keys(set).length === 0 && remove.length === 0 && !season && emptyUndo(limitations)) return null;
+  const plan: UndoPlan = { set, remove, season, after: heldKey(after), ...(!emptyUndo(limitations) ? { limitations: limitations! } : {}) };
   return JSON.stringify(plan).length > MAX_UNDO_CHARS ? null : plan;
 }
 
@@ -85,6 +92,9 @@ export function isSealed(key: string | undefined, proposalId: string, plan: Undo
   return given.length === wanted.length && timingSafeEqual(given, wanted);
 }
 
+/** Whether a plan puts anything back in what they told the coach or in the season. */
+export const changesState = (plan: UndoPlan): boolean => Object.keys(plan.set).length > 0 || plan.remove.length > 0 || plan.season !== null;
+
 /** A kept plan read back, or null when it is not one: what is damaged is not undone. */
 export function readUndoPlan(value: unknown): UndoPlan | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
@@ -93,10 +103,35 @@ export function readUndoPlan(value: unknown): UndoPlan | null {
   const remove = strings(kept["remove"]);
   const after = kept["after"];
   if (typeof set !== "object" || set === null || Array.isArray(set) || !remove || typeof after !== "string") return null;
+  const limitations = kept["limitations"] === undefined ? undefined : readLimitationUndo(kept["limitations"]);
+  if (limitations === null) return null;
+  const extra = limitations ? { limitations } : {};
   const seasonKept = kept["season"];
-  if (seasonKept === null) return { set: set as Row, remove, season: null, after };
+  if (seasonKept === null) return { set: set as Row, remove, season: null, after, ...extra };
   if (typeof seasonKept !== "object" || Array.isArray(seasonKept)) return null;
   const { head, assumptions, tradeoffs } = seasonKept as Row;
   const [said, traded] = [strings(assumptions), strings(tradeoffs)];
-  return typeof head === "string" && said && traded ? { set: set as Row, remove, season: { head, assumptions: said, tradeoffs: traded }, after } : null;
+  return typeof head === "string" && said && traded ? { set: set as Row, remove, season: { head, assumptions: said, tradeoffs: traded }, after, ...extra } : null;
+}
+
+function readLimitationUndo(value: unknown): LimitationUndo | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { created, severity, resolved } = value as Row;
+  const closed = strings(resolved);
+  if (!Array.isArray(created) || !closed || !Array.isArray(severity)) return null;
+  const made: LimitationUndo["created"] = [];
+  for (const entry of created) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const { id, sig } = entry as Row;
+    if (typeof id !== "string" || typeof sig !== "string") return null;
+    made.push({ id, sig });
+  }
+  const changed: LimitationUndo["severity"] = [];
+  for (const entry of severity) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const { id, was, now } = entry as Row;
+    if (typeof id !== "string" || typeof was !== "string" || typeof now !== "string") return null;
+    changed.push({ id, was, now });
+  }
+  return { created: made, severity: changed, resolved: closed };
 }

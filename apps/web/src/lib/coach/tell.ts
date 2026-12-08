@@ -1,8 +1,11 @@
 import type { EventKind, EventPriority } from "./events";
+import { parsePoolLengthInput } from "@hta/domain";
+import { injuryKind, injuryName, injuryProblem, isInjuryTell, SEVERITIES, type ActiveInjury, type InjuryTells } from "./injuries";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
 import type { CatalogMovement } from "./session-parts";
+import { POOL_METRES, YARD_POOL_M } from "./swim-facts";
 import { TOLD_RUN_DAYS_AHEAD, TOLD_RUN_DAYS_BACK, TOLD_RUN_KEEP_DAYS, TOLD_RUN_TEXT_MAX, TOLD_RUNS_MAX, toldRunsOf, type ToldRun } from "./told-runs";
 
 type Row = Record<string, unknown>;
@@ -28,7 +31,14 @@ export type Tell =
   | { kind: "clear-unavailable"; modality?: Modality; from: string; until: string }
   /** The runs someone else, or an app, sets for them on days to come, in their words, each on its day. Shown on the week, never planned from. */
   | { kind: "runs"; runs: ToldRun[] }
+  /** The pool they swim in, in metres, from the day they gave, or from the day they said it. */
+  | { kind: "pool"; lengthM: number; from?: string }
+  /** An injury they have, one that is better or worse, or one that has healed: kept on their injuries list in the app. */
+  | InjuryTells
   | { kind: "note"; text: string };
+
+/** A tell that moves nothing the season is worked out from: where they swim, and what is on their injuries list. It is taken in any week. */
+export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || isInjuryTell(tell);
 
 /** What a tell says, in plain words, for the athlete to check before it is kept. */
 export function describeTell(tell: Tell): string {
@@ -46,6 +56,10 @@ export function describeTell(tell: Tell): string {
     case "avoid": return `cannot do ${tell.label}${tell.from ? ` from ${tell.from}` : ""}${tell.until ? ` until ${tell.until}` : ""} (${[...(tell.slugs ?? []), ...(tell.patterns ?? [])].join(", ")})`;
     case "clear-avoid": return `can do ${tell.label} again`;
     case "runs": return `runs set for them: ${tell.runs.map((run) => `${run.date} ${run.text}`).join("; ")}`;
+    case "pool": return `swims in a ${tell.lengthM} m pool${tell.from ? ` from ${tell.from}` : ""}`;
+    case "injury": return `injury: ${injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) })}, ${tell.severity}`;
+    case "injury-change": return `injury ${tell.area ?? tell.id} is ${tell.severity}`;
+    case "injury-resolved": return `injury ${tell.area ?? tell.id} has healed`;
     case "note": return `note: ${tell.text}`;
   }
 }
@@ -79,12 +93,15 @@ const positive = (value: number | undefined, what: string): number | undefined =
   return value;
 };
 
+/** What a tell is checked against that the coach's own record does not hold: the injuries on the athlete's list in the app. */
+export type TellWorld = { injuries: readonly ActiveInjury[] };
+
 /**
  * What the athlete's record says once they have told the coach this. A new thing is reported, dated, and replaces what it contradicts: an event
  * on the same date, the hours a week, a session limit for the same kind and days. Pure: the intake given is not changed. With the movement catalog, what the athlete
  * cannot do is checked against it: a movement that matches nothing is refused, not recorded as something that would never apply.
  */
-export function applyTell(intake: Row, tell: Tell, today: string, catalog?: readonly Pick<CatalogMovement, "slug" | "pattern">[]): Row {
+export function applyTell(intake: Row, tell: Tell, today: string, catalog?: readonly Pick<CatalogMovement, "slug" | "pattern">[], world?: TellWorld): Row {
   const next = structuredClone(intake) as Row;
   const goals: Row = isRow(next["goals"]) ? next["goals"] : {};
   next["goals"] = goals;
@@ -174,6 +191,27 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     } else {
       if (!Number.isFinite(tell.maxMinutes) || tell.maxMinutes < SESSION_MINUTES_RANGE.min || tell.maxMinutes > SESSION_MINUTES_RANGE.max) throw new TellError(`A session limit is between ${SESSION_MINUTES_RANGE.min} and ${SESSION_MINUTES_RANGE.max} minutes.`);
       next["sessionLimits"] = [...kept, { modality: tell.modality, maxMinutes: Math.round(tell.maxMinutes), ...(days.length > 0 && days.length < 7 ? { days } : {}), ...stamp }];
+    }
+  } else if (tell.kind === "pool") {
+    const metres = tell.lengthM;
+    if (!Number.isFinite(metres) || metres < POOL_METRES.min || metres > POOL_METRES.max) throw new TellError(`A pool is from ${POOL_METRES.min} to ${POOL_METRES.max} metres long.`);
+    if (Math.abs(metres - YARD_POOL_M) < 0.15) throw new TellError("The coach can't write swims for a yard pool yet.");
+    if (Math.round(metres * 10) / 10 !== metres || !parsePoolLengthInput(String(metres), "m").ok) throw new TellError("A pool's length is given to one decimal at most, such as 33.3 m.");
+    if (tell.from !== undefined && !isCalendarDay(tell.from)) throw new TellError("The day you start swimming in it is given as YYYY-MM-DD.");
+    next["swimming"] = { ...(isRow(next["swimming"]) ? next["swimming"] : {}), pool: { value: `${metres} m`, lengthM: metres, ...(tell.from ? { from: tell.from } : {}), ...stamp } };
+  } else if (tell.kind === "injury" || tell.kind === "injury-change" || tell.kind === "injury-resolved") {
+    // An injury is kept on the athlete's list in the app, not in what they told the coach: here it is held to what that list takes, and what the coach holds does not change.
+    if (!world) throw new TellError("An injury can't be put on your list from here.");
+    if (tell.kind === "injury") {
+      const problem = injuryProblem(tell, world.injuries);
+      if (problem) throw new TellError(problem);
+    } else {
+      const held = world.injuries.find((injury) => injury.id === tell.id);
+      if (!held) throw new TellError("That injury isn't on your list.");
+      if (tell.kind === "injury-change") {
+        if (!SEVERITIES.includes(tell.severity)) throw new TellError("Say whether it is mild, moderate or severe.");
+        if (held.severity === tell.severity) throw new TellError(`${injuryName(held)} is already ${tell.severity}.`);
+      }
     }
   } else if (tell.kind === "runs") {
     if (tell.runs.length < 1 || tell.runs.length > TOLD_RUNS_MAX) throw new TellError(`Runs are told between 1 and ${TOLD_RUNS_MAX} at a time.`);

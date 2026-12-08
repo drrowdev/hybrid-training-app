@@ -11,6 +11,7 @@ import { withoutCoachsWords } from "./conversation";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { lastDoneFor, lastDoneFromExport, LAST_DONE_KEPT } from "./last-done";
 import { coachSessionOf } from "./done-detail";
 import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, usualSessionsOf, usualTrainingDays } from "./layout-lived";
@@ -108,7 +109,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   // A layout still open for this plan that no longer fits what the athlete has told the coach is no layout for it: it is found stale, and the week is laid out again. So is one made before layouts said what each session is,
   // which cannot be decided on from the days and minutes it has.
   const catalog = sharedSeedCatalog();
-  const unfit = kept.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis && (!entry.detail || !layoutFits(entry.layout, head, state.intake, today, catalog)));
+  const injuryTriggers = avoidFromInjuries(activeInjuriesOf(exported.payload));
+  const unfit = kept.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis && (!entry.detail || !layoutFits(entry.layout, head, state.intake, today, catalog, injuryTriggers)));
   for (const entry of unfit) await deps.replies.decide(entry.id, "stale").catch(() => false);
   const live = kept.filter((entry) => !unfit.includes(entry));
   // A layout still open for a plan that has since moved is no layout for this one, and a declined one is asked for again by the button and not by a schedule. The week's layout is the one the athlete accepted.

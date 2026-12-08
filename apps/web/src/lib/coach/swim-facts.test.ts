@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS } from "./effort-facts";
-import { currentPoolFromExport, recentSwimsFromExport, swimFromExport } from "./swim-facts";
+import { currentPoolFromExport, poolToPlanFor, recentSwimsFromExport, statedPoolFromIntake, swimFromExport } from "./swim-facts";
 
 // A Tuesday: the week of Monday 2026-11-23 has begun and is not a week yet.
 const EXPORTED_AT = "2026-11-24T10:00:00Z";
@@ -40,6 +40,35 @@ describe("the pool the athlete swims in now, from the watch", () => {
     expect(currentPoolFromExport(exportOf([{ day: "2026-08-31", minutes: 40, pool: 2500 }]))).toBe(25);
     expect(currentPoolFromExport({ ...exportOf([{ day: "2026-11-10", minutes: 40, pool: 2500 }]), exported_at: null })).toBeNull();
     expect(currentPoolFromExport(exportOf([]))).toBeNull();
+  });
+});
+
+describe("the pool swims are written for", () => {
+  const swim = (day: string, pool: number) => ({ day, minutes: 40, pool });
+  const stated = (poolM: number, reportedOn: string, over: Record<string, unknown> = {}) => ({ swimming: { pool: { value: `${poolM} m`, lengthM: poolM, provenance: "reported", reportedOn, ...over } } });
+
+  it("is the pool they said they swim in from the day they said it, and the watch's when it has recorded a swim after they said it in another length: one input, the day", () => {
+    const watch = exportOf([swim("2026-11-10", 5000)]);
+    expect(poolToPlanFor(watch, stated(25, "2026-11-20"))).toEqual({ poolM: 25, basis: "stated" });
+    expect(poolToPlanFor(watch, stated(25, "2026-11-10"))).toEqual({ poolM: 25, basis: "stated" });
+    expect(poolToPlanFor(watch, stated(25, "2026-11-09"))).toEqual({ poolM: 50, basis: "record" });
+    expect(poolToPlanFor(watch, stated(50, "2026-11-05"))).toEqual({ poolM: 50, basis: "stated" });
+    // A day they gave is the first day of the pool: a swim on it in another length is after what they said.
+    expect(poolToPlanFor(watch, stated(25, "2026-11-01", { from: "2026-11-10" }))).toEqual({ poolM: 50, basis: "record" });
+  });
+
+  it("is held for the day they gave when it has not come, and is the pool when the watch has none", () => {
+    expect(poolToPlanFor(exportOf([swim("2026-11-10", 5000)]), stated(25, "2026-11-20", { from: "2026-12-01" }))).toEqual({ poolM: 50, basis: "record" });
+    expect(poolToPlanFor(exportOf([]), stated(25, "2026-11-20", { from: "2026-12-01" }))).toBeNull();
+    expect(poolToPlanFor(exportOf([]), stated(25, "2026-11-20"))).toEqual({ poolM: 25, basis: "stated" });
+    expect(poolToPlanFor(exportOf([]), {})).toBeNull();
+  });
+
+  it("is only a pool they reported, as a length: an inferred one or a text with no length is not what they said", () => {
+    expect(statedPoolFromIntake({ swimming: { pool: { value: "25 m", provenance: "inferred" } } })).toBeNull();
+    expect(statedPoolFromIntake({ swimming: { pool: { value: "25 m", provenance: "reported", reportedOn: "2026-11-20" } } })).toBeNull();
+    expect(statedPoolFromIntake(stated(25, "2026-11-20"))).toEqual({ poolM: 25, from: "2026-11-20", laterFrom: "2026-11-21" });
+    expect(statedPoolFromIntake(stated(25, "2026-11-20", { from: "2026-12-01" }))).toEqual({ poolM: 25, from: "2026-12-01", laterFrom: "2026-12-01" });
   });
 });
 

@@ -2,6 +2,7 @@ export type MovementFacts = {
   slug: string;
   pattern: string;
   primaryRegion?: string;
+  secondaryRegions?: readonly string[];
   primaryMuscles?: readonly string[];
   secondaryMuscles?: readonly string[];
 };
@@ -17,6 +18,8 @@ export type Trigger = {
   /** Substrings of a movement slug. */
   slugs?: readonly string[];
   muscles?: readonly string[];
+  /** Regions of the body, as the app's injuries list has them: a movement that loads one as its main region or a secondary one. */
+  regions?: readonly string[];
   /** Slugs vouched for as safe despite matching, such as a variant with a fixed depth stop. */
   except?: readonly string[];
 };
@@ -28,7 +31,8 @@ export function triggeredBy(movement: MovementFacts, triggers: readonly Trigger[
       trigger.patterns?.includes(movement.pattern) ||
       trigger.slugs?.some((part) => movement.slug.includes(part)) ||
       trigger.muscles?.some((muscle) =>
-        movement.primaryMuscles?.includes(muscle) || movement.secondaryMuscles?.includes(muscle));
+        movement.primaryMuscles?.includes(muscle) || movement.secondaryMuscles?.includes(muscle)) ||
+      trigger.regions?.some((region) => movement.primaryRegion === region || movement.secondaryRegions?.includes(region));
     if (hit) return trigger;
   }
   return null;

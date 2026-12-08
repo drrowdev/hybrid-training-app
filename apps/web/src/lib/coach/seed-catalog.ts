@@ -9,6 +9,7 @@ export function seedCatalog(): CatalogMovement[] {
     modality: authoredCardioModality((movement.metadata as { modality?: unknown } | undefined)?.modality),
     ...(movement.equipment ? { equipment: movement.equipment } : {}),
     ...(movement.primaryRegion ? { primaryRegion: movement.primaryRegion } : {}),
+    ...(movement.secondaryRegions ? { secondaryRegions: movement.secondaryRegions as readonly string[] } : {}),
     ...(movement.primaryMuscles ? { primaryMuscles: movement.primaryMuscles } : {}),
     ...(movement.secondaryMuscles ? { secondaryMuscles: movement.secondaryMuscles } : {}),
   }));

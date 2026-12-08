@@ -9,6 +9,7 @@ import { withAbsences } from "./absences";
 import type { RoadmapChange } from "./accepted-roadmap";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
 import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, unavailableFromIntake, type SessionLimit, type Unavailable } from "./limits";
+import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
 import { longRideShareFromExport, ridingFromExport, type LongRideShare } from "./riding";
 import type { Trigger } from "./triggers";
@@ -81,7 +82,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were.
   const skeleton = withAbsences(planned, unavailable, recent, held);
   return {
-    skeleton, events, start, recent, history, garminSummary, progress: modalityProgressFromExport(raw, rules), program: programFactsFromExport(raw), runner, commitments, held, sessionLimits, avoid: avoidFromIntake(intake, options.asOf), unavailable,
+    skeleton, events, start, recent, history, garminSummary, progress: modalityProgressFromExport(raw, rules), program: programFactsFromExport(raw), runner, commitments, held, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare,
   };

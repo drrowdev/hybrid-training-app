@@ -117,7 +117,17 @@ export const earlier = (): ThreadItem[] => [
   { kind: "earlier", id: "e2", eyebrow: "Week of 9 Nov", answered: 2, text: "A lighter week at 298 of 340 planned minutes. Running was 25 minutes and HYROX 72." },
 ];
 
-export function previewView(kind: "travel" | "answer" | "blocked"): PreviewView {
+export function previewView(kind: "travel" | "answer" | "blocked" | "injury" | "pool"): PreviewView {
+  if (kind === "injury") {
+    return {
+      title: "Injury",
+      lines: [{ tone: "ok", text: "Left knee strain, moderate" }, { tone: "ok", text: "Left out: ATG Split Squat, Back Squat (high-bar), Front Squat, Leg Press and 169 more" }],
+      blocked: null, ahead: null, fact: null, status: "open",
+    };
+  }
+  if (kind === "pool") {
+    return { title: "Pool", lines: [{ tone: "ok", text: "25 m pool from 4 Jan" }], blocked: null, ahead: null, fact: null, status: "open" };
+  }
   if (kind === "travel") {
     return {
       title: "Plan change",
