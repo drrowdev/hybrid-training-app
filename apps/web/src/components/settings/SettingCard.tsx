@@ -19,8 +19,8 @@
 import type { CSSProperties, ReactNode } from "react";
 
 export type SettingCardProps = {
-  /** Small uppercase kicker naming what the setting affects. */
-  eyebrow: string;
+  /** Small uppercase kicker naming what the setting affects. Left out where the page's own title already says it. */
+  eyebrow?: string;
   title: string;
   /** The current value, rendered as the card's headline. */
   value: string;
@@ -55,17 +55,19 @@ export function SettingCard({
   return (
     <section id={id} data-testid={testId} style={CARD}>
       <header style={{ display: "grid", gap: 6 }}>
-        <div
-          style={{
-            fontFamily: "var(--cp-font-mono)",
-            fontSize: 10,
-            letterSpacing: "0.14em",
-            textTransform: "uppercase",
-            color: "var(--cp-text-muted)",
-          }}
-        >
-          {eyebrow}
-        </div>
+        {eyebrow && (
+          <div
+            style={{
+              fontFamily: "var(--cp-font-mono)",
+              fontSize: 10,
+              letterSpacing: "0.14em",
+              textTransform: "uppercase",
+              color: "var(--cp-text-muted)",
+            }}
+          >
+            {eyebrow}
+          </div>
+        )}
         <div
           style={{
             display: "flex",
