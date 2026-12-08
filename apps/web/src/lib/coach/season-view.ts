@@ -27,8 +27,13 @@ export type SeasonBlockView = {
 export type SeasonRaceView = { id: string; name: string; date: string; dateLabel: string; priority: "A" | "B" | "C" };
 export type SeasonSessionView = { modality: SeasonModality; title: string; minutes: number; held: string | null };
 export type SeasonDayView = { date: string; weekday: string; dateLabel: string; today: boolean; sessions: SeasonSessionView[] };
+/** What a row of the details lets the athlete change: a fact the coach holds that a form can set exactly. */
+export type DetailEdit =
+  | { kind: "pool"; lengthM: number | null }
+  | { kind: "weekly"; hours: number | null }
+  | { kind: "away"; modality: SeasonModality | null; from: string; until: string };
 /** What the coach works from: a line says what it is, and what it rests on, or that it was never told. */
-export type SeasonDetailRow = { id: string; label: string; value: string | null; basis: string | null };
+export type SeasonDetailRow = { id: string; label: string; value: string | null; basis: string | null; edit?: DetailEdit };
 export type SeasonDetailGroup = { title: string; rows: SeasonDetailRow[] };
 /** What the plan does with a sport and, when the athlete said what they want of it, what that was. */
 export type SeasonSportView = {

@@ -45,6 +45,11 @@ export type Tell =
 /** A tell that moves nothing the season is worked out from: where they swim, and what is on their injuries list. It is taken in any week. */
 export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || isInjuryTell(tell);
 
+/** The changes a form on the Season page makes: each is one a person can state exactly, so none is read by the model. */
+export const FORM_KINDS: readonly Tell["kind"][] = ["pool", "weekly-hours", "clear-weekly-hours", "add-event", "remove-event", "unavailable", "clear-unavailable"];
+/** The most changes one form sends. */
+export const MAX_FORM_CHANGES = 4;
+
 /** What a tell says, in plain words, for the athlete to check before it is kept. */
 export function describeTell(tell: Tell): string {
   const days = (list?: readonly Day[]) => (list && list.length > 0 && list.length < 7 ? ` on ${list.join(", ")}` : "");
@@ -82,6 +87,7 @@ export const isCalendarDay = (value: string): boolean => {
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === value;
 };
 export const WEEKLY_HOURS_RANGE = { min: 3, max: 40 } as const;
+export const EVENT_NAME_MAX = 80;
 const EVENT_KINDS: readonly EventKind[] = ["general", "hyrox", "ride"];
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
@@ -118,6 +124,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
   if (tell.kind === "add-event") {
     const name = tell.name.trim();
     if (name === "") throw new TellError("The event needs a name.");
+    if (name.length > EVENT_NAME_MAX) throw new TellError(`The event's name is at most ${EVENT_NAME_MAX} characters.`);
     if (!isCalendarDay(tell.date)) throw new TellError("The event needs a date, as YYYY-MM-DD.");
     if (tell.date < today) throw new TellError(`${tell.date} has passed.`);
     if (tell.eventKind !== undefined && !EVENT_KINDS.includes(tell.eventKind)) throw new TellError(`An event is one of ${EVENT_KINDS.join(", ")}.`);

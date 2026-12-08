@@ -51,6 +51,33 @@ test.describe("@mobile season page", () => {
     }
   });
 
+  test("the forms open inside the card, fit the width and every control in them meets the touch floor", async ({ page }) => {
+    await page.goto(PREVIEW);
+    const details = page.getByTestId("season-details");
+    for (const [open, form] of [["Change pool", "Pool"], ["Add a race", "Race"], ["Add days away", "Days away"]] as const) {
+      await page.goto(PREVIEW);
+      const trigger = details.getByRole("button", { name: open });
+      await trigger.scrollIntoViewIfNeeded();
+      expect((await trigger.boundingBox())!.height, open).toBeGreaterThanOrEqual(43.5);
+      await until(() => trigger.click(), () => expect(details.getByRole("form", { name: form })).toBeVisible({ timeout: 1_000 }));
+      const frame = details.getByRole("form", { name: form });
+      await frame.scrollIntoViewIfNeeded();
+      for (const control of await frame.locator("button, input, select").all()) {
+        if (!(await control.isVisible())) continue;
+        expect((await control.boundingBox())!.height, `${form} control`).toBeGreaterThanOrEqual(43.5);
+      }
+      const box = (await frame.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      await expect(async () => expect(await overflowOf(page)).toBeLessThanOrEqual(0)).toPass({ timeout: 5_000 });
+    }
+    // The row's own buttons meet it too.
+    for (const name of ["Remove HYROX Open", "Remove 24 Dec – 31 Dec", "Add weekly time"]) {
+      const button = details.getByRole("button", { name });
+      await button.scrollIntoViewIfNeeded();
+      expect((await button.boundingBox())!.height, name).toBeGreaterThanOrEqual(43.5);
+    }
+  });
+
   test("the field to tell the coach sits above the tab bar", async ({ page }) => {
     await page.goto(PREVIEW);
     const composer = page.getByTestId("coach-composer");

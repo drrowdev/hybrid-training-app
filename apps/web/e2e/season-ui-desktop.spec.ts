@@ -99,4 +99,92 @@ test.describe("@desktop season page", () => {
     await expect(page.getByTestId("season-sports").locator('li[data-stance="pause"]')).toContainText("None planned");
     expect(await overflowOf(page)).toBeLessThanOrEqual(0);
   });
+
+  /** What a form sent, from the page it sent the athlete to: the fixture keeps it there and writes nothing. */
+  const sentBy = async (page: Page) => {
+    await page.waitForURL(/coach-preview/, { timeout: 10_000 });
+    return page.evaluate(() => JSON.parse(window.sessionStorage.getItem("season-preview-change") ?? "null"));
+  };
+  const details = (page: Page) => page.getByTestId("season-details");
+
+  test("the pool is changed with a form, which stays shut until asked for and saves only a length", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await expect(details(page).getByRole("form", { name: "Pool" })).toHaveCount(0);
+    await until(() => details(page).getByRole("button", { name: "Change pool" }).click(), () => expect(details(page).getByRole("form", { name: "Pool" })).toBeVisible({ timeout: 1_000 }));
+    const form = details(page).getByRole("form", { name: "Pool" });
+    await expect(form.getByRole("button", { name: "25 m" })).toHaveAttribute("aria-pressed", "true");
+    await form.getByRole("button", { name: "Other" }).click();
+    await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await form.getByLabel("Metres").fill("33.3");
+    await form.getByLabel("From, if not today").fill("2027-01-04");
+    await form.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "pool", lengthM: 33.3, from: "2027-01-04" }]);
+  });
+
+  test("the weekly time is set in hours, kept inside what the coach takes, and taken away with no limit", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Add weekly time" }).click(), () => expect(details(page).getByRole("form", { name: "Weekly time" })).toBeVisible({ timeout: 1_000 }));
+    const form = details(page).getByRole("form", { name: "Weekly time" });
+    for (const hours of ["2", "41", ""]) {
+      await form.getByLabel("Hours a week").fill(hours);
+      await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    }
+    await form.getByLabel("Hours a week").fill("8.5");
+    await form.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "weekly-hours", hours: 8.5 }]);
+  });
+
+  test("a race is added with a name and a date, its type and priority only when chosen, and a race is removed with one tap", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Add a race" }).click(), () => expect(details(page).getByRole("form", { name: "Race" })).toBeVisible({ timeout: 1_000 }));
+    const form = details(page).getByRole("form", { name: "Race" });
+    await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await form.getByLabel("Name").fill("Sprint triathlon");
+    await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await form.getByLabel("Date").fill("2027-06-13");
+    await form.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "add-event", name: "Sprint triathlon", date: "2027-06-13" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Add a race" }).click(), () => expect(details(page).getByRole("form", { name: "Race" })).toBeVisible({ timeout: 1_000 }));
+    const again = details(page).getByRole("form", { name: "Race" });
+    await again.getByLabel("Name").fill("Half marathon");
+    await again.getByLabel("Date").fill("2027-05-02");
+    await again.getByRole("button", { name: "Other" }).click();
+    await again.getByRole("button", { name: "B", exact: true }).click();
+    await again.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "add-event", name: "Half marathon", date: "2027-05-02", eventKind: "general", priority: "B" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Remove HYROX Open" }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    expect(await sentBy(page)).toEqual([{ kind: "remove-event", date: "2027-04-16" }]);
+  });
+
+  test("days away are added for all training or one sport, cannot end before they start, and are taken back with one tap", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Add days away" }).click(), () => expect(details(page).getByRole("form", { name: "Days away" })).toBeVisible({ timeout: 1_000 }));
+    const form = details(page).getByRole("form", { name: "Days away" });
+    await form.getByLabel("From").fill("2027-02-10");
+    await expect(form.getByLabel("Until")).toHaveValue("2027-02-10");
+    await form.getByLabel("Until").fill("2027-02-05");
+    await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await form.getByLabel("Until").fill("2027-02-14");
+    await form.getByLabel("What").selectOption("swim");
+    await form.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "unavailable", from: "2027-02-10", until: "2027-02-14", modality: "swim" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Remove 24 Dec – 31 Dec" }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    expect(await sentBy(page)).toEqual([{ kind: "clear-unavailable", from: "2026-12-24", until: "2026-12-31" }]);
+  });
+
+  test("cancelling puts a form away, and with the coach off there is nothing to change", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Add a race" }).click(), () => expect(details(page).getByRole("form", { name: "Race" })).toBeVisible({ timeout: 1_000 }));
+    await details(page).getByRole("form", { name: "Race" }).getByRole("button", { name: "Cancel" }).click();
+    await expect(details(page).getByRole("form", { name: "Race" })).toHaveCount(0);
+    await page.goto(`${PREVIEW}?state=empty`);
+    await expect(details(page).getByRole("button", { name: "Add a race" })).toHaveCount(0);
+    await expect(details(page).getByRole("button", { name: /^Change|^Remove/ })).toHaveCount(0);
+  });
 });

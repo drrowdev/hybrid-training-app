@@ -37,6 +37,16 @@ describe("the season page", () => {
     expect(html()).not.toMatch(/<textarea[^>]*disabled/);
   });
 
+  it("lets them change what a form can set exactly, and nothing with the coach off", () => {
+    const page = html();
+    for (const control of ['aria-label="Change pool"', 'aria-label="Add weekly time"', 'aria-label="Remove 24 Dec – 31 Dec"', 'aria-label="Remove HYROX Open"', ">Add a race<", ">Add days away<"]) expect(page, control).toContain(control);
+    // No form is open until they ask for one.
+    expect(page).not.toMatch(/<form[^>]*aria-label="(Pool|Weekly time|Race|Days away)"/);
+    const off = html({ enabled: false });
+    for (const control of ["Change pool", "Add weekly time", "Remove", "Add a race", "Add days away"]) expect(off, control).not.toContain(control);
+    expect(off).toContain("HYROX Open");
+  });
+
   it("lists the sports with the stance they asked for beside it, and nothing beside the ones they did not, and marks one the plan does not build", () => {
     const page = html();
     expect(count(page, 'data-testid="season-sports"')).toBe(1);

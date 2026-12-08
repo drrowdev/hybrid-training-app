@@ -9,11 +9,13 @@ import { localDate, profileTimeZone } from "./effort-facts";
 import { isRunId } from "./ids";
 import { watchRulesFromIntake } from "./intake";
 import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
-import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readReply } from "./reply";
+import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readChanges, readReply } from "./reply";
 import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
 import { NO_MATCH, NO_MINUTES, NO_REPS, NO_WORKOUT } from "./reply-text";
 import type { CheckedLog } from "./workout-log";
-import { previewRecordOf, readingLines, type PreviewRecord } from "./reply-view";
+import { previewRecordOf, readingLines, tellLines, type PreviewRecord } from "./reply-view";
+import { FORM_KINDS, MAX_FORM_CHANGES, type Tell } from "./tell";
+import { readChange } from "./tell-interpret";
 import { reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
 import type { SwimWriter } from "./swim-writer";
@@ -49,6 +51,19 @@ export type ReplyDeps = {
 /** The id of a question, as the page names them: q0, q1, … with no leading zero. */
 const QUESTION = /^q(0|[1-9]\d?)$/;
 const reply = (status: number, kind: string, more: Record<string, unknown> = {}): ReplyRequest => ({ status, body: { kind, ...more } });
+
+/** The changes a form sent, or null when they are not a few changes of the kinds a form makes, each whole: nothing is repaired. */
+function formTells(value: unknown): Tell[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_FORM_CHANGES) return null;
+  const tells: Tell[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return null;
+    const read = readChange(entry as Record<string, unknown>);
+    if (typeof read === "string" || !FORM_KINDS.includes(read.kind)) return null;
+    tells.push(read);
+  }
+  return tells;
+}
 
 /** What the model is given of a reply: a short answer, not a plan, so the lighter setting of the routine tier. */
 const replyConfig = (env: ReplyDeps["env"]): AzureConfig => ({ ...coachConfigForApp(env), maxOutputTokens: 6000, reasoningEffort: "medium" });
@@ -86,10 +101,13 @@ const noWorkoutText = (one: CheckedLog): string => (!one.ok && one.kind === "unm
 export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<ReplyRequest> {
   const started = Date.now();
   const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-  const said = typeof input["text"] === "string" ? input["text"].trim() : "";
+  // A form gives the changes themselves, which are checked here as the model's are; what the athlete is shown of what they did is made of them, and is not what the browser says it is.
+  const formChanges = input["tells"] === undefined ? null : formTells(input["tells"]);
+  if (input["tells"] !== undefined && formChanges === null) return reply(400, "invalid");
+  const said = formChanges ? formChanges.flatMap((tell) => tellLines(tell, deps.day)).join("; ") : typeof input["text"] === "string" ? input["text"].trim() : "";
   if (said === "" || said.length > MAX_REPLY_CHARS) return reply(400, "invalid");
-  const noteId = isRunId(input["noteId"]) ? input["noteId"] : null;
-  const questionId = typeof input["questionId"] === "string" && QUESTION.test(input["questionId"]) ? input["questionId"] : null;
+  const noteId = !formChanges && isRunId(input["noteId"]) ? input["noteId"] : null;
+  const questionId = !formChanges && typeof input["questionId"] === "string" && QUESTION.test(input["questionId"]) ? input["questionId"] : null;
 
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
@@ -113,9 +131,9 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
   const exported = await deps.readExport();
   if (!exported.ok) return reply(503, "failed", { code: "export" });
   // What they said a little while ago and what the coach asked after it, so that an answer is read with the question it answers. Without it the words are read as they always were.
-  const earlier = await earlierWordsOf(deps.replies, (deps.now ?? (() => new Date()))(), exported.payload);
+  const earlier = formChanges ? [] : await earlierWordsOf(deps.replies, (deps.now ?? (() => new Date()))(), exported.payload);
   // The questions the coach has open for a swimming plan: what they say next may answer them, and is then not asked what it refers to.
-  const open = quote ? undefined : await openSwimQuestions(deps.replies, state);
+  const open = quote || formChanges ? undefined : await openSwimQuestions(deps.replies, state);
 
   // What the model costs is counted as it is billed, and not from what comes back: a reply that was paid for and then refused has a cost and no result.
   let billed = 0;
@@ -130,7 +148,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
   // Whatever goes wrong in the reading, what the model was billed is kept: a reply paid for and then lost to an error has a cost and no result.
   let read: Awaited<ReturnType<typeof readReply>>;
   try {
-    read = await readReply({ raw: exported.payload, state, said, answering: quote, ...(open ? { open } : {}), earlier, ask, askRedraw });
+    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said, askRedraw }) : await readReply({ raw: exported.payload, state, said, answering: quote, ...(open ? { open } : {}), earlier, ask, askRedraw });
   } catch {
     await deps.replies.keepCost(billed).catch(() => undefined);
     return reply(200, "failed", { code: "error" });

@@ -1,27 +1,57 @@
 "use client";
 
-import type { ReactElement } from "react";
-import type { SeasonPageModel } from "@/lib/coach/season-view";
+import { Fragment, useState, type ReactElement } from "react";
+import type { SeasonDetailRow, SeasonPageModel } from "@/lib/coach/season-view";
+import { AwayForm, HoursForm, PoolForm, RaceForm, type Submit } from "./SeasonForms";
 import styles from "./season.module.css";
 
-/** What the coach works from: the races, and what the athlete told it or their plans and record show, each with what it rests on. What was never told says so. */
-export function SeasonDetails({ model }: { model: SeasonPageModel }): ReactElement {
+/** What the coach works from: the races, and what the athlete told it or their plans and record show, each with what it rests on. What was never told says so. Where `submit` is given, the athlete can change what a form can set exactly. */
+export function SeasonDetails({ model, submit }: { model: SeasonPageModel; submit?: Submit }): ReactElement {
+  const editable = model.enabled && submit !== undefined;
+  // The form that is open, by what it changes, and what has been sent from a button that needs no form.
+  const [open, setOpen] = useState<string | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
+  const close = () => setOpen(null);
+  const send = async (id: string, tells: Parameters<Submit>[0]) => {
+    setSending(id);
+    const sent = await submit!(tells);
+    if (!sent) setSending(null);
+  };
+
+  const formFor = (row: SeasonDetailRow): ReactElement | null => {
+    if (!row.edit || open !== row.id) return null;
+    if (row.edit.kind === "pool") return <PoolForm current={row.edit.lengthM} submit={submit!} onCancel={close} />;
+    if (row.edit.kind === "weekly") return <HoursForm current={row.edit.hours} submit={submit!} onCancel={close} />;
+    return null;
+  };
+
+  const action = (row: SeasonDetailRow): ReactElement | null => {
+    if (!editable || !row.edit) return null;
+    if (row.edit.kind === "away") {
+      const edit = row.edit;
+      return <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`Remove ${row.value ?? row.label}`} onClick={() => send(row.id, [{ kind: "clear-unavailable", from: edit.from, until: edit.until, ...(edit.modality ? { modality: edit.modality } : {}) }])}>Remove</button>;
+    }
+    return <button type="button" className={styles.rowAction} aria-expanded={open === row.id} aria-label={`${row.value === null ? "Add" : "Change"} ${row.label.toLowerCase()}`} onClick={() => setOpen(open === row.id ? null : row.id)}>{row.value === null ? "Add" : "Change"}</button>;
+  };
+
   return (
     <section className={`cp-card cp-card--bracket ${styles.card}`} aria-label="Your details" data-testid="season-details">
       <div className={styles.head}>
         <h2 className={styles.title}>Your details</h2>
       </div>
-      {model.races.length > 0 && (
+      {(model.races.length > 0 || editable) && (
         <div className={styles.group}>
           <h3>Races</h3>
           <ul className={styles.facts}>
             {model.races.map((race) => (
-              <li key={race.id}>
+              <li key={race.id} data-testid={`race-${race.id}`}>
                 <b>{race.name}</b>
                 <small>{race.dateLabel} · Priority {race.priority}</small>
+                {editable && <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`Remove ${race.name}`} onClick={() => send(race.id, [{ kind: "remove-event", date: race.date }])}>Remove</button>}
               </li>
             ))}
           </ul>
+          {editable && (open === "add-race" ? <RaceForm submit={submit!} onCancel={close} /> : <button type="button" className={styles.add} onClick={() => setOpen("add-race")}>Add a race</button>)}
         </div>
       )}
       {model.details.map((group) => (
@@ -29,13 +59,18 @@ export function SeasonDetails({ model }: { model: SeasonPageModel }): ReactEleme
           <h3>{group.title}</h3>
           <ul className={styles.facts}>
             {group.rows.map((row) => (
-              <li key={row.id} data-testid={`detail-${row.id}`}>
-                <small>{row.label}</small>
-                {row.value === null ? <b className={styles.unknown}>Not told</b> : <b>{row.value}</b>}
-                {row.basis && <small className={styles.basis}>{row.basis}</small>}
-              </li>
+              <Fragment key={row.id}>
+                <li data-testid={`detail-${row.id}`}>
+                  <small>{row.label}</small>
+                  {row.value === null ? <b className={styles.unknown}>Not told</b> : <b>{row.value}</b>}
+                  {row.basis && <small className={styles.basis}>{row.basis}</small>}
+                  {action(row)}
+                </li>
+                {formFor(row) && <li className={styles.formItem}>{formFor(row)}</li>}
+              </Fragment>
             ))}
           </ul>
+          {editable && group.rows.some((row) => row.id === "weekly") && (open === "add-away" ? <AwayForm submit={submit!} onCancel={close} /> : <button type="button" className={styles.add} onClick={() => setOpen("add-away")}>Add days away</button>)}
         </div>
       ))}
     </section>
