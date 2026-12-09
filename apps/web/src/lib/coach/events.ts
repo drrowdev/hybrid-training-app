@@ -1,3 +1,4 @@
+import { addDaysToYmd, mondayOfYmd } from "../dates";
 import type { Modality } from "./plan-eval";
 
 /**
@@ -44,6 +45,8 @@ export type TrainingEvent = {
   buildTo?: "minimum" | "recommended";
   /** The course of a triathlon, when it is known: the athlete said how long it is, or its name says. A triathlon with no course is one whose length is not known. */
   triathlon?: Triathlon;
+  /** The athlete has no race, only a day they want to be ready by: the plan builds towards it and ends on it, and it has no race day, no taper and no recovery after it. */
+  goal?: true;
 };
 
 /** The training type an event itself is done in, which is what its race day is in the plan. A triathlon is done in three: its race day is taken as its longest leg, the ride. */
@@ -64,14 +67,23 @@ export const swimText = (metres: number): string => (metres >= 1000 ? `${trimmed
 /** A course as it is read out: "1.9 km swim, 90 km ride, 21.1 km run". */
 export const courseText = (course: TriCourse): string => `${swimText(course.swimM)} swim, ${trimmed(course.bikeKm)} km ride, ${trimmed(course.runKm)} km run`;
 
-/** What the coach is told of an event done in more than one kind of training (its legs) and of a triathlon's course, where each length comes from, or that it is not known; nothing for any other kind of event. */
-export function courseBrief(event: Pick<TrainingEvent, "kind" | "triathlon">): { legs?: Modality[]; course?: { distance: string; swimMetres: number; rideKm: number; runKm: number; from: string } | "not known" } {
-  if (event.kind !== "triathlon") return {};
+/** What the coach is told of an event beyond its kind and priority: the kinds of training it is done in when it is more than one, a triathlon's course and where each length comes from (or that it is not known), and that it is a goal and no race. */
+export function eventBrief(event: Pick<TrainingEvent, "kind" | "triathlon" | "goal">): { goal?: true; legs?: Modality[]; course?: { distance: string; swimMetres: number; rideKm: number; runKm: number; from: string } | "not known" } {
+  const goal = event.goal === true ? { goal: true as const } : {};
+  if (event.kind !== "triathlon") return goal;
   const legs = [...eventLegs(event)];
   const tri = event.triathlon;
-  if (!tri) return { legs, course: "not known" };
-  return { legs, course: { distance: TRI_LABEL[tri.distance], swimMetres: tri.swimM, rideKm: tri.bikeKm, runKm: tri.runKm, from: tri.basis === "stated" ? "stated by the athlete" : "the standard lengths of this distance" } };
+  if (!tri) return { ...goal, legs, course: "not known" };
+  return { ...goal, legs, course: { distance: TRI_LABEL[tri.distance], swimMetres: tri.swimM, rideKm: tri.bikeKm, runKm: tri.runKm, from: tri.basis === "stated" ? "stated by the athlete" : "the standard lengths of this distance" } };
 }
+
+/** The events the plan is built towards: those of priority A or B, a goal among them. The last of them is where the plan ends. */
+export const plannedEvents = <T extends Pick<TrainingEvent, "priority">>(events: readonly T[]): T[] => events.filter((event) => event.priority !== "C");
+/** The ones of them that are raced, with a race day, a taper before it and a recovery after it. A goal is a date to be ready by, and has none of them. */
+export const racedEvents = <T extends Pick<TrainingEvent, "priority" | "goal">>(events: readonly T[]): T[] => plannedEvents(events).filter((event) => event.goal !== true);
+
+/** The last day of a stretch of training of this many weeks, the week it is said in counted as the first: the Sunday that ends the week `weeks` - 1 weeks after this one. */
+export const goalDateAfter = (today: string, weeks: number): string => addDaysToYmd(mondayOfYmd(today), weeks * 7 - 1);
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -135,6 +147,6 @@ export function eventsFromIntake(intake: Row, options: { rideKmh?: number } = {}
     const minutes = stated ? Math.round(hours * 60) : kind === "ride" && typeof distance === "number" && distance > 0 ? Math.round((distance / kmh) * 60) : undefined;
     const minutesBasis = minutes === undefined ? undefined : stated ? "stated" : options.rideKmh !== undefined && options.rideKmh > 0 ? "rides" : "assumed";
     const triathlon = kind === "triathlon" ? triathlonOf(entry, String(entry["name"] ?? "")) : undefined;
-    return { date: String(entry["date"]), ...(typeof entry["name"] === "string" ? { name: entry["name"] } : {}), kind, priority, ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}), ...(triathlon ? { triathlon } : {}) };
+    return { date: String(entry["date"]), ...(typeof entry["name"] === "string" ? { name: entry["name"] } : {}), kind, priority, ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}), ...(triathlon ? { triathlon } : {}), ...(entry["goal"] === true ? { goal: true as const } : {}) };
   });
 }

@@ -151,8 +151,9 @@ export function HoursForm({ current, submit, onCancel }: FormProps & { current: 
   );
 }
 
-/** A race to train for. Its type and its priority are optional: the coach reads them from the name when they are not given. A triathlon needs its distance, or the lengths of its three segments. */
+/** A race to train for, or a goal with no race: a day to be ready by. Its type and its priority are optional: the coach reads them from the name when they are not given. A triathlon needs its distance, or the lengths of its three segments. */
 export function RaceForm({ submit, onCancel }: FormProps): ReactElement {
+  const [mode, setMode] = useState<"race" | "goal">("race");
   const [name, setName] = useState("");
   const [date, setDate] = useState("");
   const [kind, setKind] = useState<(typeof KINDS)[number]["value"] | null>(null);
@@ -163,24 +164,26 @@ export function RaceForm({ submit, onCancel }: FormProps): ReactElement {
   const [run, setRun] = useState("");
   const [hours, setHours] = useState("");
   const [busy, setBusy] = useState(false);
+  const goal = mode === "goal";
   const triathlon = kind === "triathlon";
   const within = (text: string, range: { min: number; max: number }): boolean => text.trim() !== "" && Number(text) >= range.min && Number(text) <= range.max;
   const lengths = { swimM: Number(swim), bikeKm: Number(ride), runKm: Number(run) };
   const customOk = within(swim, TRI_RANGE.swimM) && within(ride, TRI_RANGE.bikeKm) && within(run, TRI_RANGE.runKm);
-  const triathlonOk = distance !== null && (distance !== "custom" || customOk) && (hours.trim() === "" || Number(hours) > 0);
+  const triathlonOk = distance !== null && (distance !== "custom" || customOk) && (goal || hours.trim() === "" || Number(hours) > 0);
   const valid = name.trim() !== "" && date !== "" && (!triathlon || triathlonOk);
   const tells = (): Tell[] => [{
-    kind: "add-event", name: name.trim(), date, ...(kind ? { eventKind: kind } : {}), ...(priority ? { priority } : {}),
-    ...(triathlon && distance ? { triathlon: { distance, ...(distance === "custom" ? lengths : {}) } } : {}), ...(triathlon && hours.trim() !== "" ? { expectedHours: Number(hours) } : {}),
+    kind: "add-event", name: name.trim(), date, ...(kind ? { eventKind: kind } : {}), ...(goal ? { goal: true as const } : priority ? { priority } : {}),
+    ...(triathlon && distance ? { triathlon: { distance, ...(distance === "custom" ? lengths : {}) } } : {}), ...(triathlon && !goal && hours.trim() !== "" ? { expectedHours: Number(hours) } : {}),
   }];
   return (
     <Frame label="Race" valid={valid} busy={busy} onCancel={onCancel} onSubmit={async () => { setBusy(true); const sent = await submit(tells()); if (!sent) setBusy(false); }}>
+      <Chips label="Kind" options={[{ value: "race" as const, label: "Race" }, { value: "goal" as const, label: "Goal, no race" }]} value={mode} onPick={(value) => setMode(value ?? "race")} />
       <label className={styles.field}>
         <span>Name</span>
         <input type="text" maxLength={EVENT_NAME_MAX} value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
       </label>
       <label className={styles.field}>
-        <span>Date</span>
+        <span>{goal ? "Ready by" : "Date"}</span>
         <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
       </label>
       <Chips label="Type" options={KINDS.map((option) => ({ value: option.value, label: option.label }))} value={kind} onPick={setKind} />
@@ -203,13 +206,15 @@ export function RaceForm({ submit, onCancel }: FormProps): ReactElement {
               </label>
             </>
           )}
-          <label className={styles.field}>
-            <span>Finish time in hours, if you know it</span>
-            <input type="number" inputMode="decimal" min={0.5} step={0.25} value={hours} onChange={(event) => setHours(event.target.value)} />
-          </label>
+          {!goal && (
+            <label className={styles.field}>
+              <span>Finish time in hours, if you know it</span>
+              <input type="number" inputMode="decimal" min={0.5} step={0.25} value={hours} onChange={(event) => setHours(event.target.value)} />
+            </label>
+          )}
         </>
       )}
-      <Chips label="Priority" options={PRIORITIES.map((option) => ({ value: option, label: option }))} value={priority} onPick={setPriority} />
+      {!goal && <Chips label="Priority" options={PRIORITIES.map((option) => ({ value: option, label: option }))} value={priority} onPick={setPriority} />}
     </Frame>
   );
 }

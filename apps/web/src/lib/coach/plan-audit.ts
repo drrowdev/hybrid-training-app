@@ -14,6 +14,8 @@ export type AuditFacts = {
   planStart: string;
   /** `modality` is what the race day is done in; a HYROX race when not given. */
   races: { date: string; name: string; modality?: Modality }[];
+  /** The day the plan ends, when that is not the last race: the day of a goal with no race. */
+  planEnd?: string;
   /** The longest a session of a modality may be before it is a finding, in minutes, where it is not the 120 of any session: a long ride. */
   maxSessionMinutes?: Partial<Record<Modality, number>>;
   /** What the athlete said they cannot fit in: no session of the kind is longer on those days. */
@@ -89,7 +91,8 @@ function macro(plan: CoachPlan, facts: AuditFacts, out: Finding[]): void {
     if (phase.endDate < phase.startDate) add("fail", "phase_range", `${phase.name} ends before it starts.`);
     if (index > 0 && phase.startDate !== addDaysISO(phases[index - 1]!.endDate, 1)) add("fail", "phase_gap", `${phase.name} does not follow ${phases[index - 1]!.name} directly.`);
   });
-  if (lastRace && phases.at(-1)!.endDate !== lastRace.date) add("fail", "plan_end", `Ends ${phases.at(-1)!.endDate}, the last race is ${lastRace.date}.`);
+  const end = facts.planEnd ?? lastRace?.date;
+  if (end && phases.at(-1)!.endDate !== end) add("fail", "plan_end", `Ends ${phases.at(-1)!.endDate}, ${facts.planEnd ? "the plan ends" : "the last race is"} ${end}.`);
 
   facts.races.forEach((race, raceIndex) => {
     const index = phases.findIndex((phase) => phase.startDate <= race.date && race.date <= phase.endDate);

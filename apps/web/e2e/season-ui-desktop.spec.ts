@@ -195,11 +195,31 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "add-event", name: "Aix", date: "2027-06-06", eventKind: "triathlon", triathlon: { distance: "custom", swimM: 600, bikeKm: 30, runKm: 6 } }]);
   });
 
-  test("a triathlon on the list shows its distance and its three lengths", async ({ page }) => {
+  test("a triathlon on the list shows its distance and its three lengths, and a goal says it is one", async ({ page }) => {
     await page.goto(PREVIEW);
-    await expect(page.getByTestId("race-race-2")).toContainText("Aix triathlon");
-    await expect(page.getByTestId("race-race-2")).toContainText("Half (70.3): 1.9 km swim, 90 km ride, 21.1 km run");
-    await expect(page.getByTestId("race-race-1")).not.toContainText("km swim");
+    await expect(page.getByTestId("race-race-3")).toContainText("Aix triathlon");
+    await expect(page.getByTestId("race-race-3")).toContainText("Half (70.3): 1.9 km swim, 90 km ride, 21.1 km run");
+    await expect(page.getByTestId("race-race-3")).toContainText("Priority B");
+    await expect(page.getByTestId("race-race-2")).not.toContainText("km swim");
+    await expect(page.getByTestId("race-race-1")).toContainText("70.3 fitness");
+    await expect(page.getByTestId("race-race-1")).toContainText("Goal");
+    await expect(page.getByTestId("race-race-1")).not.toContainText("Priority");
+  });
+
+  test("a goal with no race is sent with its day and no priority or finish time, and a triathlon goal still needs its distance", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Add a race" }).click(), () => expect(details(page).getByRole("form", { name: "Race" })).toBeVisible({ timeout: 1_000 }));
+    const form = details(page).getByRole("form", { name: "Race" });
+    await form.getByRole("button", { name: "Goal, no race" }).click();
+    await form.getByLabel("Name").fill("70.3 fitness");
+    await form.getByLabel("Ready by").fill("2027-03-28");
+    await form.getByRole("button", { name: "Triathlon" }).click();
+    await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await form.getByRole("button", { name: "Half (70.3)" }).click();
+    await expect(form.getByLabel("Finish time in hours, if you know it")).toHaveCount(0);
+    await expect(form.getByRole("group", { name: "Priority" })).toHaveCount(0);
+    await form.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "add-event", name: "70.3 fitness", date: "2027-03-28", eventKind: "triathlon", goal: true, triathlon: { distance: "half" } }]);
   });
 
   test("days away are added for all training or one sport, cannot end before they start, and are taken back with one tap", async ({ page }) => {

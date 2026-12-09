@@ -1,5 +1,5 @@
 import { addDaysISO } from "@hta/domain";
-import type { EventKind, TrainingEvent } from "./events";
+import { plannedEvents, racedEvents, type EventKind, type TrainingEvent } from "./events";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CONVENTIONAL_RISE, type RisePolicy } from "./rise";
 
@@ -301,8 +301,8 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const events: TrainingEvent[] = input.events
     ? [...input.events].sort((a, b) => a.date.localeCompare(b.date))
     : [...(input.races ?? [])].sort().map((date, index, all): TrainingEvent => ({ date, kind: input.goal === "hyrox" ? "hyrox" : "general", priority: index === all.length - 1 ? "A" : "B" }));
-  const races = [...new Set(events.filter((event) => event.priority !== "C").map((event) => event.date))].sort();
-  const lastRace = races.at(-1);
+  const planned = [...new Set(plannedEvents(events).map((event) => event.date))].sort();
+  const lastRace = planned.at(-1);
   if (!lastRace) throw new Error("A skeleton needs a race.");
   // Everything below runs in effort: a minute of each modality weighted by what it costs, and is turned back into minutes at the end.
   const weights = Object.fromEntries(MODALITIES.map((key) => [key, Math.min(3, Math.max(0.25, input.weights?.[key] ?? 1))])) as ModalityMinutes;
@@ -359,8 +359,9 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
   const effortPerMinute = baseline.total / Math.max(1, total(unweigh(baseline)));
   const ceiling = ride ? cap * effortPerMinute : Math.min(cap * effortPerMinute, baseline.total * PEAK_TOTAL);
 
-  // What each week is, decided by the races: race week, the taper before it, the recovery after it.
+  // What each week is, decided by the races: race week, the taper before it, the recovery after it. A goal with no race has none of them: its own week is an easier one, and the plan climbs to it.
   const role = new Map<number, Role>();
+  const races = [...new Set(racedEvents(events).map((event) => event.date))].sort();
   races.forEach((race) => {
     const index = weeksBetween(input.start, mondayOf(race));
     if (index < 0 || index >= weekCount) return;
@@ -370,6 +371,10 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
     tapers.forEach((share, back) => { const at = index - tapers.length + back; if (at >= 0 && !role.has(at)) role.set(at, { kind: "taper", share, race: false }); });
     if (!final && index + 1 < weekCount && !role.has(index + 1)) role.set(index + 1, { kind: "recovery", share: RECOVERY_SHARE, race: false });
   });
+  for (const date of planned.filter((entry) => !races.includes(entry))) {
+    const index = weeksBetween(input.start, mondayOf(date));
+    if (index >= 0 && index < weekCount && !role.has(index)) role.set(index, { kind: "deload", share: DELOAD_SHARE, race: false });
+  }
 
   // The weeks between races are cut into blocks of building weeks, each but the last closed by an easier week, so that the last
   // block runs straight into the taper and none is longer than MAX_BUILD_WEEKS.

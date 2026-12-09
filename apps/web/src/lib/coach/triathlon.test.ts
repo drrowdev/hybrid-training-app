@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
-import { eventName, eventsFromIntake, courseBrief, courseText, TRI_DISTANCES, TRI_RANGE, TRI_STANDARD, triDistanceFromName, type TrainingEvent } from "./events";
+import { headOf } from "./accepted-roadmap";
+import { eventName, eventsFromIntake, eventBrief, courseText, goalDateAfter, plannedEvents, racedEvents, TRI_DISTANCES, TRI_RANGE, TRI_STANDARD, triDistanceFromName, type TrainingEvent } from "./events";
 import { type ModalityMinutes } from "./progression-eval";
 import { buildSkeleton } from "./progression-skeleton";
+import { intakeOf, roadmapFor } from "./reply-fixtures";
 import { tellLines } from "./reply-view";
 import { skeletonFindings } from "./skeleton-contract";
+import { taperFindings } from "./taper";
 import { applyTell, TellError, type Tell } from "./tell";
+import { parseTells } from "./tell-interpret";
 import { checkLayout, foldBricks, layoutOf, parseWeekLayout, type LayoutFacts, type LayoutSession } from "./week-layout";
 import { weekRead } from "./week-read";
 
@@ -53,10 +57,10 @@ describe("a triathlon in the athlete's events", () => {
   });
 
   it("tells the coach the course and where each length comes from, and tells it when the course is not known", () => {
-    expect(courseBrief(eventOf({ kind: "triathlon", triDistance: "half" }))).toEqual({ legs: ["swim", "bike", "run"], course: { distance: "Half (70.3)", swimMetres: 1900, rideKm: 90, runKm: 21.1, from: "the standard lengths of this distance" } });
-    expect(courseBrief(eventOf({ kind: "triathlon", triDistance: "olympic", swimM: 1200 })).course).toMatchObject({ swimMetres: 1200, from: "stated by the athlete" });
-    expect(courseBrief(eventOf({ kind: "triathlon", name: "Club race" }))).toEqual({ legs: ["swim", "bike", "run"], course: "not known" });
-    expect(courseBrief(eventOf({ kind: "hyrox" }))).toEqual({});
+    expect(eventBrief(eventOf({ kind: "triathlon", triDistance: "half" }))).toEqual({ legs: ["swim", "bike", "run"], course: { distance: "Half (70.3)", swimMetres: 1900, rideKm: 90, runKm: 21.1, from: "the standard lengths of this distance" } });
+    expect(eventBrief(eventOf({ kind: "triathlon", triDistance: "olympic", swimM: 1200 })).course).toMatchObject({ swimMetres: 1200, from: "stated by the athlete" });
+    expect(eventBrief(eventOf({ kind: "triathlon", name: "Club race" }))).toEqual({ legs: ["swim", "bike", "run"], course: "not known" });
+    expect(eventBrief(eventOf({ kind: "hyrox" }))).toEqual({});
   });
 
   it("is called by its distance when it has no name, and its course is read out in lengths a person says", () => {
@@ -209,5 +213,99 @@ describe("the work a triathlon is done in, in the week's read", () => {
     });
     expect(read?.events[0]).toMatchObject({ legs: ["swim", "bike", "run"], modality: null, planned: 270, did: 180, course: { distance: "Half (70.3)" } });
     expect(read?.gaps.find((gap) => gap.modality === "swim")?.forNextEvent).toBe(true);
+  });
+});
+
+describe("a goal with no race: a day to be ready by", () => {
+  const START = "2026-12-14";
+  const HISTORY = (over: Partial<ModalityMinutes> = {}): ModalityMinutes[] => Array.from({ length: 12 }, () => ({ strength: 105, run: 60, swim: 40, hyrox: 0, mobility: 30, bike: 20, ...over }));
+  const half = { distance: "half" as const, ...TRI_STANDARD.half, basis: "standard" as const };
+  const endsOn = (weeks: number): string => addDaysToYmd(START, weeks * 7 - 1);
+  const event = (weeks: number, goal: boolean, over: Partial<TrainingEvent> = {}): TrainingEvent => ({ date: endsOn(weeks), kind: "triathlon", priority: "A", triathlon: half, ...(goal ? { goal: true as const } : {}), ...over });
+  const kinds = (events: TrainingEvent[], recent = HISTORY()) => buildSkeleton({ start: START, events, recent }).weeks.map((week) => week.kind);
+
+  it("is read from what the athlete reported, and a goal is planned for but is not raced", () => {
+    const events = eventsFromIntake(intakeWith({ date: "2027-03-28", kind: "triathlon", triDistance: "half", goal: true }, { date: "2027-06-06", kind: "triathlon", triDistance: "half" }));
+    expect(events.map((entry) => entry.goal === true)).toEqual([true, false]);
+    expect(plannedEvents(events)).toHaveLength(2);
+    expect(racedEvents(events).map((entry) => entry.date)).toEqual(["2027-06-06"]);
+    expect(eventBrief(events[0]!)).toMatchObject({ goal: true, course: { distance: "Half (70.3)" } });
+    expect(eventBrief(events[1]!)).not.toHaveProperty("goal");
+  });
+
+  it("counts the weeks from this one, so that sixteen weeks from a Wednesday end on the Sunday of the sixteenth", () => {
+    expect(goalDateAfter("2026-12-09", 16)).toBe("2027-03-28");
+    expect(goalDateAfter("2026-12-07", 16)).toBe("2027-03-28");
+    expect(goalDateAfter("2026-12-13", 1)).toBe("2026-12-13");
+    expect(goalDateAfter("2026-12-14", 1)).toBe("2026-12-20");
+  });
+
+  it("has no taper, race week or recovery after it and ends on an easier week, where the same day as a race has a taper and a race week", () => {
+    const goal = kinds([event(16, true)]);
+    const race = kinds([event(16, false)]);
+    expect(goal).toHaveLength(16);
+    expect(goal.includes("taper")).toBe(false);
+    expect(goal.at(-1)).toBe("deload");
+    expect(goal.slice(0, 3)).not.toContain("deload");
+    expect(race.slice(-3)).toEqual(["taper", "taper", "taper"]);
+    // The plan to a goal builds as far as the plan to a race does before its taper, and no further: nothing else about the weeks is different.
+    expect(goal.filter((kind) => kind === "build").length).toBeGreaterThan(race.filter((kind) => kind === "build").length - 1);
+  });
+
+  it("holds for an athlete with no swimming or riding and another length of plan, and the evaluator's and the audit's checks are clean for it", () => {
+    for (const [weeks, over] of [[12, { swim: 0, bike: 0 }], [16, {}], [9, { run: 120 }]] as const) {
+      const events = [event(weeks, true)];
+      const skeleton = buildSkeleton({ start: START, events, recent: HISTORY(over) });
+      expect(skeleton.weeks.some((week) => week.race || week.kind === "taper"), `${weeks} weeks`).toBe(false);
+      expect(skeleton.weeks.at(-1)!.kind).toBe("deload");
+      expect(skeleton.phases.at(-1)!.endDate).toBe(endsOn(weeks));
+      expect(skeletonFindings(skeleton, events, HISTORY(over), START).map((finding) => `${finding.source}/${finding.code}`), `${weeks} weeks`).toEqual([]);
+    }
+  });
+
+  it("leaves a race that comes after it, or before it, with its own taper and recovery", () => {
+    const events = [event(8, false, { priority: "B" }), event(16, true)];
+    const skeleton = buildSkeleton({ start: START, events, recent: HISTORY() });
+    expect(skeleton.weeks.filter((week) => week.race).map((week) => week.weekStart)).toEqual([addDaysToYmd(START, 7 * 7)]);
+    expect(skeleton.weeks[8]!.kind).toBe("recovery");
+    expect(skeleton.weeks.at(-1)!.kind).toBe("deload");
+    expect(skeletonFindings(skeleton, events, HISTORY(), START)).toEqual([]);
+  });
+
+  it("is not warned of for a taper it does not have", () => {
+    const goal = event(16, true);
+    const skeleton = buildSkeleton({ start: START, events: [goal], recent: HISTORY() });
+    expect(taperFindings(skeleton, [goal])).toEqual([]);
+  });
+
+  it("is a season the coach's roadmap can be accepted for, ending on its day with no race in it", () => {
+    const state = roadmapFor(intakeOf([{ name: "70.3 fitness", date: "2027-04-11", kind: "triathlon", triDistance: "half", goal: true, provenance: "reported" }] as never));
+    const head = headOf(state.roadmap);
+    expect(head.skeleton.weeks).toHaveLength(12);
+    expect(head.skeleton.weeks.some((week) => week.race)).toBe(false);
+    expect(head.skeleton.phases.at(-1)!.endDate).toBe("2027-04-11");
+    expect(head.facts.events[0]).toMatchObject({ goal: true, kind: "triathlon" });
+  });
+
+  it("is told with the weeks, and its day is worked out from the day it was said and not by the model", () => {
+    const reply = (change: Record<string, unknown>) => JSON.stringify({ changes: [{ kind: "add-event", name: "70.3 fitness", eventKind: "triathlon", triathlon: { distance: "half" }, goal: true, ...change }] });
+    const read = (change: Record<string, unknown>, today?: string) => { const result = parseTells(reply(change), today); return "tells" in result ? result : null; };
+    expect(read({ weeks: 16 }, "2026-12-09")?.tells[0]).toMatchObject({ kind: "add-event", goal: true, date: "2027-03-28" });
+    expect(read({ weeks: 16, date: "2027-02-01" }, "2026-12-09")?.tells[0]).toMatchObject({ date: "2027-03-28" });
+    expect(read({ date: "2027-03-28" }, "2026-12-09")?.tells[0]).toMatchObject({ goal: true, date: "2027-03-28" });
+    // Weeks without a day to count from, and a race given in weeks, are not read.
+    expect(read({ weeks: 16 })?.unclear[0]).toMatch(/needs a name and a date/);
+    expect(read({ weeks: 16, goal: false }, "2026-12-09")?.unclear[0]).toMatch(/needs a name and a date/);
+    expect(read({ weeks: 0 }, "2026-12-09")?.unclear[0]).toMatch(/needs a name and a date/);
+  });
+
+  it("is written to the athlete's events as a goal, never as priority C, and shown as one", () => {
+    const add = (over: Partial<Extract<Tell, { kind: "add-event" }>>): Tell => ({ kind: "add-event", name: "70.3 fitness", date: "2027-03-28", eventKind: "triathlon", triathlon: { distance: "half" }, goal: true, ...over });
+    expect(told({}, add({}))[0]).toMatchObject({ goal: true, kind: "triathlon", priority: "A" });
+    expect(() => applyTell({}, add({ priority: "C" }), TODAY)).toThrow(/goal is what the plan ends on/i);
+    expect(tellLines(add({}), dayLabel)).toEqual(["Goal: 70.3 fitness, ready by 2027-03-28", "Half (70.3): 1.9 km swim, 90 km ride, 21.1 km run"]);
+    // A race on the same day takes the goal's place.
+    const goal = applyTell({}, add({}), TODAY);
+    expect(eventsFromIntake(applyTell(goal, { kind: "add-event", name: "Aix", date: "2027-03-28", eventKind: "triathlon", triathlon: { distance: "half" } }, TODAY))[0]?.goal).toBeUndefined();
   });
 });

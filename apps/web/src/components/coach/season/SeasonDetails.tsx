@@ -42,12 +42,12 @@ export function SeasonDetails({ model, submit }: { model: SeasonPageModel; submi
       </div>
       {(model.races.length > 0 || editable) && (
         <div className={styles.group}>
-          <h3>Races</h3>
+          <h3>Races and goals</h3>
           <ul className={styles.facts}>
             {model.races.map((race) => (
               <li key={race.id} data-testid={`race-${race.id}`}>
                 <b>{race.name}</b>
-                <small>{race.dateLabel} · Priority {race.priority}</small>
+                <small>{race.dateLabel} · {race.goal ? "Goal" : `Priority ${race.priority}`}</small>
                 {race.course !== null && <small>{race.course}</small>}
                 {editable && <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`Remove ${race.name}`} onClick={() => send(race.id, [{ kind: "remove-event", date: race.date }])}>Remove</button>}
               </li>

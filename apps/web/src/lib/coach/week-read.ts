@@ -1,6 +1,6 @@
 import { daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
-import { courseBrief, eventLegs, type TrainingEvent } from "./events";
+import { eventBrief, eventLegs, type TrainingEvent } from "./events";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import type { LoadWeek } from "./load-fusion";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
@@ -48,7 +48,7 @@ export type WeekRead = {
   /** The modalities far from their plan, the biggest first; `forNextEvent` marks the one the nearest event is done in, which an event of no particular kind has none of. */
   gaps: { modality: keyof Row; did: number; planned: number; direction: "under" | "over"; forNextEvent: boolean }[];
   /** The coming events, with the days to each and what the work an event is done in came to that week. An event of no particular kind (`general`) has no work of its own: the planner treats it as HYROX work, which is an assumption and not something to tell the athlete. */
-  events: { name?: string; date: string; kind: string; course?: ReturnType<typeof courseBrief>["course"]; priority: string; daysAway: number; soon: boolean; modality: keyof Row | null; /** The kinds of training a race is done in, when it is done in more than one. `did` and `planned` are then the sum of them. */ legs?: (keyof Row)[]; did: number | null; planned: number | null }[];
+  events: { name?: string; date: string; kind: string; course?: ReturnType<typeof eventBrief>["course"]; priority: string; daysAway: number; soon: boolean; modality: keyof Row | null; /** The kinds of training a race is done in, when it is done in more than one. `did` and `planned` are then the sum of them. */ legs?: (keyof Row)[]; did: number | null; planned: number | null }[];
   /** The first week the plan holds, against what it held before the carry-forward and against the week gone by. */
   nextWeek: { weekStart: string; total: number; before: number | null; vsWeekGoneByPct: number | null } | null;
   basis: { load: string; rise: string };
@@ -115,7 +115,7 @@ export function weekRead(input: { lived: LivedAccount; history: readonly LoadWee
       const work = workOf(event);
       const daysAway = daysBetweenYmd(input.asOf, event.date);
       return {
-        ...(event.name !== undefined ? { name: event.name } : {}), date: event.date, kind: event.kind, ...courseBrief(event), priority: event.priority, daysAway, soon: daysAway <= EVENT_SOON_DAYS,
+        ...(event.name !== undefined ? { name: event.name } : {}), date: event.date, kind: event.kind, ...eventBrief(event), priority: event.priority, daysAway, soon: daysAway <= EVENT_SOON_DAYS,
         modality: work.length === 1 ? work[0]! : null,
         did: work.length > 0 ? work.reduce((sum, key) => sum + last.lived[key], 0) : null, planned: work.length > 0 ? work.reduce((sum, key) => sum + last.planned[key], 0) : null,
       };

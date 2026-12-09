@@ -18,7 +18,7 @@ export type TriathlonTell = { distance: TriDistance; swimM?: number; bikeKm?: nu
 
 /** Something the athlete tells the coach that changes what it plans for. */
 export type Tell =
-  | { kind: "add-event"; name: string; date: string; eventKind?: EventKind; priority?: EventPriority; distanceKm?: number; expectedHours?: number; target?: string; triathlon?: TriathlonTell }
+  | { kind: "add-event"; name: string; date: string; eventKind?: EventKind; priority?: EventPriority; distanceKm?: number; expectedHours?: number; target?: string; triathlon?: TriathlonTell; /** No race: a day they want to be ready by, which the plan builds towards and ends on. */ goal?: true }
   | { kind: "remove-event"; date: string }
   | { kind: "weekly-hours"; hours: number }
   /** They have no limit on the time they can train in a week, or want the one they gave taken away. */
@@ -64,7 +64,7 @@ export const MAX_FORM_CHANGES = 4;
 export function describeTell(tell: Tell): string {
   const days = (list?: readonly Day[]) => (list && list.length > 0 && list.length < 7 ? ` on ${list.join(", ")}` : "");
   switch (tell.kind) {
-    case "add-event": return `event: ${tell.name} on ${tell.date}${tell.eventKind ? `, ${tell.eventKind}` : ""}${tell.priority ? `, priority ${tell.priority}` : ""}${tell.triathlon ? `, ${tell.triathlon.distance}${tell.triathlon.swimM ? `, ${tell.triathlon.swimM} m swim` : ""}${tell.triathlon.bikeKm ? `, ${tell.triathlon.bikeKm} km ride` : ""}${tell.triathlon.runKm ? `, ${tell.triathlon.runKm} km run` : ""}` : ""}${tell.distanceKm ? `, ${tell.distanceKm} km` : ""}${tell.expectedHours ? `, ${tell.expectedHours} h` : ""}`;
+    case "add-event": return `${tell.goal ? "goal" : "event"}: ${tell.name} on ${tell.date}${tell.eventKind ? `, ${tell.eventKind}` : ""}${tell.priority ? `, priority ${tell.priority}` : ""}${tell.triathlon ? `, ${tell.triathlon.distance}${tell.triathlon.swimM ? `, ${tell.triathlon.swimM} m swim` : ""}${tell.triathlon.bikeKm ? `, ${tell.triathlon.bikeKm} km ride` : ""}${tell.triathlon.runKm ? `, ${tell.triathlon.runKm} km run` : ""}` : ""}${tell.distanceKm ? `, ${tell.distanceKm} km` : ""}${tell.expectedHours ? `, ${tell.expectedHours} h` : ""}`;
     case "remove-event": return `no event on ${tell.date}`;
     case "weekly-hours": return `at most ${tell.hours} hours a week`;
     case "clear-weekly-hours": return "no limit on the hours a week";
@@ -184,12 +184,13 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     if (tell.eventKind !== undefined && !EVENT_KINDS.includes(tell.eventKind)) throw new TellError(`An event is one of ${EVENT_KINDS.join(", ")}.`);
     if (tell.triathlon !== undefined && tell.eventKind !== undefined && tell.eventKind !== "triathlon") throw new TellError("A triathlon distance goes with a triathlon.");
     if (tell.priority !== undefined && !PRIORITIES.includes(tell.priority)) throw new TellError(`A priority is one of ${PRIORITIES.join(", ")}.`);
+    if (tell.goal === true && tell.priority === "C") throw new TellError("A goal is what the plan ends on, so it is A or B.");
     const distanceKm = positive(tell.distanceKm, "The distance");
     const expectedHours = positive(tell.expectedHours, "The time");
     const eventKind = tell.eventKind ?? (tell.triathlon ? "triathlon" : undefined);
     const entry: Row = {
       name, date: tell.date,
-      ...(eventKind ? { kind: eventKind } : {}), ...(tell.priority ? { priority: tell.priority } : {}),
+      ...(eventKind ? { kind: eventKind } : {}), ...(tell.priority ? { priority: tell.priority } : {}), ...(tell.goal === true ? { goal: true } : {}),
       ...(kindOf({ ...(eventKind ? { kind: eventKind } : {}), name }) === "triathlon" ? triathlonFields(tell.triathlon, name) : {}),
       ...(distanceKm ? { distanceKm } : {}), ...(expectedHours ? { expectedHours } : {}), ...(tell.target?.trim() ? { target: tell.target.trim() } : {}),
       ...stamp,

@@ -1,6 +1,6 @@
 import { addDaysISO } from "@hta/domain";
+import { EVENT_MODALITY, plannedEvents, racedEvents } from "./events";
 import type { TrainingEvent } from "./events";
-import { EVENT_MODALITY } from "./events";
 import type { Unavailable } from "./limits";
 import { auditPlan } from "./plan-audit";
 import type { CoachPlan, Day, PlanSession } from "./plan-eval";
@@ -18,7 +18,7 @@ export function planFromSkeleton(skeleton: Skeleton, events: readonly TrainingEv
     phases: skeleton.phases.map((phase) => ({ name: phase.kind === "build" ? "Build" : phase.kind, startDate: phase.startDate, endDate: phase.endDate, emphasis: [], weeklyHours: phase.weeklyHours, rationale: "" })),
     detailedWeeks: skeleton.weeks.map((week, index) => {
       const minutes = lived[index] ?? {};
-      const event = events.find((entry) => entry.date >= week.weekStart && entry.date <= addDaysISO(week.weekStart, 6));
+      const event = racedEvents(events).find((entry) => entry.date >= week.weekStart && entry.date <= addDaysISO(week.weekStart, 6));
       return {
         weekStart: week.weekStart,
         days: {
@@ -44,11 +44,15 @@ export function skeletonFindings(
   options: { lived?: readonly Partial<ModalityMinutes>[]; unavailable?: readonly Unavailable[]; statedWeeklyMinutes?: number; startFromMinutes?: number; riseFail?: number; held?: Partial<ModalityMinutes> } = {},
 ): ContractFinding[] {
   const unavailable = options.unavailable ?? [];
+  const planned = plannedEvents(events).map((event) => event.date).sort().at(-1);
+  const raced = racedEvents(events).map((event) => event.date).sort().at(-1);
+  // The plan ends on a goal's day when that is after the last race.
+  const planEnd = planned !== undefined && planned !== raced ? planned : undefined;
   const plan = planFromSkeleton(skeleton, events, options.lived);
-  const evaluated = evaluateProgression(plan, { priorWeeklyMinutes: history.map(totalOf), priorByModality: history, races: events.filter((event) => event.priority !== "C").map(({ date }) => ({ date })), unavailable, ...(options.riseFail !== undefined ? { riseFail: options.riseFail } : {}), ...(options.held ? { held: options.held } : {}) })
+  const evaluated = evaluateProgression(plan, { priorWeeklyMinutes: history.map(totalOf), priorByModality: history, races: racedEvents(events).map(({ date }) => ({ date })), unavailable, ...(options.riseFail !== undefined ? { riseFail: options.riseFail } : {}), ...(options.held ? { held: options.held } : {}) })
     .flatMap((finding): ContractFinding[] => (finding.level === "info" ? [] : [{ level: finding.level, source: "progression", code: finding.code, detail: finding.detail }]));
   const audited = auditPlan(plan, {
-    planStart: start, races: events.filter((event) => event.priority !== "C").map((event) => ({ date: event.date, name: event.name ?? "event", modality: EVENT_MODALITY[event.kind] })),
+    planStart: start, races: racedEvents(events).map((event) => ({ date: event.date, name: event.name ?? "event", modality: EVENT_MODALITY[event.kind] })), ...(planEnd !== undefined ? { planEnd } : {}),
     baselineWeekMinutes: skeleton.baseline.total, peakAllowance: auditPeakAllowance(skeleton),
     maxTrainingDays: 7, maxSessionsPerDay: 2, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [], unavailable,
     ...(options.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: options.statedWeeklyMinutes } : {}),
