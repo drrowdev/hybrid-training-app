@@ -19,7 +19,7 @@ export default async function SeasonPreviewPage({ searchParams }: { searchParams
   const { state } = await searchParams;
   if (state === "unmet") {
     const base = seasonFixture();
-    const sports = base.sports.map((sport) => (sport.modality === "swim" ? { ...sport, plan: "Stays at 45 min a week", misses: true } : sport.modality === "hyrox" ? { ...sport, stance: "pause" as const, plan: "None planned" } : sport));
+    const sports = base.sports.map((sport) => (sport.modality === "swim" ? { ...sport, plan: "Stays at 45 min a week", misses: true } : sport.modality === "hyrox" ? { ...sport, stance: "pause" as const, plan: "None planned until 14 Mar" } : sport));
     return <SeasonPreview model={{ ...base, sports: [...sports.filter((sport) => sport.stance), ...sports.filter((sport) => !sport.stance)] }} />;
   }
   return <SeasonPreview model={state === "empty" ? seasonFixture({ thisWeek: null, said: null, sports: [], enabled: false }) : seasonFixture()} />;

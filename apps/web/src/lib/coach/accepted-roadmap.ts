@@ -193,7 +193,7 @@ const eventChanges = (earlier: RoadmapFacts, later: RoadmapFacts, from: string):
 const byDate = (entries: readonly Unavailable[]) => [...entries].sort((a, b) => a.from.localeCompare(b.from) || (a.modality ?? "").localeCompare(b.modality ?? "") || a.until.localeCompare(b.until));
 /** What the athlete wants of each sport is what the season is for, as the events are: a change in it is not one the weeks can be patched for. */
 const focusChanges = (earlier: RoadmapFacts, later: RoadmapFacts): string[] =>
-  MODALITIES.flatMap((key) => (same(earlier.focus?.[key], later.focus?.[key]) ? [] : [`the focus on ${key} is now ${later.focus?.[key] ?? "left to the coach"}`]));
+  MODALITIES.flatMap((key) => (same(earlier.focus?.[key], later.focus?.[key]) && same(earlier.focusUntil?.[key], later.focusUntil?.[key]) ? [] : [`the focus on ${key} is now ${later.focus?.[key] ?? "left to the coach"}${later.focusUntil?.[key] ? ` until ${later.focusUntil[key]}` : ""}`]));
 
 /**
  * A change in what the athlete has told the coach as the next revision: the time they have, the longest ride they can fit in, what is held,
@@ -215,7 +215,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
 
   // What the athlete can change is taken from the change; everything else the revision was worked out from stays as it was, the week the plan carries on from included.
   const facts: RoadmapFacts = {
-    start: head.facts.start, events: head.facts.events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.level ? { level: head.facts.level } : {}), ...(head.facts.focus ? { focus: head.facts.focus } : {}),
+    start: head.facts.start, events: head.facts.events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.level ? { level: head.facts.level } : {}), ...(head.facts.focus ? { focus: head.facts.focus } : {}), ...(head.facts.focusUntil ? { focusUntil: head.facts.focusUntil } : {}),
     ...(change.facts.maxWeeklyMinutes !== undefined ? { maxWeeklyMinutes: change.facts.maxWeeklyMinutes } : {}),
     ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}), ...(change.facts.longRideShare !== undefined ? { longRideShare: change.facts.longRideShare } : {}),
   };
