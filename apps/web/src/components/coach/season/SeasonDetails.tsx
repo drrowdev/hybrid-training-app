@@ -48,6 +48,7 @@ export function SeasonDetails({ model, submit }: { model: SeasonPageModel; submi
               <li key={race.id} data-testid={`race-${race.id}`}>
                 <b>{race.name}</b>
                 <small>{race.dateLabel} · Priority {race.priority}</small>
+                {race.course !== null && <small>{race.course}</small>}
                 {editable && <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`Remove ${race.name}`} onClick={() => send(race.id, [{ kind: "remove-event", date: race.date }])}>Remove</button>}
               </li>
             ))}

@@ -2,6 +2,7 @@ import { addDaysToYmd } from "../dates";
 import { seasonView } from "@/components/coach/coach-view";
 import { headOf, type Revision } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
+import { courseText, eventName, TRI_LABEL } from "./events";
 import { injuryName, type ActiveInjury } from "./injuries";
 import { commitmentsFromIntake, runScheduleFromIntake, runSourceFromIntake } from "./intake";
 import { sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
@@ -117,7 +118,7 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   const found = skeleton.findIndex((week) => week.weekStart <= today && today <= addDaysToYmd(week.weekStart, 6));
   const now = found >= 0 ? found : today < skeleton[0]!.weekStart ? 0 : skeleton.length - 1;
 
-  const races = head.facts.events.map((event, index): SeasonRaceView => ({ id: `race-${index}`, name: event.name?.trim() || event.kind.charAt(0).toUpperCase() + event.kind.slice(1), date: event.date, dateLabel: day(event.date), priority: event.priority }));
+  const races = head.facts.events.map((event, index): SeasonRaceView => ({ id: `race-${index}`, name: eventName(event), date: event.date, dateLabel: day(event.date), priority: event.priority, course: event.triathlon ? `${TRI_LABEL[event.triathlon.distance]}: ${courseText(event.triathlon)}` : null }));
   // Where the races and today fall along the weeks, and the rows their labels take so that none sits on another: the Coach page's season card works the same out.
   const placed = seasonView(seasonInputOf(input.roadmap, today)!, day);
 

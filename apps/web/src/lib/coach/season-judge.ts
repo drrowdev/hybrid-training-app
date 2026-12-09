@@ -1,3 +1,4 @@
+import { courseBrief } from "./events";
 import { MODALITIES } from "./progression-eval";
 import type { SpecialistBrief } from "./outbound";
 import type { Skeleton } from "./progression-skeleton";
@@ -43,7 +44,7 @@ export function seasonJudgeBrief(input: SeasonJudgeInput): SpecialistBrief {
     training: {
       athlete: {
         start: facts.start,
-        events: facts.events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes } : {}) })),
+        events: facts.events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...courseBrief(event), priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes } : {}) })),
         recentWeeksMinutes: facts.recent.map((week) => Object.fromEntries(MODALITIES.map((key) => [key, week[key] ?? 0]))),
         weeklyTime: input.weeklyTime.stated ? { limitMinutes: input.weeklyTime.minutes, basis: "stated" } : { limit: "none set" },
         ...(facts.held && Object.values(facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: facts.held } : {}),

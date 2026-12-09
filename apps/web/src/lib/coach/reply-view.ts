@@ -3,6 +3,7 @@ import type { Modality } from "./plan-eval";
 import type { Considered } from "./reply";
 import { injuryKind, injuryName, isInjuryTell } from "./injuries";
 import { SPORT, sportLabel, STANCE_LABEL } from "./focus";
+import { courseText, TRI_LABEL, triathlonOf } from "./events";
 import { isCalendarDay, type Tell } from "./tell";
 import { kitWords, levelWords, strokesWords } from "./swim-profile-facts";
 
@@ -63,6 +64,10 @@ export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
       ...(tell.experience ? [`Level: ${levelWords(tell.experience)}`] : []),
       ...(tell.comfortableMetres !== undefined ? [`Without stopping: ${tell.comfortableMetres} m`] : []),
     ];
+  }
+  if (tell.kind === "add-event") {
+    const tri = tell.eventKind === "triathlon" || tell.triathlon ? triathlonOf({ triDistance: tell.triathlon?.distance, swimM: tell.triathlon?.swimM, bikeKm: tell.triathlon?.bikeKm, runKm: tell.triathlon?.runKm }, tell.name) : undefined;
+    return [tellLine(tell, dayLabel), ...(tri ? [`${TRI_LABEL[tri.distance]}: ${courseText(tri)}`] : [])];
   }
   return tell.kind === "runs" ? tell.runs.map((run) => `Run ${day(run.date)}: ${run.text}`) : [tellLine(tell, dayLabel)];
 }

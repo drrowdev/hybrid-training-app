@@ -61,10 +61,11 @@ const blocks: SeasonBlockView[] = BLOCKS.map((block, i) => ({
   building: buildingOf(weeks.slice(block.from, block.to + 1)),
 }));
 
-const RACES = [
-  { name: "HYROX Doubles", date: "2026-12-20", priority: "B" as const },
-  { name: "HYROX Open", date: "2027-04-16", priority: "A" as const },
-  { name: "300 km ride", date: "2027-07-09", priority: "A" as const },
+const RACES: { name: string; date: string; priority: "A" | "B" | "C"; course?: string }[] = [
+  { name: "HYROX Doubles", date: "2026-12-20", priority: "B" },
+  { name: "HYROX Open", date: "2027-04-16", priority: "A" },
+  { name: "Aix triathlon", date: "2027-06-06", priority: "B", course: "Half (70.3): 1.9 km swim, 90 km ride, 21.1 km run" },
+  { name: "300 km ride", date: "2027-07-09", priority: "A" },
 ];
 
 const THIS_WEEK: { modality: SeasonModality; title: string; minutes: number; on: number; held?: string }[] = [
@@ -102,7 +103,7 @@ export function seasonFixture(over: Partial<SeasonPageModel> = {}): SeasonPageMo
   return {
     rangeLabel: `${day(weeks[0]!.start)} – ${day(ymd(Date.parse(`${weeks.at(-1)!.start}T00:00:00Z`) + 6 * DAY_MS))}`,
     weeks, now: 0, nowAt: placed.nowAt, blocks, events: placed.events,
-    races: RACES.map((race, i) => ({ id: `race-${i}`, ...race, dateLabel: day(race.date) })),
+    races: RACES.map((race, i) => ({ id: `race-${i}`, name: race.name, date: race.date, priority: race.priority, course: race.course ?? null, dateLabel: day(race.date) })),
     thisWeek: { startLabel: day(weeks[0]!.start), days },
     said: { text: "HYROX first until April, then the ride for the 300 km. Keep lifting twice a week and build up the swimming.", on: "24 Nov" },
     sports,

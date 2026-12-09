@@ -160,6 +160,48 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "remove-event", date: "2027-04-16" }]);
   });
 
+  test("a triathlon needs its distance, a custom course its three lengths, and its finish time is sent only when it is given", async ({ page }) => {
+    const open = async () => {
+      await page.goto(PREVIEW);
+      await until(() => details(page).getByRole("button", { name: "Add a race" }).click(), () => expect(details(page).getByRole("form", { name: "Race" })).toBeVisible({ timeout: 1_000 }));
+      const form = details(page).getByRole("form", { name: "Race" });
+      await form.getByLabel("Name").fill("Aix");
+      await form.getByLabel("Date").fill("2027-06-06");
+      await form.getByRole("button", { name: "Triathlon" }).click();
+      return form;
+    };
+    const form = await open();
+    await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await form.getByRole("button", { name: "Half (70.3)" }).click();
+    await expect(form.getByLabel("Swim, in metres")).toHaveCount(0);
+    await form.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "add-event", name: "Aix", date: "2027-06-06", eventKind: "triathlon", triathlon: { distance: "half" } }]);
+
+    const timed = await open();
+    await timed.getByRole("button", { name: "Olympic" }).click();
+    await timed.getByLabel("Finish time in hours, if you know it").fill("2.5");
+    await timed.getByRole("button", { name: "A", exact: true }).click();
+    await timed.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "add-event", name: "Aix", date: "2027-06-06", eventKind: "triathlon", priority: "A", triathlon: { distance: "olympic" }, expectedHours: 2.5 }]);
+
+    const custom = await open();
+    await custom.getByRole("button", { name: "Custom" }).click();
+    await expect(custom.getByRole("button", { name: "Save" })).toBeDisabled();
+    await custom.getByLabel("Swim, in metres").fill("600");
+    await custom.getByLabel("Ride, in km").fill("30");
+    await expect(custom.getByRole("button", { name: "Save" })).toBeDisabled();
+    await custom.getByLabel("Run, in km").fill("6");
+    await custom.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "add-event", name: "Aix", date: "2027-06-06", eventKind: "triathlon", triathlon: { distance: "custom", swimM: 600, bikeKm: 30, runKm: 6 } }]);
+  });
+
+  test("a triathlon on the list shows its distance and its three lengths", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await expect(page.getByTestId("race-race-2")).toContainText("Aix triathlon");
+    await expect(page.getByTestId("race-race-2")).toContainText("Half (70.3): 1.9 km swim, 90 km ride, 21.1 km run");
+    await expect(page.getByTestId("race-race-1")).not.toContainText("km swim");
+  });
+
   test("days away are added for all training or one sport, cannot end before they start, and are taken back with one tap", async ({ page }) => {
     await page.goto(PREVIEW);
     await until(() => details(page).getByRole("button", { name: "Add days away" }).click(), () => expect(details(page).getByRole("form", { name: "Days away" })).toBeVisible({ timeout: 1_000 }));

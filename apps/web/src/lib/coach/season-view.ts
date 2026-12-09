@@ -25,7 +25,7 @@ export type SeasonBlockView = {
   /** What the coach said the block gives up last when time is short. */
   protects: SeasonModality[];
 };
-export type SeasonRaceView = { id: string; name: string; date: string; dateLabel: string; priority: "A" | "B" | "C" };
+export type SeasonRaceView = { id: string; name: string; date: string; dateLabel: string; priority: "A" | "B" | "C"; /** A triathlon's distance and its three lengths; null for any other race. */ course: string | null };
 export type SeasonSessionView = { modality: SeasonModality; title: string; minutes: number; held: string | null };
 export type SeasonDayView = { date: string; weekday: string; dateLabel: string; today: boolean; sessions: SeasonSessionView[] };
 /** What a row of the details lets the athlete change: a fact the coach holds that a form can set exactly. */

@@ -3,7 +3,7 @@ import type { LoadWeek } from "./load-fusion";
 import type { SpecialistBrief } from "./outbound";
 import { DAYS, type CoachPlan, type PlanPhase } from "./plan-eval";
 import { MODALITIES, weekProfiles, type ModalityMinutes } from "./progression-eval";
-import type { TrainingEvent } from "./events";
+import { courseBrief, type TrainingEvent } from "./events";
 import type { SessionLimit, Unavailable } from "./limits";
 import type { Goal, Skeleton, SkeletonKind } from "./progression-skeleton";
 
@@ -124,7 +124,7 @@ export function withSkeleton(brief: SpecialistBrief | undefined, skeleton: Skele
       phases: skeleton.phases.map((phase) => ({ index: phase.index, kind: phase.kind, startDate: phase.startDate, endDate: phase.endDate, weeklyHours: phase.weeklyHours })),
       weeks: skeleton.weeks.map((week) => ({ weekStart: week.weekStart, phase: week.phase, kind: week.kind, ...(week.race ? { raceWeek: true } : {}), minutes: week.minutes, total: week.total, ...(week.longRide !== undefined ? { longRide: week.longRide } : {}) })),
       ...(availability ? { availability: { weeklyMinutes: availability.weeklyMinutes, weeklyMinutesStatedByAthlete: availability.stated, ...(availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: availability.sustainedMinutes } : {}), ...(availability.sessionLimits && availability.sessionLimits.length > 0 ? { sessionLimits: availability.sessionLimits } : {}), ...(availability.unavailable && availability.unavailable.length > 0 ? { unavailable: availability.unavailable } : {}) } } : {}),
-      ...(events && events.length > 0 ? { events: events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes, expectedMinutesFrom: event.minutesBasis } : {}), ...(() => { const reach = capacity.find((entry) => entry.date === event.date); return reach ? { peakLongRideMinutes: reach.peakLongRideMinutes, ...(reach.athleteLongestRideMinutes ? { athleteLongestRideMinutes: reach.athleteLongestRideMinutes } : {}) } : {}; })() })) } : {}),
+      ...(events && events.length > 0 ? { events: events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...courseBrief(event), priority: event.priority, ...(event.minutes !== undefined ? { expectedMinutes: event.minutes, expectedMinutesFrom: event.minutesBasis } : {}), ...(() => { const reach = capacity.find((entry) => entry.date === event.date); return reach ? { peakLongRideMinutes: reach.peakLongRideMinutes, ...(reach.athleteLongestRideMinutes ? { athleteLongestRideMinutes: reach.athleteLongestRideMinutes } : {}) } : {}; })() })) } : {}),
     },
   };
   return { ...(brief ?? { kind: "plan-skeleton" }), training };

@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 import { sportLabel } from "@/lib/coach/focus";
+import { TRI_DISTANCES, TRI_LABEL, TRI_RANGE, type TriDistance } from "@/lib/coach/events";
 import type { DetailEdit, SeasonModality } from "@/lib/coach/season-view";
 import { EVENT_NAME_MAX, WEEKLY_HOURS_RANGE, type SwimFactsTell, type Tell } from "@/lib/coach/tell";
 import { COMFORTABLE_METRES_MAX, EXPERIENCE_LABEL, KIT_LABEL, STROKE_LABEL, SWIM_EXPERIENCE, SWIM_KIT, SWIM_STROKES, type SwimExperienceFact, type SwimKitFact, type SwimStrokeFact } from "@/lib/settings/swim-profile";
@@ -14,7 +15,7 @@ type FormProps = { onCancel: () => void; submit: Submit };
 
 const POOLS = [{ metres: 25, label: "25 m" }, { metres: 33.3, label: "33⅓ m" }, { metres: 50, label: "50 m" }];
 const SPORTS: SeasonModality[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
-const KINDS = [{ value: "hyrox", label: "HYROX" }, { value: "ride", label: "Ride" }, { value: "general", label: "Other" }] as const;
+const KINDS = [{ value: "hyrox", label: "HYROX" }, { value: "ride", label: "Ride" }, { value: "triathlon", label: "Triathlon" }, { value: "general", label: "Other" }] as const;
 const PRIORITIES = ["A", "B", "C"] as const;
 
 /** A form's frame: its fields, and what saves it or puts it away. */
@@ -150,16 +151,30 @@ export function HoursForm({ current, submit, onCancel }: FormProps & { current: 
   );
 }
 
-/** A race to train for. Its type and its priority are optional: the coach reads them from the name when they are not given. */
+/** A race to train for. Its type and its priority are optional: the coach reads them from the name when they are not given. A triathlon needs its distance, or the lengths of its three segments. */
 export function RaceForm({ submit, onCancel }: FormProps): ReactElement {
   const [name, setName] = useState("");
   const [date, setDate] = useState("");
   const [kind, setKind] = useState<(typeof KINDS)[number]["value"] | null>(null);
   const [priority, setPriority] = useState<(typeof PRIORITIES)[number] | null>(null);
+  const [distance, setDistance] = useState<TriDistance | null>(null);
+  const [swim, setSwim] = useState("");
+  const [ride, setRide] = useState("");
+  const [run, setRun] = useState("");
+  const [hours, setHours] = useState("");
   const [busy, setBusy] = useState(false);
-  const valid = name.trim() !== "" && date !== "";
+  const triathlon = kind === "triathlon";
+  const within = (text: string, range: { min: number; max: number }): boolean => text.trim() !== "" && Number(text) >= range.min && Number(text) <= range.max;
+  const lengths = { swimM: Number(swim), bikeKm: Number(ride), runKm: Number(run) };
+  const customOk = within(swim, TRI_RANGE.swimM) && within(ride, TRI_RANGE.bikeKm) && within(run, TRI_RANGE.runKm);
+  const triathlonOk = distance !== null && (distance !== "custom" || customOk) && (hours.trim() === "" || Number(hours) > 0);
+  const valid = name.trim() !== "" && date !== "" && (!triathlon || triathlonOk);
+  const tells = (): Tell[] => [{
+    kind: "add-event", name: name.trim(), date, ...(kind ? { eventKind: kind } : {}), ...(priority ? { priority } : {}),
+    ...(triathlon && distance ? { triathlon: { distance, ...(distance === "custom" ? lengths : {}) } } : {}), ...(triathlon && hours.trim() !== "" ? { expectedHours: Number(hours) } : {}),
+  }];
   return (
-    <Frame label="Race" valid={valid} busy={busy} onCancel={onCancel} onSubmit={async () => { setBusy(true); const sent = await submit([{ kind: "add-event", name: name.trim(), date, ...(kind ? { eventKind: kind } : {}), ...(priority ? { priority } : {}) }]); if (!sent) setBusy(false); }}>
+    <Frame label="Race" valid={valid} busy={busy} onCancel={onCancel} onSubmit={async () => { setBusy(true); const sent = await submit(tells()); if (!sent) setBusy(false); }}>
       <label className={styles.field}>
         <span>Name</span>
         <input type="text" maxLength={EVENT_NAME_MAX} value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
@@ -169,6 +184,31 @@ export function RaceForm({ submit, onCancel }: FormProps): ReactElement {
         <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
       </label>
       <Chips label="Type" options={KINDS.map((option) => ({ value: option.value, label: option.label }))} value={kind} onPick={setKind} />
+      {triathlon && (
+        <>
+          <Chips label="Distance" options={TRI_DISTANCES.map((value) => ({ value, label: TRI_LABEL[value] }))} value={distance} onPick={setDistance} />
+          {distance === "custom" && (
+            <>
+              <label className={styles.field}>
+                <span>Swim, in metres</span>
+                <input type="number" inputMode="numeric" min={TRI_RANGE.swimM.min} max={TRI_RANGE.swimM.max} step={50} value={swim} onChange={(event) => setSwim(event.target.value)} />
+              </label>
+              <label className={styles.field}>
+                <span>Ride, in km</span>
+                <input type="number" inputMode="decimal" min={TRI_RANGE.bikeKm.min} max={TRI_RANGE.bikeKm.max} step={1} value={ride} onChange={(event) => setRide(event.target.value)} />
+              </label>
+              <label className={styles.field}>
+                <span>Run, in km</span>
+                <input type="number" inputMode="decimal" min={TRI_RANGE.runKm.min} max={TRI_RANGE.runKm.max} step={0.1} value={run} onChange={(event) => setRun(event.target.value)} />
+              </label>
+            </>
+          )}
+          <label className={styles.field}>
+            <span>Finish time in hours, if you know it</span>
+            <input type="number" inputMode="decimal" min={0.5} step={0.25} value={hours} onChange={(event) => setHours(event.target.value)} />
+          </label>
+        </>
+      )}
       <Chips label="Priority" options={PRIORITIES.map((option) => ({ value: option, label: option }))} value={priority} onPick={setPriority} />
     </Frame>
   );

@@ -78,6 +78,25 @@ test.describe("@mobile season page", () => {
     }
   });
 
+  test("the race form for a triathlon, with a custom course, fits the width and every control in it meets the touch floor", async ({ page }) => {
+    await page.goto(PREVIEW);
+    const details = page.getByTestId("season-details");
+    const trigger = details.getByRole("button", { name: "Add a race" });
+    await trigger.scrollIntoViewIfNeeded();
+    await until(() => trigger.click(), () => expect(details.getByRole("form", { name: "Race" })).toBeVisible({ timeout: 1_000 }));
+    const frame = details.getByRole("form", { name: "Race" });
+    await frame.getByRole("button", { name: "Triathlon" }).click();
+    await frame.getByRole("button", { name: "Custom" }).click();
+    await frame.scrollIntoViewIfNeeded();
+    for (const control of await frame.locator("button, input, select").all()) {
+      if (!(await control.isVisible())) continue;
+      expect((await control.boundingBox())!.height, "triathlon form control").toBeGreaterThanOrEqual(43.5);
+    }
+    const box = (await frame.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await expect(async () => expect(await overflowOf(page)).toBeLessThanOrEqual(0)).toPass({ timeout: 5_000 });
+  });
+
   test("the field to tell the coach sits above the tab bar", async ({ page }) => {
     await page.goto(PREVIEW);
     const composer = page.getByTestId("coach-composer");
