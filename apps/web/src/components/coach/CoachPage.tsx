@@ -81,6 +81,11 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
     setFocusKey((key) => key + 1);
   };
 
+  const onAnswerLine = (text: string) => {
+    setQuote({ questionId: null, text });
+    setFocusKey((key) => key + 1);
+  };
+
   const planWeek = canPlan && handlers.onPlan !== undefined;
 
   return (
@@ -118,7 +123,7 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
           <CoachThread
             listRef={list}
             items={thread}
-            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
+            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onAnswerLine: handlers.onSend ? onAnswerLine : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
           />
         </div>
 

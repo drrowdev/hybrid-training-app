@@ -131,6 +131,12 @@ export function aheadCaption(count: number): string {
   return words[count] || `Next ${count} weeks`;
 }
 
+/** "Four weeks from 5 Jul": the weeks a change moves first, which can start months ahead and are not the next weeks. */
+export function changeCaption(count: number, from: string): string {
+  const words = ["", "Week of", "Two weeks from", "Three weeks from", "Four weeks from", "Five weeks from", "Six weeks from"];
+  return `${words[count] || `${count} weeks from`} ${from}`;
+}
+
 /* ─────────── the season ─────────── */
 
 export type SeasonInput = {

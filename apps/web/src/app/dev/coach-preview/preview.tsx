@@ -9,7 +9,7 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, earlier, editedWorkoutLogFixture, noteView, previewView, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, TODAY, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, day, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, earlier, editedWorkoutLogFixture, goalPreview, noteView, previewView, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, TODAY, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, day, type Scenario } from "./fixtures";
 import type { OverviewModel } from "@/lib/coach/overview-model";
 import { garminNotice } from "@/lib/coach/garmin-health";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
@@ -68,7 +68,7 @@ function initial(scenario: Scenario): State {
     case "swim-hold": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().hold }], canPlanSwim: false };
     case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };
     case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
-    case "answer": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "What do you recommend? I want 2 full body strength days included in the program", quote: null }, { kind: "notice", id: "says-0", tone: "plain", coach: true, text: "I'd suggest 44 weeks from this week, so the April HYROX and the July ride stay first and there's a block for triathlon after the ride." }, { kind: "preview", id: "preview-0", preview: { title: "Goal", lines: [{ tone: "ok", text: "Goal: 70.3 fitness, ready by Sun 3 Oct" }, { tone: "ok", text: "Remember: Include two full-body strength days per week" }], blocked: null, ahead: null, fact: null, status: "open" } }] };
+    case "answer": return { ...base, items: [{ kind: "preview", id: "preview-0", preview: goalPreview() }, { kind: "notice", id: "says-0", tone: "plain", coach: true, text: "I'd suggest 40 weeks from this week, so the April HYROX and the July ride stay first and there's a block for triathlon after the ride." }, { kind: "athlete", id: "me-0", text: "What do you recommend? I want 2 full body strength days included in the program", quote: null }, ...readyItems(false)] };
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
     case "plan-swim": return { ...base, items: readyItems(false), canPlan: true, canPlanSwim: true };
     default: return base;

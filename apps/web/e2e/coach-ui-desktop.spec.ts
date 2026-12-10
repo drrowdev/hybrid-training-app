@@ -397,6 +397,16 @@ test.describe("@desktop coach page", () => {
     await expect(page.locator('[data-tone="warn"]')).toHaveCount(0);
   });
 
+  test("a question on a change has an Answer button that quotes it in the field, and the weeks say where they begin", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=answer`);
+    const card = page.getByTestId("coach-preview");
+    await expect(card).toContainText("Four weeks from 5 Jul");
+    await expect(card).not.toContainText("Next four weeks");
+    await card.getByTestId("coach-preview-answer").click();
+    await expect(page.getByTestId("coach-quote")).toContainText("Which days can you get to the pool?");
+    await expect(page.getByPlaceholder("Your answer")).toBeFocused();
+  });
+
   test("the questions about how they swim are one form: nothing is sent until each has an answer, and sending takes the card away", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-ask`);
     const ask = page.getByTestId("coach-swim-ask");

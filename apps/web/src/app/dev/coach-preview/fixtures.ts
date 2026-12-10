@@ -81,6 +81,26 @@ export const aheadWhileAway = () =>
 export const NORMAL_TOTAL = sum(WEEKS[1].minutes);
 export const AWAY_TOTAL = NORMAL_TOTAL - WEEKS[1].minutes.strength - WEEKS[1].minutes.swim;
 
+/** A goal added with no race to train for: the weeks it moves first start months ahead, and the card still has a question open. */
+export const goalPreview = (): PreviewView => ({
+  title: "Plan change",
+  lines: [
+    { tone: "ok", text: "Goal: 70.3 fitness, ready by 12 Sep" },
+    { tone: "ok", text: "Half (70.3): 1.9 km swim, 90 km ride, 21.1 km run" },
+    { tone: "ok", text: "10 weeks change, through 12 Sep." },
+    { tone: "ask", text: "Which days can you get to the pool?" },
+  ],
+  blocked: null,
+  ahead: aheadView([
+    { weekStart: "2027-07-05", kind: "taper", total: 235, was: 245, minutes: { run: 85, bike: 150 } },
+    { weekStart: "2027-07-12", kind: "recovery", total: 170, was: 170, minutes: { run: 85, bike: 85 } },
+    { weekStart: "2027-07-19", kind: "return", total: 245, was: null, minutes: { strength: 15, swim: 15, mobility: 15, run: 85, bike: 115 } },
+    { weekStart: "2027-07-26", kind: "return", total: 310, was: null, minutes: { strength: 25, swim: 30, mobility: 40, run: 100, bike: 115 } },
+  ], day),
+  fact: null,
+  status: "open",
+});
+
 const QUESTIONS = [
   { id: "q1", text: "Was the extra lifting a one-off, or something you want to keep?" },
   { id: "q2", text: "What kept the ride from happening: time, a swap, or work that wasn't recorded?" },
