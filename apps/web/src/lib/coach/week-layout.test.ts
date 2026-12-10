@@ -615,6 +615,15 @@ describe("what the coach is given of the week", () => {
     expect(weekLayoutBrief(input).garmin).toBeUndefined();
   });
 
+  it("gives the coach what the athlete told of the runs of this week, each with its day, and nothing of it when they told none", () => {
+    const stated = [{ day: "Wed" as const, kind: "quality" }, { day: "Sat" as const, kind: "long" }];
+    const told = [{ day: "Sat" as const, text: "90 min easy long run" }];
+    expect(trainingOf(weekLayoutBrief({ ...input, externalRuns: { days: ["Wed", "Sat"], stated, told } })).runs).toMatchObject({ told });
+    expect(trainingOf(weekLayoutBrief({ ...input, externalRuns: { days: ["Wed", "Sat"], stated, told: [] } })).runs).not.toHaveProperty("told");
+    expect(trainingOf(weekLayoutBrief({ ...input, externalRuns: { days: ["Wed", "Sat"], stated } })).runs).not.toHaveProperty("told");
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/runs\.told, when present, is what the athlete told you of the run on a day of this week/);
+  });
+
   it("gives the coach the swims of the swimming plan, where an active one covers the week: an empty list when it has none left, and nothing at all when none covers it", () => {
     const sessions = [{ day: "Tue" as const, date: "2027-01-19", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate" as const, lines: ["Warm-up: 100 m freestyle"] }];
     expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions: [{ day: "Tue", date: "2027-01-19", title: "Technique & base · 1325 m", minutes: 45, lines: ["Warm-up: 100 m freestyle"] }] });

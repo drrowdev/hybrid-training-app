@@ -148,6 +148,17 @@ describe("the weekly note: the week is carried forward by the application and th
     const body = ask.mock.calls[0]![0].prepared.body;
     expect(body).toContain("\"held\"");
   });
+
+  it("gives the coach the runs set elsewhere and the ones told for the weeks ahead, and nothing of them when the runs are the athlete's own", async () => {
+    const withRuns = { ...intake, runSchedule: { source: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Sat", kind: "long" }], provenance: "reported" }, toldRuns: [{ date: "2027-01-02", text: "too old" }, { date: "2027-01-30", text: "90 min long run" }, { date: "2027-03-01", text: "too far" }] };
+    const ask = asking();
+    await week(SECOND, ask, state({ intake: withRuns, roadmap: kept(FIRST, withRuns) }));
+    const runs = (JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: { runs?: unknown } } } }).brief.training.weekly.runs;
+    expect(runs).toEqual({ setElsewhere: true, by: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Sat", kind: "long" }], told: [{ date: "2027-01-30", text: "90 min long run" }] });
+    const own = asking();
+    await week(SECOND, own);
+    expect((JSON.parse(own.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: Record<string, unknown> } } }).brief.training.weekly).not.toHaveProperty("runs");
+  });
 });
 
 describe("the weekly note starts the weeks ahead in the week in progress", () => {

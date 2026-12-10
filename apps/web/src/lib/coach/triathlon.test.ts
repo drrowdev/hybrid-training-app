@@ -9,6 +9,7 @@ import { tellLines } from "./reply-view";
 import { skeletonFindings } from "./skeleton-contract";
 import { taperFindings } from "./taper";
 import { applyTell, TellError, type Tell } from "./tell";
+import { toldRunsInWeek } from "./told-runs";
 import { parseTells } from "./tell-interpret";
 import { checkLayout, foldBricks, layoutOf, parseWeekLayout, type LayoutFacts, type LayoutSession } from "./week-layout";
 import { weekRead } from "./week-read";
@@ -160,14 +161,19 @@ describe("a brick: a ride and the run straight off it", () => {
     expect(layoutOf(stored)?.days.Sat[1]?.brick).toBe(true);
   });
 
-  it("is refused when the mark is not so: on a run that does not follow a ride, on anything else, or on a run someone else sets", () => {
+  it("is refused when the mark is not so: on a run that does not follow a ride, or on anything else; and a run someone else sets can be the run off the ride", () => {
     const reasons = (days: Record<string, unknown[]>): string => { const result = checked(days); return result.ok ? "" : result.reasons.join(" "); };
     expect(reasons({ Sat: [session("run", 20, "moderate", { brick: true })] })).toMatch(/brick.*straight after a ride/i);
     expect(reasons({ Sat: [session("bike", 60), session("strength", 20, "moderate", { brick: true })] })).toMatch(/brick/i);
     expect(reasons({ Sat: [session("bike", 60), session("swim", 30, "easy"), session("run", 20, "moderate", { brick: true })] })).toMatch(/brick/i);
-    expect(reasons({ Sat: [session("bike", 60), session("run", 20, "moderate", { brick: true, held: true })] })).toBe("");
-    const set = checkLayout(draftOf({ Sat: [session("bike", 60), session("run", 20, "moderate", { brick: true, held: true })] }), facts({ externalRuns: true, runDays: ["Sat"] }));
-    expect(set.ok ? "" : set.reasons.join(" ")).toMatch(/brick/i);
+    // A run someone else sets can be the run off the ride, on a day of theirs and not on another.
+    const set = (day: "Sat" | "Fri", over: Partial<LayoutFacts> = {}) => checkLayout(draftOf({ Wed: [], [day]: [session("bike", 60), session("run", 45, "moderate", { brick: true, held: true })] }), facts({ externalRuns: true, runDays: ["Sat"], ...over }));
+    const onRunDay = set("Sat");
+    expect(onRunDay.ok && onRunDay.layout.days.Sat.map((entry) => [entry.held === true, entry.brick === true])).toEqual([[false, false], [true, true]]);
+    const notRunDay = set("Fri");
+    expect(notRunDay.ok ? "" : notRunDay.reasons.join(" ")).toMatch(/runs are set elsewhere/);
+    const noRide = checkLayout(draftOf({ Wed: [], Sat: [session("swim", 30, "easy"), session("run", 45, "moderate", { brick: true, held: true })] }), facts({ externalRuns: true, runDays: ["Sat"] }));
+    expect(noRide.ok ? "" : noRide.reasons.join(" ")).toMatch(/brick/i);
   });
 
   it("is read back without the mark when what is kept does not hold it up", () => {
@@ -205,6 +211,12 @@ describe("a brick: a ride and the run straight off it", () => {
 });
 
 describe("the work a triathlon is done in, in the week's read", () => {
+  it("has the runs they told for a week by their day of the week, and only that week's", () => {
+    const runs = [{ date: "2027-01-17", text: "Sunday before" }, { date: "2027-01-20", text: "45 min easy" }, { date: "2027-01-23", text: "90 min long run" }, { date: "2027-01-25", text: "next week" }];
+    expect(toldRunsInWeek(runs, "2027-01-18")).toEqual([{ day: "Wed", text: "45 min easy" }, { day: "Sat", text: "90 min long run" }]);
+    expect(toldRunsInWeek([], "2027-01-18")).toEqual([]);
+  });
+
   it("is its three legs together, and a gap in any of them is the nearest event's", () => {
     const week = (key: string, planned: number, lived: number) => ({ weekStart: "2026-11-30", planned: { strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0, [key]: planned }, lived: { strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0, [key]: lived }, plannedTotal: planned, livedTotal: lived });
     const read = weekRead({

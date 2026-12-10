@@ -11,6 +11,7 @@ import { withoutCoachsWords } from "./conversation";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { toldRunsInWeek, toldRunsOf } from "./told-runs";
 import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { lastDoneFor, lastDoneFromExport, LAST_DONE_KEPT } from "./last-done";
 import { coachSessionOf } from "./done-detail";
@@ -182,7 +183,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     brief: weekLayoutBrief({
       head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits,
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
-      ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake) } } : {}),
+      ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake), told: toldRunsInWeek(toldRunsOf(state.intake), weekStart) } } : {}),
       ...(swimPlan ? { swimPlan } : {}),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart),
       usualSessions: usualSessionsOf(sessions, weekStart, { recordEnds: garminEndsOn }), soFar, lastWeek, conversation,

@@ -572,7 +572,7 @@ does not run; a free session has no planned session to stamp), and the first Sav
 
 **Checked** with the real model on the owner's record on 1 December: the owner's own sentence five times in five (Wednesday 2 December and Saturday 5 December, their words, no figure that is not in them), four more tuned phrasings and five held out (a date form, "next week", a 3 mile tempo and a 10 mile long run in miles, a single run "tomorrow") all with the right days, and seven controls that made no `runs` change (a run they did, an event, a knee, a question, a maybe, a run they did of Runna's, a complaint about Runna's runs); 22 messages, 22 as expected, about $0.51. In a browser: telling the runs makes the card, Apply keeps them, and the accepted layout shows them on Wednesday and Saturday, on a desktop and a phone (17 steps); 65 mutants over the new code, all caught.
 
-**Limits.** A told run is shown and never planned from, and the athlete tells it each week: the coach does not read Runna. A day with no run told shows none. The text is theirs and is not checked against anything.
+**Limits.** A told run is shown and the athlete tells it each week: the coach does not read Runna. A day with no run told shows none. The text is theirs and is not checked against anything. Since ADR 0098 the layout coach is also given the runs told for the week and plans a ride around them, and the weekly note asks for one run when a brick needs it.
 
 ## Pictures
 
