@@ -18,7 +18,7 @@ describe("what the athlete did on the days of the week that have gone", () => {
   it("is each run, ride and row the watch recorded, by the day it was on, with its length in whole minutes", () => {
     const export_ = raw({ garmin_activities: [activity(1, TUE), activity(2, MON, { sport: "cycling", duration_s: 3600 })] });
     expect(recorded(export_)).toEqual([
-      { kind: "cardio", date: "2027-01-18", modality: "bike", minutes: 60, title: "Riding" },
+      { kind: "cardio", date: "2027-01-18", modality: "bike", minutes: 60, title: "Cycling" },
       { kind: "cardio", date: "2027-01-19", modality: "run", minutes: 32, title: "Running" },
     ]);
   });

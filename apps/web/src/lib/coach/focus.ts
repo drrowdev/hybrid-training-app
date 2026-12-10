@@ -16,7 +16,7 @@ export type FocusUntil = Partial<Record<Modality, string>>;
 /** A stance the athlete told the coach, with the day they said it and the last day it holds when they gave one. */
 export type Focus = { modality: Modality; stance: Stance; on: string; until?: string };
 
-export const SPORT: Record<Modality, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "mobility", bike: "riding" };
+export const SPORT: Record<Modality, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "mobility", bike: "cycling" };
 export const sportLabel = (modality: Modality): string => `${SPORT[modality][0]!.toUpperCase()}${SPORT[modality].slice(1)}`;
 
 const MODALITY_KEYS: readonly string[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];

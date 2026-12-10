@@ -165,7 +165,7 @@ describe("what stands out", () => {
     ];
     const list = facts(sessions, { plan: plan({ strength: 180, hyrox: 120, bike: 60 }, [], { weeks: 8, kinds: { hyrox: { perWeek: 2, minutes: 60 } } }) }).slice(-8);
     const stands = standoutsOf({ weeks: list, lastDone: { bike: "2026-11-03" }, day });
-    expect(stands.map((entry) => entry.head)).toContain("No riding since 3 Nov.");
+    expect(stands.map((entry) => entry.head)).toContain("No cycling since 3 Nov.");
     expect(stands.find((entry) => entry.sport === "hyrox")?.head).toBe("HYROX was short of its plan in 2 of the last 3 full weeks.");
     expect(stands.find((entry) => entry.sport === "hyrox")?.detail).toBe("3 sessions in the last 3 full weeks, 6 planned.");
   });
@@ -233,7 +233,7 @@ describe("the days", () => {
   it("marks a planned session done when the record has that sport on the day, planned while the day is not gone, and not done when it is and the record reaches it", () => {
     const list = tiles([session("2026-12-07", "strength", 60), session("2026-12-09", "class", 60)]);
     expect(list.map((entry) => entry.pills.map((pill) => `${pill.label}:${pill.state}`))).toEqual([
-      ["Lifting:done"], ["Swimming:missed"], ["Running:missed", "Gymnastics:done"], ["HYROX:plan"], [], ["Riding:plan"], [],
+      ["Lifting:done"], ["Swimming:missed"], ["Running:missed", "Gymnastics:done"], ["HYROX:plan"], [], ["Cycling:plan"], [],
     ]);
     expect(list[2]!.pills[0]!.tag).toBe("Runna");
     expect(list[3]).toMatchObject({ today: true, past: false, number: 10 });

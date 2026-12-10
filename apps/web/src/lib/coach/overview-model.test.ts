@@ -51,8 +51,8 @@ describe("the Coach view", () => {
   it("leads with when the plan next changes and the sports that are behind, and each sport's standing rests on the weeks it names", () => {
     const view = overviewFixture("synced");
     expect(view.card.lead).toBe("Taper starts 7 Dec");
-    expect(view.card.sub).toBe("HYROX Doubles in 26 days. Behind on HYROX and riding.");
-    expect(view.now.verdict.lead).toBe("Behind on HYROX and riding. Lifting, swimming and running are on plan.");
+    expect(view.card.sub).toBe("HYROX Doubles in 26 days. Behind on HYROX and cycling.");
+    expect(view.now.verdict.lead).toBe("Behind on HYROX and cycling. Lifting, swimming and running are on plan.");
     expect(view.now.verdict.basis).toBe("The last 3 full weeks in the record, 2 Nov to 22 Nov, against the plan.");
     expect(view.now.matrix.rows.filter((row) => row.behind).map((row) => row.sport)).toEqual(["hyrox", "bike"]);
   });

@@ -706,7 +706,7 @@ describe("the week laid out as the card shows it", () => {
     expect(built).toEqual({
       title: "Block of 6 weeks from 01-11", position: "Week 2 of 6",
       weeks: [["Build", false], ["Build", true], ["Return", false], ["Lighter", false], ["Taper", false], ["Recovery", false]].map(([label, current]) => ({ label, current })),
-      levers: [{ label: "Strength", text: "Top sets of the bench rise." }, { label: "Riding", text: "The long ride grows." }],
+      levers: [{ label: "Strength", text: "Top sets of the bench rise." }, { label: "Cycling", text: "The long ride grows." }],
       lifts: "Bench press, Back squat high bar",
     });
     expect(weekLayoutView(layout, { warnings: [], unmatched: [] }, "open", day)).not.toHaveProperty("block");
