@@ -15,7 +15,7 @@ import { failureDetail, ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { replyStore } from "@/lib/coach/reply-store";
 import { runScheduledNote } from "@/lib/coach/scheduled-note";
 import { buildPersonalExport } from "@/lib/export/personal-export";
-import { createGarminClient } from "@/lib/garmin/client";
+import { garminClientFor } from "@/lib/garmin/relay";
 import { syncOwnerGarmin } from "@/lib/garmin/owner-sync";
 import { garminStore } from "@/lib/garmin/store";
 import { SUPABASE_GLOBAL_OPTIONS } from "@/lib/observability/logging";
@@ -56,7 +56,7 @@ export async function GET(req: Request): Promise<Response> {
         }),
     },
     store: coachStore(admin, userId),
-    freshen: () => syncOwnerGarmin({ env: process.env, userId, client: (apiKey) => createGarminClient({ apiKey }), store: garminStore(admin, userId) }),
+    freshen: () => syncOwnerGarmin({ env: process.env, userId, client: garminClientFor(process.env), store: garminStore(admin, userId) }),
     readExport: async (session) => {
       const built = await buildPersonalExport(session.client, session.user);
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };

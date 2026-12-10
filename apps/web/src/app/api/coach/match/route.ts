@@ -10,8 +10,8 @@ import { runMatch } from "@/lib/coach/watch-match-run";
 import { matchWriter } from "@/lib/coach/watch-match-writer";
 import { workoutWriter } from "@/lib/coach/workout-writer";
 import { todayYmd } from "@/lib/dates";
-import { createGarminClient } from "@/lib/garmin/client";
-import { OPEN_SYNC_BUDGET_MS, OPEN_SYNC_GAP_MS, syncOwnerGarmin } from "@/lib/garmin/owner-sync";
+import { garminClientFor } from "@/lib/garmin/relay";
+import { OPEN_SYNC_BUDGET_MS, OPEN_SYNC_FAILED_GAP_MS, OPEN_SYNC_GAP_MS, syncOwnerGarmin } from "@/lib/garmin/owner-sync";
 import { garminStore } from "@/lib/garmin/store";
 import { addCardioBlock, completeSessionResult } from "@/lib/sessions/actions";
 import { completeSwimWorkoutResult, startSwimWorkout } from "@/lib/swim/actions";
@@ -38,7 +38,7 @@ export async function POST() {
   const today = todayYmd(timeZone);
   // What the watch recorded since the morning's sync is read from Garmin first, so that it can be matched and recorded now. A sync that could not be made is not a reason to leave the rest undone: the matching reads what is stored.
   await syncOwnerGarmin({
-    env: process.env, userId: user.id, client: (apiKey) => createGarminClient({ apiKey }), store: garminStore(createAdmin(), user.id), minGapMs: OPEN_SYNC_GAP_MS, budgetMs: OPEN_SYNC_BUDGET_MS,
+    env: process.env, userId: user.id, client: garminClientFor(process.env), store: garminStore(createAdmin(), user.id), minGapMs: OPEN_SYNC_GAP_MS, failedGapMs: OPEN_SYNC_FAILED_GAP_MS, budgetMs: OPEN_SYNC_BUDGET_MS,
   });
   const result = await runMatch({
     writer: matchWriter(own, user.id, workoutWriter(own, user.id, { addCardioBlock, completeSessionResult })),

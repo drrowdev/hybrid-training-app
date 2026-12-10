@@ -57,6 +57,8 @@ export interface GarminClientOptions {
   apiKey: string;
   fetch?: typeof fetch;
   baseUrl?: string;
+  /** Sent with every request, beside the ones the client sets: the secret of a relay. Never what Garmin is sent as the credential. */
+  headers?: Record<string, string>;
   now?: () => number;
   timeoutMs?: number;
 }
@@ -104,7 +106,7 @@ export function createGarminClient(options: GarminClientOptions): GarminClient {
 
   async function call(url: string, init: RequestInit, stage: GarminStage): Promise<Response> {
     try {
-      return await send(url, { ...init, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+      return await send(url, { ...init, headers: { ...options.headers, ...(init.headers as Record<string, string>) }, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
     } catch (error) {
       throw new GarminError("unavailable", undefined, { stage, network: networkCode(error) });
     }
@@ -112,7 +114,8 @@ export function createGarminClient(options: GarminClientOptions): GarminClient {
 
   function refuse(res: Response, auth: boolean, stage: GarminStage): never {
     const { status } = res;
-    const ray = plain(res.headers.get("cf-ray"));
+    // Through a relay the ray that Garmin's support asks for is the one the relay was given, not the relay's own.
+    const ray = plain(res.headers.get("x-upstream-ray") ?? res.headers.get("cf-ray"));
     const where = { stage, ...(ray ? { ray } : {}) };
     if (status === 401 || (auth && (status === 400 || status === 403))) throw new GarminError("key_rejected", status, where);
     if (status === 429) throw new GarminError("rate_limited", status, where);

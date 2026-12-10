@@ -10,6 +10,8 @@ import { runGarminSync, type GarminStore } from "./sync";
 /** Named defaults for a sync made because the athlete opened the app: it leaves a sync that ran within this long alone, and gives up on one that takes longer than the budget so that what the app does next is not held. */
 export const OPEN_SYNC_GAP_MS = 5 * 60 * 1000;
 export const OPEN_SYNC_BUDGET_MS = 25_000;
+/** How long a sync that failed is left alone by one made because the app was opened: Garmin limits a key that keeps failing to get a token (a forum report is 20 hours after five), and a request every few minutes while it is down is the way to be limited. */
+export const OPEN_SYNC_FAILED_GAP_MS = 30 * 60 * 1000;
 
 /** `synced` is false when the athlete has no Garmin to bring up to date. A failure is named by the sync's own status code. */
 export type Freshened = { ok: true; synced: boolean } | { ok: false; code: string };
@@ -28,6 +30,8 @@ export async function syncOwnerGarmin(input: {
   store: GarminStore;
   /** When set, a run that ended within this long is taken as current, or as failed if it failed, and Garmin is not asked again. */
   minGapMs?: number;
+  /** When set, a run that failed is left alone this long, in place of `minGapMs`, which is for one that did not. */
+  failedGapMs?: number;
   /** When set, a sync that is not done in this long is given up on and reported as unavailable. */
   budgetMs?: number;
 }): Promise<Freshened> {
@@ -40,7 +44,8 @@ export async function syncOwnerGarmin(input: {
     if (input.minGapMs !== undefined) {
       const last = await input.store.state();
       const ranAt = Date.parse(last?.lastRunAt ?? "");
-      if (now.getTime() - ranAt < input.minGapMs) return last?.lastStatus === "ok" ? { ok: true, synced: true } : { ok: false, code: last?.lastStatus ?? "error" };
+      const gap = last?.lastStatus === "ok" ? input.minGapMs : (input.failedGapMs ?? input.minGapMs);
+      if (now.getTime() - ranAt < gap) return last?.lastStatus === "ok" ? { ok: true, synced: true } : { ok: false, code: last?.lastStatus ?? "error" };
     }
     const run = runGarminSync({ client: input.client(config.apiKey), store: input.store, now });
     const result = input.budgetMs === undefined ? await run : await within(input.budgetMs, run);
