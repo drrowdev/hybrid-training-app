@@ -223,6 +223,21 @@ describe("what the athlete said a little while ago, and what the coach asked aft
     expect(await mine.earlier(new Date("2026-12-01T08:00:00Z"))).toHaveLength(2);
   });
 
+  it("holds what the coach answered beside the words it answered, and nothing of an answer to other words", async () => {
+    const { client, tables } = fakeClient();
+    const store = replyStore(client, client, A);
+    const first = await said(store, tables, "2026-12-01T04:00:00.000Z", "what do you recommend?");
+    const second = await said(store, tables, "2026-12-01T05:00:00.000Z", "thanks");
+    const kept = await store.keep({ ...nothing, text: "and the swim?", reading: "words", says: "Twelve weeks, from your record." });
+    tables["coach_memory"]!.filter((row) => row["topic"] === "reply-says" || row["id"] === kept.statementId).forEach((row) => { row["recorded_at"] = "2026-12-01T05:30:00.000Z"; });
+    expect(first).not.toBe(second);
+    expect(await store.earlier(NOW)).toEqual([
+      { said: "what do you recommend?", at: "2026-12-01T04:00:00.000Z", asked: [] },
+      { said: "thanks", at: "2026-12-01T05:00:00.000Z", asked: [] },
+      { said: "and the swim?", at: "2026-12-01T05:30:00.000Z", asked: [], answered: "Twelve weeks, from your record." },
+    ]);
+  });
+
   it("is nothing when nothing was said in the window", async () => {
     const { client } = fakeClient();
     expect(await replyStore(client, client, A).earlier(NOW)).toEqual([]);

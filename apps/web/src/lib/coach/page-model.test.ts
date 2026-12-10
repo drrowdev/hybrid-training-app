@@ -319,6 +319,17 @@ describe("what the athlete has written since the newest note", () => {
     expect(after(model).map((item) => [item.kind, item.id])).toEqual([["log", "l-b"], ["athlete", "reply-b"], ["notice", "nothing-o-a-0"], ["athlete", "reply-a"]]);
   });
 
+  it("shows what the coach answered between the card it suggested and the words, with its dates as the athlete reads them, and never the line that says nothing changes", () => {
+    const answered = (statementId: string, text: string) => ({ id: `s-${statementId}`, statementId, recordedAt: "2027-01-26T19:00:01Z", text });
+    const model = page({ replies: [reply("a"), reply("b", { recordedAt: "2027-01-26T19:01:00Z" })], proposals: [proposal("a")], nothings: [], says: [answered("a", "I'd give it 16 weeks, to 2027-05-16."), answered("b", "Your record has no long swims.")] });
+    expect(after(model).map((item) => [item.kind, item.id])).toEqual([
+      ["notice", "says-s-b"], ["athlete", "reply-b"], ["preview", "p-a"], ["notice", "says-s-a"], ["athlete", "reply-a"],
+    ]);
+    expect(after(model).find((item) => item.id === "says-s-b")).toMatchObject({ tone: "plain", text: "Your record has no long swims." });
+    expect(after(model).find((item) => item.id === "says-s-a")).toMatchObject({ text: expect.not.stringContaining("2027-05-16") });
+    expect(after(page({ replies: [reply("a", { form: true })], proposals: [], nothings: [], says: [answered("a", "x")] }))).toEqual([]);
+  });
+
   it("is shown when no note has been written yet", () => {
     const model = page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { notes: [], seen: null });
     expect(model.thread.map((item) => item.kind)).toEqual(["preview", "athlete"]);

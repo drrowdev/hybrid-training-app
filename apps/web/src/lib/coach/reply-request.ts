@@ -83,7 +83,7 @@ const MIN_WORKOUT_MS = 20_000;
 async function earlierWordsOf(replies: ReplyStore, now: Date, raw: Record<string, unknown>): Promise<EarlierWords[]> {
   const zone = profileTimeZone(raw);
   const kept = await replies.earlier(now).catch(() => []);
-  return kept.map((entry) => ({ on: localDate(entry.at, zone), said: entry.said, asked: entry.asked }));
+  return kept.map((entry) => ({ on: localDate(entry.at, zone), said: entry.said, asked: entry.asked, ...(entry.answered ? { answered: entry.answered } : {}) }));
 }
 
 /** The questions the coach has put to the athlete for a swimming plan that they have not written since, as one text; none when it has none open or they cannot be read. The next thing they write may be the answer. */
@@ -176,7 +176,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   const { considered, unclear } = read;
   // The second call is counted even when nothing came of it, so that what was billed is what is kept.
   const costUsd = Math.max(read.costUsd, billed);
-  const kept = { text: said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}) };
+  const kept = { text: said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says } : {}) };
 
   // A workout they say they did is read apart from what they changed, once, with what is left of the request. It changes nothing in the plan, and is saved only when they say so.
   let workout: LogRead | null = null;
@@ -237,9 +237,12 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     let statementId: string;
     let proposalId: string | null = null;
     if (considered.effect === "none") {
-      const lines = readingLines(considered, unclear, deps.day);
+      const lines = [...readingLines(considered, unclear, deps.day), ...(read.held ? [{ tone: "warn" as const, text: read.held }] : [])];
       if (options.seen) options.seen.lines = lines;
-      ({ statementId } = await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "nothing", lines }));
+      // Words that only asked something are answered and nothing more: the line that says nothing changes is not a reply to them.
+      ({ statementId } = lines.length === 0 && read.says
+        ? await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "words" })
+        : await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "nothing", lines }));
     } else {
       const preview: PreviewRecord = previewRecordOf(considered, unclear, deps.day);
       if (options.seen) options.seen.preview = preview;

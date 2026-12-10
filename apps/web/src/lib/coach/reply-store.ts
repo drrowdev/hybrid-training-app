@@ -27,6 +27,8 @@ const isRow = (value: unknown): value is Row => typeof value === "object" && val
 export const REPLY_TOPIC = "reply";
 /** What the coach made of it when it holds nothing to apply, kept as what the app recorded. */
 export const READING_TOPIC = "reply-reading";
+/** What the coach answered the athlete when they asked it something: the words, for the statement they answer. */
+export const SAYS_TOPIC = "reply-says";
 
 export type ProposalStatus = "pending" | "approved" | "rejected" | "stale" | "superseded";
 
@@ -100,8 +102,10 @@ export type StoredProposal = {
 export const SAVED_TOPIC = "workout-saved";
 
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
-/** What the athlete said a little while ago and what the coach asked them after it. */
-export type StoredEarlier = { said: string; at: string; asked: string[] };
+/** What the coach said back to the athlete's words, in its own voice. */
+export type StoredSays = { id: string; statementId: string; recordedAt: string; text: string };
+/** What the athlete said a little while ago and what the coach asked them and answered after it. */
+export type StoredEarlier = { said: string; at: string; asked: string[]; answered?: string };
 
 /** A workout the athlete told the coach, as it is kept: what was read of it, what is not saved of it and what the checks said of it. Saved only when the athlete says so. */
 export type StoredLogProposal = {
@@ -155,6 +159,8 @@ export type KeptReply = {
   costUsd: number;
   /** Made with a form in the Coach view and applied there. */
   form?: true;
+  /** What the coach answered, when they asked it something. */
+  says?: string;
 } & (
   | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord; redraw?: Redraw }
   | { reading: "nothing"; lines: PreviewRecord["lines"] }
@@ -335,6 +341,8 @@ export type ReplyStore = {
   proposals(since: string, limit: number): Promise<StoredProposal[]>;
   /** The latest of what came of what they wrote when it came to nothing to apply, since then, oldest first. */
   nothings(since: string, limit: number): Promise<StoredNothing[]>;
+  /** What the coach answered when it was asked something, oldest first. */
+  says(since: string, limit: number): Promise<StoredSays[]>;
   /**
    * What the athlete said in the last `hours` hours up to `now`, the last `limit` statements, oldest first, each with what the coach asked after it: the questions among the lines kept of what came of it, whether it came to nothing or to a
    * change. Only their words and the coach's questions: what the coach answered, proposed or read of them is not given.
@@ -467,16 +475,29 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       });
     },
 
+    async says(since, limit) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", SAYS_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      return [...(data ?? [])].reverse().flatMap((row): StoredSays[] => {
+        if (!isRow(row) || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string" || !isRow(row["data"])) return [];
+        const statementId = text(row["data"]["statementId"]);
+        const said = text(row["data"]["text"]);
+        return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said }] : [];
+      });
+    },
+
     async earlier(now, hours = 12, limit = 3) {
       const since = new Date(now.getTime() - hours * 3_600_000).toISOString();
-      const [said, nothings, proposals] = await Promise.all([this.replies(since, limit), this.nothings(since, limit), this.proposals(since, limit)]);
+      const [said, nothings, proposals, answers] = await Promise.all([this.replies(since, limit), this.nothings(since, limit), this.proposals(since, limit), this.says(since, limit)]);
       const asked = new Map<string, string[]>();
       const add = (statementId: string | null, lines: PreviewRecord["lines"]) => {
         if (statementId) asked.set(statementId, [...(asked.get(statementId) ?? []), ...lines.filter((line) => line.tone === "ask").map((line) => line.text)]);
       };
       for (const entry of nothings) add(entry.statementId, entry.lines);
       for (const entry of proposals) add(entry.statementId, entry.preview.lines);
-      return said.filter((entry) => Date.parse(entry.recordedAt) <= now.getTime()).map((entry) => ({ said: entry.text, at: entry.recordedAt, asked: asked.get(entry.id) ?? [] }));
+      const answered = new Map(answers.map((entry) => [entry.statementId, entry.text]));
+      return said.filter((entry) => Date.parse(entry.recordedAt) <= now.getTime()).map((entry) => ({ said: entry.text, at: entry.recordedAt, asked: asked.get(entry.id) ?? [], ...(answered.has(entry.id) ? { answered: answered.get(entry.id)! } : {}) }));
     },
 
     async proposal(id) {
@@ -736,6 +757,10 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       if (items && JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : {}) }, statementId);
       if (said.error) return fail("conversation");
+      if (reply.says) {
+        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says });
+        if (answered.error) return fail("conversation");
+      }
       let proposalId: string | null = null;
       if (reply.reading === "proposal") {
         const made = await own.from("coach_proposals").insert({
