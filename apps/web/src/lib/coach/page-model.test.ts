@@ -257,6 +257,11 @@ describe("what the athlete has written since the newest note", () => {
     expect(after(model).find((item) => item.id === "reply-a")).toMatchObject({ kind: "athlete", text: "words a", quote: "Why?" });
   });
 
+  it("shows nothing of a change made with a form: the Coach view says what came of it where it was made", () => {
+    const model = page({ replies: [reply("a", { form: true }), reply("b", { recordedAt: "2027-01-26T19:01:00Z" })], proposals: [proposal("a", { status: "approved" }), proposal("b", { status: "approved" })], nothings: [nothing("a", [{ tone: "warn", text: "x" }])] });
+    expect(after(model).map((item) => item.id)).toEqual(["p-b", "reply-b"]);
+  });
+
   it("is a change still to be decided only while the plan is what it was worked out from, and applied or dismissed once it was", () => {
     const status = (over: Partial<StoredProposal>) => (after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] }))[0] as { preview: { status: string } }).preview.status;
     expect(status({})).toBe("open");

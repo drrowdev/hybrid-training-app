@@ -89,12 +89,37 @@ test.describe("@desktop coach page", () => {
     await dialog.getByLabel("Date of HYROX Doubles").fill("2026-12-27");
     await dialog.getByRole("group", { name: "Priority" }).getByRole("button", { name: "A" }).click();
     await save.click();
-    await expect(dialog).toBeHidden();
+    // The change is saved where it was made: the dialog stays open, and says so.
+    await expect(dialog.getByTestId("change-report")).toContainText("Saved");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Date of HYROX Doubles")).toHaveCount(0);
     const sent = await page.evaluate(() => JSON.parse(window.sessionStorage.getItem("coach-preview-change") ?? "null"));
     expect(sent).toEqual([
       { kind: "remove-event", date: "2026-12-20" },
       { kind: "add-event", name: "HYROX Doubles", date: "2026-12-27", priority: "A", eventKind: "hyrox" },
     ]);
+  });
+
+  test("a detail is changed in About you without leaving it: the dialog stays open, says what was saved, and the change can be put back", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=ready`);
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await until(() => page.getByTestId("coach-overview").click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    await dialog.getByRole("tab", { name: "About you" }).click();
+    await dialog.getByRole("button", { name: "Change pool" }).click();
+    const form = dialog.getByRole("form", { name: "Pool" });
+    await form.getByRole("button", { name: "50 m" }).click();
+    await form.getByRole("button", { name: "Save" }).click();
+    const report = dialog.getByTestId("change-report");
+    await expect(report).toContainText("Saved");
+    await expect(form).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("tab", { name: "About you" })).toHaveAttribute("aria-selected", "true");
+    expect(await page.evaluate(() => JSON.parse(window.sessionStorage.getItem("coach-preview-change") ?? "null"))).toEqual([{ kind: "pool", lengthM: 50 }]);
+    await report.getByRole("button", { name: "Undo" }).click();
+    await expect(report).toContainText("Undone");
+    await expect(report.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    await report.getByRole("button", { name: "Dismiss" }).click();
+    await expect(report).toHaveCount(0);
   });
 
   test("with the watch out of reach the view says so, and a week it does not reach is not read as one of doing nothing", async ({ page }) => {

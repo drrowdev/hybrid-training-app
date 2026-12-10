@@ -7,6 +7,7 @@ import {
   formatSpend,
   lastWeekView,
   applyOutcomeOf,
+  changeOutcomeOf,
   outcomeOf,
   replyOutcomeOf,
   questionCount,
@@ -54,6 +55,7 @@ import type { StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { Block } from "@/lib/coach/block";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
 import type { SwimProposalReason } from "@hta/domain";
+import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 
 const day = (ymd: string) => ymd.slice(5);
 
@@ -977,6 +979,35 @@ describe("what the page does with the answer to putting a change back", () => {
     expect(undoOutcomeOf(200, { kind: "cannot" })).toEqual(warn("This can't be undone."));
     expect(undoOutcomeOf(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
     for (const answer of [null, "x", { kind: "failed", code: "not_kept" }, { kind: "surprise" }]) expect(undoOutcomeOf(503, answer)).toEqual(warn("Couldn't undo that. Try again."));
+  });
+});
+
+describe("what the page does with the answer to a change made with a form", () => {
+  const out = (body: unknown, status = 200) => changeOutcomeOf(status, body, "1 Dec");
+  const warn = (...texts: string[]) => ({ done: false, lines: texts.map((text) => ({ tone: "warn", text })), undoId: null });
+
+  it("says Saved when it was, with the week that moved most and what the athlete is warned of, and the id to put it back", () => {
+    expect(out({ kind: "applied", proposalId: "p1", undoable: true, lines: [], fact: null })).toEqual({ done: true, lines: [{ tone: "ok", text: "Saved" }], undoId: "p1" });
+    expect(out({ kind: "applied", proposalId: "p1", undoable: true, lines: [{ tone: "warn", text: "The first week changes by 20%." }, { tone: "ask", text: "never shown" }, "x"], fact: { label: "Week of 14 Dec", value: "480 \u2192 360 min" } })).toEqual({
+      done: true, lines: [{ tone: "ok", text: "Saved" }, { tone: "ok", text: "Week of 14 Dec: 480 \u2192 360 min" }, { tone: "warn", text: "The first week changes by 20%." }], undoId: "p1",
+    });
+  });
+
+  it("offers nothing to put back when the change cannot be, or has no id to put it back by", () => {
+    expect(out({ kind: "applied", proposalId: "p1", undoable: false, lines: [] }).undoId).toBeNull();
+    expect(out({ kind: "applied", undoable: true, lines: [] }).undoId).toBeNull();
+  });
+
+  it("says why it was not saved, in the athlete's lines and not in the server's words", () => {
+    expect(out({ kind: "refused", lines: [{ tone: "ok", text: "Hours a week: between 3 and 40." }] })).toEqual(warn("Hours a week: between 3 and 40."));
+    expect(out({ kind: "refused", lines: [] })).toEqual(warn("That doesn't change anything."));
+    expect(out({ kind: "blocked", reason: "This week's note isn't written yet." })).toEqual(warn("This week's note isn't written yet."));
+    expect(out({ kind: "stopped", reason: "week_gone_by" })).toEqual(warn(WEEK_GONE_BY));
+    expect(out({ kind: "stopped", reason: "not_shared" })).toEqual(warn("The coach is off."));
+    for (const kind of ["stale", "decided", "gone"]) expect(out({ kind }), kind).toEqual(warn("The plan changed while saving. Try again."));
+    expect(out({ kind: "failed", code: "timeout" })).toEqual(warn("That took too long. Try again."));
+    expect(out({ kind: "signed_out" }, 401)).toEqual(warn("Sign in again."));
+    for (const answer of [null, "x", { kind: "surprise" }]) expect(out(answer, 503)).toEqual(warn("Couldn't save that. Try again."));
   });
 });
 

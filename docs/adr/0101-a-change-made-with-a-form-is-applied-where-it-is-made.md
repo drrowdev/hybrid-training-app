@@ -1,0 +1,18 @@
+# ADR 0101: A change made with a form is applied where it is made
+
+Date: 2026-12-10
+Status: Built and tested offline (unit tests, a real browser on the fixture pages at phone and desktop widths). No migration. The hosted app is not verified.
+
+## Why
+
+Editing a detail in About you closed the Coach view and put a card in the conversation ("Pool: 25 m pool", Apply, Not now) under a message that restated what was just set. Two forms made two cards, neither applied. The owner: "I should be able to edit them all in the view and not have to go back and forth confirming each separately in the chat view."
+
+## Decision
+
+- **A form's change is checked, applied and kept in one request** (`POST /api/coach/change`, `changeRequest`). It runs the same reading and the same checks as any change (`tellRequest`: the code checks each change, the plan is worked out again, the coach draws the season again for a change to the events), and then `applyRequest` with the proposal it made. No model reads it. A reading that cannot be applied is kept as nothing and closed, never left open to be applied later: the week's first week being over (the week's note carries the season forward first), a season that cannot hold it, a change the checks refuse (with the reason), a plan that moved while it was saved.
+- **The view says what came of it, where it was made.** The Coach view stays open on its section and the form is put away. A bar at the foot of the dialog (and of the season page) says Saved, then the week that moves most and what the athlete is warned of, with Undo and Dismiss; what they set is not said back. A change that was not taken stays open with the reason. Undo is the existing undo of an applied proposal: it puts back the intake keys the change moved and holds only while nothing has changed since, so it is offered for the last change.
+- **The conversation shows nothing of it.** The statement is kept with the coach's memory marked `form`, and its proposal is decided as applied, so that what the athlete changed is recorded and undoable; the thread leaves it out. Words written to the coach, and answers to its questions, are still read by the model and still come back as a card to apply: a reading of words can be wrong, a form cannot.
+- **Override-and-warn holds (DC-K4).** A change that moves the plan is applied before the athlete sees by how much, and is shown straight after with its warnings and a way back; nothing is blocked that was not before.
+- **Not changed:** the checks, the bounds, the season redraw, the apply path for proposals made from words, and the old `tells` form on `/api/coach/tell` (nothing in the app sends it now).
+
+*Evidence.* Unit tests: a change is applied in one request with no model asked and the proposal decided as applied; the line for what they set is not said back and the week that moves most is; the statement is marked `form` and the thread shows nothing of it; Undo puts it back while nothing has changed and says so once something has; a change to the record is applied in any week; a refused change returns its reasons and leaves no pending proposal; a week gone by stops a change that moves the plan and leaves the state as it was; only the kinds a form makes are taken, whole, and the coach being off stops it; the page's lines for each answer. In the browser: a change in About you and in the Season section leaves the dialog open on its section, closes its form and says Saved with Undo; Undo says Undone; the bar is within the screen with every button at the touch floor on a phone; the season page's forms do the same. Not verified: the hosted app, the season redrawn by the real model from a form (as before this change, it was only exercised in unit tests).

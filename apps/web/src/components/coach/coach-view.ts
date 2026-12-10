@@ -1151,6 +1151,45 @@ export function undoOutcomeOf(status: number, body: unknown): UndoOutcome {
 
 export type ImageOutcome = { ok: true; text: string } | { ok: false; notice: string };
 
+/** One line of what came of a change made with a form. */
+export type ChangeLine = { tone: "ok" | "warn"; text: string };
+/** What came of a change made with a form, as the page tells the athlete: it was applied (and can be put back with `undoId`), or it was not and why. */
+export type ChangeResult = { done: boolean; lines: ChangeLine[]; undoId: string | null };
+
+const linesOfAnswer = (value: unknown): ChangeLine[] =>
+  (Array.isArray(value) ? value : []).flatMap((entry) => (isRow(entry) && (entry["tone"] === "ok" || entry["tone"] === "warn") && typeof entry["text"] === "string" ? [{ tone: entry["tone"], text: entry["text"] } as ChangeLine] : []));
+
+/**
+ * What the page does with the server's answer to a change made with a form: Saved when it was, with the week that moves most and anything the athlete is warned of, and otherwise the reason it was not.
+ */
+export function changeOutcomeOf(status: number, body: unknown, resumes: string): ChangeResult {
+  const answer = record(body);
+  const failed = (text: string): ChangeResult => ({ done: false, lines: [{ tone: "warn", text }], undoId: null });
+  if (status === 401) return failed("Sign in again.");
+  switch (answer["kind"]) {
+    case "applied": {
+      const fact = isRow(answer["fact"]) && typeof answer["fact"]["label"] === "string" && typeof answer["fact"]["value"] === "string" ? [{ tone: "ok" as const, text: `${answer["fact"]["label"]}: ${answer["fact"]["value"]}` }] : [];
+      return { done: true, lines: [{ tone: "ok", text: "Saved" }, ...fact, ...linesOfAnswer(answer["lines"])], undoId: answer["undoable"] === true && typeof answer["proposalId"] === "string" ? answer["proposalId"] : null };
+    }
+    case "refused": {
+      const lines = linesOfAnswer(answer["lines"]).map((line): ChangeLine => ({ tone: "warn", text: line.text }));
+      return lines.length > 0 ? { done: false, lines, undoId: null } : failed("That doesn't change anything.");
+    }
+    case "blocked": return failed(typeof answer["reason"] === "string" ? answer["reason"] : "That can't be saved yet.");
+    case "stale":
+    case "decided":
+    case "gone": return failed("The plan changed while saving. Try again.");
+    case "stopped":
+      if (answer["reason"] === "not_shared") return failed("The coach is off.");
+      if (answer["reason"] === "week_gone_by") return failed(WEEK_GONE_BY);
+      return failed(answer["reason"] === "no_history" ? "There isn't enough training recorded to work from yet." : "There's no season to change yet.");
+    case "failed": return failed(replyFailureText(typeof answer["code"] === "string" ? answer["code"] : null, resumes));
+    case "not_set_up": return failed("The coach isn't connected.");
+    case "no_coach": return failed("There's no coach here.");
+    default: return failed("Couldn't save that. Try again.");
+  }
+}
+
 /** What the page does with the server's answer to an image: the words read from it go in the field, or one line says why they did not. */
 export function imageOutcomeOf(status: number, body: unknown, resumes: string): ImageOutcome {
   const answer = record(body);

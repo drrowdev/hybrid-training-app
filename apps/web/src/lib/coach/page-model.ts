@@ -246,7 +246,7 @@ function logItem(proposal: StoredLogProposal, saved: StoredSaved | undefined, la
  */
 export function conversationGroups(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): { at: string; items: ThreadItem[] }[] {
   const undos = undosOf(conversation);
-  return conversation.replies.map((reply): { at: string; items: ThreadItem[] } => {
+  return conversation.replies.filter((reply) => reply.form !== true).map((reply): { at: string; items: ThreadItem[] } => {
     const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote };
     const mine = (conversation.logProposals ?? []).filter((entry) => entry.statementId === reply.id);
     // A workout put back comes back as a card of its own, which stands in its place: the one put back is shown only while there is none. A message can come to more than one workout, and a later card for another of them is not that card.

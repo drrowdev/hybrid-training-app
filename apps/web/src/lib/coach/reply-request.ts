@@ -99,11 +99,15 @@ async function openSwimQuestions(replies: ReplyStore, state: CoachState): Promis
 /** What a workout that could not be written down is said to be: nothing of it is in the library, no minutes were given, no reps were, or else it is not a workout. */
 const noWorkoutText = (one: CheckedLog): string => (!one.ok && one.kind === "unmatched" ? (one.noMinutes ? NO_MINUTES : one.noReps ? NO_REPS : NO_MATCH) : NO_WORKOUT);
 
+/** What a form's change came to, as `tellRequest` worked it out: the lines of a reading that holds nothing to apply, or the preview of one that does. */
+export type SeenReading = { lines?: PreviewRecord["lines"]; preview?: PreviewRecord };
+
 /**
  * Reads what the athlete wrote to the coach, works out what it comes to and keeps both for the page to show. Nothing is changed in the athlete's plan: a change is applied only when they say so.
  * The browser is told what happened and which proposal was made, never what was said or what was read of it, which the page reads from where it is kept.
+ * `form` marks the words as made with a form in the Coach view, which shows what came of them; `seen` is given what the reading came to, for the one who asked.
  */
-export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<ReplyRequest> {
+export async function tellRequest(deps: ReplyDeps, body: unknown, options: { form?: boolean; seen?: SeenReading } = {}): Promise<ReplyRequest> {
   const started = Date.now();
   const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   // A form gives the changes themselves, which are checked here as the model's are; what the athlete is shown of what they did is made of them, and is not what the browser says it is.
@@ -172,7 +176,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
   const { considered, unclear } = read;
   // The second call is counted even when nothing came of it, so that what was billed is what is kept.
   const costUsd = Math.max(read.costUsd, billed);
-  const kept = { text: said, ...answers, quote, costUsd };
+  const kept = { text: said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}) };
 
   // A workout they say they did is read apart from what they changed, once, with what is left of the request. It changes nothing in the plan, and is saved only when they say so.
   let workout: LogRead | null = null;
@@ -234,9 +238,11 @@ export async function tellRequest(deps: ReplyDeps, body: unknown): Promise<Reply
     let proposalId: string | null = null;
     if (considered.effect === "none") {
       const lines = readingLines(considered, unclear, deps.day);
+      if (options.seen) options.seen.lines = lines;
       ({ statementId } = await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "nothing", lines }));
     } else {
       const preview: PreviewRecord = previewRecordOf(considered, unclear, deps.day);
+      if (options.seen) options.seen.preview = preview;
       ({ statementId, proposalId } = await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "proposal", basis: considered.basis, tells: considered.taken, preview: { ...preview, lines: [...preview.lines, ...noWorkout] }, ...(read.redraw ? { redraw: read.redraw } : {}) }));
     }
     owed -= costUsd + withWorkout;
@@ -339,6 +345,38 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   // What they told the coach of how they swim is kept by now: that it could not be marked as decided does not undo it.
   await deps.replies.decide(id, "approved").catch(() => false);
   return reply(200, "applied", { undoable, ...(swimFacts ? { swimFacts: true } : {}) });
+}
+
+/**
+ * A change made with a form in the Coach view, applied where it was made: what it comes to is worked out and checked as any change is, and when it can be applied it is applied, with no model asked to read it (the season is drawn
+ * again by the coach for a change to the events, as for any). What the athlete is told is what changed beyond what they set, and how to put it back; the conversation shows nothing of it. A change that cannot be applied is kept as nothing, with why.
+ */
+export async function changeRequest(deps: ReplyDeps & ApplyDeps, body: unknown): Promise<ReplyRequest> {
+  const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  const tells = formTells(input["tells"]);
+  if (tells === null) return reply(400, "invalid");
+  const seen: SeenReading = {};
+  const told = await tellRequest(deps, { tells }, { form: true, seen });
+  if (told.body.kind === "nothing") return reply(200, "refused", { lines: seen.lines ?? [] });
+  if (told.body.kind !== "previewed" || typeof told.body["proposalId"] !== "string" || !seen.preview) return told;
+  const proposalId = told.body["proposalId"];
+  // What cannot be applied is not left open to be applied later, since nothing shows it.
+  const close = async () => { await deps.replies.decide(proposalId, "rejected").catch(() => false); };
+  if (seen.preview.blocked !== null) {
+    await close();
+    return reply(200, "blocked", { reason: seen.preview.blocked });
+  }
+  const applied = await applyRequest(deps, { proposalId });
+  if (applied.body.kind !== "applied") {
+    await close();
+    return applied;
+  }
+  // What they set is already what they see; the rest is what moved with it.
+  const set = new Set(tells.flatMap((tell) => tellLines(tell, deps.day)));
+  return reply(200, "applied", {
+    proposalId, undoable: applied.body["undoable"] === true, lines: seen.preview.lines.filter((line) => !(line.tone === "ok" && set.has(line.text))), fact: seen.preview.fact,
+    ...(applied.body["swimFacts"] === true ? { swimFacts: true } : {}),
+  });
 }
 
 /** Keeps how to put a change back, and says whether it can be: a change that moved nothing it could take back, or whose record was not kept, is applied all the same. */

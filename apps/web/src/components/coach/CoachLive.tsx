@@ -10,7 +10,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, editOutcomeOf, outcomeOf, planTheWeek, replyOutcomeOf, SWIM_OFFER_ID, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
+import { applyOutcomeOf, changeOutcomeOf, editOutcomeOf, outcomeOf, planTheWeek, replyOutcomeOf, SWIM_OFFER_ID, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type ChangeResult, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
 import type { SwimAnswer } from "@/lib/coach/swim-questions";
 import { liveThread, type LiveNotice } from "./live-thread";
 
@@ -139,14 +139,21 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     return outcome.sent;
   };
 
-  /** The changes a form in the Coach view made, sent to the coach, which answers with a card to apply. Resolves to whether they were sent. */
-  const change = async (tells: Tell[]): Promise<boolean> => {
+  /** The changes a form in the Coach view made, applied, with what came of them. Resolves to what the athlete is told. */
+  const change = async (tells: Tell[]): Promise<ChangeResult> => {
     setNotice(null);
-    const answer = await post("/api/coach/tell", { tells });
-    const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
-    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
-    if (outcome.sent) refresh();
-    return outcome.sent;
+    const answer = await post("/api/coach/change", { tells });
+    const outcome = changeOutcomeOf(answer.status, answer.body, model.resumes);
+    if (outcome.done) refresh();
+    return outcome;
+  };
+
+  /** Puts back the last change a form made, while nothing has changed since. */
+  const undoChange = async (proposalId: string): Promise<ChangeResult> => {
+    const answer = await post("/api/coach/undo", { proposalId });
+    const outcome = undoOutcomeOf(answer.status, answer.body);
+    if (outcome.undone) refresh();
+    return outcome.undone ? { done: true, lines: [{ tone: "ok", text: "Undone" }], undoId: null } : { done: false, lines: [{ tone: "warn", text: outcome.notice?.text ?? "Couldn't undo that. Try again." }], undoId: null };
   };
 
   const apply = async (proposalId: string, confirm?: WeekWriteConfirm): Promise<void> => {
@@ -246,6 +253,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onPlan: () => void plan(),
         onSend: send,
         onChange: change,
+        onUndoChange: undoChange,
         onReadImage: (image) => readImage(image, model.resumes),
         onApply: apply,
         onNotNow: notNow,
