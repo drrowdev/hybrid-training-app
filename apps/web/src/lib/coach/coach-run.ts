@@ -2,6 +2,7 @@ import type { CoachRunView, StoredNote } from "./coach-state";
 import type { CoachStore } from "./coach-store";
 import type { Conversation } from "./conversation";
 import { exportDay } from "./effort-facts";
+import type { WatchRecord } from "./garmin-health";
 import type { KeptLayout } from "./week-layout";
 import type { AnsweredChange } from "./weekly-note";
 import { writeWeekNote, type Ask, type WeekNoteResult } from "./week-run";
@@ -21,7 +22,7 @@ export type RunOutcome =
  * Writes this week's note for one athlete from their export, and keeps it. The day is claimed first, so that two requests do not both ask the model, and a claim that comes to nothing is
  * given up. The note and the roadmap it was written with are kept together, so a week is never carried forward without its note. The export must have been read with the athlete's own client.
  */
-export async function runWeekNote(input: { store: CoachStore; raw: Record<string, unknown>; ask: Ask; now?: Date; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: { endsOn: string } }): Promise<RunOutcome> {
+export async function runWeekNote(input: { store: CoachStore; raw: Record<string, unknown>; ask: Ask; now?: Date; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: WatchRecord }): Promise<RunOutcome> {
   const { store, raw, ask } = input;
   const state = await store.state();
   if (!state) return { kind: "stopped", reason: "no_state", detail: [] };

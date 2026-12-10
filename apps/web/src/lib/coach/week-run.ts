@@ -16,6 +16,7 @@ import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
 import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief, type AnsweredChange } from "./weekly-note";
 import { runDaysOf, type KeptLayout } from "./week-layout";
+import type { WatchRecord } from "./garmin-health";
 import { toldRunsOf } from "./told-runs";
 import { weekRead } from "./week-read";
 
@@ -51,7 +52,7 @@ function withoutWeeksAfter(account: LivedAccount, through: string): LivedAccount
  * `record` is given when the watch's record could not be brought up to date, and says the day it ends. A week the watch's record does not cover to its last day is not a week the athlete did, only one the record does not show:
  * it is left out of what they did, the coach gives no verdict on it and says where the record ends, and the weeks ahead are carried forward from the last week the record does cover, with the week after it left out of what they start from.
  */
-export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: { endsOn: string } }): Promise<WeekNoteResult> {
+export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: WatchRecord }): Promise<WeekNoteResult> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared", detail: [] };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap", detail: [] };
@@ -95,7 +96,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}), ...(input.record ? { recordEnds: input.record.endsOn } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}), ...(input.record ? { recordEnds: input.record.endsOn, ...(input.record.tried ? { lastTried: input.record.tried } : {}) } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;

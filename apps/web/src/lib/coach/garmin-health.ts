@@ -2,8 +2,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ymdInTimezone } from "../dates";
 import type { GarminSyncStatus } from "../garmin/sync";
 
-/** How the athlete's Garmin sync stands: how its last run ended, and the day the watch's activities were last stored. */
-export type GarminHealth = { status: GarminSyncStatus | null; savedOn: string | null };
+/** How the athlete's Garmin sync stands: how its last run ended, the day the watch's activities were last stored, and when the sync last ran (`triedAt`) and the day that falls on in their time zone (`triedOn`). */
+export type GarminHealth = { status: GarminSyncStatus | null; savedOn: string | null; triedAt?: string; triedOn?: string };
+
+/** The last time the app tried to reach Garmin, on the athlete's own day and clock (`on`, `time` as 24-hour HH:MM), and why it could not when it could not. */
+export type SyncTry = { on: string; time: string; why?: string };
 
 const STATUSES: ReadonlySet<string> = new Set<GarminSyncStatus>(["ok", "key_missing", "key_rejected", "rate_limited", "unavailable", "error"]);
 
@@ -19,11 +22,12 @@ const REASON: Record<Exclude<GarminSyncStatus, "ok">, string> = {
  * What the athlete is told when the last sync failed and nothing from the watch has been stored since an earlier day: that Garmin has not synced since that day, and why. A failure on the day the watch was last read is not worth
  * saying, since the next sync is made when the app is opened. Nothing when the sync is fine or has never run.
  */
-export function garminNotice(health: GarminHealth, today: string, day: (ymd: string) => string): string | null {
-  const { status, savedOn } = health;
+export function garminNotice(health: GarminHealth, today: string, day: (ymd: string) => string, time?: (iso: string) => string): string | null {
+  const { status, savedOn, triedAt, triedOn } = health;
   if (status === null || status === "ok") return null;
   if (savedOn !== null && savedOn >= today) return null;
-  return `${savedOn ? `Garmin hasn't synced since ${day(savedOn)}.` : "Garmin hasn't synced."} ${REASON[status]}`;
+  const tried = triedAt && triedOn && time ? ` Last tried ${day(triedOn)}, ${time(triedAt)}:` : "";
+  return `${savedOn ? `Garmin hasn't synced since ${day(savedOn)}.` : "Garmin hasn't synced."}${tried} ${REASON[status]}`;
 }
 
 /** The day a stamp falls on in the athlete's time zone, and its UTC day when the zone cannot be read. */
@@ -46,14 +50,34 @@ export function watchRecordEnds(raw: Record<string, unknown>, timeZone: string):
   return newest === null ? null : dayIn(newest, timeZone);
 }
 
+/** The clock time of a stamp in the athlete's time zone as HH:MM, and its UTC time when the zone cannot be read. */
+function timeIn(stamp: string, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(stamp));
+  } catch {
+    return new Date(stamp).toISOString().slice(11, 16);
+  }
+}
+
+/** The watch's record when Garmin could not be reached: the day it ends and the try that has just failed. */
+export type WatchRecord = { endsOn: string; tried?: SyncTry };
+
+/** A try at Garmin made at `at`, on the athlete's own day and clock, and why it failed when the code of the failure says. */
+export function syncTry(at: Date, code: string, timeZone: string): SyncTry {
+  const why = code !== "ok" && STATUSES.has(code) ? REASON[code as Exclude<GarminSyncStatus, "ok">] : undefined;
+  return { on: dayIn(at.toISOString(), timeZone), time: timeIn(at.toISOString(), timeZone), ...(why ? { why } : {}) };
+}
+
 /** How the sync stands, read with the athlete's own client. Null when there is no sync state for them or it cannot be read. */
 export async function readGarminHealth(own: SupabaseClient, userId: string, timeZone: string): Promise<GarminHealth | null> {
   const [state, newest] = await Promise.all([
-    own.from("garmin_sync_state").select("last_status").eq("user_id", userId).maybeSingle(),
+    own.from("garmin_sync_state").select("last_status, last_run_at").eq("user_id", userId).maybeSingle(),
     own.from("garmin_activities").select("fetched_at").eq("user_id", userId).order("fetched_at", { ascending: false }).limit(1),
   ]);
   if (!state.data) return null;
   const status = STATUSES.has(state.data.last_status) ? (state.data.last_status as GarminSyncStatus) : null;
   const fetchedAt = newest.data?.[0]?.fetched_at;
-  return { status, savedOn: typeof fetchedAt === "string" ? dayIn(fetchedAt, timeZone) : null };
+  const ranAt = state.data.last_run_at;
+  const ran = typeof ranAt === "string" && !Number.isNaN(Date.parse(ranAt)) ? { triedAt: ranAt, triedOn: dayIn(ranAt, timeZone) } : {};
+  return { status, savedOn: typeof fetchedAt === "string" ? dayIn(fetchedAt, timeZone) : null, ...ran };
 }

@@ -376,7 +376,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   if (failed) groups.push({ at: NOW, items: [{ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) }] });
   else if (limitReached && enabled) groups.push({ at: NOW, items: [{ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) }] });
   else if (overdue && !writing) groups.push({ at: NOW, items: [{ kind: "notice", id: "overdue", tone: "plain", text: NOTE_OVERDUE }] });
-  const garmin = input.garmin ? garminNotice(input.garmin, input.today, labels.day) : null;
+  const garmin = input.garmin ? garminNotice(input.garmin, input.today, labels.day, labels.time) : null;
   if (garmin) groups.push({ at: NOW, items: [{ kind: "notice", id: "garmin", tone: "warn", text: garmin }] });
   if (writing) groups.push({ at: NOW, items: [{ kind: "typing", id: "typing" }] });
   if (!enabled) groups.push({ at: NOW, items: [{ kind: "off", id: "off" }] });

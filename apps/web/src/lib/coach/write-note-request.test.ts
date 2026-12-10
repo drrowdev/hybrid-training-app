@@ -129,6 +129,20 @@ describe("bringing the data up to date before a note is written", () => {
     expect(tables["coach_runs"]).toHaveLength(1);
   });
 
+  it("tells the coach when it last tried Garmin and why it could not, on the athlete's own clock, and not when the sync went through", async () => {
+    const stored = { ...OVER, garmin_activities: (OVER["garmin_activities"] as Record<string, unknown>[]).map((row) => ({ ...row, fetched_at: "2027-01-21T10:00:00Z" })) };
+    const bodies: string[] = [];
+    const ask = vi.fn<NonNullable<NoteRequestDeps["ask"]>>(async (_config, call) => { bodies.push(call.prepared.body); return { text: JSON.stringify({ summary: "Summary.", questions: [], suggestion: null, change: null }), inputTokens: 1, outputTokens: 1, costUsd: 0.1, requestId: null, manifest: {} as never }; });
+    const replies = replyStore(fakeClient().client, fakeClient().client, "user-a");
+    const now = new Date("2027-01-24T21:40:00Z");
+    const { store } = await kept();
+    await writeNoteRequest({ store, readExport: exportOf(stored), env, ask, now, freshen: async () => ({ ok: false, code: "unavailable" }), proposing: { replies, day: (ymd) => ymd, timezone: "Europe/Helsinki" } });
+    expect((JSON.parse(bodies[0]!) as { brief: { garmin: { lastTried: unknown } } }).brief.garmin.lastTried).toEqual({ on: "2027-01-24", time: "23:40", why: "Garmin couldn't be reached." });
+    const ok = await kept();
+    await writeNoteRequest({ store: ok.store, readExport: exportOf(OVER), env, ask, now, freshen: async () => ({ ok: true }) });
+    expect((JSON.parse(bodies[1]!) as { brief: { garmin?: Record<string, unknown> } }).brief.garmin ?? {}).not.toHaveProperty("lastTried");
+  });
+
   it("brings the data up to date for a plan an earlier note moved past the week in progress, and writes it from what is stored when it cannot", async () => {
     // A note written on Monday the 25th by the earlier rule moved the plan to the 1st of February, leaving the week of the 25th out of it.
     const asOf = "2027-01-25";
