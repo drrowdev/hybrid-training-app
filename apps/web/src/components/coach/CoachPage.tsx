@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import type { OverviewModel } from "@/lib/coach/overview-model";
 import { CoachComposer } from "./CoachComposer";
 import { CoachOrb } from "./CoachOrb";
 import { CoachThread, type ThreadHandlers } from "./CoachThread";
-import { SeasonTimeline } from "./SeasonTimeline";
+import { OverviewCard, OverviewDialog, type OverviewSection } from "./overview/OverviewDialog";
+import type { OverviewHandlers } from "./overview/OverviewSections";
 import { useReducedMotion } from "./coach-motion";
-import type { ImageOutcome, SeasonView, StatusTone, ThreadItem } from "./coach-view";
+import type { ImageOutcome, StatusTone, ThreadItem } from "./coach-view";
 import styles from "./CoachPage.module.css";
 
 export type CoachPageHandlers = {
@@ -15,6 +17,8 @@ export type CoachPageHandlers = {
   onPlan?: () => void;
   /** The athlete sent a message; `questionId` is the question it answers, if it answers one the coach kept with the note. `quote` is the text of a question that has no id of its own, the swimming plan's. Without it there is no field to write in and no Answer button. */
   onSend?: (message: { text: string; questionId: string | null; quote?: string }) => void | Promise<boolean>;
+  /** The changes a form in the Coach view made, put to the coach as a change for the athlete to apply. Absent where nothing can be changed. */
+  onChange?: OverviewHandlers["onChange"];
   /** Absent where an image cannot be read: there is then no way to add one. */
   onReadImage?: (image: Blob) => Promise<ImageOutcome>;
   onDismissSuggestion: ThreadHandlers["onDismissSuggestion"];
@@ -38,7 +42,7 @@ export type CoachPageProps = {
   /** The week is being planned: its swimming plan is asked for first when it needs one. */
   planning?: boolean;
   thread: ThreadItem[];
-  season: SeasonView | null;
+  overview: OverviewModel | null;
   /** The coach is on, so the athlete can write to it. */
   enabled: boolean;
   /** The week can be laid out: the button for it is shown. */
@@ -48,11 +52,12 @@ export type CoachPageProps = {
   handlers: CoachPageHandlers;
 };
 
-/** The coach page: who it is and what it is doing, the conversation, the season, and the field to write in. It shows what it is given and holds only what the athlete is typing. */
-export function CoachPage({ status, writing, planning = false, thread, season, enabled, canPlan = false, planAgain = false, handlers }: CoachPageProps): ReactElement {
+/** The coach page: who it is and what it is doing, the conversation, the Coach view, and the field to write in. It shows what it is given and holds only what the athlete is typing and the section of the Coach view that is open. */
+export function CoachPage({ status, writing, planning = false, thread, overview, enabled, canPlan = false, planAgain = false, handlers }: CoachPageProps): ReactElement {
   const reduced = useReducedMotion();
   const [quote, setQuote] = useState<{ questionId: string | null; text: string } | null>(null);
   const [focusKey, setFocusKey] = useState(0);
+  const [section, setSection] = useState<OverviewSection | null>(null);
   const list = useRef<HTMLDivElement | null>(null);
 
   const newestId = thread[0]?.id;
@@ -115,8 +120,21 @@ export function CoachPage({ status, writing, planning = false, thread, season, e
           />
         </div>
 
-        {season && <aside className={styles.rail}><SeasonTimeline view={season} /></aside>}
+        {overview && <aside className={styles.rail}><OverviewCard model={overview} onOpen={setSection} /></aside>}
       </div>
+
+      {overview && section && (
+        <OverviewDialog
+          model={overview}
+          section={section}
+          onSection={setSection}
+          onClose={() => setSection(null)}
+          handlers={{
+            ...(handlers.onSend ? { onAnswer: async (text: string, questionId: string) => (await handlers.onSend!({ text, questionId })) !== false } : {}),
+            ...(handlers.onChange ? { onChange: handlers.onChange } : {}),
+          }}
+        />
+      )}
 
       {handlers.onSend && (
         <div className={styles.dock}>

@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { CoachLive } from "@/components/coach/CoachLive";
-import { todayYmd } from "@/lib/dates";
+import { addDaysToYmd, mondayOfYmd, todayYmd } from "@/lib/dates";
 import { monthlyCapUsd } from "@/lib/coach/app-config";
 import { readCoachCookies } from "@/lib/coach/coach-cookies";
 import { coachSummary } from "@/lib/coach/coach-server";
@@ -8,7 +8,12 @@ import { coachStore } from "@/lib/coach/coach-store";
 import { coachLabels } from "@/lib/coach/labels";
 import { readGarminHealth } from "@/lib/coach/garmin-health";
 import { headOf } from "@/lib/coach/accepted-roadmap";
-import { coachPageOf } from "@/lib/coach/page-model";
+import { fusedSessionsWithSources } from "@/lib/coach/load-fusion";
+import { watchRulesFromIntake } from "@/lib/coach/intake";
+import { RECORD_WEEKS } from "@/lib/coach/overview-model";
+import { coachPageOf, firstOfNextMonth } from "@/lib/coach/page-model";
+import { readRecord } from "@/lib/coach/record-reader";
+import { seasonPageOf } from "@/lib/coach/season-page";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
 import { swimAskAnswered } from "@/lib/coach/swim-ask";
@@ -24,6 +29,8 @@ import { toldRunsOf } from "@/lib/coach/told-runs";
 import { layoutConflicts, layoutFits } from "@/lib/coach/week-layout";
 import { activeInjuriesOf, avoidFromInjuries } from "@/lib/coach/injuries";
 import { createClient, getAuthUser } from "@/lib/supabase/server";
+
+const weekdayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
 
 export default async function CoachRoute() {
   const supabase = await createClient();
@@ -89,8 +96,25 @@ export default async function CoachRoute() {
   // The injuries on their list in the app: a layout open for a week that loads one is no longer one that fits. A list that cannot be read holds nothing against it.
   const injuriesRead = await supabase.from("limitations").select("id, region, kind, severity, affected_side, affected_muscles, started_at, resolved_at").eq("user_id", user.id).is("resolved_at", null);
   const injuryTriggers = injuriesRead.error ? [] : avoidFromInjuries(activeInjuriesOf({ limitations: injuriesRead.data }));
+  const labels = coachLabels(profile ?? null);
+  // What the Coach view is drawn from: the athlete's record over the weeks it shows and the layouts they were offered over them, each read apart so that one that cannot be read leaves the rest, and the season page's own model. A record that cannot be read leaves every week of the view as not in it.
+  const overview = state?.roadmap
+    ? await (async () => {
+        const from = addDaysToYmd(mondayOfYmd(today), -7 * (RECORD_WEEKS - 1));
+        const [facts, layouts] = await Promise.all([
+          readRecord(supabase, user.id, from, new Date()).catch(() => null),
+          replies.weekProposals(`${from}T00:00:00.000Z`, 80).catch(() => { console.error(JSON.stringify({ event: "coach_overview_layouts_failed" })); return []; }),
+        ]);
+        const running = swimPlans.error ? null : ((swimPlans.data ?? []).find((plan) => typeof plan.ends_on === "string" && plan.ends_on >= today) ?? null);
+        const page = seasonPageOf({
+          roadmap: state.roadmap, intake: state.intake, enabled: state.shared, today, day: labels.day, weekday: (ymd) => weekdayFormat.format(Date.parse(`${ymd}T00:00:00Z`)), weekProposals: layouts,
+          injuries: injuriesRead.error ? [] : activeInjuriesOf({ limitations: injuriesRead.data }), swimPlan: running, swimProfile: swimKept, resumes: labels.day(firstOfNextMonth(today)),
+        });
+        return { record: facts ? { raw: facts.raw, sessions: fusedSessionsWithSources(facts.raw, watchRulesFromIntake(state.intake)) } : null, layouts, page };
+      })()
+    : undefined;
   const model = coachPageOf({
-    state: { roadmap: state?.roadmap ?? null, shared: state?.shared ?? false },
+    state: { roadmap: state?.roadmap ?? null, shared: state?.shared ?? false, ...(state ? { intake: state.intake } : {}) },
     notes,
     latest,
     today,
@@ -98,7 +122,7 @@ export default async function CoachRoute() {
     capUsd: monthlyCapUsd(process.env),
     seen,
     dismissed,
-    labels: coachLabels(profile ?? null),
+    labels,
     now: new Date(),
     conversation: { ...conversation, seasonProposals, weekProposals, swimProposals, logProposals, saved, undoable, undone },
     swimPlanActive,
@@ -116,6 +140,7 @@ export default async function CoachRoute() {
     weekUndoable,
     swimUndoable,
     garmin,
+    ...(overview ? { overview } : {}),
   });
 
   return <CoachLive model={model} />;

@@ -232,9 +232,10 @@ describe("the coach page", () => {
     expect(view({ numbersNotGiven: undefined as unknown as string[] }).unmatched).toEqual([]);
   });
 
-  it("leaves out the season when there is no roadmap", () => {
-    expect(coachPageOf(input()).season).not.toBeNull();
-    expect(coachPageOf(input({ state: { roadmap: null, shared: true } })).season).toBeNull();
+  it("leaves out the Coach view when there is no roadmap or nothing was read for it", () => {
+    expect(coachPageOf(input()).overview).toBeNull();
+    expect(coachPageOf(input({ state: { roadmap: null, shared: true }, overview: { record: null, layouts: [], page: null } })).overview).toBeNull();
+    expect(coachPageOf(input({ overview: { record: null, layouts: [], page: null } })).overview).toBeNull();
   });
 });
 

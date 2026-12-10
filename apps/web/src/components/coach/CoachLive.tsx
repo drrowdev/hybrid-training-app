@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactElement } from "react";
 import { dismissCoachReply, dismissCoachSuggestion, markCoachSeen } from "@/lib/coach/actions";
 import type { CoachPageModel } from "@/lib/coach/page-model";
+import type { Tell } from "@/lib/coach/tell";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
@@ -138,6 +139,16 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     return outcome.sent;
   };
 
+  /** The changes a form in the Coach view made, sent to the coach, which answers with a card to apply. Resolves to whether they were sent. */
+  const change = async (tells: Tell[]): Promise<boolean> => {
+    setNotice(null);
+    const answer = await post("/api/coach/tell", { tells });
+    const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.sent) refresh();
+    return outcome.sent;
+  };
+
   const apply = async (proposalId: string, confirm?: WeekWriteConfirm): Promise<void> => {
     setNotice(null);
     const answer = await post("/api/coach/apply", { proposalId, ...(confirm ? { confirm } : {}) });
@@ -226,7 +237,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
       writing={writing}
       planning={planning}
       thread={thread}
-      season={model.season}
+      overview={model.overview}
       enabled={model.enabled}
       canPlan={model.canPlan}
       planAgain={model.planAgain}
@@ -234,6 +245,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onWrite: () => void write(),
         onPlan: () => void plan(),
         onSend: send,
+        onChange: change,
         onReadImage: (image) => readImage(image, model.resumes),
         onApply: apply,
         onNotNow: notNow,

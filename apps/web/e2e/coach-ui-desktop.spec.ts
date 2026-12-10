@@ -15,24 +15,95 @@ async function until(act: () => Promise<unknown>, done: () => Promise<unknown>) 
 const overflowOf = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 test.describe("@desktop coach page", () => {
-  test("the season sits beside the conversation and stays in view while it scrolls", async ({ page }) => {
+  test("the Coach view sits beside the conversation and stays in view while it scrolls", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=ready`);
     await expect(page.getByTestId("coach-note")).toBeVisible();
 
     // The shell's layout styles can land a moment after the markup, so measure until they hold.
     await expect(async () => {
       const thread = (await page.getByTestId("coach-thread").boundingBox())!;
-      const season = (await page.getByTestId("coach-season").boundingBox())!;
+      const view = (await page.getByTestId("coach-overview").boundingBox())!;
       const composer = (await page.getByTestId("coach-composer").boundingBox())!;
-      expect(season.x).toBeGreaterThanOrEqual(thread.x + thread.width);
+      expect(view.x).toBeGreaterThanOrEqual(thread.x + thread.width);
       expect(composer.x + composer.width).toBeLessThanOrEqual(thread.x + thread.width + 1);
     }).toPass({ timeout: 5_000 });
     await page.evaluate(() => window.scrollTo(0, 700));
     await expect(async () => {
-      const moved = (await page.getByTestId("coach-season").boundingBox())!;
+      const moved = (await page.getByTestId("coach-overview").boundingBox())!;
       expect(moved.y).toBeGreaterThanOrEqual(0);
       expect(moved.y).toBeLessThan(140);
     }).toPass({ timeout: 5_000 });
+  });
+
+  test("the Coach view opens from its card in four sections, names the week of a bar when it is pointed at, and Escape puts it away", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=ready`);
+    const card = page.getByTestId("coach-overview");
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await until(() => card.click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    await expect(dialog.getByRole("tab")).toHaveText([/^Now$/, /^Next\s*2$/, /^Season$/, /^About you$/]);
+    await expect(dialog.getByRole("tab", { name: "Now" })).toHaveAttribute("aria-selected", "true");
+    await expect(dialog).toContainText("Behind on HYROX and riding");
+    // Sessions are counted: no minutes anywhere in the section.
+    await expect(dialog.getByRole("tabpanel", { name: "Now" })).not.toContainText(/\bmin\b|minutes/i);
+
+    const lifting = dialog.locator('[role="img"][aria-label^="16 Nov"]').first();
+    await lifting.scrollIntoViewIfNeeded();
+    // A scroll puts the tip away, so the bar is pointed at again once the page has settled.
+    await until(async () => { await page.mouse.move(0, 0); await lifting.hover(); }, () => expect(dialog.getByRole("tooltip")).toContainText("16 Nov – 22 Nov", { timeout: 1_000 }));
+    await expect(dialog.getByRole("tooltip")).toContainText("sets");
+
+    for (const name of ["Next", "Season", "About you"]) {
+      await dialog.getByRole("tab", { name: new RegExp(`^${name}`) }).click();
+      await expect(dialog.getByRole("tab", { name: new RegExp(`^${name}`) })).toHaveAttribute("aria-selected", "true");
+    }
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(card).toBeFocused();
+  });
+
+  test("a question is answered where it is asked, and its answer can be changed", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=ready`);
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await until(() => page.getByTestId("coach-overview").click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    await dialog.getByRole("tab", { name: /^Next/ }).click();
+    const question = dialog.getByTestId("overview-question").first();
+    const send = question.getByRole("button", { name: "Send answer" });
+    await expect(send).toBeDisabled();
+    await question.getByLabel("Your answer").fill("A one-off, it was a good week.");
+    await send.click();
+    await expect(question.getByText("A one-off, it was a good week.")).toBeVisible();
+    await expect(question.getByLabel("Your answer")).toHaveCount(0);
+    await question.getByRole("button", { name: "Change answer" }).click();
+    await expect(question.getByLabel("Your answer")).toHaveValue("A one-off, it was a good week.");
+  });
+
+  test("an event's date and priority are changed in place, and what is sent replaces the event and keeps what the athlete told of it", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=ready`);
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await until(() => page.getByTestId("coach-overview").click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    await dialog.getByRole("tab", { name: "Season" }).click();
+    await dialog.getByRole("button", { name: "Edit HYROX Doubles" }).click();
+    const save = dialog.getByRole("button", { name: "Save" });
+    await expect(save).toBeDisabled();
+    await dialog.getByLabel("Date of HYROX Doubles").fill("2026-12-27");
+    await dialog.getByRole("group", { name: "Priority" }).getByRole("button", { name: "A" }).click();
+    await save.click();
+    await expect(dialog).toBeHidden();
+    const sent = await page.evaluate(() => JSON.parse(window.sessionStorage.getItem("coach-preview-change") ?? "null"));
+    expect(sent).toEqual([
+      { kind: "remove-event", date: "2026-12-20" },
+      { kind: "add-event", name: "HYROX Doubles", date: "2026-12-27", priority: "A", eventKind: "hyrox" },
+    ]);
+  });
+
+  test("with the watch out of reach the view says so, and a week it does not reach is not read as one of doing nothing", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=garmin`);
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await until(() => page.getByTestId("coach-overview").click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    await expect(dialog).toContainText("As of 21 Nov");
+    await expect(dialog).toContainText("Garmin hasn't synced since 21 Nov");
+    await expect(dialog.getByRole("table", { name: /Sessions done of planned/ }).locator('[role="cell"][aria-label$="not in the record"]').first()).toBeVisible();
   });
 
   test("the Coach tab sits between Programs and Stats in the top bar", async ({ page }) => {

@@ -15,7 +15,7 @@ const text = (row: Row, key: string) => (typeof row[key] === "string" ? (row[key
 const count = (row: Row, key: string) => (typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : 0);
 
 /** What a watch sport is in the plan's own kinds of training, as the weekly record counts it (`datedWeeksByModality`): a sport the plan has no kind for is not counted. */
-const PLANNED: Partial<Record<GarminModality, Modality>> = { strength: "strength", run: "run", swim: "swim", hyrox: "hyrox", row: "hyrox", class: "mobility", bike: "bike" };
+export const PLANNED: Partial<Record<GarminModality, Modality>> = { strength: "strength", run: "run", swim: "swim", hyrox: "hyrox", row: "hyrox", class: "mobility", bike: "bike" };
 
 const dayOf = (date: string): Day => DAYS[isoWeekdayYmd(date)]!;
 

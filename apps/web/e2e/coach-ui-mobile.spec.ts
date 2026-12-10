@@ -106,15 +106,37 @@ test.describe("@mobile coach page", () => {
     await expect(page.getByRole("switch")).toHaveCount(0);
   });
 
-  test("tapping a phase of the season says what it is for", async ({ page }) => {
+  test("the Coach view opens from its card as a sheet, a day is touched to see what it holds, and Escape puts it away", async ({ page }) => {
     await openReady(page);
-    const bands = page.getByRole("group", { name: "Phases of the season" }).getByRole("button");
-    await bands.nth(2).scrollIntoViewIfNeeded();
-    await until(
-      () => bands.nth(2).click({ force: true }),
-      () => expect(bands.nth(2)).toHaveAttribute("aria-pressed", "true", { timeout: 1_000 }),
-    );
-    await expect(bands.nth(0)).toHaveAttribute("aria-pressed", "false");
+    const card = page.getByTestId("coach-overview");
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await card.scrollIntoViewIfNeeded();
+    await until(() => card.click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    const box = (await dialog.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(374);
+    await expect(dialog.getByRole("tab")).toHaveCount(4);
+    for (const control of await dialog.getByRole("tab").all()) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    expect((await dialog.getByRole("button", { name: "Close" }).boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+
+    const wednesday = dialog.getByRole("button", { name: "Wed 25 Nov" });
+    await wednesday.click();
+    await expect(wednesday).toHaveAttribute("aria-pressed", "true");
+    await expect(dialog.locator('[aria-live="polite"]').filter({ hasText: "Wed 25 Nov" })).toContainText("Running");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(card).toBeFocused();
+  });
+
+  test("a bar of a trend names its week when it is tapped, and the tip goes when it is tapped again", async ({ page }) => {
+    await openReady(page);
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await page.getByTestId("coach-overview").scrollIntoViewIfNeeded();
+    await until(() => page.getByTestId("coach-overview").click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    const bar = dialog.locator('[role="img"][aria-label^="16 Nov"]').first();
+    await bar.scrollIntoViewIfNeeded();
+    await until(() => bar.click(), () => expect(dialog.getByRole("tooltip")).toContainText("16 Nov – 22 Nov", { timeout: 1_000 }));
   });
 
   test("dismissing the suggestion collapses it and takes it out of the tab order", async ({ page }) => {
