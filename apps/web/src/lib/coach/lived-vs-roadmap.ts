@@ -29,7 +29,7 @@ export function livedAgainstRoadmap(revision: Pick<Revision, "skeleton" | "facts
   return { asOf, weeks, plannedTotal: weeks.reduce((sum, week) => sum + week.plannedTotal, 0), livedTotal: weeks.reduce((sum, week) => sum + week.livedTotal, 0) };
 }
 
-const LABEL: Record<keyof ModalityMinutes, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "mobility", bike: "riding" };
+const LABEL: Record<keyof ModalityMinutes, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "mobility", bike: "cycling" };
 
 /** The account as lines for the athlete: each week, what was planned and what they did, and the modalities that differ. */
 export function describeLived(account: LivedAccount): string[] {

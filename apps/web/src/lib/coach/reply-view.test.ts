@@ -28,7 +28,7 @@ describe("what a change says to the athlete", () => {
       "No strength d:12-07 to d:12-13",
       "No training d:12-07",
       "No burpees from d:12-01 until d:12-31",
-      "Riding sessions at most 90 min on Mon, Tue, Wed, Thu, Fri",
+      "Cycling sessions at most 90 min on Mon, Tue, Wed, Thu, Fri",
       "Build towards the least for the event on d:07-09",
       "Add 300 km ride on d:07-09",
     ]);

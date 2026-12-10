@@ -32,7 +32,7 @@ export const MODALITIES: readonly { key: Modality; label: string }[] = [
   { key: "hyrox", label: "HYROX" },
   { key: "swim", label: "Swimming" },
   { key: "mobility", label: "Mobility" },
-  { key: "bike", label: "Riding" },
+  { key: "bike", label: "Cycling" },
 ];
 
 export const PHASE_LABEL: Record<SkeletonKind, string> = { build: "Build", deload: "Deload", taper: "Taper", recovery: "Recovery", return: "Return" };

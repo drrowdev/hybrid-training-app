@@ -11,7 +11,7 @@ import type { Tell, TriathlonTell } from "./tell";
 /** What the season page is drawn from: plain data, with every date already said in the athlete's own format. Free of anything the server alone holds, so the page's components can take it. */
 
 export type SeasonModality = keyof ModalityMinutes;
-export const SEASON_LABEL: Record<SeasonModality, string> = { strength: "Strength", run: "Running", hyrox: "HYROX", swim: "Swimming", mobility: "Mobility", bike: "Riding" };
+export const SEASON_LABEL: Record<SeasonModality, string> = { strength: "Strength", run: "Running", hyrox: "HYROX", swim: "Swimming", mobility: "Mobility", bike: "Cycling" };
 
 export type SeasonWeekView = { start: string; startLabel: string; kind: SkeletonKind; minutes: ModalityMinutes; total: number };
 /** A block of the season: the weeks the coach built up and the lighter week that follows them, or a taper, a recovery or a return on its own. */

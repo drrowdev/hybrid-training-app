@@ -241,7 +241,7 @@ describe("the season page", () => {
       expect(away.map((entry) => entry.edit)).toEqual([{ kind: "away", modality: null, from: "2027-01-24", until: "2027-01-31" }, { kind: "away", modality: "swim", from: "2027-02-02", until: "2027-02-02" }]);
       expect(away.map((entry) => entry.remove!.tells)).toEqual([[{ kind: "clear-unavailable", from: "2027-01-24", until: "2027-01-31" }], [{ kind: "clear-unavailable", from: "2027-02-02", until: "2027-02-02", modality: "swim" }]]);
       expect(row(model, "Time", "limit-swim")).toMatchObject({ edit: { kind: "limit", modality: "swim", maxMinutes: 45, days: [] }, remove: { tells: [{ kind: "clear-limit", modality: "swim" }] } });
-      expect(row(model, "Time", "limit-bike-SatSun")).toMatchObject({ value: "Riding up to 90 min on Sat, Sun", remove: { tells: [{ kind: "clear-limit", modality: "bike", days: ["Sat", "Sun"] }] } });
+      expect(row(model, "Time", "limit-bike-SatSun")).toMatchObject({ value: "Cycling up to 90 min on Sat, Sun", remove: { tells: [{ kind: "clear-limit", modality: "bike", days: ["Sat", "Sun"] }] } });
     });
 
     it("has the session limits and the days away they told it that have not ended, and none that have", () => {

@@ -57,7 +57,7 @@ export function recordedOf(raw: Row, rules: readonly WatchRule[] | undefined, we
       const activityId = source.activity ? num(source.activity, "garmin_activity_id") : null;
       const matchable = source.activity ? (!sessionId || appSport !== undefined) : appSport !== undefined;
       if (!matchable || source.minutes < MIN_MATCH_MINUTES || (activityId !== null && skip.rejected.has(activityId))) continue;
-      out.push({ kind: "cardio", date: source.day, modality: kind, minutes: Math.round(source.minutes), title: kind === "run" ? "Running" : kind === "bike" ? "Riding" : "Rowing" });
+      out.push({ kind: "cardio", date: source.day, modality: kind, minutes: Math.round(source.minutes), title: kind === "run" ? "Running" : kind === "bike" ? "Cycling" : "Rowing" });
     } else if ((source.modality === "strength" || source.modality === "hyrox") && sessionId && source.session) {
       const exercises = (doneDetailOf(raw, source)?.exercises ?? []).slice(0, MAX_EXERCISES);
       if (exercises.length === 0) continue;

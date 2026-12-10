@@ -132,7 +132,7 @@ export function previewView(kind: "travel" | "answer" | "blocked" | "injury" | "
         { tone: "ok", text: "Pause HYROX" },
         { tone: "ok", text: "I moved some lifting into the pool and left the Runna runs as they are." },
         { tone: "ok", text: "11 weeks change, through 28 Feb." },
-        { tone: "warn", text: "Riding stays at 40 min a week, though you asked to build it." },
+        { tone: "warn", text: "Cycling stays at 40 min a week, though you asked to build it." },
       ],
       blocked: null, ahead: null, fact: null, status: "open",
     };

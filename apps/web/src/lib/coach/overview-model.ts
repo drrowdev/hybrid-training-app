@@ -68,7 +68,7 @@ export function monthsOf(from: string, weeks: number): RibbonMonth[] {
   return starts.map((entry, index) => ({ at: entry.at, label: monthOf(entry.ymd), year: index === 0 || entry.ymd.slice(5, 7) === "01" ? entry.ymd.slice(0, 4) : null }));
 }
 
-const SHORT_LABEL: Record<SportKey, string> = { strength: "lifting", swim: "swimming", run: "running", hyrox: "HYROX", bike: "riding" };
+const SHORT_LABEL: Record<SportKey, string> = { strength: "lifting", swim: "swimming", run: "running", hyrox: "HYROX", bike: "cycling" };
 const listOf = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 const sentence = (value: string): string => (value === "" ? value : `${value[0]!.toUpperCase()}${value.slice(1)}`);
 

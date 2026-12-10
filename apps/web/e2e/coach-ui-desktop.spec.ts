@@ -42,7 +42,7 @@ test.describe("@desktop coach page", () => {
     await until(() => card.click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
     await expect(dialog.getByRole("tab")).toHaveText([/^Now$/, /^Next\s*2$/, /^Season$/, /^About you$/]);
     await expect(dialog.getByRole("tab", { name: "Now" })).toHaveAttribute("aria-selected", "true");
-    await expect(dialog).toContainText("Behind on HYROX and riding");
+    await expect(dialog).toContainText("Behind on HYROX and cycling");
     // Sessions are counted: no minutes anywhere in the section.
     await expect(dialog.getByRole("tabpanel", { name: "Now" })).not.toContainText(/\bmin\b|minutes/i);
 

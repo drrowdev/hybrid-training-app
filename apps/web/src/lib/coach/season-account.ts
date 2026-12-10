@@ -34,7 +34,7 @@ export type SeasonAccount = {
   doses: DoseAccount[];
 };
 
-const LABEL: Record<keyof ModalityMinutes, string> = { strength: "Strength", run: "Running", hyrox: "HYROX", swim: "Swimming", mobility: "Mobility", bike: "Riding" };
+const LABEL: Record<keyof ModalityMinutes, string> = { strength: "Strength", run: "Running", hyrox: "HYROX", swim: "Swimming", mobility: "Mobility", bike: "Cycling" };
 const BECAUSE: Record<Cause, string> = {
   ramp: `a week can rise at most ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% on the weeks before it.`,
   "weekly time": "there is not that much time in a week.",
