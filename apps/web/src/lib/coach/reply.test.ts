@@ -4,7 +4,7 @@ import { headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
 import type { CoachState } from "./coach-state";
 import { CoachProviderError, type CoachResult } from "./provider";
-import { applyReply, basisOf, consider, NO_EVENT, NOT_ENOUGH_TRAINING, readReply, REDRAW_FAILED, toldFacts } from "./reply";
+import { aheadOf, applyReply, basisOf, consider, MAX_SHOWN_WEEKS, NO_EVENT, NOT_ENOUGH_TRAINING, readReply, REDRAW_FAILED, toldFacts } from "./reply";
 import { AS_OF, events, hyroxRedraw, intake, intakeOf, moveHyrox, raw, REASON, roadmap, roadmapFor, unusableRedraws, weeks } from "./reply-fixtures";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
@@ -279,6 +279,21 @@ describe("the season drawn again for an event that moved", () => {
     expect(considered.scope).toBe(`${moved.length} weeks change, through ${addDaysToYmd(moved.at(-1)!.weekStart, 6)}.`);
     expect(considered.ahead[0]!.weekStart).toBe(moved[0]!.weekStart);
     expect(considered.ahead.some((week) => week.was !== week.total)).toBe(true);
+    // The weeks shown run through the last week that moves, and at least four are shown, and no more than the most.
+    const last = moved.at(-1)!.weekStart;
+    expect(considered.ahead.at(-1)!.weekStart >= last || considered.ahead.length === MAX_SHOWN_WEEKS).toBe(true);
+    expect(considered.ahead.length).toBeGreaterThanOrEqual(Math.min(4, now.skeleton.weeks.filter((week) => week.weekStart >= moved[0]!.weekStart).length));
+    expect(considered.ahead.length).toBeLessThanOrEqual(MAX_SHOWN_WEEKS);
+  });
+
+  it("shows the whole stretch a change moves, from the first week it moves through the last, and never more than the most", () => {
+    const head = headOf(roadmap.roadmap);
+    const first = head.skeleton.weeks[2]!.weekStart;
+    const stretch = (through: string) => aheadOf(head, head, first, through).map((week) => week.weekStart);
+    expect(stretch(addDaysToYmd(first, 7))).toHaveLength(4);
+    expect(stretch(head.skeleton.weeks[10]!.weekStart)).toEqual(head.skeleton.weeks.slice(2, 11).map((week) => week.weekStart));
+    expect(aheadOf(head, head, first, addDaysToYmd(first, 400 * 7)).length).toBeLessThanOrEqual(MAX_SHOWN_WEEKS);
+    expect(aheadOf(head, head, first)).toHaveLength(4);
   });
 
   it("is blocked as the season could not be redrawn, and is still paid for, when the coach's answer cannot be used", async () => {

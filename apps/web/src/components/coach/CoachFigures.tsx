@@ -36,15 +36,19 @@ function WeekTotal({ value, active, delay }: { value: number; active: boolean; d
   return <span className={styles.wkTotal}>{useCountUp(value, active, delay)}</span>;
 }
 
-/** The weeks ahead as stacked bars by modality, each with its change from the week before and that week as a dashed outline. */
+/** How often a date is written under a strip of weeks: every fourth week, and every eighth in a long one, so that the dates do not run into each other. */
+const axisStep = (weeks: number): number => (weeks > 28 ? 8 : 4);
+
+/** The weeks ahead as stacked bars by modality, each with its change from the week before and that week as a dashed outline. A stretch of many weeks is a strip of bars: the kind of each week under it, a date every few weeks, and the figures in what is said when a bar is pressed or hovered. */
 export function AheadBars({ view, active, showWas = true }: { view: AheadView; active: boolean; showWas?: boolean }): ReactElement {
+  const step = axisStep(view.weeks.length);
   return (
     <>
-      <div className={styles.wks} data-active={active} style={style({ "--n": view.weeks.length })}>
+      <div className={styles.wks} data-active={active} data-range={view.range} style={style({ "--n": view.weeks.length })}>
         {view.weeks.map((week, k) => (
           <div key={week.key} className={styles.wk} data-testid="coach-week" style={style({ "--k": k, "--c": `var(--k-${week.kind})` })}>
-            <span className={styles.wkKind}>{week.kindLabel}</span>
-            <div className={styles.wkArea}>
+            {!view.range && <span className={styles.wkKind}>{week.kindLabel}</span>}
+            <div className={styles.wkArea} {...(view.range ? { role: "img", title: `${week.kindLabel}, ${week.total} min, week of ${week.dateLabel}`, "aria-label": `${week.kindLabel}, ${week.total} min, week of ${week.dateLabel}` } : {})}>
               {showWas && week.wasPct !== null && <div className={styles.was} data-testid="coach-was" style={style({ "--was": week.wasPct })} />}
               <div className={styles.stack} style={style({ "--h": week.heightPct })}>
                 {week.segments.map((segment) => (
@@ -52,9 +56,18 @@ export function AheadBars({ view, active, showWas = true }: { view: AheadView; a
                 ))}
               </div>
             </div>
-            <WeekTotal value={week.total} active={active} delay={200 + k * 110} />
-            <span className={styles.delta} data-tone={week.delta?.tone}>{week.delta?.label}</span>
-            <span className={styles.wkDate}>{week.dateLabel}</span>
+            {view.range ? (
+              <>
+                <i className={styles.wkTick} aria-hidden />
+                <span className={styles.wkAxis} aria-hidden>{k % step === 0 ? week.dateLabel : ""}</span>
+              </>
+            ) : (
+              <>
+                <WeekTotal value={week.total} active={active} delay={200 + k * 110} />
+                <span className={styles.delta} data-tone={week.delta?.tone}>{week.delta?.label}</span>
+                <span className={styles.wkDate}>{week.dateLabel}</span>
+              </>
+            )}
           </div>
         ))}
       </div>
@@ -63,6 +76,13 @@ export function AheadBars({ view, active, showWas = true }: { view: AheadView; a
           <span key={entry.modality} style={style({ "--c": modalityColour(entry.modality) })}><i />{entry.label}</span>
         ))}
       </div>
+      {view.range && (
+        <div className={`${styles.mods} ${styles.kinds}`}>
+          {view.kinds.map((entry) => (
+            <span key={entry.kind} style={style({ "--c": `var(--k-${entry.kind})` })}><i />{entry.label}</span>
+          ))}
+        </div>
+      )}
     </>
   );
 }

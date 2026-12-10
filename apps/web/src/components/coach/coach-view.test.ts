@@ -117,6 +117,11 @@ describe("aheadView", () => {
     expect(view.legend.map((entry) => entry.modality)).toEqual(["strength", "swim"]);
   });
 
+  it("lists the kinds of week it holds once each, in the order they come", () => {
+    const kinds = aheadView([...weeks, { ...weeks[0]!, weekStart: "2026-12-14" }], day)!.kinds;
+    expect(kinds).toEqual([{ kind: "build", label: "Build" }, { kind: "taper", label: "Taper" }]);
+  });
+
   it("is null with no weeks", () => {
     expect(aheadView([], day)).toBeNull();
   });
@@ -131,11 +136,20 @@ describe("aheadCaption", () => {
 });
 
 describe("changeCaption", () => {
-  it("says where the weeks a change moves first begin, and never that they are the next weeks", () => {
-    expect(changeCaption(4, "5 Jul")).toBe("Four weeks from 5 Jul");
-    expect(changeCaption(1, "5 Jul")).toBe("Week of 5 Jul");
-    expect(changeCaption(9, "5 Jul")).toBe("9 weeks from 5 Jul");
-    expect(changeCaption(4, "5 Jul")).not.toMatch(/next/i);
+  const stretch = (count: number) => aheadView(Array.from({ length: count }, (_, index) => ({ weekStart: new Date(Date.UTC(2027, 6, 5 + index * 7)).toISOString().slice(0, 10), kind: "build" as const, total: 300, was: null, minutes: { run: 300 } })), day)!;
+
+  it("says where the weeks a change moves begin, and never that they are the next weeks", () => {
+    expect(changeCaption(stretch(4))).toBe("Four weeks from 07-05");
+    expect(changeCaption(stretch(1))).toBe("Week of 07-05");
+    expect(changeCaption(stretch(6))).toBe("Six weeks from 07-05");
+  });
+
+  it("says the whole stretch, from the first week to the end of the last, when there are more weeks than a row of bars shows figures for", () => {
+    const view = stretch(10);
+    expect(view.range).toBe(true);
+    expect(changeCaption(view)).toBe("10 weeks, 07-05 to 09-12");
+    expect(stretch(6).range).toBe(false);
+    expect(stretch(7).range).toBe(true);
   });
 });
 

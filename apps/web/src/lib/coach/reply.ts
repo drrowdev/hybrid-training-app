@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addDaysToYmd } from "../dates";
+import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { AheadWeekInput } from "@/components/coach/coach-view";
 import { headOf, patchRoadmap, reviseRoadmap, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
@@ -137,9 +137,14 @@ const weeksDigest = (now: Revision, from: string): string => stableId(now.skelet
 
 const minutesOf = (minutes: Record<string, number>): Record<string, number> => Object.fromEntries(MODALITIES.filter((key) => minutes[key]! > 0).map((key) => [key, minutes[key]!]));
 
-/** The next weeks as they are in `now` against what they were in `head`, from `start`. */
-export function aheadOf(head: Revision, now: Revision, start: string): AheadWeekInput[] {
-  return Array.from({ length: NOTE_WEEKS }, (_, index) => addDaysToYmd(start, index * 7)).flatMap((weekStart) => {
+/** The most weeks a change shows: the whole stretch it moves, from the first week it moves, up to this many. */
+export const MAX_SHOWN_WEEKS = 26;
+
+/** The weeks of a change as they are in `now` against what they were in `head`, from `start`: at least the next few, and through `last`, the last week the change moves, when that is further. */
+export function aheadOf(head: Revision, now: Revision, start: string, last?: string): AheadWeekInput[] {
+  const through = last && last > start ? Math.floor(daysBetweenYmd(start, last) / 7) + 1 : 0;
+  const count = Math.min(MAX_SHOWN_WEEKS, Math.max(NOTE_WEEKS, through));
+  return Array.from({ length: count }, (_, index) => addDaysToYmd(start, index * 7)).flatMap((weekStart) => {
     const is = now.skeleton.weeks.find((week) => week.weekStart === weekStart);
     if (!is) return [];
     const was = head.skeleton.weeks.find((week) => week.weekStart === weekStart);
@@ -208,7 +213,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
     const now = headOf(patched.roadmap);
-    return { ...intakeOnly, effect: "revision", revised: { ...roadmap, roadmap: patched.roadmap }, ahead: aheadOf(head, now, after.start) };
+    return { ...intakeOnly, effect: "revision", revised: { ...roadmap, roadmap: patched.roadmap }, ahead: aheadOf(head, now, after.start, weekChanges(head.skeleton, now.skeleton, after.start).at(-1)?.weekStart) };
   }
   if (patched.reason === "unchanged") return intakeOnly;
   if (patched.reason !== "needs-candidate") return blocked(NOT_HELD, warnings);
@@ -226,11 +231,12 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   if (!drawn.committed) return blocked(drawn.detail.some((reason) => CHECK_REASON.test(reason)) ? NOT_HELD : REDRAW_FAILED, warnings);
   if (drawn.duplicate) return intakeOnly;
   const now = headOf(drawn.roadmap);
-  // The weeks shown are the first that the new season moves: an event moves weeks months ahead, and the weeks next to come are then as they were. The first week is read against the season as it was and as
+  // The weeks shown are the whole stretch the new season moves, from the first week it moves: an event moves weeks months ahead, and the weeks next to come are then as they were. The first week is read against the season as it was and as
   // it would be, and not against the weeks code builds, which are not the weeks the athlete would have.
-  const shown = weekChanges(head.skeleton, now.skeleton, head.facts.start)[0]?.weekStart ?? after.start;
+  const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
+  const shown = moved[0]?.weekStart ?? after.start;
   return {
-    ...intakeOnly, effect: "revision", warnings: [...warningsOf(compareSkeletons(head.skeleton, now.skeleton)), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown),
+    ...intakeOnly, effect: "revision", warnings: [...warningsOf(compareSkeletons(head.skeleton, now.skeleton)), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart),
     reasons: redraw.candidate.tradeoffs ?? [], scope: scopeLine(head, now), digest: weeksDigest(now, shown),
   };
 }

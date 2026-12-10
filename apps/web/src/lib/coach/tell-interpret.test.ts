@@ -47,6 +47,13 @@ describe("what the interpreter asks the athlete", () => {
     expect(TELL_SYSTEM).toMatch(/never ask them about their health, injuries or limitations unless their words name one/);
     expect(TELL_SYSTEM).toMatch(/the questions in the context are not yours to ask/);
   });
+
+  it("is told that a goal is trained for from this week, to ask how it sits with the events on the calendar before it adds one, and never to put it after them or take one off unless they said to", () => {
+    expect(TELL_SYSTEM).toMatch(/A goal is trained for from this week/);
+    expect(TELL_SYSTEM).toMatch(/how the goal sits with them, leave the goal out and put one short question under unclear that names those events with their dates/);
+    expect(TELL_SYSTEM).toMatch(/never put the goal after them, and never take an event off the calendar, unless they said to/);
+    expect(TELL_SYSTEM).toMatch(/never a length chosen to put it after an event/);
+  });
 });
 
 describe("what the interpreter is given of what was said before", () => {

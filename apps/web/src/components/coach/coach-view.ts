@@ -83,6 +83,8 @@ export type AheadWeekView = {
   kind: SkeletonKind;
   kindLabel: string;
   dateLabel: string;
+  /** The last day of the week. */
+  untilLabel: string;
   total: number;
   was: number | null;
   heightPct: number;
@@ -90,7 +92,9 @@ export type AheadWeekView = {
   delta: DeltaView | null;
   segments: { modality: Modality; label: string; minutes: number; sharePct: number }[];
 };
-export type AheadView = { weeks: AheadWeekView[]; legend: { modality: Modality; label: string }[] };
+/** More weeks than this are drawn as a strip of bars, without figures for each week. */
+export const RANGE_WEEKS = 6;
+export type AheadView = { weeks: AheadWeekView[]; legend: { modality: Modality; label: string }[]; /** The kinds of week there are, in the order they come: a strip of weeks shows the kind of each as a colour and is read with this. */ kinds: { kind: SkeletonKind; label: string }[]; /** Drawn as a strip. */ range: boolean };
 
 /** The change from what the week was before, as it is written: +95, −40, ±0. */
 export function deltaOf(total: number, was: number | null): DeltaView | null {
@@ -114,6 +118,7 @@ export function aheadView(weeks: AheadWeekInput[], day: DayLabel): AheadView | n
       kind: week.kind,
       kindLabel: PHASE_LABEL[week.kind],
       dateLabel: day(week.weekStart),
+      untilLabel: day(addDays(week.weekStart, 6)),
       total: week.total,
       was: week.was,
       heightPct: round((week.total / scale) * 100),
@@ -122,7 +127,12 @@ export function aheadView(weeks: AheadWeekInput[], day: DayLabel): AheadView | n
       segments: parts.map((part) => ({ ...part, label: MODALITY_LABEL[part.modality], sharePct: round((part.minutes / sum) * 100) })),
     };
   });
-  return { weeks: views, legend: MODALITIES.filter(({ key }) => used.has(key)).map(({ key, label }) => ({ modality: key, label })) };
+  return {
+    weeks: views,
+    legend: MODALITIES.filter(({ key }) => used.has(key)).map(({ key, label }) => ({ modality: key, label })),
+    kinds: [...new Set(views.map((week) => week.kind))].map((kind) => ({ kind, label: PHASE_LABEL[kind] })),
+    range: views.length > RANGE_WEEKS,
+  };
 }
 
 /** "Next four weeks", for however many weeks the note carries. */
@@ -131,10 +141,13 @@ export function aheadCaption(count: number): string {
   return words[count] || `Next ${count} weeks`;
 }
 
-/** "Four weeks from 5 Jul": the weeks a change moves first, which can start months ahead and are not the next weeks. */
-export function changeCaption(count: number, from: string): string {
+/** What the weeks of a change are: "Four weeks from 5 Jul", or "10 weeks, 5 Jul to 12 Sep" for the whole stretch a change moves, which can start months ahead and is not the next weeks. */
+export function changeCaption(view: AheadView): string {
+  const first = view.weeks[0]!;
+  const count = view.weeks.length;
+  if (view.range) return `${count} weeks, ${first.dateLabel} to ${view.weeks[count - 1]!.untilLabel}`;
   const words = ["", "Week of", "Two weeks from", "Three weeks from", "Four weeks from", "Five weeks from", "Six weeks from"];
-  return `${words[count] || `${count} weeks from`} ${from}`;
+  return `${words[count]} ${first.dateLabel}`;
 }
 
 /* ─────────── the season ─────────── */

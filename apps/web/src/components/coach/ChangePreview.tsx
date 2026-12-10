@@ -55,7 +55,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer }: 
       )}
       {preview.ahead && (
         <div ref={ref} className={styles.previewFigure}>
-          <div className={`${styles.caption}`}><span className={styles.eyebrow}>{changeCaption(preview.ahead.weeks.length, preview.ahead.weeks[0]!.dateLabel)}</span></div>
+          <div className={`${styles.caption}`}><span className={styles.eyebrow}>{changeCaption(preview.ahead)}</span></div>
           <AheadBars view={preview.ahead} active={seen || reduced} showWas={preview.status !== "applied"} />
         </div>
       )}
