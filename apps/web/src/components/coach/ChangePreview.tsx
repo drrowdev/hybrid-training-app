@@ -4,16 +4,17 @@ import { useState, type ReactElement } from "react";
 import { AheadBars } from "./CoachFigures";
 import { IconAsk, IconCheck, IconWarn } from "./CoachIcons";
 import { useInView, useReducedMotion } from "./coach-motion";
-import { aheadCaption, type PreviewView } from "./coach-view";
+import { changeCaption, type PreviewView } from "./coach-view";
 import { UndoButton } from "./UndoButton";
 import styles from "./CoachThread.module.css";
 
-/** A change the coach would make: what it understood, what it still needs to know, the weeks before and after, and the choice to apply it. */
-export function ChangePreview({ preview, onApply, onNotNow, onUndo }: {
+/** A change the coach would make: what it understood, what it still needs to know, the weeks before and after, and the choice to apply it. Without `onAnswer`, a question it needs answered has no button. */
+export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer }: {
   preview: PreviewView;
   onApply: () => void | Promise<void>;
   onNotNow: () => void;
   onUndo?: () => void | Promise<void>;
+  onAnswer?: (question: string) => void;
 }): ReactElement {
   const [pending, setPending] = useState(false);
   const reduced = useReducedMotion();
@@ -35,7 +36,14 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo }: {
         {preview.lines.map((line, i) => (
           <li key={i} className={styles.line} data-tone={line.tone}>
             {line.tone === "ask" ? <IconAsk /> : line.tone === "warn" ? <IconWarn /> : <IconCheck />}
-            <span>{line.text}</span>
+            {line.tone === "ask" && onAnswer && preview.status === "open" ? (
+              <div className={styles.asked}>
+                <span>{line.text}</span>
+                <button type="button" className={`cp-btn ${styles.small}`} data-testid="coach-preview-answer" aria-label={`Answer: ${line.text}`} onClick={() => onAnswer(line.text)}>Answer</button>
+              </div>
+            ) : (
+              <span>{line.text}</span>
+            )}
           </li>
         ))}
       </ul>
@@ -47,7 +55,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo }: {
       )}
       {preview.ahead && (
         <div ref={ref} className={styles.previewFigure}>
-          <div className={`${styles.caption}`}><span className={styles.eyebrow}>{aheadCaption(preview.ahead.weeks.length)}</span></div>
+          <div className={`${styles.caption}`}><span className={styles.eyebrow}>{changeCaption(preview.ahead.weeks.length, preview.ahead.weeks[0]!.dateLabel)}</span></div>
           <AheadBars view={preview.ahead} active={seen || reduced} showWas={preview.status !== "applied"} />
         </div>
       )}

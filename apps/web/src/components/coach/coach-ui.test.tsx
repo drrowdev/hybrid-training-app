@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlier, noteView, previewView, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
+import { earlier, goalPreview, noteView, previewView, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
 import { overviewFixture } from "@/app/dev/coach-preview/overview-fixture";
 import { ChangePreview } from "./ChangePreview";
 import { CoachLive } from "./CoachLive";
@@ -101,6 +101,18 @@ describe("ChangePreview", () => {
 
   it("has no figure when there are no weeks to show", () => {
     expect(count(preview("answer"), 'data-testid="coach-week"')).toBe(0);
+  });
+
+  it("captions its weeks with where they begin, and offers to answer a question it still needs answered only on a change that is open and only where the athlete can reply", () => {
+    const goal = goalPreview();
+    const html = (status: PreviewView["status"], onAnswer?: (question: string) => void) => renderToStaticMarkup(<ChangePreview preview={{ ...goal, status }} onApply={noop} onNotNow={noop} {...(onAnswer ? { onAnswer } : {})} />);
+    expect(html("open")).toContain("Four weeks from 5 Jul");
+    expect(html("open")).not.toContain("Next four weeks");
+    expect(count(html("open", noop), 'data-testid="coach-preview-answer"')).toBe(1);
+    expect(html("open", noop)).toContain('aria-label="Answer: Which days can you get to the pool?"');
+    expect(html("open")).not.toContain("coach-preview-answer");
+    expect(html("applied", noop)).not.toContain("coach-preview-answer");
+    expect(html("open", noop)).toContain("Which days can you get to the pool?");
   });
 
   it("offers Undo on a change that was applied and can be put back, and says Undone once it was, with nothing to press", () => {

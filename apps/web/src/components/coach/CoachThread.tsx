@@ -23,6 +23,8 @@ import { WorkoutLogCard } from "./WorkoutLogCard";
 export type ThreadHandlers = {
   /** Absent where the athlete cannot reply. `itemId` is the note, or the swimming proposal, the question is in. */
   onAnswer?: (itemId: string, questionId: string) => void;
+  /** Absent where the athlete cannot reply. A question a change still needs answered, which is written in the field below. */
+  onAnswerLine?: (question: string) => void;
   /** Absent where the athlete cannot answer the questions about how they swim. */
   onSwimAnswer?: (answer: SwimAnswer) => void | Promise<void>;
   onDismissSuggestion: (noteId: string) => void;
@@ -122,7 +124,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "preview":
       return (
         <Row orb={{ state: "idle" }}>
-          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} />
+          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} {...(handlers.onAnswerLine ? { onAnswer: handlers.onAnswerLine } : {})} />
         </Row>
       );
     case "week":

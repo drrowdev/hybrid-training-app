@@ -290,6 +290,11 @@
 }
 .line[data-tone="ask"] svg,
 .line[data-tone="warn"] svg { color: var(--cp-warning); }
+.asked {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
 .blocked {
   display: flex;
   gap: 10px;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aheadCaption,
+  changeCaption,
   aheadView,
   deltaOf,
   failureText,
@@ -126,6 +127,15 @@ describe("aheadCaption", () => {
     expect(aheadCaption(4)).toBe("Next four weeks");
     expect(aheadCaption(1)).toBe("Next week");
     expect(aheadCaption(9)).toBe("Next 9 weeks");
+  });
+});
+
+describe("changeCaption", () => {
+  it("says where the weeks a change moves first begin, and never that they are the next weeks", () => {
+    expect(changeCaption(4, "5 Jul")).toBe("Four weeks from 5 Jul");
+    expect(changeCaption(1, "5 Jul")).toBe("Week of 5 Jul");
+    expect(changeCaption(9, "5 Jul")).toBe("9 weeks from 5 Jul");
+    expect(changeCaption(4, "5 Jul")).not.toMatch(/next/i);
   });
 });
 

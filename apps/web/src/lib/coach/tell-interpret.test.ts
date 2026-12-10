@@ -41,6 +41,14 @@ describe("what the coach answers when it is asked something, as the interpreter 
   });
 });
 
+describe("what the interpreter asks the athlete", () => {
+  it("is told to ask only what it cannot read their words without, and never about health or injuries unless their words name one, nor the questions the context holds", () => {
+    expect(TELL_SYSTEM).toMatch(/Under unclear put only what you cannot read their words without/);
+    expect(TELL_SYSTEM).toMatch(/never ask them about their health, injuries or limitations unless their words name one/);
+    expect(TELL_SYSTEM).toMatch(/the questions in the context are not yours to ask/);
+  });
+});
+
 describe("what the interpreter is given of what was said before", () => {
   const state = { events: [], sessionLimits: [], avoid: [] };
 
