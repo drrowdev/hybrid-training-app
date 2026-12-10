@@ -3,6 +3,7 @@ import type { Modality } from "./plan-eval";
 import type { Considered } from "./reply";
 import { injuryKind, injuryName, isInjuryTell } from "./injuries";
 import { SPORT, sportLabel, STANCE_LABEL } from "./focus";
+import { courseText, TRI_LABEL, triathlonOf } from "./events";
 import { isCalendarDay, type Tell } from "./tell";
 import { kitWords, levelWords, strokesWords } from "./swim-profile-facts";
 
@@ -30,7 +31,7 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
   const span = (from: string, until: string) => (from === until ? day(from) : `${day(from)} to ${day(until)}`);
   const onDays = (days?: readonly string[]) => (days && days.length > 0 && days.length < 7 ? ` on ${days.join(", ")}` : "");
   switch (tell.kind) {
-    case "add-event": return `Add ${tell.name} on ${day(tell.date)}`;
+    case "add-event": return tell.goal ? `Goal: ${tell.name}, ready by ${day(tell.date)}` : `Add ${tell.name} on ${day(tell.date)}`;
     case "remove-event": return `Remove the event on ${day(tell.date)}`;
     case "weekly-hours": return `At most ${tell.hours} hours a week`;
     case "clear-weekly-hours": return "No limit on hours a week";
@@ -63,6 +64,10 @@ export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
       ...(tell.experience ? [`Level: ${levelWords(tell.experience)}`] : []),
       ...(tell.comfortableMetres !== undefined ? [`Without stopping: ${tell.comfortableMetres} m`] : []),
     ];
+  }
+  if (tell.kind === "add-event") {
+    const tri = tell.eventKind === "triathlon" || tell.triathlon ? triathlonOf({ triDistance: tell.triathlon?.distance, swimM: tell.triathlon?.swimM, bikeKm: tell.triathlon?.bikeKm, runKm: tell.triathlon?.runKm }, tell.name) : undefined;
+    return [tellLine(tell, dayLabel), ...(tri ? [`${TRI_LABEL[tri.distance]}: ${courseText(tri)}`] : [])];
   }
   return tell.kind === "runs" ? tell.runs.map((run) => `Run ${day(run.date)}: ${run.text}`) : [tellLine(tell, dayLabel)];
 }

@@ -285,7 +285,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
-  const read = parseTells(reply.text);
+  const read = parseTells(reply.text, today);
   if ("errors" in read) return { status: "failed", code: "not_read", costUsd: reply.costUsd };
   // An injury the model names by the ref it was given is the row of the list that ref stood for; a ref that stands for none is left as it is and is refused as an injury that is not on the list.
   const injuries = activeInjuriesOf(raw);

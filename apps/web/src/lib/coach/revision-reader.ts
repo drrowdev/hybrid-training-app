@@ -1,4 +1,5 @@
 import type { Because } from "./accepted-roadmap";
+import { eventBrief } from "./events";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import type { SpecialistBrief } from "./outbound";
 import { MODALITIES } from "./progression-eval";
@@ -59,7 +60,7 @@ export function revisionReaderBrief(input: RevisionReaderInput): SpecialistBrief
     training: {
       athlete: {
         start: facts.start,
-        events: facts.events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, priority: event.priority })),
+        events: facts.events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority })),
         recentWeeksMinutes: facts.recent.map((week) => Object.fromEntries(MODALITIES.map((key) => [key, week[key] ?? 0]))),
         weeklyTime: input.weeklyTime.stated ? { limitMinutes: input.weeklyTime.minutes, basis: "stated" } : { limit: "none set" },
         ...(facts.held && Object.values(facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: facts.held } : {}),

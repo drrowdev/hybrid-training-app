@@ -3,6 +3,7 @@ import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, SWIM_OFFE
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
+import { eventName } from "./events";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
@@ -61,7 +62,7 @@ export function seasonInputOf(state: RoadmapState | null, today: string): Season
     phases.push({ role: kind, from: weeks[i]!.weekStart, until: weeks[j]!.weekStart, objective: objectiveLine(intent?.objective ?? "") });
     i = j + 1;
   }
-  const events = head.facts.events.map((event) => ({ name: event.name?.trim() || event.kind.charAt(0).toUpperCase() + event.kind.slice(1), date: event.date }));
+  const events = head.facts.events.map((event) => ({ name: eventName(event), date: event.date }));
   return { weeks: weeks.map(({ weekStart, total }) => ({ weekStart, total })), phases, events, today };
 }
 

@@ -1,5 +1,5 @@
 import { addDaysISO } from "@hta/domain";
-import type { TrainingEvent } from "./events";
+import { racedEvents, type TrainingEvent } from "./events";
 import type { Skeleton } from "./progression-skeleton";
 
 /**
@@ -29,7 +29,7 @@ export function taperDepth(skeleton: Skeleton, event: Pick<TrainingEvent, "date"
 
 /** A warning for each event of priority A whose taper is cut by less than the evidence supports. */
 export function taperFindings(skeleton: Skeleton, events: readonly TrainingEvent[]): { code: string; detail: string }[] {
-  return events.filter((event) => event.priority === "A").flatMap((event) => {
+  return racedEvents(events).filter((event) => event.priority === "A").flatMap((event) => {
     const depth = taperDepth(skeleton, event);
     if (!depth || depth.cut >= TAPER_EVIDENCE.minCut) return [];
     return [{

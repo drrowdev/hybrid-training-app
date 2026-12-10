@@ -1,5 +1,5 @@
 import { addDaysISO } from "@hta/domain";
-import type { TrainingEvent } from "./events";
+import { racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
@@ -185,6 +185,7 @@ export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDo
  */
 export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise: RisePolicy = RAIL_RISE): { skeleton: Skeleton; reconciled: Reconciliation[] } {
   const races = racedDates(facts.events);
+  const raced = racedEvents(facts.events).map((event) => event.date);
   const lastRace = races.at(-1)!;
   const weekCount = weeksBetween(facts.start, mondayOf(lastRace)) + 1;
   const held = filled(facts.held ?? {});
@@ -237,7 +238,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         if (longRide < wanted - 9) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride", because: wanted > limit ? "session limit" : "riding share" });
         previousLong = longRide;
       }
-      const race = races.some((date) => date >= weekStart && date <= addDaysISO(weekStart, 6));
+      const race = raced.some((date) => date >= weekStart && date <= addDaysISO(weekStart, 6));
       weeks.push({ weekStart, kind: phase.role, race, phase: 0, minutes, total: total(minutes), effort: total(minutes), ...(longRide !== undefined ? { longRide } : {}) });
       sequence.push(minutes);
       level = minutes;

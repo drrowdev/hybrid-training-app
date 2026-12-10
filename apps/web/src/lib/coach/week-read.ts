@@ -1,6 +1,6 @@
 import { daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
-import { EVENT_MODALITY, type TrainingEvent } from "./events";
+import { eventBrief, eventLegs, type TrainingEvent } from "./events";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import type { LoadWeek } from "./load-fusion";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
@@ -48,7 +48,7 @@ export type WeekRead = {
   /** The modalities far from their plan, the biggest first; `forNextEvent` marks the one the nearest event is done in, which an event of no particular kind has none of. */
   gaps: { modality: keyof Row; did: number; planned: number; direction: "under" | "over"; forNextEvent: boolean }[];
   /** The coming events, with the days to each and what the work an event is done in came to that week. An event of no particular kind (`general`) has no work of its own: the planner treats it as HYROX work, which is an assumption and not something to tell the athlete. */
-  events: { name?: string; date: string; kind: string; priority: string; daysAway: number; soon: boolean; modality: keyof Row | null; did: number | null; planned: number | null }[];
+  events: { name?: string; date: string; kind: string; course?: ReturnType<typeof eventBrief>["course"]; priority: string; daysAway: number; soon: boolean; modality: keyof Row | null; /** The kinds of training a race is done in, when it is done in more than one. `did` and `planned` are then the sum of them. */ legs?: (keyof Row)[]; did: number | null; planned: number | null }[];
   /** The first week the plan holds, against what it held before the carry-forward and against the week gone by. */
   nextWeek: { weekStart: string; total: number; before: number | null; vsWeekGoneByPct: number | null } | null;
   basis: { load: string; rise: string };
@@ -57,8 +57,8 @@ export type WeekRead = {
 /** A week is far from its plan by the share and the minutes the plan's own checks call a failure. */
 const far = (did: number, planned: number) => Math.abs(did - planned) > planned * BUDGET_FAIL && Math.abs(did - planned) > BUDGET_FAIL_FLOOR_MINUTES;
 
-/** The work an event is done in, when the athlete said what kind it is. */
-const workOf = (event: TrainingEvent): keyof Row | null => (event.kind === "general" ? null : EVENT_MODALITY[event.kind]);
+/** The kinds of work an event is done in, when the athlete said what kind it is: none for an event of no particular kind. */
+const workOf = (event: TrainingEvent): (keyof Row)[] => (event.kind === "general" ? [] : [...eventLegs(event)]);
 
 /**
  * What the latest complete week was, worked out from the record and the roadmap and not left to the coach to add up: how big it was against the plan and against the athlete's own recent
@@ -96,11 +96,11 @@ export function weekRead(input: { lived: LivedAccount; history: readonly LoadWee
 
   const upcoming = input.events.filter((event) => event.date >= input.asOf).sort((a, b) => a.date.localeCompare(b.date));
   const nearest = upcoming.find((event) => event.priority !== "C") ?? upcoming[0];
-  const nextModality = nearest ? workOf(nearest) : null;
+  const nextWork = nearest ? workOf(nearest) : [];
   const gaps = modalities
     .filter((entry) => far(entry.did, entry.planned))
     .sort((a, b) => Math.abs(b.did - b.planned) - Math.abs(a.did - a.planned))
-    .map((entry) => ({ modality: entry.modality, did: entry.did, planned: entry.planned, direction: entry.did < entry.planned ? ("under" as const) : ("over" as const), forNextEvent: nextModality !== null && entry.modality === nextModality }));
+    .map((entry) => ({ modality: entry.modality, did: entry.did, planned: entry.planned, direction: entry.did < entry.planned ? ("under" as const) : ("over" as const), forNextEvent: nextWork.includes(entry.modality) }));
 
   return {
     weekStart: last.weekStart,
@@ -112,11 +112,12 @@ export function weekRead(input: { lived: LivedAccount; history: readonly LoadWee
     modalities,
     gaps,
     events: upcoming.slice(0, EVENTS_SHOWN).map((event) => {
-      const modality = workOf(event);
+      const work = workOf(event);
       const daysAway = daysBetweenYmd(input.asOf, event.date);
       return {
-        ...(event.name !== undefined ? { name: event.name } : {}), date: event.date, kind: event.kind, priority: event.priority, daysAway, soon: daysAway <= EVENT_SOON_DAYS,
-        modality, did: modality ? last.lived[modality] : null, planned: modality ? last.planned[modality] : null,
+        ...(event.name !== undefined ? { name: event.name } : {}), date: event.date, kind: event.kind, ...eventBrief(event), priority: event.priority, daysAway, soon: daysAway <= EVENT_SOON_DAYS,
+        modality: work.length === 1 ? work[0]! : null,
+        did: work.length > 0 ? work.reduce((sum, key) => sum + last.lived[key], 0) : null, planned: work.length > 0 ? work.reduce((sum, key) => sum + last.planned[key], 0) : null,
       };
     }),
     nextWeek: nextWeekOf(input.before, input.head, did),

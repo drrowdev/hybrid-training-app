@@ -17,7 +17,7 @@ const EVENTS: TrainingEvent[] = [
   { date: "2027-04-16", kind: "hyrox", priority: "A", name: "Solo" },
   { date: "2027-07-09", kind: "ride", priority: "A", name: "300 km", minutes: 818 },
 ];
-const MODALITY_OF = { hyrox: "hyrox", ride: "bike", general: "hyrox" } as const;
+const MODALITY_OF = { hyrox: "hyrox", ride: "bike", general: "hyrox", triathlon: "bike" } as const;
 const build = (events: TrainingEvent[] = EVENTS, extra: Partial<Parameters<typeof buildSkeleton>[0]> = {}) => buildSkeleton({ start: START, events, recent: HISTORY, held: { mobility: 75 }, ...extra });
 const skeleton = build();
 
