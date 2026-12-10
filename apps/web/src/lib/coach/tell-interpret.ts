@@ -224,6 +224,50 @@ export function readChange(row: Row, today?: string): Tell | string {
     }
     case "injury-resolved": { const id = text(row["id"]); return id ? { kind, id, ...(text(row["area"]) ? { area: text(row["area"])! } : {}) } : "an injury that has healed needs the injury"; }
     case "note": { const body = text(row["text"]); return body ? { kind, text: body } : "a note is empty"; }
+    case "clear-note": { const body = text(row["text"]); return body ? { kind, text: body } : "a note to remove needs its text"; }
+    case "run-schedule": {
+      if (!Array.isArray(row["days"])) return "runs need the days they are on";
+      const days: { day: Day; kind?: "quality" | "long" }[] = [];
+      for (const entry of row["days"]) {
+        const day = isRow(entry) ? entry["day"] : undefined;
+        const runKind = isRow(entry) ? entry["kind"] : undefined;
+        if (!DAYS.some((known) => known === day)) return "the days of the runs are weekdays (Mon to Sun)";
+        if (runKind !== undefined && runKind !== "quality" && runKind !== "long") return "a run is a quality run or the long run";
+        days.push({ day: day as Day, ...(runKind ? { kind: runKind } : {}) });
+      }
+      return { kind, days, ...(text(row["source"]) ? { source: text(row["source"])! } : {}) };
+    }
+    case "clear-run-schedule": return { kind };
+    case "commitment": {
+      const minutes = number(row["minutesPerWeek"]);
+      if (!MODALITIES.includes(row["modality"] as string) || minutes === undefined) return "a fixed session needs a kind of training and the minutes a week";
+      return { kind, modality: row["modality"] as Modality, minutesPerWeek: minutes, ...(text(row["what"]) ? { what: text(row["what"])! } : {}), ...(row["held"] === true ? { held: true } : {}) };
+    }
+    case "clear-commitment": return MODALITIES.includes(row["modality"] as string) ? { kind, modality: row["modality"] as Modality, ...(text(row["what"]) ? { what: text(row["what"])! } : {}) } : "a fixed session to remove needs its kind of training";
+    case "class": {
+      const name = text(row["name"]);
+      const from = text(row["from"]);
+      const to = text(row["to"]);
+      if (!name || !from || !to || !DAYS.some((day) => day === row["weekday"])) return "a class needs a name, a weekday and the hours it is from and to";
+      return { kind, name, weekday: row["weekday"] as Day, from, to, ...(text(row["sport"]) ? { sport: text(row["sport"])! } : {}) };
+    }
+    case "clear-class": {
+      const name = text(row["name"]);
+      return name && DAYS.some((day) => day === row["weekday"]) ? { kind, name, weekday: row["weekday"] as Day } : "a class to remove needs its name and its weekday";
+    }
+    case "athlete": {
+      const sex = text(row["sex"]);
+      const background = text(row["trainingBackground"]);
+      const out: Extract<Tell, { kind: "athlete" }> = {
+        kind,
+        ...(sex ? { sex } : {}),
+        ...(number(row["birthYear"]) !== undefined ? { birthYear: number(row["birthYear"])! } : {}),
+        ...(number(row["heightCm"]) !== undefined ? { heightCm: number(row["heightCm"])! } : {}),
+        ...(number(row["trainingYears"]) !== undefined ? { trainingYears: number(row["trainingYears"])! } : {}),
+        ...(background ? { trainingBackground: background } : {}),
+      };
+      return Object.keys(out).length > 1 ? out : "something about the athlete needs a value";
+    }
     default: return `${String(kind)} is not something the coach can take`;
   }
 }

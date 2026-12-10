@@ -44,7 +44,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   if (!today) return { status: "stopped", reason: "no_date" };
   const head = headOf(state.roadmap.roadmap);
 
-  const externalRuns = runSourceFromIntake(state.intake) !== undefined;
+  const externalRuns = runSourceFromIntake(told) !== undefined;
   let built: ReturnType<typeof athleteSkeleton>;
   try {
     built = athleteSkeleton(raw, told, { asOf: today, externalRuns, start: head.facts.start });

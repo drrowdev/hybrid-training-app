@@ -54,7 +54,7 @@ test.describe("@mobile season page", () => {
   test("the forms open inside the card, fit the width and every control in them meets the touch floor", async ({ page }) => {
     await page.goto(PREVIEW);
     const details = page.getByTestId("season-details");
-    for (const [open, form] of [["Change pool", "Pool"], ["Change strokes", "Swimming"], ["Add a race", "Race"], ["Add days away", "Days away"]] as const) {
+    for (const [open, form] of [["Change pool", "Pool"], ["Change strokes", "Swimming"], ["Add a race", "Race"], ["Add days away", "Days away"], ["Add a session limit", "Session length"], ["Change runs", "Runs"], ["Change mobility", "Regular session"], ["Change gymnastics", "Class"], ["Add a sport", "Sport"], ["Change basics", "About you"], ["Change left knee strain", "Injury"], ["Add a note", "Note"]] as const) {
       await page.goto(PREVIEW);
       const trigger = details.getByRole("button", { name: open });
       await trigger.scrollIntoViewIfNeeded();
@@ -71,7 +71,7 @@ test.describe("@mobile season page", () => {
       await expect(async () => expect(await overflowOf(page)).toBeLessThanOrEqual(0)).toPass({ timeout: 5_000 });
     }
     // The row's own buttons meet it too.
-    for (const name of ["Remove HYROX Open", "Remove 24 Dec – 31 Dec", "Add weekly time"]) {
+    for (const name of ["Remove HYROX Open", "Remove away: 24 Dec – 31 Dec", "Change away: 24 Dec – 31 Dec", "Healed left knee strain", "Add weekly time"]) {
       const button = details.getByRole("button", { name });
       await button.scrollIntoViewIfNeeded();
       expect((await button.boundingBox())!.height, name).toBeGreaterThanOrEqual(43.5);

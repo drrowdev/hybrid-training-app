@@ -4,10 +4,10 @@ import { headOf, type Revision } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
 import { courseText, eventName, TRI_LABEL } from "./events";
 import { injuryName, type ActiveInjury } from "./injuries";
-import { commitmentsFromIntake, runScheduleFromIntake, runSourceFromIntake } from "./intake";
-import { sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
+import { commitmentListFromIntake, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { avoidFromIntake, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { seasonInputOf } from "./page-model";
-import { DAYS } from "./plan-eval";
+import { DAYS, type Day } from "./plan-eval";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 import type { StoredWeekProposal } from "./reply-store";
@@ -213,21 +213,105 @@ function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] 
   const weekly = head.statedWeeklyMinutes;
   if (weekly !== undefined) time.push({ id: "weekly", label: "Weekly time", value: `Up to ${hoursOf(weekly)}`, basis: "You told it", edit: { kind: "weekly", hours: weekly / 60 } });
   else time.push({ id: "weekly", label: "Weekly time", value: null, basis: head.facts.maxWeeklyMinutes ? `Planned at ${hoursOf(head.facts.maxWeeklyMinutes)}` : null, edit: { kind: "weekly", hours: null } });
-  const limits = sessionLimitsFromIntake(intake, today);
-  if (limits.length > 0) time.push({ id: "session", label: "Session length", value: limits.map((limit) => `${SEASON_LABEL[limit.modality]} up to ${limit.maxMinutes} min${limit.days ? ` on ${limit.days.join(", ")}` : ""}`).join(". "), basis: "You told it" });
+  for (const limit of sessionLimitsFromIntake(intake, today)) {
+    const days = limit.days ?? [];
+    time.push({
+      id: `limit-${limit.modality}${days.length > 0 ? `-${days.join("")}` : ""}`, label: "Session length", value: `${SEASON_LABEL[limit.modality]} up to ${limit.maxMinutes} min${days.length > 0 ? ` on ${days.join(", ")}` : ""}`, basis: "You told it",
+      edit: { kind: "limit", modality: limit.modality, maxMinutes: limit.maxMinutes, days }, remove: { label: "Remove", tells: [{ kind: "clear-limit", modality: limit.modality, ...(days.length > 0 ? { days } : {}) }] },
+    });
+  }
   const away = unavailableFromIntake(intake, today);
-  for (const [index, entry] of away.entries()) time.push({ id: `away-${index}`, label: "Away", value: `${entry.from === entry.until ? day(entry.from) : `${day(entry.from)} – ${day(entry.until)}`}${entry.modality ? `, no ${SEASON_LABEL[entry.modality].toLowerCase()}` : ""}`, basis: "You told it", edit: { kind: "away", modality: entry.modality ?? null, from: entry.from, until: entry.until } });
-  groups.push({ title: "Time", rows: time });
+  for (const [index, entry] of away.entries()) {
+    time.push({
+      id: `away-${index}`, label: "Away", value: `${entry.from === entry.until ? day(entry.from) : `${day(entry.from)} – ${day(entry.until)}`}${entry.modality ? `, no ${SEASON_LABEL[entry.modality].toLowerCase()}` : ""}`, basis: "You told it",
+      edit: { kind: "away", modality: entry.modality ?? null, from: entry.from, until: entry.until }, remove: { label: "Remove", tells: [{ kind: "clear-unavailable", from: entry.from, until: entry.until, ...(entry.modality ? { modality: entry.modality } : {}) }] },
+    });
+  }
+  groups.push({ title: "Time", rows: time, adds: [{ id: "add-limit", label: "Add a session limit", form: { kind: "limit" } }, { id: "add-away", label: "Add days away", form: { kind: "away" } }] });
 
   const fixed: SeasonDetailRow[] = [];
   const runs = runScheduleFromIntake(intake);
-  if (runs.length > 0) fixed.push({ id: "runs", label: "Runs", value: `${listOf(runs.map((run) => (run.kind ? `${run.day} (${run.kind})` : run.day)))}${runSourceFromIntake(intake) ? `, set in ${runSourceFromIntake(intake)}` : ""}`, basis: "You told it" });
-  const held = commitmentsFromIntake(intake, { held: true });
-  for (const modality of MODALITIES) if (held[modality]) fixed.push({ id: `held-${modality}`, label: SEASON_LABEL[modality], value: `${held[modality]} min a week`, basis: "You told it" });
-  if (fixed.length > 0) groups.push({ title: "Fixed in your week", rows: fixed });
-
-  if (input.injuries.length > 0) {
-    groups.push({ title: "Injuries", rows: input.injuries.map((injury) => ({ id: `injury-${injury.id}`, label: sentence(injuryName(injury)), value: injury.severity.charAt(0).toUpperCase() + injury.severity.slice(1), basis: `You told it · ${day(injury.startedOn.slice(0, 10))}` })) });
+  const source = runSourceFromIntake(intake);
+  if (runs.length > 0) {
+    fixed.push({
+      id: "runs", label: "Runs", value: `${listOf(runs.map((run) => (run.kind ? `${run.day} (${run.kind})` : run.day)))}${source ? `, set in ${source}` : ""}`, basis: "You told it",
+      edit: { kind: "runs", source: source ?? null, days: runs.map((run) => ({ day: run.day, kind: run.kind })) }, remove: { label: "Remove", tells: [{ kind: "clear-run-schedule" }] },
+    });
   }
+  for (const entry of commitmentListFromIntake(intake)) {
+    fixed.push({
+      id: `commitment-${entry.modality}${entry.what ? `-${entry.what.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` : ""}`, label: SEASON_LABEL[entry.modality], value: `${entry.minutesPerWeek} min a week`, basis: [entry.what ? sentence(entry.what) : null, entry.held ? "Every week" : null, "You told it"].filter(Boolean).join(" · "),
+      edit: { kind: "commitment", modality: entry.modality, minutesPerWeek: entry.minutesPerWeek, what: entry.what, held: entry.held }, remove: { label: "Remove", tells: [{ kind: "clear-commitment", modality: entry.modality, ...(entry.what ? { what: entry.what } : {}) }] },
+    });
+  }
+  const rules = watchRulesFromIntake(intake);
+  const sports = rules.map((rule) => ({ key: rule.sport, label: sentence(rule.sport.replace(/_/g, " ")) }));
+  for (const rule of rules) {
+    for (const slot of rule.classes) {
+      fixed.push({
+        id: `class-${slot.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${slot.weekday}`, label: sentence(slot.name), value: `${slot.weekday} ${slot.from}–${slot.to}`, basis: "You told it",
+        edit: { kind: "class", name: slot.name, weekday: slot.weekday as Day, from: slot.from, to: slot.to, sport: rule.sport, sports }, remove: { label: "Remove", tells: [{ kind: "clear-class", name: slot.name, weekday: slot.weekday as Day }] },
+      });
+    }
+  }
+  groups.push({
+    title: "In your week", rows: fixed,
+    adds: [...(runs.length === 0 ? [{ id: "add-runs", label: "Add run days", form: { kind: "runs" as const } }] : []), { id: "add-commitment", label: "Add a regular session", form: { kind: "commitment" as const } }, ...(sports.length > 0 ? [{ id: "add-class", label: "Add a class", form: { kind: "class" as const, sports } }] : [])],
+  });
+
+  const told = new Map(focusFromIntake(intake).map((focus) => [focus.modality, focus]));
+  const stances: SeasonDetailRow[] = MODALITIES.flatMap((modality) => {
+    const focus = told.get(modality);
+    if (!focus || (focus.until !== undefined && focus.until < today)) return [];
+    const until = focus.until ? ` until ${day(focus.until)}` : "";
+    return [{
+      id: `stance-${modality}`, label: SEASON_LABEL[modality], value: focus.stance === "build" ? "Build" : `${focus.stance === "maintain" ? "Keep where it is" : "Pause"}${until}`, basis: focus.on ? `You told it · ${day(focus.on)}` : "You told it",
+      edit: { kind: "stance", modality, stance: focus.stance, until: focus.until ?? null }, remove: { label: "Remove", tells: [{ kind: "clear-focus", modality }] },
+    }];
+  });
+  const unset = MODALITIES.filter((modality) => !stances.some((row) => row.id === `stance-${modality}`));
+  groups.push({ title: "What you want", rows: stances, ...(unset.length > 0 ? { adds: [{ id: "add-stance", label: "Add a sport", form: { kind: "stance" as const, modalities: unset } }] } : {}) });
+
+  const avoided = avoidFromIntake(intake, today);
+  if (avoided.length > 0) {
+    groups.push({
+      title: "Cannot do",
+      rows: avoided.map((entry) => ({
+        id: `avoid-${entry.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, label: sentence(entry.label), value: entry.from || entry.until ? `${entry.from ? `From ${day(entry.from)}` : ""}${entry.from && entry.until ? " " : ""}${entry.until ? `${entry.from ? "until" : "Until"} ${day(entry.until)}` : ""}` : "No end date", basis: "You told it",
+        remove: { label: "Remove", tells: [{ kind: "clear-avoid", label: entry.label }] },
+      })),
+    });
+  }
+
+  if (input.injuries.length > 0) groups.push({
+    title: "Injuries",
+    rows: input.injuries.map((injury) => ({
+      id: `injury-${injury.id}`, label: sentence(injuryName(injury)), value: sentence(injury.severity), basis: `You told it · ${day(injury.startedOn.slice(0, 10))}`,
+      edit: { kind: "injury", id: injury.id, name: injuryName(injury), severity: injury.severity }, remove: { label: "Healed", tells: [{ kind: "injury-resolved", id: injury.id, area: injuryName(injury) }] },
+    })),
+  });
+
+  const athlete = isRow(intake["athlete"]) && intake["athlete"]["provenance"] === "reported" ? intake["athlete"] : null;
+  const text = (key: string): string | null => (athlete && typeof athlete[key] === "string" && athlete[key].trim() !== "" ? athlete[key].trim() : null);
+  const figure = (key: string): number | null => (athlete && typeof athlete[key] === "number" && Number.isFinite(athlete[key]) ? athlete[key] : null);
+  const you: DetailEdit = { kind: "you", sex: text("sex"), birthYear: figure("birthYear"), heightCm: figure("heightCm"), trainingYears: figure("trainingYears"), trainingBackground: text("trainingBackground") };
+  const basics = [text("sex") ? sentence(text("sex")!) : null, figure("birthYear") !== null ? `born ${figure("birthYear")}` : null, figure("heightCm") !== null ? `${figure("heightCm")} cm` : null].filter(Boolean);
+  const history = [figure("trainingYears") !== null ? `${figure("trainingYears")} years` : null, text("trainingBackground") ? sentence(text("trainingBackground")!) : null].filter(Boolean);
+  const stamped = athlete && typeof athlete["reportedOn"] === "string" ? `You told it · ${day(athlete["reportedOn"])}` : athlete ? "You told it" : null;
+  groups.push({
+    title: "You",
+    rows: [
+      { id: "you", label: "Basics", value: basics.length > 0 ? basics.join(", ") : null, basis: basics.length > 0 ? stamped : null, edit: you },
+      { id: "history", label: "Training background", value: history.length > 0 ? history.join(", ") : null, basis: history.length > 0 ? stamped : null, edit: you },
+    ],
+  });
+
+  const goals = isRow(intake["goals"]) ? intake["goals"] : {};
+  const notes = (Array.isArray(goals["constraints"]) ? goals["constraints"] : []).filter((entry): entry is Row & { text: string } => isRow(entry) && entry["provenance"] === "reported" && typeof entry["text"] === "string");
+  groups.push({
+    title: "Notes",
+    rows: notes.map((note, index) => ({ id: `note-${index}`, label: "Note", value: note.text, basis: typeof note["reportedOn"] === "string" ? `You told it · ${day(note["reportedOn"])}` : "You told it", remove: { label: "Remove", tells: [{ kind: "clear-note", text: note.text }] } })),
+    adds: [{ id: "add-note", label: "Add a note", form: { kind: "note" } }],
+  });
   return groups;
 }

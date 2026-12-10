@@ -2,9 +2,11 @@ import type { SeasonEventView } from "@/components/coach/coach-view";
 import type { SwimExperienceFact, SwimKitFact, SwimStrokeFact } from "@/lib/settings/swim-profile";
 import type { Stance } from "./focus";
 import type { EventKind } from "./events";
+import type { Severity } from "./injuries";
+import type { Day } from "./plan-eval";
 import type { ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
-import type { TriathlonTell } from "./tell";
+import type { Tell, TriathlonTell } from "./tell";
 
 /** What the season page is drawn from: plain data, with every date already said in the athlete's own format. Free of anything the server alone holds, so the page's components can take it. */
 
@@ -44,10 +46,31 @@ export type DetailEdit =
   /** How they swim, each as it is held, or null when it is not: the form changes the ones the athlete touches. */
   | { kind: "swim"; strokes: SwimStrokeFact[] | null; equipment: SwimKitFact[] | null; experience: SwimExperienceFact | null; comfortableMetres: number | null }
   | { kind: "weekly"; hours: number | null }
-  | { kind: "away"; modality: SeasonModality | null; from: string; until: string };
-/** What the coach works from: a line says what it is, and what it rests on, or that it was never told. */
-export type SeasonDetailRow = { id: string; label: string; value: string | null; basis: string | null; edit?: DetailEdit };
-export type SeasonDetailGroup = { title: string; rows: SeasonDetailRow[] };
+  | { kind: "away"; modality: SeasonModality | null; from: string; until: string }
+  /** The longest a session of a kind is, on the days named (every day when none). */
+  | { kind: "limit"; modality: SeasonModality; maxMinutes: number; days: Day[] }
+  | { kind: "injury"; id: string; name: string; severity: Severity }
+  /** The days their runs are on, what each is when they said, and who sets them when someone does. */
+  | { kind: "runs"; source: string | null; days: { day: Day; kind: "quality" | "long" | null }[] }
+  | { kind: "commitment"; modality: SeasonModality; minutesPerWeek: number; what: string | null; held: boolean }
+  /** A class at a time, and the name the watch gives the sport it records it as. */
+  | { kind: "class"; name: string; weekday: Day; from: string; to: string; sport: string; sports: DetailSport[] }
+  | { kind: "stance"; modality: SeasonModality; stance: Stance; until: string | null }
+  | { kind: "you"; sex: string | null; birthYear: number | null; heightCm: number | null; trainingYears: number | null; trainingBackground: string | null };
+/** A sport as the watch names it, and as the athlete reads it. */
+export type DetailSport = { key: string; label: string };
+/** What a group of the details lets the athlete add: a form with nothing in it yet. */
+export type DetailAdd =
+  | { kind: "away" }
+  | { kind: "limit" }
+  | { kind: "runs" }
+  | { kind: "commitment" }
+  | { kind: "class"; sports: DetailSport[] }
+  | { kind: "stance"; modalities: SeasonModality[] }
+  | { kind: "note" };
+/** What the coach works from: a line says what it is, and what it rests on, or that it was never told. `remove` is what takes it away, and what the button says. */
+export type SeasonDetailRow = { id: string; label: string; value: string | null; basis: string | null; edit?: DetailEdit; remove?: { label: string; tells: Tell[] } };
+export type SeasonDetailGroup = { title: string; rows: SeasonDetailRow[]; adds?: { id: string; label: string; form: DetailAdd }[] };
 /** What the plan does with a sport and, when the athlete said what they want of it, what that was. */
 export type SeasonSportView = {
   modality: SeasonModality;

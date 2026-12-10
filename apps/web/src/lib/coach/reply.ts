@@ -189,10 +189,12 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // A season that is a week behind is carried forward by the week's note, not by a reply: what a reply changes is then what the athlete told the coach and nothing else.
   if (noteWritable(head, today)) return blocked(WEEK_GONE_BY);
   const options = { asOf: today, externalRuns, start: head.facts.start };
+  // Who sets their runs is part of what they told: a tell that gives or takes it away changes how the weeks are worked out.
+  const externalRunsAfter = runSourceFromIntake(told) !== undefined;
   const before = skeletonOf(raw, intake, options);
   let after: ReturnType<typeof athleteSkeleton> | null;
   try {
-    after = skeletonOf(raw, told, options);
+    after = skeletonOf(raw, told, { ...options, externalRuns: externalRunsAfter });
   } catch (error) {
     if (error instanceof Error && /no reported event/.test(error.message)) return blocked(NO_EVENT);
     throw error;
@@ -201,7 +203,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const warnings = [...warningsOf(compareSkeletons(before.skeleton, after.skeleton)), ...stillSwimming(taken, raw)];
   const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn(), effects };
 
-  const change = roadmapChangeOf(after, head.id, today, { externalRuns, facts: (facts) => toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
+  const change = roadmapChangeOf(after, head.id, today, { externalRuns: externalRunsAfter, facts: (facts) => toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
   const patched = patchRoadmap(roadmap.roadmap, change);
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
