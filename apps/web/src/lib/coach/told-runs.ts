@@ -1,5 +1,8 @@
+import { DAYS, type Day } from "./plan-eval";
+import { addDaysToYmd } from "../dates";
+
 /**
- * The runs the athlete told the coach that someone else, or an app, sets for them, each on a day, in their words. The coach shows them on the run of that day in the week's layout and never plans from them: what a held run
+ * The runs the athlete told the coach that someone else, or an app, sets for them, each on a day, in their words. The coach shows them on the run of that day in the week's layout and plans the week around them, and never writes or changes one: what a held run
  * is stays with whoever sets it. They are kept in the intake as `toldRuns` and checked when they are told (`applyTell`); this is the one place that reads them back.
  */
 export type ToldRun = { date: string; text: string };
@@ -28,3 +31,11 @@ export function toldRunsOf(intake: Record<string, unknown>): ToldRun[] {
 
 /** What the athlete told of the run on a day, or none. */
 export const toldRunOn = (runs: readonly ToldRun[], date: string): string | null => runs.find((run) => run.date === date)?.text ?? null;
+
+/** The runs told for the days of a week that starts on a Monday, each with its day of the week. */
+export function toldRunsInWeek(runs: readonly ToldRun[], weekStart: string): { day: Day; text: string }[] {
+  return DAYS.flatMap((day, index) => {
+    const text = toldRunOn(runs, addDaysToYmd(weekStart, index));
+    return text === null ? [] : [{ day, text }];
+  });
+}

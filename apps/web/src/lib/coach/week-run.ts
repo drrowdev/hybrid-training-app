@@ -7,7 +7,7 @@ import { type CoachState, type NoteWeek, type RoadmapState, type StoredNote } fr
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { roadmapForNote, weekAheadStart } from "./note-start";
-import { intakeToLedger, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { acceptedVsLived } from "./layout-lived";
 import { describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
 import { fusedSessionsWithSources } from "./load-fusion";
@@ -15,7 +15,8 @@ import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
 import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief, type AnsweredChange } from "./weekly-note";
-import type { KeptLayout } from "./week-layout";
+import { runDaysOf, type KeptLayout } from "./week-layout";
+import { toldRunsOf } from "./told-runs";
 import { weekRead } from "./week-read";
 
 /** How many of the weeks ahead the note shows. */
@@ -82,10 +83,19 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   // The layout the athlete accepted for the week gone by is the coach's own record of it, set against what they did; a week with none accepted adds nothing.
   const reviewed = account.weeks.at(-1);
   const layout = reviewed ? acceptedVsLived(input.layouts ?? [], reviewed.weekStart, fusedSessionsWithSources(raw, watchRulesFromIntake(state.intake)), today, raw) : null;
+  // How their runs are set, when someone else sets them, and what they told of the runs of the next two weeks: what the coach needs to ask for a run it would plan a brick around.
+  const stated = runScheduleFromIntake(state.intake);
+  const runs = externalRuns
+    ? {
+      ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}),
+      days: runDaysOf(state.intake, athlete.runner.usualRunDays).map((day) => ({ day, kind: stated.find((run) => run.day === day)?.kind ?? null })),
+      told: toldRunsOf(state.intake).filter((run) => run.date >= athlete.start && run.date <= addDaysToYmd(athlete.start, 13)),
+    }
+    : null;
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(input.record ? { recordEnds: input.record.endsOn } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}), ...(input.record ? { recordEnds: input.record.endsOn } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;

@@ -67,6 +67,17 @@ describe("the weekly note", () => {
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, layout }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
+  it("tells the coach the runs are set elsewhere, with their days and what the athlete told of them, only when they are, and the instructions ask for one run and no more", () => {
+    const runs = { source: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Sat", kind: "long" }], told: [{ date: "2026-12-12", text: "90 min long run" }] };
+    expect(weeklyNoteBrief({ before, head, lived, runs }).training).toMatchObject({ weekly: { runs: { setElsewhere: true, by: "Runna", days: runs.days, told: runs.told } } });
+    expect(brief()).not.toHaveProperty("runs");
+    expect(weeklyNoteBrief({ before, head, lived, runs: null }).training).not.toHaveProperty("weekly.runs");
+    expect(weeklyNoteBrief({ before, head, lived, runs: { days: [], told: [] } }).training).not.toHaveProperty("weekly.runs.by");
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.training\.weekly\.runs/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/never for their plan or calendar as a whole/);
+    expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, runs }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
+  });
+
   it("tells the coach where the watch's record ends only when it does, with or without anything else the watch shows, and the instructions say what that means for the weeks", () => {
     expect(weeklyNoteBrief({ before, head, lived })).not.toHaveProperty("garmin");
     expect(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" })).toMatchObject({ garmin: { endsOn: "2026-12-03" } });
