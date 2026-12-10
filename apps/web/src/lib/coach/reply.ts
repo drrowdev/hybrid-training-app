@@ -244,7 +244,7 @@ export type ReplyRead =
    * `costUsd` is what the reading and, when the events changed, the redrawing of the season cost. `redraw` is the season as the coach drew it, when the reading holds it to be applied. `held` is why the changes
    * the words hold were not taken, when a workout they did is all that goes on: the season is a week behind, which a workout does not touch.
    */
-  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw };
+  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw; /** What the coach answers when they asked it something. */ says?: string };
 
 /** The most of what the athlete writes that is read in one reply. */
 export { MAX_REPLY_CHARS } from "./reply-limits";
@@ -301,11 +301,11 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const tells = checked.tells;
   const unclear = [...read.unclear, ...checked.unclear];
   if (behind && tells.some((tell) => !isRecordTell(tell))) {
-    // What changes the plan waits for the week's note. A workout they told with it goes on, and nothing of the plan is worked out for the changes.
-    if (!read.did) return { status: "stopped", reason: "week_gone_by", costUsd: reply.costUsd };
-    return { status: "read", considered: consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: [], today }), unclear, costUsd: reply.costUsd, did: true, held: WEEK_GONE_BY };
+    // What changes the plan waits for the week's note. A workout they told with it goes on, and so does what the coach answers; nothing of the plan is worked out for the changes.
+    if (!read.did && !read.says) return { status: "stopped", reason: "week_gone_by", costUsd: reply.costUsd };
+    return { status: "read", considered: consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: [], today }), unclear, costUsd: reply.costUsd, did: read.did, held: WEEK_GONE_BY, ...(read.says ? { says: read.says } : {}) };
   }
-  return propose({ raw, state, tells, today, said: input.said, unclear, did: read.did, costUsd: reply.costUsd, ...(input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+  return propose({ raw, state, tells, today, said: input.said, unclear, did: read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
 }
 
 /**
@@ -323,11 +323,12 @@ export async function readChanges(input: { raw: Row; state: CoachState; tells: r
 }
 
 /** What the changes come to, with the season drawn again by the coach when they need it and it can be. */
-async function propose(input: { raw: Row; state: CoachState; tells: readonly Tell[]; today: string; said: string; unclear: string[]; did: boolean; costUsd: number; askRedraw?: Ask }): Promise<ReplyRead> {
+async function propose(input: { raw: Row; state: CoachState; tells: readonly Tell[]; today: string; said: string; unclear: string[]; did: boolean; costUsd: number; says?: string; askRedraw?: Ask }): Promise<ReplyRead> {
   const { raw, state, tells, today } = input;
   const roadmap = state.roadmap!;
+  const says = input.says ? { says: input.says } : {};
   const considered = consider({ raw, intake: state.intake, roadmap, tells, today });
-  if (!considered.redraw || !input.askRedraw) return { status: "read", considered, unclear: input.unclear, costUsd: input.costUsd, did: input.did };
+  if (!considered.redraw || !input.askRedraw) return { status: "read", considered, unclear: input.unclear, costUsd: input.costUsd, did: input.did, ...says };
 
   // Whatever goes wrong in drawing the season again leaves the reading as it was: blocked, and with what the calls cost counted.
   let costUsd = input.costUsd;
@@ -336,12 +337,12 @@ async function propose(input: { raw: Row; state: CoachState; tells: readonly Tel
     if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
     if (redrawn.status === "redrawn") {
       const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });
-      return { status: "read", considered: drawn, unclear: input.unclear, costUsd, did: input.did, ...(drawn.effect === "revision" && drawn.digest ? { redraw: { ...redrawn.redraw, digest: drawn.digest } } : {}) };
+      return { status: "read", considered: drawn, unclear: input.unclear, costUsd, did: input.did, ...says, ...(drawn.effect === "revision" && drawn.digest ? { redraw: { ...redrawn.redraw, digest: drawn.digest } } : {}) };
     }
   } catch {
     // The reading stands as it is.
   }
-  return { status: "read", considered, unclear: input.unclear, costUsd, did: input.did };
+  return { status: "read", considered, unclear: input.unclear, costUsd, did: input.did, ...says };
 }
 
 export type ReplyApply =

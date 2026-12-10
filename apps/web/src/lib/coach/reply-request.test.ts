@@ -98,6 +98,80 @@ describe("a reply to the coach", () => {
     expect(tables["coach_proposals"]).toHaveLength(0);
   });
 
+  describe("when they asked the coach something", () => {
+    const ANSWER = "I'd give it 16 weeks: your record shows about 6 hours a week, and that is what a standard plan builds from. That depends on the hours staying as they are.";
+    const asked = (over: Record<string, unknown> = {}) => answer(JSON.stringify({ changes: [], unclear: [], reply: ANSWER, ...over }));
+    const keptRows = (tables: Record<string, Record<string, unknown>[]>, topic: string) => tables["coach_memory"]!.filter((row) => row["topic"] === topic);
+
+    it("keeps the answer with the words and nothing else when it holds no change: no card, and not the line that says nothing changes", async () => {
+      const { deps, tables, ask } = await setup();
+      ask.mockResolvedValue(asked());
+      expect(await tellRequest(deps, { text: "What do you recommend?" })).toEqual({ status: 200, body: { kind: "nothing" } });
+      const statement = tables["coach_memory"]!.find((row) => row["kind"] === "statement")!;
+      expect(keptRows(tables, "reply-says").map((row) => [row["kind"], row["data"]])).toEqual([["observation", { statementId: statement["id"], text: ANSWER }]]);
+      expect(keptRows(tables, "reply-reading")).toHaveLength(0);
+      expect(tables["coach_proposals"]).toHaveLength(0);
+    });
+
+    it("is changed by one input: the same words without an answer keep none", async () => {
+      const { deps, tables, ask } = await setup();
+      ask.mockResolvedValue(asked({ reply: undefined }));
+      await tellRequest(deps, { text: "What do you recommend?" });
+      expect(keptRows(tables, "reply-says")).toHaveLength(0);
+    });
+
+    it("keeps the answer beside the change it suggests, which is a card to take or leave, and applies nothing", async () => {
+      const { deps, tables, ask } = await setup();
+      ask.mockResolvedValue(asked({ changes: [trip] }));
+      const before = JSON.stringify(tables["coach_state"]);
+      const result = await tellRequest(deps, { text: "What do you recommend?" });
+      expect(result.body).toEqual({ kind: "previewed", proposalId: tables["coach_proposals"]![0]!["id"] });
+      expect(keptRows(tables, "reply-says")).toHaveLength(1);
+      expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+      expect(JSON.stringify(tables["coach_state"])).toBe(before);
+      expect(shown(result.body)).not.toContain("16 weeks");
+    });
+
+    it("keeps the answer with the questions it left open, and each in its own line", async () => {
+      const { deps, tables, ask } = await setup();
+      ask.mockResolvedValue(asked({ unclear: ["Which weeks are you away?"] }));
+      expect(await tellRequest(deps, { text: "What do you recommend?" })).toEqual({ status: 200, body: { kind: "nothing" } });
+      expect(keptRows(tables, "reply-says")).toHaveLength(1);
+      expect(keptRows(tables, "reply-reading")[0]!["data"]).toMatchObject({ lines: [{ tone: "ask", text: "Which weeks are you away?" }] });
+    });
+
+    it("gives the next words what the coach answered, so that taking it up reads as being about it", async () => {
+      const { deps, tables, ask } = await setup();
+      const NOW = new Date("2026-12-01T06:00:00Z");
+      ask.mockResolvedValueOnce(asked());
+      await tellRequest({ ...deps, now: () => NOW }, { text: "What do you recommend?" });
+      // The store stamps what it keeps with the clock of the database: the words and the answer are put at the same time.
+      for (const row of tables["coach_memory"]!) if (row["kind"] !== "action") row["recorded_at"] = "2026-12-01T05:00:00.000Z";
+      ask.mockResolvedValueOnce(answer(reading([])));
+      await tellRequest({ ...deps, now: () => NOW }, { text: "Ok, do that" });
+      const body = JSON.parse(ask.mock.calls[1]![1].prepared.body) as { brief: { training: { earlier: unknown } } };
+      expect(body.brief.training.earlier).toEqual([{ on: expect.any(String), said: "What do you recommend?", coachAnswered: ANSWER }]);
+    });
+
+    it("loses nothing of the answer when the week has gone by: the change waits, the answer is kept, and the line that says why is beside it", async () => {
+      const { deps, tables, ask, readExport } = await setup();
+      readExport.mockResolvedValue({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) } as never);
+      ask.mockResolvedValue(asked({ changes: [trip] }));
+      expect(await tellRequest(deps, { text: "What do you recommend?" })).toEqual({ status: 200, body: { kind: "nothing" } });
+      expect(tables["coach_proposals"]).toHaveLength(0);
+      expect(keptRows(tables, "reply-says")).toHaveLength(1);
+      expect(keptRows(tables, "reply-reading")[0]!["data"]).toMatchObject({ lines: [{ tone: "warn", text: WEEK_GONE_BY }] });
+    });
+
+    it("is not kept when the answer cannot be, and what was billed is counted", async () => {
+      const { deps, tables, ask, failing } = await setup();
+      failing.add("coach_memory");
+      ask.mockResolvedValue(asked());
+      expect(await tellRequest(deps, { text: "What do you recommend?" })).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
+      expect(tables["coach_memory"]!.filter((row) => row["topic"] === "reply-says")).toHaveLength(0);
+    });
+  });
+
   it("is a change that cannot be applied yet, shown with why, and not offered", async () => {
     const { deps, tables, ask } = await setup();
     ask.mockResolvedValue(answer(reading([{ kind: "remove-event", date: "2027-04-16" }])));

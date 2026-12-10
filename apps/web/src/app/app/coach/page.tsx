@@ -46,9 +46,9 @@ export default async function CoachRoute() {
   // What the athlete has written since the newest note, and what the coach made of it. Read with their own client; a conversation that cannot be read leaves the notes, and the page, as they are.
   const since = notes[0]?.createdAt ?? "1970-01-01T00:00:00.000Z";
   const replies = replyStore(supabase, supabase, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
-  const conversation = await Promise.all([replies.replies(since, 20), replies.proposals(since, 20), replies.nothings(since, 20)])
-    .then(([sayings, proposals, nothings]) => ({ replies: sayings, proposals, nothings }))
-    .catch(() => ({ replies: [], proposals: [], nothings: [] }));
+  const conversation = await Promise.all([replies.replies(since, 20), replies.proposals(since, 20), replies.nothings(since, 20), replies.says(since, 20).catch(() => [])])
+    .then(([sayings, proposals, nothings, says]) => ({ replies: sayings, proposals, nothings, says }))
+    .catch(() => ({ replies: [], proposals: [], nothings: [], says: [] }));
   // The coach's proposals are read apart from the replies, so that one that cannot be read leaves the replies, and is said in the log.
   const seasonProposals = await replies.seasonProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_season_read_failed" })); return []; });
   // The layouts of the week are read apart too, for the same reason.

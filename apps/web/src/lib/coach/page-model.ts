@@ -7,8 +7,8 @@ import { eventName } from "./events";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import type { FusedSource } from "./load-fusion";
 import { overviewOf, type OverviewModel } from "./overview-model";
-import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
-import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
+import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
+import { NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
 import type { SeasonPageModel } from "./season-view";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { swimStartOf } from "./swim-choice";
@@ -151,7 +151,7 @@ export type CoachPageInput = {
 
 /** What the athlete wrote and what the coach made of it, as it is kept. */
 export type Conversation = {
-  replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[]; seasonProposals?: readonly StoredSeasonProposal[]; weekProposals?: readonly StoredWeekProposal[]; swimProposals?: readonly StoredSwimProposal[];
+  replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[]; /** What the coach answered when it was asked something. */ says?: readonly StoredSays[]; seasonProposals?: readonly StoredSeasonProposal[]; weekProposals?: readonly StoredWeekProposal[]; swimProposals?: readonly StoredSwimProposal[];
   /** The workouts they told the coach, and what came of saving them. */
   logProposals?: readonly StoredLogProposal[]; saved?: readonly StoredSaved[];
   /** The proposals whose change the athlete can put back, and the changes they have. */
@@ -256,7 +256,9 @@ export function conversationGroups(conversation: Conversation, basis: string | n
       return item ? [item] : [];
     });
     const proposal = conversation.proposals.find((entry) => entry.statementId === reply.id);
-    const group = (came: ThreadItem[]) => ({ at: reply.recordedAt, items: [...came, said] });
+    // What the coach answered stands between what came of the words and the words: it is the reply to them, and the change it suggests is the card above it.
+    const answer = (conversation.says ?? []).filter((entry) => entry.statementId === reply.id).map((entry): ThreadItem => ({ kind: "notice", id: `says-${entry.id}`, tone: "plain", text: withDays(entry.text, labels.day), coach: true }));
+    const group = (came: ThreadItem[]) => ({ at: reply.recordedAt, items: [...came, ...answer, said] });
     if (proposal) {
       if (proposal.status === "approved") return group([{ kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) }, ...workout]);
       if (proposal.status === "rejected") return group([{ kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout]);

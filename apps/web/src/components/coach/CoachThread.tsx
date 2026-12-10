@@ -180,7 +180,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
       );
     case "notice":
       return (
-        <Row orb={null}>
+        <Row orb={item.coach ? { state: "idle" } : null}>
           <div className={`cp-card ${styles.plain}`} data-tone={item.tone}>
             {item.tone === "warn" && <IconWarn />}
             <div>{item.text}</div>

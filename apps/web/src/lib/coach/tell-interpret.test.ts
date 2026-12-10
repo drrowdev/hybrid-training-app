@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTells, tellBrief, TELL_SYSTEM } from "./tell-interpret";
+import { parseTells, REPLY_MAX_CHARS, sayingOf, tellBrief, TELL_SYSTEM } from "./tell-interpret";
 
 const reply = (over: Record<string, unknown> = {}) => JSON.stringify({ changes: [], unclear: [], ...over });
 
@@ -13,6 +13,31 @@ describe("exercises the athlete names with no sets, reps or loads, as the interp
   it("is told to the interpreter as a workout they did, and as one question when they only name exercises and nothing says whether they did them", () => {
     expect(TELL_SYSTEM).toMatch(/exercises they say they did, with or without sets, reps or loads/);
     expect(TELL_SYSTEM).toMatch(/nothing that says whether they did them or want to do them, leave "did" out and put ONE short question under "unclear"/);
+  });
+});
+
+describe("what the coach answers when it is asked something, as the interpreter reads it", () => {
+  it("is the words of the reply, kept as they are when they fit and cut at the last whole sentence when they do not, and none when there are none", () => {
+    expect(parseTells(reply({ reply: "  Twelve weeks.  " }))).toEqual({ tells: [], unclear: [], did: false, says: "Twelve weeks." });
+    for (const none of [undefined, "", "   ", 7, null, ["x"]]) expect(parseTells(reply({ reply: none })), JSON.stringify(none)).not.toHaveProperty("says");
+    const long = "A sentence of a fair length. ".repeat(40).trim();
+    const cut = sayingOf(long)!;
+    expect(cut.length).toBeLessThanOrEqual(REPLY_MAX_CHARS);
+    expect(cut.endsWith("length.")).toBe(true);
+    expect(sayingOf("x".repeat(REPLY_MAX_CHARS + 50))!.length).toBe(REPLY_MAX_CHARS);
+  });
+
+  it("is asked for only when they asked something or left a choice, answered from what the interpreter is given and with the basis of every number, and never says they can or cannot do an event", () => {
+    expect(TELL_SYSTEM).toMatch(/"reply" is for when they asked you something, asked what you recommend, or left a choice to you/);
+    expect(TELL_SYSTEM).toMatch(/Every number in it says where it comes from .* and what it depends on/);
+    expect(TELL_SYSTEM).toMatch(/Never say they can or cannot do an event/);
+    expect(TELL_SYSTEM).toMatch(/When they asked nothing and left no choice, leave "reply" out/);
+  });
+
+  it("holds what the coach answered beside the earlier words, and a brief that is the same without it", () => {
+    const state = { events: [], sessionLimits: [], avoid: [] };
+    const brief = tellBrief("yes", "2026-12-01", state, undefined, [{ on: "2026-12-01", said: "what do you recommend?", asked: [], answered: "Sixteen weeks, from your record." }, { on: "2026-12-01", said: "thanks", asked: [] }]);
+    expect((brief.training as { earlier: unknown }).earlier).toEqual([{ on: "2026-12-01", said: "what do you recommend?", coachAnswered: "Sixteen weeks, from your record." }, { on: "2026-12-01", said: "thanks" }]);
   });
 });
 
