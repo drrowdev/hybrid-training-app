@@ -3,7 +3,7 @@
 import { useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 import { sportLabel } from "@/lib/coach/focus";
 import { TRI_DISTANCES, TRI_LABEL, TRI_RANGE, type TriDistance } from "@/lib/coach/events";
-import type { DetailEdit, SeasonModality } from "@/lib/coach/season-view";
+import type { DetailEdit, SeasonModality, SeasonRaceView } from "@/lib/coach/season-view";
 import { EVENT_NAME_MAX, WEEKLY_HOURS_RANGE, type SwimFactsTell, type Tell } from "@/lib/coach/tell";
 import { COMFORTABLE_METRES_MAX, EXPERIENCE_LABEL, KIT_LABEL, STROKE_LABEL, SWIM_EXPERIENCE, SWIM_KIT, SWIM_STROKES, type SwimExperienceFact, type SwimKitFact, type SwimStrokeFact } from "@/lib/settings/swim-profile";
 import styles from "./season.module.css";
@@ -215,6 +215,33 @@ export function RaceForm({ submit, onCancel }: FormProps): ReactElement {
         </>
       )}
       {!goal && <Chips label="Priority" options={PRIORITIES.map((option) => ({ value: option, label: option }))} value={priority} onPick={setPriority} />}
+    </Frame>
+  );
+}
+
+/** A goal with no race becomes one: the race's name and day, and its priority if given. The goal goes and its kind and a triathlon's course carry over. */
+export function GoalRaceForm({ goal, submit, onCancel }: FormProps & { goal: SeasonRaceView }): ReactElement {
+  const [name, setName] = useState("");
+  const [date, setDate] = useState("");
+  const [priority, setPriority] = useState<(typeof PRIORITIES)[number] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const valid = name.trim() !== "" && date !== "";
+  const carried = goal.becomes;
+  const tells = (): Tell[] => [
+    { kind: "remove-event", date: goal.date },
+    { kind: "add-event", name: name.trim(), date, ...(carried ? { eventKind: carried.eventKind } : {}), ...(priority ? { priority } : {}), ...(carried?.triathlon ? { triathlon: carried.triathlon } : {}) },
+  ];
+  return (
+    <Frame label="Set race day" valid={valid} busy={busy} onCancel={onCancel} onSubmit={async () => { setBusy(true); const sent = await submit(tells()); if (!sent) setBusy(false); }}>
+      <label className={styles.field}>
+        <span>Name</span>
+        <input type="text" maxLength={EVENT_NAME_MAX} value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
+      </label>
+      <label className={styles.field}>
+        <span>Race day</span>
+        <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+      </label>
+      <Chips label="Priority" options={PRIORITIES.map((option) => ({ value: option, label: option }))} value={priority} onPick={setPriority} />
     </Frame>
   );
 }

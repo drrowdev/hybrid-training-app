@@ -307,5 +307,10 @@ describe("a goal with no race: a day to be ready by", () => {
     // A race on the same day takes the goal's place.
     const goal = applyTell({}, add({}), TODAY);
     expect(eventsFromIntake(applyTell(goal, { kind: "add-event", name: "Aix", date: "2027-03-28", eventKind: "triathlon", triathlon: { distance: "half" } }, TODAY))[0]?.goal).toBeUndefined();
+    // The Season page's way from a goal to a race is the goal removed and the race added, on any day: nothing is left of the goal.
+    const raced = eventsFromIntake(applyTell(applyTell(goal, { kind: "remove-event", date: "2027-03-28" }, TODAY), { kind: "add-event", name: "Aix", date: "2027-06-06", eventKind: "triathlon", triathlon: { distance: "half" }, priority: "B" }, TODAY));
+    expect(raced).toHaveLength(1);
+    expect(raced[0]).toMatchObject({ date: "2027-06-06", kind: "triathlon", priority: "B", triathlon: { distance: "half" } });
+    expect(raced[0]?.goal).toBeUndefined();
   });
 });

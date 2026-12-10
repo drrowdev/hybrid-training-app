@@ -97,6 +97,24 @@ test.describe("@mobile season page", () => {
     await expect(async () => expect(await overflowOf(page)).toBeLessThanOrEqual(0)).toPass({ timeout: 5_000 });
   });
 
+  test("the form that turns a goal into a race fits the width and every control in it, and the button that opens it, meets the touch floor", async ({ page }) => {
+    await page.goto(PREVIEW);
+    const details = page.getByTestId("season-details");
+    const open = details.getByTestId("race-race-1").getByRole("button", { name: "Set race day" });
+    await open.scrollIntoViewIfNeeded();
+    expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    await until(() => open.click(), () => expect(details.getByRole("form", { name: "Set race day" })).toBeVisible({ timeout: 1_000 }));
+    const frame = details.getByRole("form", { name: "Set race day" });
+    await frame.scrollIntoViewIfNeeded();
+    for (const control of await frame.locator("button, input, select").all()) {
+      if (!(await control.isVisible())) continue;
+      expect((await control.boundingBox())!.height, "goal form control").toBeGreaterThanOrEqual(43.5);
+    }
+    const box = (await frame.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await expect(async () => expect(await overflowOf(page)).toBeLessThanOrEqual(0)).toPass({ timeout: 5_000 });
+  });
+
   test("the field to tell the coach sits above the tab bar", async ({ page }) => {
     await page.goto(PREVIEW);
     const composer = page.getByTestId("coach-composer");

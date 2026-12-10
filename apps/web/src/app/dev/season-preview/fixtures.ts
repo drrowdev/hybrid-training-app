@@ -104,7 +104,7 @@ export function seasonFixture(over: Partial<SeasonPageModel> = {}): SeasonPageMo
   return {
     rangeLabel: `${day(weeks[0]!.start)} – ${day(ymd(Date.parse(`${weeks.at(-1)!.start}T00:00:00Z`) + 6 * DAY_MS))}`,
     weeks, now: 0, nowAt: placed.nowAt, blocks, events: placed.events,
-    races: RACES.map((race, i) => ({ id: `race-${i}`, name: race.name, date: race.date, priority: race.priority, goal: race.goal === true, course: race.course ?? null, dateLabel: day(race.date) })),
+    races: RACES.map((race, i) => ({ id: `race-${i}`, name: race.name, date: race.date, priority: race.priority, goal: race.goal === true, course: race.course ?? null, becomes: race.goal === true ? { eventKind: "triathlon" as const, triathlon: { distance: "half" as const } } : null, dateLabel: day(race.date) })),
     thisWeek: { startLabel: day(weeks[0]!.start), days },
     said: { text: "HYROX first until April, then the ride for the 300 km. Keep lifting twice a week and build up the swimming.", on: "24 Nov" },
     sports,

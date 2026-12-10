@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { headOf, type Revision } from "./accepted-roadmap";
 import type { ActiveInjury } from "./injuries";
-import { intake as baseIntake, roadmap } from "./reply-fixtures";
+import { intake as baseIntake, roadmap, roadmapFor } from "./reply-fixtures";
 import type { StoredWeekProposal } from "./reply-store";
 import { swimPlanRows } from "./swim-plan-fixtures";
 import type { SwimProfile } from "../settings/swim-profile";
@@ -107,9 +107,19 @@ describe("the season page", () => {
 
   it("has the races the plan is for, with their priority", () => {
     expect(page().races).toEqual([
-      expect.objectContaining({ name: "HYROX Open", date: "2027-04-16", priority: "B" }),
+      expect.objectContaining({ name: "HYROX Open", date: "2027-04-16", priority: "B", goal: false, becomes: null }),
       expect.objectContaining({ name: "Half marathon", date: "2027-06-06", priority: "A" }),
     ]);
+  });
+
+  it("has a goal as one, with the course it would carry to a race: only what the athlete stated of it is carried as lengths", () => {
+    const goalPage = (entry: Record<string, unknown>) => {
+      const told = { ...baseIntake, goals: { events: [{ name: "70.3 fitness", date: "2027-03-28", kind: "triathlon", goal: true, provenance: "reported", ...entry }] } };
+      return seasonPageOf(input({ roadmap: roadmapFor(told), intake: told }))!.races;
+    };
+    expect(goalPage({ triDistance: "half" })).toEqual([expect.objectContaining({ goal: true, course: "Half (70.3): 1.9 km swim, 90 km ride, 21.1 km run", becomes: { eventKind: "triathlon", triathlon: { distance: "half" } } })]);
+    expect(goalPage({ triDistance: "custom", swimM: 600, bikeKm: 30, runKm: 6 })).toEqual([expect.objectContaining({ becomes: { eventKind: "triathlon", triathlon: { distance: "custom", swimM: 600, bikeKm: 30, runKm: 6 } } })]);
+    expect(goalPage({ kind: "hyrox" })).toEqual([expect.objectContaining({ goal: true, course: null, becomes: { eventKind: "hyrox" } })]);
   });
 
   describe("the sports and what the athlete asked of them", () => {
