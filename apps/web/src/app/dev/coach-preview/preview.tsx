@@ -247,7 +247,11 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
         onSend: send,
         onChange: async (tells) => {
           window.sessionStorage.setItem("coach-preview-change", JSON.stringify(tells));
-          return true;
+          return { done: true, lines: [{ tone: "ok", text: "Saved" }], undoId: "preview-change" };
+        },
+        onUndoChange: async () => {
+          window.sessionStorage.setItem("coach-preview-undo", "1");
+          return { done: true, lines: [{ tone: "ok", text: "Undone" }], undoId: null };
         },
         onDismissSuggestion: () => setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "note" && item.note.suggestion ? { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } } : item)) })),
         onApply: apply,

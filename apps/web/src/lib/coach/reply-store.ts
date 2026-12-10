@@ -90,7 +90,7 @@ export type StoredSwimPlan = {
 /** A swimming proposal: a plan to accept, or the questions the coach asked instead because it cannot choose a plan without the answers. */
 export type StoredSwimProposal = { id: string; createdAt: string; status: ProposalStatus; basis: string; ask: string[]; plan: StoredSwimPlan | null };
 
-export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null };
+export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
 export type StoredProposal = {
   id: string; statementId: string | null; createdAt: string; status: ProposalStatus; basis: string; tells: Tell[]; preview: PreviewRecord;
   /** The season the coach drew again for the events the reply changed, which applying it works out again against the season as it stands. */
@@ -153,6 +153,8 @@ export type KeptReply = {
   questionId: string | null;
   quote: string | null;
   costUsd: number;
+  /** Made with a form in the Coach view and applied there. */
+  form?: true;
 } & (
   | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord; redraw?: Redraw }
   | { reading: "nothing"; lines: PreviewRecord["lines"] }
@@ -441,7 +443,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         const said = isRow(row) && isRow(row["data"]) ? text(row["data"]["text"]) : null;
         if (!isRow(row) || !said || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string") return [];
         const kept = row["data"] as Row;
-        return [{ id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]) }];
+        return [{ id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]), ...(kept["form"] === true ? { form: true as const } : {}) }];
       });
     },
 
@@ -732,7 +734,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       // A season drawn again is as large as a season proposal can be, and a long one is refused here before anything is written, and not by the database.
       const items = reply.reading === "proposal" ? [{ statementId, tells: reply.tells, preview: reply.preview, ...(reply.redraw ? { redraw: reply.redraw } : {}) }] : null;
       if (items && JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
-      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.quote ? { quote: reply.quote } : {}) }, statementId);
+      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : {}) }, statementId);
       if (said.error) return fail("conversation");
       let proposalId: string | null = null;
       if (reply.reading === "proposal") {

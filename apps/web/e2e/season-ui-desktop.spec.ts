@@ -103,11 +103,12 @@ test.describe("@desktop season page", () => {
     expect(await overflowOf(page)).toBeLessThanOrEqual(0);
   });
 
-  /** What a form sent, from the page it sent the athlete to: the fixture keeps it there and writes nothing. */
+  /** What a form sent, once the page has said it was saved: the fixture keeps it and writes nothing. */
   const sentBy = async (page: Page) => {
-    await page.waitForURL(/coach-preview/, { timeout: 10_000 });
+    await expect(page.getByTestId("change-report")).toContainText("Saved", { timeout: 10_000 });
     return page.evaluate(() => JSON.parse(window.sessionStorage.getItem("season-preview-change") ?? "null"));
   };
+  const saved = (page: Page) => expect(page.getByTestId("change-report")).toContainText("Saved", { timeout: 1_000 });
   const details = (page: Page) => page.getByTestId("season-details");
 
   test("the pool is changed with a form, which stays shut until asked for and saves only a length", async ({ page }) => {
@@ -159,7 +160,7 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "add-event", name: "Half marathon", date: "2027-05-02", eventKind: "general", priority: "B" }]);
 
     await page.goto(PREVIEW);
-    await until(() => details(page).getByRole("button", { name: "Remove HYROX Open" }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    await until(() => details(page).getByRole("button", { name: "Remove HYROX Open" }).click(), () => saved(page));
     expect(await sentBy(page)).toEqual([{ kind: "remove-event", date: "2027-04-16" }]);
   });
 
@@ -256,7 +257,7 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "unavailable", from: "2027-02-10", until: "2027-02-14", modality: "swim" }]);
 
     await page.goto(PREVIEW);
-    await until(() => details(page).getByRole("button", { name: "Remove away: 24 Dec – 31 Dec" }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    await until(() => details(page).getByRole("button", { name: "Remove away: 24 Dec – 31 Dec" }).click(), () => saved(page));
     expect(await sentBy(page)).toEqual([{ kind: "clear-unavailable", from: "2026-12-24", until: "2026-12-31" }]);
   });
 
@@ -303,7 +304,7 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "run-schedule", days: [{ day: "Tue", kind: "quality" }, { day: "Sat", kind: "long" }], source: "Runna" }]);
 
     await page.goto(PREVIEW);
-    await until(() => details(page).getByRole("button", { name: /Remove runs/ }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    await until(() => details(page).getByRole("button", { name: /Remove runs/ }).click(), () => saved(page));
     expect(await sentBy(page)).toEqual([{ kind: "clear-run-schedule" }]);
 
     await page.goto(PREVIEW);
@@ -342,7 +343,7 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "injury-change", id: "1", severity: "mild", area: "left knee strain" }]);
 
     await page.goto(PREVIEW);
-    await until(() => details(page).getByRole("button", { name: /Healed left knee strain/ }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    await until(() => details(page).getByRole("button", { name: /Healed left knee strain/ }).click(), () => saved(page));
     expect(await sentBy(page)).toEqual([{ kind: "injury-resolved", id: "1", area: "left knee strain" }]);
 
     await page.goto(PREVIEW);
@@ -364,7 +365,7 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "note", text: "Away most Fridays" }]);
 
     await page.goto(PREVIEW);
-    await until(() => details(page).getByRole("button", { name: /Remove overhead pressing/ }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    await until(() => details(page).getByRole("button", { name: /Remove overhead pressing/ }).click(), () => saved(page));
     expect(await sentBy(page)).toEqual([{ kind: "clear-avoid", label: "overhead pressing" }]);
   });
 

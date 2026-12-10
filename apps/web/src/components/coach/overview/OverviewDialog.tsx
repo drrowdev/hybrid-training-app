@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useSyncExternalStore, type KeyboardEvent, type ReactElement } from "react";
 import type { OverviewModel } from "@/lib/coach/overview-model";
-import type { Submit } from "../season/SeasonForms";
+import { useChanges } from "../ChangeReport";
 import { Dot, IconArrow, IconClose, IconOut, IconWarn, TipLayer } from "./OverviewMarks";
 import { Ribbon } from "./OverviewFigures";
 import { NextSection, NowSection, SeasonSection, YouSection, type OverviewHandlers } from "./OverviewSections";
@@ -57,7 +57,7 @@ export function OverviewCard({ model, onOpen }: { model: OverviewModel; onOpen: 
   );
 }
 
-/** The Coach view in full: four sections, each a different way into the same plan. A change made in it is sent to the coach and the dialog closes, so that the change is where the athlete applies it. */
+/** The Coach view in full: four sections, each a different way into the same plan. A change made in it is applied where it is made, and what came of it is said at the foot of the dialog. */
 export function OverviewDialog({ model, section, onSection, onClose, handlers }: {
   model: OverviewModel; section: OverviewSection; onSection: (section: OverviewSection) => void; onClose: () => void; handlers: OverviewHandlers;
 }): ReactElement {
@@ -79,13 +79,7 @@ export function OverviewDialog({ model, section, onSection, onClose, handlers }:
   }, []);
   useEffect(() => { document.getElementById("overview-body")?.scrollTo({ top: 0 }); }, [section]);
 
-  const submit: Submit | undefined = handlers.onChange
-    ? async (tells) => {
-        const sent = await handlers.onChange!(tells);
-        if (sent) onClose();
-        return sent;
-      }
-    : undefined;
+  const { submit, report } = useChanges(handlers.onChange, handlers.onUndoChange);
   const open = model.next.questions.filter((question) => question.answer === null).length;
 
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -145,6 +139,7 @@ export function OverviewDialog({ model, section, onSection, onClose, handlers }:
         <div className={s.section} role="tabpanel" id="overview-panel-season" aria-labelledby="overview-tab-season" hidden={section !== "season"}><SeasonSection model={model} {...(submit ? { submit } : {})} /></div>
         <div className={s.section} role="tabpanel" id="overview-panel-you" aria-labelledby="overview-tab-you" hidden={section !== "you"}><YouSection model={model} wide={wide} {...(submit ? { submit } : {})} /></div>
       </TipLayer>
+      {report}
     </dialog>
   );
 }

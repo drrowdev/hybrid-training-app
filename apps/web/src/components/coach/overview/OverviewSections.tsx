@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent, type ReactElement } from "react";
 import Link from "next/link";
-import { aheadCaption, PHASE_LABEL } from "../coach-view";
+import { aheadCaption, PHASE_LABEL, type ChangeResult } from "../coach-view";
 import { SeasonDetails } from "../season/SeasonDetails";
 import { RaceForm, type Submit } from "../season/SeasonForms";
 import type { EventCard, OverviewModel, QuestionView } from "@/lib/coach/overview-model";
@@ -15,8 +15,10 @@ import s from "./overview.module.css";
 export type OverviewHandlers = {
   /** Absent where the athlete cannot write to the coach: the questions are then only read. `questionId` is the question the answer is for. */
   onAnswer?: (text: string, questionId: string) => Promise<boolean>;
-  /** Absent where nothing can be changed: what a form made, put to the coach as a change for the athlete to apply. */
-  onChange?: Submit;
+  /** Absent where nothing can be changed: what a form made, applied, with what came of it. */
+  onChange?: (tells: Tell[]) => Promise<ChangeResult>;
+  /** Puts back the last change, by the id `onChange` gave. */
+  onUndoChange?: (id: string) => Promise<ChangeResult>;
 };
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -165,7 +167,8 @@ function EventItem({ event, today, submit }: { event: EventCard; today: string; 
   const send = async (tells: Tell[]) => {
     setBusy(true);
     const ok = await submit!(tells);
-    if (!ok) setBusy(false);
+    setBusy(false);
+    if (ok) setEditing(false);
   };
   const save = (form: FormEvent) => {
     form.preventDefault();
@@ -223,6 +226,7 @@ export function SeasonSection({ model, submit }: { model: OverviewModel; submit?
   const [adding, setAdding] = useState(false);
   const week = ribbon.weeks[picked] ?? ribbon.weeks[0]!;
   const canEdit = model.season.canEdit && submit !== undefined;
+  const added: Submit | undefined = submit ? async (tells) => { const ok = await submit(tells); if (ok) setAdding(false); return ok; } : undefined;
   const shortSeen = ribbon.weeks.some((entry) => entry.state === "short");
   const onSeen = ribbon.weeks.some((entry) => entry.state === "on");
   const unknownSeen = ribbon.weeks.some((entry) => entry.state === "unknown");
@@ -259,7 +263,7 @@ export function SeasonSection({ model, submit }: { model: OverviewModel; submit?
           </div>
           {events.length === 0 && <p className={s.empty}>No events.</p>}
           {canEdit && (adding
-            ? <div className={s.addRace}><RaceForm submit={submit!} onCancel={() => setAdding(false)} /></div>
+            ? <div className={s.addRace}><RaceForm submit={added!} onCancel={() => setAdding(false)} /></div>
             : <button type="button" className={`${s.link} ${s.addRace}`} onClick={() => setAdding(true)}>Add a race</button>)}
         </div>
       </div>

@@ -17,8 +17,10 @@ export type CoachPageHandlers = {
   onPlan?: () => void;
   /** The athlete sent a message; `questionId` is the question it answers, if it answers one the coach kept with the note. `quote` is the text of a question that has no id of its own, the swimming plan's. Without it there is no field to write in and no Answer button. */
   onSend?: (message: { text: string; questionId: string | null; quote?: string }) => void | Promise<boolean>;
-  /** The changes a form in the Coach view made, put to the coach as a change for the athlete to apply. Absent where nothing can be changed. */
+  /** The changes a form in the Coach view made, applied, with what came of them. Absent where nothing can be changed. */
   onChange?: OverviewHandlers["onChange"];
+  /** Puts back the last change a form made. */
+  onUndoChange?: OverviewHandlers["onUndoChange"];
   /** Absent where an image cannot be read: there is then no way to add one. */
   onReadImage?: (image: Blob) => Promise<ImageOutcome>;
   onDismissSuggestion: ThreadHandlers["onDismissSuggestion"];
@@ -132,6 +134,7 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
           handlers={{
             ...(handlers.onSend ? { onAnswer: async (text: string, questionId: string) => (await handlers.onSend!({ text, questionId })) !== false } : {}),
             ...(handlers.onChange ? { onChange: handlers.onChange } : {}),
+            ...(handlers.onUndoChange ? { onUndoChange: handlers.onUndoChange } : {}),
           }}
         />
       )}

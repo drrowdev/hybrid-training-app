@@ -5,23 +5,29 @@ import type { DetailAdd, SeasonDetailRow, SeasonPageModel } from "@/lib/coach/se
 import { AwayForm, ClassForm, CommitmentForm, GoalRaceForm, HoursForm, InjuryForm, LimitForm, NoteForm, PoolForm, RaceForm, RunsForm, StanceForm, SwimFactsForm, YouForm, type Submit } from "./SeasonForms";
 import styles from "./season.module.css";
 
-/** What the coach works from: the races, and what the athlete told it or their plans and record show, each with what it rests on. What was never told says so. Where `submit` is given, the athlete can change what a form can set exactly. */
+/** What the coach works from: the races, and what the athlete told it or their plans and record show, each with what it rests on. What was never told says so. Where `submit` is given, the athlete can change what a form can set exactly, and a form is put away once its change is saved. */
 export function SeasonDetails({ model, submit, races = true, bare = false }: { model: SeasonPageModel; submit?: Submit; /** Whether the races are listed with the rest. */ races?: boolean; /** Drawn without a card of its own, for a place that already has one. */ bare?: boolean }): ReactElement {
   const editable = model.enabled && submit !== undefined;
   // The form that is open, by what it changes, and what has been sent from a button that needs no form.
   const [open, setOpen] = useState<string | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const close = () => setOpen(null);
+  // A form is put away once what it made is saved; one that was not saved stays open to be corrected.
+  const save: Submit = async (tells) => {
+    const sent = await submit!(tells);
+    if (sent) setOpen(null);
+    return sent;
+  };
   const send = async (id: string, tells: Parameters<Submit>[0]) => {
     setSending(id);
-    const sent = await submit!(tells);
-    if (!sent) setSending(null);
+    await save(tells);
+    setSending(null);
   };
 
   const formFor = (row: SeasonDetailRow): ReactElement | null => {
     const edit = row.edit;
     if (!edit || open !== row.id) return null;
-    const props = { submit: submit!, onCancel: close };
+    const props = { submit: save, onCancel: close };
     switch (edit.kind) {
       case "pool": return <PoolForm current={edit.lengthM} {...props} />;
       case "swim": return <SwimFactsForm current={edit} {...props} />;
@@ -38,7 +44,7 @@ export function SeasonDetails({ model, submit, races = true, bare = false }: { m
   };
 
   const addFormFor = (add: DetailAdd): ReactElement => {
-    const props = { submit: submit!, onCancel: close };
+    const props = { submit: save, onCancel: close };
     switch (add.kind) {
       case "away": return <AwayForm {...props} />;
       case "limit": return <LimitForm {...props} />;
@@ -82,11 +88,11 @@ export function SeasonDetails({ model, submit, races = true, bare = false }: { m
                   {editable && race.goal && open !== `goal-${race.id}` && <button type="button" className={`cp-btn ghost ${styles.inline}`} disabled={sending !== null} onClick={() => setOpen(`goal-${race.id}`)}>Set race day</button>}
                   {editable && <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`Remove ${race.name}`} onClick={() => send(race.id, [{ kind: "remove-event", date: race.date }])}>Remove</button>}
                 </li>
-                {editable && open === `goal-${race.id}` && <li className={styles.formItem}><GoalRaceForm goal={race} submit={submit!} onCancel={close} /></li>}
+                {editable && open === `goal-${race.id}` && <li className={styles.formItem}><GoalRaceForm goal={race} submit={save} onCancel={close} /></li>}
               </Fragment>
             ))}
           </ul>
-          {editable && (open === "add-race" ? <RaceForm submit={submit!} onCancel={close} /> : <button type="button" className={styles.add} onClick={() => setOpen("add-race")}>Add a race</button>)}
+          {editable && (open === "add-race" ? <RaceForm submit={save} onCancel={close} /> : <button type="button" className={styles.add} onClick={() => setOpen("add-race")}>Add a race</button>)}
         </div>
       )}
       {model.details.filter((group) => group.rows.length > 0 || (editable && (group.adds?.length ?? 0) > 0)).map((group) => (

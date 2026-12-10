@@ -129,6 +129,31 @@ test.describe("@mobile coach page", () => {
     await expect(card).toBeFocused();
   });
 
+  test("a change saved in the Coach view is told at the foot of the sheet, within the screen, and every button in it can be hit with a thumb", async ({ page }) => {
+    await openReady(page);
+    const card = page.getByTestId("coach-overview");
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await card.scrollIntoViewIfNeeded();
+    await until(() => card.click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    await dialog.getByRole("tab", { name: "About you" }).click();
+    const change = dialog.getByRole("button", { name: "Change pool" });
+    await change.scrollIntoViewIfNeeded();
+    await change.click();
+    const form = dialog.getByRole("form", { name: "Pool" });
+    await form.getByRole("button", { name: "50 m" }).click();
+    await form.getByRole("button", { name: "Save" }).click();
+    const report = dialog.getByTestId("change-report");
+    await expect(report).toContainText("Saved");
+    await expect(dialog).toBeVisible();
+    const view = page.viewportSize()!;
+    const at = (await report.boundingBox())!;
+    expect(at.x).toBeGreaterThanOrEqual(0);
+    expect(at.x + at.width).toBeLessThanOrEqual(view.width);
+    expect(at.y + at.height).toBeLessThanOrEqual(view.height);
+    for (const button of await report.getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
   test("a bar of a trend names its week when it is tapped, and the tip goes when it is tapped again", async ({ page }) => {
     await openReady(page);
     const dialog = page.getByTestId("coach-overview-dialog");

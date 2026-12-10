@@ -77,6 +77,7 @@
   font-size: 13.5px;
   color: var(--cp-text-soft);
 }
+.dockInner > [data-testid="change-report"] { margin: 0 0 8px; }
 @media (min-width: 900px) {
   .dockInner { width: calc(100% - 360px - 24px); }
 }
