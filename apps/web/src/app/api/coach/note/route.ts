@@ -4,7 +4,7 @@ import { coachStore } from "@/lib/coach/coach-store";
 import { coachLabels } from "@/lib/coach/labels";
 import { replyStore } from "@/lib/coach/reply-store";
 import { buildPersonalExport } from "@/lib/export/personal-export";
-import { createGarminClient } from "@/lib/garmin/client";
+import { garminClientFor } from "@/lib/garmin/relay";
 import { syncOwnerGarmin } from "@/lib/garmin/owner-sync";
 import { garminStore } from "@/lib/garmin/store";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
@@ -28,7 +28,7 @@ export async function POST() {
   const labels = coachLabels(profile ?? null);
   const result = await writeNoteRequest({
     store: coachStore(admin, user.id),
-    freshen: () => syncOwnerGarmin({ env: process.env, userId: user.id, client: (apiKey) => createGarminClient({ apiKey }), store: garminStore(admin, user.id) }),
+    freshen: () => syncOwnerGarmin({ env: process.env, userId: user.id, client: garminClientFor(process.env), store: garminStore(admin, user.id) }),
     readExport: async () => {
       const built = await buildPersonalExport(own, user);
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };

@@ -4,7 +4,7 @@ import { replyStore } from "@/lib/coach/reply-store";
 import { swimPlanRequest } from "@/lib/coach/swim-plan-request";
 import { courseSwimActions, swimPreviewer } from "@/lib/coach/swim-writer";
 import { buildPersonalExport } from "@/lib/export/personal-export";
-import { createGarminClient } from "@/lib/garmin/client";
+import { garminClientFor } from "@/lib/garmin/relay";
 import { syncOwnerGarmin } from "@/lib/garmin/owner-sync";
 import { garminStore } from "@/lib/garmin/store";
 import { importPrivateSwimCourse, previewPrivateSwimCourse } from "@/lib/swim/course-actions";
@@ -33,7 +33,7 @@ export async function POST() {
   const result = await swimPlanRequest({
     store: coachStore(admin, user.id),
     replies: replyStore(own, admin, user.id),
-    freshen: () => syncOwnerGarmin({ env: process.env, userId: user.id, client: (apiKey) => createGarminClient({ apiKey }), store: garminStore(admin, user.id) }),
+    freshen: () => syncOwnerGarmin({ env: process.env, userId: user.id, client: garminClientFor(process.env), store: garminStore(admin, user.id) }),
     readExport: async () => {
       const built = await buildPersonalExport(own, user);
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };

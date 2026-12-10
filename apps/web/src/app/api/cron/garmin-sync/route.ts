@@ -8,7 +8,7 @@
  */
 import { NextResponse } from "next/server";
 import { createAdmin } from "@/lib/supabase/server";
-import { createGarminClient } from "@/lib/garmin/client";
+import { garminClientFor } from "@/lib/garmin/relay";
 import { EXPIRY_WARNING_DAYS, garminConfigFromEnv } from "@/lib/garmin/config";
 import { garminStore } from "@/lib/garmin/store";
 import { runGarminSync, type GarminSyncStatus } from "@/lib/garmin/sync";
@@ -35,7 +35,7 @@ export async function GET(req: Request): Promise<Response> {
   }
 
   const result = await runGarminSync({
-    client: createGarminClient({ apiKey: config.apiKey }),
+    client: garminClientFor(process.env)(config.apiKey),
     store: garminStore(createAdmin(), config.userId),
     now,
   });

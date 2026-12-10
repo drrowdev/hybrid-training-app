@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { GarminError, type GarminClient } from "./client";
-import { OPEN_SYNC_BUDGET_MS, OPEN_SYNC_GAP_MS, syncOwnerGarmin } from "./owner-sync";
+import { OPEN_SYNC_BUDGET_MS, OPEN_SYNC_FAILED_GAP_MS, OPEN_SYNC_GAP_MS, syncOwnerGarmin } from "./owner-sync";
 import type { GarminState, GarminStore } from "./sync";
 
 const USER = "abcdef01-2222-3333-4444-555555555555";
@@ -104,6 +104,20 @@ describe("bringing the athlete's Garmin activities up to date when they open the
       expect(made.makeClient).not.toHaveBeenCalled();
     }
     expect(await open(withState(ranAgo(MIN, null)))).toEqual({ ok: false, code: "error" });
+  });
+
+  it("leaves a sync that failed alone for longer than one that worked, so that a Garmin that is down is not asked every few minutes, and asks again once that has passed", async () => {
+    const openAfterFailure = (made: ReturnType<typeof deps>) => syncOwnerGarmin({ env: ENV, userId: USER, now: NOW, client: made.makeClient, store: made.store, minGapMs: OPEN_SYNC_GAP_MS, failedGapMs: OPEN_SYNC_FAILED_GAP_MS });
+    const within = withState(ranAgo(OPEN_SYNC_FAILED_GAP_MS - 1, "unavailable"));
+    expect(await openAfterFailure(within)).toEqual({ ok: false, code: "unavailable" });
+    expect(within.makeClient).not.toHaveBeenCalled();
+    const after = withState(ranAgo(OPEN_SYNC_FAILED_GAP_MS, "unavailable"));
+    expect(await openAfterFailure(after)).toEqual({ ok: true, synced: true });
+    expect(after.activities).toHaveBeenCalledTimes(1);
+    // The longer wait is for a failure: a sync that worked is still left alone for the shorter one, and asked for again after it.
+    const worked = withState(ranAgo(OPEN_SYNC_GAP_MS, "ok"));
+    expect(await openAfterFailure(worked)).toEqual({ ok: true, synced: true });
+    expect(worked.activities).toHaveBeenCalledTimes(1);
   });
 
   it("asks Garmin again when it is not told to leave a recent run alone, as the note and the week do, and reads the last run only once, for the sync itself", async () => {

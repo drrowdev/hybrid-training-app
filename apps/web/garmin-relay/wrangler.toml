@@ -1,0 +1,4 @@
+name = "hta-garmin-relay"
+main = "../src/lib/garmin/relay-worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
