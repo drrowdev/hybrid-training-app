@@ -81,9 +81,12 @@ test.describe("@desktop season page", () => {
     await until(async () => { await cycles.getByTestId("zoom-week").click(); }, () => expect(cycles.getByTestId("week-plain")).toContainText("No days are planned for this week yet.", { timeout: 1_000 }));
   });
 
-  test("the Coach page links to it from the season", async ({ page }) => {
+  test("the Coach page links to it from the Coach view's season", async ({ page }) => {
     await page.goto("/dev/coach-preview?state=ready");
-    await expect(page.getByTestId("coach-season-link")).toHaveAttribute("href", "/app/coach/season");
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await until(async () => { await page.getByTestId("coach-overview").click(); }, () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    await dialog.getByRole("tab", { name: "Season" }).click();
+    await expect(dialog.getByTestId("coach-season-link")).toHaveAttribute("href", "/app/coach/season");
   });
 
   test("lists each sport with what they asked of it and what the plan does, and marks one the plan does not build", async ({ page }) => {

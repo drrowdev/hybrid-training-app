@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlier, noteView, previewView, season, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
+import { earlier, noteView, previewView, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
+import { overviewFixture } from "@/app/dev/coach-preview/overview-fixture";
 import { ChangePreview } from "./ChangePreview";
 import { CoachLive } from "./CoachLive";
 import { CoachNote } from "./CoachNote";
@@ -934,7 +935,7 @@ describe("WorkoutLogCard", () => {
   it("is shown by the page from what was kept, open to save, and one that was saved without the choice", () => {
     const model = (status: "open" | "saved"): CoachPageModel => ({
       status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [{ kind: "log", id: "l1", log: workoutLogFixture(status) }],
-      season: season(), enabled: true, latestNoteId: null, unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, canPlanSwim: false,
+      overview: null, enabled: true, latestNoteId: null, unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, canPlanSwim: false,
     });
     expect(renderToStaticMarkup(<CoachLive model={model("open")} />)).toContain('data-testid="coach-log-save"');
     expect(renderToStaticMarkup(<CoachLive model={model("saved")} />)).not.toContain('data-testid="coach-log-save"');
@@ -943,7 +944,7 @@ describe("WorkoutLogCard", () => {
 
 describe("the button that lays out the week", () => {
   const props = (over: Partial<CoachPageProps> = {}): CoachPageProps => ({
-    status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [], season: null, enabled: true,
+    status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [], overview: null, enabled: true,
     handlers: { onWrite: noop, onPlan: noop, onSend: noop, onDismissSuggestion: noop }, ...over,
   });
   const button = (html: string, testid: string) => html.match(new RegExp(`<button[^>]*data-testid="${testid}"[^>]*>`))?.[0] ?? "";
@@ -976,7 +977,7 @@ describe("the button that lays out the week", () => {
 
 describe("planning the swims", () => {
   const props = (over: Partial<CoachPageProps> = {}): CoachPageProps => ({
-    status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [], season: null, enabled: true,
+    status: { tone: "ok", text: "Week of 16 Nov" }, writing: false, thread: [], overview: null, enabled: true,
     handlers: { onWrite: noop, onPlan: noop, onSend: noop, onDismissSuggestion: noop }, ...over,
   });
   const button = (html: string, testid: string) => html.match(new RegExp(`<button[^>]*data-testid="${testid}"[^>]*>`))?.[0] ?? "";
@@ -1002,7 +1003,7 @@ describe("CoachPage", () => {
     status: { tone: "ok", text: "Week of 16 Nov" },
     writing: false,
     thread: [],
-    season: season(),
+    overview: overviewFixture("synced"),
     enabled: true,
     handlers: { onWrite: noop, onSend: noop, onDismissSuggestion: noop, onApply: noop, onNotNow: noop },
     ...over,
@@ -1029,10 +1030,10 @@ describe("CoachPage", () => {
     expect(page({ enabled: false })).toContain('data-off="true"');
   });
 
-  it("carries the status tone, and leaves out the season when there is none", () => {
+  it("carries the status tone, and leaves out the Coach view when there is none", () => {
     expect(page({ status: { tone: "limit", text: "x" } })).toContain('data-tone="limit"');
-    expect(page()).toContain('data-testid="coach-season"');
-    expect(page({ season: null })).not.toContain('data-testid="coach-season"');
+    expect(page()).toContain('data-testid="coach-overview"');
+    expect(page({ overview: null })).not.toContain('data-testid="coach-overview"');
   });
 
   it("offers a way to add an image only where an image can be read, and not while the coach is off", () => {
@@ -1069,7 +1070,7 @@ describe("what the athlete sees of an image they added", () => {
 describe("CoachPage where the athlete cannot reply yet", () => {
   const thread = [{ kind: "note" as const, id: "n1", note: noteView(), reveal: false, unread: false }];
   const render = (handlers: CoachPageProps["handlers"]) =>
-    renderToStaticMarkup(<CoachPage status={{ tone: "ok", text: "x" }} writing={false} thread={thread} season={null} enabled handlers={handlers} />);
+    renderToStaticMarkup(<CoachPage status={{ tone: "ok", text: "x" }} writing={false} thread={thread} overview={null} enabled handlers={handlers} />);
 
   it("has no field to write in and no Answer button without a way to send", () => {
     const html = render({ onWrite: noop, onDismissSuggestion: noop });
@@ -1089,14 +1090,14 @@ describe("CoachLive", () => {
   const model = (over: Partial<CoachPageModel> = {}): CoachPageModel => ({
     status: { tone: "ok", text: "Week of 16 Nov" }, writing: false,
     thread: [{ kind: "note", id: "n1", note: noteView(), reveal: false, unread: false }],
-    season: season(), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, canPlanSwim: false, ...over,
+    overview: overviewFixture("synced"), enabled: true, latestNoteId: "n1", unreadNoteId: null, resumes: "1 Dec", canPlan: false, planAgain: false, canPlanSwim: false, ...over,
   });
   const live = (over: Partial<CoachPageModel> = {}) => renderToStaticMarkup(<CoachLive model={model(over)} />);
 
   it("shows what the server kept, with the field to write in and Answer on a question", () => {
     const html = live();
     expect(html).toContain('data-testid="coach-page"');
-    expect(html).toContain('data-testid="coach-season"');
+    expect(html).toContain('data-testid="coach-overview"');
     expect(html).toContain("<textarea");
     expect(html).toContain('data-testid="coach-answer"');
   });

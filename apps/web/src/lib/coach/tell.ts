@@ -61,7 +61,7 @@ export const SWIM_FACT_KEYS: readonly SwimFactKey[] = ["strokes", "equipment", "
 export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || tell.kind === "swim-facts" || isInjuryTell(tell);
 
 /** The changes a form on the Season page makes: each is one a person can state exactly, so none is read by the model. */
-export const FORM_KINDS: readonly Tell["kind"][] = ["pool", "swim-facts", "weekly-hours", "clear-weekly-hours", "add-event", "remove-event", "unavailable", "clear-unavailable"];
+export const FORM_KINDS: readonly Tell["kind"][] = ["pool", "swim-facts", "weekly-hours", "clear-weekly-hours", "add-event", "remove-event", "build-to", "unavailable", "clear-unavailable"];
 /** The most changes one form sends. */
 export const MAX_FORM_CHANGES = 4;
 

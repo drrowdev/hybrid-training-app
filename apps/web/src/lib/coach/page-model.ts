@@ -1,12 +1,15 @@
 import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
-import { aheadView, failureText, lastWeekView, MODALITIES, seasonView, SWIM_OFFER_ID, swimAskView, swimOfferOf, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type SeasonView, type StatusTone, type SwimPlanView, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
+import { aheadView, failureText, lastWeekView, MODALITIES, SWIM_OFFER_ID, swimAskView, swimOfferOf, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type StatusTone, type SwimPlanView, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
 import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
 import { eventName } from "./events";
 import { garminNotice, type GarminHealth } from "./garmin-health";
+import type { FusedSource } from "./load-fusion";
+import { overviewOf, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf } from "./reply-view";
+import type { SeasonPageModel } from "./season-view";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { swimStartOf } from "./swim-choice";
 import { type PlanMoved } from "./swim-facts";
@@ -97,7 +100,7 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
 export const firstOfNextMonth = (day: string): string => new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 1)).toISOString().slice(0, 10);
 
 export type CoachPageInput = {
-  state: { roadmap: RoadmapState | null; shared: boolean };
+  state: { roadmap: RoadmapState | null; shared: boolean; /** What the athlete has told the coach: the Coach view reads their runs, classes and events from it. */ intake?: Record<string, unknown> };
   /** Finished notes, newest first. */
   notes: readonly (CoachRunView & { note: StoredNote })[];
   /** The newest run of any kind. */
@@ -142,6 +145,8 @@ export type CoachPageInput = {
   swimUndoable?: ReadonlySet<string>;
   /** How the Garmin sync stands: said in a line when it has failed and nothing from the watch has been stored since an earlier day. */
   garmin?: GarminHealth | null;
+  /** What the Coach view is drawn from: the athlete's record over the last weeks (null when it could not be read), the layouts they were offered over the same weeks, and the season page's own model. Without it there is no Coach view. */
+  overview?: { record: { raw: Record<string, unknown>; sessions: readonly FusedSource[] } | null; layouts: readonly StoredWeekProposal[]; page: SeasonPageModel | null };
 };
 
 /** What the athlete wrote and what the coach made of it, as it is kept. */
@@ -290,7 +295,8 @@ export type CoachPageModel = {
   /** A note is being written. */
   writing: boolean;
   thread: ThreadItem[];
-  season: SeasonView | null;
+  /** The Coach view: the card on the page and the sections of the dialog it opens. Null while there is no season to read. */
+  overview: OverviewModel | null;
   /** The coach is on: the athlete has chosen to share, so the coach can be written to. */
   enabled: boolean;
   /** The newest note, for the tab and for Today. */
@@ -333,6 +339,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
       items: [{ kind: "divider", id: "earlier", label: "Earlier" }, ...earlier.map((run): ThreadItem => ({ kind: "earlier", id: `earlier-${run.id}`, eyebrow: `Week of ${labels.day(weekOf(run.note))}`, answered: 0, text: paragraphsOf(run.note.summary).join(" ") }))],
     });
   }
+  let newestNote: NoteView | null = null;
   if (newest) {
     const unread = input.seen !== newest.id;
     const items: ThreadItem[] = [{ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) }];
@@ -340,7 +347,8 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     const answered = new Set((input.conversation?.replies ?? []).flatMap((reply) => (reply.noteId === newest.id && reply.questionId ? [reply.questionId] : [])));
     const proposal = input.conversation?.seasonProposals?.filter((entry) => entry.noteId === newest.id).at(-1);
     const proposed = proposal ? seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation)) : null;
-    items.push({ kind: "note", id: newest.id, note: noteViewOf(newest, labels, input.dismissed, answered, proposed !== null), reveal: unread, unread });
+    newestNote = noteViewOf(newest, labels, input.dismissed, answered, proposed !== null);
+    items.push({ kind: "note", id: newest.id, note: newestNote, reveal: unread, unread });
     if (proposed) items.push(proposed);
     groups.push({ at: newest.createdAt, items });
   }
@@ -403,8 +411,14 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     : newest ? { tone: "ok", text: `Last note: week of ${labels.day(weekOf(newest.note))}` }
     : { tone: "ok", text: "No notes yet" };
 
-  const seasonInput = seasonInputOf(input.state.roadmap, input.today);
-  return { status, writing, thread, season: seasonInput ? seasonView(seasonInput, labels.day) : null, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan, planAgain, canPlanSwim };
+  const overview = input.overview && input.overview.page && input.state.roadmap
+    ? overviewOf({
+        roadmap: input.state.roadmap, intake: input.state.intake ?? {}, today: input.today, labels: { day: labels.day, weekday: labels.weekday }, health: input.garmin ?? null, garmin,
+        record: input.overview.record, layouts: input.overview.layouts, page: input.overview.page, replies: input.conversation?.replies ?? [],
+        note: newest && newestNote ? { id: newest.id, asOf: newest.note.asOf, questions: newestNote.questions.map(({ id, text }) => ({ id, text })), suggestion: newestNote.suggestion } : null,
+      })
+    : null;
+  return { status, writing, thread, overview, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan, planAgain, canPlanSwim };
 }
 
 /** The first sentence of a note, for Today. */

@@ -11,7 +11,6 @@ import {
   replyOutcomeOf,
   questionCount,
   revealMs,
-  seasonPath,
   seasonView,
   spendPct,
   splitWords,
@@ -125,17 +124,6 @@ describe("aheadCaption", () => {
     expect(aheadCaption(4)).toBe("Next four weeks");
     expect(aheadCaption(1)).toBe("Next week");
     expect(aheadCaption(9)).toBe("Next 9 weeks");
-  });
-});
-
-describe("seasonPath", () => {
-  it("is empty with no weeks, and closes the fill to the base", () => {
-    expect(seasonPath([])).toEqual({ line: "", fill: "" });
-    expect(seasonPath([300, 400]).fill.endsWith("L320,92 L0,92 Z")).toBe(true);
-  });
-
-  it("moves when one week's total moves", () => {
-    expect(seasonPath([300, 400, 300]).line).not.toBe(seasonPath([300, 250, 300]).line);
   });
 });
 

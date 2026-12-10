@@ -57,6 +57,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0096: The coach runs inside the application](../adr/0096-the-coach-inside-the-application.md)
 - [ADR 0097: What the athlete holds true of their swimming is kept with them, not with a plan](../adr/0097-swimming-facts-live-with-the-athlete.md)
 - [ADR 0098: A triathlon is a race of three sports, with a course and bricks, and a goal needs no race](../adr/0098-a-triathlon-is-a-race-of-three-sports.md)
+- [ADR 0099: The Coach view reads what the athlete did against the plan, in sessions](../adr/0099-the-coach-view.md)
   records a review that answers with changes to the plan rather than a new plan,
   the comparison of planned and recorded sessions, a recovery reading from HRV,
   resting heart rate and sleep, and a versioned roadmap with a decision log. Built

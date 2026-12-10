@@ -165,30 +165,11 @@ export type SeasonView = {
   weekCount: number;
 };
 
-const CHART_W = 320;
-const CHART_H = 92;
+const MAX_EVENT_ROWS = 3;
 /** What an event label takes along the season: the width of the card's chart, a monospace character at the label's size, and the space kept between two labels. */
 const CHART_PX = 308;
 const LABEL_CHAR_PX = 6.3;
 const LABEL_GAP_PX = 10;
-const MAX_EVENT_ROWS = 3;
-
-/** The weekly total as a smooth area: the line, and the same line closed to the base. A week sits at the middle of its own width so it lines up with the phase bands below. */
-export function seasonPath(totals: number[]): { line: string; fill: string } {
-  const n = totals.length;
-  if (n === 0) return { line: "", fill: "" };
-  const top = Math.max(1, ...totals) * 1.05;
-  const y = (total: number) => round(CHART_H - 6 - (Math.max(0, total) / top) * (CHART_H - 18));
-  const points: [number, number][] = [[0, y(totals[0] ?? 0)], ...totals.map((total, i): [number, number] => [round(((i + 0.5) / n) * CHART_W), y(total)]), [CHART_W, y(totals[n - 1] ?? 0)]];
-  let line = `M${points[0]![0]},${points[0]![1]}`;
-  for (let i = 1; i < points.length; i++) {
-    const [x0, y0] = points[i - 1]!;
-    const [x1, y1] = points[i]!;
-    const mid = round((x0 + x1) / 2);
-    line += ` C${mid},${y0} ${mid},${y1} ${x1},${y1}`;
-  }
-  return { line, fill: `${line} L${CHART_W},${CHART_H} L0,${CHART_H} Z` };
-}
 
 /** Where a day falls along the weeks, as a number of weeks from the first one's start; null when it is outside them. */
 function positionOf(weeks: SeasonInput["weeks"], ymd: string): number | null {

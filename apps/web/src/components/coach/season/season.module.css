@@ -336,6 +336,10 @@
 .group { margin-top: 14px; }
 .group:first-of-type { margin-top: 8px; }
 .group h3 { margin: 0 0 2px; font: 500 10.5px var(--cp-font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--cp-text-muted); }
+.bare { min-width: 0; }
+.bare .group h3 { margin: 0 0 4px; font: 600 13.5px var(--cp-font-sans); letter-spacing: 0; text-transform: none; color: var(--cp-text); }
+.bare .group:first-of-type { margin-top: 0; }
+.bare .facts .basis { font: 400 12px var(--cp-font-sans); letter-spacing: 0; }
 .facts { margin: 0; padding: 0; list-style: none; }
 .facts li { position: relative; display: grid; gap: 1px; min-height: 52px; padding: 8px 0; border-top: 1px solid var(--cp-border); }
 .facts li:has(> .rowAction) { padding-right: 84px; }

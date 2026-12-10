@@ -6,7 +6,7 @@ import { AwayForm, GoalRaceForm, HoursForm, PoolForm, RaceForm, SwimFactsForm, t
 import styles from "./season.module.css";
 
 /** What the coach works from: the races, and what the athlete told it or their plans and record show, each with what it rests on. What was never told says so. Where `submit` is given, the athlete can change what a form can set exactly. */
-export function SeasonDetails({ model, submit }: { model: SeasonPageModel; submit?: Submit }): ReactElement {
+export function SeasonDetails({ model, submit, races = true, bare = false }: { model: SeasonPageModel; submit?: Submit; /** Whether the races are listed with the rest. */ races?: boolean; /** Drawn without a card of its own, for a place that already has one. */ bare?: boolean }): ReactElement {
   const editable = model.enabled && submit !== undefined;
   // The form that is open, by what it changes, and what has been sent from a button that needs no form.
   const [open, setOpen] = useState<string | null>(null);
@@ -36,11 +36,13 @@ export function SeasonDetails({ model, submit }: { model: SeasonPageModel; submi
   };
 
   return (
-    <section className={`cp-card cp-card--bracket ${styles.card}`} aria-label="Your details" data-testid="season-details">
-      <div className={styles.head}>
-        <h2 className={styles.title}>Your details</h2>
-      </div>
-      {(model.races.length > 0 || editable) && (
+    <section className={bare ? `${styles.bare}` : `cp-card cp-card--bracket ${styles.card}`} aria-label="Your details" data-testid="season-details">
+      {!bare && (
+        <div className={styles.head}>
+          <h2 className={styles.title}>Your details</h2>
+        </div>
+      )}
+      {races && (model.races.length > 0 || editable) && (
         <div className={styles.group}>
           <h3>Races and goals</h3>
           <ul className={styles.facts}>

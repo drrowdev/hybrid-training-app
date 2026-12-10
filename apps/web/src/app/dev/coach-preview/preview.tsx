@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { CoachPage } from "@/components/coach/CoachPage";
 import { CoachSettingsCard } from "@/components/coach/CoachSettingsCard";
 import { CoachTeaser } from "@/components/coach/CoachTeaser";
@@ -9,7 +9,8 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, BASE_TOTALS, earlier, editedWorkoutLogFixture, noteView, previewView, season, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, TODAY, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, day, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, earlier, editedWorkoutLogFixture, noteView, previewView, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, TODAY, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, day, type Scenario } from "./fixtures";
+import type { OverviewModel } from "@/lib/coach/overview-model";
 import { garminNotice } from "@/lib/coach/garmin-health";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
@@ -21,7 +22,6 @@ type State = {
   enabled: boolean;
   hasNew: boolean;
   limit: boolean;
-  totals: number[];
   /** The week can be laid out. */
   canPlan: boolean;
   /** The week was accepted and can be laid out again. */
@@ -42,7 +42,7 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 ];
 
 function initial(scenario: Scenario): State {
-  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, totals: BASE_TOTALS, canPlan: false, planAgain: false, canPlanSwim: false, planning: false };
+  const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, canPlan: false, planAgain: false, canPlanSwim: false, planning: false };
   switch (scenario) {
     case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
     case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
@@ -74,7 +74,7 @@ function initial(scenario: Scenario): State {
   }
 }
 
-function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
+function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: OverviewModel }): ReactElement {
   const [state, setState] = useState(() => initial(scenario));
   const ids = useRef(0);
   const timers = useRef<number[]>([]);
@@ -217,7 +217,7 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     if (scenario === "week-review") setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "week" && item.id === previewId ? { ...item, week: { ...item.week, written: weekWrittenFixture() } } : item)) }));
     if (travel) {
       const label = id("d");
-      setState((s) => ({ ...s, totals: s.totals.map((total, i) => (i === 1 ? AWAY_TOTAL : total)), items: [...s.items, { kind: "divider", id: label, label: `Week of 7 Dec is now ${AWAY_TOTAL} min`, tone: "accent" }] }));
+      setState((s) => ({ ...s, items: [...s.items, { kind: "divider", id: label, label: `Week of 7 Dec is now ${AWAY_TOTAL} min`, tone: "accent" }] }));
     }
   };
 
@@ -231,14 +231,13 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const view = useMemo(() => season(state.totals), [state.totals]);
   return (
     <CoachPage
       status={state.status}
       writing={state.writing}
       planning={state.planning}
       thread={state.items}
-      season={view}
+      overview={overview}
       enabled={state.enabled}
       canPlan={state.canPlan}
       planAgain={state.planAgain}
@@ -246,6 +245,10 @@ function CoachScenario({ scenario }: { scenario: Scenario }): ReactElement {
         onWrite: write,
         onPlan: plan,
         onSend: send,
+        onChange: async (tells) => {
+          window.sessionStorage.setItem("coach-preview-change", JSON.stringify(tells));
+          return true;
+        },
         onDismissSuggestion: () => setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "note" && item.note.suggestion ? { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } } : item)) })),
         onApply: apply,
         onNotNow: (previewId) => (previewId === "swim-offer" ? setState((s) => ({ ...s, items: s.items.filter((item) => item.id !== previewId) })) : setPreview(previewId, "dismissed")),
@@ -283,7 +286,7 @@ function DevBar({ scenario }: { scenario: Scenario }): ReactElement {
   );
 }
 
-export function CoachPreview({ scenario }: { scenario: Scenario }): ReactElement {
+export function CoachPreview({ scenario, overview }: { scenario: Scenario; overview: OverviewModel }): ReactElement {
   if (scenario === "today") {
     return <TodayPreview month={false} prompt={<CoachTeaser href="#" eyebrow="Week of 16 Nov" text="You did 345 of the 400 planned minutes. Lifting ran ahead of plan; the ride and most of the HYROX work didn't happen." questions={2} unread />} />;
   }
@@ -291,7 +294,7 @@ export function CoachPreview({ scenario }: { scenario: Scenario }): ReactElement
     <CommandPaletteProvider indices={indices}>
       <AppShell signOutAction={unavailable} displayName="Preview" email="preview@example.com" hapticsEnabled={false} coach={{ unread: scenario === "ready" }}>
         <DevBar scenario={scenario} />
-        {scenario === "settings" ? <SettingsScenario /> : <CoachScenario key={scenario} scenario={scenario} />}
+        {scenario === "settings" ? <SettingsScenario /> : <CoachScenario key={scenario} scenario={scenario} overview={overview} />}
       </AppShell>
     </CommandPaletteProvider>
   );
