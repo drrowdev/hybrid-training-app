@@ -28,7 +28,7 @@ export const TELL_SYSTEM = [
   "- clear-unavailable: modality, from and until as in unavailable, when they can do it again.",
   "- runs: runs, a list of {date, text} (date as YYYY-MM-DD): the runs someone else or an app sets for them, as they listed them for days to come, by weekday or by date. Give ONE runs change for the whole list, with each run's date worked out from today and the day they named, and its text in their own words, short, with no figure in it that they did not give. Leave out a run whose date you cannot work out and say so under unclear, and a day for which they said nothing of the run beyond that there is one. A run they already did is did and not runs, and a plan of their own or a feeling about a run is neither.",
   "- pool: lengthM, the length of the pool they swim in, in metres, to one decimal at most (25 for a 25 m pool, 33.3 for a 33 1/3 m pool), and from (YYYY-MM-DD) only when they gave the day they start swimming in it. brief.training.state.swimPool is the pool the coach holds. A pool in yards is not one the coach can write swims for: leave it out and say so under unclear.",
-  '- swim-facts: how they swim, each only when they said it of themselves now, as {"value": ..., "from": a quote copied exactly from what they said that says it}: strokes (a list from freestyle, backstroke, breaststroke, butterfly), equipment (a list from kickboard, pull_buoy, fins, paddles, snorkel) and experience (beginner, returning, regular or trained) as value; comfortableMetres (how far they can swim without stopping, in metres). Give only the strokes and equipment they named: they are added to what the coach holds, which brief.training.state.swim shows. A distance they gave as a minimum (at least), as a total, a session or in repeats is not how far they can swim without stopping. Never guess a detail they did not say. The pool is pool, not this.',
+  '- swim-facts: how they swim, each only when they said it of themselves now, as {"value": ..., "from": a quote copied exactly from what they said that says it}: strokes (a list from freestyle, backstroke, breaststroke, butterfly), equipment (a list from kickboard, pull_buoy, fins, paddles, snorkel) and experience (beginner, returning, regular or trained) as value; comfortableMetres (how far they can swim without stopping, in metres). Give only the strokes and equipment they named: they are added to what the coach holds, which brief.training.state.swim shows. What they said they no longer have or do goes in without, as {"strokes": [...], "equipment": [...], "from": a quote copied exactly from what they said that says it}: "I sold my fins" is without equipment fins, "I don\'t swim butterfly any more" is without strokes butterfly. Only what they said they no longer have, never a wish or a plan to get rid of something, and never something they did not name. A distance they gave as a minimum (at least), as a total, a session or in repeats is not how far they can swim without stopping. Never guess a detail they did not say. The pool is pool, not this.',
   '- focus: modality (strength, run, hyrox, swim, mobility or bike) and stance (build, maintain or pause): what they want of one sport across the season, which brief.training.state.focus shows for the sports they already said it of. build is to grow it, maintain is to keep it where it is, pause is to put it down for now. "I want to focus on swimming" is swim, build. "Keep running as it is" is run, maintain. "Stop swimming for now" is swim, pause. One change for each sport they name, and never a focus for a sport they did not name. Words that only say how they feel about a sport, or a sport for one session, are not a focus. When they said how long they want a pause or keeping a sport where it is to last, give until (YYYY-MM-DD, the last day it holds, worked out from today): "no swimming until the Doubles is done" is until the day of that event in brief.training.state.events, and "keep the running as it is for three months" is three months from today. A build has no until. What they cannot do (an injury, a trip, a closed pool, a class that is cancelled) is unavailable, not a pause.',
   "- clear-focus: modality, as in focus, when they no longer want to say what they want of a sport and leave it to the coach.",
   `- injury: what (what kind of injury it is, in a word or two, such as strain, sprain, tendinopathy or tightness, and not where it is), region (where it is: one of ${REGIONS.join(", ")}), severity (mild, moderate or severe, as they said it or clearly meant it), and when they said them side (${AFFECTED_SIDES.join(", ")}), muscles (the muscle groups it is in, from ${MUSCLES.join(", ")}, only for an injury in a muscle, such as a strained hamstring; leave it out for a joint such as the knee) and notes (a few of their words, such as how it happened). It goes on their injuries list, and the app then leaves out the movements that load its region and muscles. When they did not say how bad it is, or where, leave the change out and put one short question under unclear. When they also name movements they cannot do, give avoid as well.`,
@@ -156,7 +156,7 @@ export function readChange(row: Row, today?: string): Tell | string {
     }
     case "swim-facts": {
       // A fact is given bare, as a form gives it, or with the words it rests on, as the interpreter gives it.
-      const from: Partial<Record<SwimFactKey, string>> = {};
+      const from: NonNullable<SwimFactsTell["from"]> = {};
       const fact = (key: SwimFactKey): unknown => {
         const given = row[key];
         if (!isRow(given) || !("value" in given)) return given;
@@ -180,6 +180,21 @@ export function readChange(row: Row, today?: string): Tell | string {
       if (metres !== undefined) {
         if (typeof metres !== "number" || !Number.isFinite(metres)) return "how far they swim without stopping is a number of metres";
         out.comfortableMetres = metres;
+      }
+      // What they no longer have or do: the strokes and the equipment, with the words it rests on.
+      const gone = row["without"];
+      if (gone !== undefined) {
+        if (!isRow(gone)) return "what they no longer have is strokes and equipment";
+        const without: NonNullable<SwimFactsTell["without"]> = {};
+        for (const key of ["strokes", "equipment"] as const) {
+          if (gone[key] === undefined) continue;
+          const list = strings(gone[key]);
+          if (!list || list.length !== (gone[key] as unknown[]).length) return `what they no longer have in ${key} is a list`;
+          if (list.length > 0) (without as Record<string, unknown>)[key] = list;
+        }
+        if (Object.keys(without).length === 0) return "what they no longer have names a stroke or a piece of equipment";
+        out.without = without;
+        if (text(gone["from"])) from["without"] = text(gone["from"])!;
       }
       if (Object.keys(out).length === 1) return "a swimming detail needs strokes, equipment, a level or how far they swim without stopping";
       return Object.keys(from).length > 0 ? { ...out, from } : out;

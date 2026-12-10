@@ -62,6 +62,8 @@ function formTells(value: unknown): Tell[] | null {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return null;
     const read = readChange(entry as Record<string, unknown>);
     if (typeof read === "string" || !FORM_KINDS.includes(read.kind)) return null;
+    // What they no longer have is read from their words and held to them, never from a form.
+    if (read.kind === "swim-facts" && read.without !== undefined) return null;
     tells.push(read);
   }
   return tells;

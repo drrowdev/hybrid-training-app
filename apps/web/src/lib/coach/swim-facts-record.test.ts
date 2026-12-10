@@ -79,6 +79,50 @@ describe("telling the coach how they swim", () => {
     }
   });
 
+  it("takes away what they say they no longer have, from what the profile holds, only where their words say so and name it: varying only the words", async () => {
+    const held = { version: 1, equipment: { value: ["fins", "paddles"], on: "2027-01-02" }, strokes: { value: ["freestyle", "butterfly"], on: "2027-01-02" } };
+    const sold = { kind: "swim-facts", without: { equipment: ["fins"], from: "I sold my fins." } };
+    const made = await setup({ held, reply: [sold] });
+    await tellRequest(made.deps, { text: "I sold my fins." });
+    expect(previewOf(made.tables).lines.map((line) => line.text)).toEqual(["Equipment: Paddles", "No longer have: Fins"]);
+    expect(profileOf(made.tables)).toEqual(held);
+    await applyRequest(made.deps, { proposalId: String(made.tables["coach_proposals"]![0]!["id"]) });
+    expect(profileOf(made.tables)).toEqual({ version: 1, equipment: { value: ["paddles"], on: TODAY }, strokes: { value: ["freestyle", "butterfly"], on: "2027-01-02" } });
+
+    const stroke = await setup({ held, reply: [{ kind: "swim-facts", without: { strokes: ["butterfly"], from: "I don't swim butterfly any more." } }] });
+    await tellRequest(stroke.deps, { text: "I don't swim butterfly any more." });
+    expect(previewOf(stroke.tables).lines.map((line) => line.text)).toEqual(["Strokes: Freestyle", "No longer swimming: Butterfly"]);
+    // A thing they never held is not shown as taken away.
+    const more = await setup({ held, reply: [{ kind: "swim-facts", without: { equipment: ["fins", "snorkel"], from: "I sold my fins and my snorkel." } }] });
+    await tellRequest(more.deps, { text: "I sold my fins and my snorkel." });
+    expect(previewOf(more.tables).lines.map((line) => line.text)).toEqual(["Equipment: Paddles", "No longer have: Fins"]);
+
+    // The same change from words that do not say it, say a wish or a plan, name another thing, or are not theirs, keeps nothing and asks.
+    const refused: { said: string; reply: unknown; held?: unknown }[] = [
+      { said: "I'm thinking of selling my fins.", reply: { ...sold.without, from: "I'm thinking of selling my fins." } },
+      { said: "I have fins and paddles.", reply: { ...sold.without, from: "I sold my fins." } },
+      { said: "I sold my paddles.", reply: { ...sold.without, from: "I sold my paddles." } },
+      { said: "I sold my fins and bought new fins.", reply: sold.without },
+      { said: "I don't swim freestyle or butterfly any more.", reply: { strokes: ["freestyle", "butterfly"], from: "I don't swim freestyle or butterfly any more." } },
+      { said: "I sold my fins.", reply: sold.without, held: null },
+    ];
+    for (const { said, reply, held: given } of refused) {
+      const change = { kind: "swim-facts", without: reply, ...(said.includes("bought") ? { equipment: { value: ["fins"], from: "bought new fins" } } : {}) };
+      const { deps, tables } = await setup({ held: given === undefined ? held : given, reply: [change] });
+      expect((await tellRequest(deps, { text: said })).body.kind, said).toBe("nothing");
+      expect(profileOf(tables), said).toEqual(given === undefined ? held : given);
+      expect(readingOf(tables), said).toContainEqual({ tone: "ask", text: expect.stringMatching(/stopped using/) });
+    }
+  });
+
+  it("does not take a stroke or kit away through a form: what they no longer have is read from their words", async () => {
+    const { deps, tables, ask } = await setup({ held: { version: 1, equipment: { value: ["fins"], on: "2027-01-02" } } });
+    const made = await tellRequest(deps, { tells: [{ kind: "swim-facts", without: { equipment: ["fins"] } }] });
+    expect(made.status).not.toBe(200);
+    expect(ask).not.toHaveBeenCalled();
+    expect(profileOf(tables)).toEqual({ version: 1, equipment: { value: ["fins"], on: "2027-01-02" } });
+  });
+
   it("puts the pool they say in their profile as well, from the day they gave when it has come, and holds one for a day to come with the coach until then", async () => {
     const now = await setup({ reply: [{ kind: "pool", lengthM: 25 }] });
     const proposalId = idOf(await tellRequest(now.deps, { text: "I swim in a 25 m pool" }));

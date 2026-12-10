@@ -1,10 +1,16 @@
 import { parsePoolLengthInput } from "@hta/domain";
 import { COMFORTABLE_METRES_MAX, SWIM_EXPERIENCE, SWIM_KIT, SWIM_STROKES, type SwimFactsChange, type SwimFactsStep, type SwimProfile } from "../settings/swim-profile";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "./swim-questions";
-import { ITEM_WORDS, LEVEL_CUES, mentions, saidNow, verifiedFacts } from "./swim-stated";
+import { ITEM_WORDS, LEVEL_CUES, mentions, saidGone, saidNow, verifiedFacts } from "./swim-stated";
 import { SWIM_FACT_KEYS, type SwimFactKey, type SwimFactsTell, type Tell } from "./tell";
 
 const QUESTION: Record<SwimFactKey, string> = { strokes: STROKES_QUESTION, equipment: EQUIPMENT_QUESTION, experience: LEVEL_QUESTION, comfortableMetres: COMFORTABLE_QUESTION };
+const WITHOUT_QUESTION = "Which of your swimming strokes or kit have you stopped using, and which do you still have?";
+
+/** What is left of a list of what they hold when some is taken away, in the module's own order; null when nothing is held to take it from. */
+function leftOf<T extends string>(held: readonly T[] | undefined, dropped: readonly T[], all: readonly T[]): T[] | null {
+  return held === undefined ? null : all.filter((item) => held.includes(item) && !dropped.includes(item));
+}
 
 /**
  * Holds what the interpreter says they told it of how they swim to what they told it: a fact stands only where the words it rests on are theirs and say it, and one that does not is asked for again, never kept. The strokes
@@ -23,7 +29,7 @@ export function verifySwimFacts(tells: readonly Tell[], input: { texts: readonly
       return from && saidNow(from, input.texts) ? from : null;
     };
     const kept: SwimFactsTell = { kind: "swim-facts" };
-    const from: Partial<Record<SwimFactKey, string>> = {};
+    const from: NonNullable<SwimFactsTell["from"]> = {};
     const asked = SWIM_FACT_KEYS.filter((key) => tell[key] !== undefined);
     // The strokes and the equipment they name, and their level, stand where the quote is theirs, names each, and is said of what they have or are now. How far they swim without stopping is held to the plan's own reading of a distance: a minimum, a total and a session are not it.
     const strokes = said("strokes");
@@ -49,6 +55,30 @@ export function verifySwimFacts(tells: readonly Tell[], input: { texts: readonly
       }
     }
     for (const key of asked) if (!(key in kept)) unclear.push(QUESTION[key]);
+    // What they said they no longer have or do is taken away from what they hold, once their words are theirs and say so, name each, and the change does not also name it as had. The change then holds what is left, which is what is written.
+    if (tell.without) {
+      const quote = tell.from?.without;
+      const gone = quote && saidGone(quote, input.texts) ? quote : null;
+      const dropped = { strokes: tell.without.strokes ?? [], equipment: tell.without.equipment ?? [] };
+      const named = gone !== null && dropped.strokes.every((stroke) => mentions(gone, ITEM_WORDS.stroke[stroke])) && dropped.equipment.every((item) => mentions(gone, ITEM_WORDS.equipment[item]));
+      const had = (key: "strokes" | "equipment", item: string): boolean => ((tell[key] as readonly string[] | undefined) ?? []).includes(item);
+      const conflict = dropped.strokes.some((stroke) => had("strokes", stroke)) || dropped.equipment.some((item) => had("equipment", item));
+      const baseStrokes = kept.strokes ?? input.held?.strokes?.value;
+      const baseKit = kept.equipment ?? input.held?.equipment?.value;
+      const strokesLeft = dropped.strokes.length > 0 ? leftOf(baseStrokes, dropped.strokes, SWIM_STROKES) : undefined;
+      const kitLeft = dropped.equipment.length > 0 ? leftOf(baseKit, dropped.equipment, SWIM_KIT) : undefined;
+      // What is left of the strokes is at least one, and of either is known only where what they hold is.
+      const holds = (dropped.strokes.length === 0 || (strokesLeft !== undefined && strokesLeft !== null && strokesLeft.length > 0)) && (dropped.equipment.length === 0 || (kitLeft !== undefined && kitLeft !== null));
+      if (gone && named && !conflict && holds) {
+        if (strokesLeft) kept.strokes = strokesLeft;
+        if (kitLeft) kept.equipment = kitLeft;
+        // The card says what is taken away from what they hold, and not a thing they never had.
+        const strokes = dropped.strokes.filter((stroke) => baseStrokes?.includes(stroke));
+        const equipment = dropped.equipment.filter((item) => baseKit?.includes(item));
+        if (strokes.length > 0 || equipment.length > 0) kept.without = { ...(strokes.length > 0 ? { strokes } : {}), ...(equipment.length > 0 ? { equipment } : {}) };
+        from.without = gone;
+      } else unclear.push(WITHOUT_QUESTION);
+    }
     if (Object.keys(from).length > 0) out.push({ ...kept, from });
   }
   return { tells: out, unclear };
