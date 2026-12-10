@@ -48,7 +48,7 @@ function initial(scenario: Scenario): State {
     case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
     case "off": return { ...base, items: [...earlier(), { kind: "off", id: "off-0" }], enabled: false, canPlanSwim: false, status: { tone: "off", text: "Coach is off" } };
     case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
-    case "garmin": return { ...base, items: [...readyItems(false), { kind: "notice", id: "garmin-0", tone: "warn", text: garminNotice({ status: "unavailable", savedOn: "2026-11-21" }, TODAY, day) ?? "" }] };
+    case "garmin": return { ...base, items: [...readyItems(false), { kind: "notice", id: "garmin-0", tone: "warn", text: garminNotice({ status: "unavailable", savedOn: "2026-11-21", triedAt: "2026-11-24T09:36:00.000Z", triedOn: TODAY }, TODAY, day, (iso) => iso.slice(11, 16)) ?? "" }] };
     case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
     case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
     case "week-swim": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }] };

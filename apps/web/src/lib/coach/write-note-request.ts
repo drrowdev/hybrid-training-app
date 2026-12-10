@@ -6,7 +6,7 @@ import type { CoachStore } from "./coach-store";
 import { storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
 import { exportDay } from "./effort-facts";
-import { watchRecordEnds } from "./garmin-health";
+import { syncTry, watchRecordEnds, type WatchRecord } from "./garmin-health";
 import { conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
 import { completeWeeks } from "./lived-vs-roadmap";
 import { roadmapForNote } from "./note-start";
@@ -144,16 +144,17 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   // Only a note that can be written is written from fresh data: while no week of the plan is over the answer does not depend on Garmin, and is given as it is. When Garmin cannot be reached the note is written from what is stored, if
   // anything is, with the day the watch's record ends: the weeks the record does not cover are not read as weeks the athlete did little in, and the plan is carried forward from the last week it does cover. With nothing stored there is no record to carry forward from.
   const today = exportDay(exported.payload);
-  let record: { endsOn: string } | null = null;
+  let record: WatchRecord | null = null;
   if (deps.freshen && state.roadmap && today && completeWeeks(headOf(roadmapForNote(state.roadmap.roadmap, today)), today).length > 0) {
     const fresh = await deps.freshen().catch((): { ok: false; code: string } => ({ ok: false, code: "error" }));
     if (fresh.ok) {
       exported = await deps.readExport();
       if (!exported.ok) return { status: 503, body: { kind: "failed", code: "export" } };
     } else {
-      const endsOn = watchRecordEnds(exported.payload, deps.proposing?.timezone ?? "UTC");
+      const timeZone = deps.proposing?.timezone ?? "UTC";
+      const endsOn = watchRecordEnds(exported.payload, timeZone);
       if (endsOn === null) return { status: 200, body: { kind: "stopped", reason: "data_not_fresh", code: fresh.code } };
-      record = { endsOn };
+      record = { endsOn, tried: syncTry(deps.now ?? new Date(), fresh.code, timeZone) };
     }
   }
   const answered = deps.proposing ? await answeredChanges(deps.proposing.replies) : [];

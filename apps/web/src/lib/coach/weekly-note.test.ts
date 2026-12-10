@@ -82,6 +82,10 @@ describe("the weekly note", () => {
     expect(weeklyNoteBrief({ before, head, lived })).not.toHaveProperty("garmin");
     expect(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" })).toMatchObject({ garmin: { endsOn: "2026-12-03" } });
     expect(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" }).garmin).not.toHaveProperty("progress");
+    const tried = { on: "2026-12-10", time: "09:36", why: "Garmin couldn't be reached." };
+    expect(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03", lastTried: tried }).garmin).toEqual({ endsOn: "2026-12-03", lastTried: tried });
+    expect(weeklyNoteBrief({ before, head, lived, lastTried: tried })).not.toHaveProperty("garmin");
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.garmin\.lastTried/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.garmin\.endsOn/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/Give no verdict on a week the record does not cover, never say they skipped or missed a session in it/);
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);

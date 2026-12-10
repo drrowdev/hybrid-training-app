@@ -214,6 +214,8 @@ describe("the coach page", () => {
     const garmin = (over: Partial<NonNullable<CoachPageInput["garmin"]>> = {}): Partial<CoachPageInput> => ({ garmin: { status: "unavailable", savedOn: "2027-01-20", ...over } });
     const notice = (over: Partial<CoachPageInput>) => coachPageOf(input(over)).thread.find((item) => item.kind === "notice" && item.id === "garmin");
     expect(notice(garmin())).toEqual({ kind: "notice", id: "garmin", tone: "warn", text: "Garmin hasn't synced since 01-20. Garmin couldn't be reached." });
+    // With the day and clock of the last try, the page says them before the reason.
+    expect(notice({ ...garmin({ triedAt: "2027-01-22T07:36:00Z", triedOn: "2027-01-22" }), labels: { ...labels, time: (iso) => iso.slice(11, 16) } })).toEqual({ kind: "notice", id: "garmin", tone: "warn", text: "Garmin hasn't synced since 01-20. Last tried 01-22, 07:36: Garmin couldn't be reached." });
     // It is one line among the others, and does not stand in for them.
     expect(coachPageOf(input({ ...garmin(), spentUsd: 5 })).thread.map((item) => item.id)).toEqual(expect.arrayContaining(["limit", "garmin"]));
     expect(notice(garmin({ status: "ok" }))).toBeUndefined();
