@@ -194,6 +194,20 @@ export function saidNow(quote: string, texts: readonly string[]): boolean {
   return sentences.length > 0 && sentences.every((sentence) => !NEGATION.test(sentence) && !NOT_NOW.test(sentence));
 }
 
+/** What says of something they had that they no longer have or do. */
+const GONE = /(?<![\p{L}\p{N}])(?:no longer|any ?more|no more|sold|lost|broke|broken|gave away|given away|got rid|threw away|stopped|quit|used to)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?:don't|do not|dont) (?:have|use|own|swim|do)(?![\p{L}\p{N}])/u;
+/** What makes of it a wish, a plan, a doubt or a condition and no fact. */
+const HYPOTHETICAL = /(?<![\p{L}\p{N}])(?:would|wish|wanna|want|wants|hope|plan|plans|planned|planning|thinking|considering|if|might|maybe|perhaps|could|going to)(?![\p{L}\p{N}])|'d(?![\p{L}])/u;
+
+/**
+ * Whether a quote is theirs and says they no longer have or do something: it is in a sentence they wrote, at word edges, and each such sentence says so (no longer, any more, sold, lost, stopped) and is not a wish, a plan or a condition. For taking
+ * a stroke or a piece of kit away from what they hold, in a change they are shown and apply themselves.
+ */
+export function saidGone(quote: string, texts: readonly string[]): boolean {
+  const sentences = clausesOf(quote, texts, null);
+  return sentences.length > 0 && sentences.every((sentence) => GONE.test(sentence) && !HYPOTHETICAL.test(sentence));
+}
+
 /** The names a sentence lists when it lists nothing else: "Freestyle and breaststroke", "a kickboard, some fins". Null when any piece is not a name the module knows. */
 function namesOnly<K extends string>(sentence: string, names: Record<K, string[]>): K[] | null {
   const pieces = norm(sentence).replace(/[.!]+$/, "").split(/\s*(?:,\s*and\b|,|\band\b|&|\+)\s*/).map((piece) => piece.trim().replace(QUANTIFIERS, ""));

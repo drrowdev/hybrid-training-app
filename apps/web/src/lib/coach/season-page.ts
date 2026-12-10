@@ -118,7 +118,13 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   const found = skeleton.findIndex((week) => week.weekStart <= today && today <= addDaysToYmd(week.weekStart, 6));
   const now = found >= 0 ? found : today < skeleton[0]!.weekStart ? 0 : skeleton.length - 1;
 
-  const races = head.facts.events.map((event, index): SeasonRaceView => ({ id: `race-${index}`, name: eventName(event), date: event.date, dateLabel: day(event.date), priority: event.priority, goal: event.goal === true, course: event.triathlon ? `${TRI_LABEL[event.triathlon.distance]}: ${courseText(event.triathlon)}` : null }));
+  const races = head.facts.events.map((event, index): SeasonRaceView => ({
+    id: `race-${index}`, name: eventName(event), date: event.date, dateLabel: day(event.date), priority: event.priority, goal: event.goal === true,
+    course: event.triathlon ? `${TRI_LABEL[event.triathlon.distance]}: ${courseText(event.triathlon)}` : null,
+    becomes: event.goal === true
+      ? { eventKind: event.kind, ...(event.triathlon ? { triathlon: { distance: event.triathlon.distance, ...(event.triathlon.basis === "stated" ? { swimM: event.triathlon.swimM, bikeKm: event.triathlon.bikeKm, runKm: event.triathlon.runKm } : {}) } } : {}) }
+      : null,
+  }));
   // Where the races and today fall along the weeks, and the rows their labels take so that none sits on another: the Coach page's season card works the same out.
   const placed = seasonView(seasonInputOf(input.roadmap, today)!, day);
 

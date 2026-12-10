@@ -1,8 +1,10 @@
 import type { SeasonEventView } from "@/components/coach/coach-view";
 import type { SwimExperienceFact, SwimKitFact, SwimStrokeFact } from "@/lib/settings/swim-profile";
 import type { Stance } from "./focus";
+import type { EventKind } from "./events";
 import type { ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
+import type { TriathlonTell } from "./tell";
 
 /** What the season page is drawn from: plain data, with every date already said in the athlete's own format. Free of anything the server alone holds, so the page's components can take it. */
 
@@ -25,7 +27,15 @@ export type SeasonBlockView = {
   /** What the coach said the block gives up last when time is short. */
   protects: SeasonModality[];
 };
-export type SeasonRaceView = { id: string; name: string; date: string; dateLabel: string; priority: "A" | "B" | "C"; /** No race: a day they want to be ready by. */ goal: boolean; /** A triathlon's distance and its three lengths; null for any other race. */ course: string | null };
+export type SeasonRaceView = {
+  id: string; name: string; date: string; dateLabel: string; priority: "A" | "B" | "C";
+  /** No race: a day they want to be ready by. */
+  goal: boolean;
+  /** A triathlon's distance and its three lengths; null for any other race. */
+  course: string | null;
+  /** What a goal carries over when the athlete sets its race day: the kind of event and a triathlon's course. Null for a race. */
+  becomes: { eventKind: EventKind; triathlon?: TriathlonTell } | null;
+};
 export type SeasonSessionView = { modality: SeasonModality; title: string; minutes: number; held: string | null };
 export type SeasonDayView = { date: string; weekday: string; dateLabel: string; today: boolean; sessions: SeasonSessionView[] };
 /** What a row of the details lets the athlete change: a fact the coach holds that a form can set exactly. */

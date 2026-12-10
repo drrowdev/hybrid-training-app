@@ -2,7 +2,7 @@
 
 import { Fragment, useState, type ReactElement } from "react";
 import type { SeasonDetailRow, SeasonPageModel } from "@/lib/coach/season-view";
-import { AwayForm, HoursForm, PoolForm, RaceForm, SwimFactsForm, type Submit } from "./SeasonForms";
+import { AwayForm, GoalRaceForm, HoursForm, PoolForm, RaceForm, SwimFactsForm, type Submit } from "./SeasonForms";
 import styles from "./season.module.css";
 
 /** What the coach works from: the races, and what the athlete told it or their plans and record show, each with what it rests on. What was never told says so. Where `submit` is given, the athlete can change what a form can set exactly. */
@@ -45,12 +45,16 @@ export function SeasonDetails({ model, submit }: { model: SeasonPageModel; submi
           <h3>Races and goals</h3>
           <ul className={styles.facts}>
             {model.races.map((race) => (
-              <li key={race.id} data-testid={`race-${race.id}`}>
-                <b>{race.name}</b>
-                <small>{race.dateLabel} · {race.goal ? "Goal" : `Priority ${race.priority}`}</small>
-                {race.course !== null && <small>{race.course}</small>}
-                {editable && <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`Remove ${race.name}`} onClick={() => send(race.id, [{ kind: "remove-event", date: race.date }])}>Remove</button>}
-              </li>
+              <Fragment key={race.id}>
+                <li data-testid={`race-${race.id}`}>
+                  <b>{race.name}</b>
+                  <small>{race.dateLabel} · {race.goal ? "Goal" : `Priority ${race.priority}`}</small>
+                  {race.course !== null && <small>{race.course}</small>}
+                  {editable && race.goal && open !== `goal-${race.id}` && <button type="button" className={`cp-btn ghost ${styles.inline}`} disabled={sending !== null} onClick={() => setOpen(`goal-${race.id}`)}>Set race day</button>}
+                  {editable && <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`Remove ${race.name}`} onClick={() => send(race.id, [{ kind: "remove-event", date: race.date }])}>Remove</button>}
+                </li>
+                {editable && open === `goal-${race.id}` && <li className={styles.formItem}><GoalRaceForm goal={race} submit={submit!} onCancel={close} /></li>}
+              </Fragment>
             ))}
           </ul>
           {editable && (open === "add-race" ? <RaceForm submit={submit!} onCancel={close} /> : <button type="button" className={styles.add} onClick={() => setOpen("add-race")}>Add a race</button>)}

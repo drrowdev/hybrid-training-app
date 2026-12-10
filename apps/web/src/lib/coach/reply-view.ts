@@ -44,7 +44,7 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "clear-avoid": return `${tell.label[0]!.toUpperCase()}${tell.label.slice(1)} again`;
     case "runs": return `Runs: ${tell.runs.map((run) => `${day(run.date)}: ${run.text}`).join("; ")}`;
     case "pool": return `${tell.lengthM} m pool${tell.from ? ` from ${day(tell.from)}` : ""}`;
-    case "swim-facts": return [tell.strokes ? strokesWords(tell.strokes) : null, tell.equipment ? kitWords(tell.equipment) : null, tell.experience ? levelWords(tell.experience) : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ");
+    case "swim-facts": return [tell.strokes ? strokesWords(tell.strokes) : null, tell.equipment ? kitWords(tell.equipment) : null, tell.without?.strokes ? `no longer ${strokesWords(tell.without.strokes)}` : null, tell.without?.equipment ? `no longer ${kitWords(tell.without.equipment)}` : null, tell.experience ? levelWords(tell.experience) : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ");
     case "focus": return `${STANCE_LABEL[tell.stance]} ${SPORT[tell.modality]}${tell.until ? ` until ${day(tell.until)}` : ""}`;
     case "clear-focus": return `${sportLabel(tell.modality)}: no stance, the coach decides`;
     case "injury": { const name = injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) }); return `${name[0]!.toUpperCase()}${name.slice(1)}, ${tell.severity}`; }
@@ -61,6 +61,8 @@ export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
     return [
       ...(tell.strokes ? [`Strokes: ${strokesWords(tell.strokes)}`] : []),
       ...(tell.equipment ? [`Equipment: ${kitWords(tell.equipment)}`] : []),
+      ...(tell.without?.strokes ? [`No longer swimming: ${strokesWords(tell.without.strokes)}`] : []),
+      ...(tell.without?.equipment ? [`No longer have: ${kitWords(tell.without.equipment)}`] : []),
       ...(tell.experience ? [`Level: ${levelWords(tell.experience)}`] : []),
       ...(tell.comfortableMetres !== undefined ? [`Without stopping: ${tell.comfortableMetres} m`] : []),
     ];

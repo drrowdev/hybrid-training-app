@@ -48,7 +48,12 @@ export type Tell =
   | InjuryTells
   | { kind: "note"; text: string };
 
-export type SwimFactsTell = { kind: "swim-facts"; strokes?: SwimStrokeFact[]; equipment?: SwimKitFact[]; experience?: SwimExperienceFact; comfortableMetres?: number; from?: Partial<Record<SwimFactKey, string>> };
+export type SwimFactsTell = {
+  kind: "swim-facts"; strokes?: SwimStrokeFact[]; equipment?: SwimKitFact[]; experience?: SwimExperienceFact; comfortableMetres?: number;
+  /** What they said they no longer have or do. The strokes and the equipment the change holds are then what is left of what they held. */
+  without?: { strokes?: SwimStrokeFact[]; equipment?: SwimKitFact[] };
+  from?: Partial<Record<SwimFactKey | "without", string>>;
+};
 export type SwimFactKey = "strokes" | "equipment" | "experience" | "comfortableMetres";
 export const SWIM_FACT_KEYS: readonly SwimFactKey[] = ["strokes", "equipment", "experience", "comfortableMetres"];
 
@@ -79,7 +84,7 @@ export function describeTell(tell: Tell): string {
     case "clear-focus": return `no stance on ${SPORT[tell.modality]}: the coach decides`;
     case "runs": return `runs set for them: ${tell.runs.map((run) => `${run.date} ${run.text}`).join("; ")}`;
     case "pool": return `swims in a ${tell.lengthM} m pool${tell.from ? ` from ${tell.from}` : ""}`;
-    case "swim-facts": return `swimming: ${[tell.strokes ? `strokes ${tell.strokes.join(", ")}` : null, tell.equipment ? `equipment ${tell.equipment.length > 0 ? tell.equipment.join(", ") : "none"}` : null, tell.experience ? `level ${tell.experience}` : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ")}`;
+    case "swim-facts": return `swimming: ${[tell.strokes ? `strokes ${tell.strokes.join(", ")}` : null, tell.equipment ? `equipment ${tell.equipment.length > 0 ? tell.equipment.join(", ") : "none"}` : null, tell.without ? `no longer ${[...(tell.without.strokes ?? []), ...(tell.without.equipment ?? [])].join(", ")}` : null, tell.experience ? `level ${tell.experience}` : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ")}`;
     case "injury": return `injury: ${injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) })}, ${tell.severity}`;
     case "injury-change": return `injury ${tell.area ?? tell.id} is ${tell.severity}`;
     case "injury-resolved": return `injury ${tell.area ?? tell.id} has healed`;

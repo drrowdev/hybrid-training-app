@@ -117,7 +117,10 @@ export const earlier = (): ThreadItem[] => [
   { kind: "earlier", id: "e2", eyebrow: "Week of 9 Nov", answered: 2, text: "A lighter week at 298 of 340 planned minutes. Running was 25 minutes and HYROX 72." },
 ];
 
-export function previewView(kind: "travel" | "answer" | "blocked" | "injury" | "pool" | "focus" | "swim"): PreviewView {
+export function previewView(kind: "travel" | "answer" | "blocked" | "injury" | "pool" | "focus" | "swim" | "swim-without"): PreviewView {
+  if (kind === "swim-without") {
+    return { title: "Swimming", lines: [{ tone: "ok", text: "Equipment: Pull buoy, Paddles" }, { tone: "ok", text: "No longer have: Fins" }], blocked: null, ahead: null, fact: null, status: "open" };
+  }
   if (kind === "swim") {
     return { title: "Swimming", lines: [{ tone: "ok", text: "Equipment: Pull buoy, Fins, Paddles" }], blocked: null, ahead: null, fact: null, status: "open" };
   }
