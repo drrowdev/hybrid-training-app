@@ -44,18 +44,28 @@ export function runDaysFromIntake(intake: Row): Day[] | undefined {
   return days.length > 0 ? days : undefined;
 }
 
+/** The regular commitments the athlete told the coach, each with what it is and whether it stays as it is in every week. */
+export type Commitment = { modality: Modality; minutesPerWeek: number; what: string | null; held: boolean };
+export function commitmentListFromIntake(intake: Row): Commitment[] {
+  const out: Commitment[] = [];
+  for (const entry of Array.isArray(intake["commitments"]) ? (intake["commitments"] as Row[]) : []) {
+    const minutes = entry["minutesPerWeek"];
+    if (!reported(entry) || typeof minutes !== "number" || !(minutes > 0) || !["strength", "run", "hyrox", "swim", "mobility"].includes(entry["modality"] as string)) continue;
+    const what = typeof entry["what"] === "string" && entry["what"].trim() !== "" ? entry["what"].trim() : null;
+    out.push({ modality: entry["modality"] as Modality, minutesPerWeek: minutes, what, held: entry["held"] === true });
+  }
+  return out;
+}
+
 /**
  * Minutes a week the athlete says are a regular commitment in a modality, as `commitments`: a class they attend, the swims they do.
  * With `held` only the ones that stay as they are in every week, such as a booked class.
  */
 export function commitmentsFromIntake(intake: Row, options: { held?: boolean } = {}): Partial<Record<Modality, number>> {
   const out: Partial<Record<Modality, number>> = {};
-  for (const entry of Array.isArray(intake["commitments"]) ? (intake["commitments"] as Row[]) : []) {
-    const minutes = entry["minutesPerWeek"];
-    if (!reported(entry) || typeof minutes !== "number" || !(minutes > 0) || !["strength", "run", "hyrox", "swim", "mobility"].includes(entry["modality"] as string)) continue;
-    if (options.held && entry["held"] !== true) continue;
-    const key = entry["modality"] as Modality;
-    out[key] = (out[key] ?? 0) + minutes;
+  for (const entry of commitmentListFromIntake(intake)) {
+    if (options.held && !entry.held) continue;
+    out[entry.modality] = (out[entry.modality] ?? 0) + entry.minutesPerWeek;
   }
   return out;
 }

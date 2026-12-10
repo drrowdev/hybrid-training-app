@@ -119,14 +119,26 @@ export function seasonFixture(over: Partial<SeasonPageModel> = {}): SeasonPageMo
       ] },
       { title: "Time", rows: [
         { id: "weekly", label: "Weekly time", value: null, basis: "Planned at 8 h", edit: { kind: "weekly", hours: null } },
-        { id: "session", label: "Session length", value: "Running up to 60 min on Mon, Tue, Wed, Thu, Fri", basis: "You told it" },
-        { id: "away-0", label: "Away", value: "24 Dec – 31 Dec", basis: "You told it", edit: { kind: "away", modality: null, from: "2026-12-24", until: "2026-12-31" } },
+        { id: "limit-run-MonTueWedThuFri", label: "Session length", value: "Running up to 60 min on Mon, Tue, Wed, Thu, Fri", basis: "You told it", edit: { kind: "limit", modality: "run", maxMinutes: 60, days: ["Mon", "Tue", "Wed", "Thu", "Fri"] }, remove: { label: "Remove", tells: [{ kind: "clear-limit", modality: "run", days: ["Mon", "Tue", "Wed", "Thu", "Fri"] }] } },
+        { id: "away-0", label: "Away", value: "24 Dec – 31 Dec", basis: "You told it", edit: { kind: "away", modality: null, from: "2026-12-24", until: "2026-12-31" }, remove: { label: "Remove", tells: [{ kind: "clear-unavailable", from: "2026-12-24", until: "2026-12-31" }] } },
+      ], adds: [{ id: "add-limit", label: "Add a session limit", form: { kind: "limit" } }, { id: "add-away", label: "Add days away", form: { kind: "away" } }] },
+      { title: "In your week", rows: [
+        { id: "runs", label: "Runs", value: "Wed (quality) and Sat (long), set in Runna", basis: "You told it", edit: { kind: "runs", source: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Sat", kind: "long" }] }, remove: { label: "Remove", tells: [{ kind: "clear-run-schedule" }] } },
+        { id: "commitment-mobility", label: "Mobility", value: "75 min a week", basis: "Gymnastics class, Wednesday evening · Every week · You told it", edit: { kind: "commitment", modality: "mobility", minutesPerWeek: 75, what: "gymnastics class, Wednesday evening", held: true }, remove: { label: "Remove", tells: [{ kind: "clear-commitment", modality: "mobility", what: "gymnastics class, Wednesday evening" }] } },
+        { id: "class-gymnastics-Wed", label: "Gymnastics", value: "Wed 17:00–23:00", basis: "You told it", edit: { kind: "class", name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00", sport: "indoor_cardio", sports: [{ key: "indoor_cardio", label: "Indoor cardio" }] }, remove: { label: "Remove", tells: [{ kind: "clear-class", name: "gymnastics", weekday: "Wed" }] } },
+      ], adds: [{ id: "add-commitment", label: "Add a regular session", form: { kind: "commitment" } }, { id: "add-class", label: "Add a class", form: { kind: "class", sports: [{ key: "indoor_cardio", label: "Indoor cardio" }] } }] },
+      { title: "What you want", rows: [
+        { id: "stance-swim", label: "Swimming", value: "Keep where it is until 1 Mar", basis: "You told it · 4 Dec", edit: { kind: "stance", modality: "swim", stance: "maintain", until: "2027-03-01" }, remove: { label: "Remove", tells: [{ kind: "clear-focus", modality: "swim" }] } },
+      ], adds: [{ id: "add-stance", label: "Add a sport", form: { kind: "stance", modalities: ["strength", "run", "hyrox", "mobility", "bike"] } }] },
+      { title: "Cannot do", rows: [
+        { id: "avoid-overhead-pressing", label: "Overhead pressing", value: "No end date", basis: "You told it", remove: { label: "Remove", tells: [{ kind: "clear-avoid", label: "overhead pressing" }] } },
       ] },
-      { title: "Fixed in your week", rows: [
-        { id: "runs", label: "Runs", value: "Wed (quality) and Sat (long), set in Runna", basis: "You told it" },
-        { id: "held-mobility", label: "Mobility", value: "75 min a week", basis: "You told it" },
+      { title: "Injuries", rows: [{ id: "injury-1", label: "Left knee strain", value: "Moderate", basis: "You told it · 6 Dec", edit: { kind: "injury", id: "1", name: "left knee strain", severity: "moderate" }, remove: { label: "Healed", tells: [{ kind: "injury-resolved", id: "1", area: "left knee strain" }] } }] },
+      { title: "You", rows: [
+        { id: "you", label: "Basics", value: "Male, born 1988, 185 cm", basis: "You told it · 24 Nov", edit: { kind: "you", sex: "male", birthYear: 1988, heightCm: 185, trainingYears: 20, trainingBackground: "weight lifting and CrossFit" } },
+        { id: "history", label: "Training background", value: "20 years, Weight lifting and CrossFit", basis: "You told it · 24 Nov", edit: { kind: "you", sex: "male", birthYear: 1988, heightCm: 185, trainingYears: 20, trainingBackground: "weight lifting and CrossFit" } },
       ] },
-      { title: "Injuries", rows: [{ id: "injury-1", label: "Left knee strain", value: "Moderate", basis: "You told it · 6 Dec" }] },
+      { title: "Notes", rows: [{ id: "note-0", label: "Note", value: "Nothing before 7 on weekdays", basis: "You told it · 11 Dec", remove: { label: "Remove", tells: [{ kind: "clear-note", text: "Nothing before 7 on weekdays" }] } }], adds: [{ id: "add-note", label: "Add a note", form: { kind: "note" } }] },
     ],
     resumes: "1 Jan", enabled: true, ...over,
   };

@@ -51,8 +51,24 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "injury-change": return `${tell.area ? `${tell.area[0]!.toUpperCase()}${tell.area.slice(1)}` : "Injury"}: now ${tell.severity}`;
     case "injury-resolved": return `${tell.area ? `${tell.area[0]!.toUpperCase()}${tell.area.slice(1)}` : "Injury"}: healed`;
     case "note": return `Remember: ${tell.text.replace(ISO, (iso) => day(iso))}`;
+    case "clear-note": return `Remove note: ${tell.text.replace(ISO, (iso) => day(iso))}`;
+    case "run-schedule": return `Runs on ${tell.days.map((entry) => (entry.kind ? `${entry.day} (${entry.kind})` : entry.day)).join(", ")}${tell.source ? `, set in ${tell.source}` : ""}`;
+    case "clear-run-schedule": return "No set run days";
+    case "commitment": return `${sportLabel(tell.modality)} ${tell.minutesPerWeek} min a week${tell.what ? `, ${tell.what}` : ""}${tell.held ? ", every week" : ""}`;
+    case "clear-commitment": return tell.what ? `Remove ${tell.what}` : `Remove fixed ${SPORT[tell.modality]}`;
+    case "class": return `${tell.name}, ${tell.weekday} ${tell.from}–${tell.to}`;
+    case "clear-class": return `Remove ${tell.name} on ${tell.weekday}`;
+    case "athlete": return athleteLines(tell).join("; ");
   }
 }
+
+const athleteLines = (tell: Extract<Tell, { kind: "athlete" }>): string[] => [
+  ...(tell.sex ? [`Sex: ${tell.sex}`] : []),
+  ...(tell.birthYear !== undefined ? [`Born: ${tell.birthYear}`] : []),
+  ...(tell.heightCm !== undefined ? [`Height: ${tell.heightCm} cm`] : []),
+  ...(tell.trainingYears !== undefined ? [`Training: ${tell.trainingYears} years`] : []),
+  ...(tell.trainingBackground ? [`Background: ${tell.trainingBackground}`] : []),
+];
 
 /** The lines a change is shown as: one for each run they told, one for each swimming detail, and one for any other change. */
 export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
@@ -67,6 +83,7 @@ export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
       ...(tell.comfortableMetres !== undefined ? [`Without stopping: ${tell.comfortableMetres} m`] : []),
     ];
   }
+  if (tell.kind === "athlete") return athleteLines(tell);
   if (tell.kind === "add-event") {
     const tri = tell.eventKind === "triathlon" || tell.triathlon ? triathlonOf({ triDistance: tell.triathlon?.distance, swimM: tell.triathlon?.swimM, bikeKm: tell.triathlon?.bikeKm, runKm: tell.triathlon?.runKm }, tell.name) : undefined;
     return [tellLine(tell, dayLabel), ...(tri ? [`${TRI_LABEL[tri.distance]}: ${courseText(tri)}`] : [])];

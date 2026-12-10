@@ -1,8 +1,8 @@
 "use client";
 
 import { Fragment, useState, type ReactElement } from "react";
-import type { SeasonDetailRow, SeasonPageModel } from "@/lib/coach/season-view";
-import { AwayForm, GoalRaceForm, HoursForm, PoolForm, RaceForm, SwimFactsForm, type Submit } from "./SeasonForms";
+import type { DetailAdd, SeasonDetailRow, SeasonPageModel } from "@/lib/coach/season-view";
+import { AwayForm, ClassForm, CommitmentForm, GoalRaceForm, HoursForm, InjuryForm, LimitForm, NoteForm, PoolForm, RaceForm, RunsForm, StanceForm, SwimFactsForm, YouForm, type Submit } from "./SeasonForms";
 import styles from "./season.module.css";
 
 /** What the coach works from: the races, and what the athlete told it or their plans and record show, each with what it rests on. What was never told says so. Where `submit` is given, the athlete can change what a form can set exactly. */
@@ -19,20 +19,47 @@ export function SeasonDetails({ model, submit, races = true, bare = false }: { m
   };
 
   const formFor = (row: SeasonDetailRow): ReactElement | null => {
-    if (!row.edit || open !== row.id) return null;
-    if (row.edit.kind === "pool") return <PoolForm current={row.edit.lengthM} submit={submit!} onCancel={close} />;
-    if (row.edit.kind === "swim") return <SwimFactsForm current={row.edit} submit={submit!} onCancel={close} />;
-    if (row.edit.kind === "weekly") return <HoursForm current={row.edit.hours} submit={submit!} onCancel={close} />;
-    return null;
+    const edit = row.edit;
+    if (!edit || open !== row.id) return null;
+    const props = { submit: submit!, onCancel: close };
+    switch (edit.kind) {
+      case "pool": return <PoolForm current={edit.lengthM} {...props} />;
+      case "swim": return <SwimFactsForm current={edit} {...props} />;
+      case "weekly": return <HoursForm current={edit.hours} {...props} />;
+      case "away": return <AwayForm current={edit} {...props} />;
+      case "limit": return <LimitForm current={edit} {...props} />;
+      case "injury": return <InjuryForm current={edit} {...props} />;
+      case "runs": return <RunsForm current={edit} {...props} />;
+      case "commitment": return <CommitmentForm current={edit} {...props} />;
+      case "class": return <ClassForm current={edit} sports={edit.sports} {...props} />;
+      case "stance": return <StanceForm current={edit} {...props} />;
+      case "you": return <YouForm current={edit} {...props} />;
+    }
+  };
+
+  const addFormFor = (add: DetailAdd): ReactElement => {
+    const props = { submit: submit!, onCancel: close };
+    switch (add.kind) {
+      case "away": return <AwayForm {...props} />;
+      case "limit": return <LimitForm {...props} />;
+      case "runs": return <RunsForm {...props} />;
+      case "commitment": return <CommitmentForm {...props} />;
+      case "class": return <ClassForm sports={add.sports} {...props} />;
+      case "stance": return <StanceForm modalities={add.modalities} {...props} />;
+      case "note": return <NoteForm {...props} />;
+    }
   };
 
   const action = (row: SeasonDetailRow): ReactElement | null => {
-    if (!editable || !row.edit) return null;
-    if (row.edit.kind === "away") {
-      const edit = row.edit;
-      return <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`Remove ${row.value ?? row.label}`} onClick={() => send(row.id, [{ kind: "clear-unavailable", from: edit.from, until: edit.until, ...(edit.modality ? { modality: edit.modality } : {}) }])}>Remove</button>;
-    }
-    return <button type="button" className={styles.rowAction} aria-expanded={open === row.id} aria-label={`${row.value === null ? "Add" : "Change"} ${row.label.toLowerCase()}`} onClick={() => setOpen(open === row.id ? null : row.id)}>{row.value === null ? "Add" : "Change"}</button>;
+    if (!editable || (!row.edit && !row.remove)) return null;
+    const what = `${row.label.toLowerCase()}${row.value ? `: ${row.value}` : ""}`;
+    const change = row.edit && (
+      <button type="button" className={styles.rowAction} aria-expanded={open === row.id} aria-label={`${row.value === null ? "Add" : "Change"} ${row.remove ? what : row.label.toLowerCase()}`} onClick={() => setOpen(open === row.id ? null : row.id)}>{row.value === null ? "Add" : "Change"}</button>
+    );
+    const remove = row.remove && (
+      <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`${row.remove.label} ${what}`} onClick={() => send(row.id, row.remove!.tells)}>{row.remove.label}</button>
+    );
+    return change && remove ? <div className={styles.rowActions}>{change}{remove}</div> : <>{change}{remove}</>;
   };
 
   return (
@@ -62,7 +89,7 @@ export function SeasonDetails({ model, submit, races = true, bare = false }: { m
           {editable && (open === "add-race" ? <RaceForm submit={submit!} onCancel={close} /> : <button type="button" className={styles.add} onClick={() => setOpen("add-race")}>Add a race</button>)}
         </div>
       )}
-      {model.details.map((group) => (
+      {model.details.filter((group) => group.rows.length > 0 || (editable && (group.adds?.length ?? 0) > 0)).map((group) => (
         <div key={group.title} className={styles.group}>
           <h3>{group.title}</h3>
           <ul className={styles.facts}>
@@ -78,7 +105,7 @@ export function SeasonDetails({ model, submit, races = true, bare = false }: { m
               </Fragment>
             ))}
           </ul>
-          {editable && group.rows.some((row) => row.id === "weekly") && (open === "add-away" ? <AwayForm submit={submit!} onCancel={close} /> : <button type="button" className={styles.add} onClick={() => setOpen("add-away")}>Add days away</button>)}
+          {editable && group.adds?.map((add) => (open === add.id ? <Fragment key={add.id}>{addFormFor(add.form)}</Fragment> : <button key={add.id} type="button" className={styles.add} onClick={() => setOpen(add.id)}>{add.label}</button>))}
         </div>
       ))}
     </section>

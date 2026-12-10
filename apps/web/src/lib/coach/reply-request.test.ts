@@ -391,12 +391,22 @@ describe("a change made with a form on the season page", () => {
     expect(tables["coach_memory"]!.find((row) => row["kind"] === "observation")!["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 2 hours a week: Hours a week are between 3 and 40." }] });
   });
 
+  it("changes what they told about themselves with no model asked, and is applied like any change", async () => {
+    const { deps, tables, ask, store } = await setup();
+    const result = await tellRequest(deps, { tells: [{ kind: "athlete", heightCm: 183 }] });
+    expect(ask).not.toHaveBeenCalled();
+    expect(itemOf(tables)).toMatchObject({ preview: { lines: [{ tone: "ok", text: "Height: 183 cm" }] } });
+    expect(await applyRequest(deps, { proposalId: idOf(result) })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
+    expect((await store.state())!.intake["athlete"]).toMatchObject({ heightCm: 183, provenance: "reported" });
+  });
+
   it("takes only a few whole changes of the kinds a form makes, and asks and keeps nothing for the rest", async () => {
     const { deps, tables, ask } = await setup();
     const refused: unknown[] = [
+      [{ kind: "note", text: "x".repeat(301) }],
       [], "pool", { kind: "pool", lengthM: 25 }, [null], [[pool]],
       [{ kind: "pool" }], [{ kind: "weekly-hours" }], [{ kind: "add-event", name: "Race" }],
-      [{ kind: "note", text: "remember this" }], [{ kind: "focus", modality: "swim", stance: "build" }], [{ kind: "injury", what: "strain", region: "knee", severity: "mild" }],
+      [{ kind: "avoid", label: "squats", patterns: ["squat"] }], [{ kind: "runs", runs: [{ date: "2027-01-20", text: "easy" }] }], [{ kind: "injury", what: "strain", region: "knee", severity: "mild" }],
       [{ kind: "remove-event", date: "2027-04-16" }, { kind: "remove-event", date: "2027-04-16" }, { kind: "remove-event", date: "2027-04-16" }, { kind: "remove-event", date: "2027-04-16" }, { kind: "remove-event", date: "2027-06-06" }],
     ];
     for (const tells of refused) expect((await tellRequest(deps, { tells })).status, JSON.stringify(tells)).toBe(400);

@@ -42,11 +42,24 @@ export type Tell =
   | { kind: "runs"; runs: ToldRun[] }
   /** The pool they swim in, in metres, from the day they gave, or from the day they said it. */
   | { kind: "pool"; lengthM: number; from?: string }
+  /** The days their runs are on, and what each is, as they say it, and who sets them when someone does. Runs that someone else sets are held in every week. */
+  | { kind: "run-schedule"; source?: string; days: { day: Day; kind?: "quality" | "long" }[] }
+  /** Their runs are not set on days they have given: the coach places them. */
+  | { kind: "clear-run-schedule" }
+  /** Minutes a week they spend on a kind of training whatever the plan is, such as a class; `held` is that it stays as it is in every week. One is told by its kind and what it is. */
+  | { kind: "commitment"; modality: Modality; minutesPerWeek: number; what?: string; held?: boolean }
+  | { kind: "clear-commitment"; modality: Modality; what?: string }
+  /** A class they go to at a time, which the watch records as another sport: told by the watch's name for the sport (`sport`, given only when there is no rule for it yet), the weekday and the hours. */
+  | { kind: "class"; name: string; weekday: Day; from: string; to: string; sport?: string }
+  | { kind: "clear-class"; name: string; weekday: Day }
+  /** Who they are: what the coach reads of the athlete beyond their training. */
+  | { kind: "athlete"; sex?: string; birthYear?: number; heightCm?: number; trainingYears?: number; trainingBackground?: string }
   /** How they swim: the strokes they know, the kit they have, how they call their level and how far they swim without stopping. Kept with them in their profile, each with the words it rests on when it was read from what they said. */
   | SwimFactsTell
   /** An injury they have, one that is better or worse, or one that has healed: kept on their injuries list in the app. */
   | InjuryTells
-  | { kind: "note"; text: string };
+  | { kind: "note"; text: string }
+  | { kind: "clear-note"; text: string };
 
 export type SwimFactsTell = {
   kind: "swim-facts"; strokes?: SwimStrokeFact[]; equipment?: SwimKitFact[]; experience?: SwimExperienceFact; comfortableMetres?: number;
@@ -57,11 +70,15 @@ export type SwimFactsTell = {
 export type SwimFactKey = "strokes" | "equipment" | "experience" | "comfortableMetres";
 export const SWIM_FACT_KEYS: readonly SwimFactKey[] = ["strokes", "equipment", "experience", "comfortableMetres"];
 
-/** A tell that moves nothing the season is worked out from: where they swim, how they swim, and what is on their injuries list. It is taken in any week. */
-export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || tell.kind === "swim-facts" || isInjuryTell(tell);
+/** A tell that moves nothing the season is worked out from: where they swim, how they swim, what is on their injuries list, and who they are. It is taken in any week. */
+export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || tell.kind === "swim-facts" || tell.kind === "athlete" || isInjuryTell(tell);
 
 /** The changes a form on the Season page makes: each is one a person can state exactly, so none is read by the model. */
-export const FORM_KINDS: readonly Tell["kind"][] = ["pool", "swim-facts", "weekly-hours", "clear-weekly-hours", "add-event", "remove-event", "build-to", "unavailable", "clear-unavailable"];
+export const FORM_KINDS: readonly Tell["kind"][] = [
+  "pool", "swim-facts", "weekly-hours", "clear-weekly-hours", "add-event", "remove-event", "build-to", "unavailable", "clear-unavailable",
+  "session-limit", "clear-limit", "focus", "clear-focus", "clear-avoid", "injury-change", "injury-resolved", "note", "clear-note",
+  "run-schedule", "clear-run-schedule", "commitment", "clear-commitment", "class", "clear-class", "athlete",
+];
 /** The most changes one form sends. */
 export const MAX_FORM_CHANGES = 4;
 
@@ -84,11 +101,19 @@ export function describeTell(tell: Tell): string {
     case "clear-focus": return `no stance on ${SPORT[tell.modality]}: the coach decides`;
     case "runs": return `runs set for them: ${tell.runs.map((run) => `${run.date} ${run.text}`).join("; ")}`;
     case "pool": return `swims in a ${tell.lengthM} m pool${tell.from ? ` from ${tell.from}` : ""}`;
+    case "run-schedule": return `runs on ${tell.days.map((entry) => `${entry.day}${entry.kind ? ` (${entry.kind})` : ""}`).join(", ")}${tell.source ? `, set in ${tell.source}` : ""}`;
+    case "clear-run-schedule": return "runs are not set on days they have given";
+    case "commitment": return `${tell.minutesPerWeek} minutes a week of ${tell.modality}${tell.what ? ` (${tell.what})` : ""}${tell.held ? ", the same every week" : ""}`;
+    case "clear-commitment": return `no ${tell.modality}${tell.what ? ` (${tell.what})` : ""} that is in every week`;
+    case "class": return `${tell.name} on ${tell.weekday} from ${tell.from} to ${tell.to}`;
+    case "clear-class": return `no ${tell.name} on ${tell.weekday}`;
+    case "athlete": return `athlete: ${[tell.sex ? tell.sex : null, tell.birthYear !== undefined ? `born ${tell.birthYear}` : null, tell.heightCm !== undefined ? `${tell.heightCm} cm` : null, tell.trainingYears !== undefined ? `${tell.trainingYears} years of training` : null, tell.trainingBackground ? tell.trainingBackground : null].filter(Boolean).join(", ")}`;
     case "swim-facts": return `swimming: ${[tell.strokes ? `strokes ${tell.strokes.join(", ")}` : null, tell.equipment ? `equipment ${tell.equipment.length > 0 ? tell.equipment.join(", ") : "none"}` : null, tell.without ? `no longer ${[...(tell.without.strokes ?? []), ...(tell.without.equipment ?? [])].join(", ")}` : null, tell.experience ? `level ${tell.experience}` : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ")}`;
     case "injury": return `injury: ${injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) })}, ${tell.severity}`;
     case "injury-change": return `injury ${tell.area ?? tell.id} is ${tell.severity}`;
     case "injury-resolved": return `injury ${tell.area ?? tell.id} has healed`;
     case "note": return `note: ${tell.text}`;
+    case "clear-note": return `no note: ${tell.text}`;
   }
 }
 
@@ -109,6 +134,21 @@ const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
 
 export const SESSION_MINUTES_RANGE = { min: 10, max: 720 } as const;
+/** The longest a name for who sets their runs is: it is shown beside the runs. A bound on what a form takes. */
+export const RUN_SOURCE_MAX = 40;
+/** Minutes a week a fixed session is held to: from a short mobility slot to a long training day. Bounds on what a form takes. */
+export const COMMITMENT_MINUTES_RANGE = { min: 10, max: 1200 } as const;
+export const COMMITMENT_WHAT_MAX = 60;
+export const COMMITMENT_MODALITIES: readonly Modality[] = ["strength", "run", "hyrox", "swim", "mobility"];
+export const CLASS_NAME_MAX = 40;
+/** The longest a note a form takes is: the words of one thing the coach is to know. */
+export const NOTE_MAX = 300;
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const ATHLETE_SEX_MAX = 20;
+export const BACKGROUND_MAX = 120;
+/** Heights the athlete's record takes: a bound on what a form takes, not a statement of what a person is. */
+export const HEIGHT_CM = { min: 100, max: 250 } as const;
+const sameText = (held: unknown, given: string): boolean => (typeof held === "string" ? held : "").trim().toLowerCase() === given.trim().toLowerCase();
 /** The longest a single absence is taken to be: beyond it the athlete's plan or events are what has changed. */
 export const MAX_ABSENCE_DAYS = 180;
 /** The longest a stance is held to an end date: a convention with no source. After it the sport is the coach's to decide again, and a longer wish is said again when it nears. */
@@ -329,6 +369,74 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     const oldest = addDays(today, -TOLD_RUN_KEEP_DAYS);
     next["toldRuns"] = [...toldRunsOf(next).filter((run) => run.date >= oldest && !told.has(run.date)), ...[...told].map(([date, text]) => ({ date, text }))]
       .sort((a, b) => a.date.localeCompare(b.date)).map((run) => ({ date: run.date, text: run.text, provenance: "reported" }));
+  } else if (tell.kind === "run-schedule") {
+    if (tell.days.length < 1) throw new TellError("Say which days you run. To take them away, remove them.");
+    const listed = tell.days.map((entry) => entry.day);
+    if (listed.some((day) => !DAYS.includes(day))) throw new TellError(`A day is one of ${DAYS.join(", ")}.`);
+    if (new Set(listed).size !== listed.length) throw new TellError("A day is given once.");
+    if (tell.days.some((entry) => entry.kind !== undefined && entry.kind !== "quality" && entry.kind !== "long")) throw new TellError("A run is a quality run or the long run.");
+    const source = tell.source?.trim();
+    if (source !== undefined && source.length > RUN_SOURCE_MAX) throw new TellError(`Who sets your runs is at most ${RUN_SOURCE_MAX} characters.`);
+    const days = DAYS.flatMap((day) => tell.days.filter((entry) => entry.day === day).map((entry) => ({ day, ...(entry.kind ? { kind: entry.kind } : {}) })));
+    next["runSchedule"] = { ...(source ? { source } : {}), days, ...stamp };
+  } else if (tell.kind === "clear-run-schedule") {
+    if (!isRow(next["runSchedule"])) throw new TellError("There are no run days to remove.");
+    delete next["runSchedule"];
+  } else if (tell.kind === "commitment" || tell.kind === "clear-commitment") {
+    if (!COMMITMENT_MODALITIES.includes(tell.modality)) throw new TellError(`A fixed session is one of ${COMMITMENT_MODALITIES.join(", ")}.`);
+    const what = tell.what?.trim() ?? "";
+    if (what.length > COMMITMENT_WHAT_MAX) throw new TellError(`What it is is at most ${COMMITMENT_WHAT_MAX} characters.`);
+    const before = Array.isArray(next["commitments"]) ? next["commitments"] : [];
+    const kept = before.filter((existing) => !(isRow(existing) && existing["modality"] === tell.modality && sameText(existing["what"], what)));
+    if (tell.kind === "clear-commitment") {
+      if (kept.length === before.length) throw new TellError(`There is no ${tell.modality}${what ? ` (${what})` : ""} fixed in your week to remove.`);
+      if (kept.length === 0) delete next["commitments"];
+      else next["commitments"] = kept;
+    } else {
+      if (!Number.isFinite(tell.minutesPerWeek) || tell.minutesPerWeek < COMMITMENT_MINUTES_RANGE.min || tell.minutesPerWeek > COMMITMENT_MINUTES_RANGE.max) throw new TellError(`A fixed session is between ${COMMITMENT_MINUTES_RANGE.min} and ${COMMITMENT_MINUTES_RANGE.max} minutes a week.`);
+      next["commitments"] = [...kept, { modality: tell.modality, minutesPerWeek: Math.round(tell.minutesPerWeek), ...(what ? { what } : {}), ...(tell.held === true ? { held: true } : {}), ...stamp }];
+    }
+  } else if (tell.kind === "class" || tell.kind === "clear-class") {
+    const name = tell.name.trim();
+    if (name === "" || name.length > CLASS_NAME_MAX) throw new TellError(`A class has a name of 1 to ${CLASS_NAME_MAX} characters.`);
+    if (!DAYS.includes(tell.weekday)) throw new TellError(`A weekday is one of ${DAYS.join(", ")}.`);
+    const rules = (Array.isArray(next["watchClassification"]) ? next["watchClassification"] : []).filter(isRow);
+    const isSlot = (slot: unknown) => isRow(slot) && sameText(slot["name"], name) && slot["weekday"] === tell.weekday;
+    if (tell.kind === "clear-class") {
+      const held = rules.find((rule) => Array.isArray(rule["classes"]) && rule["classes"].some(isSlot));
+      if (!held) throw new TellError(`There is no ${name} on ${tell.weekday} to remove.`);
+      next["watchClassification"] = rules.map((rule) => (rule === held ? { ...rule, classes: (rule["classes"] as unknown[]).filter((slot) => !isSlot(slot)) } : rule));
+    } else {
+      if (!CLOCK.test(tell.from) || !CLOCK.test(tell.to) || tell.from >= tell.to) throw new TellError("A class is from one time to a later one, as HH:MM.");
+      const sport = tell.sport?.trim().toLowerCase();
+      const own = rules.filter((rule) => rule["provenance"] === "reported" && typeof rule["sport"] === "string");
+      const rule = sport ? own.find((entry) => String(entry["sport"]).toLowerCase() === sport) : own.length === 1 ? own[0] : own.find((entry) => Array.isArray(entry["classes"]) && entry["classes"].some(isSlot));
+      if (!rule) throw new TellError(own.length === 0 || sport ? "The watch has no activity set up for this class." : "Say which of the watch's activities records this class.");
+      const slot = { name, weekday: tell.weekday, from: tell.from, to: tell.to };
+      next["watchClassification"] = rules.map((entry) => (entry === rule ? { ...entry, classes: [...(Array.isArray(entry["classes"]) ? entry["classes"] : []).filter((existing) => !isSlot(existing)), slot], ...stamp } : entry));
+    }
+  } else if (tell.kind === "athlete") {
+    const sex = tell.sex?.trim() || undefined;
+    const background = tell.trainingBackground?.trim() || undefined;
+    if ([sex, tell.birthYear, tell.heightCm, tell.trainingYears, background].every((value) => value === undefined)) throw new TellError("Say what to change.");
+    const thisYear = Number(today.slice(0, 4));
+    if (sex !== undefined && sex.length > ATHLETE_SEX_MAX) throw new TellError(`Sex is at most ${ATHLETE_SEX_MAX} characters.`);
+    if (tell.birthYear !== undefined && (!Number.isInteger(tell.birthYear) || tell.birthYear < thisYear - 100 || tell.birthYear > thisYear - 10)) throw new TellError(`A birth year is from ${thisYear - 100} to ${thisYear - 10}.`);
+    if (tell.heightCm !== undefined && (!Number.isFinite(tell.heightCm) || tell.heightCm < HEIGHT_CM.min || tell.heightCm > HEIGHT_CM.max)) throw new TellError(`A height is from ${HEIGHT_CM.min} to ${HEIGHT_CM.max} cm.`);
+    if (tell.trainingYears !== undefined && (!Number.isInteger(tell.trainingYears) || tell.trainingYears < 0 || tell.trainingYears > 80)) throw new TellError("Years of training are a whole number from 0 to 80.");
+    if (background !== undefined && background.length > BACKGROUND_MAX) throw new TellError(`Training background is at most ${BACKGROUND_MAX} characters.`);
+    next["athlete"] = {
+      ...(isRow(next["athlete"]) ? next["athlete"] : {}),
+      ...(sex ? { sex } : {}), ...(tell.birthYear !== undefined ? { birthYear: tell.birthYear } : {}), ...(tell.heightCm !== undefined ? { heightCm: tell.heightCm } : {}),
+      ...(tell.trainingYears !== undefined ? { trainingYears: tell.trainingYears } : {}), ...(background ? { trainingBackground: background } : {}), ...stamp,
+    };
+  } else if (tell.kind === "clear-note") {
+    const text = tell.text.trim();
+    const held = Array.isArray(goals["constraints"]) ? goals["constraints"] : [];
+    const kept = held.filter((entry) => !(isRow(entry) && entry["text"] === text));
+    if (kept.length === held.length) throw new TellError("That note isn't there.");
+    if (kept.length === 0) delete goals["constraints"];
+    else goals["constraints"] = kept;
   } else {
     const text = tell.text.trim();
     if (text === "") throw new TellError("The note is empty.");

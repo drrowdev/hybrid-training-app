@@ -14,7 +14,7 @@ import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredSwimPro
 import { NO_MATCH, NO_MINUTES, NO_REPS, NO_WORKOUT } from "./reply-text";
 import type { CheckedLog } from "./workout-log";
 import { previewRecordOf, readingLines, tellLines, type PreviewRecord } from "./reply-view";
-import { FORM_KINDS, MAX_FORM_CHANGES, type Tell } from "./tell";
+import { FORM_KINDS, MAX_FORM_CHANGES, NOTE_MAX, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
 import { reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
@@ -64,6 +64,7 @@ function formTells(value: unknown): Tell[] | null {
     if (typeof read === "string" || !FORM_KINDS.includes(read.kind)) return null;
     // What they no longer have is read from their words and held to them, never from a form.
     if (read.kind === "swim-facts" && read.without !== undefined) return null;
+    if (read.kind === "note" && read.text.length > NOTE_MAX) return null;
     tells.push(read);
   }
   return tells;

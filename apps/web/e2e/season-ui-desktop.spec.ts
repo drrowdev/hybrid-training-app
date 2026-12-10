@@ -256,8 +256,116 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "unavailable", from: "2027-02-10", until: "2027-02-14", modality: "swim" }]);
 
     await page.goto(PREVIEW);
-    await until(() => details(page).getByRole("button", { name: "Remove 24 Dec – 31 Dec" }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    await until(() => details(page).getByRole("button", { name: "Remove away: 24 Dec – 31 Dec" }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
     expect(await sentBy(page)).toEqual([{ kind: "clear-unavailable", from: "2026-12-24", until: "2026-12-31" }]);
+  });
+
+  test("a day away they gave is changed by giving up the old days and taking the new, and a session limit is changed or added the same way", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Change away: 24 Dec – 31 Dec" }).click(), () => expect(details(page).getByRole("form", { name: "Days away" })).toBeVisible({ timeout: 1_000 }));
+    const away = details(page).getByRole("form", { name: "Days away" });
+    await expect(away.getByRole("button", { name: "Save" })).toBeDisabled();
+    await away.getByLabel("Until").fill("2027-01-03");
+    await away.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "clear-unavailable", from: "2026-12-24", until: "2026-12-31" }, { kind: "unavailable", from: "2026-12-24", until: "2027-01-03" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Change session length/ }).click(), () => expect(details(page).getByRole("form", { name: "Session length" })).toBeVisible({ timeout: 1_000 }));
+    const change = details(page).getByRole("form", { name: "Session length" });
+    await expect(change.getByLabel("Up to, in minutes")).toHaveValue("60");
+    await change.getByRole("button", { name: "Fri", exact: true }).click();
+    await change.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([
+      { kind: "clear-limit", modality: "run", days: ["Mon", "Tue", "Wed", "Thu", "Fri"] },
+      { kind: "session-limit", modality: "run", maxMinutes: 60, days: ["Mon", "Tue", "Wed", "Thu"] },
+    ]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Add a session limit" }).click(), () => expect(details(page).getByRole("form", { name: "Session length" })).toBeVisible({ timeout: 1_000 }));
+    const add = details(page).getByRole("form", { name: "Session length" });
+    await add.getByLabel("Up to, in minutes").fill("90");
+    await expect(add.getByRole("button", { name: "Save" })).toBeDisabled();
+    await add.getByLabel("Session").selectOption("bike");
+    await add.getByRole("button", { name: "Sat", exact: true }).click();
+    await add.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "session-limit", modality: "bike", maxMinutes: 90, days: ["Sat"] }]);
+  });
+
+  test("the runs and the regular sessions in their week are changed or taken away, and a class is moved by giving up the old one", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Change runs/ }).click(), () => expect(details(page).getByRole("form", { name: "Runs" })).toBeVisible({ timeout: 1_000 }));
+    const runs = details(page).getByRole("form", { name: "Runs" });
+    await expect(runs.getByLabel("Wed")).toHaveValue("quality");
+    await runs.getByRole("button", { name: "Wed", exact: true }).click();
+    await runs.getByRole("button", { name: "Tue", exact: true }).click();
+    await runs.getByLabel("Tue").selectOption("quality");
+    await runs.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "run-schedule", days: [{ day: "Tue", kind: "quality" }, { day: "Sat", kind: "long" }], source: "Runna" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Remove runs/ }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    expect(await sentBy(page)).toEqual([{ kind: "clear-run-schedule" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Change mobility/ }).click(), () => expect(details(page).getByRole("form", { name: "Regular session" })).toBeVisible({ timeout: 1_000 }));
+    const session = details(page).getByRole("form", { name: "Regular session" });
+    await expect(session.getByRole("button", { name: "Same every week" })).toHaveAttribute("aria-pressed", "true");
+    await session.getByLabel("Minutes a week").fill("60");
+    await session.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "commitment", modality: "mobility", minutesPerWeek: 60, what: "gymnastics class, Wednesday evening", held: true }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Change gymnastics/ }).click(), () => expect(details(page).getByRole("form", { name: "Class" })).toBeVisible({ timeout: 1_000 }));
+    const lesson = details(page).getByRole("form", { name: "Class" });
+    await lesson.getByRole("button", { name: "Thu", exact: true }).click();
+    await lesson.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([
+      { kind: "clear-class", name: "gymnastics", weekday: "Wed" },
+      { kind: "class", name: "gymnastics", weekday: "Thu", from: "17:00", to: "23:00", sport: "indoor_cardio" },
+    ]);
+  });
+
+  test("what they want of a sport, an injury, who they are and a note are each changed or taken away, and a thing they cannot do is allowed again", async ({ page }) => {
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Change swimming/ }).click(), () => expect(details(page).getByRole("form", { name: "Sport" })).toBeVisible({ timeout: 1_000 }));
+    const stance = details(page).getByRole("form", { name: "Sport" });
+    await stance.getByRole("button", { name: "Pause" }).click();
+    await stance.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "focus", modality: "swim", stance: "pause", until: "2027-03-01" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Change left knee strain/ }).click(), () => expect(details(page).getByRole("form", { name: "Injury" })).toBeVisible({ timeout: 1_000 }));
+    const injury = details(page).getByRole("form", { name: "Injury" });
+    await expect(injury.getByRole("button", { name: "Save" })).toBeDisabled();
+    await injury.getByRole("button", { name: "Mild" }).click();
+    await injury.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "injury-change", id: "1", severity: "mild", area: "left knee strain" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Healed left knee strain/ }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    expect(await sentBy(page)).toEqual([{ kind: "injury-resolved", id: "1", area: "left knee strain" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Change basics/ }).click(), () => expect(details(page).getByRole("form", { name: "About you" })).toBeVisible({ timeout: 1_000 }));
+    const you = details(page).getByRole("form", { name: "About you" });
+    await expect(you.getByRole("button", { name: "Save" })).toBeDisabled();
+    await you.getByLabel("Height, in cm").fill("90");
+    await expect(you.getByRole("button", { name: "Save" })).toBeDisabled();
+    await you.getByLabel("Height, in cm").fill("183");
+    await you.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "athlete", heightCm: 183 }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: "Add a note" }).click(), () => expect(details(page).getByRole("form", { name: "Note" })).toBeVisible({ timeout: 1_000 }));
+    const note = details(page).getByRole("form", { name: "Note" });
+    await expect(note.getByRole("button", { name: "Save" })).toBeDisabled();
+    await note.getByLabel("Note").fill("Away most Fridays");
+    await note.getByRole("button", { name: "Save" }).click();
+    expect(await sentBy(page)).toEqual([{ kind: "note", text: "Away most Fridays" }]);
+
+    await page.goto(PREVIEW);
+    await until(() => details(page).getByRole("button", { name: /Remove overhead pressing/ }).click(), () => expect(page).toHaveURL(/coach-preview/, { timeout: 1_000 }));
+    expect(await sentBy(page)).toEqual([{ kind: "clear-avoid", label: "overhead pressing" }]);
   });
 
   test("how they swim is changed with one form that sends only what was changed, and keeps at least one stroke", async ({ page }) => {

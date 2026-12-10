@@ -234,26 +234,60 @@ describe("the season page", () => {
       expect(row(page({ roadmap: stated }), "Time", "weekly")).toEqual({ id: "weekly", label: "Weekly time", value: "Up to 8 h", basis: "You told it", edit: { kind: "weekly", hours: 8 } });
     });
 
-    it("has what a form needs to take a day away back: its days and what it was for, and nothing to change for a limit or the runs", () => {
-      const told = { ...baseIntake, sessionLimits: [{ modality: "swim", maxMinutes: 45, provenance: "reported" }], unavailable: [{ from: "2027-01-24", until: "2027-01-31", provenance: "reported" }, { modality: "swim", from: "2027-02-02", until: "2027-02-02", provenance: "reported" }] };
+    it("has what a form needs to change or take back each day away and each session limit they told it", () => {
+      const told = { ...baseIntake, sessionLimits: [{ modality: "swim", maxMinutes: 45, provenance: "reported" }, { modality: "bike", maxMinutes: 90, days: ["Sat", "Sun"], provenance: "reported" }], unavailable: [{ from: "2027-01-24", until: "2027-01-31", provenance: "reported" }, { modality: "swim", from: "2027-02-02", until: "2027-02-02", provenance: "reported" }] };
       const model = page({ intake: told });
-      expect(rows(model, "Time").filter((entry) => entry.label === "Away").map((entry) => entry.edit)).toEqual([{ kind: "away", modality: null, from: "2027-01-24", until: "2027-01-31" }, { kind: "away", modality: "swim", from: "2027-02-02", until: "2027-02-02" }]);
-      expect(row(model, "Time", "session")!.edit).toBeUndefined();
+      const away = rows(model, "Time").filter((entry) => entry.label === "Away");
+      expect(away.map((entry) => entry.edit)).toEqual([{ kind: "away", modality: null, from: "2027-01-24", until: "2027-01-31" }, { kind: "away", modality: "swim", from: "2027-02-02", until: "2027-02-02" }]);
+      expect(away.map((entry) => entry.remove!.tells)).toEqual([[{ kind: "clear-unavailable", from: "2027-01-24", until: "2027-01-31" }], [{ kind: "clear-unavailable", from: "2027-02-02", until: "2027-02-02", modality: "swim" }]]);
+      expect(row(model, "Time", "limit-swim")).toMatchObject({ edit: { kind: "limit", modality: "swim", maxMinutes: 45, days: [] }, remove: { tells: [{ kind: "clear-limit", modality: "swim" }] } });
+      expect(row(model, "Time", "limit-bike-SatSun")).toMatchObject({ value: "Riding up to 90 min on Sat, Sun", remove: { tells: [{ kind: "clear-limit", modality: "bike", days: ["Sat", "Sun"] }] } });
     });
 
     it("has the session limits and the days away they told it that have not ended, and none that have", () => {
       const told = { ...baseIntake, sessionLimits: [{ modality: "swim", maxMinutes: 45, provenance: "reported" }], unavailable: [{ from: "2027-01-24", until: "2027-01-31", provenance: "reported" }, { from: "2026-12-01", until: "2026-12-05", provenance: "reported" }] };
       const model = page({ intake: told });
-      expect(row(model, "Time", "session")).toMatchObject({ value: "Swimming up to 45 min", basis: "You told it" });
+      expect(row(model, "Time", "limit-swim")).toMatchObject({ value: "Swimming up to 45 min", basis: "You told it" });
       expect(rows(model, "Time").filter((entry) => entry.label === "Away").map((entry) => entry.value)).toEqual(["01-24 – 01-31"]);
     });
 
     it("has the runs another coach sets, and the injuries on their list with when they started", () => {
       const told = { ...baseIntake, runSchedule: { provenance: "reported", source: "Runna", days: [{ day: "Wed", kind: "quality" }, "Sat"] } };
-      expect(row(page({ intake: told }), "Fixed in your week", "runs")!.value).toBe("Wed (quality) and Sat, set in Runna");
+      expect(row(page({ intake: told }), "In your week", "runs")).toMatchObject({
+        value: "Wed (quality) and Sat, set in Runna",
+        edit: { kind: "runs", source: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Sat", kind: null }] },
+        remove: { tells: [{ kind: "clear-run-schedule" }] },
+      });
       const injury: ActiveInjury = { id: "i1", region: "knee", kind: "Knee strain", severity: "moderate", side: "left", muscles: [], startedOn: "2027-01-12T10:00:00Z" };
-      expect(page({ injuries: [injury] }).details.find((group) => group.title === "Injuries")!.rows[0]).toMatchObject({ label: "Left knee strain", value: "Moderate", basis: "You told it · 01-12" });
+      const listed = page({ injuries: [injury] }).details.find((group) => group.title === "Injuries")!.rows[0]!;
+      expect(listed).toMatchObject({ label: "Left knee strain", value: "Moderate", basis: "You told it · 01-12", edit: { kind: "injury", id: "i1", severity: "moderate" }, remove: { label: "Healed", tells: [{ kind: "injury-resolved", id: "i1" }] } });
       expect(page().details.find((group) => group.title === "Injuries")).toBeUndefined();
+    });
+
+    it("has every other thing they told it, each with what changes or takes it back: regular sessions, classes, what they want of a sport, what they cannot do, who they are, and notes", () => {
+      const told = {
+        ...baseIntake,
+        commitments: [{ modality: "mobility", minutesPerWeek: 75, what: "gymnastics class, Wednesday evening", held: true, provenance: "reported" }, { modality: "swim", minutesPerWeek: 80, provenance: "reported" }],
+        watchClassification: [{ sport: "indoor_cardio", otherwise: "hyrox", provenance: "reported", classes: [{ name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00" }] }],
+        focus: [{ modality: "swim", stance: "maintain", until: "2027-03-01", provenance: "reported", reportedOn: "2027-01-10" }],
+        avoid: [{ label: "overhead pressing", slugs: ["overhead-press"], provenance: "reported" }],
+        athlete: { sex: "male", birthYear: 1988, heightCm: 185, trainingYears: 20, trainingBackground: "weight lifting", provenance: "reported" },
+        goals: { ...(baseIntake as { goals?: object }).goals, constraints: [{ text: "no training before 7", provenance: "reported", reportedOn: "2027-01-11" }] },
+      };
+      const model = page({ intake: told });
+      expect(row(model, "In your week", "commitment-mobility-gymnastics-class-wednesday-evening")).toMatchObject({ value: "75 min a week", basis: "Gymnastics class, Wednesday evening · Every week · You told it", edit: { kind: "commitment", held: true }, remove: { tells: [{ kind: "clear-commitment", modality: "mobility", what: "gymnastics class, Wednesday evening" }] } });
+      expect(row(model, "In your week", "commitment-swim")).toMatchObject({ value: "80 min a week", edit: { kind: "commitment", what: null, held: false } });
+      expect(row(model, "In your week", "class-gymnastics-Wed")).toMatchObject({ label: "Gymnastics", value: "Wed 17:00–23:00", edit: { kind: "class", sport: "indoor_cardio" }, remove: { tells: [{ kind: "clear-class", name: "gymnastics", weekday: "Wed" }] } });
+      expect(model.details.find((group) => group.title === "In your week")!.adds!.map((add) => add.form.kind)).toEqual(["runs", "commitment", "class"]);
+      expect(row(model, "What you want", "stance-swim")).toMatchObject({ value: "Keep where it is until 03-01", edit: { kind: "stance", stance: "maintain", until: "2027-03-01" }, remove: { tells: [{ kind: "clear-focus", modality: "swim" }] } });
+      expect(row(model, "Cannot do", "avoid-overhead-pressing")).toMatchObject({ label: "Overhead pressing", value: "No end date", remove: { tells: [{ kind: "clear-avoid", label: "overhead pressing" }] } });
+      expect(row(model, "You", "you")).toMatchObject({ value: "Male, born 1988, 185 cm", edit: { kind: "you", sex: "male", birthYear: 1988, heightCm: 185, trainingYears: 20, trainingBackground: "weight lifting" } });
+      expect(row(model, "You", "history")).toMatchObject({ value: "20 years, Weight lifting" });
+      expect(row(model, "Notes", "note-0")).toMatchObject({ value: "no training before 7", remove: { tells: [{ kind: "clear-note", text: "no training before 7" }] } });
+      // What was never told is shown as that, and can be added.
+      const bare = page();
+      expect(row(bare, "You", "you")).toMatchObject({ value: null, edit: { kind: "you" } });
+      expect(bare.details.find((group) => group.title === "In your week")!.adds!.map((add) => add.form.kind)).toEqual(["runs", "commitment"]);
     });
   });
 });

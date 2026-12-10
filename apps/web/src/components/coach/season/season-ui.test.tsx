@@ -39,11 +39,11 @@ describe("the season page", () => {
 
   it("lets them change what a form can set exactly, and nothing with the coach off", () => {
     const page = html();
-    for (const control of ['aria-label="Change pool"', 'aria-label="Add weekly time"', 'aria-label="Remove 24 Dec – 31 Dec"', 'aria-label="Remove HYROX Open"', ">Add a race<", ">Add days away<"]) expect(page, control).toContain(control);
+    for (const control of ['aria-label="Change pool"', 'aria-label="Add weekly time"', 'aria-label="Remove away: 24 Dec – 31 Dec"', 'aria-label="Change away: 24 Dec – 31 Dec"', 'aria-label="Remove HYROX Open"', 'aria-label="Healed left knee strain: Moderate"', 'aria-label="Remove note: Nothing before 7 on weekdays"', ">Add a race<", ">Add days away<", ">Add a session limit<", ">Add a regular session<", ">Add a class<", ">Add a sport<", ">Add a note<"]) expect(page, control).toContain(control);
     // No form is open until they ask for one.
-    expect(page).not.toMatch(/<form[^>]*aria-label="(Pool|Weekly time|Race|Days away)"/);
+    expect(page).not.toMatch(/<form[^>]*aria-label="(Pool|Weekly time|Race|Days away|Session length|Runs|Regular session|Class|Sport|Injury|About you|Note)"/);
     const off = html({ enabled: false });
-    for (const control of ["Change pool", "Add weekly time", "Remove", "Add a race", "Add days away"]) expect(off, control).not.toContain(control);
+    for (const control of ["Change pool", "Add weekly time", "Remove", "Healed", "Add a race", "Add days away", "Add a note"]) expect(off, control).not.toContain(control);
     expect(off).toContain("HYROX Open");
   });
 
