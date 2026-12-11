@@ -21,6 +21,7 @@ The state of the code agreed with the second point. The season is projected forw
 
 - The raise rests on the note's model acting on the fact; the application does not force a proposal. It is offered only when it moves a week within the next four, so a phase months away is raised when it comes up and not before.
 - The thresholds are conventions with no source. A modality the plan did not hold is never counted as ahead.
+- Amended by ADR 0104: more than the plan is a capacity signal and not evidence of being ahead, and a modality whose response has fallen is left out.
 - Not shown: that the sentence on reasons is what made them name no later week; the card the owner saw before it did name a week of July.
 - In the owner's real record there are no three weeks ahead of any stored plan, so the whole path could not be run on real data end to end (see the evidence).
 

@@ -1,12 +1,22 @@
 import { effortFromExport, type ModalityEffort } from "./effort-facts";
 import { liftProgressFromExport, NEAR_FAILURE_RPE, REPEATABILITY, type LiftProgress } from "./lift-progress";
 import type { WatchRule } from "./garmin-modality";
+import { fallingEfficiency, responseFromExport, type ModalityResponse } from "./response-facts";
 import { swimFromExport, type SwimProgress } from "./swim-facts";
 
 /** The most lifts shown: the ones that carry the program, by how many weeks they were done in. */
 export const MAX_BRIEF_LIFTS = 8;
 
-export type ModalityProgress = { lifts: LiftProgress[]; /** Lifts the program holds a max for whose logged weight could not be matched to it. */ notRead: string[]; effort: ModalityEffort[]; /** The watch's swims: metres and pace over the time spent swimming. */ swim: SwimProgress | null };
+export type ModalityProgress = {
+  lifts: LiftProgress[];
+  /** Lifts the program holds a max for whose logged weight could not be matched to it. */
+  notRead: string[];
+  effort: ModalityEffort[];
+  /** The watch's swims: metres and pace over the time spent swimming. */
+  swim: SwimProgress | null;
+  /** How their steady runs and rides and their best efforts have moved, as the weekly note is told it. */
+  response: ModalityResponse | null;
+};
 
 /**
  * What the athlete's record shows beyond minutes: how each main lift is moving against its own scatter, and how hard the watch found the running and riding weeks. Null with neither.
@@ -19,10 +29,21 @@ export function modalityProgressFromExport(raw: Record<string, unknown>, rules?:
   const notRead = all.filter((lift) => lift.frame === "unknown" && lift.trainingMax !== null).map((lift) => lift.slug);
   const effort = effortFromExport(raw, rules) ?? [];
   const swim = swimFromExport(raw, rules);
-  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 && swim === null ? null : { lifts, notRead, effort, swim };
+  const response = responseFromExport(raw, rules);
+  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 && swim === null && response === null ? null : { lifts, notRead, effort, swim, response };
 }
 
 const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
+
+/**
+ * The plan's modalities whose response has fallen by more than the athlete's own scatter: running or riding by the efficiency of their steady sessions, and lifting by any main lift's reading. More than the
+ * plan in one of them is not read as being ahead of it.
+ */
+export function fallingModalities(progress: Pick<ModalityProgress, "lifts" | "response"> | null | undefined): ReadonlySet<"run" | "bike" | "strength"> {
+  const falling = new Set<"run" | "bike" | "strength">(fallingEfficiency(progress?.response));
+  if (progress?.lifts.some((lift) => lift.reading === "falling")) falling.add("strength");
+  return falling;
+}
 
 /** What the coach is told of `progress.lifts`, once, for every brief that carries it. */
 export const PROGRESS_PROMPT = [

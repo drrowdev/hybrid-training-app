@@ -115,6 +115,30 @@ describe("the weekly note", () => {
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, ahead }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
+  it("tells the coach how their steady runs and rides and their best efforts have moved in the tier each belongs to, with the rule for what to do with it, and nothing when there is none (ADR 0104)", () => {
+    const response = {
+      efficiency: [{ modality: "run" as const, measure: "metres per heartbeat, grade-adjusted" as const, recent: { sessions: 5, median: 1.02 }, before: { sessions: 9, median: 1.12 }, changePct: -8.9, scatterPct: 3.1, reading: "falling" as const }],
+      bestEfforts: [{ modality: "run" as const, effort: "fastest 5 km" as const, unit: "seconds" as const, recent: 1700, before: 1800, efforts: { recent: 3, before: 4 }, reading: "better" as const }],
+    };
+    const progress = { lifts: [], notRead: [], effort: [], swim: null, response };
+    const shown = weeklyNoteBrief({ before, head, lived, progress });
+    expect(shown.health).toEqual({ progress: { basis: "measured", efficiency: response.efficiency } });
+    expect(shown.garmin).toEqual({ progress: { basis: "measured", bestEfforts: response.bestEfforts } });
+    expect(shown.training).not.toHaveProperty("weekly.progress");
+    expect(weeklyNoteBrief({ before, head, lived, progress: { ...progress, response: null } })).not.toHaveProperty("health");
+    expect(weeklyNoteBrief({ before, head, lived, progress: { ...progress, response: { efficiency: [], bestEfforts: response.bestEfforts } } })).not.toHaveProperty("health");
+    // The record's end and the best efforts share the watch's tier.
+    expect(weeklyNoteBrief({ before, head, lived, progress, recordEnds: "2026-12-03" }).garmin).toMatchObject({ endsOn: "2026-12-03", progress: { bestEfforts: response.bestEfforts } });
+    // What the coach is told: how it responded decides what the plan does with what they did, and more than the plan is not evidence of being ahead.
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.health\.progress\.efficiency/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/More than the plan is what they took on and is no evidence that they are ahead/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/A modality whose efficiency has fallen is not listed/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/ask one question about what else changed in those weeks/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/propose easing that modality only when what they told you or did since argues for it, and raise nothing in it/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/A week they did less than the plan with efficiency rising is kept and not made up/);
+    expect(JSON.stringify(shown)).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
+  });
+
   it("names in the instructions every part of the brief it tells the coach to read", () => {
     const everything = (weeklyNoteBrief({ before, head: { ...head, unavailable: [{ modality: "bike", from: "2026-12-01", until: "2026-12-14" }] }, lived, ahead: { weeks: 3, since: "2026-11-09", modalities: [{ modality: "bike", planned: 100, did: 130 }] }, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] }).training as { weekly: Record<string, unknown> }).weekly;
     for (const key of Object.keys(everything).filter((name) => name !== "today")) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);

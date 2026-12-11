@@ -52,6 +52,17 @@ describe("what the athlete has done above the plan, week after week", () => {
     const withoutBike = plan.map((entry) => week(entry.weekStart, { run: 60, strength: 90 }));
     expect(aheadOfPlan(roadmap(withoutBike), done(above, above, above, above), "2026-11-29")?.modalities.map((entry) => entry.modality)).toEqual(["run"]);
   });
+
+  it("leaves out a modality whose response has fallen, with nothing else changed: more than the plan is not ahead of it (ADR 0104)", () => {
+    const record = done(above, above, above, above);
+    const names = (except: ReadonlySet<keyof ModalityMinutes>) => aheadOfPlan(roadmap(plan), record, "2026-11-29", except)?.modalities.map((entry) => entry.modality) ?? [];
+    expect(names(new Set())).toEqual(["run", "bike"]);
+    expect(names(new Set(["run"]))).toEqual(["bike"]);
+    expect(names(new Set(["bike"]))).toEqual(["run"]);
+    expect(names(new Set(["run", "bike"]))).toEqual([]);
+    // A modality that was not above the plan is not made so by being named.
+    expect(names(new Set(["strength"]))).toEqual(["run", "bike"]);
+  });
 });
 
 describe("what the athlete did against the roadmap", () => {
