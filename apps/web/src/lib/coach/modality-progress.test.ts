@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assembleCoachContext } from "./context";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS, effortFromExport } from "./effort-facts";
-import { modalityProgressFromExport, PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT } from "./modality-progress";
+import { fallingModalities, modalityProgressFromExport, PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT } from "./modality-progress";
 import { prepareModelPayload } from "./outbound";
 import type { RoadmapFacts } from "./roadmap-candidate";
 import { roadmapBrief, ROADMAP_SYSTEM } from "./roadmap-ask";
@@ -113,6 +113,17 @@ describe("what the coach is shown of the record beyond minutes", () => {
     expect(progressForBrief(named)).toEqual({ training: { basis: "measured", notRead: ["bench"] } });
     expect(modalityProgressFromExport({ exported_at: EXPORTED_AT })).toBeNull();
     expect(modalityProgressFromExport({ exported_at: EXPORTED_AT, ...lifts(6), training_maxes: [] })).toBeNull();
+  });
+
+  it("names the modalities whose response has fallen: steady runs or rides by efficiency and lifting by any main lift's reading, and no others", () => {
+    const trend = (modality: "run" | "bike", reading: "rising" | "falling" | "within noise") => ({ modality, measure: "metres per heartbeat, grade-adjusted" as const, recent: { sessions: 5, median: 1 }, before: { sessions: 8, median: 1 }, changePct: 0, scatterPct: 3, reading });
+    const lift = (reading: "rising" | "falling" | "within scatter") => ({ reading }) as never;
+    const some = (efficiency: ReturnType<typeof trend>[], lifts: never[]) => ({ lifts, response: { efficiency, bestEfforts: [] } });
+    expect([...fallingModalities(some([trend("run", "falling"), trend("bike", "rising")], [lift("rising")]))]).toEqual(["run"]);
+    expect([...fallingModalities(some([trend("bike", "falling")], [lift("within scatter"), lift("falling")]))].sort()).toEqual(["bike", "strength"]);
+    expect(fallingModalities(some([trend("run", "within noise")], [lift("within scatter")])).size).toBe(0);
+    expect(fallingModalities({ lifts: [], response: null }).size).toBe(0);
+    expect(fallingModalities(null).size).toBe(0);
   });
 
   it("is what the roadmap and the weekly note are told of, and shown, and the watch's effort goes only with the Garmin and health consents", () => {

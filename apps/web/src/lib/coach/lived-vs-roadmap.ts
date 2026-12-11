@@ -45,9 +45,10 @@ export type AheadOfPlan = { weeks: number; since: string; modalities: { modality
 /**
  * What the athlete has been doing above the plan, week after week: the last `AHEAD_WEEKS` complete weeks of the plan, all of them building weeks following one another, in which a modality the plan held was
  * above it by `AHEAD_SHARE` and by `AHEAD_MIN_MINUTES` in every one. Measured from their record. Null when there is none, and when the weeks are not enough, are not all building weeks or are not in the plan.
- * The weeks ahead are never raised by the application for it, which only lets them fall to what the athlete can do.
+ * The weeks ahead are never raised by the application for it, which only lets them fall to what the athlete can do. A modality in `except`, one whose response has fallen, is left out: more than the plan
+ * with a response that has fallen is not an athlete who is ahead.
  */
-export function aheadOfPlan(revision: Pick<Revision, "skeleton">, load: readonly LoadWeek[], asOf: string): AheadOfPlan | null {
+export function aheadOfPlan(revision: Pick<Revision, "skeleton">, load: readonly LoadWeek[], asOf: string, except: ReadonlySet<keyof ModalityMinutes> = new Set()): AheadOfPlan | null {
   const recent = revision.skeleton.weeks.filter((week) => addDaysISO(week.weekStart, 6) <= asOf).slice(-AHEAD_WEEKS);
   if (recent.length < AHEAD_WEEKS) return null;
   if (recent.some((week, index) => (week.kind !== "build" && week.kind !== "return") || (index > 0 && week.weekStart !== addDaysISO(recent[index - 1]!.weekStart, 7)))) return null;
@@ -55,7 +56,7 @@ export function aheadOfPlan(revision: Pick<Revision, "skeleton">, load: readonly
   const did = recent.map((week) => lived.get(week.weekStart));
   if (did.some((minutes) => minutes === undefined)) return null;
   const mean = (values: readonly number[]) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
-  const modalities = MODALITIES.flatMap((modality) => {
+  const modalities = MODALITIES.filter((modality) => !except.has(modality)).flatMap((modality) => {
     const planned = recent.map((week) => week.minutes[modality]);
     const done = did.map((minutes) => minutes![modality]);
     const ahead = planned.every((minutes, index) => minutes > 0 && done[index]! >= minutes * (1 + AHEAD_SHARE) && done[index]! - minutes >= AHEAD_MIN_MINUTES);

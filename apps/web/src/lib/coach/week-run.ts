@@ -14,6 +14,7 @@ import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
+import { fallingModalities } from "./modality-progress";
 import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief, type AnsweredChange } from "./weekly-note";
 import { runDaysOf, type KeptLayout } from "./week-layout";
 import type { WatchRecord } from "./garmin-health";
@@ -71,8 +72,9 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   // The record is whole up to the day before the day its last sync stored, which may have been part-way through that day; a week is shown only if the record covers all of it.
   const covered = input.record ? addDaysToYmd(input.record.endsOn, -1) : null;
   const account = covered === null ? whole : withoutWeeksAfter(whole, covered);
-  // What they have done above the plan, week after week, which the weeks ahead do not follow of themselves: the coach is told, and may propose raising them.
-  const aboveThePlan = aheadOfPlan(head, athlete.history, covered ?? today);
+  // What they have done above the plan, week after week, which the weeks ahead do not follow of themselves: the coach is told, and may propose raising them. A modality whose response has fallen is not offered: more is not ahead.
+  const falling = fallingModalities(athlete.progress);
+  const aboveThePlan = aheadOfPlan(head, athlete.history, covered ?? today, falling);
   // What the weeks ahead start from: the weeks the record covers. The week after the last of them, which it does not, is not read as a week in which they trained little.
   const basis = covered === null ? athlete :   athleteSkeleton(raw, state.intake, { asOf: covered, start, externalRuns });
     const patched = patchRoadmap(roadmap,  roadmapChangeOf(basis, head.id, today, { externalRuns }));
