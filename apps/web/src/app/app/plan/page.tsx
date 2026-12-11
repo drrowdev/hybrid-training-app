@@ -176,7 +176,7 @@ export default async function PlanPage({
       {sp.view === "season" ? seasonContent : <>
         <ScheduleViewToggle month={sp.view === "month"} />
         {sp.view === "month" ? <SharedTrainingMonth today={todayYmd(profileTz)} />
-          : <SharedTrainingWeek today={todayYmd(profileTz)} />}
+          : <SharedTrainingWeek today={todayYmd(profileTz)} athlete={{ userId: user.id, timeZone: profileTz }} />}
       </>}
     </div>;
   }

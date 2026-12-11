@@ -194,3 +194,12 @@ followed. The app therefore asks Garmin for activities and their laps only.
 
 *Evidence.* Unit tests: the relay is the one the environment names, with its address as an origin and path; none for a missing or short secret, a non-https address or one with a query; every request of a client goes to the relay with its secret while the credential is as it was and the secret never stands in for the key; the ray named is Garmin's and a refused secret is told from a refused key; the relay passes on a token request, a list and one activity with only the credential and `accept`, gives back status, body, content type and ray and drops the rest, answers 511 without or with a wrong secret and asks Garmin nothing, refuses other paths, look-alike paths and other methods, and answers 502 without the error; a failed sync is left alone for the longer pause and asked again after it, and one that worked for the shorter. The Worker bundles with wrangler (2.3 KiB), and run on Node against Garmin with an invalid key it answers 511 for a wrong secret and Garmin's 401 with its ray for the right one. Not verified: the Worker deployed on Cloudflare, and that Garmin answers a valid key through it from there; the hosted app.
 
+## Amendment (2026-12-11): the relay is deployed and Garmin answers through it
+
+The "Not verified" sentence above is left as it was written. What is now verified:
+
+- The Worker is deployed to the owner's own Cloudflare account. With its secret set, the token exchange, the activity list and one activity's detail made through it were each answered 200 by Garmin, observed in `wrangler tail` while the app synced because the owner opened it on 2026-12-11. Without the secret the Worker answers 511, as the unit tests say it does.
+- `GARMIN_RELAY_URL` and `GARMIN_RELAY_SECRET` are set in the Vercel production environment, and production was redeployed. The secret is not written here or in the repository.
+
+Not observed: a run of the cron's daily sync through the relay (the one watched was the sync made on opening the app), and how long Garmin goes on answering the key and the relay.
+

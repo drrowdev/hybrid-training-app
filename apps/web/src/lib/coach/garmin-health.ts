@@ -30,6 +30,23 @@ export function garminNotice(health: GarminHealth, today: string, day: (ymd: str
   return `${savedOn ? `Garmin hasn't synced since ${day(savedOn)}.` : "Garmin hasn't synced."}${tried} ${REASON[status]}`;
 }
 
+/** One line for Today: when the watch last synced, or since when it has not. `warn` is for a sync that has failed. */
+export type GarminLine = { text: string; tone: "ok" | "warn" };
+
+/**
+ * The line Today shows of the sync: when the last run went through (the time when it was today, else the day), or, when the last run failed and nothing from the watch has been stored since an earlier day, since when it has not synced.
+ * Nothing when there is no sync state, when the last run is not known, when it went through but its time is not known, and, as in {@link garminNotice}, when it failed but the watch was already stored today.
+ */
+export function garminLine(health: GarminHealth | null, today: string, labels: { day: (ymd: string) => string; time?: (iso: string) => string }): GarminLine | null {
+  if (!health || health.status === null) return null;
+  if (health.status === "ok") {
+    if (!health.triedAt || !health.triedOn) return null;
+    return { text: `Garmin synced ${health.triedOn === today && labels.time ? labels.time(health.triedAt) : labels.day(health.triedOn)}`, tone: "ok" };
+  }
+  if (health.savedOn !== null && health.savedOn >= today) return null;
+  return { text: health.savedOn ? `Garmin hasn't synced since ${labels.day(health.savedOn)}` : "Garmin hasn't synced", tone: "warn" };
+}
+
 /** The day a stamp falls on in the athlete's time zone, and its UTC day when the zone cannot be read. */
 function dayIn(stamp: string, timeZone: string): string {
   try {

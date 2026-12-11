@@ -7,6 +7,7 @@ import { loadStandaloneSwimStates } from "@/lib/swim/standalone-state";
 import { loadScheduleSessionLinks } from "@/lib/schedule/session-links";
 import { hasTemplateWorkoutTitles } from "@/lib/programs/presentation";
 import { loadTodaySwims, loadTodayWeek, plannedTodayWorkout, plannedWeekSession } from "@/lib/today/workouts";
+import { loadWeekWatch } from "@/lib/today/week-watch";
 import { TrainingMonth } from "./TrainingMonth";
 import { movePlannedSession, skipPlannedSession, unskipPlannedSession, startSessionFromPlan } from "@/lib/planner/actions";
 import { updatePlannedSessionNotes, markExternalCardioComplete } from "@/lib/sessions/actions";
@@ -32,9 +33,11 @@ export async function SharedTrainingMonth({ today }: { today: string }) {
   }} />;
 }
 
-export async function SharedTrainingWeek({ today, primaryWeek }: {
+export async function SharedTrainingWeek({ today, primaryWeek, athlete }: {
   today: string;
   primaryWeek?: ThisWeekRailProps;
+  /** Who the week is of, to list what their watch recorded in it. */
+  athlete?: { userId: string; timeZone: string };
 }) {
   const client = await createClient();
   const [snapshot, active] = await Promise.all([loadRequestTrainingSchedule(client), getActiveBlocks()]);
@@ -45,12 +48,13 @@ export async function SharedTrainingWeek({ today, primaryWeek }: {
   if (swimIds.length && !user) throw new Error("Sign in to view the swim schedule.");
   const swimStatuses = user ? Object.fromEntries([...(await loadStandaloneSwimStates(client, user.id, swimIds))]
     .map(([id, state]) => [id, state.status])) : {};
+  const watch = snapshot && athlete ? await loadWeekWatch(client, athlete.userId, { today, timeZone: athlete.timeZone }).catch(() => []) : [];
   const week = <>
     {snapshot && <TrainingWeek entries={snapshot.entries} today={today}
       sessionLinks={sessionLinks} templateBlockIds={active.filter(hasTemplateWorkoutTitles).map((block) => block.id)}
       authoredBlockIds={active.filter((block) => block.programId === "authored").map((block) => block.id)}
       programLabels={Object.fromEntries(active.map((block) => [block.id, archetypeDisplayName(block.archetype, block.notes)]))}
-      swimStatuses={swimStatuses}
+      swimStatuses={swimStatuses} watch={watch}
       primaryPreviewIds={primaryWeek?.sessions.map((session) => session.id)} />}
     {primaryWeek && <ThisWeekRail {...primaryWeek} showRail={!snapshot} />}
   </>;

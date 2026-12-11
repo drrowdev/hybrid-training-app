@@ -85,6 +85,19 @@ describe("Today workout adapters", () => {
     expect(week[1]).toMatchObject({ date: "2026-09-25", done: false, completedOn: "2026-09-24", href: "/app/sessions/logged" });
     expect(week[2]).toMatchObject({ date: "2026-09-22", done: true, href: "/app/sessions/off-plan" });
   });
+  it("marks a workout that was begun and not finished, planned or logged by the athlete, and no other", async () => {
+    vi.mocked(loadRequestTrainingSchedule).mockResolvedValue({ revision: "revision", entries: [
+      { id: "workout", source: "primary", programId: "block", date: "2026-09-25", title: "Squat", state: "started" },
+      { id: "going", source: "session", programId: null, date: "2026-09-24", title: "Mobility", state: "started" },
+      { id: "quick", source: "session", programId: null, date: "2026-09-23", title: "Quick strength", state: "completed" },
+      { id: "later", source: "primary", programId: "block", date: "2026-09-26", title: "Press", state: "scheduled" },
+    ] });
+    const week = await loadTodayWeek(client, [block], [plannedTodayWorkout(planned, [block], [])]);
+    expect(week.map((row) => [row.id, row.done, row.started ?? false])).toEqual([
+      ["workout", false, true], ["going", false, true], ["quick", true, false], ["later", false, false],
+    ]);
+    expect(week.find((row) => row.id === "going")).toMatchObject({ program: "Quick workout", href: "/app/sessions/going" });
+  });
   it("labels Friday's linked workout as program work on Saturday and retains Friday without counting it twice", async () => {
     const linked = { ...planned, weekIndex: 4, completedSessionId: "logged",
       performedDate: "2026-09-26", completedAt: "2026-09-26T12:00:00Z" };

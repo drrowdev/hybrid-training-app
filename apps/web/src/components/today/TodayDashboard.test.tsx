@@ -72,6 +72,76 @@ describe("Today presentation", () => {
     const single = renderToStaticMarkup(<TodayWeek today="2026-09-25" workouts={[lift]} multiplePrograms={false} />);
     expect(single).not.toContain("strength: ");
   });
+  it("lists the watch's workouts on their days after the planned ones, as done rows that open nothing, and a day with only those is not a rest day", () => {
+    const watch = [
+      { id: "w1", date: "2026-09-25", label: "Run", minutes: 30, kind: "running" as const },
+      { id: "w2", date: "2026-09-23", label: "Gymnastics", minutes: 60, kind: null },
+      { id: "w3", date: "2026-09-23", label: "Cycling", minutes: 95, kind: null },
+    ];
+    const html = renderToStaticMarkup(<TodayWeek today="2026-09-25" workouts={[{ ...lift, done: true, href: "/app/sessions/logged" }]} watch={watch} multiplePrograms />);
+    const day = (date: string) => html.split(`dateTime="${date}"`)[1]!.split("</li>")[0]!;
+    const friday = day("2026-09-25");
+    expect(friday).toContain("Lower B");
+    expect(friday).toContain("Run");
+    expect(friday.indexOf("Lower B")).toBeLessThan(friday.indexOf(">Run<"));
+    expect(friday).toContain(">30 min<");
+    expect(html.match(/data-testid="today-week-watch"/g)).toHaveLength(3);
+    const wednesday = day("2026-09-23");
+    expect(wednesday).not.toContain(">Rest<");
+    expect(wednesday.indexOf(">Gymnastics<")).toBeLessThan(wednesday.indexOf(">Cycling<"));
+    expect(wednesday).not.toContain("<a ");
+    expect(wednesday).not.toContain("href=");
+    expect(wednesday.match(/>Completed</g)).toHaveLength(2);
+    // A day with nothing is still a rest day, and the current day is still the one marker.
+    expect(day("2026-09-24")).toContain(">Rest<");
+    expect(html.match(/aria-current="date"/g)).toHaveLength(1);
+    expect(html.split('aria-current="date"')[1]!.split("</li>")[0]).toContain(">Run<");
+  });
+  it("changes nothing for a week with no watch workouts", () => {
+    const workouts = [{ ...lift, done: true }, swim];
+    const without = renderToStaticMarkup(<TodayWeek today="2026-09-25" workouts={workouts} multiplePrograms />);
+    expect(renderToStaticMarkup(<TodayWeek today="2026-09-25" workouts={workouts} watch={[]} multiplePrograms />)).toBe(without);
+    expect(without).not.toContain("today-week-watch");
+  });
+  it("shows a workout that was begun and not finished as in progress, without a check, and a finished one with a check only", () => {
+    const html = renderToStaticMarkup(<TodayWeek today="2026-09-25" multiplePrograms={false} workouts={[
+      { ...lift, id: "going", href: "/app/sessions/going", started: true },
+      { ...lift, id: "finished", date: "2026-09-24", href: "/app/sessions/finished", done: true, started: true },
+      { ...lift, id: "planned", date: "2026-09-26", href: "/app/sessions/start/planned" },
+    ]} />);
+    expect(html.match(/>In progress</g)).toHaveLength(1);
+    expect(html.split('dateTime="2026-09-25"')[1]!.split("</li>")[0]).toContain(">In progress<");
+    expect(html.split('dateTime="2026-09-25"')[1]!.split("</li>")[0]).not.toContain(">Completed<");
+    expect(html.match(/>Completed</g)).toHaveLength(1);
+  });
+  it("lists a workout the athlete logged themselves once, and it opens its session", () => {
+    const quick = { ...lift, id: "quick", date: "2026-09-24", title: "Quick strength", program: "Quick workout", href: "/app/sessions/quick", done: true };
+    const html = renderToStaticMarkup(<TodayWeek today="2026-09-25" workouts={[quick]} multiplePrograms={false} />);
+    expect(html.match(/>Quick strength</g)).toHaveLength(1);
+    expect(html).toContain('href="/app/sessions/quick"');
+  });
+  it("shows the week to an athlete with no program when something was done in it, and not when nothing was", () => {
+    const render = (weekWorkouts: TodayWorkout[], weekWatch: { id: string; date: string; label: string; minutes: number; kind: null }[]) => renderToStaticMarkup(
+      <TodayDashboard today="2026-09-25" workouts={[]} weekWorkouts={weekWorkouts} weekWatch={weekWatch} hasProgram={false} multiplePrograms={false} prompt={null} quickWorkout={null} />);
+    expect(render([], [])).not.toContain('data-testid="today-week-strip"');
+    expect(render([{ ...lift, done: true }], [])).toContain('data-testid="today-week-strip"');
+    expect(render([], [{ id: "w", date: "2026-09-24", label: "Run", minutes: 30, kind: null }])).toContain('data-testid="today-week-strip"');
+  });
+  it("says how the Garmin sync stands in the header, in the tone of how it stands, and nothing when there is nothing to say", () => {
+    const header = (garmin: { text: string; tone: "ok" | "warn" } | null) => renderToStaticMarkup(
+      <TodayDashboard today="2026-09-25" workouts={[lift]} weekWorkouts={[lift]} garmin={garmin} hasProgram multiplePrograms={false} prompt={null} quickWorkout={null} />);
+    const ok = header({ text: "Garmin synced 13:04", tone: "ok" });
+    expect(ok).toContain('data-testid="today-garmin-status"');
+    expect(ok).toContain('data-tone="ok"');
+    expect(ok).toContain("Garmin synced 13:04");
+    const warn = header({ text: "Garmin hasn't synced since 3 Dec", tone: "warn" });
+    expect(warn).toContain('data-tone="warn"');
+    expect(warn).toContain("Garmin hasn&#x27;t synced since 3 Dec");
+    expect(warn).toContain("Friday 25 September");
+    for (const none of [header(null), render([lift])]) expect(none).not.toContain("today-garmin-status");
+    // The line is plain text: it is not a link or a button.
+    expect(ok.split('data-testid="today-garmin-status"')[1]!.split("</p>")[0]).not.toMatch(/<(a|button)\b/);
+  });
   it("places a selected prompt above or below the workout list without duplication", () => {
     for (const placement of ["before-workouts", "after-workouts"] as const) {
       const html = renderToStaticMarkup(<TodayDashboard today="2026-09-25" workouts={[lift]} weekWorkouts={[lift]}

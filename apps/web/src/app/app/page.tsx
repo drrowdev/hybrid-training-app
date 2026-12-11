@@ -67,8 +67,10 @@ import { orderPlannedSessionsForToday } from "@/lib/sessions/today-hero";
 import { CoachTeaser } from "@/components/coach/CoachTeaser";
 import { readCoachCookies } from "@/lib/coach/coach-cookies";
 import { coachSummary } from "@/lib/coach/coach-server";
+import { garminLine, readGarminHealth } from "@/lib/coach/garmin-health";
 import { coachLabels } from "@/lib/coach/labels";
 import { teaserOf } from "@/lib/coach/page-model";
+import { loadWeekWatch } from "@/lib/today/week-watch";
 
 export default async function TodayPage() {
   const supabase = await createClient();
@@ -464,7 +466,7 @@ export default async function TodayPage() {
       : null;
 
 
-  const [plannedDaysAll, swims, limitationData] = await Promise.all([
+  const [plannedDaysAll, swims, limitationData, garminHealth, weekWatch] = await Promise.all([
     getActivePlannedDays(),
     loadTodaySwims(supabase, userId, todayIso),
     activeLimitations.length && plannedToday.some((planned) => !planned.completedAt && !planned.skippedAt)
@@ -472,6 +474,9 @@ export default async function TodayPage() {
         plannedToday.filter((planned) => !planned.completedAt && !planned.skippedAt),
         catalog, deriveLimitationsContext(activeLimitationsRaw ?? []), resolveEquipment(profile),
       ) })) : null,
+    // The sync's status and the week's watch rows are read for what they add: neither is a reason for Today not to load.
+    readGarminHealth(supabase, userId, timezone).catch(() => null),
+    loadWeekWatch(supabase, userId, { today: todayIso, timeZone: timezone }).catch(() => []),
   ]);
   const limitationResponse = limitationData?.response;
   const limitationAffected = new Set(limitationResponse
@@ -554,7 +559,8 @@ export default async function TodayPage() {
       promptPlacement = "after-workouts";
     }
   }
-  return <TodayDashboard today={todayIso} workouts={workouts} weekWorkouts={weekWorkouts}
+  return <TodayDashboard today={todayIso} workouts={workouts} weekWorkouts={weekWorkouts} weekWatch={weekWatch}
+    garmin={garminLine(garminHealth, todayIso, coachLabels(profile))}
     weekPreview={{
       sessions: plannedDaysAll.filter((planned) => planned.role !== "rest").map((planned) => plannedWeekSession(planned, activeBlocks)),
       today: todayIso, currentWeekIndex: computedWeekIndex ?? -1,
