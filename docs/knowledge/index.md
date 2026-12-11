@@ -63,6 +63,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0102: The coach answers what the athlete asks it](../adr/0102-the-coach-answers-what-the-athlete-asks-it.md)
 - [ADR 0103: The next block is concrete, what lies beyond it is an outline, and the plan rises as well as falls](../adr/0103-the-next-block-is-concrete-the-rest-an-outline.md)
 - [ADR 0104: The coach reads how the athlete responds, not only how much they did](../adr/0104-the-coach-reads-how-the-athlete-responds.md)
+- [ADR 0105: The athlete rates how hard a run or ride was, and the coach reads it](../adr/0105-the-athlete-rates-effort-and-the-coach-reads-it.md)
   records a review that answers with changes to the plan rather than a new plan,
   the comparison of planned and recorded sessions, a recovery reading from HRV,
   resting heart rate and sleep, and a versioned roadmap with a decision log. Built

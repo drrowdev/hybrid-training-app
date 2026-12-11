@@ -10,7 +10,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage } from "./CoachPage";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
-import { applyOutcomeOf, changeOutcomeOf, editOutcomeOf, outcomeOf, planTheWeek, replyOutcomeOf, SWIM_OFFER_ID, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type ChangeResult, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
+import { applyOutcomeOf, changeOutcomeOf, editOutcomeOf, effortOutcomeOf, effortRequestOf, outcomeOf, planTheWeek, replyOutcomeOf, SWIM_OFFER_ID, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type ChangeResult, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
 import type { SwimAnswer } from "@/lib/coach/swim-questions";
 import { liveThread, type LiveNotice } from "./live-thread";
 
@@ -210,6 +210,16 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     if (outcome.refresh) refresh();
   };
 
+  // A run or ride is given an effort, which its row then shows without the thread being read again, or the ones shown are put aside, which takes the card away. Resolves to whether it was saved.
+  const effort = async (body: Record<string, unknown>): Promise<boolean> => {
+    setNotice(null);
+    const answer = await post("/api/coach/effort", body);
+    const outcome = effortOutcomeOf(answer.status, answer.body);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.refresh) refresh();
+    return outcome.saved;
+  };
+
   // The coach's questions about how they swim are answered in one form: the answers are kept as their words, and the week they were asked for goes on being planned, with the swimming plan first.
   const swimAnswer = async (answer: SwimAnswer): Promise<void> => {
     setNotice(null);
@@ -264,6 +274,8 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onSwimEffort: (planId, week, rpe) => swimProgression(swimProgressionRequestOf({ action: "effort", planId, week, rpe })),
         onSwimEffortSkip: (planId, week) => swimProgression(swimProgressionRequestOf({ action: "skip", planId, week })),
         onSwimDecide: (planId, proposalId, choice) => swimProgression(swimProgressionRequestOf({ action: choice, planId, proposalId })),
+        onRateEffort: (activityId, rpe) => effort(effortRequestOf({ action: "rate", activityId, rpe })),
+        onSkipEffort: async (activityIds) => { await effort(effortRequestOf({ action: "skip", activityIds })); },
         onSwimAnswer: swimAnswer,
         onPlanSwim: planSwim,
         onDismissSuggestion: (noteId) => {

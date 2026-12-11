@@ -8,6 +8,7 @@ import { WEEK_GONE_BY } from "@/lib/coach/reply-text";
 import type { SavedWatch, StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimResultCandidate } from "@/lib/coach/swim-result-match";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
+import type { EffortAsk } from "@/lib/coach/effort-ask";
 import { SWIM_FIELD_OF, type SwimField } from "@/lib/coach/swim-questions";
 import { poolLabel, type PlanMoved } from "@/lib/coach/swim-facts";
 import { KIT_LABEL } from "@/lib/settings/swim-profile";
@@ -678,6 +679,7 @@ export type ThreadItem =
   | { kind: "swim-offer"; id: string; offer: SwimOfferView }
   | { kind: "swim-result"; id: string; result: SwimResultView }
   | { kind: "swim-progression"; id: string; progression: SwimProgressionView }
+  | { kind: "effort"; id: string; effort: EffortView }
   | { kind: "log"; id: string; log: WorkoutLogView }
   | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string; /** The coach's own words in answer to the athlete: shown with the coach beside them. */ coach?: true }
   | { kind: "off"; id: string };
@@ -995,6 +997,52 @@ export function swimResultRequestOf(ask: { action: "record"; activityId: string;
 }
 
 export type StatusTone = "ok" | "busy" | "off" | "limit";
+
+/* ─────────── the effort of a run or ride ─────────── */
+
+/** A run or ride to rate, as the card draws it: what it is in a line, and what a chip's name says the effort is for. */
+export type EffortRowView = { activityId: string; /** "Thu 10 Dec · Run · 48 min". */ label: string; /** "Thursday's run". */ name: string };
+export type EffortView = { rows: EffortRowView[] };
+
+const LONG_DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+const EFFORT_KIND: Record<EffortAsk["modality"], string> = { run: "run", bike: "ride" };
+
+/** The runs and rides to rate, in the order given, as the card draws them. Two of one kind on one day are told apart by their length. */
+export function effortView(asks: readonly EffortAsk[], day: DayLabel): EffortView {
+  const named = (ask: EffortAsk) => `${LONG_DAY_NAMES[new Date(`${ask.date}T00:00:00Z`).getUTCDay()]!}'s ${EFFORT_KIND[ask.modality]}`;
+  return {
+    rows: asks.map((ask) => {
+      const same = asks.filter((other) => named(other) === named(ask)).length > 1;
+      const kind = EFFORT_KIND[ask.modality];
+      return {
+        activityId: ask.activityId,
+        label: `${weekdayOf(ask.date)} ${day(ask.date)} \u00b7 ${kind[0]!.toUpperCase()}${kind.slice(1)} \u00b7 ${ask.minutes} min`,
+        name: same ? `${named(ask)} of ${ask.minutes} min` : named(ask),
+      };
+    }),
+  };
+}
+
+/** What the page sends for a run or ride: the effort given it, or the ones shown put aside. */
+export function effortRequestOf(ask: { action: "rate"; activityId: string; rpe: number } | { action: "skip"; activityIds: string[] }): Record<string, unknown> {
+  return { ...ask };
+}
+
+const EFFORT_FAILED = "Couldn't save that. Try again.";
+
+/** What the page does with the server's answer: a rating is shown on its row and the thread is not read again; the ones put aside leave it. */
+export function effortOutcomeOf(status: number, body: unknown): NoteOutcome & { saved: boolean } {
+  const answer = record(body);
+  const warn = (text: string): NoteOutcome & { saved: boolean } => ({ saved: false, refresh: false, notice: { tone: "warn", text } });
+  if (status === 401) return warn("Sign in again.");
+  switch (answer["kind"]) {
+    case "rated": return { saved: true, refresh: false, notice: null };
+    case "skipped": return { saved: true, refresh: true, notice: null };
+    case "changed": return { saved: false, refresh: true, notice: { tone: "warn", text: "That session changed." } };
+    case "not_set_up": return warn("The coach isn't connected.");
+    default: return warn(EFFORT_FAILED);
+  }
+}
 
 /* ─────────── what the page says of a run ─────────── */
 

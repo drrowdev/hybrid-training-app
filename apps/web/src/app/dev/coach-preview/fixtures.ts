@@ -1,9 +1,10 @@
 import type { SkeletonKind } from "@/lib/coach/progression-skeleton";
-import { aheadView, lastWeekView, seasonView, swimAskView, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type NoteView, type PreviewView, type SeasonInput, type SwimAskView, type SwimPlanView, type SwimProgressionView, type SwimResultView, type ThreadItem, type WeekLayoutView, type WorkoutLogView } from "@/components/coach/coach-view";
+import { aheadView, effortView, lastWeekView, seasonView, swimAskView, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type EffortView, type NoteView, type PreviewView, type SeasonInput, type SwimAskView, type SwimPlanView, type SwimProgressionView, type SwimResultView, type ThreadItem, type WeekLayoutView, type WorkoutLogView } from "@/components/coach/coach-view";
 import type { LastDoneMap } from "@/lib/coach/last-done";
 import type { Block } from "@/lib/coach/block";
 import type { StoredSwimPlan } from "@/lib/coach/reply-store";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
+import type { EffortAsk } from "@/lib/coach/effort-ask";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
 import type { ToldRun } from "@/lib/coach/told-runs";
 import type { KeptWhy } from "@/lib/coach/week-account";
@@ -14,7 +15,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-swim-replace", "week-block", "week-why", "week-accepted", "week-review", "swim", "swim-ask", "swim-offer", "swim-offer-kit", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "answer", "answer-near", "plan", "plan-swim", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-swim-replace", "week-block", "week-why", "week-accepted", "week-review", "swim", "swim-ask", "swim-offer", "swim-offer-kit", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "effort", "effort-one", "log", "log-saved", "answer", "answer-near", "plan", "plan-swim", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -408,6 +409,13 @@ export const swimProgressionFixtures = (): { effort: SwimProgressionView; progre
     reduce: swimProgressionView(proposal({ decision: "reduce", reasons: ["missed_sessions"], effort: { mean: 8, swims: 2 }, done: { swims: 2, planned: 3, plannedDistance: "2700 m", doneDistance: "1800 m" }, changes: [{ date: "2026-11-23", before: "900 m", after: "850 m" }, { date: "2026-11-25", before: "900 m", after: "850 m" }] }), day),
   };
 };
+
+/** The runs and rides of the last days with no effort: two runs and a ride, the newest first. `count` takes the newest of them. */
+export const effortFixture = (count = 3): EffortView => effortView(([
+  { activityId: "21000000103", date: "2026-11-23", modality: "run", minutes: 48, startedAt: "2026-11-23T06:40:00Z" },
+  { activityId: "21000000102", date: "2026-11-21", modality: "bike", minutes: 95, startedAt: "2026-11-21T08:05:00Z" },
+  { activityId: "21000000101", date: "2026-11-19", modality: "run", minutes: 31, startedAt: "2026-11-19T17:20:00Z" },
+] satisfies EffortAsk[]).slice(0, count), day);
 
 /** A workout told to the coach: equal sets, sets of one load that differ, sets of two loads, bodyweight sets with no load, a last set of a slip of the keys (1000 kg for 100), and a ride. */
 export const workoutLog: WorkoutLog = {

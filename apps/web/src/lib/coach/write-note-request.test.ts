@@ -277,6 +277,23 @@ describe("what a note is given of the conversation so far", () => {
     expect(notes.find((note) => note.summary.startsWith("Hold to 190"))!.numbersNotGiven).toContain("190");
   });
 
+  it("is given the efforts the athlete rated in the app, those put aside left out, and the note is written without them, and says so, when they cannot be read", async () => {
+    const { bodies, next, replies, deps } = await twoNotes();
+    await replies.keepEffort({ activityId: "1", rpe: 8, date: "2027-01-20", modality: "run", minutes: 50 });
+    await replies.keepEffort({ activityId: "2", rpe: null, date: "2027-01-21", modality: "run", minutes: 50 });
+    expect(await next()).toMatchObject({ status: 200, body: { kind: "written" } });
+    const weekly = (JSON.parse(bodies[1]!) as { brief: { training: { weekly: { effortRatings: { basis: string; sessions: unknown[] } } } } }).brief.training.weekly;
+    expect(weekly.effortRatings).toMatchObject({ basis: "stated", sessions: [{ date: "2027-01-20", modality: "run", minutes: 50, rpe: 8, source: "tapped" }] });
+    expect(bodies[0]).not.toContain("effortRatings");
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const down = deps("2027-02-07");
+    expect(await writeNoteRequest({ ...down, proposing: { ...down.proposing!, replies: { ...replies, effortMarks: async () => { throw new Error("database down"); } } } })).toMatchObject({ status: 200, body: { kind: "written" } });
+    expect(bodies[2]).not.toContain("effortRatings");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("coach_efforts_unread"));
+    warn.mockRestore();
+  });
+
   it("writes the note without it, and says so, when it cannot be read", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { bodies, next } = await twoNotes(async () => { throw new Error("database down"); });

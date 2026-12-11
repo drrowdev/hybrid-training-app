@@ -2,6 +2,7 @@ import type { Revision } from "./accepted-roadmap";
 import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
 import type { SyncTry } from "./garmin-health";
+import { EFFORT_RATINGS_PROMPT, type EffortRatings } from "./effort-ratings";
 import type { LayoutVsLived } from "./layout-lived";
 import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, type AheadOfPlan, type LivedAccount } from "./lived-vs-roadmap";
 import { PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
@@ -22,6 +23,7 @@ export const WEEKLY_NOTE_SYSTEM = [
   "brief.training.weekly.read, when present, is the latest of those weeks as the application has worked it out from their record and the roadmap; the minutes are measured and the ratios derived. load is its minutes against the plan (vsPlanPct, positive above), against the mean of the four weeks ending with it (vsFourWeeks: the ratio and where it sits against the range basis.load describes) and against the larger of the two weeks before it (vsLargerOfTwoBefore, with the rise a study supports as limitPct, which basis.rise describes). modalities is each one's minutes against the plan, the week before, the larger of the two before it and the rise on that. gaps are the modalities far from their plan, the biggest first, and forNextEvent marks the one the nearest event is done in, of which an event of no particular kind has none. events are the coming events with the days to each, whether it is soon, and, when its kind is known, the minutes of the work it is done in that week against the plan (a triathlon's work is its legs together, named in legs). An event with goal: true is a day they want to be ready by and not a race: never call it one. nextWeek is the first week the plan holds against what it held before and against the week gone by. The weeks ahead start from the minutes of the week they did and move toward what each phase aims for (season.phases targets), and no week rises faster than the cited limits allow on the weeks before it.",
   `brief.training.weekly.${PROGRESS_PROMPT} ${WATCH_EFFORT_PROMPT}`,
   RESPONSE_PROMPT,
+  EFFORT_RATINGS_PROMPT,
   "brief.training.weekly.aheadOfPlan, when present, is measured: in each of the last weeks complete weeks, all building weeks, the athlete's minutes in each modality listed were above the plan's, with the plan's minutes and theirs as means a week; rule says how the application decides it, and that it is a convention. A modality whose efficiency has fallen is not listed. More than the plan is what they took on and is no evidence that they are ahead: how they responded is in efficiency and the lifts. The application does not raise the weeks ahead for it: they only fall to what the athlete can do, so what they do above the plan earns nothing until you propose it. Say it in the summary in one clause, as what they did against the plan, with no verdict on how they are. Unless the weeks ahead hold less of that modality for a reason the plan states (an easier week, a taper, an event, a limit they gave, a day they cannot train), put in change a proposal to raise the weeks ahead for it towards what they now do, naming the modality and saying that it rests on the minutes they have taken on and, when efficiency is rising or within noise, on that: the athlete decides, and the application holds the rise to the cited limits. When answeredChanges shows they declined such a change and what they did since is no new reason, leave it.",
   "How they responded decides what the plan does with what they did. When the plan was met or exceeded and a modality's efficiency is falling, or its lifts are, say the figures in one clause and ask one question about what else changed in those weeks, such as heat, illness, travel, a heavy week elsewhere or how they feel; propose easing that modality only when what they told you or did since argues for it, and raise nothing in it. When efficiency is rising beyond noise and the plan was met, the weeks stay as they are: a better response is a reason to keep going, not to add. A week they did less than the plan with efficiency rising is kept and not made up. With no reading, or one within noise, the minutes are all there is to go on, and you say so when you propose anything from them.",
   `brief.training.weekly.${PROGRAM_PROMPT}`,
@@ -65,6 +67,8 @@ export type WeeklyNoteInput = {
   runs?: { source?: string; days: readonly { day: string; kind: string | null }[]; told: readonly { date: string; text: string }[] } | null;
   /** What the athlete has been doing above the plan, week after week, as the application measures it. Nothing when they have not. */
   ahead?: AheadOfPlan | null;
+  /** The efforts the athlete rated for their runs and rides, from their taps and their watch. Nothing when they have rated none. */
+  efforts?: EffortRatings | null;
 };
 
 const minutesOf = (minutes: Record<string, number>) => Object.fromEntries(MODALITIES.filter((key) => minutes[key] > 0).map((key) => [key, minutes[key]]));
@@ -104,6 +108,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(head.facts.held && Object.values(head.facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: head.facts.held } : {}),
         ...(head.unavailable.length > 0 ? { unavailable: head.unavailable } : {}),
         ...(shownProgress.training ? { progress: shownProgress.training } : {}),
+        ...(input.efforts ? { effortRatings: { basis: "stated", ...input.efforts } } : {}),
         ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
         ...(input.runs ? { runs: { setElsewhere: true, ...(input.runs.source ? { by: input.runs.source } : {}), days: input.runs.days, told: input.runs.told } } : {}),
       },

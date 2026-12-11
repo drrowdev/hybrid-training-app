@@ -6,6 +6,7 @@ import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteVi
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { storedSwimPlan } from "./swim-proposal-fixtures";
 import type { SwimResultCandidate } from "./swim-result-match";
+import type { EffortAsk } from "./effort-ask";
 import type { SwimProgressionFacts } from "./swim-progression";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
@@ -954,6 +955,38 @@ describe("the week of swims just ended, on the page", () => {
     expect(cards(page())).toEqual([]);
     expect(cards(page(null))).toEqual([]);
     expect(cards(page(facts(), { state: { roadmap: roadmap(), shared: false } }))).toEqual([]);
+  });
+});
+
+describe("the runs and rides the athlete can rate, on the page", () => {
+  const ask = (id: string, date: string, over: Partial<EffortAsk> = {}): EffortAsk => ({ activityId: id, date, modality: "run", minutes: 48, startedAt: `${date}T07:00:00Z`, ...over });
+  const page = (efforts?: EffortAsk[], over: Partial<CoachPageInput> = {}) =>
+    coachPageOf(input({ notes: [done("n1", "2027-01-17")], seen: "n1", today: "2027-01-22", ...(efforts ? { efforts } : {}), ...over }));
+  const cards = (model: ReturnType<typeof coachPageOf>) => model.thread.filter((item) => item.kind === "effort");
+
+  it("is one card for all of them, in the order given, each drawn with its day, sport and length", () => {
+    expect(cards(page([ask("2", "2027-01-21", { modality: "bike", minutes: 95 }), ask("1", "2027-01-19")]))).toEqual([
+      { kind: "effort", id: "effort", effort: { rows: [
+        { activityId: "2", label: "Thu 01-21 \u00b7 Ride \u00b7 95 min", name: "Thursday's ride" },
+        { activityId: "1", label: "Tue 01-19 \u00b7 Run \u00b7 48 min", name: "Tuesday's run" },
+      ] } },
+    ]);
+  });
+
+  it("is above the notes and below what the athlete can do with a swim, and is nothing with none to rate or with the coach off: varying only that", () => {
+    const model = page([ask("1", "2027-01-19")]);
+    expect(kinds(model)[0]).toBe("effort");
+    expect(kinds(model)).toContain("note");
+    expect(cards(page())).toEqual([]);
+    expect(cards(page([]))).toEqual([]);
+    expect(cards(page([ask("1", "2027-01-19")], { state: { roadmap: roadmap(), shared: false } }))).toEqual([]);
+    const withSwim = page([ask("1", "2027-01-19")], { swimResults: [{ activityId: "9", workoutId: "w", workoutRevision: 1, startedAt: "2027-01-20T07:00:00Z", swumOn: "2027-01-20", plannedOn: "2027-01-20", lengths: 16, metres: 400, plannedLengths: 16, timeMs: 520_000, clear: true }] });
+    expect(kinds(withSwim).slice(0, 2)).toEqual(["effort", "swim-result"]);
+  });
+
+  it("is told apart by length when two of one kind are on one day", () => {
+    const rows = (cards(page([ask("1", "2027-01-19", { minutes: 48 }), ask("2", "2027-01-19", { minutes: 31 })]))[0] as { effort: { rows: { name: string }[] } }).effort.rows;
+    expect(rows.map((row) => row.name)).toEqual(["Tuesday's run of 48 min", "Tuesday's run of 31 min"]);
   });
 });
 

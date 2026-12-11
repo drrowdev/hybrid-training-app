@@ -18,7 +18,9 @@ const MAX_DEPTH = 5;
 export const CONSENT_TOPIC = "health-consent";
 export const GARMIN_CONSENT_TOPIC = "garmin-consent";
 export const MODEL_CALL_TOPIC = "model-call";
-const INTERNAL_TOPICS: ReadonlySet<string> = new Set([CONSENT_TOPIC, GARMIN_CONSENT_TOPIC, MODEL_CALL_TOPIC]);
+/** What the app keeps of a run or ride the athlete rated or put aside. The ratings reach the coach only in the weekly note's own block, never as memory. */
+export const EFFORT_RATED_TOPIC = "effort-rated";
+const INTERNAL_TOPICS: ReadonlySet<string> = new Set([CONSENT_TOPIC, GARMIN_CONSENT_TOPIC, MODEL_CALL_TOPIC, EFFORT_RATED_TOPIC]);
 
 /** Memory topics that carry health information and so need consent; the rest of the ledger is internal or logistics. */
 export function isHealthTopic(topic: string): boolean {

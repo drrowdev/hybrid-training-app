@@ -9,7 +9,7 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, earlier, editedWorkoutLogFixture, goalPreview, noteView, previewView, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, TODAY, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, day, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, earlier, editedWorkoutLogFixture, effortFixture, goalPreview, noteView, previewView, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, TODAY, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, day, type Scenario } from "./fixtures";
 import type { OverviewModel } from "@/lib/coach/overview-model";
 import { garminNotice } from "@/lib/coach/garmin-health";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
@@ -66,6 +66,8 @@ function initial(scenario: Scenario): State {
     case "swim-effort": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().effort }], canPlanSwim: false };
     case "swim-progress": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().progress }], canPlanSwim: false };
     case "swim-hold": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().hold }], canPlanSwim: false };
+    case "effort": return { ...base, items: [{ kind: "effort", id: "effort", effort: effortFixture() }, ...readyItems(false)] };
+    case "effort-one": return { ...base, items: [{ kind: "effort", id: "effort", effort: effortFixture(1) }, ...readyItems(false)] };
     case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };
     case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
     case "answer": return { ...base, items: [{ kind: "preview", id: "preview-0", preview: goalPreview() }, { kind: "notice", id: "says-0", tone: "plain", coach: true, text: "I'd suggest 40 weeks from this week, so the April HYROX and the July ride stay first and there's a block for triathlon after the ride." }, { kind: "athlete", id: "me-0", text: "What do you recommend? I want 2 full body strength days included in the program", quote: null }, ...readyItems(false)] };
@@ -265,6 +267,11 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
         onSwimEffort: () => settleProgression("effort"),
         onSwimEffortSkip: () => settleProgression("skip"),
         onSwimDecide: (_planId, _proposalId, choice) => settleProgression(choice),
+        onRateEffort: async () => { await new Promise((resolve) => later(300, () => resolve(null))); },
+        onSkipEffort: async () => {
+          await new Promise((resolve) => later(300, () => resolve(null)));
+          setState((s) => ({ ...s, items: s.items.filter((item) => item.kind !== "effort") }));
+        },
         onSwimAnswer: () => setState((s) => ({ ...s, items: s.items.filter((item) => item.kind !== "swim-ask") })),
         onPlanSwim: planSwim,
       }}

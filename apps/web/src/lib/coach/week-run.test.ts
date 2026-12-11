@@ -159,6 +159,23 @@ describe("the weekly note: the week is carried forward by the application and th
     await week(SECOND, own);
     expect((JSON.parse(own.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: Record<string, unknown> } } }).brief.training.weekly).not.toHaveProperty("runs");
   });
+  it("gives the coach the efforts the athlete rated, on their watch and in the app, each once with where it came from, and nothing of them when none was rated", async () => {
+    const raw = syntheticExport({ asOf: SECOND }) as { garmin_activities: { started_at: string; sport: string; summary: Record<string, unknown> }[] };
+    // 13 January 2027 is a Wednesday: the watch holds a rating of 7 for the run of that day.
+    raw.garmin_activities.find((row) => row.sport === "running" && row.started_at.startsWith("2027-01-13"))!.summary["directWorkoutRpe"] = 70;
+    const tapped = (activityId: string, rpe: number | null, date: string) => ({ activityId, rpe, date, modality: "run" as const, minutes: 50, recordedAt: `${date}T20:00:00.000Z` });
+    const ask = asking();
+    await writeWeekNote({ raw, state: state(), ask, efforts: [tapped("5", 9, "2027-01-08"), tapped("6", null, "2027-01-10")] });
+    const weekly = (JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: Record<string, unknown> } } }).brief.training.weekly;
+    expect(weekly["effortRatings"]).toEqual({
+      basis: "stated",
+      sessions: [{ date: "2027-01-08", modality: "run", minutes: 50, rpe: 9, source: "tapped" }, { date: "2027-01-13", modality: "run", minutes: 40, rpe: 7, source: "watch" }],
+      byModality: [{ modality: "run", recent: { sessions: 2, median: 8 }, before: { sessions: 0, median: null } }],
+    });
+    const none = asking();
+    await week(SECOND, none);
+    expect((JSON.parse(none.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: Record<string, unknown> } } }).brief.training.weekly).not.toHaveProperty("effortRatings");
+  });
 });
 
 describe("the weekly note starts the weeks ahead in the week in progress", () => {

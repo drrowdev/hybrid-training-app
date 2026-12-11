@@ -33,6 +33,8 @@ export type CoachPageHandlers = {
   onSwimEffort?: ThreadHandlers["onSwimEffort"];
   onSwimEffortSkip?: ThreadHandlers["onSwimEffortSkip"];
   onSwimDecide?: ThreadHandlers["onSwimDecide"];
+  onRateEffort?: ThreadHandlers["onRateEffort"];
+  onSkipEffort?: ThreadHandlers["onSkipEffort"];
   onSwimAnswer?: ThreadHandlers["onSwimAnswer"];
   onPlanSwim?: ThreadHandlers["onPlanSwim"];
 };
@@ -123,7 +125,7 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
           <CoachThread
             listRef={list}
             items={thread}
-            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onAnswerLine: handlers.onSend ? onAnswerLine : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
+            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onAnswerLine: handlers.onSend ? onAnswerLine : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onRateEffort: handlers.onRateEffort, onSkipEffort: handlers.onSkipEffort, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
           />
         </div>
 

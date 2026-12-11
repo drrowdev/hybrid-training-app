@@ -405,6 +405,43 @@ test.describe("@mobile coach page", () => {
     await expect(card).toHaveCount(0, { timeout: 5_000 });
   });
 
+  test("the effort card reads on a phone: nothing runs off the side, every chip and Not now can be hit with a thumb, a tap saves on its row, and Not now sits above the composer and the tab bar", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=effort`);
+    const card = page.getByTestId("coach-effort");
+    await expect(card).toBeVisible();
+    await expect(async () => {
+      expect(await faults(page, "coach-effort")).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+    await expect(card.locator('button[aria-label^="Effort "]')).toHaveCount(30);
+
+    // The ten chips of a row are in two lines of five.
+    const [one, five, six] = await Promise.all(["1", "5", "6"].map((rpe) => card.getByTestId(`coach-effort-21000000103-${rpe}`).boundingBox()));
+    expect(Math.abs(one!.y - five!.y)).toBeLessThan(1);
+    expect(six!.y).toBeGreaterThan(one!.y + one!.height - 1);
+
+    const skip = card.getByTestId("coach-effort-skip");
+    await skip.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    await expect(async () => {
+      const bar = (await page.getByTestId("bottom-tabbar").boundingBox())!;
+      const composer = (await page.getByTestId("coach-composer").boundingBox())!;
+      const box = (await skip.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(Math.min(bar.y, composer.y));
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    }).toPass({ timeout: 5_000 });
+
+    const seven = card.getByRole("button", { name: "Effort 7 for Monday's run" });
+    await until(() => seven.click(), () => expect(card.getByTestId("coach-effort-saved")).toHaveCount(1, { timeout: 1_000 }));
+    await expect(card.getByTestId("coach-effort-saved")).toHaveText("7");
+    await expect(async () => {
+      expect(await faults(page, "coach-effort")).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+    await skip.click();
+    await expect(card).toHaveCount(0, { timeout: 5_000 });
+  });
+
   test("the block of a week reads on a phone: its weeks wrap and nothing runs off the side of the card or the page", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=week-block`);
     const block = page.getByTestId("coach-layout-block");

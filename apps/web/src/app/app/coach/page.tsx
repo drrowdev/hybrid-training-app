@@ -24,6 +24,7 @@ import { undoableSwimPlans, undoableWeeks } from "@/lib/coach/undoable";
 import { effortsAsked, swimProgressionRead } from "@/lib/coach/swim-progression-read";
 import { swimResultCandidates } from "@/lib/coach/swim-result-match";
 import { settledSwims, swimResultFacts } from "@/lib/coach/swim-result-read";
+import { askedEfforts } from "@/lib/coach/effort-read";
 import { sharedSeedCatalog } from "@/lib/coach/seed-catalog";
 import { toldRunsOf } from "@/lib/coach/told-runs";
 import { layoutConflicts, layoutFits } from "@/lib/coach/week-layout";
@@ -78,6 +79,12 @@ export default async function CoachRoute() {
       .then((read) => read?.facts ?? null)
       .catch(() => { console.error(JSON.stringify({ event: "coach_swim_progression_read_failed" })); return null; })
     : null;
+  // The runs and rides of the last days that have no effort, for the athlete to rate: read only where the coach is on, and what cannot be read is not asked about.
+  const efforts = state?.shared
+    ? await askedEfforts(supabase, user.id, today, profile?.timezone ?? "UTC", watchRulesFromIntake(state.intake), replies)
+      .then((asked) => asked ?? [])
+      .catch(() => { console.error(JSON.stringify({ event: "coach_efforts_read_failed" })); return []; })
+    : [];
   // How the Garmin sync stands, said in a line when it has failed and nothing has been stored since an earlier day. A sync state that cannot be read says nothing.
   const garmin = await readGarminHealth(supabase, user.id, profile?.timezone ?? "UTC").catch(() => null);
   // The week's layout and the swimming plan the athlete accepted can be taken back while what was written is still as it was: read from the plan and the calendar themselves, and only where writing is switched on.
@@ -132,6 +139,7 @@ export default async function CoachRoute() {
     swimPlanAvailable: process.env.SWIM_PRIVATE_COURSE_ENABLED === "true",
     swimResults,
     swimProgression,
+    efforts,
     basis: state?.roadmap ? basisOf(headOf(state.roadmap.roadmap).id, state.intake) : null,
     weekFits: (layout) => (state?.roadmap ? layoutFits(layout, headOf(state.roadmap.roadmap), state.intake, today, catalog, injuryTriggers) : true),
     weekConflicts: (layout) => (state?.roadmap ? layoutConflicts(layout, headOf(state.roadmap.roadmap), state.intake, today) : []),

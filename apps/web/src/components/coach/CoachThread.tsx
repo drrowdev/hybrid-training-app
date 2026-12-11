@@ -17,6 +17,7 @@ import { SwimOfferCard } from "./SwimOfferCard";
 import { SwimPlanCard } from "./SwimPlanCard";
 import { SwimProgressionCard } from "./SwimProgressionCard";
 import { SwimResultCard } from "./SwimResultCard";
+import { EffortCard } from "./EffortCard";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
 
@@ -42,6 +43,9 @@ export type ThreadHandlers = {
   onSwimEffort?: (planId: string, week: number, rpe: number) => void | Promise<void>;
   onSwimEffortSkip?: (planId: string, week: number) => void | Promise<void>;
   onSwimDecide?: (planId: string, proposalId: string, choice: "apply" | "keep") => void | Promise<void>;
+  /** Absent where the effort of a run or ride cannot be given. Resolves to false when it was not saved. */
+  onRateEffort?: (activityId: string, rpe: number) => boolean | void | Promise<boolean | void>;
+  onSkipEffort?: (activityIds: string[]) => void | Promise<void>;
   /** Absent where the swims cannot be written again for another pool. */
   onPlanSwim?: () => void | Promise<void>;
 };
@@ -174,6 +178,16 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
         </Row>
       );
     }
+    case "effort":
+      return (
+        <Row orb={{ state: "idle" }}>
+          <EffortCard
+            effort={item.effort}
+            {...(handlers.onRateEffort ? { onRate: handlers.onRateEffort } : {})}
+            {...(handlers.onRateEffort && handlers.onSkipEffort ? { onSkip: handlers.onSkipEffort } : {})}
+          />
+        </Row>
+      );
     case "log":
       return (
         <Row orb={{ state: "idle" }}>
