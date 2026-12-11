@@ -20,6 +20,7 @@ import { fallingModalities } from "./modality-progress";
 import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief, type AnsweredChange } from "./weekly-note";
 import { runDaysOf, type KeptLayout } from "./week-layout";
 import type { WatchRecord } from "./garmin-health";
+import { unseenWeekLine } from "./note-record";
 import { toldRunsOf } from "./told-runs";
 import { weekRead } from "./week-read";
 
@@ -124,9 +125,10 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   });
   const lastWeek = account.weeks.at(-1);
   // A week the record does not cover is said so, in place of what they did in it.
-  const unseen = whole.weeks.filter((week) => !account.weeks.some((seen) => seen.weekStart === week.weekStart)).map((week) => `Week of ${week.weekStart}: the watch's record ends on ${input.record!.endsOn}, so what they did in it is not known.`);
+  const unseen = whole.weeks.filter((week) => !account.weeks.some((seen) => seen.weekStart === week.weekStart)).map((week) => unseenWeekLine(week.weekStart, input.record!.endsOn));
   const note: StoredNote = {
     asOf: today, roadmap: { from: head.id, to: now.id }, lived: [...(account.weeks.length > 0 ? describeLived(account) : []), ...unseen],
+    ...(input.record ? { recordEnds: input.record.endsOn } : {}),
     ...(lastWeek ? { last: { weekStart: lastWeek.weekStart, rows: MODALITIES.map((modality) => ({ modality, did: lastWeek.lived[modality], planned: lastWeek.planned[modality] })) } } : {}),
     ahead,
     summary: read.note.summary, questions: read.note.questions, suggestion: read.note.suggestion, ...(read.note.change ? { change: read.note.change } : {}),

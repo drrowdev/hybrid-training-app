@@ -72,7 +72,7 @@ describe("Today presentation", () => {
     const single = renderToStaticMarkup(<TodayWeek today="2026-09-25" workouts={[lift]} multiplePrograms={false} />);
     expect(single).not.toContain("strength: ");
   });
-  it("lists the watch's workouts on their days after the planned ones, as done rows that open nothing, and a day with only those is not a rest day", () => {
+  it("lists the watch's workouts on their days after the planned ones, as done rows that open their details, and a day with only those is not a rest day", () => {
     const watch = [
       { id: "w1", date: "2026-09-25", label: "Run", minutes: 30, kind: "running" as const },
       { id: "w2", date: "2026-09-23", label: "Gymnastics", minutes: 60, kind: null },
@@ -89,8 +89,11 @@ describe("Today presentation", () => {
     const wednesday = day("2026-09-23");
     expect(wednesday).not.toContain(">Rest<");
     expect(wednesday.indexOf(">Gymnastics<")).toBeLessThan(wednesday.indexOf(">Cycling<"));
-    expect(wednesday).not.toContain("<a ");
-    expect(wednesday).not.toContain("href=");
+    // Each is a link to its details.
+    const link = (id: string) => html.match(new RegExp(`<a [^>]*href="/app/activity/${id}"[^>]*>`))?.[0] ?? "";
+    for (const id of ["w1", "w2", "w3"]) expect(link(id)).toContain('data-testid="today-week-watch"');
+    expect(link("w2")).toContain('aria-label="Open Gymnastics, Wednesday ');
+    expect(wednesday.match(/href="\/app\/activity\/w\d"/g)).toEqual(['href="/app/activity/w2"', 'href="/app/activity/w3"']);
     expect(wednesday.match(/>Completed</g)).toHaveLength(2);
     // A day with nothing is still a rest day, and the current day is still the one marker.
     expect(day("2026-09-24")).toContain(">Rest<");

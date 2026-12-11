@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
+import { unseenWeekLine } from "./note-record";
 import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_REPLY, STALE_SEASON, STALE_SWIM, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { storedSwimPlan } from "./swim-proposal-fixtures";
@@ -660,6 +661,39 @@ describe("the teaser on Today", () => {
     expect(teaserOf({ run: null, seen: null, today: "2027-01-27", labels })).toBeNull();
     expect(teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-02-02", labels })).not.toBeNull();
     expect(teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-02-03", labels })).toBeNull();
+  });
+});
+
+describe("the teaser on Today when the note was written against a record that has since moved on", () => {
+  const teaser = (savedOn: string | null, over: Partial<StoredNote>, today = "2027-01-27") =>
+    teaserOf({ run: done("c", "2027-01-26", over), seen: null, today, labels, health: { status: "ok", savedOn } });
+
+  it("is held back once the watch has stored an activity from a day after the one the note says its record ends, varying only that day", () => {
+    const written = { recordEnds: "2027-01-21" };
+    expect(teaser("2027-01-20", written)).not.toBeNull();
+    expect(teaser("2027-01-21", written)).not.toBeNull();
+    expect(teaser("2027-01-22", written)).toBeNull();
+    expect(teaser("2027-01-27", written)).toBeNull();
+    // Another record end and another day of the week than the cases above.
+    expect(teaser("2027-01-24", { recordEnds: "2027-01-23" })).toBeNull();
+    expect(teaser("2027-01-23", { recordEnds: "2027-01-23" })).not.toBeNull();
+  });
+
+  it("recognises a note kept before it carried the day, by the line it kept for the weeks the record did not cover", () => {
+    const old = { lived: [unseenWeekLine("2027-01-18", "2027-01-21")] };
+    expect(teaser("2027-01-21", old)).not.toBeNull();
+    expect(teaser("2027-01-22", old)).toBeNull();
+  });
+
+  it("is unchanged when the note names no end to the record, and when how the sync stands cannot be read", () => {
+    const plain = teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-01-27", labels });
+    expect(plain).not.toBeNull();
+    expect(teaser("2027-01-27", {})).toEqual(plain);
+    expect(teaser("2027-01-27", { lived: ["Strength: 100 of 60 planned minutes."] })).toEqual(plain);
+    const ended = done("c", "2027-01-26", { recordEnds: "2027-01-21" });
+    expect(teaserOf({ run: ended, seen: null, today: "2027-01-27", labels, health: null })).toEqual(plain);
+    expect(teaserOf({ run: ended, seen: null, today: "2027-01-27", labels })).toEqual(plain);
+    expect(teaser(null, { recordEnds: "2027-01-21" })).toEqual(plain);
   });
 });
 

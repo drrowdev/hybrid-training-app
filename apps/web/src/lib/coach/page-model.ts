@@ -5,6 +5,7 @@ import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
 import { eventName } from "./events";
 import { garminNotice, type GarminHealth } from "./garmin-health";
+import { recordEndsOf } from "./note-record";
 import type { FusedSource } from "./load-fusion";
 import { overviewOf, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
@@ -434,12 +435,21 @@ export function firstSentence(summary: string): string {
   return first.split(/(?<=[.!?])\s+/)[0] ?? first;
 }
 
-export type TeaserInput = { run: (CoachRunView & { note: StoredNote }) | null; seen: string | null; today: string; labels: CoachLabels };
+export type TeaserInput = {
+  run: (CoachRunView & { note: StoredNote }) | null; seen: string | null; today: string; labels: CoachLabels;
+  /** How the sync stands now, when it could be read. */
+  health?: GarminHealth | null;
+};
 export type TeaserModel = { eyebrow: string; text: string; questions: number; unread: boolean };
 
-/** The latest note as Today shows it, for a note from the last week: older than that it is not news. */
+/**
+ * The latest note as Today shows it, for a note from the last week: older than that it is not news. Not shown when the note was written with the watch's record ending on a day and the watch has since stored an activity from a later day:
+ * what it says of the record is out of date. The note stays on the Coach page. Unknown health, or a note that names no end, leaves the teaser as it is.
+ */
 export function teaserOf(input: TeaserInput): TeaserModel | null {
   const { run } = input;
   if (!run || run.note.asOf < addDaysToYmd(input.today, -7)) return null;
+  const ends = recordEndsOf(run.note);
+  if (ends !== null && input.health?.savedOn != null && input.health.savedOn > ends) return null;
   return { eyebrow: `Week of ${input.labels.day(weekOf(run.note))}`, text: firstSentence(run.note.summary), questions: run.note.questions.length, unread: input.seen !== run.id };
 }

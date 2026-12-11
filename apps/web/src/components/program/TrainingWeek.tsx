@@ -49,9 +49,10 @@ export function TrainingWeek({ entries, today, heading = "This week", authoredBl
               <div><strong>{programWorkoutTitle(entry.title, entry.programId !== null && templateBlockIds.includes(entry.programId))}</strong>{programLabel && <div className={styles.muted}>{programLabel}</div>}</div><span className={styles.muted}>{swimStatus && swimStatus !== "scheduled" && swimStatus !== "started" ? SWIM_TRAINING_LABEL[swimStatus] : swimStatus === "started" || entry.state === "started" ? "Resume" : entry.state === "completed" ? "Completed" : entry.state === "paused" ? "Paused" : preview ? "Preview" : "Start workout"}</span>
             </WorkoutLink>{showWorkoutEditing && entry.source === "primary" && entry.programId !== null && editableBlocks.has(entry.programId) && entry.state === "scheduled" && entry.date >= today &&
               <Link className={styles.button} aria-label={`Edit ${entry.title}`} href={`/app/program/build?edit=${entry.programId}&workout=${entry.id}`}>Edit workout</Link>}</div>;
-          })}{recorded.map((row) => <div key={`watch:${row.id}`} className={styles.weekWorkout} style={{ padding: "8px 0" }} data-testid="week-watch">
+          })}{recorded.map((row) => <Link key={`watch:${row.id}`} className={styles.weekWorkout} href={`/app/activity/${row.id}`}
+            style={{ textDecoration: "none", color: "var(--cp-text)", padding: "8px 0", minHeight: 44 }} data-testid="week-watch">
             <div><strong>{row.label}</strong><div className={styles.muted}>{row.minutes} min</div></div><span className={styles.muted}>Completed</span>
-          </div>)}</>}</div>
+          </Link>)}</>}</div>
       </div>;
     })}</div>
   </section>;
