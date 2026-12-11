@@ -6,6 +6,8 @@ import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
 import { WorkoutOptions, type WorkoutOptionsInput } from "./WorkoutOptions";
 import { SwimExercises, WorkoutExercises, type WorkoutLoadContext } from "./WorkoutExercises";
 import { ThisWeekRail, type ThisWeekRailProps } from "@/components/plan/ThisWeekRail";
+import type { GarminLine } from "@/lib/coach/garmin-health";
+import type { WeekWatchRow } from "@/lib/today/week-watch";
 import styles from "./Today.module.css";
 
 export type TodayWorkout = {
@@ -33,7 +35,13 @@ export type TodayWorkout = {
 };
 export type TodayWeekWorkout = Pick<TodayWorkout, "id" | "date" | "title" | "program" | "programId" | "kind" | "done" | "href"> & {
   completedOn?: string;
+  /** Begun and not finished. */
+  started?: boolean;
 };
+/** The watch's workouts of the week that no other row is, as Today lists them. */
+export type TodayWeekWatch = Pick<WeekWatchRow, "id" | "date" | "label" | "minutes" | "kind">;
+/** What Today says of the sync with Garmin: one line, in the tone of how it stands. */
+export type TodayGarmin = GarminLine;
 
 const colors = {
   strength: "var(--cp-accent)", running: "var(--cp-warning)",
@@ -91,8 +99,9 @@ function WorkoutCard({ workout, expanded, multiple, pinned }: {
   </section>;
 }
 
-export function TodayWeek({ today, workouts, multiplePrograms, previewIds = [] }: {
+export function TodayWeek({ today, workouts, multiplePrograms, previewIds = [], watch = [] }: {
   today: string; workouts: TodayWeekWorkout[]; multiplePrograms: boolean; previewIds?: readonly string[];
+  watch?: readonly TodayWeekWatch[];
 }) {
   const monday = mondayOfYmd(today);
   const previews = new Set(previewIds);
@@ -101,12 +110,13 @@ export function TodayWeek({ today, workouts, multiplePrograms, previewIds = [] }
     <ol className={styles.days}>{Array.from({ length: 7 }, (_, index) => {
       const date = addDaysToYmd(monday, index);
       const entries = workouts.filter((workout) => workout.date === date);
+      const recorded = watch.filter((row) => row.date === date);
       const day = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(date));
       return <li className={styles.day} key={date} aria-current={date === today ? "date" : undefined}>
         <div className={styles.dayRow}>
         <div><strong>{date === today ? "Today" : new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" }).format(new Date(date))}</strong>
           <time dateTime={date}>{new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(date))}</time></div>
-        <div className={styles.dayWorkouts}>{entries.length ? entries.map((workout) => {
+        <div className={styles.dayWorkouts}>{entries.length || recorded.length ? <>{entries.map((workout) => {
           const preview = !workout.completedOn && !workout.done && previews.has(workout.id);
           // Native anchors notify the shared drawer's hashchange listener.
           const WorkoutLink = preview ? "a" : Link;
@@ -116,18 +126,23 @@ export function TodayWeek({ today, workouts, multiplePrograms, previewIds = [] }
             <span>{workout.title}{workout.completedOn && <small className={styles.trace}>
               Done {new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
                 .format(new Date(workout.completedOn)).replace(",", "")}
-            </small>}</span>
+            </small>}{workout.started && !workout.done && <small className={styles.trace}>In progress</small>}</span>
             {workout.done && <span className={styles.done}><span aria-hidden="true">✓</span><span className={styles.sr}>Completed</span></span>}
           </WorkoutLink>;
-        }) : <span className={styles.rest}>Rest</span>}</div>
+        })}{recorded.map((row) => <div className={`${styles.dayWorkout} ${styles.recorded}`} key={`watch:${row.id}`} data-testid="today-week-watch">
+          {multiplePrograms && <span aria-hidden="true" className={styles.dot} style={row.kind ? color({ kind: row.kind }) : { "--workout-color": "var(--cp-text-muted)" } as CSSProperties} />}
+          <span>{row.label}<small className={styles.trace}>{row.minutes} min</small></span>
+          <span className={styles.done}><span aria-hidden="true">✓</span><span className={styles.sr}>Completed</span></span>
+        </div>)}</> : <span className={styles.rest}>Rest</span>}</div>
         </div>
       </li>;
     })}</ol>
   </section>;
 }
 
-export function TodayDashboard({ today, workouts, weekWorkouts, weekPreview, hasProgram, multiplePrograms, prompt, promptPlacement, quickWorkout, next }: {
+export function TodayDashboard({ today, workouts, weekWorkouts, weekWatch = [], weekPreview, garmin = null, hasProgram, multiplePrograms, prompt, promptPlacement, quickWorkout, next }: {
   today: string; workouts: TodayWorkout[]; weekWorkouts: TodayWeekWorkout[];
+  weekWatch?: readonly TodayWeekWatch[]; garmin?: TodayGarmin | null;
   hasProgram: boolean; multiplePrograms: boolean; prompt: ReactNode;
   promptPlacement?: "before-workouts" | "after-workouts";
   quickWorkout: ReactNode; next?: TodayWorkout;
@@ -139,10 +154,12 @@ export function TodayDashboard({ today, workouts, weekWorkouts, weekPreview, has
   const promptNode = prompt ? <div className={`${styles.prompt} ${promptPlacement === "before-workouts" ? styles.safety : ""}`}
     data-testid="today-prompt">{prompt}</div> : null;
   return <div className={styles.page}>
-    <header><div className={styles.date} data-testid="today-eyebrow">
+    <header><div className={styles.eyebrow}><div className={styles.date} data-testid="today-eyebrow">
       {new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })
         .format(new Date(`${today}T00:00:00Z`)).replace(",", "")}
-    </div><h1>Today</h1></header>
+    </div>{garmin && <p className={styles.sync} data-testid="today-garmin-status" data-tone={garmin.tone}>
+      <span aria-hidden="true" className={styles.syncDot} />{garmin.text}
+    </p>}</div><h1>Today</h1></header>
     <div className={styles.grid}><div className={styles.main}>
       {promptPlacement === "before-workouts" && promptNode}
       <div className={styles.workouts} data-testid={ordered.length && ordered.every((workout) => workout.done) ? "today-logged" : "today-workouts"}>
@@ -159,8 +176,8 @@ export function TodayDashboard({ today, workouts, weekWorkouts, weekPreview, has
       </div>
       {promptPlacement === "after-workouts" && promptNode}
       {quickWorkout}
-    </div>{hasProgram && <TodayWeek today={today} workouts={weekWorkouts} multiplePrograms={multiplePrograms}
-      previewIds={weekPreview?.sessions.map((session) => session.id)} />}</div>
+    </div>{(hasProgram || weekWorkouts.length > 0 || weekWatch.length > 0) && <TodayWeek today={today} workouts={weekWorkouts} multiplePrograms={multiplePrograms}
+      previewIds={weekPreview?.sessions.map((session) => session.id)} watch={weekWatch} />}</div>
     {hasProgram && weekPreview && <ThisWeekRail {...weekPreview} showRail={false} />}
     {pinned && <div className={styles.dock}><Link href={pinned.href} className="cp-btn primary"
       data-testid="today-mobile-cta" data-session-state={pinned.state}>{pinned.action}</Link></div>}

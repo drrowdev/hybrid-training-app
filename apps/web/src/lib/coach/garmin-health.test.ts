@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeClient } from "./fake-client";
-import { garminNotice, readGarminHealth, syncTry, watchRecordEnds, type GarminHealth } from "./garmin-health";
+import { garminLine, garminNotice, readGarminHealth, syncTry, watchRecordEnds, type GarminHealth } from "./garmin-health";
 
 const day = (ymd: string) => `D${ymd.slice(5)}`;
 const TODAY = "2026-12-05";
@@ -38,6 +38,54 @@ describe("what the athlete is told when Garmin has not synced", () => {
     expect(garminNotice(health(tried), TODAY, day)).toBe("Garmin hasn't synced since D12-03. Garmin couldn't be reached.");
     expect(garminNotice(health(), TODAY, day, time)).toBe("Garmin hasn't synced since D12-03. Garmin couldn't be reached.");
     expect(garminNotice(health({ ...tried, status: "ok" }), TODAY, day, time)).toBeNull();
+  });
+});
+
+describe("the line Today shows of the sync", () => {
+  const time = (iso: string) => iso.slice(11, 16);
+  const labels = { day, time };
+  const ran = { triedAt: "2026-12-05T13:04:00Z", triedOn: "2026-12-05" };
+
+  it("is the time of the last sync when it went through today, and its day when it went through earlier", () => {
+    expect(garminLine(health({ status: "ok", ...ran }), TODAY, labels)).toEqual({ text: "Garmin synced 13:04", tone: "ok" });
+    expect(garminLine(health({ status: "ok", triedAt: "2026-12-04T22:10:00Z", triedOn: "2026-12-04" }), TODAY, labels)).toEqual({ text: "Garmin synced D12-04", tone: "ok" });
+  });
+
+  it("is that Garmin has not synced since the day the watch was last stored when the last run failed, for each way it fails, and does not say why", () => {
+    for (const status of ["unavailable", "key_rejected", "key_missing", "rate_limited", "error"] as const) {
+      expect(garminLine(health({ status, ...ran }), TODAY, labels), status).toEqual({ text: "Garmin hasn't synced since D12-03", tone: "warn" });
+    }
+    expect(garminLine(health({ savedOn: "2026-12-04" }), TODAY, labels)).toEqual({ text: "Garmin hasn't synced since D12-04", tone: "warn" });
+  });
+
+  it("does not name a day when the watch has never been stored", () => {
+    expect(garminLine(health({ savedOn: null }), TODAY, labels)).toEqual({ text: "Garmin hasn't synced", tone: "warn" });
+  });
+
+  it("is nothing when there is no sync state, or the last run is not known", () => {
+    expect(garminLine(null, TODAY, labels)).toBeNull();
+    expect(garminLine(health({ status: null }), TODAY, labels)).toBeNull();
+  });
+
+  it("is nothing for a failed run when the watch was already stored today or later, as the Coach page says nothing then", () => {
+    expect(garminLine(health({ savedOn: TODAY }), TODAY, labels)).toBeNull();
+    expect(garminLine(health({ savedOn: "2026-12-06" }), TODAY, labels)).toBeNull();
+    expect(garminLine(health({ savedOn: "2026-12-04" }), TODAY, labels)).not.toBeNull();
+    expect(garminNotice(health({ savedOn: TODAY }), TODAY, day)).toBeNull();
+  });
+
+  it("is nothing for a sync that went through when when it ran is not known", () => {
+    expect(garminLine(health({ status: "ok" }), TODAY, labels)).toBeNull();
+    expect(garminLine(health({ status: "ok", triedAt: ran.triedAt }), TODAY, labels)).toBeNull();
+    expect(garminLine(health({ status: "ok", triedOn: ran.triedOn }), TODAY, labels)).toBeNull();
+  });
+
+  it("takes today as the athlete's own day: a run that was late in the evening in UTC is today's, with its time, where they live", async () => {
+    const { client } = fakeClient({ garmin_sync_state: [{ user_id: "u", last_status: "ok", last_run_at: "2026-12-10T22:30:00Z" }], garmin_activities: [] });
+    const helsinki = await readGarminHealth(client, "u", "Europe/Helsinki");
+    expect(garminLine(helsinki, "2026-12-11", { day, time: () => "00:30" })).toEqual({ text: "Garmin synced 00:30", tone: "ok" });
+    const utc = await readGarminHealth(client, "u", "UTC");
+    expect(garminLine(utc, "2026-12-11", { day, time: () => "22:30" })).toEqual({ text: "Garmin synced D12-10", tone: "ok" });
   });
 });
 

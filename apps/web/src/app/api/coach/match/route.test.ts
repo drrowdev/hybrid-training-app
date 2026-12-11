@@ -83,6 +83,31 @@ describe("POST /api/coach/match", () => {
       }
       expect(recordClearSwims).toHaveBeenCalledTimes(3);
     });
+
+    it("are said to have been asked for, and how that ended, when Garmin was asked in this request, with whatever the matching found", async () => {
+      syncOwnerGarmin.mockResolvedValueOnce({ ok: true, synced: true, ran: true });
+      expect(await post()).toEqual({ status: 200, body: { kind: "none", swims: 0, sync: "ok" }, cache: "no-store" });
+      syncOwnerGarmin.mockResolvedValueOnce({ ok: false, code: "unavailable", ran: true });
+      expect(await post()).toEqual({ status: 200, body: { kind: "none", swims: 0, sync: "failed" }, cache: "no-store" });
+      syncOwnerGarmin.mockResolvedValueOnce({ ok: true, synced: true, ran: true });
+      runMatch.mockResolvedValueOnce({ status: "matched", linked: [{ plannedId: "p1", title: "Easy ride" }], failed: 0 });
+      expect(await post()).toEqual({ status: 200, body: { kind: "matched", linked: 1, failed: 0, swims: 0, sync: "ok" }, cache: "no-store" });
+    });
+
+    it("are not said to have been asked for when a run within the gap was taken as current, whether it went through or failed, or when there was nothing to sync", async () => {
+      for (const left of [{ ok: true, synced: true }, { ok: false, code: "unavailable" }, { ok: true, synced: false }, { ok: false, code: "key_missing" }]) {
+        syncOwnerGarmin.mockResolvedValueOnce(left);
+        const answer = await post();
+        expect(answer.body, JSON.stringify(left)).toEqual({ kind: "none", swims: 0 });
+        expect(answer.body).not.toHaveProperty("sync");
+      }
+    });
+
+    it("are said to have been asked for when the rest could not be read, so that the status is shown again", async () => {
+      syncOwnerGarmin.mockResolvedValueOnce({ ok: false, code: "rate_limited", ran: true });
+      runMatch.mockResolvedValueOnce({ status: "failed" });
+      expect(await post()).toEqual({ status: 503, body: { kind: "failed", sync: "failed" }, cache: "no-store" });
+    });
   });
 
   it("runs the pass as the athlete, on their own day, and says nothing was planned", async () => {

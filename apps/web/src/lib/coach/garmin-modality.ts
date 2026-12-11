@@ -41,14 +41,20 @@ function localTime(startedAt: string, timeZone: string): { weekday: string; minu
 
 const clock = (value: string) => { const [hours, minutes] = value.split(":").map(Number); return (hours ?? 0) * 60 + (minutes ?? 0); };
 
+/** The class the athlete has said a watch activity is, by the sport and when it started; null when they have said nothing of the sport or it is not in one of its classes. */
+export function classSlotOf(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string): WatchRule["classes"][number] | null {
+  const rule = rules?.find((entry) => entry.sport === sport.toLowerCase());
+  const when = rule ? localTime(startedAt, timeZone) : null;
+  if (!rule || when === null) return null;
+  return rule.classes.find((slot) => slot.weekday === when.weekday && when.minutes >= clock(slot.from) && when.minutes <= clock(slot.to)) ?? null;
+}
+
 /** The one place a watch activity becomes a modality: the sport, and what the athlete has said about when a sport is a class. */
 export function classifyActivity(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string): GarminModality {
   const base = garminModality(sport);
   const rule = rules?.find((entry) => entry.sport === sport.toLowerCase());
   if (!rule) return base;
-  const when = localTime(startedAt, timeZone);
-  const inClass = when !== null && rule.classes.some((slot) => slot.weekday === when.weekday && when.minutes >= clock(slot.from) && when.minutes <= clock(slot.to));
-  return inClass ? "class" : rule.otherwise;
+  return classSlotOf(sport, startedAt, rules, timeZone) !== null ? "class" : rule.otherwise;
 }
 
 export const WATCH_WEEKDAYS: readonly string[] = WEEKDAYS;

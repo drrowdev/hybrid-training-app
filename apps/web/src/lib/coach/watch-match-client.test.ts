@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ASK_EVERY_MS, askWhenOpened, dueToAsk, linkedIn } from "./watch-match-client";
+import { ASK_EVERY_MS, askWhenOpened, dueToAsk, linkedIn, syncedIn } from "./watch-match-client";
 
 const memory = () => {
   const held = new Map<string, string>();
@@ -47,6 +47,23 @@ describe("what the answer says was marked done", () => {
   });
 });
 
+describe("what the answer says of the sync", () => {
+  it("is that Garmin was asked, when it went through and when it did not, with whatever else the answer says", () => {
+    expect(syncedIn({ kind: "none", swims: 0, sync: "ok" })).toBe(true);
+    expect(syncedIn({ kind: "none", swims: 0, sync: "failed" })).toBe(true);
+    expect(syncedIn({ kind: "matched", linked: 0, failed: 0, swims: 0, sync: "ok" })).toBe(true);
+    expect(syncedIn({ kind: "failed", sync: "failed" })).toBe(true);
+  });
+
+  it("is nothing when the answer does not say, and nothing for any other word", () => {
+    expect(syncedIn({ kind: "none", swims: 0 })).toBe(false);
+    for (const sync of ["skipped", "OK", "", true, 1, null, undefined, {}]) expect(syncedIn({ kind: "none", sync }), String(sync)).toBe(false);
+    expect(syncedIn(null)).toBe(false);
+    expect(syncedIn("ok")).toBe(false);
+    expect(syncedIn(undefined)).toBe(false);
+  });
+});
+
 describe("asking when the app is opened and when it is returned to", () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const setup = (answer: unknown = { kind: "matched", linked: 1, failed: 0, swims: 0 }) => {
@@ -79,6 +96,26 @@ describe("asking when the app is opened and when it is returned to", () => {
     await settle();
     expect(failing.post).toHaveBeenCalledTimes(1);
     expect(failing.show).not.toHaveBeenCalled();
+  });
+
+  it("shows the page again when the sync ran and nothing was marked done, whether it went through or failed, so that its status and the week are current", async () => {
+    for (const answer of [{ kind: "none", swims: 0, sync: "ok" }, { kind: "none", swims: 0, sync: "failed" }, { kind: "matched", linked: 0, failed: 1, swims: 0, sync: "ok" }, { kind: "failed", sync: "failed" }]) {
+      const ran = setup(answer);
+      await settle();
+      expect(ran.show, JSON.stringify(answer)).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("shows the page once, not twice, when the sync ran and something was marked done", async () => {
+    const both = setup({ kind: "matched", linked: 1, failed: 0, swims: 0, sync: "ok" });
+    await settle();
+    expect(both.show).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show the page when the sync was left alone within the gap: the answer says nothing of it", async () => {
+    const skipped = setup({ kind: "none", swims: 0 });
+    await settle();
+    expect(skipped.show).not.toHaveBeenCalled();
   });
 
   it("asks again when the app is returned to after the time between asks, and not sooner", async () => {

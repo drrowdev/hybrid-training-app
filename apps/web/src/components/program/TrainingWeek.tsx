@@ -4,11 +4,12 @@ import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
 import { SWIM_TRAINING_LABEL } from "@/lib/swim/activity-presentation";
 import { swimWorkoutHref } from "@/lib/swim/return-context";
 import { programWorkoutTitle } from "@/lib/programs/presentation";
+import type { WeekWatchRow } from "@/lib/today/week-watch";
 import styles from "./ProgramBuilder.module.css";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export function TrainingWeek({ entries, today, heading = "This week", authoredBlockId, authoredBlockIds = [], programLabels = {}, primaryPreviewIds = [], swimStatuses = {}, sessionLinks = {}, templateBlockIds = [], showWorkoutEditing = true }: {
+export function TrainingWeek({ entries, today, heading = "This week", authoredBlockId, authoredBlockIds = [], programLabels = {}, primaryPreviewIds = [], swimStatuses = {}, sessionLinks = {}, templateBlockIds = [], showWorkoutEditing = true, watch = [] }: {
   entries: TrainingCommitment[]; today: string; heading?: string; authoredBlockId?: string;
   authoredBlockIds?: readonly string[];
   programLabels?: Readonly<Record<string, string>>;
@@ -17,6 +18,8 @@ export function TrainingWeek({ entries, today, heading = "This week", authoredBl
   sessionLinks?: Readonly<Record<string, string>>;
   templateBlockIds?: readonly string[];
   showWorkoutEditing?: boolean;
+  /** The watch's workouts of the week that no entry is. */
+  watch?: readonly Pick<WeekWatchRow, "id" | "date" | "label" | "minutes">[];
 }) {
   const monday = mondayOfYmd(today);
   const previewIds = new Set(primaryPreviewIds);
@@ -27,11 +30,12 @@ export function TrainingWeek({ entries, today, heading = "This week", authoredBl
     <div className={styles.week}>{DAYS.map((day, index) => {
       const date = addDaysToYmd(monday, index);
       const workouts = entries.filter((entry) => entry.date === date && entry.state !== "rest");
+      const recorded = watch.filter((row) => row.date === date);
       const rest = entries.some((entry) => entry.date === date && entry.state === "rest");
       return <div key={date} className={styles.day}>
         <div><strong>{day}</strong><time className={styles.muted} dateTime={date}>{date.slice(8)}</time></div>
-        <div className={styles.week}>{workouts.length === 0 ? <span className={styles.muted}>{rest ? "Planned rest" : "No workout scheduled"}</span>
-          : workouts.map((entry) => {
+        <div className={styles.week}>{workouts.length === 0 && recorded.length === 0 ? <span className={styles.muted}>{rest ? "Planned rest" : "No workout scheduled"}</span>
+          : <>{workouts.map((entry) => {
             const preview = entry.source === "primary" && entry.state === "scheduled" && previewIds.has(entry.id);
             // Native hash navigation reaches the existing drawer's hashchange listener.
             const WorkoutLink = preview ? "a" : Link;
@@ -45,7 +49,9 @@ export function TrainingWeek({ entries, today, heading = "This week", authoredBl
               <div><strong>{programWorkoutTitle(entry.title, entry.programId !== null && templateBlockIds.includes(entry.programId))}</strong>{programLabel && <div className={styles.muted}>{programLabel}</div>}</div><span className={styles.muted}>{swimStatus && swimStatus !== "scheduled" && swimStatus !== "started" ? SWIM_TRAINING_LABEL[swimStatus] : swimStatus === "started" || entry.state === "started" ? "Resume" : entry.state === "completed" ? "Completed" : entry.state === "paused" ? "Paused" : preview ? "Preview" : "Start workout"}</span>
             </WorkoutLink>{showWorkoutEditing && entry.source === "primary" && entry.programId !== null && editableBlocks.has(entry.programId) && entry.state === "scheduled" && entry.date >= today &&
               <Link className={styles.button} aria-label={`Edit ${entry.title}`} href={`/app/program/build?edit=${entry.programId}&workout=${entry.id}`}>Edit workout</Link>}</div>;
-          })}</div>
+          })}{recorded.map((row) => <div key={`watch:${row.id}`} className={styles.weekWorkout} style={{ padding: "8px 0" }} data-testid="week-watch">
+            <div><strong>{row.label}</strong><div className={styles.muted}>{row.minutes} min</div></div><span className={styles.muted}>Completed</span>
+          </div>)}</>}</div>
       </div>;
     })}</div>
   </section>;

@@ -10,11 +10,13 @@ const mocks = vi.hoisted(() => ({
   load: vi.fn<() => Promise<ScheduleSnapshot | null>>(),
   active: vi.fn(async () => [{ id: "block-a", programId: "authored", archetype: null, notes: "Strength" }]),
   swim: vi.fn<() => Promise<Map<string, StandaloneSwimState>>>(async () => new Map()),
+  watch: vi.fn<(client: unknown, userId: string, input: { today: string; timeZone: string }) => Promise<unknown[]>>(async () => []),
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({})), getAuthUser: vi.fn(async () => ({ data: { user: { id: "owner" } } })),
 }));
+vi.mock("@/lib/today/week-watch", () => ({ loadWeekWatch: mocks.watch }));
 vi.mock("@/lib/swim/standalone-state", () => ({ loadStandaloneSwimStates: mocks.swim }));
 vi.mock("@/lib/schedule/storage", () => ({ loadRequestTrainingSchedule: mocks.load }));
 vi.mock("@/lib/planner/queries", () => ({
@@ -45,7 +47,41 @@ const primaryWeek: ThisWeekRailProps = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.load.mockResolvedValue(snapshot);
+  mocks.watch.mockResolvedValue([]);
   mocks.active.mockResolvedValue([{ id: "block-a", programId: "authored", archetype: null, notes: "Strength" }]);
+});
+
+describe("the watch's workouts in the schedule's week", () => {
+  const watch = [
+    { id: "w1", date: "2026-09-23", startedAt: "2026-09-23T07:00:00Z", label: "Run", minutes: 42, kind: "running" },
+    { id: "w2", date: "2026-09-22", startedAt: "2026-09-22T18:00:00Z", label: "Cycling", minutes: 95, kind: null },
+  ];
+
+  it("lists them on their days, as completed rows, with the planned and logged ones, and a day with only them is not an empty day", async () => {
+    mocks.watch.mockResolvedValue(watch);
+    const html = renderToStaticMarkup(await SharedTrainingWeek({ today: primaryWeek.today, athlete: { userId: "owner", timeZone: "Europe/Helsinki" } }));
+    expect(mocks.watch).toHaveBeenCalledWith({}, "owner", { today: primaryWeek.today, timeZone: "Europe/Helsinki" });
+    const day = (date: string) => html.split(`dateTime="${date}"`)[1]!.split("<time")[0]!.split("</section>")[0]!;
+    // Tuesday holds a planned strength session and a swim and now the ride; Wednesday only the run.
+    expect(day("2026-09-22")).toContain("Strength A");
+    expect(day("2026-09-22")).toContain(">Cycling<");
+    expect(day("2026-09-22")).toContain(">95 min<");
+    const wednesday = day("2026-09-23");
+    expect(wednesday).toContain(">Run<");
+    expect(wednesday).not.toContain("No workout scheduled");
+    expect(html.match(/data-testid="week-watch"/g)).toHaveLength(2);
+    expect(html.match(/>Strength A</g)).toHaveLength(1);
+  });
+
+  it("lists nothing, and reads nothing, for a caller that does not say whose week it is, and still shows the week when the watch cannot be read", async () => {
+    mocks.watch.mockResolvedValue(watch);
+    expect(renderToStaticMarkup(await SharedTrainingWeek({ today: primaryWeek.today }))).not.toContain("week-watch");
+    expect(mocks.watch).not.toHaveBeenCalled();
+    mocks.watch.mockRejectedValue(new Error("down"));
+    const html = renderToStaticMarkup(await SharedTrainingWeek({ today: primaryWeek.today, athlete: { userId: "owner", timeZone: "UTC" } }));
+    expect(html).toContain("Strength A");
+    expect(html).not.toContain("week-watch");
+  });
 });
 
 describe("SharedTrainingWeek", () => {

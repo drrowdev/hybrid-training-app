@@ -42,13 +42,14 @@ export async function loadTodayWeek(client: SupabaseClient, blocks: ActiveBlock[
   const links = await loadScheduleSessionLinks(client, snapshot.entries);
   const workouts = snapshot.entries.filter((entry) => entry.state !== "rest" && entry.state !== "paused").flatMap((entry): TodayWeekWorkout[] => {
     const existing = fallback.find((workout) => workout.id === entry.id);
-    if (entry.source === "swim") return existing ? [{ ...existing }] : [];
+    if (entry.source === "swim") return existing ? [{ ...existing, ...(existing.state === "started" ? { started: true } : {}) }] : [];
     const block = blocks.find((candidate) => candidate.id === entry.programId);
     return [{
       id: entry.id, date: entry.date,
       title: programWorkoutTitle(entry.title, block ? hasTemplateWorkoutTitles(block) : false),
       program: existing?.program ?? (block ? archetypeDisplayName(block.archetype, block.notes) : "Quick workout"),
       programId: entry.programId, kind: block?.programKind ?? null, done: entry.state === "completed",
+      ...(entry.state === "started" ? { started: true } : {}),
       href: entry.source === "session" ? `/app/sessions/${entry.id}` : links[entry.id]
         ? `/app/sessions/${links[entry.id]}` : existing?.href ?? `/app/sessions/start/${entry.id}`,
     }];
