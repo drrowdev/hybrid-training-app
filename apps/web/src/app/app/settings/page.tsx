@@ -12,6 +12,9 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { SettingsIcon } from "@/components/settings/SettingsIcons";
 import { swimImportStorageAvailable } from "@/lib/swim/import-storage";
 import { CoachSettings } from "@/components/coach/CoachSettings";
+import { TimeZoneSetting } from "@/components/settings/TimeZoneSetting";
+import { DEFAULT_TIME_ZONE, timeZoneOptions } from "@/lib/profile/time-zone";
+import { saveTimeZone } from "@/lib/profile/time-zone-action";
 import { monthlyCapUsd } from "@/lib/coach/app-config";
 import { coachSummary } from "@/lib/coach/coach-server";
 import { coachStore } from "@/lib/coach/coach-store";
@@ -44,6 +47,7 @@ export default async function SettingsPage() {
   // currently training the loaded path, not the skill tree.
 
   const today = todayYmd(profile?.timezone ?? "UTC");
+  const storedZone = profile?.timezone ?? DEFAULT_TIME_ZONE;
 
   // Latest bodyweight log — drives the Bodyweight hub card badge.
   const { data: latestWeight } = await supabase
@@ -109,6 +113,7 @@ export default async function SettingsPage() {
 
       {coach && <CoachSettings shared={coach.shared} spentUsd={coachSpentUsd} capUsd={monthlyCapUsd(process.env)} />}
 
+      <TimeZoneSetting stored={storedZone} zones={timeZoneOptions(storedZone)} save={saveTimeZone} />
       <div className="settings-hub-grid">
         {(importsAvailable || process.env.SWIM_IMPORT_ENABLED === "true") && (
           <SettingsHubCard href="/app/settings/swimming" icon={<SettingsIcon name="preferences" />}

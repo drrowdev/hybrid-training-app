@@ -1,0 +1,33 @@
+.card { padding: 14px 16px; }
+/* The quick search above it is an inline box on a phone, which keeps the page's own spacing from reaching this card. */
+@media (max-width: 768px) {
+  :global(.cp-mobile-only) + .card { margin-top: 24px; }
+}
+.title {
+  margin: 0 0 12px;
+  font: 600 14px var(--cp-font-sans);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--cp-border-strong);
+  border-radius: 8px;
+  background: var(--cp-surface);
+  color: var(--cp-text);
+  font: 400 14px var(--cp-font-sans);
+}
+.select:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 2px; }
+.select:disabled { opacity: 0.5; }
+.row > button { flex: none; }
+.error {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--cp-warning);
+}

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { acceptCandidate, headOf, patchRoadmap } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachState, RoadmapState } from "./coach-state";
+import { recordEndsOf } from "./note-record";
 import { CoachProviderError, type CoachResult } from "./provider";
 import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
@@ -270,6 +271,9 @@ describe("the weekly note when the watch's record ends before the week does", ()
     expect(ask.mock.calls[0]![0].system).toContain("brief.garmin.endsOn");
     expect(result.note.last).toBeUndefined();
     expect(result.note.lived).toEqual(["Week of 2027-01-18: the watch's record ends on 2027-01-21, so what they did in it is not known."]);
+    expect(result.note.recordEnds).toBe("2027-01-21");
+    // What the note keeps in words reads back as the same day, as it does for a note kept before it carried the day.
+    expect(recordEndsOf({ lived: result.note.lived })).toBe("2027-01-21");
     // The same export with a record that covers the week is the note as before: its week, its figures and nothing said of an end.
     const plainAsk = asking();
     const plain = done(await run(syntheticExport({ asOf: SECOND }), plainAsk));
@@ -277,6 +281,7 @@ describe("the weekly note when the watch's record ends before the week does", ()
     expect(brief(plainAsk).training.weekly.lived.map((entry) => entry.weekStart)).toEqual(["2027-01-18"]);
     expect(plain.note.last?.weekStart).toBe("2027-01-18");
     expect(plain.note.lived.join(" ")).not.toContain("record ends");
+    expect(plain.note).not.toHaveProperty("recordEnds");
   });
 
   it("keeps the weeks the record does cover and leaves out the first the record stops in: the week it is read from is the last that is whole", async () => {

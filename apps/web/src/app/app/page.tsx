@@ -553,7 +553,7 @@ export default async function TodayPage() {
   let promptPlacement = selectedPrompt?.placement;
   if (!selectedPrompt) {
     const coach = await coachSummary(userId);
-    const teaser = coach ? teaserOf({ run: coach.latest, seen: (await readCoachCookies()).seen, today: todayIso, labels: coachLabels(profile) }) : null;
+    const teaser = coach ? teaserOf({ run: coach.latest, seen: (await readCoachCookies()).seen, today: todayIso, labels: coachLabels(profile), health: garminHealth }) : null;
     if (teaser) {
       prompt = <CoachTeaser {...teaser} />;
       promptPlacement = "after-workouts";

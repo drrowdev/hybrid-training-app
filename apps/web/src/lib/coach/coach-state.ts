@@ -1,4 +1,5 @@
 import type { AcceptedRoadmap } from "./accepted-roadmap";
+import { isRecordDay } from "./note-record";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -37,6 +38,8 @@ export type StoredNote = {
   roadmap: { from: string; to: string };
   /** What they did against the weeks the roadmap had, in words. */
   lived: string[];
+  /** The day the watch's record ended, when Garmin could not be reached for it as the note was written. Notes kept before it was added say it only in `lived`. */
+  recordEnds?: string;
   /** The latest complete week, for the page to draw. Notes kept before it was added have none. */
   last?: NoteLastWeek;
   ahead: NoteWeek[];
@@ -60,7 +63,7 @@ export function parseStoredNote(value: unknown): StoredNote | null {
   const rows = isRow(last) && Array.isArray(last["rows"]) ? last["rows"].filter((row): row is { modality: string; did: number; planned: number } => isRow(row) && typeof row["modality"] === "string" && number(row["did"]) && number(row["planned"])) : [];
   const ahead = value["ahead"].filter((week): week is NoteWeek => isRow(week) && typeof week["weekStart"] === "string" && typeof week["kind"] === "string" && number(week["total"]) && isRow(week["minutes"]));
   const questions = value["questions"].filter((question): question is string => typeof question === "string" && question.trim() !== "");
-  const { last: _dropped, ...rest } = value;
+  const { last: _dropped, recordEnds, ...rest } = value;
   void _dropped;
-  return { ...(rest as unknown as StoredNote), ahead, questions, ...(isRow(last) && typeof last["weekStart"] === "string" && rows.length > 0 ? { last: { weekStart: last["weekStart"], rows } } : {}) };
+  return { ...(rest as unknown as StoredNote), ahead, questions, ...(isRecordDay(recordEnds) ? { recordEnds } : {}), ...(isRow(last) && typeof last["weekStart"] === "string" && rows.length > 0 ? { last: { weekStart: last["weekStart"], rows } } : {}) };
 }

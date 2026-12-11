@@ -57,7 +57,7 @@ describe("the watch's workouts in the schedule's week", () => {
     { id: "w2", date: "2026-09-22", startedAt: "2026-09-22T18:00:00Z", label: "Cycling", minutes: 95, kind: null },
   ];
 
-  it("lists them on their days, as completed rows, with the planned and logged ones, and a day with only them is not an empty day", async () => {
+  it("lists them on their days, as completed rows that open their details, with the planned and logged ones, and a day with only them is not an empty day", async () => {
     mocks.watch.mockResolvedValue(watch);
     const html = renderToStaticMarkup(await SharedTrainingWeek({ today: primaryWeek.today, athlete: { userId: "owner", timeZone: "Europe/Helsinki" } }));
     expect(mocks.watch).toHaveBeenCalledWith({}, "owner", { today: primaryWeek.today, timeZone: "Europe/Helsinki" });
@@ -71,6 +71,8 @@ describe("the watch's workouts in the schedule's week", () => {
     expect(wednesday).not.toContain("No workout scheduled");
     expect(html.match(/data-testid="week-watch"/g)).toHaveLength(2);
     expect(html.match(/>Strength A</g)).toHaveLength(1);
+    // Each is a link to its details, not text.
+    for (const id of ["w1", "w2"]) expect(html.match(new RegExp(`<a [^>]*href="/app/activity/${id}"[^>]*>`))![0]).toContain('data-testid="week-watch"');
   });
 
   it("lists nothing, and reads nothing, for a caller that does not say whose week it is, and still shows the week when the watch cannot be read", async () => {

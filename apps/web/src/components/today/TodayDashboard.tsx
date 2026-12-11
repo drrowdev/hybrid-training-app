@@ -129,11 +129,11 @@ export function TodayWeek({ today, workouts, multiplePrograms, previewIds = [], 
             </small>}{workout.started && !workout.done && <small className={styles.trace}>In progress</small>}</span>
             {workout.done && <span className={styles.done}><span aria-hidden="true">✓</span><span className={styles.sr}>Completed</span></span>}
           </WorkoutLink>;
-        })}{recorded.map((row) => <div className={`${styles.dayWorkout} ${styles.recorded}`} key={`watch:${row.id}`} data-testid="today-week-watch">
+        })}{recorded.map((row) => <Link className={styles.dayWorkout} key={`watch:${row.id}`} href={`/app/activity/${row.id}`} aria-label={`Open ${row.label}, ${day}`} data-testid="today-week-watch">
           {multiplePrograms && <span aria-hidden="true" className={styles.dot} style={row.kind ? color({ kind: row.kind }) : { "--workout-color": "var(--cp-text-muted)" } as CSSProperties} />}
           <span>{row.label}<small className={styles.trace}>{row.minutes} min</small></span>
           <span className={styles.done}><span aria-hidden="true">✓</span><span className={styles.sr}>Completed</span></span>
-        </div>)}</> : <span className={styles.rest}>Rest</span>}</div>
+        </Link>)}</> : <span className={styles.rest}>Rest</span>}</div>
         </div>
       </li>;
     })}</ol>
