@@ -312,6 +312,7 @@
   color: var(--cp-warning);
 }
 .previewFigure { margin-top: 14px; }
+.outlineAfter { margin-top: 20px; }
 .fact {
   margin-top: 12px;
   font: 500 12px var(--cp-font-mono);

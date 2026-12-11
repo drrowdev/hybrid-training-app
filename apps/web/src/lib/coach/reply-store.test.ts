@@ -169,6 +169,14 @@ describe("what the coach keeps of the conversation", () => {
     expect(read?.preview).toEqual({ ...preview, fact: null, blocked: null });
   });
 
+  it("keeps the weeks of a kept preview that are an outline as an outline, and no others", () => {
+    const row = (ahead: unknown[]) => ({ id: "p", basis: "b", status: "pending", created_at: "2026-11-01T00:00:00Z", items: [{ statementId: "s", tells: [tell], preview: { ...preview, ahead } }] });
+    const week = { weekStart: "2027-07-05", kind: "taper", total: 0, was: null, minutes: {} };
+    expect(parseProposal(row([{ ...week, outline: true }, { ...week, weekStart: "2027-07-12", outline: "yes" }, { ...week, weekStart: "2027-07-19" }]))?.preview.ahead).toEqual([
+      { ...week, outline: true }, { ...week, weekStart: "2027-07-12" }, { ...week, weekStart: "2027-07-19" },
+    ]);
+  });
+
   it("decides a proposal once, for its own athlete only", async () => {
     const { client, tables } = fakeClient();
     const mine = replyStore(client, client, A);

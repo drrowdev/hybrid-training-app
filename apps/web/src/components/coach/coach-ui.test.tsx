@@ -103,16 +103,38 @@ describe("ChangePreview", () => {
     expect(count(preview("answer"), 'data-testid="coach-week"')).toBe(0);
   });
 
-  it("captions its weeks with where they begin, and offers to answer a question it still needs answered only on a change that is open and only where the athlete can reply", () => {
+  it("offers to answer a question it still needs answered only on a change that is open and only where the athlete can reply", () => {
     const goal = goalPreview();
     const html = (status: PreviewView["status"], onAnswer?: (question: string) => void) => renderToStaticMarkup(<ChangePreview preview={{ ...goal, status }} onApply={noop} onNotNow={noop} {...(onAnswer ? { onAnswer } : {})} />);
-    expect(html("open")).toContain("Four weeks from 5 Jul");
-    expect(html("open")).not.toContain("Next four weeks");
     expect(count(html("open", noop), 'data-testid="coach-preview-answer"')).toBe(1);
     expect(html("open", noop)).toContain('aria-label="Answer: Which days can you get to the pool?"');
     expect(html("open")).not.toContain("coach-preview-answer");
     expect(html("applied", noop)).not.toContain("coach-preview-answer");
     expect(html("open", noop)).toContain("Which days can you get to the pool?");
+  });
+
+  it("draws a change that starts after the next block as an outline only: a band for each run of the same kind of week, with no bars and no minutes", () => {
+    const html = renderToStaticMarkup(<ChangePreview preview={goalPreview()} onApply={noop} onNotNow={noop} />);
+    expect(html).toContain("Outline, 5 Jul to 12 Sep");
+    expect(count(html, 'data-testid="coach-week"')).toBe(0);
+    expect(count(html, 'data-testid="coach-outline-band"')).toBe(6);
+    expect(html).toContain("Return, 4 weeks from 19 Jul");
+    // The legend says what each colour is; the bands carry no words.
+    expect(html.match(/>Return</g)).toHaveLength(1);
+    expect(html.match(/>Taper</g)).toHaveLength(1);
+    expect(html).not.toMatch(/Next (four )?weeks/);
+    expect(html).not.toMatch(/\d+ min/);
+  });
+
+  it("draws the next block as bars, captioned with where they begin, and what lies after it as an outline", () => {
+    const html = renderToStaticMarkup(<ChangePreview preview={goalPreview(true)} onApply={noop} onNotNow={noop} />);
+    expect(html).toMatch(/Six weeks from /);
+    expect(count(html, 'data-testid="coach-week"')).toBe(6);
+    expect(html).toMatch(/Outline, /);
+    expect(count(html, 'data-testid="coach-outline"')).toBe(1);
+    expect(html.indexOf("Six weeks from ")).toBeLessThan(html.indexOf("Outline, "));
+    expect(preview("travel")).toMatch(/Four weeks from /);
+    expect(preview("travel")).not.toContain('data-testid="coach-outline"');
   });
 
   it("offers Undo on a change that was applied and can be put back, and says Undone once it was, with nothing to press", () => {

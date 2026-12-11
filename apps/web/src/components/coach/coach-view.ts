@@ -76,7 +76,7 @@ export function lastWeekView(input: LastWeekInput): LastWeekView | null {
 
 /* ─────────── the weeks ahead ─────────── */
 
-export type AheadWeekInput = { weekStart: string; kind: SkeletonKind; total: number; was: number | null; minutes: Partial<Record<Modality, number>> };
+export type AheadWeekInput = { weekStart: string; kind: SkeletonKind; total: number; was: number | null; minutes: Partial<Record<Modality, number>>; /** A week beyond the next block: only what kind of week it is is drawn of it, since it is set again from what they have done when it comes up. */ outline?: true };
 export type DeltaView = { label: string; tone: "up" | "down" | "same" };
 export type AheadWeekView = {
   key: string;
@@ -90,7 +90,11 @@ export type AheadWeekView = {
   delta: DeltaView | null;
   segments: { modality: Modality; label: string; minutes: number; sharePct: number }[];
 };
-export type AheadView = { weeks: AheadWeekView[]; legend: { modality: Modality; label: string }[] };
+/** Weeks beyond the next block, as the kinds of week they come to, each as long as the weeks it holds: no minutes are drawn of them. */
+export type OutlineBandView = { key: string; kind: SkeletonKind; kindLabel: string; weeks: number; fromLabel: string };
+export type OutlineView = { bands: OutlineBandView[]; /** The kinds of week there are in it, in the order they come. */ kinds: { kind: SkeletonKind; label: string }[]; weeks: number; fromLabel: string; untilLabel: string };
+/** The weeks of a change: the next block as bars, and what lies beyond it as an outline. */
+export type AheadView = { weeks: AheadWeekView[]; legend: { modality: Modality; label: string }[]; outline: OutlineView | null };
 
 /** The change from what the week was before, as it is written: +95, −40, ±0. */
 export function deltaOf(total: number, was: number | null): DeltaView | null {
@@ -100,12 +104,25 @@ export function deltaOf(total: number, was: number | null): DeltaView | null {
   return diff > 0 ? { label: `+${diff}`, tone: "up" } : { label: `${MINUS}${Math.abs(diff)}`, tone: "down" };
 }
 
-/** The weeks as stacked bars on one scale, with the week before drawn as an outline. Null when there are no weeks. */
+/** The weeks of an outline as bands of the same kind of week, in order. */
+function outlineOf(weeks: readonly AheadWeekInput[], day: DayLabel): OutlineView | null {
+  if (weeks.length === 0) return null;
+  const bands: OutlineBandView[] = [];
+  for (const week of weeks) {
+    const last = bands.at(-1);
+    if (last && last.kind === week.kind) last.weeks += 1;
+    else bands.push({ key: week.weekStart, kind: week.kind, kindLabel: PHASE_LABEL[week.kind], weeks: 1, fromLabel: day(week.weekStart) });
+  }
+  return { bands, kinds: [...new Set(bands.map((band) => band.kind))].map((kind) => ({ kind, label: PHASE_LABEL[kind] })), weeks: weeks.length, fromLabel: day(weeks[0]!.weekStart), untilLabel: day(addDays(weeks.at(-1)!.weekStart, 6)) };
+}
+
+/** The weeks as stacked bars on one scale, with the week before drawn as an outline, and the weeks marked as an outline as bands. Null when there are no weeks. */
 export function aheadView(weeks: AheadWeekInput[], day: DayLabel): AheadView | null {
   if (weeks.length === 0) return null;
-  const scale = Math.max(1, ...weeks.flatMap((week) => (week.was === null ? [week.total] : [week.total, week.was])));
+  const near = weeks.filter((week) => !week.outline);
+  const scale = Math.max(1, ...near.flatMap((week) => (week.was === null ? [week.total] : [week.total, week.was])));
   const used = new Set<Modality>();
-  const views = weeks.map((week): AheadWeekView => {
+  const views = near.map((week): AheadWeekView => {
     const parts = MODALITIES.flatMap(({ key }) => ((week.minutes[key] ?? 0) > 0 ? [{ modality: key, minutes: week.minutes[key] ?? 0 }] : []));
     const sum = parts.reduce((total, part) => total + part.minutes, 0) || 1;
     parts.forEach((part) => used.add(part.modality));
@@ -122,7 +139,11 @@ export function aheadView(weeks: AheadWeekInput[], day: DayLabel): AheadView | n
       segments: parts.map((part) => ({ ...part, label: MODALITY_LABEL[part.modality], sharePct: round((part.minutes / sum) * 100) })),
     };
   });
-  return { weeks: views, legend: MODALITIES.filter(({ key }) => used.has(key)).map(({ key, label }) => ({ modality: key, label })) };
+  return {
+    weeks: views,
+    legend: MODALITIES.filter(({ key }) => used.has(key)).map(({ key, label }) => ({ modality: key, label })),
+    outline: outlineOf(weeks.filter((week) => week.outline), day),
+  };
 }
 
 /** "Next four weeks", for however many weeks the note carries. */
@@ -131,11 +152,14 @@ export function aheadCaption(count: number): string {
   return words[count] || `Next ${count} weeks`;
 }
 
-/** "Four weeks from 5 Jul": the weeks a change moves first, which can start months ahead and are not the next weeks. */
-export function changeCaption(count: number, from: string): string {
+/** What the bars of a change are: "Four weeks from 14 Dec", since a change can move weeks that are not the next ones. */
+export function changeCaption(view: AheadView): string {
   const words = ["", "Week of", "Two weeks from", "Three weeks from", "Four weeks from", "Five weeks from", "Six weeks from"];
-  return `${words[count] || `${count} weeks from`} ${from}`;
+  return `${words[view.weeks.length] ?? `${view.weeks.length} weeks from`} ${view.weeks[0]!.dateLabel}`;
 }
+
+/** What an outline is: "Outline, 5 Jul to 12 Sep". */
+export const outlineCaption = (outline: OutlineView): string => `Outline, ${outline.fromLabel} to ${outline.untilLabel}`;
 
 /* ─────────── the season ─────────── */
 

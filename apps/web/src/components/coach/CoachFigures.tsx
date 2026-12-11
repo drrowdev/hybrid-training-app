@@ -2,7 +2,7 @@
 
 import type { CSSProperties, ReactElement } from "react";
 import { useCountUp } from "./coach-motion";
-import type { AheadView, LastWeekView } from "./coach-view";
+import type { AheadView, LastWeekView, OutlineView } from "./coach-view";
 import styles from "./CoachFigures.module.css";
 
 const style = (vars: Record<string, string | number>): CSSProperties => vars as CSSProperties;
@@ -36,33 +36,55 @@ function WeekTotal({ value, active, delay }: { value: number; active: boolean; d
   return <span className={styles.wkTotal}>{useCountUp(value, active, delay)}</span>;
 }
 
-/** The weeks ahead as stacked bars by modality, each with its change from the week before and that week as a dashed outline. */
+/** The weeks ahead as stacked bars by modality, each with its change from the week before and that week as a dashed outline; beyond them, when there are any, the outline of the weeks after as bands of the same kind of week. */
 export function AheadBars({ view, active, showWas = true }: { view: AheadView; active: boolean; showWas?: boolean }): ReactElement {
   return (
     <>
-      <div className={styles.wks} data-active={active} style={style({ "--n": view.weeks.length })}>
-        {view.weeks.map((week, k) => (
-          <div key={week.key} className={styles.wk} data-testid="coach-week" style={style({ "--k": k, "--c": `var(--k-${week.kind})` })}>
-            <span className={styles.wkKind}>{week.kindLabel}</span>
-            <div className={styles.wkArea}>
-              {showWas && week.wasPct !== null && <div className={styles.was} data-testid="coach-was" style={style({ "--was": week.wasPct })} />}
-              <div className={styles.stack} style={style({ "--h": week.heightPct })}>
-                {week.segments.map((segment) => (
-                  <i key={segment.modality} className={styles.seg} style={style({ "--v": segment.sharePct, "--c": modalityColour(segment.modality) })} />
-                ))}
+      {view.weeks.length > 0 && (
+        <>
+          <div className={styles.wks} data-active={active} style={style({ "--n": view.weeks.length })}>
+            {view.weeks.map((week, k) => (
+              <div key={week.key} className={styles.wk} data-testid="coach-week" style={style({ "--k": k, "--c": `var(--k-${week.kind})` })}>
+                <span className={styles.wkKind}>{week.kindLabel}</span>
+                <div className={styles.wkArea}>
+                  {showWas && week.wasPct !== null && <div className={styles.was} data-testid="coach-was" style={style({ "--was": week.wasPct })} />}
+                  <div className={styles.stack} style={style({ "--h": week.heightPct })}>
+                    {week.segments.map((segment) => (
+                      <i key={segment.modality} className={styles.seg} style={style({ "--v": segment.sharePct, "--c": modalityColour(segment.modality) })} />
+                    ))}
+                  </div>
+                </div>
+                <WeekTotal value={week.total} active={active} delay={200 + k * 110} />
+                <span className={styles.delta} data-tone={week.delta?.tone}>{week.delta?.label}</span>
+                <span className={styles.wkDate}>{week.dateLabel}</span>
               </div>
-            </div>
-            <WeekTotal value={week.total} active={active} delay={200 + k * 110} />
-            <span className={styles.delta} data-tone={week.delta?.tone}>{week.delta?.label}</span>
-            <span className={styles.wkDate}>{week.dateLabel}</span>
+            ))}
           </div>
+          <div className={styles.mods}>
+            {view.legend.map((entry) => (
+              <span key={entry.modality} style={style({ "--c": modalityColour(entry.modality) })}><i />{entry.label}</span>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/** The weeks beyond the next block as bands, one for each run of the same kind of week and as long as the weeks it holds: what kind of week comes and for how long, and nothing of its minutes. The legend says what each colour is, and a band says what it is, and from when, when it is pressed or hovered. */
+export function OutlineBands({ outline }: { outline: OutlineView }): ReactElement {
+  return (
+    <div className={styles.outline} data-testid="coach-outline">
+      <div className={styles.bands} style={style({ "--n": outline.weeks })}>
+        {outline.bands.map((band) => (
+          <i key={band.key} className={styles.band} data-testid="coach-outline-band" style={style({ "--w": band.weeks, "--c": `var(--k-${band.kind})` })} title={`${band.kindLabel}, ${band.weeks} ${band.weeks === 1 ? "week" : "weeks"} from ${band.fromLabel}`} role="img" aria-label={`${band.kindLabel}, ${band.weeks} ${band.weeks === 1 ? "week" : "weeks"} from ${band.fromLabel}`} />
         ))}
       </div>
       <div className={styles.mods}>
-        {view.legend.map((entry) => (
-          <span key={entry.modality} style={style({ "--c": modalityColour(entry.modality) })}><i />{entry.label}</span>
+        {outline.kinds.map((entry) => (
+          <span key={entry.kind} style={style({ "--c": `var(--k-${entry.kind})` })}><i className={styles.kindSwatch} />{entry.label}</span>
         ))}
       </div>
-    </>
+    </div>
   );
 }

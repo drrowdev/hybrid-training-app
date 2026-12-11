@@ -4,7 +4,8 @@ import { headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
 import type { CoachState } from "./coach-state";
 import { CoachProviderError, type CoachResult } from "./provider";
-import { applyReply, basisOf, consider, NO_EVENT, NOT_ENOUGH_TRAINING, readReply, REDRAW_FAILED, toldFacts } from "./reply";
+import { aheadOf, applyReply, basisOf, consider, MAX_SHOWN_WEEKS, NO_EVENT, NOT_ENOUGH_TRAINING, readReply, REDRAW_FAILED, toldFacts } from "./reply";
+import { MAX_BLOCK_WEEKS } from "./block";
 import { AS_OF, events, hyroxRedraw, intake, intakeOf, moveHyrox, raw, REASON, roadmap, roadmapFor, unusableRedraws, weeks } from "./reply-fixtures";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
@@ -279,6 +280,28 @@ describe("the season drawn again for an event that moved", () => {
     expect(considered.scope).toBe(`${moved.length} weeks change, through ${addDaysToYmd(moved.at(-1)!.weekStart, 6)}.`);
     expect(considered.ahead[0]!.weekStart).toBe(moved[0]!.weekStart);
     expect(considered.ahead.some((week) => week.was !== week.total)).toBe(true);
+    // The next block is shown as it is, from the first week the change moves, and the weeks after the block as an outline; no more than the most are shown, and a week is in the outline exactly when it is past the block.
+    const blockEnd = addDaysToYmd(head.facts.start, MAX_BLOCK_WEEKS * 7);
+    expect(considered.ahead.length).toBeLessThanOrEqual(MAX_SHOWN_WEEKS);
+    for (const week of considered.ahead) expect(week.outline === true, week.weekStart).toBe(week.weekStart >= blockEnd);
+    expect(considered.ahead.some((week) => week.outline)).toBe(moved.at(-1)!.weekStart >= blockEnd);
+  });
+
+  it("shows the next block as bars from the first week a change moves, the weeks after it as an outline, and a change that starts after the block as an outline only", () => {
+    const head = headOf(roadmap.roadmap);
+    const current = head.skeleton.weeks[0]!.weekStart;
+    const at = (index: number) => head.skeleton.weeks[index]!.weekStart;
+    const shape = (first: number, last: number | undefined) => aheadOf(head, head, at(first), last === undefined ? undefined : at(last), current).map((week) => [week.weekStart, week.outline === true] as const);
+    // Four weeks at least, inside the block.
+    expect(shape(2, undefined)).toEqual([2, 3, 4, 5].map((index) => [at(index), false]));
+    // The block ends six weeks after the current week: what lies past it is the outline, through the last week that moves.
+    expect(shape(4, 12)).toEqual([[at(4), false], [at(5), false], ...[6, 7, 8, 9, 10, 11, 12].map((index) => [at(index), true] as const)]);
+    // A change that starts after the block has no bars.
+    expect(shape(8, 14)).toEqual([8, 9, 10, 11, 12, 13, 14].map((index) => [at(index), true]));
+    // And never more than the most, with no minutes kept of a week in the outline.
+    const long = aheadOf(head, head, at(8), addDaysToYmd(at(8), 400 * 7), current);
+    expect(long.length).toBeLessThanOrEqual(MAX_SHOWN_WEEKS);
+    for (const week of long) expect(week).toMatchObject({ outline: true, total: 0, was: null, minutes: {} });
   });
 
   it("is blocked as the season could not be redrawn, and is still paid for, when the coach's answer cannot be used", async () => {

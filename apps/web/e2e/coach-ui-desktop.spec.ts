@@ -397,14 +397,23 @@ test.describe("@desktop coach page", () => {
     await expect(page.locator('[data-tone="warn"]')).toHaveCount(0);
   });
 
-  test("a question on a change has an Answer button that quotes it in the field, and the weeks say where they begin", async ({ page }) => {
+  test("a question on a change has an Answer button that quotes it in the field, and a change that starts later is an outline", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=answer`);
     const card = page.getByTestId("coach-preview");
-    await expect(card).toContainText("Four weeks from 5 Jul");
-    await expect(card).not.toContainText("Next four weeks");
+    await expect(card).toContainText("Outline, 5 Jul to 12 Sep");
+    await expect(card.getByTestId("coach-week")).toHaveCount(0);
+    await expect(card.getByTestId("coach-outline-band").first()).toBeVisible();
     await card.getByTestId("coach-preview-answer").click();
     await expect(page.getByTestId("coach-quote")).toContainText("Which days can you get to the pool?");
     await expect(page.getByPlaceholder("Your answer")).toBeFocused();
+  });
+
+  test("a change that reaches the next block shows it as bars and what lies after it as an outline", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=answer-near`);
+    const card = page.getByTestId("coach-preview");
+    await expect(card.getByTestId("coach-week")).toHaveCount(6);
+    await expect(card).toContainText("Six weeks from");
+    await expect(card.getByTestId("coach-outline")).toBeVisible();
   });
 
   test("the questions about how they swim are one form: nothing is sent until each has an answer, and sending takes the card away", async ({ page }) => {

@@ -179,7 +179,7 @@ function weekOf(value: unknown): NonNullable<PreviewRecord["ahead"]>[number] | n
   const kinds = ["build", "deload", "taper", "recovery", "return"];
   if (!kinds.includes(value["kind"])) return null;
   const minutes = Object.fromEntries(Object.entries(value["minutes"]).filter(([, amount]) => typeof amount === "number" && Number.isFinite(amount)));
-  return { weekStart: value["weekStart"], kind: value["kind"] as "build", total: value["total"], was: typeof value["was"] === "number" ? value["was"] : null, minutes };
+  return { weekStart: value["weekStart"], kind: value["kind"] as "build", total: value["total"], was: typeof value["was"] === "number" ? value["was"] : null, minutes, ...(value["outline"] === true ? { outline: true as const } : {}) };
 }
 
 /** A kept preview read back, or null when it is not one: a row that is damaged is left out of the conversation and never drawn. */

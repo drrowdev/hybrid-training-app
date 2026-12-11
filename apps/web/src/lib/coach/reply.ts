@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addDaysToYmd } from "../dates";
+import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { AheadWeekInput } from "@/components/coach/coach-view";
 import { headOf, patchRoadmap, reviseRoadmap, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
@@ -27,6 +27,7 @@ import { verifySwimFacts } from "./swim-facts-tell";
 import { focusFromIntake, unbuiltFocus } from "./focus";
 import type { EarlierWords } from "./earlier";
 import { NOTE_WEEKS, type Ask } from "./week-run";
+import { MAX_BLOCK_WEEKS } from "./block";
 
 type Row = Record<string, unknown>;
 
@@ -137,14 +138,31 @@ const weeksDigest = (now: Revision, from: string): string => stableId(now.skelet
 
 const minutesOf = (minutes: Record<string, number>): Record<string, number> => Object.fromEntries(MODALITIES.filter((key) => minutes[key]! > 0).map((key) => [key, minutes[key]!]));
 
-/** The next weeks as they are in `now` against what they were in `head`, from `start`. */
-export function aheadOf(head: Revision, now: Revision, start: string): AheadWeekInput[] {
-  return Array.from({ length: NOTE_WEEKS }, (_, index) => addDaysToYmd(start, index * 7)).flatMap((weekStart) => {
-    const is = now.skeleton.weeks.find((week) => week.weekStart === weekStart);
+/** The most weeks of a change that are shown: the next block as bars and, after it, the kind of each week up to this many weeks, which is a year. */
+export const MAX_SHOWN_WEEKS = 60;
+
+/**
+ * The weeks of a change as they are in `now` against what they were in `head`. The weeks of the next block (`MAX_BLOCK_WEEKS` from `current`, the athlete's week now) are shown as they are, from `first`, the first week
+ * the change moves: at least `NOTE_WEEKS` of them where the block has that many left, and through `last`, the last week the change moves. The weeks after the block are an outline, since a week that far ahead
+ * is set again from what the athlete has done by the time it comes up: all that is kept of such a week is what kind of week it is, and none of its minutes. A change that starts after the block has nothing but an outline.
+ */
+export function aheadOf(head: Revision, now: Revision, first: string, last: string | undefined, current: string): AheadWeekInput[] {
+  const blockEnd = addDaysToYmd(current, MAX_BLOCK_WEEKS * 7);
+  const weeksIn = (from: string, until: string): number => Math.floor(daysBetweenYmd(from, until) / 7) + 1;
+  const near = first < blockEnd ? Math.min(Math.floor(daysBetweenYmd(first, blockEnd) / 7), Math.max(NOTE_WEEKS, last && last >= first ? weeksIn(first, last) : 0)) : 0;
+  const outlineFrom = first < blockEnd ? blockEnd : first;
+  const outline = last && last >= outlineFrom ? Math.min(MAX_SHOWN_WEEKS, weeksIn(outlineFrom, last)) : 0;
+  const week = (weekStart: string, far: boolean): AheadWeekInput[] => {
+    const is = now.skeleton.weeks.find((entry) => entry.weekStart === weekStart);
     if (!is) return [];
-    const was = head.skeleton.weeks.find((week) => week.weekStart === weekStart);
+    if (far) return [{ weekStart, kind: is.kind, total: 0, was: null, minutes: {}, outline: true }];
+    const was = head.skeleton.weeks.find((entry) => entry.weekStart === weekStart);
     return [{ weekStart, kind: is.kind, total: is.total, was: was ? was.total : null, minutes: minutesOf(is.minutes) }];
-  });
+  };
+  return [
+    ...Array.from({ length: near }, (_, index) => addDaysToYmd(first, index * 7)).flatMap((weekStart) => week(weekStart, false)),
+    ...Array.from({ length: outline }, (_, index) => addDaysToYmd(outlineFrom, index * 7)).flatMap((weekStart) => week(weekStart, true)),
+  ];
 }
 
 /**
@@ -208,7 +226,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
     const now = headOf(patched.roadmap);
-    return { ...intakeOnly, effect: "revision", revised: { ...roadmap, roadmap: patched.roadmap }, ahead: aheadOf(head, now, after.start) };
+    return { ...intakeOnly, effect: "revision", revised: { ...roadmap, roadmap: patched.roadmap }, ahead: aheadOf(head, now, after.start, weekChanges(head.skeleton, now.skeleton, after.start).at(-1)?.weekStart, after.start) };
   }
   if (patched.reason === "unchanged") return intakeOnly;
   if (patched.reason !== "needs-candidate") return blocked(NOT_HELD, warnings);
@@ -226,11 +244,12 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   if (!drawn.committed) return blocked(drawn.detail.some((reason) => CHECK_REASON.test(reason)) ? NOT_HELD : REDRAW_FAILED, warnings);
   if (drawn.duplicate) return intakeOnly;
   const now = headOf(drawn.roadmap);
-  // The weeks shown are the first that the new season moves: an event moves weeks months ahead, and the weeks next to come are then as they were. The first week is read against the season as it was and as
+  // The weeks shown are the whole stretch the new season moves, from the first week it moves: an event moves weeks months ahead, and the weeks next to come are then as they were. The first week is read against the season as it was and as
   // it would be, and not against the weeks code builds, which are not the weeks the athlete would have.
-  const shown = weekChanges(head.skeleton, now.skeleton, head.facts.start)[0]?.weekStart ?? after.start;
+  const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
+  const shown = moved[0]?.weekStart ?? after.start;
   return {
-    ...intakeOnly, effect: "revision", warnings: [...warningsOf(compareSkeletons(head.skeleton, now.skeleton)), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown),
+    ...intakeOnly, effect: "revision", warnings: [...warningsOf(compareSkeletons(head.skeleton, now.skeleton)), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
     reasons: redraw.candidate.tradeoffs ?? [], scope: scopeLine(head, now), digest: weeksDigest(now, shown),
   };
 }

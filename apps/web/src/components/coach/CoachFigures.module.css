@@ -78,7 +78,7 @@
 .wks {
   display: grid;
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 .wk {
   display: grid;
@@ -117,6 +117,24 @@
   animation: growy 0.8s var(--coach-ease) forwards;
   animation-delay: calc(var(--k) * 110ms + 0.2s);
 }
+/* The weeks beyond the next block: a band for each run of the same kind of week, as long as the weeks it holds. */
+.outline { margin-top: 14px; }
+.bands {
+  display: flex;
+  gap: 3px;
+}
+.band {
+  display: block;
+  flex: var(--w) 1 0;
+  min-width: 0;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--c);
+}
+.mods .kindSwatch {
+  width: 12px;
+  height: 3px;
+}
 .seg {
   flex: none;
   background: var(--c);
@@ -150,6 +168,7 @@
 .wkDate {
   font: 500 11px var(--cp-font-mono);
   color: var(--cp-text-muted);
+  white-space: nowrap;
 }
 .mods {
   display: flex;

@@ -31,6 +31,39 @@ export function livedAgainstRoadmap(revision: Pick<Revision, "skeleton" | "facts
 
 const LABEL: Record<keyof ModalityMinutes, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "mobility", bike: "cycling" };
 
+/**
+ * How many complete weeks in a row, how far above the plan and by how many minutes a modality has to be before it is said to be ahead of the plan. Heuristic, no source: a convention, which
+ * the coach is told is one, and which a week of rest, a taper or an easy week breaks, since an athlete who does what they like in an easy week is not ahead of the plan.
+ */
+export const AHEAD_WEEKS = 3;
+export const AHEAD_SHARE = 0.15;
+export const AHEAD_MIN_MINUTES = 20;
+
+/** The modalities the athlete has done more of than the plan had in each of the last `weeks` complete weeks, with the plan's minutes a week and theirs, as means. */
+export type AheadOfPlan = { weeks: number; since: string; modalities: { modality: keyof ModalityMinutes; planned: number; did: number }[] };
+
+/**
+ * What the athlete has been doing above the plan, week after week: the last `AHEAD_WEEKS` complete weeks of the plan, all of them building weeks following one another, in which a modality the plan held was
+ * above it by `AHEAD_SHARE` and by `AHEAD_MIN_MINUTES` in every one. Measured from their record. Null when there is none, and when the weeks are not enough, are not all building weeks or are not in the plan.
+ * The weeks ahead are never raised by the application for it, which only lets them fall to what the athlete can do.
+ */
+export function aheadOfPlan(revision: Pick<Revision, "skeleton">, load: readonly LoadWeek[], asOf: string): AheadOfPlan | null {
+  const recent = revision.skeleton.weeks.filter((week) => addDaysISO(week.weekStart, 6) <= asOf).slice(-AHEAD_WEEKS);
+  if (recent.length < AHEAD_WEEKS) return null;
+  if (recent.some((week, index) => (week.kind !== "build" && week.kind !== "return") || (index > 0 && week.weekStart !== addDaysISO(recent[index - 1]!.weekStart, 7)))) return null;
+  const lived = new Map(datedWeeksByModality(load, asOf).map((week) => [week.weekStart, week.minutes]));
+  const did = recent.map((week) => lived.get(week.weekStart));
+  if (did.some((minutes) => minutes === undefined)) return null;
+  const mean = (values: readonly number[]) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+  const modalities = MODALITIES.flatMap((modality) => {
+    const planned = recent.map((week) => week.minutes[modality]);
+    const done = did.map((minutes) => minutes![modality]);
+    const ahead = planned.every((minutes, index) => minutes > 0 && done[index]! >= minutes * (1 + AHEAD_SHARE) && done[index]! - minutes >= AHEAD_MIN_MINUTES);
+    return ahead ? [{ modality, planned: mean(planned), did: mean(done) }] : [];
+  });
+  return modalities.length > 0 ? { weeks: AHEAD_WEEKS, since: recent[0]!.weekStart, modalities } : null;
+}
+
 /** The account as lines for the athlete: each week, what was planned and what they did, and the modalities that differ. */
 export function describeLived(account: LivedAccount): string[] {
   if (account.weeks.length === 0) return ["No complete week of the plan has gone by yet."];
