@@ -139,9 +139,39 @@ describe("the weekly note", () => {
     expect(JSON.stringify(shown)).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
+  it("tells the coach the efforts the athlete rated, from their watch and their taps, as what they stated, within each modality, and nothing when there are none", () => {
+    const efforts = {
+      sessions: [
+        { date: "2026-12-03", modality: "run" as const, minutes: 50, rpe: 5, source: "watch" as const },
+        { date: "2027-01-12", modality: "run" as const, minutes: 48, rpe: 8, source: "tapped" as const },
+      ],
+      byModality: [{ modality: "run" as const, recent: { sessions: 4, median: 8 }, before: { sessions: 5, median: 5 } }],
+    };
+    const shown = weeklyNoteBrief({ before, head, lived, efforts });
+    expect((shown.training as { weekly: Record<string, unknown> }).weekly["effortRatings"]).toEqual({ basis: "stated", ...efforts });
+    expect(shown).not.toHaveProperty("health");
+    expect(shown).not.toHaveProperty("garmin");
+    expect(brief()).not.toHaveProperty("effortRatings");
+    expect(weeklyNoteBrief({ before, head, lived, efforts: null }).training).not.toHaveProperty("weekly.effortRatings");
+    expect(JSON.stringify(shown)).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
+    // One rating moved and nothing else: only what the brief says of the ratings changes.
+    const moved = { ...efforts, sessions: [efforts.sessions[0]!, { ...efforts.sessions[1]!, rpe: 6 }] };
+    const other = weeklyNoteBrief({ before, head, lived, efforts: moved });
+    expect(JSON.stringify(other)).not.toEqual(JSON.stringify(shown));
+    expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, efforts: { ...moved, sessions: efforts.sessions } }))).toEqual(JSON.stringify(shown));
+    // What the coach is told: the ratings are the athlete's own and are compared within a modality; higher beside falling efficiency is a question and not a verdict.
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.training\.weekly\.effortRatings, when present, is stated by the athlete/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/source \(watch, the rating they gave on their watch, or tapped, in the app\)/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/is the strain to ask about: say the two figures in one clause, ask one question about what changed, never say how they are/);
+  });
+
   it("names in the instructions every part of the brief it tells the coach to read", () => {
-    const everything = (weeklyNoteBrief({ before, head: { ...head, unavailable: [{ modality: "bike", from: "2026-12-01", until: "2026-12-14" }] }, lived, ahead: { weeks: 3, since: "2026-11-09", modalities: [{ modality: "bike", planned: 100, did: 130 }] }, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] }).training as { weekly: Record<string, unknown> }).weekly;
+    const efforts = { sessions: [{ date: "2027-01-12", modality: "run" as const, minutes: 48, rpe: 8, source: "tapped" as const }], byModality: [{ modality: "run" as const, recent: { sessions: 1, median: 8 }, before: { sessions: 0, median: null } }] };
+    const everything = (weeklyNoteBrief({ before, head: { ...head, unavailable: [{ modality: "bike", from: "2026-12-01", until: "2026-12-14" }] }, lived, efforts, ahead: { weeks: 3, since: "2026-11-09", modalities: [{ modality: "bike", planned: 100, did: 130 }] }, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] }).training as { weekly: Record<string, unknown> }).weekly;
     for (const key of Object.keys(everything).filter((name) => name !== "today")) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);
+    // The figures of the ratings are named too.
+    for (const key of Object.keys(everything["effortRatings"] as Record<string, unknown>)) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);
+    for (const key of ["date", "modality", "minutes", "rpe", "source", "recent", "before", "median"]) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);
   });
 
   it("reads a note as written and reports one that is not, without repairing it", () => {

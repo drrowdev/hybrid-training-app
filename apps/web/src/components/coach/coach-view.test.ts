@@ -5,6 +5,9 @@ import {
   outlineCaption,
   aheadView,
   deltaOf,
+  effortOutcomeOf,
+  effortRequestOf,
+  effortView,
   failureText,
   formatSpend,
   lastWeekView,
@@ -54,6 +57,7 @@ import type { CoachPart } from "@/lib/coach/session-parts";
 import type { DoneSession } from "@/lib/coach/done-before";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
 import type { StoredSwimPlan } from "@/lib/coach/reply-store";
+import type { EffortAsk } from "@/lib/coach/effort-ask";
 import type { Block } from "@/lib/coach/block";
 import type { SwimProgressionFacts } from "@/lib/coach/swim-progression";
 import type { SwimProposalReason } from "@hta/domain";
@@ -1179,5 +1183,39 @@ describe("what the week is before or has in it, as the card says it", () => {
     expect(built.why).toEqual({ event: "Doubles is this week, Sun 01-24" });
     expect(built.reasons).toEqual(["Your race is on Sunday."]);
     expect(weekLayoutView(layout, { warnings: [], unmatched: [] }, "open", day)).not.toHaveProperty("why");
+  });
+});
+
+describe("the runs and rides to rate", () => {
+  const day = (ymd: string) => ymd.slice(5);
+  const ask = (id: string, date: string, over: Partial<EffortAsk> = {}): EffortAsk => ({ activityId: id, date, modality: "run", minutes: 48, startedAt: `${date}T07:00:00Z`, ...over });
+
+  it("is a row for each in the order given: its day, sport and length in a line, and the day and sport as a chip's name says them", () => {
+    expect(effortView([ask("2", "2027-01-21", { modality: "bike", minutes: 95 }), ask("1", "2027-01-19")], day).rows).toEqual([
+      { activityId: "2", label: "Thu 01-21 \u00b7 Ride \u00b7 95 min", name: "Thursday's ride" },
+      { activityId: "1", label: "Tue 01-19 \u00b7 Run \u00b7 48 min", name: "Tuesday's run" },
+    ]);
+    expect(effortView([], day).rows).toEqual([]);
+  });
+
+  it("tells two of one sport on one day apart by their length, and a run and a ride on one day by their sport", () => {
+    expect(effortView([ask("1", "2027-01-19", { minutes: 48 }), ask("2", "2027-01-19", { minutes: 31 })], day).rows.map((row) => row.name)).toEqual(["Tuesday's run of 48 min", "Tuesday's run of 31 min"]);
+    expect(effortView([ask("1", "2027-01-19"), ask("2", "2027-01-19", { modality: "bike" })], day).rows.map((row) => row.name)).toEqual(["Tuesday's run", "Tuesday's ride"]);
+  });
+
+  it("is sent as a rating of one run or ride, or the ones shown put aside, as they are", () => {
+    expect(effortRequestOf({ action: "rate", activityId: "1", rpe: 7 })).toEqual({ action: "rate", activityId: "1", rpe: 7 });
+    expect(effortRequestOf({ action: "skip", activityIds: ["1", "2"] })).toEqual({ action: "skip", activityIds: ["1", "2"] });
+  });
+
+  it("is told by what the server answered: a rating is shown and the thread is not read again, the ones put aside leave it, and what failed says so in a line", () => {
+    expect(effortOutcomeOf(200, { kind: "rated" })).toEqual({ saved: true, refresh: false, notice: null });
+    expect(effortOutcomeOf(200, { kind: "skipped" })).toEqual({ saved: true, refresh: true, notice: null });
+    expect(effortOutcomeOf(409, { kind: "changed" })).toEqual({ saved: false, refresh: true, notice: { tone: "warn", text: "That session changed." } });
+    expect(effortOutcomeOf(503, { kind: "not_set_up" })).toEqual({ saved: false, refresh: false, notice: { tone: "warn", text: "The coach isn't connected." } });
+    expect(effortOutcomeOf(401, { kind: "signed_out" })).toEqual({ saved: false, refresh: false, notice: { tone: "warn", text: "Sign in again." } });
+    for (const [status, body] of [[500, { kind: "failed" }], [400, { kind: "failed" }], [0, null], [200, {}]] as const) {
+      expect(effortOutcomeOf(status, body), `${status}`).toEqual({ saved: false, refresh: false, notice: { tone: "warn", text: "Couldn't save that. Try again." } });
+    }
   });
 });

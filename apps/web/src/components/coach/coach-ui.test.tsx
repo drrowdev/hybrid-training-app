@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { earlier, goalPreview, noteView, previewView, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
+import { earlier, effortFixture, goalPreview, noteView, previewView, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, toldRuns, weekLayoutFixture, workoutLogFixture } from "@/app/dev/coach-preview/fixtures";
 import { overviewFixture } from "@/app/dev/coach-preview/overview-fixture";
 import { ChangePreview } from "./ChangePreview";
 import { CoachLive } from "./CoachLive";
@@ -17,6 +17,7 @@ import { LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
 import { SwimPlanCard } from "./SwimPlanCard";
 import { SwimProgressionCard } from "./SwimProgressionCard";
 import { SwimResultCard, toggleEffort } from "./SwimResultCard";
+import { EffortCard, EffortRows } from "./EffortCard";
 import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
 import type { CoachPageModel } from "@/lib/coach/page-model";
@@ -863,6 +864,69 @@ describe("SwimResultCard", () => {
     expect(toggleEffort(null, 6)).toBe(6);
     expect(toggleEffort(6, 7)).toBe(7);
     expect(toggleEffort(7, 7)).toBeNull();
+  });
+});
+
+describe("EffortCard", () => {
+  const view = effortFixture();
+  const card = (props: { onRate?: () => void; onSkip?: () => void } = {}) => renderToStaticMarkup(<EffortCard effort={view} {...props} />);
+
+  it("has the eyebrow Effort and a row for each run or ride with its day, sport and length, and nothing else in words", () => {
+    const html = card({ onRate: noop, onSkip: noop });
+    expect(html).toContain('data-testid="coach-effort"');
+    expect(count(html, 'data-testid="coach-effort-row"')).toBe(3);
+    for (const row of view.rows) expect(html).toContain(row.label);
+    expect(view.rows.map((row) => row.label)).toEqual(["Mon 23 Nov \u00b7 Run \u00b7 48 min", "Sat 21 Nov \u00b7 Ride \u00b7 95 min", "Thu 19 Nov \u00b7 Run \u00b7 31 min"]);
+    const text = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    expect(text).toBe(["Effort", ...view.rows.flatMap((row) => [row.label, "1 2 3 4 5 6 7 8 9 10"]), "Not now"].join(" "));
+  });
+
+  it("has ten chips for each row, named for what they rate, none of them pressed, and one Not now", () => {
+    const html = card({ onRate: noop, onSkip: noop });
+    expect(count(html, 'aria-pressed="false"')).toBe(30);
+    expect(count(html, 'aria-pressed="true"')).toBe(0);
+    expect(html).toContain('aria-label="Effort 7 for Monday&#x27;s run"');
+    expect(html).toContain('aria-label="Effort 10 for Saturday&#x27;s ride"');
+    expect(html).toContain('data-testid="coach-effort-21000000103-7"');
+    expect(count(html, 'data-testid="coach-effort-skip"')).toBe(1);
+    expect(html).not.toContain("disabled");
+  });
+
+  it("shows the effort a row was given in place of its chips, and leaves the others as they were", () => {
+    const html = renderToStaticMarkup(<EffortRows rows={view.rows} saved={new Map([["21000000102", 7]])} onRate={noop} />);
+    expect(html).toContain('data-testid="coach-effort-saved"');
+    expect(html).toContain('aria-label="Effort 7 for Saturday&#x27;s ride"');
+    expect(html).toContain('data-saved="7"');
+    expect(count(html, 'type="button"')).toBe(20);
+    expect(html).not.toContain("coach-effort-21000000102-");
+  });
+
+  it("is saving the chip that was tapped, with every chip disabled meanwhile", () => {
+    const html = renderToStaticMarkup(<EffortRows rows={view.rows} saved={new Map()} pending={{ activityId: "21000000103", rpe: 4 }} onRate={noop} />);
+    expect(count(html, 'aria-pressed="true"')).toBe(1);
+    expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="coach-effort-21000000103-4"[^>]*disabled=""|disabled=""[^>]*aria-pressed="true"/);
+    expect(count(html, 'disabled=""')).toBe(30);
+  });
+
+  it("has no chips and no buttons with no way to rate, and no Not now with no way to put them aside: varying only that", () => {
+    const none = card();
+    for (const row of view.rows) expect(none).toContain(row.label);
+    expect(none).not.toContain("<button");
+    const rateOnly = card({ onRate: noop });
+    expect(rateOnly).toContain('data-testid="coach-effort-21000000103-5"');
+    expect(rateOnly).not.toContain("coach-effort-skip");
+    expect(card({ onSkip: noop })).not.toContain("<button");
+  });
+
+  it("is drawn in the thread with the handlers it has, and as a plain list without them", () => {
+    const items = [{ kind: "effort" as const, id: "effort", effort: view }];
+    const html = renderToStaticMarkup(<CoachThread handlers={{ onDismissSuggestion: noop, onRateEffort: noop, onSkipEffort: noop }} items={items} />);
+    expect(count(html, 'data-testid="coach-effort-row"')).toBe(3);
+    expect(html).toContain("coach-effort-skip");
+    expect(renderToStaticMarkup(<CoachThread handlers={{ onDismissSuggestion: noop, onRateEffort: noop }} items={items} />)).not.toContain("coach-effort-skip");
+    const quiet = renderToStaticMarkup(<CoachThread handlers={{ onDismissSuggestion: noop }} items={items} />);
+    expect(quiet).toContain(view.rows[0]!.label);
+    expect(quiet).not.toContain("<button");
   });
 });
 

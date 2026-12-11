@@ -6,6 +6,8 @@ import { readKeptWhy, type KeptWhy } from "./week-account";
 import { MODEL_CALL_TOPIC } from "./coach-store";
 import type { RoadmapState } from "./coach-state";
 import { readDoneBefore, type DoneBefore } from "./done-before";
+import type { EffortModality } from "./effort-facts";
+import { EFFORT_RATED_TOPIC } from "./outbound";
 import { lastDoneOf, type LastDoneMap } from "./last-done";
 import type { PreviewRecord } from "./reply-view";
 import type { EventDose, RoadmapCandidate } from "./roadmap-candidate";
@@ -141,6 +143,10 @@ export const SWIM_EFFORT_ASKED_TOPIC = "swim-effort-asked";
 export const SWIM_EFFORT_DAYS = 45;
 /** The week of the swimming plan that was asked about, as the key `swimWeekKey` gives. */
 export const swimWeekKey = (planId: string, week: number): string => `${planId}:${week}`;
+
+/** A run or ride the athlete rated, or put aside (`rpe` null): the watch's activity, the day it was on where they live, and what it was. */
+export type StoredEffort = { activityId: string; rpe: number | null; date: string; modality: EffortModality; minutes: number; recordedAt: string };
+export { EFFORT_RATED_TOPIC };
 
 /** What the coach keeps of a change the athlete applied, so that it can be put back, and of one they put back. */
 export const UNDO_TOPIC = "coach-undo";
@@ -399,6 +405,10 @@ export type ReplyStore = {
   keepSwimEffortAsked(asked: { planId: string; week: number }): Promise<void>;
   /** The weeks of swims the athlete was asked about since the day given, each as `swimWeekKey` gives it. */
   swimEffortsAsked(since: string, limit: number): Promise<string[]>;
+  /** Keeps the effort the athlete gave a run or ride, or, with `rpe` null, that they put it aside. */
+  keepEffort(effort: Omit<StoredEffort, "recordedAt">): Promise<void>;
+  /** The runs and rides rated or put aside since the day given, newest first. */
+  effortMarks(since: string, limit: number): Promise<StoredEffort[]>;
   /**
    * Keeps a layout the coach proposes for a week and what asking for it cost, and marks the layouts it replaces that are still open as superseded. What is kept for the week is read again just before this is written: when the
    * athlete has accepted one, or one is open for this plan, nothing is written and that one is returned with `already`, and what asking cost is counted all the same. `again` is the athlete asking for the week to be laid out
@@ -737,6 +747,25 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       return (data ?? []).flatMap((row): string[] => {
         const kept = isRow(row) && isRow(row["data"]) ? row["data"] : null;
         return kept && typeof kept["planId"] === "string" && typeof kept["week"] === "number" ? [swimWeekKey(kept["planId"], kept["week"])] : [];
+      });
+    },
+
+    async keepEffort(effort) {
+      const made = await entry("observation", EFFORT_RATED_TOPIC, { activityId: effort.activityId, rpe: effort.rpe, date: effort.date, modality: effort.modality, minutes: effort.minutes });
+      if (made.error) return fail("conversation");
+    },
+
+    async effortMarks(since, limit) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", EFFORT_RATED_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+      if (error) return fail("conversation");
+      // A row that is damaged is left out: a rating is a whole number from 1 to 10, and what the athlete put aside has none.
+      return (data ?? []).flatMap((row): StoredEffort[] => {
+        if (!isRow(row) || !isRow(row["data"]) || typeof row["recorded_at"] !== "string") return [];
+        const { activityId, rpe, date, modality, minutes } = row["data"];
+        if (typeof activityId !== "string" || typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+        if (!(rpe === null || (typeof rpe === "number" && Number.isInteger(rpe) && rpe >= 1 && rpe <= 10)) || (modality !== "run" && modality !== "bike")) return [];
+        return typeof minutes === "number" && Number.isFinite(minutes) && minutes >= 0 ? [{ activityId, rpe, date, modality, minutes, recordedAt: row["recorded_at"] }] : [];
       });
     },
 

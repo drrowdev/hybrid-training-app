@@ -309,3 +309,42 @@ describe("what a reply costs against the month", () => {
     expect(await coachStore(client, A).spentInMonth("2026-11-15")).toBe(3);
   });
 });
+
+describe("what the coach keeps of the runs and rides the athlete rated", () => {
+  const effort = { activityId: "20111222333", rpe: 7, date: "2026-12-09", modality: "run" as const, minutes: 48 };
+
+  it("keeps a rating, and a run or ride put aside, as what the app recorded, and reads them back newest first for its own athlete since the day given", async () => {
+    const { client, tables } = fakeClient();
+    const store = replyStore(client, client, A);
+    await store.keepEffort(effort);
+    await store.keepEffort({ ...effort, activityId: "20111222444", rpe: null, modality: "bike", minutes: 95 });
+    await replyStore(client, client, B).keepEffort({ ...effort, activityId: "b1" });
+    expect(tables["coach_memory"]!.slice(0, 2).map((row) => [row["kind"], row["source"], row["topic"]])).toEqual([["observation", "app", "effort-rated"], ["observation", "app", "effort-rated"]]);
+    expect(tables["coach_memory"]![0]).toMatchObject({ user_id: A, data: { activityId: "20111222333", rpe: 7, date: "2026-12-09", modality: "run", minutes: 48 } });
+    expect(await store.effortMarks(SINCE, 10)).toEqual([
+      { activityId: "20111222444", rpe: null, date: "2026-12-09", modality: "bike", minutes: 95, recordedAt: expect.any(String) },
+      { activityId: "20111222333", rpe: 7, date: "2026-12-09", modality: "run", minutes: 48, recordedAt: expect.any(String) },
+    ]);
+    expect(await store.effortMarks(SINCE, 1)).toHaveLength(1);
+  });
+
+  it("reads only what the app recorded as a rating of its own athlete since the day given, and leaves out a row that is damaged: varying only that", async () => {
+    const { client, tables } = fakeClient();
+    const store = replyStore(client, client, A);
+    const row = (id: string, data: Record<string, unknown>, over: Record<string, unknown> = {}) => ({ id, user_id: A, kind: "observation", topic: "effort-rated", source: "app", recorded_at: "2026-12-02T00:00:00.000Z", data: { ...effort, activityId: id, ...data }, ...over });
+    tables["coach_memory"]!.push(
+      row("good", {}), row("old", {}, { recorded_at: "2026-10-01T00:00:00.000Z" }), row("wrong-kind", {}, { kind: "action" }), row("other-topic", {}, { topic: "swim-declined" }),
+      row("no-id", { activityId: undefined }), row("zero", { rpe: 0 }), row("eleven", { rpe: 11 }), row("half", { rpe: 6.5 }), row("text", { rpe: "7" }), row("no-rpe", { rpe: undefined }),
+      row("swim", { modality: "swim" }), row("no-modality", { modality: undefined }), row("bad-date", { date: "9 Dec" }), row("minutes", { minutes: "48" }), row("negative", { minutes: -1 }), row("no-data", {}, { data: null }),
+    );
+    expect((await store.effortMarks(SINCE, 50)).map((mark) => mark.activityId)).toEqual(["good"]);
+  });
+
+  it("fails loudly when the database does, and not as nothing rated", async () => {
+    const { client, failing } = fakeClient();
+    const store = replyStore(client, client, A);
+    failing.add("coach_memory");
+    await expect(store.effortMarks(SINCE, 10)).rejects.toThrow();
+    await expect(store.keepEffort(effort)).rejects.toThrow();
+  });
+});

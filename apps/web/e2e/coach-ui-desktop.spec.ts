@@ -336,6 +336,43 @@ test.describe("@desktop coach page", () => {
     await expect(page.getByTestId("coach-thread").getByText("Next week's swims updated.")).toHaveCount(0);
   });
 
+  test("a run or ride is rated with one tap that shows the effort on its row, the rest stay to be rated, and Not now puts them aside", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=effort`);
+    const card = page.getByTestId("coach-effort");
+    await expect(card).toHaveCount(1);
+    const rows = card.getByTestId("coach-effort-row");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toContainText("Mon 23 Nov · Run · 48 min");
+    await expect(card.locator('button[aria-label^="Effort "]')).toHaveCount(30);
+    await expect(card.locator('[aria-pressed="true"]')).toHaveCount(0);
+
+    // Ten chips of a row are in one line in a column this wide.
+    const [one, ten] = await Promise.all([card.getByTestId("coach-effort-21000000103-1").boundingBox(), card.getByTestId("coach-effort-21000000103-10").boundingBox()]);
+    expect(Math.abs(one!.y - ten!.y)).toBeLessThan(1);
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+
+    const seven = card.getByRole("button", { name: "Effort 7 for Monday's run" });
+    await until(() => seven.click(), () => expect(card.getByTestId("coach-effort-saved")).toHaveCount(1, { timeout: 1_000 }));
+    await expect(rows.first()).toHaveAttribute("data-saved", "7");
+    await expect(rows.first().getByTestId("coach-effort-saved")).toHaveText("7");
+    await expect(rows.first().locator("button")).toHaveCount(0);
+    await expect(rows.nth(1).locator("button")).toHaveCount(10);
+    await expect(card.getByTestId("coach-effort-skip")).toBeVisible();
+
+    await card.getByRole("button", { name: "Effort 3 for Saturday's ride" }).click();
+    await expect(card.getByTestId("coach-effort-saved")).toHaveCount(2);
+    await card.getByTestId("coach-effort-skip").click();
+    await expect(card).toHaveCount(0, { timeout: 5_000 });
+
+    // With every row rated there is nothing to put aside.
+    await page.goto(`${PREVIEW}?state=effort-one`);
+    const single = page.getByTestId("coach-effort");
+    await expect(single.getByTestId("coach-effort-row")).toHaveCount(1);
+    const six = single.getByRole("button", { name: "Effort 6 for Monday's run" });
+    await until(() => six.click(), () => expect(single.getByTestId("coach-effort-saved")).toHaveText("6", { timeout: 1_000 }));
+    await expect(single.getByTestId("coach-effort-skip")).toHaveCount(0);
+  });
+
   test("a week that stays as planned has one button, and no changes", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=swim-hold`);
     const card = page.getByTestId("coach-swim-progression");

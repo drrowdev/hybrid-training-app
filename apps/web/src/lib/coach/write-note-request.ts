@@ -1,17 +1,17 @@
-import { addDaysToYmd, ymdInTimezone } from "../dates";
+import { addDaysToYmd, mondayOfYmd, ymdInTimezone } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachStore } from "./coach-store";
 import { storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
-import { exportDay } from "./effort-facts";
+import { EFFORT_WEEKS, exportDay } from "./effort-facts";
 import { syncTry, watchRecordEnds, type WatchRecord } from "./garmin-health";
 import { conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
 import { completeWeeks } from "./lived-vs-roadmap";
 import { roadmapForNote } from "./note-start";
 import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
-import type { ReplyStore } from "./reply-store";
+import type { ReplyStore, StoredEffort } from "./reply-store";
 import { proposeSeason } from "./season-proposal";
 import type { KeptLayout } from "./week-layout";
 import type { AnsweredChange } from "./weekly-note";
@@ -61,6 +61,21 @@ async function answeredChanges(replies: ReplyStore): Promise<AnsweredChange[]> {
 
 /** How many of the layouts the athlete accepted are read for a note, newest first: the note reads the one for the week gone by. */
 const LAYOUT_READ = 8;
+
+/** The marks of the runs and rides the athlete rated are read as far back as the weeks the note reads their efforts over, and a day more: a mark is dated by the day of the session, and is made after it. */
+const EFFORT_READ = 200;
+
+/** The efforts the athlete rated in the app, for the weeks the note reads them over. Ones that cannot be read are left out, and the note is written with the ratings on their watch alone. */
+async function ratedEfforts(replies: ReplyStore, today: string | null): Promise<StoredEffort[]> {
+  if (today === null) return [];
+  const since = `${addDaysToYmd(mondayOfYmd(today), -(EFFORT_WEEKS * 7 + 1))}T00:00:00Z`;
+  try {
+    return await replies.effortMarks(since, EFFORT_READ);
+  } catch {
+    console.warn(JSON.stringify({ event: "coach_efforts_unread" }));
+    return [];
+  }
+}
 
 /** The layouts of a week the athlete accepted, which are the coach's record of those weeks. One that cannot be read is left out, and the note is written without it. */
 async function acceptedLayouts(replies: ReplyStore): Promise<KeptLayout[]> {
@@ -160,9 +175,10 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   const answered = deps.proposing ? await answeredChanges(deps.proposing.replies) : [];
   const conversation = deps.proposing ? await conversationFor(deps.store, deps.proposing.replies, deps.proposing.timezone) : null;
   const layouts = deps.proposing ? await acceptedLayouts(deps.proposing.replies) : [];
+  const efforts = deps.proposing ? await ratedEfforts(deps.proposing.replies, today) : [];
 
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger: storedLedger(deps.store) });
-  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(conversation ? { conversation } : {}), ...(layouts.length > 0 ? { layouts } : {}), ...(record ? { record } : {}), ...(deps.now ? { now: deps.now } : {}) });
+  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(conversation ? { conversation } : {}), ...(layouts.length > 0 ? { layouts } : {}), ...(efforts.length > 0 ? { efforts } : {}), ...(record ? { record } : {}), ...(deps.now ? { now: deps.now } : {}) });
   const body = describeOutcome(outcome);
   if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
     const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, left: REQUEST_BUDGET_MS - (Date.now() - started) });

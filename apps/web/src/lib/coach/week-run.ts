@@ -5,6 +5,8 @@ import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
 import { type CoachState, type NoteWeek, type RoadmapState, type StoredNote } from "./coach-state";
 import { exportDay } from "./effort-facts";
+import { effortRatingsOf } from "./effort-ratings";
+import type { StoredEffort } from "./reply-store";
 import { contextInputFromExport } from "./export-input";
 import { roadmapForNote, weekAheadStart } from "./note-start";
 import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
@@ -53,7 +55,7 @@ function withoutWeeksAfter(account: LivedAccount, through: string): LivedAccount
  * `record` is given when the watch's record could not be brought up to date, and says the day it ends. A week the watch's record does not cover to its last day is not a week the athlete did, only one the record does not show:
  * it is left out of what they did, the coach gives no verdict on it and says where the record ends, and the weeks ahead are carried forward from the last week the record does cover, with the week after it left out of what they start from.
  */
-export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: WatchRecord }): Promise<WeekNoteResult> {
+export async function writeWeekNote(input: { raw: Record<string, unknown>; state: CoachState; ask: Ask; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: WatchRecord; /** The runs and rides the athlete rated or put aside in the app: those put aside have no rating. The ratings on their watch are read from `raw`. */ efforts?: readonly StoredEffort[] }): Promise<WeekNoteResult> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared", detail: [] };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap", detail: [] };
@@ -90,6 +92,8 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const layout = reviewed ? acceptedVsLived(input.layouts ?? [], reviewed.weekStart, fusedSessionsWithSources(raw, watchRulesFromIntake(state.intake)), today, raw) : null;
   // How their runs are set, when someone else sets them, and what they told of the runs of the next two weeks: what the coach needs to ask for a run it would plan a brick around.
   const stated = runScheduleFromIntake(state.intake);
+  // The efforts the athlete rated, from their taps and their watch, as the coach reads them.
+  const efforts = effortRatingsOf(raw, input.efforts ?? [], watchRulesFromIntake(state.intake));
   const runs = externalRuns
     ? {
       ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}),
@@ -100,7 +104,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, ...(aboveThePlan ? { ahead: aboveThePlan } : {}), progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}), ...(input.record ? { recordEnds: input.record.endsOn, ...(input.record.tried ? { lastTried: input.record.tried } : {}) } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}), progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}), ...(input.record ? { recordEnds: input.record.endsOn, ...(input.record.tried ? { lastTried: input.record.tried } : {}) } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;

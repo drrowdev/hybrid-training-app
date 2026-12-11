@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { assembleCoachContext } from "./context";
 import type { GarminSummary } from "./garmin-summary";
 import type { MemoryEntry } from "./memory";
-import { prepareModelPayload, type ModelInput } from "./outbound";
+import { EFFORT_RATED_TOPIC, isHealthTopic, prepareModelPayload, type ModelInput } from "./outbound";
 import { trainingSummaryFromExport } from "./training-summary";
 
 const context = assembleCoachContext({
@@ -216,6 +216,17 @@ describe("coach outbound policy", () => {
       ],
     };
     expect(prepareModelPayload(input, { granted: false }).payload.memory.map((item) => item.id)).toEqual(["new"]);
+  });
+
+  it("never sends what the app keeps of a run or ride the athlete rated as memory or as health information, with consent or without it: the ratings reach the coach only in the weekly note's own block", () => {
+    const rated = entry({ id: "rated", kind: "observation", topic: EFFORT_RATED_TOPIC, source: "app", data: { activityId: "20111222333", rpe: 9, date: "2026-11-20", modality: "run", minutes: 48 } });
+    const input: ModelInput = { ...base, memory: [...base.memory, rated] };
+    for (const consent of [{ granted: false }, { granted: true, garmin: true }]) {
+      const { payload, body } = prepareModelPayload(input, consent);
+      expect(payload.memory.map((item) => item.id), JSON.stringify(consent)).not.toContain("rated");
+      expect(body).not.toContain("20111222333");
+    }
+    expect(isHealthTopic(EFFORT_RATED_TOPIC)).toBe(false);
   });
 
   it("records a manifest that matches the body and carries no content", () => {
