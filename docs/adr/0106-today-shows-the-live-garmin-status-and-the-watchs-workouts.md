@@ -1,7 +1,7 @@
 # ADR 0106: Today shows the live Garmin status and the watch's workouts
 
 Date: 2026-12-11
-Status: Built and tested offline (unit tests; browser tests on the fixture page at 1280 px and 375 px). No migration, no new column, no new request to Garmin beyond the sync the app already makes. The hosted app is not verified.
+Status: Built and tested offline (unit tests; browser checks on the fixture page at 1280 px and 375 px, not kept in CI). No migration, no new column, no new request to Garmin beyond the sync the app already makes. The hosted app is not verified.
 
 ## Why
 
@@ -45,4 +45,4 @@ Unit tests:
 - The week as markup: rows after the planned ones on their days, not links, a day of only watch rows not a rest day, the current day still marked, nothing changed without watch rows, in progress with no check, a logged workout once and linked, the header line with each tone and none; and on the Schedule page the same rows.
 - The sync: `ran` for a sync that asked Garmin, ok or failed, and not for one within the gap, a key that is not the athlete's, a key not usable, a client that could not be made; the route's `sync` for each, including the 503; the client showing the page again for a sync that ran and not for one left alone.
 
-Browser tests on the fixture page (`/dev/today-preview`), at 1280 px and 375 px: the status is one plain line with no box, beside the date, in the warning colour when failing, and absent without a state; the watch rows are on their days, are not links, are at least 44 px tall and inside the screen; a day of only watch rows is not a rest day; nothing runs off the side of the page.
+Browser checks on the fixture page (`/dev/today-preview`) at 1280 px and 375 px, run with Playwright specs against `next dev` and not kept in the repository: the page is development only (its own test requires it to be unavailable in production even with the CI fixture flag), so the e2e job cannot reach it. What was checked: the status is one plain line with no box, beside the date, in the warning colour when failing, and absent without a state; the watch rows are on their days, are not links, are at least 44 px tall and inside the screen; a day of only watch rows is not a rest day; nothing runs off the side of the page. The screenshots in the pull request come from the same page.
