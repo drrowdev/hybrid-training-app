@@ -173,7 +173,7 @@ describe("a change to the season the coach proposes", () => {
     // Applied on another day, from what was kept, the same weeks come out.
     const revised = reviseFromProposal(state.roadmap!, JSON.parse(JSON.stringify(result.proposal)) as SeasonProposal, "2027-02-02");
     if (!revised.committed) throw new Error(`refused: ${revised.detail.join("; ")}`);
-    expect(aheadOf(head, headOf(revised.roadmap), head.facts.start)).toEqual(result.proposal.preview.ahead);
+    expect(aheadOf(head, headOf(revised.roadmap), head.facts.start, undefined, head.facts.start)).toEqual(result.proposal.preview.ahead);
     expect(headOf(revised.roadmap)).toMatchObject({ parent: head.id, because: { coachSuggested: CHANGE } });
   });
 

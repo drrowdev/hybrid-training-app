@@ -34,6 +34,8 @@ describe("drawing the season again for events that changed", () => {
     const call = ask.mock.calls[0]![0];
     expect(call.task).toContain("from 2027-01-18 to 2027-06-06");
     expect(call.task).toContain(PROPOSAL_TASK_ADDENDUM);
+    // What the athlete reads of the change names a week only within the next six, and says what a later stretch is for.
+    expect(PROPOSAL_TASK_ADDENDUM).toMatch(/Name a week, or give a figure for one, only within the next six weeks from today; for anything later say what that stretch is for and nothing of a particular week in it/);
     const sent = sentTo(ask);
     expect(sent.events.map((event) => event.date)).toEqual(["2027-04-23", "2027-06-06"]);
     expect(sent.revising).toMatchObject({ athleteSaid: SAID, current: current.map((phase) => ({ from: phase.from })) });

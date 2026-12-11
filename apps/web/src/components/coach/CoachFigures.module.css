@@ -78,7 +78,7 @@
 .wks {
   display: grid;
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 .wk {
   display: grid;
@@ -117,39 +117,23 @@
   animation: growy 0.8s var(--coach-ease) forwards;
   animation-delay: calc(var(--k) * 110ms + 0.2s);
 }
-/* A stretch of many weeks: a strip of slim bars, the kind of each week as a tick under it and a date every few weeks. */
-.wks[data-range="true"] {
+/* The weeks beyond the next block: a band for each run of the same kind of week, as long as the weeks it holds. */
+.outline { margin-top: 14px; }
+.bands {
+  display: flex;
   gap: 3px;
-  align-items: start;
 }
-.wks[data-range="true"] .wk {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
-  justify-items: stretch;
-  overflow: visible;
-}
-.wks[data-range="true"] .wkArea {
-  max-width: none;
-  height: 112px;
-}
-.wks[data-range="true"] .stack { border-radius: 3px; }
-.wks[data-range="true"] .was {
-  left: -1px;
-  right: -1px;
-  border-radius: 4px;
-}
-.wks[data-range="true"][data-active="true"] .stack { animation-delay: calc(var(--k) * 30ms + 0.2s); }
-.wkTick {
+.band {
   display: block;
-  height: 3px;
-  border-radius: 2px;
+  flex: var(--w) 1 0;
+  min-width: 0;
+  height: 8px;
+  border-radius: 4px;
   background: var(--c);
 }
-.wkAxis {
-  justify-self: start;
-  white-space: nowrap;
-  font: 500 11px var(--cp-font-mono);
-  color: var(--cp-text-muted);
+.mods .kindSwatch {
+  width: 12px;
+  height: 3px;
 }
 .seg {
   flex: none;
@@ -184,6 +168,7 @@
 .wkDate {
   font: 500 11px var(--cp-font-mono);
   color: var(--cp-text-muted);
+  white-space: nowrap;
 }
 .mods {
   display: flex;
@@ -199,12 +184,6 @@
   height: 8px;
   border-radius: 2px;
   background: var(--c);
-}
-.kinds { margin-top: 6px; }
-.kinds i {
-  width: 12px;
-  height: 3px;
-  border-radius: 2px;
 }
 
 @keyframes growx { to { transform: scaleX(1); } }

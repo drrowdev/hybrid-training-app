@@ -1041,3 +1041,7 @@ with hand-written candidates, before any model is paid to write one.
 DC-K4 (override and warn: a differing week is allowed with its reason on the
 record); plan section 6.9 (a derived value has one canonical function: the
 baseline the audit reads is the skeleton's, the load factor is readiness's).
+
+## Amendment 2026-12-10
+
+"An athlete who is ahead of the plan is not moved up by [the carry-forward]: the plan is the ceiling a review works to" stands for the application's own carry-forward, which still never raises a later week by itself. An athlete ahead of the plan is now moved up by proposal: the weekly note is told what they did above the plan for three building weeks running and may propose raising the weeks ahead, which the athlete applies (ADR 0103).

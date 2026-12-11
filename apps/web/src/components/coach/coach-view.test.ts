@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   aheadCaption,
   changeCaption,
+  outlineCaption,
   aheadView,
   deltaOf,
   failureText,
@@ -117,9 +118,25 @@ describe("aheadView", () => {
     expect(view.legend.map((entry) => entry.modality)).toEqual(["strength", "swim"]);
   });
 
-  it("lists the kinds of week it holds once each, in the order they come", () => {
-    const kinds = aheadView([...weeks, { ...weeks[0]!, weekStart: "2026-12-14" }], day)!.kinds;
-    expect(kinds).toEqual([{ kind: "build", label: "Build" }, { kind: "taper", label: "Taper" }]);
+  it("draws the weeks marked as an outline as bands of the same kind of week, with no minutes, and not as bars or in the scale", () => {
+    const far = (index: number, kind: "taper" | "recovery" | "return" | "build") => ({ weekStart: new Date(Date.UTC(2027, 6, 5 + index * 7)).toISOString().slice(0, 10), kind, total: 900, was: null, minutes: { bike: 900 }, outline: true as const });
+    const view = aheadView([...weeks, far(0, "taper"), far(1, "recovery"), far(2, "return"), far(3, "return"), far(4, "build")], day)!;
+    // The bars are the two near weeks, on a scale that the far weeks' minutes do not move.
+    expect(view.weeks).toHaveLength(2);
+    expect(view.weeks[0]).toMatchObject({ heightPct: 100 });
+    expect(view.outline).toEqual({
+      bands: [
+        { key: "2027-07-05", kind: "taper", kindLabel: "Taper", weeks: 1, fromLabel: "07-05" },
+        { key: "2027-07-12", kind: "recovery", kindLabel: "Recovery", weeks: 1, fromLabel: "07-12" },
+        { key: "2027-07-19", kind: "return", kindLabel: "Return", weeks: 2, fromLabel: "07-19" },
+        { key: "2027-08-02", kind: "build", kindLabel: "Build", weeks: 1, fromLabel: "08-02" },
+      ],
+      kinds: [{ kind: "taper", label: "Taper" }, { kind: "recovery", label: "Recovery" }, { kind: "return", label: "Return" }, { kind: "build", label: "Build" }],
+      weeks: 5, fromLabel: "07-05", untilLabel: "08-08",
+    });
+    expect(aheadView(weeks, day)!.outline).toBeNull();
+    // A change that starts after the block has an outline and no bars.
+    expect(aheadView([far(0, "build")], day)).toMatchObject({ weeks: [], legend: [], outline: { weeks: 1 } });
   });
 
   it("is null with no weeks", () => {
@@ -135,21 +152,18 @@ describe("aheadCaption", () => {
   });
 });
 
-describe("changeCaption", () => {
+describe("changeCaption and outlineCaption", () => {
   const stretch = (count: number) => aheadView(Array.from({ length: count }, (_, index) => ({ weekStart: new Date(Date.UTC(2027, 6, 5 + index * 7)).toISOString().slice(0, 10), kind: "build" as const, total: 300, was: null, minutes: { run: 300 } })), day)!;
 
-  it("says where the weeks a change moves begin, and never that they are the next weeks", () => {
+  it("says where the bars of a change begin, and never that they are the next weeks", () => {
     expect(changeCaption(stretch(4))).toBe("Four weeks from 07-05");
     expect(changeCaption(stretch(1))).toBe("Week of 07-05");
     expect(changeCaption(stretch(6))).toBe("Six weeks from 07-05");
   });
 
-  it("says the whole stretch, from the first week to the end of the last, when there are more weeks than a row of bars shows figures for", () => {
-    const view = stretch(10);
-    expect(view.range).toBe(true);
-    expect(changeCaption(view)).toBe("10 weeks, 07-05 to 09-12");
-    expect(stretch(6).range).toBe(false);
-    expect(stretch(7).range).toBe(true);
+  it("says where an outline runs from and to, to the end of its last week", () => {
+    const outline = aheadView(Array.from({ length: 10 }, (_, index) => ({ weekStart: new Date(Date.UTC(2027, 6, 5 + index * 7)).toISOString().slice(0, 10), kind: "build" as const, total: 300, was: null, minutes: { run: 300 }, outline: true as const })), day)!.outline!;
+    expect(outlineCaption(outline)).toBe("Outline, 07-05 to 09-12");
   });
 });
 

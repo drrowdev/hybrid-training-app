@@ -195,8 +195,10 @@ describe("setting up a swimming plan on request", () => {
         const context = await setup({ intake: told(25), export: { ...pool(5000), ...running({ poolM: 50, start: "2026-10-12", weeks: 16 }) } });
         const read = vi.spyOn(context.replies, "replies");
         await swimPlanRequest(context.deps);
-        const from = read.mock.calls[0]![0];
-        expect(from <= "2026-10-12T00:00:00Z").toBe(true);
+        // Another read in the request takes its window from the real clock; the one under test is built from the export's day, which is on a midnight.
+        const fromExportDay = read.mock.calls.map((call) => call[0]).filter((from) => from.endsWith("T00:00:00Z"));
+        expect(fromExportDay.length).toBeGreaterThan(0);
+        expect(fromExportDay.every((from) => from <= "2026-10-12T00:00:00Z")).toBe(true);
       });
     });
 

@@ -427,27 +427,25 @@ test.describe("@mobile coach page", () => {
     }).toPass({ timeout: 5_000 });
   });
 
-  test("a change that moves many weeks reads on a phone: the bars are as wide as each other, nothing runs off the side of the card or the page, and the question's Answer button can be hit with a thumb", async ({ page }) => {
-    await page.goto(`${PREVIEW}?state=answer`);
+  test("a change that reaches the next block reads on a phone: the bars and the outline stay within the card and the page, and the question's Answer button can be hit with a thumb", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=answer-near`);
     const card = page.getByTestId("coach-preview");
     await card.scrollIntoViewIfNeeded();
-    await expect(card).toContainText("10 weeks, 5 Jul to 12 Sep");
+    await expect(card.getByTestId("coach-week")).toHaveCount(6);
+    await expect(card.getByTestId("coach-outline")).toBeVisible();
     await expect(async () => {
-      const found = await page.evaluate(() => {
+      const outside = await page.evaluate(() => {
         const section = document.querySelector<HTMLElement>('[data-testid="coach-preview"]')!;
         const edge = section.getBoundingClientRect();
-        const widths = [...section.querySelectorAll<HTMLElement>('[data-testid="coach-week"] > div')].map((node) => node.getBoundingClientRect().width);
-        const outside: string[] = [];
+        const found: string[] = [];
         section.querySelectorAll<HTMLElement>("*").forEach((node) => {
           const box = node.getBoundingClientRect();
           if (box.width === 0 || box.height === 0) return;
-          if (box.right > edge.right + 0.5 || box.left < edge.left - 0.5) outside.push(`${node.tagName} ${node.textContent?.slice(0, 12)}`);
+          if (box.right > edge.right + 0.5 || box.left < edge.left - 0.5) found.push(`${node.tagName} ${node.textContent?.slice(0, 12)}`);
         });
-        return { widths, outside };
+        return found;
       });
-      expect(found.widths).toHaveLength(10);
-      expect(Math.max(...found.widths) - Math.min(...found.widths)).toBeLessThanOrEqual(1);
-      expect(found.outside).toEqual([]);
+      expect(outside).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     }).toPass({ timeout: 5_000 });
     const answer = await card.getByTestId("coach-preview-answer").boundingBox();

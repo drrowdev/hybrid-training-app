@@ -91,11 +91,11 @@ export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
   return tell.kind === "runs" ? tell.runs.map((run) => `Run ${day(run.date)}: ${run.text}`) : [tellLine(tell, dayLabel)];
 }
 
-/** The one week that changes most of the weeks ahead, as a label and its minutes before and after. */
+/** The one week that changes most of the weeks ahead, as a label and its minutes before and after: of the next block, since a week beyond it is not given in minutes. */
 export function factOf(ahead: readonly AheadWeekInput[], day: DayLabel): PreviewRecord["fact"] {
   let best: AheadWeekInput | null = null;
   for (const week of ahead) {
-    if (week.was === null || week.was === week.total) continue;
+    if (week.outline || week.was === null || week.was === week.total) continue;
     if (!best || Math.abs(week.total - week.was!) > Math.abs(best.total - best.was!)) best = week;
   }
   return best ? { label: `Week of ${day(best.weekStart)}`, value: `${best.was} \u2192 ${best.total} min` } : null;

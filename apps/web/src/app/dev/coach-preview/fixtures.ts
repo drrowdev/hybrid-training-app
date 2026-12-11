@@ -14,7 +14,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-swim-replace", "week-block", "week-why", "week-accepted", "week-review", "swim", "swim-ask", "swim-offer", "swim-offer-kit", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "answer", "plan", "plan-swim", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-swim-replace", "week-block", "week-why", "week-accepted", "week-review", "swim", "swim-ask", "swim-offer", "swim-offer-kit", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "log", "log-saved", "answer", "answer-near", "plan", "plan-swim", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -81,27 +81,33 @@ export const aheadWhileAway = () =>
 export const NORMAL_TOTAL = sum(WEEKS[1].minutes);
 export const AWAY_TOTAL = NORMAL_TOTAL - WEEKS[1].minutes.strength - WEEKS[1].minutes.swim;
 
-/** A goal added with no race to train for: the weeks it moves first start months ahead, and the card still has a question open. */
-export const goalPreview = (): PreviewView => ({
+/** A goal added with no race to train for, as the card shows it: the weeks it moves first start months ahead, so there is an outline and no bars; with `near`, the change reaches the next block too, and the card has bars for it before the outline. The card still has a question open. */
+export const goalPreview = (near = false): PreviewView => ({
   title: "Plan change",
   lines: [
     { tone: "ok", text: "Goal: 70.3 fitness, ready by 12 Sep" },
     { tone: "ok", text: "Half (70.3): 1.9 km swim, 90 km ride, 21.1 km run" },
-    { tone: "ok", text: "10 weeks change, through 12 Sep." },
+    { tone: "ok", text: near ? "36 weeks change, through 12 Sep." : "10 weeks change, through 12 Sep." },
     { tone: "ask", text: "Which days can you get to the pool?" },
   ],
   blocked: null,
   ahead: aheadView([
-    { weekStart: "2027-07-05", kind: "taper", total: 235, was: 245, minutes: { run: 85, bike: 150 } },
-    { weekStart: "2027-07-12", kind: "recovery", total: 170, was: null, minutes: { run: 85, bike: 85 } },
-    { weekStart: "2027-07-19", kind: "return", total: 245, was: null, minutes: { strength: 15, swim: 15, mobility: 15, run: 85, bike: 115 } },
-    { weekStart: "2027-07-26", kind: "return", total: 310, was: null, minutes: { strength: 25, swim: 30, mobility: 40, run: 100, bike: 115 } },
-    { weekStart: "2027-08-02", kind: "return", total: 350, was: null, minutes: { strength: 30, swim: 40, mobility: 40, run: 100, bike: 140 } },
-    { weekStart: "2027-08-09", kind: "return", total: 395, was: null, minutes: { strength: 35, swim: 55, mobility: 40, run: 110, bike: 155 } },
-    { weekStart: "2027-08-16", kind: "deload", total: 290, was: null, minutes: { strength: 20, swim: 40, mobility: 40, run: 90, bike: 100 } },
-    { weekStart: "2027-08-23", kind: "build", total: 400, was: null, minutes: { strength: 30, swim: 60, mobility: 40, run: 110, bike: 160 } },
-    { weekStart: "2027-08-30", kind: "build", total: 470, was: null, minutes: { strength: 40, swim: 80, mobility: 40, run: 120, bike: 190 } },
-    { weekStart: "2027-09-06", kind: "deload", total: 330, was: null, minutes: { strength: 25, swim: 60, mobility: 40, run: 85, bike: 120 } },
+    ...(near ? [
+      { weekStart: "2027-01-04", kind: "return" as const, total: 390, was: 385, minutes: { strength: 65, run: 60, hyrox: 45, swim: 65, mobility: 75, bike: 80 } },
+      { weekStart: "2027-01-11", kind: "return" as const, total: 455, was: 450, minutes: { strength: 80, run: 60, hyrox: 60, swim: 80, mobility: 75, bike: 100 } },
+      { weekStart: "2027-01-18", kind: "return" as const, total: 505, was: 500, minutes: { strength: 90, run: 60, hyrox: 70, swim: 95, mobility: 75, bike: 115 } },
+      { weekStart: "2027-01-25", kind: "deload" as const, total: 300, was: 335, minutes: { strength: 30, run: 60, hyrox: 20, swim: 45, mobility: 75, bike: 70 } },
+      { weekStart: "2027-02-01", kind: "build" as const, total: 380, was: 405, minutes: { strength: 45, run: 60, hyrox: 40, swim: 60, mobility: 75, bike: 100 } },
+      { weekStart: "2027-02-08", kind: "build" as const, total: 450, was: 470, minutes: { strength: 60, run: 60, hyrox: 55, swim: 75, mobility: 75, bike: 125 } },
+      ...Array.from({ length: 26 }, (_, index) => {
+        const kind = (index === 19 || index === 20 ? "taper" : index === 21 ? "recovery" : index >= 22 ? "return" : index % 4 === 3 ? "deload" : "build") as "build" | "deload" | "taper" | "recovery" | "return";
+        return { weekStart: new Date(Date.UTC(2027, 1, 15 + index * 7)).toISOString().slice(0, 10), kind, total: 0, was: null, minutes: {}, outline: true as const };
+      }),
+    ] : []),
+    ...(near ? [] : ([
+      ["2027-07-05", "taper"], ["2027-07-12", "recovery"], ["2027-07-19", "return"], ["2027-07-26", "return"], ["2027-08-02", "return"],
+      ["2027-08-09", "return"], ["2027-08-16", "deload"], ["2027-08-23", "build"], ["2027-08-30", "build"], ["2027-09-06", "deload"],
+    ] as const).map(([weekStart, kind]) => ({ weekStart, kind, total: 0, was: null, minutes: {}, outline: true as const }))),
   ], day),
   fact: null,
   status: "open",

@@ -104,8 +104,19 @@ describe("the weekly note", () => {
     expect(WEEKLY_NOTE_SYSTEM).not.toContain("typicalWeek");
   });
 
+  it("tells the coach what the athlete has done above the plan, week after week, only when they have, as a measure and with its rule; says the weeks ahead are not raised for it; and asks for a proposal to raise them unless the plan holds less of it for a reason", () => {
+    const ahead = { weeks: 3, since: "2026-11-09", modalities: [{ modality: "bike" as const, planned: 100, did: 130 }] };
+    expect(weeklyNoteBrief({ before, head, lived, ahead }).training).toMatchObject({ weekly: { aheadOfPlan: { weeks: 3, since: "2026-11-09", modalities: ahead.modalities, basis: "measured", rule: expect.stringContaining("15%") } } });
+    expect(weeklyNoteBrief({ before, head, lived, ahead: null }).training).not.toHaveProperty("weekly.aheadOfPlan");
+    expect(weeklyNoteBrief({ before, head, lived }).training).not.toHaveProperty("weekly.aheadOfPlan");
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/The application does not raise the weeks ahead for it: they only fall to what the athlete can do/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Unless the weeks ahead hold less of that modality for a reason the plan states/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/no verdict on how they are/);
+    expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, ahead }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
+  });
+
   it("names in the instructions every part of the brief it tells the coach to read", () => {
-    const everything = (weeklyNoteBrief({ before, head: { ...head, unavailable: [{ modality: "bike", from: "2026-12-01", until: "2026-12-14" }] }, lived, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] }).training as { weekly: Record<string, unknown> }).weekly;
+    const everything = (weeklyNoteBrief({ before, head: { ...head, unavailable: [{ modality: "bike", from: "2026-12-01", until: "2026-12-14" }] }, lived, ahead: { weeks: 3, since: "2026-11-09", modalities: [{ modality: "bike", planned: 100, did: 130 }] }, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] }).training as { weekly: Record<string, unknown> }).weekly;
     for (const key of Object.keys(everything).filter((name) => name !== "today")) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);
   });
 

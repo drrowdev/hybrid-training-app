@@ -1,10 +1,10 @@
 "use client";
 
 import { useState, type ReactElement } from "react";
-import { AheadBars } from "./CoachFigures";
+import { AheadBars, OutlineBands } from "./CoachFigures";
 import { IconAsk, IconCheck, IconWarn } from "./CoachIcons";
 import { useInView, useReducedMotion } from "./coach-motion";
-import { changeCaption, type PreviewView } from "./coach-view";
+import { changeCaption, outlineCaption, type PreviewView } from "./coach-view";
 import { UndoButton } from "./UndoButton";
 import styles from "./CoachThread.module.css";
 
@@ -55,8 +55,18 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer }: 
       )}
       {preview.ahead && (
         <div ref={ref} className={styles.previewFigure}>
-          <div className={`${styles.caption}`}><span className={styles.eyebrow}>{changeCaption(preview.ahead)}</span></div>
-          <AheadBars view={preview.ahead} active={seen || reduced} showWas={preview.status !== "applied"} />
+          {preview.ahead.weeks.length > 0 && (
+            <>
+              <div className={styles.caption}><span className={styles.eyebrow}>{changeCaption(preview.ahead)}</span></div>
+              <AheadBars view={preview.ahead} active={seen || reduced} showWas={preview.status !== "applied"} />
+            </>
+          )}
+          {preview.ahead.outline && (
+            <div className={preview.ahead.weeks.length > 0 ? styles.outlineAfter : undefined}>
+              <div className={styles.caption}><span className={styles.eyebrow}>{outlineCaption(preview.ahead.outline)}</span></div>
+              <OutlineBands outline={preview.ahead.outline} />
+            </div>
+          )}
         </div>
       )}
       {preview.fact && <div className={styles.fact}>{preview.fact.label} <b>{preview.fact.value}</b></div>}

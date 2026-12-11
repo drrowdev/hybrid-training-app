@@ -61,6 +61,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0100: Everything the coach holds of the athlete can be changed from the page](../adr/0100-every-fact-the-coach-holds-can-be-changed.md)
 - [ADR 0101: A change made with a form is applied where it is made](../adr/0101-a-change-made-with-a-form-is-applied-where-it-is-made.md)
 - [ADR 0102: The coach answers what the athlete asks it](../adr/0102-the-coach-answers-what-the-athlete-asks-it.md)
+- [ADR 0103: The next block is concrete, what lies beyond it is an outline, and the plan rises as well as falls](../adr/0103-the-next-block-is-concrete-the-rest-an-outline.md)
   records a review that answers with changes to the plan rather than a new plan,
   the comparison of planned and recorded sessions, a recovery reading from HRV,
   resting heart rate and sleep, and a versioned roadmap with a decision log. Built

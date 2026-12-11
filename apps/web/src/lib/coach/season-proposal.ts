@@ -100,7 +100,7 @@ export function refusedProposal(input: { basis: string; suggestion: string; beca
 }
 
 function previewOf(head: Revision, now: Revision, input: { suggestion: string; tradeoffs: readonly string[]; day: DayLabel }): PreviewRecord {
-  const ahead = aheadOf(head, now, head.facts.start);
+  const ahead = aheadOf(head, now, head.facts.start, undefined, head.facts.start);
   const line = (tone: "ok" | "warn", text: string) => ({ tone, text: withDays(text, input.day) });
   const scope = scopeLine(head, now);
   return {
