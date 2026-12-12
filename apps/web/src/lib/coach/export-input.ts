@@ -1,4 +1,3 @@
-import { COACH_PROGRAM_ID } from "@hta/domain";
 import { z } from "zod";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import type { CoachContextInput } from "./context";
@@ -13,27 +12,9 @@ const day = (value: string) => value.slice(0, 10);
 export const EXPORT_ROW_CAP = 1000;
 
 /**
- * The two-a-days setting in force: the choice made on the active programs, falling back to the
- * profile's older setting, which has no screen of its own any more. Null when neither is recorded.
- * A program built in the program builder has no such choice; it counts as two-a-days when it holds
- * a day with two sessions.
- */
-export function twoADaysSetting(raw: Record<string, unknown>): boolean | null {
-  // The coach's own program holds what its weeks came to, which is not a choice the athlete made.
-  const blocks = rows.parse(raw["training_blocks"] ?? []).filter((block) => block.status === "active" && block.deleted_at == null && block.program_id !== COACH_PROGRAM_ID);
-  const planned = rows.parse(raw["planned_sessions"] ?? []);
-  const chosen = blocks.flatMap((block) => {
-    if (block.program_id !== "authored") return typeof block.allows_two_a_days === "boolean" ? [block.allows_two_a_days] : [];
-    return planned.some((row) => row.block_id === block.id && (row.slot === "am" || row.slot === "pm")) ? [true] : [];
-  });
-  if (chosen.length > 0) return chosen.some(Boolean);
-  const profile = z.record(z.string(), z.unknown()).parse(raw["profile"] ?? {});
-  return typeof profile.allows_two_a_days === "boolean" ? profile.allows_two_a_days : null;
-}
-
-/**
  * Turns a parsed personal export into the coach's context input. Pure: it reads only what the
- * export holds and never invents a missing section as empty-and-fine.
+ * export holds and never invents a missing section as empty-and-fine. Nothing here is a setting of the
+ * app (days a week, two-a-days, training windows): the coach works from what the athlete told it and their record.
  */
 export function contextInputFromExport(raw: Record<string, unknown>): CoachContextInput {
   const table = (name: string) => rows.parse(raw[name] ?? []);
@@ -64,10 +45,6 @@ export function contextInputFromExport(raw: Record<string, unknown>): CoachConte
 
   return {
     today,
-    profile: {
-      trainingDaysPerWeek: typeof profile.training_days_per_week === "number" ? profile.training_days_per_week : null,
-      allowsTwoADays: twoADaysSetting(raw),
-    },
     limitations: { read: "ok", active: table("limitations").filter((row) => row.resolved_at == null).length },
     goals: {
       priorityEvents: table("priority_events").length,

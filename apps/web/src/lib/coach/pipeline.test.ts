@@ -9,7 +9,7 @@ const deep: Trigger = { label: "synthetic depth trigger", patterns: ["squat"] };
 
 function contextInput(overrides: Partial<CoachContextInput> = {}): CoachContextInput {
   return {
-    today: "2026-11-21", profile: { trainingDaysPerWeek: 5, allowsTwoADays: false },
+    today: "2026-11-21",
     limitations: { read: "ok", active: 1 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
     programs: [{ endsOn: "2027-02-01" }], upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(),
     loggedRows: 0, rowCap: 1000, swim: { plans: 1 }, ...overrides,

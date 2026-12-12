@@ -4,7 +4,6 @@ import { assembleCoachContext, statedTwoADays, type CoachContextInput } from "./
 function input(overrides: Partial<CoachContextInput> = {}): CoachContextInput {
   return {
     today: "2026-11-21",
-    profile: { trainingDaysPerWeek: 5, allowsTwoADays: false },
     limitations: { read: "ok", active: 1 },
     goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
     programs: [{ endsOn: "2027-01-10" }],
@@ -47,11 +46,13 @@ describe("coach context", () => {
     expect(assembleCoachContext(input({ limitations: { read: "error", active: 0 } }), report("2026-11-20")).limitations.status).toBe("missing");
   });
 
-  it("reads two-a-days from what the athlete said, not from the value left on a program", () => {
+  it("knows two-a-days only from what the athlete said: with nothing said it is unknown, whatever the app or a program holds", () => {
     const said = (allowsTwoADays: boolean) => [{ id: "t", kind: "statement" as const, topic: "schedule", source: "athlete" as const, recordedAt: "2026-11-21", standing: true, data: { allowsTwoADays } }];
-    const schedule = (memory: Parameters<typeof assembleCoachContext>[1]) => (assembleCoachContext(input(), memory).schedule as { value: { twoADays: boolean | null } }).value.twoADays;
-    expect(schedule([])).toBe(false);
-    expect(schedule(said(true))).toBe(true);
+    const schedule = (memory: Parameters<typeof assembleCoachContext>[1]) => (assembleCoachContext(input(), memory).schedule as { status: string; value: { twoADays: boolean | null } });
+    expect(schedule([])).toMatchObject({ status: "known", value: { twoADays: null } });
+    expect(schedule(said(true)).value.twoADays).toBe(true);
+    expect(schedule(said(false)).value.twoADays).toBe(false);
+    expect(Object.keys(schedule([]).value).sort()).toEqual(["daysUntilProgramEnds", "twoADays", "upcomingWorkouts"]);
     expect(statedTwoADays(said(true), "2026-11-21")).toBe(true);
     expect(statedTwoADays([], "2026-11-21")).toBeNull();
   });

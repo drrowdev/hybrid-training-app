@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { twoADaysSetting } from "./export-input";
 import { liftFrame } from "./lift-progress";
 
 const rows = z.array(z.record(z.string(), z.unknown()));
@@ -32,7 +31,8 @@ export type CardioTrend = {
 /** Numbers about training only. No titles, notes or other free text ever enter it. */
 export type TrainingSummary = {
   asOf: string;
-  schedule: { daysPerWeek: number | null; twoADays: boolean | null; morningWindow: string | null; eveningWindow: string | null };
+  /** Only what the athlete said: it is filled in when the payload is made, from their own statement. Never a setting of the app. */
+  schedule: { twoADays: boolean | null };
   weeks: WeekLoad[];
   lifts: LiftTrend[];
   cardio: CardioTrend[];
@@ -52,13 +52,6 @@ export type BiometricSummary = {
 function modalityOf(value: unknown): Modality {
   return value === "run" || value === "bike" || value === "row" ? value : "other";
 }
-
-const clockWindow = (start: unknown, end: unknown): string | null => {
-  const clock = /^(\d{2}:\d{2})/;
-  const from = typeof start === "string" ? clock.exec(start)?.[1] : undefined;
-  const to = typeof end === "string" ? clock.exec(end)?.[1] : undefined;
-  return from && to ? `${from}-${to}` : null;
-};
 
 type Context = {
   asOf: string;
@@ -219,15 +212,10 @@ export function sessionsInCoachSummary(raw: Record<string, unknown>): Record<str
 /** Pure: reads a parsed personal export. The same shape is what the database will supply. */
 export function trainingSummaryFromExport(raw: Record<string, unknown>): TrainingSummary {
   const context = read(raw);
-  const { profile } = context;
   return {
     asOf: context.asOf,
-    schedule: {
-      daysPerWeek: num(profile, "training_days_per_week"),
-      twoADays: twoADaysSetting(raw),
-      morningWindow: clockWindow(profile["am_window_start"], profile["am_window_end"]),
-      eveningWindow: clockWindow(profile["pm_window_start"], profile["pm_window_end"]),
-    },
+    // What the coach reads of how they train is what they said and what their record shows: nothing of the app's settings (days a week, two-a-days, training windows). The athlete's own word on two-a-days is added when it is sent.
+    schedule: { twoADays: null },
     weeks: weeklyLoad(context), lifts: lifts(context), cardio: cardio(context), upcoming: upcoming(context),
   };
 }

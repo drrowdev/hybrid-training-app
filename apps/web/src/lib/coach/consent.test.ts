@@ -9,7 +9,6 @@ import { prepareModelPayload, type ModelInput } from "./outbound";
 
 const context = assembleCoachContext({
   today: "2026-11-22",
-  profile: { trainingDaysPerWeek: 5, allowsTwoADays: true },
   limitations: { read: "ok", active: 1 },
   goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
   programs: [{ endsOn: "2027-01-10" }],

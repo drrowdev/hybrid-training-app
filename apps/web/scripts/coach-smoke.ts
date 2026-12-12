@@ -7,7 +7,6 @@ import { askCoach, CoachProviderError, memoryLedger } from "../src/lib/coach/pro
 // Reads COACH_AZURE_BASE_URL and COACH_AZURE_API_KEY; prints status, tokens and cost, never the key.
 const context = assembleCoachContext({
   today: "2026-11-22",
-  profile: { trainingDaysPerWeek: 5, allowsTwoADays: true },
   limitations: { read: "ok", active: 1 },
   goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
   programs: [{ endsOn: "2027-01-10" }],

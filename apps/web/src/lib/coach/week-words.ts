@@ -4,10 +4,10 @@ import type { Day, Modality } from "./plan-eval";
 export const DAY_NAME: Record<Day, string> = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
 
 /** A kind of training as a total: "strength", "running". */
-export const KIND_WORD: Record<Modality, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "mobility", bike: "cycling" };
+export const KIND_WORD: Record<Modality, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "classes", bike: "cycling" };
 
 /** One session of a kind: "a run", "a strength session". */
-export const SESSION_WORD: Record<Modality, string> = { strength: "strength session", run: "run", hyrox: "HYROX session", swim: "swim", mobility: "mobility session", bike: "ride" };
+export const SESSION_WORD: Record<Modality, string> = { strength: "strength session", run: "run", hyrox: "HYROX session", swim: "swim", mobility: "class", bike: "ride" };
 
 /** A list as it is said: "Monday", "Monday and Friday", "Monday, Wednesday and Friday". */
 export function listOf(items: readonly string[]): string {

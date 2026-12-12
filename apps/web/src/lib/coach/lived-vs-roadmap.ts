@@ -29,7 +29,7 @@ export function livedAgainstRoadmap(revision: Pick<Revision, "skeleton" | "facts
   return { asOf, weeks, plannedTotal: weeks.reduce((sum, week) => sum + week.plannedTotal, 0), livedTotal: weeks.reduce((sum, week) => sum + week.livedTotal, 0) };
 }
 
-const LABEL: Record<keyof ModalityMinutes, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "mobility", bike: "cycling" };
+const LABEL: Record<keyof ModalityMinutes, string> = { strength: "strength", run: "running", hyrox: "HYROX", swim: "swimming", mobility: "classes", bike: "cycling" };
 
 /**
  * How many complete weeks in a row, how far above the plan and by how many minutes a modality has to be before it is said to be ahead of the plan. Heuristic, no source: a convention, which

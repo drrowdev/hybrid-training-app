@@ -196,7 +196,7 @@ describe("what a form can send, as a form sends it", () => {
       expect(tellLine(change, day), change.kind).not.toMatch(/undefined|\[object/);
     }
     expect(tellLine(changes[0]!, day)).toBe("Runs on Wed (quality), Sat, set in Runna");
-    expect(tellLine(changes[2]!, day)).toBe("Mobility 75 min a week, class, every week");
+    expect(tellLine(changes[2]!, day)).toBe("Classes 75 min a week, class, every week");
     expect(tellLines(changes[6]!, day)).toEqual(["Height: 183 cm", "Training: 20 years"]);
   });
 });

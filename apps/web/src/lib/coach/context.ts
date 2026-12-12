@@ -8,7 +8,6 @@ export type Fact<T> =
 
 export type CoachContextInput = {
   today: string;
-  profile: { trainingDaysPerWeek: number | null; allowsTwoADays: boolean | null };
   limitations: { read: "ok" | "error"; active: number };
   goals: { priorityEvents: number; seasons: number; unstructuredNotes: boolean };
   programs: { endsOn: string }[];
@@ -44,7 +43,7 @@ function latestStated(memory: MemoryLedger, today: string, topic: string): Recor
   return dated.at(-1) ?? null;
 }
 
-/** Whether the athlete says two sessions in a day are fine; what they said beats a value left on a program, which is not their choice. */
+/** Whether the athlete says two sessions in a day are fine. Only what they said counts: no setting of the app, and no flag left on a program, says it for them. Null when they have not said. */
 export function statedTwoADays(memory: MemoryLedger, today: string): boolean | null {
   const value = latestStated(memory, today, "schedule")?.["allowsTwoADays"];
   return typeof value === "boolean" ? value : null;
@@ -91,15 +90,13 @@ export function assembleCoachContext(input: CoachContextInput, memory: MemoryLed
   const daysUntilEnd = endsOn === null ? null : daysBetween(today, endsOn);
   const horizon = addDaysISO(today, NEXT_BLOCK_HORIZON_DAYS);
   const schedule: Fact<{
-    daysPerWeek: number | null; twoADays: boolean | null; daysUntilProgramEnds: number | null; upcomingWorkouts: number;
-  }> = input.profile.trainingDaysPerWeek === null
-    ? { status: "missing", why: "training_days_not_set" }
-    : { status: "known", value: {
-      daysPerWeek: input.profile.trainingDaysPerWeek, twoADays: statedTwoADays(memory, today) ?? input.profile.allowsTwoADays,
-      daysUntilProgramEnds: daysUntilEnd,
-      upcomingWorkouts: input.upcoming.filter((entry) =>
-        !entry.completed && !entry.skipped && entry.date >= today && entry.date <= horizon).length,
-    } };
+    twoADays: boolean | null; daysUntilProgramEnds: number | null; upcomingWorkouts: number;
+  }> = { status: "known", value: {
+    twoADays: statedTwoADays(memory, today),
+    daysUntilProgramEnds: daysUntilEnd,
+    upcomingWorkouts: input.upcoming.filter((entry) =>
+      !entry.completed && !entry.skipped && entry.date >= today && entry.date <= horizon).length,
+  } };
 
   const historyValue = { completedLast28Days: recent.length, completedWithoutLoggedWork: unlinked, loggedRows: input.loggedRows };
   const history: Fact<typeof historyValue> = unlinked > 0 || possiblyTruncated
