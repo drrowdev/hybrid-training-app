@@ -174,7 +174,7 @@ export type RoadmapChange = {
   baseline?: Skeleton;
 };
 
-const eventKey = (event: RoadmapFacts["events"][number]) => `${event.date} ${event.kind} ${event.priority}${event.goal ? " goal" : ""}${event.triathlon ? ` ${event.triathlon.swimM}/${event.triathlon.bikeKm}/${event.triathlon.runKm}` : ""}`;
+const eventKey = (event: RoadmapFacts["events"][number]) => `${event.date} ${event.kind} ${event.priority}${event.goal ? " goal" : ""}${event.from ? ` from ${event.from}` : ""}${event.triathlon ? ` ${event.triathlon.swimM}/${event.triathlon.bikeKm}/${event.triathlon.runKm}` : ""}`;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 /** What changed in the events that are still to come from `from` on, as sentences: an event added or moved, or removed or moved. Events ridden through (priority C) are not what a plan is for. */
 const eventChanges = (earlier: RoadmapFacts, later: RoadmapFacts, from: string): string[] => {

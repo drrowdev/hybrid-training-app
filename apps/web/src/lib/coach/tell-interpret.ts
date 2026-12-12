@@ -2,7 +2,7 @@ import type { SessionLimit, Unavailable } from "./limits";
 import { earlierOf, type EarlierWords } from "./earlier";
 import { AFFECTED_SIDES, injuryName, injuryRef, MUSCLES, REGIONS, SEVERITIES, type ActiveInjury, type AffectedSide, type Region, type Severity } from "./injuries";
 import { DAYS, type Day, type Modality } from "./plan-eval";
-import { eventBrief, goalDateAfter, goalDateFrom, type EventKind, type EventPriority, type TrainingEvent } from "./events";
+import { eventBrief, goalDateAfter, goalDateFrom, mondayAfter, type EventKind, type EventPriority, type TrainingEvent } from "./events";
 import { STANCES, type Focus, type Stance } from "./focus";
 import type { SpecialistBrief } from "./outbound";
 import type { Tell, SwimFactKey, SwimFactsTell, TriathlonTell } from "./tell";
@@ -110,7 +110,7 @@ export function readChange(row: Row, today?: string): Tell | string {
       const triathlon: TriathlonTell | undefined = tri && typeof tri["distance"] === "string"
         ? { distance: tri["distance"] as TriathlonTell["distance"], ...(number(tri["swimM"]) !== undefined ? { swimM: number(tri["swimM"])! } : {}), ...(number(tri["bikeKm"]) !== undefined ? { bikeKm: number(tri["bikeKm"])! } : {}), ...(number(tri["runKm"]) !== undefined ? { runKm: number(tri["runKm"])! } : {}) }
         : undefined;
-      return { kind, name, date, ...(eventKind ? { eventKind } : {}), ...(priority ? { priority } : {}), ...(goal ? { goal: true as const } : {}), ...(triathlon ? { triathlon } : {}), ...(number(row["distanceKm"]) !== undefined ? { distanceKm: number(row["distanceKm"])! } : {}), ...(number(row["expectedHours"]) !== undefined ? { expectedHours: number(row["expectedHours"])! } : {}), ...(text(row["target"]) ? { target: text(row["target"])! } : {}) };
+      return { kind, name, date, ...(eventKind ? { eventKind } : {}), ...(priority ? { priority } : {}), ...(goal ? { goal: true as const } : {}), ...(after !== undefined ? { from: mondayAfter(after) } : {}), ...(triathlon ? { triathlon } : {}), ...(number(row["distanceKm"]) !== undefined ? { distanceKm: number(row["distanceKm"])! } : {}), ...(number(row["expectedHours"]) !== undefined ? { expectedHours: number(row["expectedHours"])! } : {}), ...(text(row["target"]) ? { target: text(row["target"])! } : {}) };
     }
     case "remove-event": { const date = text(row["date"]); return date ? { kind, date } : "an event to remove needs its date"; }
     case "weekly-hours": { const hours = number(row["hours"]); return hours !== undefined ? { kind, hours } : "the hours a week need a number"; }

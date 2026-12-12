@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
-import { eventName, eventsFromIntake, eventBrief, courseText, goalDateAfter, goalDateFrom, plannedEvents, racedEvents, TRI_DISTANCES, TRI_RANGE, TRI_STANDARD, triDistanceFromName, type TrainingEvent } from "./events";
+import { eventName, eventsFromIntake, eventBrief, courseText, goalDateAfter, goalDateFrom, mondayAfter, plannedEvents, racedEvents, TRI_DISTANCES, TRI_RANGE, TRI_STANDARD, triDistanceFromName, type TrainingEvent } from "./events";
 import { type ModalityMinutes } from "./progression-eval";
 import { buildSkeleton } from "./progression-skeleton";
 import { intakeOf, roadmapFor } from "./reply-fixtures";
@@ -256,6 +256,7 @@ describe("a goal with no race: a day to be ready by", () => {
     for (const day of ["2026-12-14", "2026-12-17", "2026-12-19", "2026-12-20"]) expect(goalDateFrom(day, 16), day).toBe("2027-04-11");
     expect(goalDateFrom("2026-12-21", 16)).toBe("2027-04-18");
     expect(goalDateFrom("2026-12-20", 1)).toBe("2026-12-27");
+    expect([mondayAfter("2026-12-19"), mondayAfter("2026-12-20"), mondayAfter("2026-12-21")]).toEqual(["2026-12-21", "2026-12-21", "2026-12-28"]);
   });
 
   it("has no taper, race week or recovery after it and ends on an easier week, where the same day as a race has a taper and a race week", () => {
@@ -321,7 +322,9 @@ describe("a goal with no race: a day to be ready by", () => {
     const reply = (change: Record<string, unknown>) => JSON.stringify({ changes: [{ kind: "add-event", name: "70.3 fitness", eventKind: "triathlon", triathlon: { distance: "half" }, goal: true, weeks: 16, ...change }] });
     const read = (change: Record<string, unknown>) => { const result = parseTells(reply(change), "2026-12-12"); return "tells" in result ? result : null; };
     expect(read({})?.tells[0]).toMatchObject({ goal: true, date: "2027-03-28" });
-    expect(read({ after: "2026-12-20" })?.tells[0]).toMatchObject({ goal: true, date: "2027-04-11" });
+    expect(read({})?.tells[0]).not.toHaveProperty("from");
+    expect(read({ after: "2026-12-20" })?.tells[0]).toMatchObject({ goal: true, date: "2027-04-11", from: "2026-12-21" });
+    expect(read({ after: "2026-12-19" })?.tells[0]).toMatchObject({ date: "2027-04-11", from: "2026-12-21" });
     expect(read({ after: "2026-12-20", date: "2027-02-01" })?.tells[0]).toMatchObject({ date: "2027-04-11" });
     expect(read({ after: null })?.tells[0]).toMatchObject({ date: "2027-03-28" });
     expect(read({ after: "2026-12-12" })?.tells[0]).toMatchObject({ date: "2027-04-04" });
@@ -332,6 +335,23 @@ describe("a goal with no race: a day to be ready by", () => {
     }
     // A race given with a day to start after is a race: it has no weeks to count.
     expect(read({ goal: false, after: "2026-12-20", date: "2027-06-06" })?.tells[0]).toMatchObject({ date: "2027-06-06" });
+  });
+
+  it("is kept with the day it starts when it starts later than this week, which the coach is told and the card says, and which only a goal before its day can have", () => {
+    const add = (over: Partial<Extract<Tell, { kind: "add-event" }>>): Tell => ({ kind: "add-event", name: "70.3 fitness", date: "2027-04-11", eventKind: "triathlon", triathlon: { distance: "half" }, goal: true, ...over });
+    const kept = told({}, add({ from: "2026-12-21" }))[0]!;
+    expect(kept).toMatchObject({ goal: true, from: "2026-12-21" });
+    expect(eventBrief(kept)).toMatchObject({ goal: true, startsOn: "2026-12-21" });
+    expect(eventBrief(told({}, add({}))[0]!)).not.toHaveProperty("startsOn");
+    expect(told({}, add({}))[0]).not.toHaveProperty("from");
+    expect(tellLines(add({ from: "2026-12-21" }), dayLabel)[0]).toBe("Goal: 70.3 fitness, from 2026-12-21, ready by 2027-04-11");
+    expect(tellLines(add({}), dayLabel)[0]).toBe("Goal: 70.3 fitness, ready by 2027-04-11");
+    for (const over of [{ from: "2026-12-08" }, { from: "2027-04-11" }, { from: "2027-04-12" }, { from: "soon" }, { goal: undefined, from: "2026-12-21" }]) {
+      expect(() => applyTell({}, add(over as Partial<Extract<Tell, { kind: "add-event" }>>), TODAY), JSON.stringify(over)).toThrow(/starts on a day to come before the day it is ready by/);
+    }
+    // A start written on something that is not a goal is not read back.
+    const stored = { goals: { events: [{ name: "Aix", date: "2027-04-11", kind: "triathlon", from: "2026-12-21", provenance: "reported" }, { name: "Goal", date: "2027-05-09", goal: true, from: "2027-06-01", provenance: "reported" }] } };
+    expect(eventsFromIntake(stored).map((event) => event.from)).toEqual([undefined, undefined]);
   });
 
   it("is written to the athlete's events as a goal, never as priority C, and shown as one", () => {

@@ -633,7 +633,8 @@ describe("asking the coach for a roadmap, and reading what it answers", () => {
     expect(ROADMAP_SYSTEM).not.toContain("holds an event at most");
     expect(ROADMAP_SYSTEM).toMatch(/never describe the data or the application: no "the watch shows"/);
     // An event added to a season that is changed is trained for from the first week still to come, as far as it asks anything of them, and the others keep their days and tapers.
-    expect(ROADMAP_SYSTEM).toMatch(/An event the athlete added is trained for from the first week still to come, alongside the events already there, which keep their days and their tapers/);
+    expect(ROADMAP_SYSTEM).toMatch(/An event the athlete added is trained for from the first week still to come, or from its startsOn when it has one, alongside the events already there, which keep their days and their tapers/);
+    expect(ROADMAP_SYSTEM).toMatch(/When it has startsOn, the athlete said it starts that day: the weeks before it are for their other events, and no phase before it builds towards the goal/);
     const asked = roadmapOf(brief());
     expect(asked).toMatchObject({ start: "2026-11-30", lastEvent: "2027-07-09", weeks: 32, weeklyTime: { limit: "none set", bestFourWeeksInARowMinutes: 428, bestFourWeeksInARowBasis: "measured" }, held: { basis: "stated" }, longestSessionMinutes: { bike: 240, basis: "stated" }, athleteLongestRideMinutes: { minutes: 271, basis: "measured" } });
     expect(asked["recentWeeksMinutes"]).toMatchObject({ basis: "measured" });
