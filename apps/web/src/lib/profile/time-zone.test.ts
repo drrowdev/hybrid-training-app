@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TIME_ZONE, isTimeZone, startingTimeZone, timeZoneOptions } from "./time-zone";
+import { isTimeZone, zoneToFollow } from "./time-zone";
 
 describe("what is a time zone", () => {
   it("accepts the names the platform knows and refuses what Intl throws on", () => {
@@ -8,27 +8,17 @@ describe("what is a time zone", () => {
   });
 });
 
-describe("the zones to choose from", () => {
-  it("lists the platform's zones sorted, with UTC, and the stored zone when it is none of them", () => {
-    expect(timeZoneOptions("Europe/Helsinki", ["Europe/Helsinki", "Asia/Tokyo"])).toEqual(["Asia/Tokyo", "Europe/Helsinki", "UTC"]);
-    expect(timeZoneOptions("Asia/Calcutta", ["Asia/Kolkata"])).toEqual(["Asia/Calcutta", "Asia/Kolkata", "UTC"]);
-    expect(timeZoneOptions("Mars/Olympus", ["Asia/Tokyo"])).toEqual(["Asia/Tokyo", "UTC"]);
+describe("the zone the profile follows", () => {
+  it("is the computer's zone when it differs from the stored one, whichever the stored one is", () => {
+    expect(zoneToFollow("UTC", "Europe/Helsinki")).toBe("Europe/Helsinki");
+    expect(zoneToFollow("Europe/Helsinki", "America/Chicago")).toBe("America/Chicago");
+    expect(zoneToFollow("Europe/Helsinki", "UTC")).toBe("UTC");
   });
 
-  it("reads the platform's list when none is given", () => {
-    const zones = timeZoneOptions("Europe/Helsinki");
-    expect(zones).toContain("Europe/Helsinki");
-    expect(zones).toContain(DEFAULT_TIME_ZONE);
-    expect(new Set(zones).size).toBe(zones.length);
-  });
-});
-
-describe("the zone the control starts on", () => {
-  it("is the stored zone, except that a profile on the default starts on the browser's zone when it differs", () => {
-    expect(startingTimeZone("UTC", "Europe/Helsinki")).toBe("Europe/Helsinki");
-    expect(startingTimeZone("Europe/Helsinki", "America/Chicago")).toBe("Europe/Helsinki");
-    expect(startingTimeZone("UTC", "UTC")).toBe("UTC");
-    expect(startingTimeZone("UTC", null)).toBe("UTC");
-    expect(startingTimeZone("UTC", "Not/AZone")).toBe("UTC");
+  it("is nothing when the profile is already on the computer's zone, or the computer reports none the platform knows", () => {
+    expect(zoneToFollow("Europe/Helsinki", "Europe/Helsinki")).toBeNull();
+    expect(zoneToFollow("UTC", null)).toBeNull();
+    expect(zoneToFollow("UTC", "Not/AZone")).toBeNull();
+    expect(zoneToFollow("UTC", "+02:00")).toBeNull();
   });
 });

@@ -34,14 +34,14 @@ describe("saving the athlete's time zone", () => {
     expect(mock.revalidate).toHaveBeenCalledWith("/app", "layout");
   });
 
-  it("keeps UTC as a zone the athlete can choose", async () => {
+  it("keeps UTC like any other zone", async () => {
     expect(await saveTimeZone("UTC")).toEqual({ ok: true });
     expect(mock.update.mock.calls[0]![0]).toMatchObject({ timezone: "UTC" });
   });
 
   it("refuses what is not a zone the platform knows, and writes nothing", async () => {
     for (const zone of ["", "Mars/Olympus", "Europe/Helsinki; drop table", "+02:00", "x".repeat(80), undefined as unknown as string, 7 as unknown as string]) {
-      expect(await saveTimeZone(zone)).toEqual({ ok: false, error: "Choose a time zone from the list." });
+      expect(await saveTimeZone(zone)).toEqual({ ok: false, error: "Not a known time zone." });
     }
     expect(mock.from).not.toHaveBeenCalled();
     expect(mock.revalidate).not.toHaveBeenCalled();
