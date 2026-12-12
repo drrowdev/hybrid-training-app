@@ -100,7 +100,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(facts.maxLongRideMinutes !== undefined ? { longestSessionMinutes: { bike: facts.maxLongRideMinutes, basis: "stated" } } : {}),
         longestRideShareOfWeek: { share: facts.longRideShare ?? RIDE_LONG_OF_WEEK, basis: facts.longRideShare !== undefined ? "measured" : "assumed" },
         ...(input.history ? { history: input.history } : {}),
-        ...(input.earlierDoses && input.earlierDoses.length > 0 ? { earlierDoses: input.earlierDoses } : {}),
+        ...(input.earlierDoses && input.earlierDoses.length > 0 ? { earlierDoses: input.earlierDoses.map((dose) => ({ event: dose.event, modality: dose.modality, minimum: dose.minimum, recommended: dose.recommended, basis: dose.basis, why: dose.why })) } : {}),
         ...(shownProgress.training ? { progress: shownProgress.training } : {}),
         ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
         ...(input.revising ? {

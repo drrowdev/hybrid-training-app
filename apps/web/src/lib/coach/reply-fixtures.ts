@@ -9,7 +9,7 @@ import type { Tell } from "./tell";
 export const AS_OF = "2027-01-17";
 export const raw = syntheticExport({ asOf: AS_OF });
 export const events = [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }, { name: "Half marathon", date: "2027-06-06", kind: "general", provenance: "reported" }];
-export const intakeOf = (list = events): Record<string, unknown> => ({ goals: { main: "keep fit", events: list } });
+export const intakeOf = (list: readonly Record<string, unknown>[] = events): Record<string, unknown> => ({ goals: { main: "keep fit", events: list } });
 
 function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
   const weeks = built.skeleton.weeks;

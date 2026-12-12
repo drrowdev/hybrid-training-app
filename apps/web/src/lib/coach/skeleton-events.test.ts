@@ -68,13 +68,14 @@ describe("training for events of different kinds at once", () => {
       { name: "300 km bike event", date: "2027-07-09", distanceKm: 300, provenance: "reported" },
       { name: "A race someone suggested", date: "2027-02-01", provenance: "suggested" },
     ] } };
+    const id = expect.stringMatching(/^ev-[0-9a-f]{12}$/);
     expect(eventsFromIntake(intake)).toEqual([
-      { date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "B" },
-      { date: "2027-07-09", name: "300 km bike event", kind: "ride", priority: "A", minutes: 818, minutesBasis: "assumed" },
+      { id, date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "B" },
+      { id, date: "2027-07-09", name: "300 km bike event", kind: "ride", priority: "A", minutes: 818, minutesBasis: "assumed" },
     ]);
-    expect(eventsFromIntake({ goals: { events: [{ date: "2027-05-01", kind: "ride", priority: "C", expectedHours: 6, provenance: "reported" }] } })).toEqual([{ date: "2027-05-01", kind: "ride", priority: "C", minutes: 360, minutesBasis: "stated" }]);
+    expect(eventsFromIntake({ goals: { events: [{ date: "2027-05-01", kind: "ride", priority: "C", expectedHours: 6, provenance: "reported" }] } })).toEqual([{ id, date: "2027-05-01", kind: "ride", priority: "C", minutes: 360, minutesBasis: "stated" }]);
     const own = eventsFromIntake({ goals: { events: [{ name: "300 km", date: "2027-07-09", kind: "ride", distanceKm: 300, provenance: "reported" }] } }, { rideKmh: 20 });
-    expect(own).toEqual([{ date: "2027-07-09", name: "300 km", kind: "ride", priority: "A", minutes: 900, minutesBasis: "rides" }]);
+    expect(own).toEqual([{ id, date: "2027-07-09", name: "300 km", kind: "ride", priority: "A", minutes: 900, minutesBasis: "rides" }]);
     expect(eventsFromIntake({})).toEqual([]);
   });
 

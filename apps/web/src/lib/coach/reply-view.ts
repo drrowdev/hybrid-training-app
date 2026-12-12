@@ -33,6 +33,15 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
   switch (tell.kind) {
     case "add-event": return tell.goal ? `Goal: ${tell.name}, ${tell.from ? `from ${day(tell.from)}, ` : ""}ready by ${day(tell.date)}` : `Add ${tell.name} on ${day(tell.date)}`;
     case "remove-event": return `Remove the event on ${day(tell.date)}`;
+    case "change-event": {
+      const event = tell.label ?? `the event on ${day(tell.date)}`;
+      const parts = [
+        ...(tell.to !== undefined ? [`Move ${event} from ${day(tell.date)} to ${day(tell.to)}`] : []),
+        ...(tell.name !== undefined ? [`Rename ${event} to ${tell.name}`] : []),
+        ...(tell.priority !== undefined ? [`${event[0]!.toUpperCase()}${event.slice(1)}: priority ${tell.priority}`] : []),
+      ];
+      return parts.length > 0 ? parts.join("; ") : `Change ${event}`;
+    }
     case "weekly-hours": return `At most ${tell.hours} hours a week`;
     case "clear-weekly-hours": return "No limit on hours a week";
     case "build-to": return tell.level === "none" ? `No level to build towards for the event on ${day(tell.date)}` : `Build towards ${tell.level === "minimum" ? "the least" : "what is recommended"} for the event on ${day(tell.date)}`;

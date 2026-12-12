@@ -1,5 +1,5 @@
 import { addDaysISO } from "@hta/domain";
-import { racedEvents, type TrainingEvent } from "./events";
+import { eventIdOf, racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
@@ -50,6 +50,8 @@ export type DoseLevel = {
 export type EventDose = {
   /** The date of the event it is for. */
   event: string;
+  /** Which event it is for, whatever day it is on: a dose follows its event when the event moves. Doses kept before events had ids have none. */
+  eventId?: string;
   modality: keyof ModalityMinutes;
   minimum: DoseLevel;
   recommended: DoseLevel;
@@ -149,7 +151,7 @@ const MAX_SESSIONS_PER_WEEK = 14;
 export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDose[]; dropped: string[] } {
   if (doses === undefined) return { doses: [], dropped: [] };
   if (!Array.isArray(doses)) return { doses: [], dropped: ["doses are not a list"] };
-  const events = new Set(facts.events.filter((event) => event.priority !== "C").map((event) => event.date));
+  const events = new Map(facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event]));
   const kept: EventDose[] = [];
   const dropped: string[] = [];
   doses.forEach((raw, index) => {
@@ -174,7 +176,7 @@ export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDo
       return undefined;
     })();
     if (problem) dropped.push(`${at} ${problem}`);
-    else kept.push({ event: dose.event!, modality: dose.modality!, minimum: dose.minimum!, recommended: dose.recommended!, basis: dose.basis!, why: dose.why! });
+    else kept.push({ event: dose.event!, modality: dose.modality!, minimum: dose.minimum!, recommended: dose.recommended!, basis: dose.basis!, why: dose.why!, eventId: eventIdOf(events.get(dose.event!)!) });
   });
   return { doses: kept, dropped };
 }

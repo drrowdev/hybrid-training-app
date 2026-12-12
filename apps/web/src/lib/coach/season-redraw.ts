@@ -9,7 +9,8 @@ import { intakeToLedger, runSourceFromIntake } from "./intake";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { CoachProviderError, type CoachResult } from "./provider";
-import { readDoses, type RoadmapCandidate } from "./roadmap-candidate";
+import { eventIdOf } from "./events";
+import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
 import { phasesOf, redrawFacts, sayingsOf } from "./season-state";
 import type { Ask } from "./week-run";
@@ -32,7 +33,7 @@ export type Redrawn =
 /**
  * Asks the coach to draw the season again for the events the athlete told it of, in the words they said it in. It is asked against the events the told intake gives and the weeks the season was worked out from,
  * and writes only the phases it changes; the application stands them in for whole phases and the checks of a revision hold the result to the cited bounds. What an event asks stays as the coach said it for
- * every event that is still on the same day, whatever it writes of it now, and is the coach's to say only for an event that is new or has moved; nothing is kept for an event that is no longer there. What the
+ * every event that is still there, on whatever day it now is, whatever it writes of it now, and is the coach's to say only for an event that is new; nothing is kept for an event that is no longer there. What the
  * coach wrote is read only if it is whole in shape: anything else is an answer that could not be read. Nothing is kept here and nothing changes: the season it draws is the athlete's to accept.
  */
 export async function redrawSeason(input: { raw: Record<string, unknown>; state: CoachState; told: Record<string, unknown>; said: string; ask: Ask }): Promise<Redrawn> {
@@ -59,8 +60,13 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   const racing = facts.events.filter((event) => event.priority !== "C");
   const lastEvent = racing.map((event) => event.date).sort().at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
-  const still = new Set(racing.map((event) => event.date));
-  const earlierDoses = (head.doses ?? []).filter((dose) => still.has(dose.event));
+  // A dose follows its event, found by id and not by day: an event that moved keeps what the coach said it asks, on its new day, and one that is gone keeps none. A dose kept before ids is for the event that was on its day in the season as it stood.
+  const earlierDoses = (head.doses ?? []).flatMap((dose): EventDose[] => {
+    const was = head.facts.events.find((event) => event.date === dose.event);
+    const id = dose.eventId ?? (was ? eventIdOf(was) : undefined);
+    const event = id !== undefined ? racing.find((entry) => eventIdOf(entry) === id) : racing.find((entry) => entry.date === dose.event);
+    return event ? [{ ...dose, event: event.date, eventId: eventIdOf(event) }] : [];
+  });
 
   const because: Because = { athleteSaid: input.said };
   const parent = state.roadmap.roadmap.revisions.find((revision) => revision.id === head.parent);
@@ -100,7 +106,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   }
   if ("errors" in written) return { status: "refused", reasons: written.errors, costUsd };
 
-  // What an event asks stays as it was for every event on the day it was, and the coach says it for an event that is new or has moved, if the event is there: never one for an event that is gone.
+  // What an event asks stays as it was for every event that is still there, on the day it now has, and the coach says it for an event that is new, if the event is there: never one for an event that is gone.
   const kept = new Set(earlierDoses.map((dose) => dose.event));
   const doses = [...earlierDoses, ...readDoses(read.candidate.doses, facts).doses.filter((dose) => !kept.has(dose.event))];
   const { doses: _written, ...drawn } = read.candidate;

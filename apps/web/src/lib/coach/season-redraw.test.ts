@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { headOf, phasesFrom } from "./accepted-roadmap";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { MODALITIES } from "./progression-eval";
+import { eventIdOf, type TrainingEvent } from "./events";
 import { AS_OF, hyroxRedraw, intake, intakeOf, moveHyrox, raw, roadmap, unusableRedraws } from "./reply-fixtures";
-import type { EventDose } from "./roadmap-candidate";
+import { readDoses, type EventDose } from "./roadmap-candidate";
 import { PROPOSAL_TASK_ADDENDUM } from "./roadmap-ask";
 import { redrawSeason } from "./season-redraw";
 import { syntheticExport } from "./synthetic-athlete";
@@ -134,5 +135,72 @@ describe("drawing the season again for events that changed", () => {
     const ask = asking(hyroxRedraw());
     await redraw(ask, { raw: withWatchHealth });
     expect(ask.mock.calls[0]![0].prepared.body).not.toMatch(/sleep|hrv|resting_hr|restingHr|stress/i);
+  });
+});
+
+describe("what an event asks, for an event the athlete changed where it stands", () => {
+  const events = head.facts.events;
+  const idOn = (date: string) => eventIdOf(events.find((event) => event.date === date)!);
+  const dated = (list: readonly string[], withIds: boolean): EventDose[] => list.map((date) => ({ ...dose(date, `From ${date}.`), ...(withIds ? { eventId: idOn(date) } : {}) }));
+  /** The season as it was kept before events had ids: no id on an event of its facts and none on a dose. */
+  const kept = (withIds: boolean) => {
+    const seeded = structuredClone(roadmap);
+    const was = headOf(seeded.roadmap);
+    if (!withIds) was.facts = { ...was.facts, events: was.facts.events.map((event) => Object.fromEntries(Object.entries(event).filter(([key]) => key !== "id")) as unknown as TrainingEvent) };
+    was.doses = dated(["2027-04-16", "2027-06-06"], withIds);
+    return { ...state, roadmap: seeded };
+  };
+  const move: Tell[] = [{ kind: "change-event", date: "2027-04-16", to: "2027-04-23" }];
+  const redrawn = async (over: Partial<Parameters<typeof redrawSeason>[0]>, text = hyroxRedraw()) => {
+    const ask = asking(text);
+    const result = await redraw(ask, over);
+    if (result.status !== "redrawn") throw new Error(`not redrawn: ${JSON.stringify(result)}`);
+    return { ask, doses: result.redraw.candidate.doses! };
+  };
+
+  it.each([["a dose kept before events had ids", false], ["a dose with the id of its event", true]])("carries %s to the new day of the event it is for, as it was said, and gives the coach that day and not its own for it", async (_what, withIds) => {
+    const { ask, doses } = await redrawn({ state: kept(withIds), told: toldOf(move) }, hyroxRedraw({ doses: [dose("2027-04-23", "Written again."), dose("2027-06-06", "Reworded.")] }));
+    expect(doses.map((entry) => [entry.event, entry.why])).toEqual([["2027-04-23", "From 2027-04-16."], ["2027-06-06", "From 2027-06-06."]]);
+    expect(doses.map((entry) => entry.eventId)).toEqual([idOn("2027-04-16"), idOn("2027-06-06")]);
+    expect(sentTo(ask).earlierDoses!.map((entry) => entry.event)).toEqual(["2027-04-23", "2027-06-06"]);
+    // The coach is given the doses as it always was: by the day, with no id.
+    expect(ask.mock.calls[0]![0].prepared.body).not.toMatch(/eventId|ev-[0-9a-f]{12}/);
+  });
+
+  it("is the coach's own dose, written for the day, and none kept, when the event on the day is not the one the dose was for", async () => {
+    // The event was taken away and another told on its day: a new event, however it came.
+    const { doses } = await redrawn({ state: kept(true), told: toldOf(moveHyrox) }, hyroxRedraw({ doses: [dose("2027-04-23", "From the new day.")] }));
+    expect(doses.map((entry) => [entry.event, entry.why])).toEqual([["2027-06-06", "From 2027-06-06."], ["2027-04-23", "From the new day."]]);
+    const gone = await redrawn({ state: kept(true), told: toldOf([{ kind: "remove-event", date: "2027-04-16" }]) });
+    expect(gone.doses.map((entry) => entry.event)).toEqual(["2027-06-06"]);
+    expect(sentTo(gone.ask).earlierDoses!.map((entry) => entry.event)).toEqual(["2027-06-06"]);
+    // An event that is no longer planned for (priority C) keeps none.
+    const ridden = await redrawn({ state: kept(true), told: toldOf([{ kind: "change-event", date: "2027-04-16", priority: "C" }]) });
+    expect(ridden.doses.map((entry) => entry.event)).toEqual(["2027-06-06"]);
+  });
+
+  it("leaves what an event asks as it was, byte for byte, when another event is the one that moved", async () => {
+    const stored = kept(true);
+    const { doses, ask } = await redrawn({ state: stored, told: toldOf([{ kind: "change-event", date: "2027-06-06", to: "2027-06-13" }]) });
+    const [before, after] = [headOf(stored.roadmap.roadmap).doses!.find((entry) => entry.event === "2027-04-16"), doses.find((entry) => entry.event === "2027-04-16")];
+    expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+    expect(doses.find((entry) => entry.eventId === idOn("2027-06-06"))).toMatchObject({ event: "2027-06-13", why: "From 2027-06-06." });
+    expect(sentTo(ask).earlierDoses!.map((entry) => entry.event)).toEqual(["2027-04-16", "2027-06-13"]);
+  });
+
+  it("takes the id of the event that was on its day for a dose kept before ids, so that only an event of that id keeps it", async () => {
+    // A rename on the same day is the same event; the event told on the day another was taken away from is not.
+    const { doses } = await redrawn({ state: kept(false), told: toldOf([{ kind: "change-event", date: "2027-04-16", name: "Singles" }]) });
+    expect(doses.map((entry) => [entry.event, entry.eventId])).toEqual([["2027-04-16", idOn("2027-04-16")], ["2027-06-06", idOn("2027-06-06")]]);
+    const replaced = await redrawn({ state: kept(false), told: toldOf([{ kind: "remove-event", date: "2027-04-16" }, { kind: "add-event", name: "HYROX Open", date: "2027-04-16", eventKind: "hyrox" }]) });
+    expect(replaced.doses.map((entry) => entry.event)).toEqual(["2027-06-06"]);
+  });
+
+  it("is an id read from the event of the season's facts when a dose is read, and the id it was stored with when it has one", () => {
+    const stored: TrainingEvent[] = [{ ...events[0]!, id: "ev-stored" }, events[1]!];
+    const read = readDoses([dose("2027-04-16", "A."), dose("2027-06-06", "B.")], { ...head.facts, events: stored }).doses;
+    expect(read.map((entry) => entry.eventId)).toEqual(["ev-stored", eventIdOf(events[1]!)]);
+    const byHand = readDoses([dose("2027-04-16", "A.")], { ...head.facts, events: [{ date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "A" }] }).doses;
+    expect(byHand[0]!.eventId).toBe(eventIdOf({ date: "2027-04-16", name: "HYROX Open" }));
   });
 });
