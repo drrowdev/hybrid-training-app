@@ -29,7 +29,12 @@ export const CHECK_REASON = /^[a-z_]+\/[a-z_]+: /;
  * The facts a season drawn again is held to: the events and limits as the athlete has them now, and the weeks the season was worked out from, with where the athlete started from when it carries on from weeks
  * gone by. What the athlete did lately is not read again from the day's export, which differs by a week between one day and the next, so that the weeks shown are the weeks applied.
  */
-export const redrawFacts = (now: RoadmapFacts, head: RoadmapFacts): RoadmapFacts => ({ ...now, recent: head.recent, ...(head.level ? { level: head.level } : {}) });
+export const redrawFacts = (now: RoadmapFacts, head: RoadmapFacts): RoadmapFacts => ({
+  ...now,
+  // The weeks the season was worked out from, with no more classes in them than the athlete has now.
+  recent: now.classes === undefined ? head.recent : head.recent.map((week) => ((week.mobility ?? 0) > now.classes! ? { ...week, mobility: now.classes } : week)),
+  ...(head.level ? { level: head.level } : {}),
+});
 
 /** The most of what the coach says of a change that is kept with it, and the most of each: it is short, and what is kept is what the athlete was shown. */
 const MAX_SAYINGS = 6;

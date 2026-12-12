@@ -213,12 +213,14 @@ describe("a class they leave out of their plan", () => {
       const carrying = (plan: ReturnType<typeof built>) => {
         const phases = phasesFrom(head.intents, plan.start).map((phase) => ({ ...phase, targets: { ...phase.targets, mobility: 75 } }));
         const facts = redrawFacts(roadmapFactsOf(plan), head.facts);
-        return { classes: facts.classes, weeks: reconcileCandidate({ id: "redrawn", phases }, facts).skeleton.weeks.map((week) => week.minutes.mobility) };
+        return { classes: facts.classes, recent: facts.recent.map((week) => week.mobility ?? 0), weeks: reconcileCandidate({ id: "redrawn", phases }, facts).skeleton.weeks.map((week) => week.minutes.mobility) };
       };
       expect(carrying(built(counting))).toMatchObject({ classes: 75 });
       expect(Math.min(...carrying(built(counting)).weeks)).toBeGreaterThanOrEqual(75);
+      expect(carrying(built(counting)).recent.some((minutes) => minutes > 0)).toBe(true);
       const left = carrying(built(tell(counting, LEAVE)));
       expect(left.classes).toBe(0);
+      expect(left.recent.every((minutes) => minutes === 0)).toBe(true);
       expect(left.weeks.every((minutes) => minutes === 0)).toBe(true);
     });
   });
