@@ -1,4 +1,5 @@
-import { kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
+import { derivedEventId, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
+import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
 import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
 import { injuryKind, injuryName, injuryProblem, isInjuryTell, SEVERITIES, type ActiveInjury, type InjuryTells } from "./injuries";
@@ -20,6 +21,8 @@ export type TriathlonTell = { distance: TriDistance; swimM?: number; bikeKm?: nu
 export type Tell =
   | { kind: "add-event"; name: string; date: string; eventKind?: EventKind; priority?: EventPriority; distanceKm?: number; expectedHours?: number; target?: string; triathlon?: TriathlonTell; /** No race: a day they want to be ready by, which the plan builds towards and ends on. */ goal?: true; /** A goal's first day, a Monday, when they said it starts after something and not this week. */ from?: string }
   | { kind: "remove-event"; date: string }
+  /** An event they have, changed where it stands: its name, its day or its priority, whichever they said. `label` is what the card calls it, set by the code and never read from words. */
+  | { kind: "change-event"; date: string; name?: string; to?: string; priority?: EventPriority; label?: string }
   | { kind: "weekly-hours"; hours: number }
   /** They have no limit on the time they can train in a week, or want the one they gave taken away. */
   | { kind: "clear-weekly-hours" }
@@ -88,6 +91,7 @@ export function describeTell(tell: Tell): string {
   switch (tell.kind) {
     case "add-event": return `${tell.goal ? "goal" : "event"}: ${tell.name} on ${tell.date}${tell.from ? ` from ${tell.from}` : ""}${tell.eventKind ? `, ${tell.eventKind}` : ""}${tell.priority ? `, priority ${tell.priority}` : ""}${tell.triathlon ? `, ${tell.triathlon.distance}${tell.triathlon.swimM ? `, ${tell.triathlon.swimM} m swim` : ""}${tell.triathlon.bikeKm ? `, ${tell.triathlon.bikeKm} km ride` : ""}${tell.triathlon.runKm ? `, ${tell.triathlon.runKm} km run` : ""}` : ""}${tell.distanceKm ? `, ${tell.distanceKm} km` : ""}${tell.expectedHours ? `, ${tell.expectedHours} h` : ""}`;
     case "remove-event": return `no event on ${tell.date}`;
+    case "change-event": return `the event on ${tell.date}${tell.name !== undefined ? ` is called ${tell.name}` : ""}${tell.to !== undefined ? ` moves to ${tell.to}` : ""}${tell.priority !== undefined ? `, priority ${tell.priority}` : ""}`;
     case "weekly-hours": return `at most ${tell.hours} hours a week`;
     case "clear-weekly-hours": return "no limit on the hours a week";
     case "build-to": return tell.level === "none" ? `no level chosen to build towards for the event on ${tell.date}` : `build towards ${tell.level === "minimum" ? "the least" : "what is recommended"} for the event on ${tell.date}`;
@@ -149,6 +153,17 @@ export const BACKGROUND_MAX = 120;
 /** Heights the athlete's record takes: a bound on what a form takes, not a statement of what a person is. */
 export const HEIGHT_CM = { min: 100, max: 250 } as const;
 const sameText = (held: unknown, given: string): boolean => (typeof held === "string" ? held : "").trim().toLowerCase() === given.trim().toLowerCase();
+/** A note against the words it is told in: the same words with other spacing or capitals are the same note. */
+const sameNote = (held: unknown, given: string): boolean => {
+  const key = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+  return typeof held === "string" && key(held) === key(given);
+};
+/** An event's entry with the id it holds, or the one worked out from its day and name when it holds none. */
+const withEventId = (event: Row): Row => {
+  const date = event["date"];
+  if ((typeof event["id"] === "string" && event["id"] !== "") || typeof date !== "string") return event;
+  return { id: derivedEventId({ date, ...(typeof event["name"] === "string" ? { name: event["name"] } : {}) }), ...event };
+};
 /** The longest a single absence is taken to be: beyond it the athlete's plan or events are what has changed. */
 export const MAX_ABSENCE_DAYS = 180;
 /** The longest a stance is held to an end date: a convention with no source. After it the sport is the coach's to decide again, and a longer wish is said again when it nears. */
@@ -217,7 +232,9 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
   const next = structuredClone(intake) as Row;
   const goals: Row = isRow(next["goals"]) ? next["goals"] : {};
   next["goals"] = goals;
-  const events: Row[] = (Array.isArray(goals["events"]) ? goals["events"] : []).filter(isRow);
+  const recorded: Row[] = (Array.isArray(goals["events"]) ? goals["events"] : []).filter(isRow);
+  // An event kept before events had ids gets the one worked out from its day and name the first time events are written, and keeps it after.
+  const events: Row[] = tell.kind === "add-event" || tell.kind === "remove-event" || tell.kind === "build-to" || tell.kind === "change-event" ? recorded.map(withEventId) : recorded;
   const stamp = { provenance: "reported", reportedOn: today };
 
   if (tell.kind === "add-event") {
@@ -234,17 +251,43 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     const distanceKm = positive(tell.distanceKm, "The distance");
     const expectedHours = positive(tell.expectedHours, "The time");
     const eventKind = tell.eventKind ?? (tell.triathlon ? "triathlon" : undefined);
+    // An event told on a day that has one takes its place, and is the same event when both are goals or both are races: it keeps its id and what the athlete chose for it, and a goal its start when the words give none.
+    const replaced = events.find((event) => event["date"] === tell.date);
+    const kept = replaced !== undefined && (replaced["goal"] === true) === (tell.goal === true) ? replaced : undefined;
+    const ids = new Set(events.map((event) => event["id"]));
+    let id = eventIdFrom(`${today}|${name}|${tell.date}`);
+    for (let again = 2; ids.has(id); again++) id = eventIdFrom(`${today}|${name}|${tell.date}|${again}`);
+    const from = tell.from ?? (tell.goal === true && typeof kept?.["from"] === "string" ? kept["from"] : undefined);
     const entry: Row = {
-      name, date: tell.date,
-      ...(eventKind ? { kind: eventKind } : {}), ...(tell.priority ? { priority: tell.priority } : {}), ...(tell.goal === true ? { goal: true } : {}), ...(tell.from !== undefined ? { from: tell.from } : {}),
+      id: kept ? kept["id"] : id, name, date: tell.date,
+      ...(eventKind ? { kind: eventKind } : {}), ...(tell.priority ? { priority: tell.priority } : {}), ...(tell.goal === true ? { goal: true } : {}), ...(from !== undefined ? { from } : {}),
       ...(kindOf({ ...(eventKind ? { kind: eventKind } : {}), name }) === "triathlon" ? triathlonFields(tell.triathlon, name) : {}),
       ...(distanceKm ? { distanceKm } : {}), ...(expectedHours ? { expectedHours } : {}), ...(tell.target?.trim() ? { target: tell.target.trim() } : {}),
+      ...(kept?.["buildTo"] !== undefined ? { buildTo: kept["buildTo"] } : {}), ...(kept?.["buildToOn"] !== undefined ? { buildToOn: kept["buildToOn"] } : {}),
       ...stamp,
     };
     goals["events"] = [...events.filter((event) => event["date"] !== tell.date), entry].sort((a, b) => String(a["date"]).localeCompare(String(b["date"])));
   } else if (tell.kind === "remove-event") {
     if (!events.some((event) => event["date"] === tell.date)) throw new TellError(`There is no event on ${tell.date}.`);
     goals["events"] = events.filter((event) => event["date"] !== tell.date);
+  } else if (tell.kind === "change-event") {
+    const at = events.find((event) => event["date"] === tell.date);
+    if (!at) throw new TellError(`There is no event on ${tell.date}.`);
+    const name = tell.name?.trim();
+    if (name === undefined && tell.to === undefined && tell.priority === undefined) throw new TellError("Say what changes about the event: its name, its day or its priority.");
+    if (name !== undefined && name === "") throw new TellError("The event needs a name.");
+    if (name !== undefined && name.length > EVENT_NAME_MAX) throw new TellError(`The event's name is at most ${EVENT_NAME_MAX} characters.`);
+    if (tell.to !== undefined) {
+      if (!isCalendarDay(tell.to)) throw new TellError("The new day must be a day, as YYYY-MM-DD.");
+      if (tell.to < today) throw new TellError(`${tell.to} has passed.`);
+      if (tell.to !== tell.date && events.some((event) => event["date"] === tell.to)) throw new TellError(`There is already an event on ${tell.to}.`);
+      if (at["goal"] === true && typeof at["from"] === "string" && tell.to <= at["from"]) throw new TellError(`A goal that starts on ${at["from"]} is ready by a day after it.`);
+    }
+    if (tell.priority !== undefined && !PRIORITIES.includes(tell.priority)) throw new TellError(`A priority is one of ${PRIORITIES.join(", ")}.`);
+    if (tell.priority === "C" && at["goal"] === true) throw new TellError("A goal is what the plan ends on, so it is A or B.");
+    goals["events"] = events
+      .map((event) => (event === at ? { ...event, ...(name !== undefined ? { name } : {}), ...(tell.to !== undefined ? { date: tell.to } : {}), ...(tell.priority !== undefined ? { priority: tell.priority } : {}) } : event))
+      .sort((a, b) => String(a["date"]).localeCompare(String(b["date"])));
   } else if (tell.kind === "build-to") {
     if (!events.some((event) => event["date"] === tell.date)) throw new TellError(`There is no event on ${tell.date}.`);
     if (!BUILD_LEVELS.includes(tell.level)) throw new TellError(`A level is one of ${BUILD_LEVELS.join(", ")}.`);
@@ -434,7 +477,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
   } else if (tell.kind === "clear-note") {
     const text = tell.text.trim();
     const held = Array.isArray(goals["constraints"]) ? goals["constraints"] : [];
-    const kept = held.filter((entry) => !(isRow(entry) && entry["text"] === text));
+    const kept = held.filter((entry) => !(isRow(entry) && sameNote(entry["text"], text)));
     if (kept.length === held.length) throw new TellError("That note isn't there.");
     if (kept.length === 0) delete goals["constraints"];
     else goals["constraints"] = kept;
@@ -443,7 +486,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     if (text === "") throw new TellError("The note is empty.");
     const held = Array.isArray(goals["constraints"]) ? goals["constraints"] : [];
     // The same note told again is the same note.
-    goals["constraints"] = held.some((entry) => isRow(entry) && entry["text"] === text) ? held : [...held, { text, ...stamp }];
+    goals["constraints"] = held.some((entry) => isRow(entry) && sameNote(entry["text"], text)) ? held : [...held, { text, ...stamp }];
   }
   return next;
 }

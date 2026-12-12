@@ -16,9 +16,10 @@ describe("what the athlete tells the coach", () => {
     const told = applyTell(INTAKE, RIDE, TODAY);
     expect(INTAKE).toEqual(frozen);
     expect(told["goals"]).toMatchObject({ main: "keep fit" });
+    const id = expect.stringMatching(/^ev-[0-9a-f]{12}$/);
     expect(eventsFromIntake(told)).toEqual([
-      { date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "A" },
-      { date: "2027-07-09", name: "300 km bike event", kind: "ride", priority: "A", minutes: 818, minutesBasis: "assumed" },
+      { id, date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "A" },
+      { id, date: "2027-07-09", name: "300 km bike event", kind: "ride", priority: "A", minutes: 818, minutesBasis: "assumed" },
     ]);
     expect((told["goals"] as { events: { reportedOn?: string }[] }).events.at(-1)!.reportedOn).toBe(TODAY);
   });

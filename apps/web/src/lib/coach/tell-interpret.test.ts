@@ -89,6 +89,31 @@ describe("what the interpreter is given of what was said before", () => {
   });
 });
 
+describe("a change to an event they have, as the interpreter reads it", () => {
+  const read = (change: Record<string, unknown>) => parseTells(reply({ changes: [change] }));
+
+  it("is one change with the day the event is on and only what they changed, its day, its name or its priority", () => {
+    expect(read({ kind: "change-event", date: "2027-04-16", to: " 2027-04-23 " })).toEqual({ tells: [{ kind: "change-event", date: "2027-04-16", to: "2027-04-23" }], unclear: [], did: false });
+    expect(read({ kind: "change-event", date: "2027-04-16", name: " Alpine 300 " })).toMatchObject({ tells: [{ kind: "change-event", date: "2027-04-16", name: "Alpine 300" }] });
+    expect(read({ kind: "change-event", date: "2027-04-16", priority: "B" })).toMatchObject({ tells: [{ kind: "change-event", date: "2027-04-16", priority: "B" }] });
+    expect(read({ kind: "change-event", date: "2027-04-16", name: "Singles", to: "2027-04-23", priority: "A" })).toMatchObject({ tells: [{ name: "Singles", to: "2027-04-23", priority: "A" }] });
+    // A field that is empty or null is not a change of it.
+    expect(read({ kind: "change-event", date: "2027-04-16", name: "", to: null, priority: "  " })).toEqual({ tells: [{ kind: "change-event", date: "2027-04-16" }], unclear: [], did: false });
+  });
+
+  it("is not read without the day the event is on", () => {
+    expect(read({ kind: "change-event", name: "Singles" })).toMatchObject({ tells: [], unclear: [expect.stringMatching(/^Could not take a change/)] });
+  });
+
+  it("is told to the interpreter as the way to move, rename or change the priority of an event they have, never a removal followed by an addition, in words that name no sport or event", () => {
+    const line = TELL_SYSTEM.split("\n").find((entry) => entry.startsWith("- change-event:"))!;
+    expect(line).toMatch(/date \(YYYY-MM-DD\) of an event in brief\.training\.state\.events, and only what they changed: name, to \(YYYY-MM-DD, its new day\), priority/);
+    expect(line).toMatch(/Moving, renaming or changing the priority of an event they have is change-event, never remove-event followed by add-event/);
+    expect(line).not.toMatch(/hyrox|ride|run|swim|triathlon|marathon|70\.3|ironman/i);
+    expect(TELL_SYSTEM.indexOf("- change-event:")).toBeGreaterThan(TELL_SYSTEM.indexOf("- remove-event:"));
+  });
+});
+
 describe("a workout the athlete says they did, as the interpreter reads it", () => {
   it("is read as one only when the reply says so, and is not one when the reply says nothing of it or says anything else", () => {
     expect(parseTells(reply({ did: true }))).toEqual({ tells: [], unclear: [], did: true });

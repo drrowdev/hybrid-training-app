@@ -1,4 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { eventIdFrom } from "./event-id";
 import type { Modality } from "./plan-eval";
 
 /**
@@ -33,6 +34,8 @@ export const TRI_RANGE = { swimM: { min: 100, max: 10_000 }, bikeKm: { min: 2, m
 export type Triathlon = TriCourse & { distance: TriDistance; basis: "standard" | "stated" };
 
 export type TrainingEvent = {
+  /** Which event it is, whatever day it is on: kept when it moves or is renamed. Optional for an event built by hand; `eventIdOf` is the one way to read it. */
+  id?: string;
   date: string;
   name?: string;
   kind: EventKind;
@@ -50,6 +53,11 @@ export type TrainingEvent = {
   /** A goal's first day, a Monday, when they said it starts after something and not this week: the weeks before it are for the other events. */
   from?: string;
 };
+
+/** The id an event that has none yet is given: worked out from the day and name it has, so that reading it twice, or reading it and then writing it, gives the same id. */
+export const derivedEventId = (event: { date: string; name?: string }): string => eventIdFrom(`${event.date}|${event.name ?? ""}`);
+/** Which event this is: the id it was given, or for an event kept before ids the one worked out from its day and name. */
+export const eventIdOf = (event: { id?: string; date: string; name?: string }): string => (event.id !== undefined && event.id !== "" ? event.id : derivedEventId(event));
 
 /** The training type an event itself is done in, which is what its race day is in the plan. A triathlon is done in three: its race day is taken as its longest leg, the ride. */
 export const EVENT_MODALITY: Record<EventKind, Modality> = { general: "hyrox", hyrox: "hyrox", ride: "bike", triathlon: "bike" };
@@ -156,6 +164,8 @@ export function eventsFromIntake(intake: Row, options: { rideKmh?: number } = {}
     const minutesBasis = minutes === undefined ? undefined : stated ? "stated" : options.rideKmh !== undefined && options.rideKmh > 0 ? "rides" : "assumed";
     const triathlon = kind === "triathlon" ? triathlonOf(entry, String(entry["name"] ?? "")) : undefined;
     const from = entry["goal"] === true && typeof entry["from"] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry["from"]) && entry["from"] < String(entry["date"]) ? entry["from"] : undefined;
-    return { date: String(entry["date"]), ...(typeof entry["name"] === "string" ? { name: entry["name"] } : {}), kind, priority, ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}), ...(triathlon ? { triathlon } : {}), ...(entry["goal"] === true ? { goal: true as const } : {}), ...(from ? { from } : {}) };
+    const name = typeof entry["name"] === "string" ? entry["name"] : undefined;
+    const stored = typeof entry["id"] === "string" && entry["id"] !== "" ? entry["id"] : undefined;
+    return { id: stored ?? derivedEventId({ date: String(entry["date"]), name }), date: String(entry["date"]), ...(name !== undefined ? { name } : {}), kind, priority, ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}), ...(triathlon ? { triathlon } : {}), ...(entry["goal"] === true ? { goal: true as const } : {}), ...(from ? { from } : {}) };
   });
 }

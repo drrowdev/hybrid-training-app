@@ -214,12 +214,20 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
   if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
 
   // What the athlete can change is taken from the change; everything else the revision was worked out from stays as it was, the week the plan carries on from included.
+  // The events keep the day, kind and priority they were drawn for: only a name changes, since a name is not what the weeks are worked out from but is what the athlete reads.
+  const renamed = head.facts.events.some((event) => change.facts.events.some((entry) => entry.date === event.date && entry.name !== undefined && entry.name !== event.name));
+  const events = renamed
+    ? head.facts.events.map((event) => {
+      const now = change.facts.events.find((entry) => entry.date === event.date);
+      return now?.name !== undefined && now.name !== event.name ? { ...event, name: now.name } : event;
+    })
+    : head.facts.events;
   const facts: RoadmapFacts = {
-    start: head.facts.start, events: head.facts.events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.level ? { level: head.facts.level } : {}), ...(head.facts.focus ? { focus: head.facts.focus } : {}), ...(head.facts.focusUntil ? { focusUntil: head.facts.focusUntil } : {}),
+    start: head.facts.start, events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.level ? { level: head.facts.level } : {}), ...(head.facts.focus ? { focus: head.facts.focus } : {}), ...(head.facts.focusUntil ? { focusUntil: head.facts.focusUntil } : {}),
     ...(change.facts.maxWeeklyMinutes !== undefined ? { maxWeeklyMinutes: change.facts.maxWeeklyMinutes } : {}),
     ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}), ...(change.facts.longRideShare !== undefined ? { longRideShare: change.facts.longRideShare } : {}),
   };
-  const factsChanged = !same(facts.maxWeeklyMinutes, head.facts.maxWeeklyMinutes) || !same(facts.maxLongRideMinutes, head.facts.maxLongRideMinutes) || !same(facts.longRideShare, head.facts.longRideShare) || !same(facts.held ?? {}, head.facts.held ?? {}) || !same(change.statedWeeklyMinutes, head.statedWeeklyMinutes);
+  const factsChanged = renamed || !same(facts.maxWeeklyMinutes, head.facts.maxWeeklyMinutes) || !same(facts.maxLongRideMinutes, head.facts.maxLongRideMinutes) || !same(facts.longRideShare, head.facts.longRideShare) || !same(facts.held ?? {}, head.facts.held ?? {}) || !same(change.statedWeeklyMinutes, head.statedWeeklyMinutes);
   const unavailable = byDate(change.unavailable);
   const absencesChanged = !same(unavailable, byDate(head.unavailable));
   if (!factsChanged && !absencesChanged) return { committed: false, reason: "unchanged", detail: ["nothing the plan is worked out from has changed"] };

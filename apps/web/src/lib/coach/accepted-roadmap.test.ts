@@ -553,9 +553,14 @@ describe("a change the athlete tells the coach is the next revision, and the ear
     const earlier = patched(EVENTS, { start: "2026-11-23" });
     if (earlier.committed) throw new Error("committed");
     expect(earlier.detail).toEqual(["the plan now starts 2026-11-23, before 2026-11-30"]);
-    // An event that is only ridden through, or a name that changed, is not a change of the plan's purpose.
+    // An event that is only ridden through is not a change of the plan's purpose. Nor is a name that changed: no season is proposed again, and the next revision has the same weeks with the events named as the athlete names them.
     expect(patched([...EVENTS, { ...added, priority: "C" }])).toMatchObject({ committed: false, reason: "unchanged" });
-    expect(patched(EVENTS.map((event) => ({ ...event, name: "renamed" })))).toMatchObject({ committed: false, reason: "unchanged" });
+    const renamed = patched(EVENTS.map((event) => ({ ...event, name: "renamed" })));
+    if (!renamed.committed) throw new Error("not committed");
+    const named = headOf(renamed.roadmap);
+    expect(named.facts.events.map((event) => event.name)).toEqual(EVENTS.map(() => "renamed"));
+    expect(named.facts.events.map((event) => [event.date, event.kind, event.priority])).toEqual(EVENTS.map((event) => [event.date, event.kind, event.priority]));
+    expect(JSON.stringify(named.skeleton.weeks)).toBe(JSON.stringify(headOf(first).skeleton.weeks));
     expect(first.revisions).toHaveLength(1);
   });
 

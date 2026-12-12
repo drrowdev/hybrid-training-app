@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import type { StoredNote } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
+import { eventIdOf } from "./events";
 import { fakeClient } from "./fake-client";
 import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provider";
 import { basisOf, REDRAW_FAILED } from "./reply";
 import { applyRequest, changeRequest, tellRequest, type ReplyDeps } from "./reply-request";
-import { hyroxRedraw, intake, moveHyrox, raw, REASON, roadmap, unusableRedraws, weeks } from "./reply-fixtures";
+import { events, hyroxRedraw, intake, intakeOf, moveHyrox, raw, REASON, roadmap, roadmapFor, unusableRedraws, weeks } from "./reply-fixtures";
 import { NO_MATCH, NO_MINUTES, NO_WORKOUT, WEEK_GONE_BY } from "./reply-text";
 import { replyStore } from "./reply-store";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
@@ -656,6 +657,30 @@ describe("a reply that moves an event", () => {
     expect(after.roadmap!.tradeoffs).toEqual([REASON]);
     expect(after.shared).toBe(true);
     expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
+  });
+
+  it("moves an event where it stands: kept and applied with the event's own id and the level chosen for it, with what they said kept beside the season, and it is stale only once what they had told the coach has changed", async () => {
+    const chosen = intakeOf([{ ...events[0]!, buildTo: "recommended", buildToOn: "2027-01-10" }, events[1]!]);
+    const inPlace = async () => {
+      const context = await setup();
+      await context.store.saveState({ intake: chosen, roadmap: roadmapFor(chosen), shared: true });
+      const change = [{ kind: "change-event", date: "2027-04-16", to: "2027-04-23", label: "Not the event's name" }];
+      context.ask.mockImplementation(async (_config, call, providerDeps) => (call.system === ROADMAP_SYSTEM ? billing(call, providerDeps, answer(hyroxRedraw(), 0.1)) : billing(call, providerDeps, answer(reading(change)))));
+      return { ...context, proposalId: idOf(await tellRequest(context.deps, { text: MOVED })) };
+    };
+    const { deps, tables, store, proposalId } = await inPlace();
+    expect(itemOf(tables).preview.lines.map((line) => line.text)).toEqual(["Move HYROX Open from d:04-16 to d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect((tables["coach_proposals"]![0]!["items"] as { tells: Tell[] }[])[0]!.tells).toEqual([{ kind: "change-event", date: "2027-04-16", to: "2027-04-23", label: "HYROX Open" }]);
+    expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
+    const after = (await store.state())!;
+    expect((after.intake["goals"] as { events: Record<string, unknown>[] }).events[0]).toMatchObject({ id: eventIdOf({ date: "2027-04-16", name: "HYROX Open" }), name: "HYROX Open", date: "2027-04-23", buildTo: "recommended", buildToOn: "2027-01-10" });
+    expect(headOf(after.roadmap!.roadmap)).toMatchObject({ because: { athleteSaid: MOVED } });
+    expect(headOf(after.roadmap!.roadmap).facts.events[0]).toMatchObject({ date: "2027-04-23", buildTo: "recommended" });
+    expect(tables["coach_memory"]!.find((row) => row["kind"] === "statement")!["data"]).toEqual({ text: MOVED });
+
+    const changed = await inPlace();
+    await changed.store.saveState({ intake: { ...chosen, availability: { maxWeeklyMinutes: 900 } } });
+    expect(await applyRequest(changed.deps, { proposalId: changed.proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
   });
 
   it("is stale, and keeps nothing, when what they had told the coach or the season has changed since it was drawn", async () => {

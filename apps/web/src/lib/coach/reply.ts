@@ -6,6 +6,7 @@ import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skel
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
+import { eventsFromIntake, type TrainingEvent } from "./events";
 import { contextInputFromExport } from "./export-input";
 import { commitmentsFromIntake, intakeToLedger, runSourceFromIntake } from "./intake";
 import { prepareModelPayload } from "./outbound";
@@ -133,6 +134,15 @@ function named(tell: Tell, injuries: readonly ActiveInjury[]): Tell {
   return held ? { ...tell, area: injuryName(held) } : tell;
 }
 
+/** An event they changed, with the name the athlete's own record holds for it, which is what the card says: never one that came with the words. An event with no name has none, and the card says the day. */
+function labelled(tell: Tell, events: readonly Pick<TrainingEvent, "date" | "name">[]): Tell {
+  if (tell.kind !== "change-event") return tell;
+  const { label: _given, ...rest } = tell;
+  void _given;
+  const own = events.find((event) => event.date === tell.date)?.name?.trim();
+  return own ? { ...rest, label: own } : rest;
+}
+
 /** What the weeks of `now` are, by modality, from `from` on. */
 const weeksDigest = (now: Revision, from: string): string => stableId(now.skeleton.weeks.filter((week) => week.weekStart >= from).map((week) => [week.weekStart, week.kind, MODALITIES.map((key) => week.minutes[key])]));
 
@@ -190,12 +200,14 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const profileRow = typeof raw["profile"] === "object" && raw["profile"] !== null ? (raw["profile"] as Row) : null;
   const world = { injuries: activeInjuriesOf(raw), swim: { available: profileRow !== null && "swim_profile" in profileRow, profile: swimProfileOfExport(raw) } };
   for (const tell of input.tells) {
+    // An event is named as the record held it before this change, so that a change after another is named as it then stood.
+    const shown = tell.kind === "change-event" ? labelled(tell, eventsFromIntake(told)) : tell;
     try {
       told = applyTell(told, tell, today, movementCatalog(), world);
-      taken.push(named(tell, world.injuries));
+      taken.push(named(shown, world.injuries));
     } catch (error) {
       if (!(error instanceof TellError)) throw error;
-      refused.push({ tell, reason: error.message });
+      refused.push({ tell: shown, reason: error.message });
     }
   }
   if (taken.length === 0) return none(taken, refused);
@@ -226,7 +238,9 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
     const now = headOf(patched.roadmap);
-    return { ...intakeOnly, effect: "revision", revised: { ...roadmap, roadmap: patched.roadmap }, ahead: aheadOf(head, now, after.start, weekChanges(head.skeleton, now.skeleton, after.start).at(-1)?.weekStart, after.start) };
+    // A revision that moves no week, such as an event's new name, has no weeks to show.
+    const moved = weekChanges(head.skeleton, now.skeleton, after.start);
+    return { ...intakeOnly, effect: "revision", revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
   }
   if (patched.reason === "unchanged") return intakeOnly;
   if (patched.reason !== "needs-candidate") return blocked(NOT_HELD, warnings);

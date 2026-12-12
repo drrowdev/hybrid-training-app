@@ -35,9 +35,22 @@ describe("what a change says to the athlete", () => {
     for (const line of lines) expect(line).not.toMatch(/\d{4}-\d{2}-\d{2}|burpee\b|jump/);
   });
 
+  it("says a changed event as a move, a rename or a priority, each part in its own words and joined with a semicolon, and by the day when it has no name", () => {
+    const change = (over: Partial<Extract<Tell, { kind: "change-event" }>>): Tell => ({ kind: "change-event", date: "2027-04-16", ...over });
+    expect(says(change({ label: "HYROX Open", to: "2027-04-23" }))).toBe("Move HYROX Open from d:04-16 to d:04-23");
+    expect(says(change({ label: "HYROX Open", name: "HYROX Singles" }))).toBe("Rename HYROX Open to HYROX Singles");
+    expect(says(change({ label: "HYROX Open", priority: "B" }))).toBe("HYROX Open: priority B");
+    expect(says(change({ label: "HYROX Open", to: "2027-04-23", name: "Singles", priority: "A" }))).toBe("Move HYROX Open from d:04-16 to d:04-23; Rename HYROX Open to Singles; HYROX Open: priority A");
+    expect(says(change({ to: "2027-04-23" }))).toBe("Move the event on d:04-16 from d:04-16 to d:04-23");
+    expect(says(change({ name: "Singles" }))).toBe("Rename the event on d:04-16 to Singles");
+    expect(says(change({ priority: "C" }))).toBe("The event on d:04-16: priority C");
+    for (const line of [says(change({ label: "HYROX Open", to: "2027-04-23" })), says(change({ to: "2027-04-23" }))]) expect(line).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(tellLines(change({ label: "HYROX Open", to: "2027-04-23" }), day)).toEqual(["Move HYROX Open from d:04-16 to d:04-23"]);
+  });
+
   it("names every kind of change", () => {
     const tells: Tell[] = [
-      { kind: "remove-event", date: "2027-04-16" }, { kind: "weekly-hours", hours: 12 }, { kind: "clear-weekly-hours" }, { kind: "build-to", date: "2027-04-16", level: "none" },
+      { kind: "remove-event", date: "2027-04-16" }, { kind: "change-event", date: "2027-04-16", to: "2027-04-23" }, { kind: "weekly-hours", hours: 12 }, { kind: "clear-weekly-hours" }, { kind: "build-to", date: "2027-04-16", level: "none" },
       { kind: "clear-limit", modality: "run" }, { kind: "clear-unavailable", modality: "swim", from: "2027-01-01", until: "2027-01-02" }, { kind: "clear-avoid", label: "burpees" }, { kind: "note", text: "Sundays" }, { kind: "runs", runs: [{ date: "2027-01-20", text: "5 km easy" }] },
     ];
     for (const tell of tells) expect(says(tell), tell.kind).toMatch(/\S/);

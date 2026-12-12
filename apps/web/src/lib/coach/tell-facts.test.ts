@@ -180,7 +180,7 @@ describe("what a form can send, as a form sends it", () => {
 
   it("is the kinds a form makes, and not the ones that need the catalog or the coach's reading", () => {
     for (const kind of ["run-schedule", "clear-run-schedule", "commitment", "clear-commitment", "class", "clear-class", "athlete", "session-limit", "clear-limit", "focus", "clear-focus", "clear-avoid", "injury-change", "injury-resolved", "note", "clear-note"] as const) expect(FORM_KINDS, kind).toContain(kind);
-    for (const kind of ["avoid", "injury", "runs"] as const) expect(FORM_KINDS, kind).not.toContain(kind);
+    for (const kind of ["avoid", "injury", "runs", "change-event"] as const) expect(FORM_KINDS, kind).not.toContain(kind);
   });
 
   it("says each change in plain words, to the coach and to the athlete", () => {
