@@ -5,11 +5,11 @@ import { TimeZoneSetting } from "../TimeZoneSetting";
 const zones = ["Asia/Tokyo", "Europe/Helsinki", "UTC"];
 const render = (stored: string, list: readonly string[] = zones) => renderToStaticMarkup(<TimeZoneSetting stored={stored} zones={list} save={vi.fn()} />);
 
-describe("the time zone control in Settings", () => {
+describe("the time zone control in the training profile", () => {
   it("is a labelled select on the stored zone and a Save button that has nothing to save yet", () => {
     const html = render("Europe/Helsinki");
-    expect(html).toContain(">Time zone</h2>");
-    expect(html).toMatch(/<select[^>]*aria-labelledby="[^"]+"/);
+    expect(html).toMatch(/<select[^>]*aria-label="Time zone"/);
+    expect(html).not.toContain("<h2");
     expect(html).toContain('<option value="Europe/Helsinki" selected="">Europe/Helsinki</option>');
     expect(html.match(/<option /g)).toHaveLength(3);
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>Save<\/button>/);

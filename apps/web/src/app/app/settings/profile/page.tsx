@@ -9,8 +9,11 @@ import {
 } from "@/components/settings/SettingsAutoSaveSections";
 import { SettingCard, SettingNote } from "@/components/settings/SettingCard";
 import { SettingInfo } from "@/components/settings/SettingInfo";
+import { TimeZoneSetting } from "@/components/settings/TimeZoneSetting";
 import { TrainingNotesEditor } from "@/components/settings/TrainingNotesEditor";
 import { updateTrainingNotes } from "@/lib/profile/actions";
+import { DEFAULT_TIME_ZONE, timeZoneOptions } from "@/lib/profile/time-zone";
+import { saveTimeZone } from "@/lib/profile/time-zone-action";
 import { PageHeader } from "@/components/ui/PageHeader";
 
 type TrainingExperience =
@@ -73,7 +76,7 @@ export default async function ProfileSettingsPage() {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("units, gender, training_experience, display_name, am_window_start, pm_window_start, ai_notes")
+    .select("units, gender, training_experience, display_name, am_window_start, pm_window_start, ai_notes, timezone")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -85,6 +88,7 @@ export default async function ProfileSettingsPage() {
   const amWindowStart = ((profile?.am_window_start as string | null) ?? "07:00").slice(0, 5);
   const pmWindowStart = ((profile?.pm_window_start as string | null) ?? "17:00").slice(0, 5);
   const trainingNotes = (profile?.ai_notes as string | null) ?? "";
+  const storedZone = (profile?.timezone as string | null) ?? DEFAULT_TIME_ZONE;
 
   return (
     <div className="space-y-8">
@@ -186,6 +190,16 @@ export default async function ProfileSettingsPage() {
             initialAmStart={amWindowStart}
             initialPmStart={pmWindowStart}
           />
+        </SettingCard>
+
+        <SettingCard
+          id="time-zone"
+          eyebrow="Scheduling"
+          title="Time zone"
+          value={storedZone.replaceAll("_", " ")}
+          testId="settings-card-time-zone"
+        >
+          <TimeZoneSetting stored={storedZone} zones={timeZoneOptions(storedZone)} save={saveTimeZone} />
         </SettingCard>
 
         <SettingCard
