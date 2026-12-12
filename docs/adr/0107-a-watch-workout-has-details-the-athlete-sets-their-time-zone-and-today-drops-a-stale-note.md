@@ -37,6 +37,10 @@ A "Time zone" card on the Settings page (`/app/settings`): a select of the platf
 - **Units are read from the stored ranges, not from a Garmin schema.** Speeds are metres per second, durations seconds and distances metres, as in the sync's tests; stride length and a pool's length are taken as centimetres because the owner's export holds 66 to 114 and 2500 and 5000. A pool in yards is shown in metres, a swim's distance is metres for an athlete on imperial units, and a swim's pace is per 100 m.
 - **Heart-rate zones are the watch's own** zones as it recorded the time in them, not the thresholds in the app's Heart-rate zones setting.
 - **The zone list is the platform's, not the database's.** The names come from the server's ICU data; the database's own zone names (used by some SQL functions) were not compared. A zone that the platform lists and the database does not know would fail there.
+
+## Amendment (2026-12-12): where the control is
+
+The Time zone control was first put on the Settings hub page, between the coach switch and the hub cards, where it did not fit. It is now a card of the Training profile page (`/app/settings/profile`), after Training windows, as the other settings of that page are: the eyebrow "Scheduling", the title "Time zone", the stored zone as the card's value, and the select with Save below it. Nothing else of the control changed.
 - **Changing the zone moves every day boundary.** Days are derived on read, so the days of past sessions and weeks move too, as is right for an athlete who was always in that zone. No stored row is changed.
 - **"Garmin synced 14:41" is when the app last asked Garmin and was answered, in the profile's zone** (ADR 0106). With the zone right it reads in the owner's own time; it is still not when the watch last recorded something.
 - **A note stays out of Today only while its record end is earlier than what is stored.** The next note, written when the sync works, carries no record end and is shown again.
