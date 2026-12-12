@@ -40,7 +40,6 @@ const TODAY = "2026-11-21";
 
 const baseContext: CoachContextInput = {
   today: TODAY,
-  profile: { trainingDaysPerWeek: 5, allowsTwoADays: true },
   limitations: { read: "ok", active: 1 },
   goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
   programs: [{ endsOn: "2027-01-10" }],

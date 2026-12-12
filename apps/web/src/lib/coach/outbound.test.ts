@@ -8,7 +8,6 @@ import { trainingSummaryFromExport } from "./training-summary";
 
 const context = assembleCoachContext({
   today: "2026-11-21",
-  profile: { trainingDaysPerWeek: 5, allowsTwoADays: true },
   limitations: { read: "ok", active: 1 },
   goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
   programs: [{ endsOn: "2027-01-10" }],
@@ -188,7 +187,7 @@ describe("coach outbound policy", () => {
     const biometrics = { bodyweightKg: 83.5, avgHeartRateBpm: [{ modality: "run" as const, bpm: 150 }] };
     const input: ModelInput = { ...base, training, biometrics };
     const without = prepareModelPayload(input, { granted: false });
-    expect(without.payload.training).toMatchObject({ asOf: "2026-11-21", schedule: { daysPerWeek: 5 } });
+    expect(without.payload.training).toMatchObject({ asOf: "2026-11-21", schedule: { twoADays: null } });
     expect(without.payload.biometrics).toBeNull();
     expect(without.body).not.toMatch(/83\.5|bpm/);
     expect(without.manifest.withheld.biometrics).toBe(true);
@@ -198,12 +197,12 @@ describe("coach outbound policy", () => {
     expect(prepareModelPayload(base, { granted: true }).payload).toMatchObject({ training: null, biometrics: null });
   });
 
-  it("gives the coach the two-a-days the athlete said, over the value the export holds", () => {
+  it("gives the coach the two-a-days the athlete said, and unknown when they said nothing, whatever the export's settings hold", () => {
     const training = trainingSummaryFromExport({ exported_at: "2026-11-21T10:00:00Z", profile: { training_days_per_week: 5, allows_two_a_days: false } });
-    expect(training.schedule.twoADays).toBe(false);
+    expect(training.schedule).toEqual({ twoADays: null });
     const said = entry({ id: "same", topic: "schedule", standing: true, data: { allowsTwoADays: true } });
     expect(prepareModelPayload({ ...base, training, memory: [...base.memory, said] }, { granted: false }).payload.training?.schedule.twoADays).toBe(true);
-    expect(prepareModelPayload({ ...base, training }, { granted: false }).payload.training?.schedule.twoADays).toBe(false);
+    expect(prepareModelPayload({ ...base, training }, { granted: false }).payload.training?.schedule.twoADays).toBeNull();
   });
 
   it("sends neither corrected nor expired entries", () => {

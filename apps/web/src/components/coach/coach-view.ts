@@ -32,7 +32,7 @@ export const MODALITIES: readonly { key: Modality; label: string }[] = [
   { key: "run", label: "Running" },
   { key: "hyrox", label: "HYROX" },
   { key: "swim", label: "Swimming" },
-  { key: "mobility", label: "Mobility" },
+  { key: "mobility", label: "Classes" },
   { key: "bike", label: "Cycling" },
 ];
 

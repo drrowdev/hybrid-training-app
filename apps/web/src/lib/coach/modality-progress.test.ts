@@ -133,7 +133,7 @@ describe("what the coach is shown of the record beyond minutes", () => {
     expect(WEEKLY_NOTE_SYSTEM).toContain(WATCH_EFFORT_PROMPT);
     const progress = modalityProgressFromExport(raw)!;
     const context = assembleCoachContext({
-      today: "2026-11-24", profile: { trainingDaysPerWeek: 5, allowsTwoADays: true }, limitations: { read: "ok", active: 0 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
+      today: "2026-11-24", limitations: { read: "ok", active: 0 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
       programs: [], upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 },
     });
     const facts = { start: "2026-11-30", events: [{ date: "2027-04-16", kind: "hyrox", priority: "A", name: "Open" }], recent: [{ strength: 60, run: 30 }] } as unknown as RoadmapFacts;
@@ -160,7 +160,7 @@ describe("what the coach is shown of the record beyond minutes", () => {
     const swim = (shown.garmin as { swim: { weeks: Record<string, unknown>[]; pace: Record<string, unknown> } }).swim;
     for (const key of [...named(swim), ...named(swim.weeks[0]!), ...named(swim.pace)]) expect(SWIM_PROMPT, key).toContain(key);
     const context = assembleCoachContext({
-      today: "2026-11-24", profile: { trainingDaysPerWeek: 5, allowsTwoADays: true }, limitations: { read: "ok", active: 0 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
+      today: "2026-11-24", limitations: { read: "ok", active: 0 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
       programs: [], upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 },
     });
     const facts = { start: "2026-11-30", events: [{ date: "2027-04-16", kind: "hyrox", priority: "A", name: "Open" }], recent: [{ strength: 60, run: 30 }] } as unknown as RoadmapFacts;

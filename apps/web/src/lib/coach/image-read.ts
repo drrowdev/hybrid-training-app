@@ -57,7 +57,7 @@ export async function readImage(input: { bytes: Uint8Array; today: string; ask: 
   const prepared = prepareModelPayload({
     today,
     context: assembleCoachContext({
-      today, profile: { trainingDaysPerWeek: null, allowsTwoADays: null }, limitations: { read: "ok", active: 0 }, goals: { priorityEvents: 0, seasons: 0, unstructuredNotes: false },
+      today, limitations: { read: "ok", active: 0 }, goals: { priorityEvents: 0, seasons: 0, unstructuredNotes: false },
       programs: [], upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(), loggedRows: 0, rowCap: 1000, swim: { plans: 0 },
     }),
     memory: [], limitations: [], brief: { kind: "image-read" },

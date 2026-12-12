@@ -71,12 +71,13 @@ describe("training summary", () => {
     }]);
   });
 
-  it("lists the next two weeks of planned work and the schedule the athlete set, without rest days", () => {
+  it("lists the next two weeks of planned work, without rest days, and takes nothing of the app's settings for how they train", () => {
     const summary = trainingSummaryFromExport(exported());
     expect(summary.upcoming).toEqual([
       { date: "2026-11-21", kind: "mixed_modal" }, { date: "2026-11-24", kind: "pure_strength" },
     ]);
-    expect(summary.schedule).toEqual({ daysPerWeek: 5, twoADays: true, morningWindow: "06:00-08:00", eveningWindow: null });
+    // `exported()` holds days a week, a two-a-days flag and a morning window on the profile: none of them is read.
+    expect(summary.schedule).toEqual({ twoADays: null });
   });
 
   it("carries no names, titles or notes, and keeps body measurements apart", () => {
@@ -125,6 +126,6 @@ describe("training summary", () => {
     expect(summary.weeks.every((week) => week.sessions === 0)).toBe(true);
     expect(summary.lifts).toEqual([]);
     expect(summary.cardio).toEqual([]);
-    expect(summary.schedule.daysPerWeek).toBeNull();
+    expect(summary.schedule).toEqual({ twoADays: null });
   });
 });

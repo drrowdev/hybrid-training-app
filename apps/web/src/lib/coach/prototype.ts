@@ -108,7 +108,7 @@ export function revokeGrants(state: CoachFixture) {
 /** A fictional athlete with every context input present, so authority is the only gate under test. */
 function fixtureContext(today: string) {
   return assembleCoachContext({
-    today, profile: { trainingDaysPerWeek: 5, allowsTwoADays: false },
+    today,
     limitations: { read: "ok", active: 1 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
     programs: [{ endsOn: addDaysISO(today, 60) }], upcoming: [], sessions: [], sessionsWithLoggedWork: new Set(),
     loggedRows: 0, rowCap: 1000, swim: { plans: 1 },

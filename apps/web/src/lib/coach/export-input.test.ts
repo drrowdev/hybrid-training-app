@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assembleCoachContext } from "./context";
-import { contextInputFromExport, twoADaysSetting } from "./export-input";
+import { contextInputFromExport } from "./export-input";
 
 function exportFixture(overrides: Record<string, unknown> = {}) {
   return {
@@ -60,31 +60,15 @@ describe("context input from an export", () => {
   });
 
 
-  it("takes the two-a-days setting from the active program and only then from the older profile setting", () => {
-    const block = (value: unknown, status = "active") => ({ id: "b", status, deleted_at: null, started_on: "2026-10-19", weeks: 6, allows_two_a_days: value });
-    expect(twoADaysSetting(exportFixture({ training_blocks: [block(true)] }))).toBe(true);
-    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [block(false)] }))).toBe(false);
-    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [block(null)] }))).toBe(true);
-    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [block(false, "archived")] }))).toBe(true);
-    expect(twoADaysSetting(exportFixture({ profile: {}, training_blocks: [] }))).toBeNull();
-    expect(contextInputFromExport(exportFixture({ training_blocks: [block(true)] })).profile.allowsTwoADays).toBe(true);
-  });
-
-  it("does not take the two-a-days setting from the coach's own program, which holds what its weeks came to and not a choice", () => {
-    const coach = { id: "b", status: "active", deleted_at: null, program_id: "coach", started_on: "2026-10-19", weeks: 2, allows_two_a_days: false };
-    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [coach] }))).toBe(true);
-    expect(twoADaysSetting(exportFixture({ profile: {}, training_blocks: [coach] }))).toBeNull();
-    // Varying one input: the same program under another id is a choice made on it.
-    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [{ ...coach, program_id: "wendler-531" }] }))).toBe(false);
-  });
-
-  it("reads a program-builder program as two-a-days only when it holds a day with two sessions", () => {
-    const authored = { id: "b", status: "active", deleted_at: null, program_id: "authored", started_on: "2026-10-19", weeks: 6, allows_two_a_days: false };
-    const session = (slot: string, day = 0) => ({ block_id: "b", week_index: 0, day_index: day, slot });
-    const single = [session("single"), session("single", 2)];
-    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: true }, training_blocks: [authored], planned_sessions: single }))).toBe(true);
-    expect(twoADaysSetting(exportFixture({ profile: {}, training_blocks: [authored], planned_sessions: single }))).toBeNull();
-    expect(twoADaysSetting(exportFixture({ profile: { allows_two_a_days: false }, training_blocks: [authored], planned_sessions: [session("am"), session("pm")] }))).toBe(true);
+  it("reads no setting of the app: days a week, a two-a-days flag on the profile or a program, and a program with two sessions in a day change nothing the coach is given", () => {
+    const block = (over: Record<string, unknown>) => ({ id: "b1", status: "active", deleted_at: null, started_on: "2026-10-19", weeks: 6, ...over });
+    const base = contextInputFromExport(exportFixture({ profile: { intake: {} } }));
+    expect(base).not.toHaveProperty("profile");
+    expect(contextInputFromExport(exportFixture({ profile: { training_days_per_week: 2, allows_two_a_days: true, am_window_start: "06:00", intake: {} } }))).toEqual(base);
+    expect(contextInputFromExport(exportFixture({ training_blocks: [block({ allows_two_a_days: true })] }))).toEqual(base);
+    expect(assembleCoachContext(contextInputFromExport(exportFixture({ training_blocks: [block({ allows_two_a_days: true })] }))).schedule)
+      .toEqual(assembleCoachContext(base).schedule);
+    expect((assembleCoachContext(base).schedule as { value: { twoADays: boolean | null } }).value.twoADays).toBeNull();
   });
 
   it("rejects an export without a timestamp instead of guessing a date", () => {
