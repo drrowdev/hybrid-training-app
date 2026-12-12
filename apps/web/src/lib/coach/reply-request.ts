@@ -9,7 +9,7 @@ import { localDate, profileTimeZone, exportDay } from "./effort-facts";
 import { isRunId } from "./ids";
 import { watchRulesFromIntake } from "./intake";
 import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
-import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readChanges, readReply } from "./reply";
+import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readChanges, readReply, type Considered } from "./reply";
 import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
 import { NO_MATCH, NO_MINUTES, NO_REPS, NO_WORKOUT } from "./reply-text";
 import type { CheckedLog } from "./workout-log";
@@ -250,12 +250,18 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     }
     owed -= costUsd + withWorkout;
     if (checked) await keepCards(statementId);
+    // Notes are kept as they were told, with no card to apply: the card stays, applied, with how to take it back. When that cannot be done it is left to apply, as any change is.
+    if (proposalId && !options.form && keptAtOnce(considered)) await applyRequest(deps, { proposalId }).catch(() => undefined);
     return proposalId ? reply(200, "previewed", { proposalId }) : reply(200, "nothing");
   } catch {
     await deps.replies.keepCost(owed).catch(() => undefined);
     return reply(503, "failed", { code: "not_kept" });
   }
 }
+
+/** What the athlete told the coach to remember, or to forget, and nothing else: it moves nothing of the season and has nothing to look over, so it is kept as they said it. */
+const keptAtOnce = (considered: Considered): boolean =>
+  considered.effect === "intake" && considered.refused.length === 0 && considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "note" || tell.kind === "clear-note");
 
 /** What `applyRequest` is given beyond the coach's state and what it keeps: the athlete's own day, which a change to the season is held against, and what saves a workout. */
 export type ApplyDeps = Pick<ReplyDeps, "store" | "replies" | "readExport"> & {

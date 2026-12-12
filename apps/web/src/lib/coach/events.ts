@@ -85,6 +85,9 @@ export const racedEvents = <T extends Pick<TrainingEvent, "priority" | "goal">>(
 /** The last day of a stretch of training of this many weeks, the week it is said in counted as the first: the Sunday that ends the week `weeks` - 1 weeks after this one. */
 export const goalDateAfter = (today: string, weeks: number): string => addDaysToYmd(mondayOfYmd(today), weeks * 7 - 1);
 
+/** The last day of a stretch of training of this many weeks that starts on the first Monday after `day`, for a goal they said starts after an event or a date: the day itself is never in it. */
+export const goalDateFrom = (day: string, weeks: number): string => addDaysToYmd(mondayOfYmd(addDaysToYmd(day, 7)), weeks * 7 - 1);
+
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const positive = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined);
