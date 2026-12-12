@@ -6858,3 +6858,7 @@ The owner: the time zone control did not fit in the middle of the Settings page 
 ## [2026-12-12] fix | The time zone follows the computer
 
 The owner: a time zone setting is over-engineered, it can follow the computer. The setting is removed; the app moves the profile's zone to the one the browser reports, once for each zone in a tab. ADR 0107, second amendment.
+
+## [2026-12-12] fix | The coach continues after "alongside", and notes are kept at once
+
+The owner: the coach stops after asking him to confirm a memory, when he had just told it in chat; it should continue. A goal could only start this week, so a 70.3 block after the Hyrox Doubles ended as a note on the real model in 4 of 4 runs. A goal can now start after a day (`after`; the day it is ready by is worked out in code, and the start is kept on the goal, shown on the card and given to the plan model), which gave a goal in 5 of 5 runs and, with the start given, a season whose weeks before 21 December stayed the Hyrox's in 3 of 3; a reading that is only notes is applied when it is kept, with its card and Undo. ADR 0108.

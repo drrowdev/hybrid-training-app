@@ -66,6 +66,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0105: The athlete rates how hard a run or ride was, and the coach reads it](../adr/0105-the-athlete-rates-effort-and-the-coach-reads-it.md)
 - [ADR 0106: Today shows the live Garmin status and the watch's workouts](../adr/0106-today-shows-the-live-garmin-status-and-the-watchs-workouts.md)
 - [ADR 0107: A watch workout has a details page, the athlete sets their time zone, and Today drops a note that rests on an out-of-date record](../adr/0107-a-watch-workout-has-details-the-athlete-sets-their-time-zone-and-today-drops-a-stale-note.md)
+- [ADR 0108: A goal can start after a day the athlete names, and what they tell the coach to remember is kept at once](../adr/0108-a-goal-can-start-after-a-day-and-notes-are-kept-at-once.md)
   records a review that answers with changes to the plan rather than a new plan,
   the comparison of planned and recorded sessions, a recovery reading from HRV,
   resting heart rate and sleep, and a versioned roadmap with a decision log. Built

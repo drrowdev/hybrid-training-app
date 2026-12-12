@@ -317,6 +317,48 @@ describe("a reply to the coach", () => {
   });
 });
 
+describe("what they tell the coach to remember", () => {
+  const note: Tell = { kind: "note", text: "Evenings suit me best" };
+
+  it("is kept at once, with the card applied and how to take it back, and no model is asked again", async () => {
+    const { deps, tables, ask, store } = await setup();
+    ask.mockResolvedValue(answer(reading([note])));
+    const result = await tellRequest(deps, { text: "Evenings suit me best" });
+    expect(result.body).toEqual({ kind: "previewed", proposalId: tables["coach_proposals"]![0]!["id"] });
+    expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
+    expect(JSON.stringify((await store.state())!.intake)).toContain("Evenings suit me best");
+    expect(tables["coach_memory"]!.some((row) => row["topic"] === "coach-undo")).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("is kept at once when it takes a note away", async () => {
+    const { deps, tables, ask, store } = await setup();
+    ask.mockResolvedValue(answer(reading([note])));
+    await tellRequest(deps, { text: "Evenings suit me best" });
+    ask.mockResolvedValue(answer(reading([{ kind: "clear-note", text: note.text }])));
+    await tellRequest(deps, { text: "Forget the evenings" });
+    expect(tables["coach_proposals"]!.map((row) => row["status"])).toEqual(["approved", "approved"]);
+    expect(JSON.stringify((await store.state())!.intake)).not.toContain("Evenings suit me best");
+  });
+
+  it("is left to apply when anything else comes with it, when the reading is a form's, and when what comes of it is not kept as it was", async () => {
+    const beside = await setup();
+    beside.ask.mockResolvedValue(answer(reading([note, trip])));
+    await tellRequest(beside.deps, { text: SAID });
+    expect(beside.tables["coach_proposals"]![0]!["status"]).toBe("pending");
+
+    const form = await setup();
+    await tellRequest(form.deps, { tells: [note] }, { form: true });
+    expect(form.tables["coach_proposals"]![0]!["status"]).toBe("pending");
+
+    const lost = await setup();
+    lost.ask.mockResolvedValue(answer(reading([note])));
+    vi.spyOn(lost.replies, "keepTold").mockResolvedValue(false);
+    await tellRequest(lost.deps, { text: "Evenings suit me best" });
+    expect(lost.tables["coach_proposals"]![0]!["status"]).toBe("pending");
+  });
+});
+
 describe("applying a change the athlete was shown", () => {
   async function proposed(over: Parameters<typeof setup>[0] = {}) {
     const context = await setup(over);
