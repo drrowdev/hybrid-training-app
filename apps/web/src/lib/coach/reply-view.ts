@@ -65,7 +65,7 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "clear-run-schedule": return "No set run days";
     case "commitment": return `${sportLabel(tell.modality)} ${tell.minutesPerWeek} min a week${tell.what ? `, ${tell.what}` : ""}${tell.held ? ", every week" : ""}`;
     case "clear-commitment": return tell.what ? `Remove ${tell.what}` : `Remove fixed ${SPORT[tell.modality]}`;
-    case "class": return `${tell.name}, ${tell.weekday} ${tell.from}–${tell.to}`;
+    case "class": return `${tell.name.charAt(0).toUpperCase()}${tell.name.slice(1)}, ${tell.weekday} ${tell.from}–${tell.to}${tell.ignored ? ", left out of your plan" : ""}`;
     case "clear-class": return `Remove ${tell.name} on ${tell.weekday}`;
     case "athlete": return athleteLines(tell).join("; ");
   }

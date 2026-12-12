@@ -132,6 +132,27 @@ describe("a workout the athlete says they did, as the interpreter reads it", () 
   });
 });
 
+describe("a class the athlete leaves out of their plan, as the interpreter reads it", () => {
+  const slot = { name: "gymnastics", weekday: "Wed" as const, from: "17:00", to: "23:00" };
+  const state = { events: [], sessionLimits: [], avoid: [] };
+
+  it("is the class as it was given, left out only when the reply says it is true", () => {
+    expect(parseTells(reply({ changes: [{ kind: "class", ...slot, ignored: true }] }))).toEqual({ tells: [{ kind: "class", ...slot, ignored: true }], unclear: [], did: false });
+    for (const ignored of [false, "true", 1, null, undefined]) expect(parseTells(reply({ changes: [{ kind: "class", ...slot, ignored }] })), String(ignored)).toEqual({ tells: [{ kind: "class", ...slot }], unclear: [], did: false });
+    expect(parseTells(reply({ changes: [{ kind: "class", name: "gymnastics", ignored: true }] }))).toMatchObject({ tells: [], unclear: [expect.stringMatching(/^Could not take a change/)] });
+  });
+
+  it("is given the interpreter with the classes they told, each as it is held, and is told of in one line that names no class", () => {
+    const classes = [slot, { name: "yoga", weekday: "Mon" as const, from: "18:00", to: "19:00", ignored: true as const }];
+    expect((tellBrief("x", "2026-12-01", { ...state, classes }).training as { state: Record<string, unknown> }).state["classes"]).toEqual(classes);
+    expect(tellBrief("x", "2026-12-01", state).training as object).not.toHaveProperty("state.classes");
+    const line = TELL_SYSTEM.split("\n").find((entry) => entry.startsWith("- class:"))!;
+    expect(line).toContain("ignored true");
+    expect(line).toContain("brief.training.state.classes");
+    expect(line).not.toMatch(/gymnastics|yoga|hyrox/i);
+  });
+});
+
 describe("the runs someone else sets for the athlete, as the interpreter reads them", () => {
   const runs = [{ date: "2026-12-02", text: "2 km conversational, 6 \u00d7 400 m repeats, 2 km conversational" }, { date: "2026-12-05", text: "9 km conversational" }];
 

@@ -31,10 +31,11 @@ const SPORT_LABEL: Record<string, string> = { hiking: "Hike", paddelball: "Padel
 
 const capitalised = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
-/** What a watch activity is called in the week: its sport as a person says it; for a class, the name the athlete gave the class, else "Class". */
+/** What a watch activity is called in the week: its sport as a person says it; for a class, left out of the plan or not, the name the athlete gave the class, else "Class". */
 export function watchLabel(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string): string {
   const modality = classifyActivity(sport, startedAt, rules, timeZone);
-  if (modality === "class") return capitalised(classSlotOf(sport, startedAt, rules, timeZone)?.name.trim() || "Class");
+  const slot = classSlotOf(sport, startedAt, rules, timeZone);
+  if (modality === "class" || slot?.ignored === true) return capitalised(slot?.name.trim() || "Class");
   const known = LABEL[modality];
   if (known) return known;
   const key = sport.toLowerCase();

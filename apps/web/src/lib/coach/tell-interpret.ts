@@ -5,6 +5,7 @@ import { DAYS, type Day, type Modality } from "./plan-eval";
 import { eventBrief, goalDateAfter, goalDateFrom, mondayAfter, type EventKind, type EventPriority, type TrainingEvent } from "./events";
 import { STANCES, type Focus, type Stance } from "./focus";
 import type { SpecialistBrief } from "./outbound";
+import type { WatchRule } from "./garmin-modality";
 import type { Tell, SwimFactKey, SwimFactsTell, TriathlonTell } from "./tell";
 import { isCalendarDay } from "./tell";
 import type { SwimExperienceFact } from "../settings/swim-profile";
@@ -32,6 +33,7 @@ export const TELL_SYSTEM = [
   "- clear-avoid: label, as it is in brief.training.state.avoid, when they can do that movement or work again. An injury on their list that has healed is injury-resolved, never clear-avoid.",
   "- unavailable: modality (strength, run, hyrox, swim, mobility or bike; leave it out when they can do no training at all), from and until (YYYY-MM-DD, both days included): dates on which they cannot do that kind of training, for a class that is cancelled, a pool that is closed, a trip, an illness. A class they attend is the kind of training brief.training.state.commitments says it is. What falls in those dates is dropped, not moved. For a period with no end given, put the missing end under unclear.",
   "- clear-unavailable: modality, from and until as in unavailable, when they can do it again.",
+  "- class: name, weekday, from and to, copied as they are for a class in brief.training.state.classes (never for one that is not there), with ignored true, only when they say the class does not count in their training, to leave it out or ignore it, or that the coach should not plan around or count it.",
   "- runs: runs, a list of {date, text} (date as YYYY-MM-DD): the runs someone else or an app sets for them, as they listed them for days to come, by weekday or by date. Give ONE runs change for the whole list, with each run's date worked out from today and the day they named, and its text in their own words, short, with no figure in it that they did not give. Leave out a run whose date you cannot work out and say so under unclear, and a day for which they said nothing of the run beyond that there is one. A run they already did is did and not runs, and a plan of their own or a feeling about a run is neither.",
   "- pool: lengthM, the length of the pool they swim in, in metres, to one decimal at most (25 for a 25 m pool, 33.3 for a 33 1/3 m pool), and from (YYYY-MM-DD) only when they gave the day they start swimming in it. brief.training.state.swimPool is the pool the coach holds. A pool in yards is not one the coach can write swims for: leave it out and say so under unclear.",
   '- swim-facts: how they swim, each only when they said it of themselves now, as {"value": ..., "from": a quote copied exactly from what they said that says it}: strokes (a list from freestyle, backstroke, breaststroke, butterfly), equipment (a list from kickboard, pull_buoy, fins, paddles, snorkel) and experience (beginner, returning, regular or trained) as value; comfortableMetres (how far they can swim without stopping, in metres). Give only the strokes and equipment they named: they are added to what the coach holds, which brief.training.state.swim shows. What they said they no longer have or do goes in without, as {"strokes": [...], "equipment": [...], "from": a quote copied exactly from what they said that says it}: "I sold my fins" is without equipment fins, "I don\'t swim butterfly any more" is without strokes butterfly. Only what they said they no longer have, never a wish or a plan to get rid of something, and never something they did not name. A distance they gave as a minimum (at least), as a total, a session or in repeats is not how far they can swim without stopping. Never guess a detail they did not say. The pool is pool, not this.',
@@ -49,7 +51,7 @@ export const TELL_SYSTEM = [
 
 export const TELL_TASK = "Turn what the athlete said into changes, as the system instructions describe.";
 
-export type TellState = { events: readonly TrainingEvent[]; sessionLimits: readonly SessionLimit[]; avoid: readonly Trigger[]; unavailable?: readonly Unavailable[]; /** The classes and other fixed parts of their week, and the kind of training each is. */ commitments?: Partial<Record<Modality, number>>; weeklyMinutes?: number; /** The pool they said they swim in. */ pool?: { poolM: number; from: string }; /** What they have kept of how they swim, each fact with the day they gave it. */ swim?: Record<string, unknown> | null; /** What they said they want of each sport. */ focus?: readonly Pick<Focus, "modality" | "stance" | "until">[]; /** The injuries on their list in the app. */ injuries?: readonly ActiveInjury[] };
+export type TellState = { events: readonly TrainingEvent[]; sessionLimits: readonly SessionLimit[]; avoid: readonly Trigger[]; unavailable?: readonly Unavailable[]; /** The classes and other fixed parts of their week, and the kind of training each is. */ commitments?: Partial<Record<Modality, number>>; /** The classes they told the coach of, each as they said it, and left out of their plan when they said so. */ classes?: readonly WatchRule["classes"][number][]; weeklyMinutes?: number; /** The pool they said they swim in. */ pool?: { poolM: number; from: string }; /** What they have kept of how they swim, each fact with the day they gave it. */ swim?: Record<string, unknown> | null; /** What they said they want of each sport. */ focus?: readonly Pick<Focus, "modality" | "stance" | "until">[]; /** The injuries on their list in the app. */ injuries?: readonly ActiveInjury[] };
 
 /** What the interpreter is given: their words, today, and what is already held, so a change can replace it. */
 export function tellBrief(said: string, today: string, state: TellState, answering?: string, earlier?: readonly EarlierWords[], open?: string): SpecialistBrief {
@@ -66,6 +68,7 @@ export function tellBrief(said: string, today: string, state: TellState, answeri
         avoid: state.avoid.map((trigger) => trigger.label),
         ...(state.unavailable && state.unavailable.length > 0 ? { unavailable: state.unavailable } : {}),
         ...(state.commitments && Object.keys(state.commitments).length > 0 ? { commitmentsMinutesPerWeek: state.commitments } : {}),
+        ...(state.classes && state.classes.length > 0 ? { classes: state.classes } : {}),
         ...(state.weeklyMinutes !== undefined ? { weeklyMinutes: state.weeklyMinutes } : {}),
         ...(state.pool ? { swimPool: { lengthM: state.pool.poolM, from: state.pool.from } } : {}),
         ...(state.swim ? { swim: state.swim } : {}),
@@ -265,7 +268,7 @@ export function readChange(row: Row, today?: string): Tell | string {
       const from = text(row["from"]);
       const to = text(row["to"]);
       if (!name || !from || !to || !DAYS.some((day) => day === row["weekday"])) return "a class needs a name, a weekday and the hours it is from and to";
-      return { kind, name, weekday: row["weekday"] as Day, from, to, ...(text(row["sport"]) ? { sport: text(row["sport"])! } : {}) };
+      return { kind, name, weekday: row["weekday"] as Day, from, to, ...(text(row["sport"]) ? { sport: text(row["sport"])! } : {}), ...(row["ignored"] === true ? { ignored: true as const } : {}) };
     }
     case "clear-class": {
       const name = text(row["name"]);

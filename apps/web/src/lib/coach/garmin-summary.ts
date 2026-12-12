@@ -1,5 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { classifyActivity, GARMIN_MODALITIES, garminModality, SAME_SESSION_MINUTES, type GarminModality, type WatchRule } from "./garmin-modality";
+import { classifyActivity, GARMIN_MODALITIES, garminModality, isLeftOut, SAME_SESSION_MINUTES, type GarminModality, type WatchRule } from "./garmin-modality";
 import { baselineWeekMinutes, fusedWeeklyLoad, watchLinks } from "./load-fusion";
 
 export { garminModality, SAME_SESSION_MINUTES, type GarminModality };
@@ -55,6 +55,7 @@ function view(row: Row, inApp: boolean, rules: readonly WatchRule[] | undefined,
   const startedAt = text(row, "started_at");
   const durationS = num(row, "duration_s");
   if (!startedAt || durationS === null) return null;
+  if (isLeftOut(text(row, "sport") ?? "", startedAt, rules, timeZone)) return null;
   const summary = isRow(row["summary"]) ? row["summary"] : {};
   const modality = classifyActivity(text(row, "sport") ?? "", startedAt, rules, timeZone);
   const meters = num(row, "distance_m");

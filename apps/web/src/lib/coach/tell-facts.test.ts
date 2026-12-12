@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
+import { athleteSkeleton } from "./athlete-skeleton";
 import { commitmentListFromIntake, commitmentsFromIntake, intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { consider } from "./reply";
 import { AS_OF, intake as baseIntake, raw, roadmap, roadmapFor } from "./reply-fixtures";
@@ -131,6 +133,81 @@ describe("the classes they go to, which the watch records as another sport", () 
   });
 });
 
+describe("a class they leave out of their plan", () => {
+  const LEAVE: Tell = { kind: "class", name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00", ignored: true };
+  const COUNTED: Tell = { kind: "class", name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00" };
+  const classes = (intake: Record<string, unknown>) => watchRulesFromIntake(intake)[0]!.classes;
+  const minutesOf = (intake: Record<string, unknown>) => commitmentListFromIntake(intake).map((entry) => [entry.modality, entry.what, entry.minutesPerWeek]);
+
+  it("replaces the class as it was told, and counts it again when it is told without the flag", () => {
+    const left = tell(INTAKE, LEAVE);
+    expect(classes(left)).toEqual([{ name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00", ignored: true }]);
+    expect(classes(tell(left, COUNTED))).toEqual([{ name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00" }]);
+    expect(classes(tell(left, { kind: "clear-class", name: "Gymnastics", weekday: "Wed" }))).toEqual([]);
+    expect(classes(tell(INTAKE, { ...COUNTED, name: "Yoga", weekday: "Mon", from: "18:00", to: "19:00", ignored: true }))).toHaveLength(2);
+  });
+
+  it("takes the regular minutes told for that class with it, whatever the case of its name, and no others", () => {
+    const told = tell(INTAKE, { kind: "commitment", modality: "mobility", minutesPerWeek: 20, what: "stretching" }, { kind: "commitment", modality: "hyrox", minutesPerWeek: 30, what: "gymnastics conditioning" });
+    expect(minutesOf(told)).toHaveLength(4);
+    expect(minutesOf(tell(told, { ...LEAVE, name: " Gymnastics " }))).toEqual([["swim", "two swims", 80], ["mobility", "stretching", 20], ["hyrox", "gymnastics conditioning", 30]]);
+    expect(minutesOf(tell(told, COUNTED))).toEqual(minutesOf(told));
+    expect(minutesOf(tell(told, { ...LEAVE, name: "gym" }))).toEqual(minutesOf(told));
+    expect(tell({ ...INTAKE, commitments: [(INTAKE["commitments"] as unknown[])[0]] }, LEAVE)["commitments"]).toBeUndefined();
+  });
+
+  it("keeps the minutes while another class of that name is still counted, and takes them with the last", () => {
+    const twice = tell(INTAKE, { ...COUNTED, weekday: "Sat", from: "09:00", to: "11:00" });
+    const first = tell(twice, LEAVE);
+    expect(minutesOf(first)).toEqual(minutesOf(INTAKE));
+    expect(minutesOf(tell(first, { ...LEAVE, weekday: "Sat", from: "09:00", to: "11:00" }))).toEqual([["swim", "two swims", 80]]);
+  });
+
+  it("is held to what any class is held to, and changes nothing when it is refused", () => {
+    expect(() => tell(INTAKE, { ...LEAVE, from: "23:00", to: "17:00" })).toThrow("from one time to a later one");
+    expect(() => tell(INTAKE, { ...LEAVE, name: "x".repeat(41) })).toThrow("name");
+    expect(() => tell({ commitments: INTAKE["commitments"] }, LEAVE)).toThrow("no activity");
+  });
+
+  describe("in the plan", () => {
+    const WEDNESDAYS = Array.from({ length: 12 }, (_, week) => {
+      const date = addDaysToYmd(mondayOfYmd(AS_OF), -(11 - week) * 7 + 2);
+      return { garmin_activity_id: 50_000 + week, started_at: `${date}T18:00:00Z`, sport: "indoor_cardio", duration_s: 75 * 60, distance_m: 0, summary: {} };
+    });
+    const withClass = { ...raw, garmin_activities: [...(raw["garmin_activities"] as unknown[]), ...WEDNESDAYS] };
+    const counting = { ...baseIntake, commitments: [(INTAKE["commitments"] as unknown[])[0]], watchClassification: INTAKE["watchClassification"] };
+    const built = (intake: Record<string, unknown>, record: Record<string, unknown> = withClass) => athleteSkeleton(record, intake, { asOf: AS_OF });
+    const weeklyMobility = (plan: ReturnType<typeof built>) => plan.skeleton.weeks.map((week) => week.minutes.mobility);
+
+    it("holds no class minutes once the class is left out, and puts the sessions in no other kind", () => {
+      const counted = built(counting);
+      expect(Math.min(...weeklyMobility(counted))).toBeGreaterThanOrEqual(75);
+      expect(counted.recent.some((week) => week.mobility > 0)).toBe(true);
+      expect(counted.held.mobility).toBe(75);
+
+      const left = built(tell(counting, LEAVE));
+      expect(weeklyMobility(left).every((minutes) => minutes === 0)).toBe(true);
+      expect(left.recent.every((week) => week.mobility === 0 && week.hyrox === 0)).toBe(true);
+      expect(left.held.mobility).toBeUndefined();
+      expect(left.commitments.mobility).toBeUndefined();
+      // The plan is the one the athlete would have had if the Wednesday sessions had never been recorded and they had told no class.
+      expect(left.skeleton.weeks.map((week) => week.minutes)).toEqual(built(baseIntake, raw).skeleton.weeks.map((week) => week.minutes));
+
+      // Taking only the class away leaves the same sessions in the rule's other reading: HYROX work.
+      expect(built(tell(counting, { kind: "clear-class", name: "gymnastics", weekday: "Wed" })).recent.some((week) => week.hyrox > 0)).toBe(true);
+    });
+
+    it("moves the season: the minutes held every week are 75 and then none", () => {
+      const season = roadmapFor(counting, { raw: withClass });
+      expect(headOf(season.roadmap).facts.held?.mobility).toBe(75);
+      const considered = consider({ raw: withClass, intake: counting, roadmap: season, tells: [LEAVE], today: AS_OF });
+      expect(considered.refused).toEqual([]);
+      expect(considered.effect).toBe("revision");
+      expect(headOf(considered.revised!.roadmap).facts.held?.mobility).toBeUndefined();
+    });
+  });
+});
+
 describe("who they are", () => {
   it("changes only what is given, keeps the rest, and gives the coach an age and never the year", () => {
     const told = tell(INTAKE, { kind: "athlete", heightCm: 183, trainingBackground: " CrossFit " });
@@ -173,6 +250,8 @@ describe("what a form can send, as a form sends it", () => {
     expect(readChange({ kind: "commitment", modality: "mobility" })).toBeTypeOf("string");
     expect(readChange({ kind: "class", name: "Yoga", weekday: "Mon", from: "18:00", to: "19:00", sport: "indoor_cardio" })).toEqual({ kind: "class", name: "Yoga", weekday: "Mon", from: "18:00", to: "19:00", sport: "indoor_cardio" });
     expect(readChange({ kind: "class", name: "Yoga", weekday: "Mon" })).toBeTypeOf("string");
+    expect(readChange({ kind: "class", name: "Yoga", weekday: "Mon", from: "18:00", to: "19:00", ignored: true })).toEqual({ kind: "class", name: "Yoga", weekday: "Mon", from: "18:00", to: "19:00", ignored: true });
+    expect(readChange({ kind: "class", name: "Yoga", weekday: "Mon", from: "18:00", to: "19:00", ignored: false })).toEqual({ kind: "class", name: "Yoga", weekday: "Mon", from: "18:00", to: "19:00" });
     expect(readChange({ kind: "athlete", heightCm: 183 })).toEqual({ kind: "athlete", heightCm: 183 });
     expect(readChange({ kind: "athlete" })).toBeTypeOf("string");
     expect(readChange({ kind: "clear-note", text: "no training before 7" })).toEqual({ kind: "clear-note", text: "no training before 7" });
@@ -197,6 +276,12 @@ describe("what a form can send, as a form sends it", () => {
     }
     expect(tellLine(changes[0]!, day)).toBe("Runs on Wed (quality), Sat, set in Runna");
     expect(tellLine(changes[2]!, day)).toBe("Classes 75 min a week, class, every week");
+    // A class left out of the plan says so after the class it is.
+    const counted = tellLine({ kind: "class", name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00" }, day);
+    const left = tellLine({ kind: "class", name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00", ignored: true }, day);
+    expect(left.startsWith(counted)).toBe(true);
+    expect(left.length).toBeGreaterThan(counted.length);
+    expect(describeTell({ kind: "class", name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00", ignored: true })).not.toBe(describeTell({ kind: "class", name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00" }));
     expect(tellLines(changes[6]!, day)).toEqual(["Height: 183 cm", "Training: 20 years"]);
   });
 });

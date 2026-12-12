@@ -1,5 +1,5 @@
 /** The sports the coach reasons about, and how a Garmin activity type maps onto them. */
-/** `class` is a scheduled class the athlete named (gymnastics on Wednesday evenings); `other` is any sport the coach does not plan. */
+/** `class` is a scheduled class the athlete named (gymnastics on Wednesday evenings); `other` is any sport the coach does not plan, and a class the athlete leaves out of their plan. */
 export type GarminModality = "run" | "bike" | "swim" | "row" | "strength" | "walk" | "hyrox" | "class" | "other";
 export const GARMIN_MODALITIES: readonly GarminModality[] = ["run", "bike", "swim", "row", "strength", "walk", "hyrox", "class", "other"];
 
@@ -15,11 +15,12 @@ export const SAME_ACTIVITY_DURATION_RATIO = 1.5;
 /**
  * What the athlete says about a watch sport that does not say what the session was: indoor cardio, for one athlete, is a
  * gymnastics class on Wednesday evenings and HYROX-style work otherwise. Sessions inside a class slot are a `class`; the rest
- * count as `otherwise`.
+ * count as `otherwise`. A slot the athlete leaves out of their plan (`ignored`) is still a slot: a session in it is `other`, a sport the coach
+ * does not plan, and is not the rule's `otherwise` either.
  */
 export type WatchRule = {
   sport: string;
-  classes: { name: string; weekday: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun"; from: string; to: string }[];
+  classes: { name: string; weekday: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun"; from: string; to: string; ignored?: true }[];
   otherwise: GarminModality;
 };
 
@@ -49,12 +50,19 @@ export function classSlotOf(sport: string, startedAt: string, rules: readonly Wa
   return rule.classes.find((slot) => slot.weekday === when.weekday && when.minutes >= clock(slot.from) && when.minutes <= clock(slot.to)) ?? null;
 }
 
-/** The one place a watch activity becomes a modality: the sport, and what the athlete has said about when a sport is a class. */
+/** The one place a watch activity becomes a modality: the sport, and what the athlete has said about when a sport is a class, and whether the class is left out of their plan. */
 export function classifyActivity(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string): GarminModality {
   const base = garminModality(sport);
   const rule = rules?.find((entry) => entry.sport === sport.toLowerCase());
   if (!rule) return base;
-  return classSlotOf(sport, startedAt, rules, timeZone) !== null ? "class" : rule.otherwise;
+  const slot = classSlotOf(sport, startedAt, rules, timeZone);
+  if (slot === null) return rule.otherwise;
+  return slot.ignored === true ? "other" : "class";
+}
+
+/** Whether a watch activity is in a class the athlete leaves out of their plan: the coach is told nothing of it, in a week's load or in the activities it reads. */
+export function isLeftOut(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string): boolean {
+  return classSlotOf(sport, startedAt, rules, timeZone)?.ignored === true;
 }
 
 export const WATCH_WEEKDAYS: readonly string[] = WEEKDAYS;

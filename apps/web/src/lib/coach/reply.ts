@@ -8,7 +8,7 @@ import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { eventsFromIntake, type TrainingEvent } from "./events";
 import { contextInputFromExport } from "./export-input";
-import { commitmentsFromIntake, intakeToLedger, runSourceFromIntake } from "./intake";
+import { commitmentsFromIntake, intakeToLedger, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CoachProviderError } from "./provider";
@@ -309,7 +309,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: tellBrief(input.said, today, {
       events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
-      commitments: commitmentsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
+      commitments: commitmentsFromIntake(state.intake), classes: watchRulesFromIntake(state.intake).flatMap((rule) => rule.classes), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
       ...(statedPoolOf(raw, state.intake) ? { pool: statedPoolOf(raw, state.intake)! } : {}), swim: swimFactsBrief(swimProfileOfExport(raw)), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
     }, input.answering ?? undefined, input.earlier, input.open),
   }, { granted: false });

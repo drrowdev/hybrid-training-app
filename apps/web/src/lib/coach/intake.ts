@@ -83,7 +83,7 @@ export function watchRulesFromIntake(intake: Row): WatchRule[] {
     otherwise: entry["otherwise"] as GarminModality,
     classes: (Array.isArray(entry["classes"]) ? (entry["classes"] as Row[]) : []).filter((slot) =>
       typeof slot["name"] === "string" && WATCH_WEEKDAYS.includes(slot["weekday"] as string) && clock.test(String(slot["from"])) && clock.test(String(slot["to"]))).map((slot) => ({
-      name: String(slot["name"]), weekday: slot["weekday"] as WatchRule["classes"][number]["weekday"], from: String(slot["from"]), to: String(slot["to"]),
+      name: String(slot["name"]), weekday: slot["weekday"] as WatchRule["classes"][number]["weekday"], from: String(slot["from"]), to: String(slot["to"]), ...(slot["ignored"] === true ? { ignored: true as const } : {}),
     })),
   }));
 }

@@ -53,8 +53,8 @@ export type DetailEdit =
   /** The days their runs are on, what each is when they said, and who sets them when someone does. */
   | { kind: "runs"; source: string | null; days: { day: Day; kind: "quality" | "long" | null }[] }
   | { kind: "commitment"; modality: SeasonModality; minutesPerWeek: number; what: string | null; held: boolean }
-  /** A class at a time, and the name the watch gives the sport it records it as. */
-  | { kind: "class"; name: string; weekday: Day; from: string; to: string; sport: string; sports: DetailSport[] }
+  /** A class at a time, the name the watch gives the sport it records it as, and whether it is left out of their plan. */
+  | { kind: "class"; name: string; weekday: Day; from: string; to: string; sport: string; sports: DetailSport[]; ignored: boolean }
   | { kind: "stance"; modality: SeasonModality; stance: Stance; until: string | null }
   | { kind: "you"; sex: string | null; birthYear: number | null; heightCm: number | null; trainingYears: number | null; trainingBackground: string | null };
 /** A sport as the watch names it, and as the athlete reads it. */
