@@ -6854,3 +6854,7 @@ After ADR 0106 the owner reported that the watch rows in This week could not be 
 ## [2026-12-12] fix | The time zone is set in the training profile
 
 The owner: the time zone control did not fit in the middle of the Settings page and belongs in the training profile. It is now a card of that page, after Training windows, with the stored zone as its value. ADR 0107, amendment.
+
+## [2026-12-12] fix | The time zone follows the computer
+
+The owner: a time zone setting is over-engineered, it can follow the computer. The setting is removed; the app moves the profile's zone to the one the browser reports, once for each zone in a tab. ADR 0107, second amendment.

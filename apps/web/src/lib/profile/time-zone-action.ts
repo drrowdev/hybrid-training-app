@@ -8,7 +8,7 @@ export type TimeZoneResult = { ok: true } | { ok: false; error: string };
 
 /** Keeps the athlete's time zone on their own profile, with their own client. Only a zone name the platform knows is kept. */
 export async function saveTimeZone(zone: string): Promise<TimeZoneResult> {
-  if (!isTimeZone(zone)) return { ok: false, error: "Choose a time zone from the list." };
+  if (!isTimeZone(zone)) return { ok: false, error: "Not a known time zone." };
   const { data: { user } } = await getAuthUser();
   if (!user) return { ok: false, error: "Sign in again." };
   const own = await createClient();

@@ -4,6 +4,9 @@ import { signOut } from "@/lib/auth/actions";
 import { AppShell } from "@/components/shell/AppShell";
 import { PullToRefresh } from "@/components/shell/PullToRefresh";
 import { WatchMatch } from "@/components/coach/WatchMatch";
+import { TimeZoneFollow } from "@/components/shell/TimeZoneFollow";
+import { DEFAULT_TIME_ZONE } from "@/lib/profile/time-zone";
+import { saveTimeZone } from "@/lib/profile/time-zone-action";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { needsOnboarding } from "@/lib/onboarding/gate";
 import { loadPaletteIndices } from "@/lib/cmd-k/indices";
@@ -24,7 +27,7 @@ export default async function AppLayout({
   const [{ data: profile }, { count: tmCount }] = await Promise.all([
     supabase
       .from("profiles")
-      .select("display_name, onboarded_at, haptics_enabled")
+      .select("display_name, onboarded_at, haptics_enabled, timezone")
       .eq("id", user.id)
       .maybeSingle(),
     supabase
@@ -57,6 +60,7 @@ export default async function AppLayout({
   return (
     <CommandPaletteProvider indices={paletteIndices}>
       <PullToRefresh />
+      <TimeZoneFollow stored={(profile?.timezone as string | null) ?? DEFAULT_TIME_ZONE} save={saveTimeZone} />
       {coach ? <WatchMatch /> : null}
       <AppShell
         signOutAction={signOut}

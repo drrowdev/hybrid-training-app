@@ -41,6 +41,14 @@ A "Time zone" card on the Settings page (`/app/settings`): a select of the platf
 ## Amendment (2026-12-12): where the control is
 
 The Time zone control was first put on the Settings hub page, between the coach switch and the hub cards, where it did not fit. It is now a card of the Training profile page (`/app/settings/profile`), after Training windows, as the other settings of that page are: the eyebrow "Scheduling", the title "Time zone", the stored zone as the card's value, and the select with Save below it. Nothing else of the control changed.
+
+## Amendment (2026-12-12, later): the profile follows the computer
+
+The owner: the setting is over-engineered; the zone can follow the computer. The select, its card and the Settings copy are removed. `TimeZoneFollow` (`components/shell`), mounted in the `/app` layout, compares the zone the browser reports (`Intl.DateTimeFormat().resolvedOptions().timeZone`) with `profiles.timezone` and, when they differ and the platform knows the browser's zone (`zoneToFollow`), calls the same `saveTimeZone` action, which revalidates `/app` so the pages show again in the new zone. A zone is tried once in a tab (`sessionStorage`), so a write that fails is not repeated on every page, and a tab that cannot remember does not try. No migration: the stored zone stays, since the server's day boundaries and the weekly note's Sunday 21:00 need one when no browser is open.
+
+- **The last computer to open the app sets the zone.** A phone and a computer in one place report one zone. A computer on another zone than the phone moves the profile each time it is the one opened, and the pages of the other follow when it is next opened.
+- **Until the app has been opened in the new zone, the server uses the old one:** a note written by the Sunday job for a week in which the computer moved zones is cut at the old zone's day boundaries.
+- **The zone list and the zone's own Save are gone**, and with them the dev-only settings fixture of `/dev/activity-preview`.
 - **Changing the zone moves every day boundary.** Days are derived on read, so the days of past sessions and weeks move too, as is right for an athlete who was always in that zone. No stored row is changed.
 - **"Garmin synced 14:41" is when the app last asked Garmin and was answered, in the profile's zone** (ADR 0106). With the zone right it reads in the owner's own time; it is still not when the watch last recorded something.
 - **A note stays out of Today only while its record end is earlier than what is stored.** The next note, written when the sync works, carries no record end and is shown again.
