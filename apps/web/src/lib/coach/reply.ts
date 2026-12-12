@@ -68,13 +68,13 @@ export function toldFacts(head: RoadmapFacts, before: RoadmapFacts, after: Roadm
     if (minutes !== undefined && minutes > 0) held[key] = minutes;
     else delete held[key];
   }
-  const kept = <Key extends "maxWeeklyMinutes" | "maxLongRideMinutes" | "longRideShare">(key: Key): Partial<Pick<RoadmapFacts, Key>> => {
+  const kept = <Key extends "maxWeeklyMinutes" | "maxLongRideMinutes" | "longRideShare" | "classes">(key: Key): Partial<Pick<RoadmapFacts, Key>> => {
     const value = same(before[key], after[key]) ? head[key] : after[key];
     return (value === undefined ? {} : { [key]: value }) as Partial<Pick<RoadmapFacts, Key>>;
   };
-  const { maxWeeklyMinutes: _a, maxLongRideMinutes: _b, longRideShare: _c, held: _d, ...rest } = after;
-  void [_a, _b, _c, _d];
-  return { ...rest, held, ...kept("maxWeeklyMinutes"), ...kept("maxLongRideMinutes"), ...kept("longRideShare") };
+  const { maxWeeklyMinutes: _a, maxLongRideMinutes: _b, longRideShare: _c, held: _d, classes: _e, ...rest } = after;
+  void [_a, _b, _c, _d, _e];
+  return { ...rest, held, ...kept("maxWeeklyMinutes"), ...kept("maxLongRideMinutes"), ...kept("longRideShare"), ...kept("classes") };
 }
 
 /** JSON with its keys in order, so that the same facts are the same text whichever order a database returned them in. */

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { headOf } from "./accepted-roadmap";
-import { athleteSkeleton } from "./athlete-skeleton";
+import { headOf, phasesFrom } from "./accepted-roadmap";
+import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
 import { commitmentListFromIntake, commitmentsFromIntake, intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { consider } from "./reply";
 import { AS_OF, intake as baseIntake, raw, roadmap, roadmapFor } from "./reply-fixtures";
 import { tellLine, tellLines } from "./reply-view";
+import { reconcileCandidate } from "./roadmap-candidate";
+import { redrawFacts } from "./season-state";
 import { applyTell, describeTell, FORM_KINDS, isRecordTell, TellError, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
 import { heldKey, undoneState, undoPlanOf } from "./undo";
@@ -204,6 +206,20 @@ describe("a class they leave out of their plan", () => {
       expect(considered.refused).toEqual([]);
       expect(considered.effect).toBe("revision");
       expect(headOf(considered.revised!.roadmap).facts.held?.mobility).toBeUndefined();
+    });
+
+    it("holds none either when the season is drawn again, whatever the coach writes for classes: it carries 75 in every phase and the weeks still have none", () => {
+      const head = headOf(roadmapFor(counting, { raw: withClass }).roadmap);
+      const carrying = (plan: ReturnType<typeof built>) => {
+        const phases = phasesFrom(head.intents, plan.start).map((phase) => ({ ...phase, targets: { ...phase.targets, mobility: 75 } }));
+        const facts = redrawFacts(roadmapFactsOf(plan), head.facts);
+        return { classes: facts.classes, weeks: reconcileCandidate({ id: "redrawn", phases }, facts).skeleton.weeks.map((week) => week.minutes.mobility) };
+      };
+      expect(carrying(built(counting))).toMatchObject({ classes: 75 });
+      expect(Math.min(...carrying(built(counting)).weeks)).toBeGreaterThanOrEqual(75);
+      const left = carrying(built(tell(counting, LEAVE)));
+      expect(left.classes).toBe(0);
+      expect(left.weeks.every((minutes) => minutes === 0)).toBe(true);
     });
   });
 });
