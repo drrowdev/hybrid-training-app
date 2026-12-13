@@ -156,6 +156,13 @@ describe("what a watch workout is called", () => {
     expect(list.map((row) => [row.label, row.kind])).toEqual([["Gymnastics", null], ["HYROX", "hybrid"]]);
   });
 
+  it("is still the name of the class when the athlete leaves it out of their plan, and is no HYROX", () => {
+    const left: WatchRule[] = [{ ...GYMNASTICS[0]!, classes: [{ ...GYMNASTICS[0]!.classes[0]!, ignored: true }] }];
+    expect(label("indoor_cardio", left, "2026-12-09T15:30:00Z")).toBe("Gymnastics");
+    expect(label("indoor_cardio", left, "2026-12-10T15:30:00Z")).toBe("HYROX");
+    expect(rows({ rules: left, activities: [activity(1, "2026-12-09T15:30:00Z", "indoor_cardio", 60)] }).map((row) => [row.label, row.kind])).toEqual([["Gymnastics", null]]);
+  });
+
   it("is coloured as the kind of program it is, for the sports that are one", () => {
     const list = rows({ activities: [activity(1, "2026-12-08T08:00:00Z", "strength_training", 50), activity(2, "2026-12-08T10:00:00Z", "cycling", 50), activity(3, "2026-12-08T12:00:00Z", "rowing", 50)] });
     expect(list.map((row) => row.kind)).toEqual(["strength", null, null]);

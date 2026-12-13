@@ -238,7 +238,7 @@ export function overviewOf(input: OverviewInput): OverviewModel {
   const away = nextEvent && eventAway !== null ? `${eventName(nextEvent)} ${eventAway === 0 ? "is today" : eventAway === 1 ? "is tomorrow" : `in ${eventAway} days`}.` : null;
   const sub = [away, behind.length > 0 ? `Behind on ${listOf(behind.map((sport) => SHORT_LABEL[sport]))}.` : null].filter((part): part is string => part !== null).join(" ") || null;
 
-  const classes = watchRulesFromIntake(intake).flatMap((rule) => rule.classes.map((slot) => ({ name: slot.name, weekday: slot.weekday })));
+  const classes = watchRulesFromIntake(intake).flatMap((rule) => rule.classes.filter((slot) => slot.ignored !== true).map((slot) => ({ name: slot.name, weekday: slot.weekday })));
   const layout = layoutOfWeek(input.layouts, currentWeek, currentWeek);
   const week = weekTiles({ weekStart: currentWeek, today, recordEnds, sessions, layout, weekdayLabel: labels.weekday, heldTag: runSourceFromIntake(intake) ?? null, classes });
 

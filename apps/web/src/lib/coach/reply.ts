@@ -8,7 +8,7 @@ import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { eventsFromIntake, type TrainingEvent } from "./events";
 import { contextInputFromExport } from "./export-input";
-import { commitmentsFromIntake, intakeToLedger, runSourceFromIntake } from "./intake";
+import { commitmentsFromIntake, intakeToLedger, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CoachProviderError } from "./provider";
@@ -68,13 +68,13 @@ export function toldFacts(head: RoadmapFacts, before: RoadmapFacts, after: Roadm
     if (minutes !== undefined && minutes > 0) held[key] = minutes;
     else delete held[key];
   }
-  const kept = <Key extends "maxWeeklyMinutes" | "maxLongRideMinutes" | "longRideShare">(key: Key): Partial<Pick<RoadmapFacts, Key>> => {
+  const kept = <Key extends "maxWeeklyMinutes" | "maxLongRideMinutes" | "longRideShare" | "classes">(key: Key): Partial<Pick<RoadmapFacts, Key>> => {
     const value = same(before[key], after[key]) ? head[key] : after[key];
     return (value === undefined ? {} : { [key]: value }) as Partial<Pick<RoadmapFacts, Key>>;
   };
-  const { maxWeeklyMinutes: _a, maxLongRideMinutes: _b, longRideShare: _c, held: _d, ...rest } = after;
-  void [_a, _b, _c, _d];
-  return { ...rest, held, ...kept("maxWeeklyMinutes"), ...kept("maxLongRideMinutes"), ...kept("longRideShare") };
+  const { maxWeeklyMinutes: _a, maxLongRideMinutes: _b, longRideShare: _c, held: _d, classes: _e, ...rest } = after;
+  void [_a, _b, _c, _d, _e];
+  return { ...rest, held, ...kept("maxWeeklyMinutes"), ...kept("maxLongRideMinutes"), ...kept("longRideShare"), ...kept("classes") };
 }
 
 /** JSON with its keys in order, so that the same facts are the same text whichever order a database returned them in. */
@@ -309,7 +309,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: tellBrief(input.said, today, {
       events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
-      commitments: commitmentsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
+      commitments: commitmentsFromIntake(state.intake), classes: watchRulesFromIntake(state.intake).flatMap((rule) => rule.classes), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
       ...(statedPoolOf(raw, state.intake) ? { pool: statedPoolOf(raw, state.intake)! } : {}), swim: swimFactsBrief(swimProfileOfExport(raw)), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
     }, input.answering ?? undefined, input.earlier, input.open),
   }, { granted: false });

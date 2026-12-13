@@ -85,6 +85,8 @@ export type RoadmapFacts = {
   focus?: FocusFacts;
   /** The last day a stance holds, for the ones they gave one for: the weeks after it are the coach's to decide again. */
   focusUntil?: FocusUntil;
+  /** The minutes a week of the athlete's own classes and walks that a plan may hold: what they told, or the most of the last four weeks of their record that was one, and none when they have none. A plan programs none of its own, so it never holds more; a plan from before this was kept has no limit. */
+  classes?: number;
 };
 
 /** What code did to a proposed week and why: the proposal is never silently changed. */
@@ -200,6 +202,9 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   const weeks: SkeletonWeek[] = [];
   // The athlete's typical week with what is held in it, as big as their weeks show and only mixed differently.
   let level: ModalityMinutes = facts.level ? filled(facts.level) : filled(withCommitments(baseline, held));
+  // The plan programs no class and no walk, so it holds no more of them than the athlete has: what a target or an earlier season carries beyond that is not planned.
+  const classRoom = facts.classes === undefined ? Infinity : round5(facts.classes);
+  level = { ...level, mobility: Math.min(level.mobility, classRoom) };
   let previousLong: number | undefined;
   // What they said they want of a sport is held to: a sport they put down has nothing but what is held in it, and one they keep where it is does not rise above where they are now, up to the last day of the stance when it has one.
   const started = { ...level };
@@ -209,6 +214,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
     const from = { ...level };
     const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
+    target.mobility = Math.min(target.mobility, classRoom);
     const easier = phase.role === "deload" || phase.role === "taper" || phase.role === "recovery";
     inPhase.forEach((weekStart, step) => {
       const note = (key: keyof ModalityMinutes, wanted: number, used: number, because: Reconciliation["because"]) => { if (Math.abs(wanted - used) >= 10) reconciled.push({ weekStart, modality: key, proposed: wanted, used, because }); };

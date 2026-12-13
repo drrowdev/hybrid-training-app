@@ -52,8 +52,8 @@ export type Tell =
   /** Minutes a week they spend on a kind of training whatever the plan is, such as a class; `held` is that it stays as it is in every week. One is told by its kind and what it is. */
   | { kind: "commitment"; modality: Modality; minutesPerWeek: number; what?: string; held?: boolean }
   | { kind: "clear-commitment"; modality: Modality; what?: string }
-  /** A class they go to at a time, which the watch records as another sport: told by the watch's name for the sport (`sport`, given only when there is no rule for it yet), the weekday and the hours. */
-  | { kind: "class"; name: string; weekday: Day; from: string; to: string; sport?: string }
+  /** A class they go to at a time, which the watch records as another sport: told by the watch's name for the sport (`sport`, given only when there is no rule for it yet), the weekday and the hours. `ignored` leaves it out of their plan: what the watch records in those hours is no class and is not planned or counted, and the regular minutes they told for the class go. */
+  | { kind: "class"; name: string; weekday: Day; from: string; to: string; sport?: string; ignored?: true }
   | { kind: "clear-class"; name: string; weekday: Day }
   /** Who they are: what the coach reads of the athlete beyond their training. */
   | { kind: "athlete"; sex?: string; birthYear?: number; heightCm?: number; trainingYears?: number; trainingBackground?: string }
@@ -109,7 +109,7 @@ export function describeTell(tell: Tell): string {
     case "clear-run-schedule": return "runs are not set on days they have given";
     case "commitment": return `${tell.minutesPerWeek} minutes a week of ${tell.modality}${tell.what ? ` (${tell.what})` : ""}${tell.held ? ", the same every week" : ""}`;
     case "clear-commitment": return `no ${tell.modality}${tell.what ? ` (${tell.what})` : ""} that is in every week`;
-    case "class": return `${tell.name} on ${tell.weekday} from ${tell.from} to ${tell.to}`;
+    case "class": return `${tell.name} on ${tell.weekday} from ${tell.from} to ${tell.to}${tell.ignored ? ", left out of the plan" : ""}`;
     case "clear-class": return `no ${tell.name} on ${tell.weekday}`;
     case "athlete": return `athlete: ${[tell.sex ? tell.sex : null, tell.birthYear !== undefined ? `born ${tell.birthYear}` : null, tell.heightCm !== undefined ? `${tell.heightCm} cm` : null, tell.trainingYears !== undefined ? `${tell.trainingYears} years of training` : null, tell.trainingBackground ? tell.trainingBackground : null].filter(Boolean).join(", ")}`;
     case "swim-facts": return `swimming: ${[tell.strokes ? `strokes ${tell.strokes.join(", ")}` : null, tell.equipment ? `equipment ${tell.equipment.length > 0 ? tell.equipment.join(", ") : "none"}` : null, tell.without ? `no longer ${[...(tell.without.strokes ?? []), ...(tell.without.equipment ?? [])].join(", ")}` : null, tell.experience ? `level ${tell.experience}` : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ")}`;
@@ -153,6 +153,11 @@ export const BACKGROUND_MAX = 120;
 /** Heights the athlete's record takes: a bound on what a form takes, not a statement of what a person is. */
 export const HEIGHT_CM = { min: 100, max: 250 } as const;
 const sameText = (held: unknown, given: string): boolean => (typeof held === "string" ? held : "").trim().toLowerCase() === given.trim().toLowerCase();
+/** Whether the words of a regular session name a class: the class's name is in them as a whole word or words, in any case. */
+const namesClass = (what: unknown, name: string): boolean => {
+  const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return typeof what === "string" && words(name) !== "" && ` ${words(what)} `.includes(` ${words(name)} `);
+};
 /** A note against the words it is told in: the same words with other spacing or capitals are the same note. */
 const sameNote = (held: unknown, given: string): boolean => {
   const key = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
@@ -456,8 +461,19 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       const own = rules.filter((rule) => rule["provenance"] === "reported" && typeof rule["sport"] === "string");
       const rule = sport ? own.find((entry) => String(entry["sport"]).toLowerCase() === sport) : own.length === 1 ? own[0] : own.find((entry) => Array.isArray(entry["classes"]) && entry["classes"].some(isSlot));
       if (!rule) throw new TellError(own.length === 0 || sport ? "The watch has no activity set up for this class." : "Say which of the watch's activities records this class.");
-      const slot = { name, weekday: tell.weekday, from: tell.from, to: tell.to };
-      next["watchClassification"] = rules.map((entry) => (entry === rule ? { ...entry, classes: [...(Array.isArray(entry["classes"]) ? entry["classes"] : []).filter((existing) => !isSlot(existing)), slot], ...stamp } : entry));
+      const slot = { name, weekday: tell.weekday, from: tell.from, to: tell.to, ...(tell.ignored === true ? { ignored: true } : {}) };
+      const classified = rules.map((entry) => (entry === rule ? { ...entry, classes: [...(Array.isArray(entry["classes"]) ? entry["classes"] : []).filter((existing) => !isSlot(existing)), slot], ...stamp } : entry));
+      next["watchClassification"] = classified;
+      // The minutes they told for a class they now leave out go with it, unless another class of that name is still counted.
+      const stillCounted = classified.some((entry) => Array.isArray(entry["classes"]) && entry["classes"].some((other) => isRow(other) && sameText(other["name"], name) && other["ignored"] !== true));
+      if (tell.ignored === true && !stillCounted) {
+        const before = Array.isArray(next["commitments"]) ? next["commitments"] : [];
+        const kept = before.filter((existing) => !(isRow(existing) && existing["modality"] === "mobility" && namesClass(existing["what"], name)));
+        if (kept.length !== before.length) {
+          if (kept.length === 0) delete next["commitments"];
+          else next["commitments"] = kept;
+        }
+      }
     }
   } else if (tell.kind === "athlete") {
     const sex = tell.sex?.trim() || undefined;

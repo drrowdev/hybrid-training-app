@@ -226,8 +226,9 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
     start: head.facts.start, events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.level ? { level: head.facts.level } : {}), ...(head.facts.focus ? { focus: head.facts.focus } : {}), ...(head.facts.focusUntil ? { focusUntil: head.facts.focusUntil } : {}),
     ...(change.facts.maxWeeklyMinutes !== undefined ? { maxWeeklyMinutes: change.facts.maxWeeklyMinutes } : {}),
     ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}), ...(change.facts.longRideShare !== undefined ? { longRideShare: change.facts.longRideShare } : {}),
+    ...(change.facts.classes !== undefined ? { classes: change.facts.classes } : {}),
   };
-  const factsChanged = renamed || !same(facts.maxWeeklyMinutes, head.facts.maxWeeklyMinutes) || !same(facts.maxLongRideMinutes, head.facts.maxLongRideMinutes) || !same(facts.longRideShare, head.facts.longRideShare) || !same(facts.held ?? {}, head.facts.held ?? {}) || !same(change.statedWeeklyMinutes, head.statedWeeklyMinutes);
+  const factsChanged = renamed || !same(facts.maxWeeklyMinutes, head.facts.maxWeeklyMinutes) || !same(facts.maxLongRideMinutes, head.facts.maxLongRideMinutes) || !same(facts.longRideShare, head.facts.longRideShare) || !same(facts.held ?? {}, head.facts.held ?? {}) || !same(change.statedWeeklyMinutes, head.statedWeeklyMinutes) || (head.facts.classes !== undefined && !same(facts.classes, head.facts.classes));
   const unavailable = byDate(change.unavailable);
   const absencesChanged = !same(unavailable, byDate(head.unavailable));
   if (!factsChanged && !absencesChanged) return { committed: false, reason: "unchanged", detail: ["nothing the plan is worked out from has changed"] };

@@ -69,6 +69,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0108: A goal can start after a day the athlete names, and what they tell the coach to remember is kept at once](../adr/0108-a-goal-can-start-after-a-day-and-notes-are-kept-at-once.md)
 - [ADR 0109: An event keeps an id, and moving, renaming or changing its priority changes the event where it stands](../adr/0109-events-keep-an-id-and-are-changed-in-place.md)
 - [ADR 0110: The coach reads none of the app's settings, and a class is called a class](../adr/0110-the-coach-reads-no-app-settings-and-a-class-is-a-class.md)
+- [ADR 0111: A class can be left out of the plan](../adr/0111-a-class-can-be-left-out-of-the-plan.md)
   records a review that answers with changes to the plan rather than a new plan,
   the comparison of planned and recorded sessions, a recovery reading from HRV,
   resting heart rate and sleep, and a versioned roadmap with a decision log. Built

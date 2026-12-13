@@ -395,12 +395,13 @@ export function ClassForm({ current = null, sports, submit, onCancel }: FormProp
   const [from, setFrom] = useState(current?.from ?? "");
   const [to, setTo] = useState(current?.to ?? "");
   const [sport, setSport] = useState(current?.sport ?? (sports.length === 1 ? sports[0]!.key : ""));
+  const [ignored, setIgnored] = useState(current?.ignored ?? false);
   const [busy, setBusy] = useState(false);
   const valid = name.trim() !== "" && weekday !== null && from !== "" && to !== "" && from < to && sport !== "";
   const moved = current !== null && (current.name.trim().toLowerCase() !== name.trim().toLowerCase() || current.weekday !== weekday);
   const tells = (): Tell[] => weekday === null ? [] : [
     ...(moved ? [{ kind: "clear-class" as const, name: current!.name, weekday: current!.weekday }] : []),
-    { kind: "class", name: name.trim(), weekday, from, to, sport },
+    { kind: "class", name: name.trim(), weekday, from, to, sport, ...(ignored ? { ignored: true as const } : {}) },
   ];
   return (
     <Frame label="Class" valid={valid} busy={busy} onCancel={onCancel} onSubmit={async () => { setBusy(true); const sent = await submit(tells()); if (!sent) setBusy(false); }}>
@@ -426,6 +427,9 @@ export function ClassForm({ current = null, sports, submit, onCancel }: FormProp
           </select>
         </label>
       )}
+      <div className={styles.picks}>
+        <button type="button" className={styles.pick} aria-pressed={ignored} onClick={() => setIgnored(!ignored)}>Leave out of my plan</button>
+      </div>
     </Frame>
   );
 }

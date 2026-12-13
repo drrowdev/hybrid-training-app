@@ -104,8 +104,9 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
   const limit = longRideCap(built.sessionLimits);
   // The runs another coach programs are in every week whatever the roadmap says.
   const run = options.externalRuns ? built.commitments.run ?? 0 : 0;
+  const classes = Math.max(built.held.mobility ?? 0, ...built.recent.slice(-4).map((week) => week.mobility ?? 0));
   return {
-    start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(run > 0 ? { run } : {}) },
+    start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(run > 0 ? { run } : {}) }, classes,
     // Only a time the athlete gave is a limit. What their own best weeks show is for the coach to read, not a ceiling for the plan.
     ...(built.availability.stated ? { maxWeeklyMinutes: built.availability.weeklyMinutes } : {}), ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
     ...(built.longRideShare.basis === "measured" ? { longRideShare: built.longRideShare.share } : {}),

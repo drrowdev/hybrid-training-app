@@ -1,6 +1,6 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { localDate, profileTimeZone } from "./effort-facts";
-import { classifyActivity, type GarminModality, SAME_ACTIVITY_DURATION_RATIO, SAME_SESSION_MINUTES, type WatchRule } from "./garmin-modality";
+import { classifyActivity, isLeftOut, type GarminModality, SAME_ACTIVITY_DURATION_RATIO, SAME_SESSION_MINUTES, type WatchRule } from "./garmin-modality";
 import { sessionsInCoachSummary } from "./training-summary";
 
 type Row = Record<string, unknown>;
@@ -144,20 +144,22 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
   return out;
 }
 
-/** One weekly training load from the sessions of {@link fusedSessions}, for the last `weeks` weeks to the day the export was made. */
+/** One weekly training load from the sessions of {@link fusedSessions}, for the last `weeks` weeks to the day the export was made. A class the athlete leaves out of their plan is not in it. */
 export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?: readonly WatchRule[]): LoadWeek[] {
   const exportedAt = text(raw, "exported_at");
   if (!exportedAt) return [];
   const asOf = exportedAt.slice(0, 10);
+  const timeZone = profileTimeZone(raw);
   const from = mondayOfYmd(addDaysToYmd(asOf, -(weeks - 1) * 7));
   const table = new Map<string, LoadWeek>();
   for (let index = 0; index < weeks; index++) {
     const weekStart = addDaysToYmd(from, index * 7);
     table.set(weekStart, { weekStart, sessions: 0, minutes: 0, byModality: {} });
   }
-  for (const { date, modality, minutes } of fusedSessions(raw, rules)) {
+  for (const { date, modality, minutes, activity } of fusedSessionsWithSources(raw, rules)) {
     const week = table.get(mondayOfYmd(date));
     if (!week || date > asOf || minutes <= 0) continue;
+    if (activity && isLeftOut(text(activity, "sport") ?? "", text(activity, "started_at") ?? "", rules, timeZone)) continue;
     week.sessions++;
     week.minutes += minutes;
     week.byModality[modality] = (week.byModality[modality] ?? 0) + minutes;

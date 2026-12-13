@@ -249,8 +249,8 @@ function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] 
   for (const rule of rules) {
     for (const slot of rule.classes) {
       fixed.push({
-        id: `class-${slot.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${slot.weekday}`, label: sentence(slot.name), value: `${slot.weekday} ${slot.from}–${slot.to}`, basis: "You told it",
-        edit: { kind: "class", name: slot.name, weekday: slot.weekday as Day, from: slot.from, to: slot.to, sport: rule.sport, sports }, remove: { label: "Remove", tells: [{ kind: "clear-class", name: slot.name, weekday: slot.weekday as Day }] },
+        id: `class-${slot.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${slot.weekday}`, label: sentence(slot.name), value: `${slot.weekday} ${slot.from}–${slot.to}`, basis: [slot.ignored ? "Left out of your plan" : null, "You told it"].filter(Boolean).join(" · "),
+        edit: { kind: "class", name: slot.name, weekday: slot.weekday as Day, from: slot.from, to: slot.to, sport: rule.sport, sports, ignored: slot.ignored === true }, remove: { label: "Remove", tells: [{ kind: "clear-class", name: slot.name, weekday: slot.weekday as Day }] },
       });
     }
   }

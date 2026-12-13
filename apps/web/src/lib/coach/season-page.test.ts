@@ -6,6 +6,7 @@ import type { StoredWeekProposal } from "./reply-store";
 import { swimPlanRows } from "./swim-plan-fixtures";
 import type { SwimProfile } from "../settings/swim-profile";
 import { blocksOf, buildingOf, seasonPageOf, type SeasonPageInput } from "./season-page";
+import { applyTell } from "./tell";
 import type { WeekLayout } from "./week-layout";
 import type { ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
@@ -288,6 +289,21 @@ describe("the season page", () => {
       const bare = page();
       expect(row(bare, "You", "you")).toMatchObject({ value: null, edit: { kind: "you" } });
       expect(bare.details.find((group) => group.title === "In your week")!.adds!.map((add) => add.form.kind)).toEqual(["runs", "commitment"]);
+    });
+
+    it("shows a class they leave out of their plan as that, starts its form from that, and has no regular minutes left for it", () => {
+      const told = {
+        ...baseIntake,
+        commitments: [{ modality: "mobility", minutesPerWeek: 75, what: "gymnastics class, Wednesday evening", held: true, provenance: "reported" }, { modality: "swim", minutesPerWeek: 80, provenance: "reported" }],
+        watchClassification: [{ sport: "indoor_cardio", otherwise: "hyrox", provenance: "reported", classes: [{ name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00" }] }],
+      };
+      const counted = row(page({ intake: told }), "In your week", "class-gymnastics-Wed")!;
+      const leftIntake = applyTell(told, { kind: "class", name: "gymnastics", weekday: "Wed", from: "17:00", to: "23:00", ignored: true }, "2027-01-17");
+      const left = page({ intake: leftIntake });
+      expect(counted.edit).toMatchObject({ kind: "class", ignored: false });
+      expect(row(left, "In your week", "class-gymnastics-Wed")).toMatchObject({ label: "Gymnastics", value: "Wed 17:00–23:00", edit: { kind: "class", ignored: true }, remove: { tells: [{ kind: "clear-class", name: "gymnastics", weekday: "Wed" }] } });
+      expect(row(left, "In your week", "class-gymnastics-Wed")!.basis).not.toBe(counted.basis);
+      expect(left.details.find((group) => group.title === "In your week")!.rows.map((entry) => entry.id)).toEqual(["commitment-swim", "class-gymnastics-Wed"]);
     });
   });
 });

@@ -67,6 +67,19 @@ describe("fused weekly load", () => {
     expect(week(fusedWeeklyLoad(exportOf({ garmin_activities: [watch("2026-11-17T12:36:00Z", "indoor_cardio", 20)] })), "2026-11-16").byModality).toEqual({ other: 20 });
   });
 
+  it("leaves a class the athlete left out of their plan out of the load and of the activities the coach reads, and keeps the rest of that sport", () => {
+    const slot = { name: "gymnastics", weekday: "Wed" as const, from: "17:00", to: "23:00" };
+    const rules = (ignored: boolean) => [{ sport: "indoor_cardio", otherwise: "hyrox" as const, classes: [ignored ? { ...slot, ignored: true as const } : slot] }];
+    const raw = exportOf({
+      profile: { timezone: "Europe/Helsinki" },
+      garmin_activities: [watch("2026-11-18T17:05:00Z", "indoor_cardio", 76), watch("2026-11-17T12:36:00Z", "indoor_cardio", 20), watch("2026-11-19T06:30:00Z", "running", 40)],
+    });
+    expect(week(fusedWeeklyLoad(raw, 12, rules(false)), "2026-11-16")).toMatchObject({ sessions: 3, minutes: 136, byModality: { class: 76, hyrox: 20, run: 40 } });
+    expect(week(fusedWeeklyLoad(raw, 12, rules(true)), "2026-11-16")).toMatchObject({ sessions: 2, minutes: 60, byModality: { hyrox: 20, run: 40 } });
+    expect(garminSummaryFromExport(raw, rules(false))!.activities.map((entry) => entry.modality).sort()).toEqual(["class", "hyrox", "run"]);
+    expect(garminSummaryFromExport(raw, rules(true))!.activities.map((entry) => entry.modality).sort()).toEqual(["hyrox", "run"]);
+  });
+
   it("takes the baseline from the last complete weeks only", () => {
     const load = fusedWeeklyLoad(exportOf({
       garmin_activities: [
