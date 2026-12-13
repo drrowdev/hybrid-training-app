@@ -33,7 +33,11 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
   const span = (from: string, until: string) => (from === until ? day(from) : `${day(from)} to ${day(until)}`);
   const onDays = (days?: readonly string[]) => (days && days.length > 0 && days.length < 7 ? ` on ${days.join(", ")}` : "");
   switch (tell.kind) {
-    case "add-event": return tell.goal ? `${tell.name}${tell.from ? ` from ${day(tell.from)}` : ""}${tell.horizon ? ` · first plan through ${day(tell.date)}` : ` · ready by ${day(tell.date)}`}` : `Add ${tell.name} on ${day(tell.date)}`;
+    case "add-event": return tell.goal
+      ? tell.horizon
+        ? `${tell.name}${tell.from ? ` from ${day(tell.from)}` : ""} · first plan through ${day(tell.date)}`
+        : `Goal: ${tell.name}${tell.from ? `, from ${day(tell.from)}` : ""}, ready by ${day(tell.date)}`
+      : `Add ${tell.name} on ${day(tell.date)}`;
     case "remove-event": return `Remove the event on ${day(tell.date)}`;
     case "change-event": {
       const event = tell.label ?? `the event on ${day(tell.date)}`;
