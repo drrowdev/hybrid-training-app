@@ -33,9 +33,9 @@ export function conversationOf(notes: readonly (CoachRunView & { note: StoredNot
   const answering = new Set<string>();
   const earlier = shown.map((run) => {
     const asked = run.note.questions.map((question, index) => {
-      const mine = replies.filter((reply) => reply.noteId === run.id && reply.questionId === `q${index}`);
+      const mine = replies.filter((reply) => reply.noteId === run.id && (reply.questionId === `q${index}` || reply.answers?.some((answer) => answer.questionId === `q${index}`)));
       for (const reply of mine) answering.add(reply.id);
-      return { question, theyAnswered: mine.slice(-ANSWERS_PER_QUESTION).map((reply) => ({ on: day(reply.recordedAt), text: clip(reply.text) })) };
+      return { question, theyAnswered: mine.slice(-ANSWERS_PER_QUESTION).map((reply) => ({ on: day(reply.recordedAt), text: clip(reply.answers?.find((answer) => answer.questionId === `q${index}`)?.text ?? reply.text) })) };
     });
     return { writtenOn: run.note.asOf, asked, suggested: run.note.suggestion, proposed: run.note.change ?? null };
   }).filter((entry) => entry.asked.length > 0 || entry.suggested !== null || entry.proposed !== null);

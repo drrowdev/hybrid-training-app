@@ -76,6 +76,11 @@ function initial(scenario: Scenario): State {
       ...goalPreview(), title: "What I’ll use to build the plan", ahead: null, fact: null, build: { weeklyHours: null, weeks: 6 },
       lines: [{ tone: "ok", text: "Build triathlon fitness after the spring race" }, { tone: "ok", text: "Typical recent week: 4 h logged" }],
     } }] };
+    case "stale-plan": return { ...base, items: [
+      { kind: "preview", id: "stale-fitness", preview: { ...goalPreview(true), title: "Proposed training plan", status: "stale", retry: true, blocked: "Update this proposal with your latest training and answers before saving it." } },
+      { kind: "athlete", id: "original-request", text: "Build triathlon fitness after the spring race, with two strength sessions each week.", quote: null },
+      ...readyItems(false),
+    ] };
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
     case "plan-swim": return { ...base, items: readyItems(false), canPlan: true, canPlanSwim: true };
     default: return base;
@@ -87,6 +92,7 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
   const ids = useRef(0);
   const timers = useRef<number[]>([]);
   const started = useRef(false);
+  const checkInAttempt = useRef(0);
   const id = (prefix: string) => `${prefix}-${++ids.current}`;
   const later = (ms: number, run: () => void) => { timers.current.push(window.setTimeout(run, ms)); };
   const add = (...items: ThreadItem[]) => setState((s) => ({ ...s, items: [...s.items, ...items] }));
@@ -253,6 +259,16 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
         onWrite: write,
         onPlan: plan,
         onSend: send,
+        onAnswers: async (noteId, answers) => {
+          await new Promise((resolve) => later(400, () => resolve(null)));
+          if (scenario === "check-in-error" && ++checkInAttempt.current === 1) return false;
+          window.sessionStorage.setItem("coach-preview-answers", JSON.stringify({ noteId, answers }));
+          setState((s) => ({ ...s, items: [
+            { kind: "athlete", id: id("answers"), quote: null, text: answers.map((answer) => answer.text).join("\n\n") },
+            ...s.items.map((item) => item.kind === "note" && item.id === noteId ? { ...item, note: { ...item.note, questions: item.note.questions.map((question) => answers.some((answer) => answer.questionId === question.id) ? { ...question, answered: true } : question) } } : item),
+          ] }));
+          return true;
+        },
         onChange: async (tells) => {
           window.sessionStorage.setItem("coach-preview-change", JSON.stringify(tells));
           return { done: true, lines: [{ tone: "ok", text: "Saved" }], undoId: "preview-change" };
@@ -270,6 +286,13 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
             lines: [{ tone: "ok", text: "Start with easy rides while you recover from the race." }],
             phases: [{ label: "Recover", objective: "Keep the rides easy while you recover." }, { label: "Build", objective: "Add time on the bike before adding harder efforts." }],
           } }] }));
+        },
+        onRetry: async (proposalId) => {
+          await new Promise((resolve) => later(400, () => resolve(null)));
+          setState((s) => ({ ...s, items: [
+            { kind: "preview", id: "updated-fitness", preview: { ...goalPreview(true), title: "Updated training plan" } },
+            ...s.items.map((item) => item.kind === "preview" && item.id === proposalId ? { ...item, preview: { ...item.preview, retry: undefined, blocked: "A newer proposal replaces this one." } } : item),
+          ] }));
         },
         onNotNow: (previewId) => (previewId === "swim-offer" ? setState((s) => ({ ...s, items: s.items.filter((item) => item.id !== previewId) })) : setPreview(previewId, "dismissed")),
         onUndo: undo,

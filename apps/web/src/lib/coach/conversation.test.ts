@@ -26,6 +26,13 @@ describe("the figures a note states that the record did not give", () => {
 });
 
 describe("the conversation a note carries on from", () => {
+  it("keeps a grouped check-in's individual answers with their questions without duplicating them as unrelated messages", () => {
+    const notes = [run("n1", "2027-01-24", { questions: ["What limited training?", "What is available next week?"] })];
+    const replies = [reply("a", "2027-01-25T09:00:00Z", "Both answers", { noteId: "n1", answers: [{ questionId: "q0", text: "A one-off appointment." }, { questionId: "q1", text: "Normal hours again." }] })];
+    const conversation = conversationOf(notes, replies)!;
+    expect(conversation.yourEarlierNotes[0]!.asked.map((question) => question.theyAnswered)).toEqual([[{ on: "2027-01-25", text: "A one-off appointment." }], [{ on: "2027-01-25", text: "Normal hours again." }]]);
+    expect(conversation.theyWrote).toEqual([]);
+  });
   it("is nothing when there is no earlier note and nothing written", () => {
     expect(conversationOf([], [])).toBeNull();
   });

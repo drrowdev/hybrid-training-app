@@ -9,13 +9,14 @@ import { UndoButton } from "./UndoButton";
 import styles from "./CoachThread.module.css";
 
 /** A change the coach would make: what it understood, what it still needs to know, the weeks before and after, and the choice to apply it. Without `onAnswer`, a question it needs answered has no button. */
-export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, onBuild }: {
+export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, onBuild, onRetry }: {
   preview: PreviewView;
   onApply: () => void | Promise<void>;
   onNotNow: () => void;
   onUndo?: () => void | Promise<void>;
   onAnswer?: (question: string) => void;
   onBuild?: (hours: number | null, weeks?: number) => Promise<void>;
+  onRetry?: () => Promise<void>;
 }): ReactElement {
   const [pending, setPending] = useState(false);
   const [hours, setHours] = useState(preview.build?.weeklyHours?.toString() ?? "");
@@ -82,7 +83,14 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
       )}
       {preview.phases && preview.status === "open" && <p className={styles.planDetail}>Review individual workouts and days with two sessions when you plan each week.</p>}
       {preview.fact && <div className={styles.fact}>{preview.fact.label} <b>{preview.fact.value}</b></div>}
-      {preview.status === "open" && (
+      {preview.retry && onRetry && <div className={styles.actions}>
+        <button type="button" className="cp-btn primary" disabled={pending} onClick={async () => {
+          setPending(true);
+          try { await onRetry(); }
+          finally { setPending(false); }
+        }}>{pending ? "Updating…" : "Review again"}</button>
+      </div>}
+      {preview.status === "open" && !preview.retry && (
         preview.build ? (
           <form className={styles.planDetail} onSubmit={async (event) => {
             event.preventDefault();

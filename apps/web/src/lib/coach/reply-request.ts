@@ -16,7 +16,7 @@ import type { CheckedLog } from "./workout-log";
 import { previewRecordOf, readingLines, tellLines, withDays, type PreviewRecord } from "./reply-view";
 import { FORM_KINDS, MAX_FORM_CHANGES, NOTE_MAX, WEEKLY_HOURS_RANGE, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
-import { reviseFromProposal, stateWith } from "./season-proposal";
+import { proposeSeason, reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
 import type { SwimWriter } from "./swim-writer";
 import { COACH_SWIM_WRITER } from "./swim-block";
@@ -114,8 +114,16 @@ export type SeenReading = { lines?: PreviewRecord["lines"]; preview?: PreviewRec
 export async function tellRequest(deps: ReplyDeps, body: unknown, options: { form?: boolean; seen?: SeenReading } = {}): Promise<ReplyRequest> {
   const started = Date.now();
   const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  const batch = input["answers"];
+  if (batch !== undefined && (!Array.isArray(batch) || batch.length === 0 || !isRunId(input["noteId"]) || input["questionId"] !== undefined || input["buildId"] !== undefined || input["retryId"] !== undefined || input["tells"] !== undefined)) return reply(400, "invalid");
   const buildId = isRunId(input["buildId"]) ? input["buildId"] : null;
   if (input["buildId"] !== undefined && !buildId) return reply(400, "invalid");
+  const retryId = isRunId(input["retryId"]) ? input["retryId"] : null;
+  if ((input["retryId"] !== undefined && !retryId) || (retryId && buildId)) return reply(400, "invalid");
+  const retrySeason = retryId ? await deps.replies.seasonProposal(retryId) : null;
+  const retry = retryId && !retrySeason ? await deps.replies.proposal(retryId) : null;
+  const retryProposal = retrySeason ?? retry;
+  if (retryId && (!retryProposal || !["pending", "stale"].includes(retryProposal.status))) return reply(200, "build_stale");
   const draft = buildId ? await deps.replies.proposal(buildId) : null;
   if (buildId && (!draft?.preview.build || draft.status !== "pending")) return reply(200, "build_stale");
   const hours = input["weeklyHours"];
@@ -134,10 +142,12 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     ...(hours === null ? maxWeeklyMinutesFromIntake(state.intake) === undefined ? [] : [{ kind: "clear-weekly-hours" } as const]
       : hours === draft.preview.build?.weeklyHours ? draft.tells.filter((tell) => tell.kind === "weekly-hours")
       : [{ kind: "weekly-hours" as const, hours: Number(hours) }]),
-  ] : input["tells"] === undefined ? null : formTells(input["tells"]);
+  ] : retry ? retry.tells : input["tells"] === undefined ? null : formTells(input["tells"]);
   if (input["tells"] !== undefined && formChanges === null) return reply(400, "invalid");
-  const said = formChanges ? formChanges.flatMap((tell) => tellLines(tell, deps.day)).join("; ") : typeof input["text"] === "string" ? input["text"].trim() : "";
-  if (said === "" || said.length > MAX_REPLY_CHARS) return reply(400, "invalid");
+  const source = draft ?? retry;
+  const original = source?.statementId ? await deps.replies.statement(source.statementId) : null;
+  let said = original?.text ?? retrySeason?.suggestion ?? (formChanges ? formChanges.flatMap((tell) => tellLines(tell, deps.day)).join("; ") : typeof input["text"] === "string" ? input["text"].trim() : "");
+  if (batch === undefined && (said === "" || said.length > MAX_REPLY_CHARS)) return reply(400, "invalid");
   const noteId = !formChanges && isRunId(input["noteId"]) ? input["noteId"] : null;
   const questionId = !formChanges && typeof input["questionId"] === "string" && QUESTION.test(input["questionId"]) ? input["questionId"] : null;
 
@@ -151,11 +161,28 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
 
   // The question an answer answers is the one the coach asked, as it was kept: what the browser says it was is not taken.
   let quote: string | null = null;
+  const grouped: { questionId: string; text: string }[] = [];
+  const groupedQuestions: string[] = [];
+  if (Array.isArray(batch)) {
+    const note = (await deps.store.notes(8)).find((run) => run.id === noteId);
+    if (!note || batch.length > note.note.questions.length) return reply(400, "invalid");
+    const words: string[] = [];
+    for (const entry of batch) {
+      if (!entry || typeof entry !== "object" || typeof entry.questionId !== "string" || !QUESTION.test(entry.questionId) || typeof entry.text !== "string" || !entry.text.trim() || grouped.some((answer) => answer.questionId === entry.questionId)) return reply(400, "invalid");
+      const question = note.note.questions[Number(entry.questionId.slice(1))];
+      if (!question) return reply(400, "invalid");
+      grouped.push({ questionId: entry.questionId, text: entry.text.trim() });
+      groupedQuestions.push(question);
+      words.push(`${question}\n${entry.text.trim()}`);
+    }
+    said = words.join("\n\n");
+    if (said.length > MAX_REPLY_CHARS) return reply(400, "invalid");
+  }
   if (noteId && questionId) {
     const kept = (await deps.store.notes(8)).find((run) => run.id === noteId);
     quote = kept?.note.questions[Number(questionId.slice(1))] ?? null;
   }
-  const answers = quote ? { noteId, questionId } : { noteId: null, questionId: null };
+  const answers = grouped.length ? { noteId, questionId: null, answers: grouped } : quote ? { noteId, questionId } : { noteId: null, questionId: null };
 
   const exported = await deps.readExport();
   if (!exported.ok) return reply(503, "failed", { code: "export" });
@@ -174,10 +201,27 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     if (left < MIN_PROPOSAL_MS) throw new CoachProviderError("timeout", "Too little of the request is left to draw the season again.");
     return (deps.ask ?? askCoach)(coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
   };
+  if (retrySeason) {
+    const today = exportDay(exported.payload);
+    if (!today || !state.roadmap) return reply(200, "build_failed");
+    if (addDaysToYmd(headOf(state.roadmap.roadmap).facts.start, 6) <= today) return reply(200, "stopped", { reason: "week_gone_by" });
+    try {
+      const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, ask: askRedraw, day: deps.day });
+      if (rebuilt.status !== "proposed") {
+        await deps.replies.keepCost(Math.max(billed, "costUsd" in rebuilt ? rebuilt.costUsd : 0), "season");
+        return reply(200, "build_failed");
+      }
+      const made = await deps.replies.keepSeason({ noteId: retrySeason.noteId, proposal: rebuilt.proposal, costUsd: Math.max(billed, rebuilt.costUsd) });
+      return reply(200, "previewed", { proposalId: made.proposalId });
+    } catch {
+      await deps.replies.keepCost(billed).catch(() => undefined);
+      return reply(503, "failed", { code: "not_kept" });
+    }
+  }
   // Whatever goes wrong in the reading, what the model was billed is kept: a reply paid for and then lost to an error has a cost and no result.
   let read: Awaited<ReturnType<typeof readReply>>;
   try {
-    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said, askRedraw }) : await readReply({ raw: exported.payload, state, said, answering: quote, ...(open ? { open } : {}), earlier, ask, askRedraw, reviewGoals: true });
+    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said, askRedraw, reviewGoals: retry !== null }) : await readReply({ raw: exported.payload, state, said, answering: grouped.length ? groupedQuestions.join("\n") : quote, ...(open ? { open } : {}), earlier, ask, askRedraw, reviewGoals: true });
   } catch {
     await deps.replies.keepCost(billed).catch(() => undefined);
     return reply(200, "failed", { code: "error" });
@@ -200,8 +244,8 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     await deps.replies.keepCost(costUsd).catch(() => undefined);
     return reply(200, "build_failed");
   }
-  const kept = { text: draft ? "Build the plan" : said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says } : {}) };
-  const reviewGoal = !formChanges && considered.redraw && considered.taken.some((tell) => tell.kind === "add-event" && tell.goal);
+  const kept = { text: said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says } : {}) };
+  const reviewGoal = !draft && !options.form && considered.redraw && considered.taken.some((tell) => tell.kind === "add-event" && tell.goal);
 
   // A workout they say they did is read apart from what they changed, once, with what is left of the request. It changes nothing in the plan, and is saved only when they say so.
   let workout: LogRead | null = null;
@@ -265,7 +309,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       const lines = [...readingLines(considered, unclear, deps.day), ...(read.held ? [{ tone: "warn" as const, text: read.held }] : [])];
       if (options.seen) options.seen.lines = lines;
       // Words that only asked something are answered and nothing more: the line that says nothing changes is not a reply to them.
-      ({ statementId } = lines.length === 0 && read.says
+      ({ statementId } = lines.length === 0 && (read.says || quote || grouped.length > 0)
         ? await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "words" })
         : await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "nothing", lines }));
     } else {
@@ -304,7 +348,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       ({ statementId, proposalId } = await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "proposal", basis: considered.basis, tells: considered.taken, preview: { ...preview, lines: [...preview.lines, ...noWorkout] }, ...(read.redraw ? { redraw: read.redraw } : {}) }));
     }
     owed -= costUsd + withWorkout;
-    if (draft && proposalId) await deps.replies.decide(draft.id, "superseded").catch(() => false);
+    if ((draft ?? retry) && proposalId) await deps.replies.decide((draft ?? retry)!.id, "superseded").catch(() => false);
     if (checked) await keepCards(statementId);
     // Notes are kept as they were told, with no card to apply: the card stays, applied, with how to take it back. When that cannot be done it is left to apply, as any change is.
     if (proposalId && !options.form && keptAtOnce(considered)) await applyRequest(deps, { proposalId }).catch(() => undefined);

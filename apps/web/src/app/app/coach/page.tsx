@@ -16,6 +16,8 @@ import { readRecord } from "@/lib/coach/record-reader";
 import { seasonPageOf } from "@/lib/coach/season-page";
 import { basisOf } from "@/lib/coach/reply";
 import { replyStore } from "@/lib/coach/reply-store";
+import { conversationPage } from "@/lib/coach/conversation-page";
+import { isRunId } from "@/lib/coach/ids";
 import { swimAskAnswered } from "@/lib/coach/swim-ask";
 import { planMovedOf, statedPoolFromIntake } from "@/lib/coach/swim-facts";
 import { effectivePool, statedPoolFromProfile } from "@/lib/coach/swim-profile-facts";
@@ -33,7 +35,9 @@ import { createClient, getAuthUser } from "@/lib/supabase/server";
 
 const weekdayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
 
-export default async function CoachRoute() {
+export default async function CoachRoute({ searchParams }: { searchParams: Promise<{ before?: string }> }) {
+  const { before: requestedBefore } = await searchParams;
+  const before = isRunId(requestedBefore) ? requestedBefore : undefined;
   const supabase = await createClient();
   const { data: { user } } = await getAuthUser();
   if (!user) redirect("/login");
@@ -44,12 +48,15 @@ export default async function CoachRoute() {
   const store = coachStore(supabase, user.id);
   const [state, notes, latest, spentUsd, { seen, dismissed }] = await Promise.all([store.state(), store.notes(8), store.latest(), store.spentInMonth(today), readCoachCookies()]);
 
-  // What the athlete has written since the newest note, and what the coach made of it. Read with their own client; a conversation that cannot be read leaves the notes, and the page, as they are.
-  const since = notes[0]?.createdAt ?? "1970-01-01T00:00:00.000Z";
+  const since = "1970-01-01T00:00:00.000Z";
   const replies = replyStore(supabase, supabase, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
-  const conversation = await Promise.all([replies.replies(since, 20), replies.proposals(since, 20), replies.nothings(since, 20), replies.says(since, 20).catch(() => [])])
-    .then(([sayings, proposals, nothings, says]) => ({ replies: sayings, proposals, nothings, says }))
-    .catch(() => ({ replies: [], proposals: [], nothings: [], says: [] }));
+  const [conversation, answered] = await Promise.all([
+    conversationPage(replies, before).then((page) => ({ ...page, failed: false })).catch(() => {
+      console.error(JSON.stringify({ event: "coach_conversation_read_failed" }));
+      return { replies: [], proposals: [], nothings: [], says: [], earlier: null, failed: true };
+    }),
+    notes[0] ? replies.answered(notes[0].id) : Promise.resolve([]),
+  ]);
   // The coach's proposals are read apart from the replies, so that one that cannot be read leaves the replies, and is said in the log.
   const seasonProposals = await replies.seasonProposals(since, 20).catch(() => { console.error(JSON.stringify({ event: "coach_season_read_failed" })); return []; });
   // The layouts of the week are read apart too, for the same reason.
@@ -131,7 +138,7 @@ export default async function CoachRoute() {
     dismissed,
     labels,
     now: new Date(),
-    conversation: { ...conversation, seasonProposals, weekProposals, swimProposals, logProposals, saved, undoable, undone },
+    conversation: { ...conversation, answered, seasonProposals, weekProposals, swimProposals, logProposals, saved, undoable, undone },
     swimPlanActive,
     swimMoved,
     swimAskAnswered: swimAskIsAnswered,
@@ -151,5 +158,5 @@ export default async function CoachRoute() {
     ...(overview ? { overview } : {}),
   });
 
-  return <CoachLive model={model} />;
+  return <CoachLive model={model} history={{ earlier: conversation.earlier, older: before !== undefined, failed: conversation.failed }} />;
 }

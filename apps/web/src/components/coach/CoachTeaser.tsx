@@ -4,7 +4,7 @@ import { CoachOrb } from "./CoachOrb";
 import { questionCount } from "./coach-view";
 import styles from "./CoachTeaser.module.css";
 
-/** The coach's latest note on Today: its first sentence, how many questions it asks, and a link to the Coach tab. A ring on the orb while the note has not been read. */
+/** The coach's latest note on Today, with its unanswered question count and a link to the Coach tab. */
 export function CoachTeaser({ href = "/app/coach", eyebrow, text, questions, unread }: {
   href?: string;
   /** "Week of 16 Nov". */

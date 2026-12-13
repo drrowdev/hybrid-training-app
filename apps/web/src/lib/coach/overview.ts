@@ -329,7 +329,7 @@ export function standoutsOf(input: { weeks: readonly WeekFacts[]; lastDone: Part
     const empty = weeksRead.length >= STANDING_WEEKS && weeksRead.every((week) => week.sports[sport].sessions === 0 && (week.sports[sport].plannedMinutes ?? 0) > 0);
     if (empty) {
       const last = input.lastDone[sport];
-      out.push({ sport, head: last ? `No ${lower(sport)} since ${input.day(last)}.` : `No ${lower(sport)} in the last ${STANDING_WEEKS} full weeks.`, detail: null });
+      out.push({ sport, head: last && last < weeksRead[0]!.weekStart ? `No ${lower(sport)} since ${input.day(last)}.` : `No ${lower(sport)} in the last ${STANDING_WEEKS} full weeks.`, detail: null });
       continue;
     }
     if (standing[sport] !== "behind") continue;

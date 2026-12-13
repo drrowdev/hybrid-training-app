@@ -146,7 +146,7 @@ export function TrendChart({ trend }: { trend: TrendView }): ReactElement {
   const plotH = H - T - B;
   const step = plotW / trend.bars.length;
   const y = (value: number) => T + plotH - (value / trend.max) * plotH;
-  const lastWhole = trend.bars.reduce((found, bar, index) => (bar.value !== null && !bar.partial ? index : found), -1);
+  const latest = trend.bars.length - 1;
   const color = sportColor(trend.sport);
 
   const open = (target: Element, bar: TrendBar, index: number) => {
@@ -179,8 +179,8 @@ export function TrendChart({ trend }: { trend: TrendView }): ReactElement {
               aria-label={label}
               onMouseEnter={(event) => { if (canHover()) open(event.currentTarget, bar, index); }}
               onMouseLeave={() => { if (canHover()) tip.hide(); }}
-              onFocus={(event) => open(event.currentTarget, bar, index)}
-              onBlur={() => tip.hide()}
+              onFocus={(event) => { if (canHover() || event.currentTarget.matches(":focus-visible")) open(event.currentTarget, bar, index); }}
+              onBlur={() => { tip.hide(); setTapped(null); }}
               onClick={(event) => {
                 if (canHover()) { open(event.currentTarget, bar, index); return; }
                 if (tapped === index) { tip.hide(); setTapped(null); } else open(event.currentTarget, bar, index);
@@ -189,14 +189,14 @@ export function TrendChart({ trend }: { trend: TrendView }): ReactElement {
               <rect className={s.hit} x={L + index * step} y={T - 6} width={step} height={y(0) - T + 6} />
               {bar.value === null
                 ? <rect className={s.unknownBar} x={x} y={y(0) - 8} width={w} height={8} rx={2} />
-                : <rect className={s.barRect} data-lite={index !== lastWhole && !bar.partial} data-part={bar.partial} x={x} y={y(0) - hh} width={w} height={hh} rx={3} fill={color} stroke={color} />}
-              {bar.value !== null && index === lastWhole && <text className={s.val} x={x + w / 2} y={y(0) - hh - 5} textAnchor="middle">{figure(trend, bar.value)}</text>}
+                : <rect className={s.barRect} data-lite={index !== latest && !bar.partial} data-part={bar.partial} x={x} y={y(0) - hh} width={w} height={hh} rx={3} fill={color} stroke={color} />}
+              {bar.value !== null && index === latest && <text className={s.val} x={x + w} y={y(0) - hh - 5} textAnchor="end">{figure(trend, bar.value)}</text>}
               {bar.planned !== null && bar.value !== null && <line className={s.planMark} x1={x - 2} x2={x + w + 2} y1={y(bar.planned)} y2={y(bar.planned)} />}
             </g>
           );
         })}
         <text className={s.ax} x={L + step / 2} y={H - 3} textAnchor="start" dx={-step / 2 + 2}>{trend.bars[0]!.label}</text>
-        <text className={s.ax} x={L + (trend.bars.length - 1) * step + step / 2} y={H - 3} textAnchor="end" dx={step / 2 - 2}>{trend.bars.at(-1)!.label}</text>
+        <text className={s.ax} x={L + (trend.bars.length - 1) * step + step / 2} y={H - 3} textAnchor="end" dx={step / 2 - 2}>{trend.bars.at(-1)!.current ? "This week" : trend.bars.at(-1)!.label}</text>
       </svg>
     </div>
   );

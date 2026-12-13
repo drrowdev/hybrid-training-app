@@ -11,6 +11,7 @@ import { ImageChip } from "./CoachComposer";
 import { CoachSettingsCard } from "./CoachSettingsCard";
 import { CoachTeaser } from "./CoachTeaser";
 import { CoachThread } from "./CoachThread";
+import { TrendChart } from "./overview/OverviewFigures";
 import { SwimAskCard, SwimAskQuestions, NO_CHOICES, amountOf, answerOf, toggleEquipment, toggleIn } from "./SwimAskCard";
 import { swimAskView } from "./coach-view";
 import { LEVEL_QUESTION, STROKES_QUESTION } from "@/lib/coach/swim-questions";
@@ -29,9 +30,28 @@ vi.mock("@/lib/coach/actions", () => ({ markCoachSeen: async () => {}, dismissCo
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 const note = (over = {}) =>
-  renderToStaticMarkup(<CoachNote note={noteView(over)} revealing={false} onSkip={noop} onAnswer={noop} onDismissSuggestion={noop} />);
+  renderToStaticMarkup(<CoachNote note={noteView(over)} revealing={false} onSkip={noop} onAnswers={async () => true} onDismissSuggestion={noop} />);
 const preview = (kind: "travel" | "answer" | "blocked", status: PreviewView["status"] = "open", over: Partial<PreviewView> = {}, onUndo?: () => void) =>
   renderToStaticMarkup(<ChangePreview preview={{ ...previewView(kind), status, ...over }} onApply={noop} onNotNow={noop} {...(onUndo ? { onUndo } : {})} />);
+
+describe("weekly training trends", () => {
+  it.each(["bike", "run", "swim"])("labels this week's %s distance, not the previous completed week's zero", (sport) => {
+    const trend = overviewFixture("synced").now.trends.find((entry) => entry.sport === sport)!;
+    const bars = trend.bars.map((bar, index) => ({ ...bar, value: index === trend.bars.length - 1 ? 37.5 : 0 }));
+    const html = renderToStaticMarkup(<TrendChart trend={{ ...trend, bars, max: 40 }} />);
+    expect(html).toContain(">37.5 km</text>");
+    expect(html).not.toContain(">0 km</text>");
+    expect(html).toContain(">This week</text>");
+  });
+
+  it("does not substitute an older distance when this week's distance is unknown", () => {
+    const trend = overviewFixture("synced").now.trends.find((entry) => entry.sport === "bike")!;
+    const bars = trend.bars.map((bar, index) => ({ ...bar, value: index === trend.bars.length - 1 ? null : 42, missing: index === trend.bars.length - 1 ? "no distance recorded" as const : null }));
+    const html = renderToStaticMarkup(<TrendChart trend={{ ...trend, bars }} />);
+    expect(html).not.toContain(">42 km</text>");
+    expect(html).toContain("No distance recorded");
+  });
+});
 
 describe("CoachNote", () => {
   it("draws a bar for each modality that had minutes and for each week ahead", () => {
@@ -49,15 +69,25 @@ describe("CoachNote", () => {
 
   it("shows the text word by word only while it is being revealed", () => {
     const view = noteView();
-    expect(renderToStaticMarkup(<CoachNote note={view} revealing onSkip={noop} onAnswer={noop} onDismissSuggestion={noop} />)).toContain('data-state="go"');
+    expect(renderToStaticMarkup(<CoachNote note={view} revealing onSkip={noop} onAnswers={async () => true} onDismissSuggestion={noop} />)).toContain('data-state="go"');
     expect(note()).toContain('data-state="done"');
   });
 
-  it("offers Answer on each open question and not on an answered one", () => {
+  it("groups open questions in one form and leaves answered questions read-only", () => {
     const view = noteView();
-    expect(count(note(), 'data-testid="coach-answer"')).toBe(view.questions.length);
+    expect(count(note(), "<textarea")).toBe(view.questions.length);
+    expect(count(note(), "<form")).toBe(1);
+    expect(count(note(), 'type="submit"')).toBe(1);
     const answered = note({ questions: view.questions.map((question, i) => ({ ...question, answered: i === 0 })) });
-    expect(count(answered, 'data-testid="coach-answer"')).toBe(view.questions.length - 1);
+    expect(count(answered, "<textarea")).toBe(view.questions.length - 1);
+  });
+
+  it("retains a stale plan's content with recovery but no Apply or Build control", () => {
+    const html = renderToStaticMarkup(<ChangePreview preview={{ ...goalPreview(), status: "stale", retry: true, blocked: "Update first." }} onApply={noop} onNotNow={noop} onRetry={async () => {}} />);
+    expect(html).toContain(goalPreview().title);
+    expect(html).not.toContain('data-testid="coach-apply"');
+    expect(html).not.toContain('data-testid="coach-build"');
+    expect(html).toContain('type="button"');
   });
 
   it("collapses a dismissed suggestion and takes it out of reach, and shows none when there is none", () => {
@@ -1177,10 +1207,9 @@ describe("CoachPage where the athlete cannot reply yet", () => {
     expect(html).toContain('data-testid="coach-write"');
   });
 
-  it("has both once it can send", () => {
-    const html = render({ onWrite: noop, onSend: noop, onDismissSuggestion: noop });
-    expect(html).toContain("<textarea");
-    expect(html).toContain('data-testid="coach-answer"');
+  it("has a composer and grouped question fields once it can send", () => {
+    const html = render({ onWrite: noop, onSend: noop, onAnswers: async () => true, onDismissSuggestion: noop });
+    expect(count(html, "<textarea")).toBe(1 + noteView().questions.length);
   });
 });
 
@@ -1192,12 +1221,12 @@ describe("CoachLive", () => {
   });
   const live = (over: Partial<CoachPageModel> = {}) => renderToStaticMarkup(<CoachLive model={model(over)} />);
 
-  it("shows what the server kept, with the field to write in and Answer on a question", () => {
+  it("shows what the server kept, with the composer and grouped answer fields", () => {
     const html = live();
     expect(html).toContain('data-testid="coach-page"');
     expect(html).toContain('data-testid="coach-overview"');
     expect(html).toContain("<textarea");
-    expect(html).toContain('data-testid="coach-answer"');
+    expect(count(html, "<textarea")).toBe(1 + noteView().questions.length);
   });
 
   it("shows the button for the week only when the server says the week can be laid out, and says again when a layout was accepted", () => {

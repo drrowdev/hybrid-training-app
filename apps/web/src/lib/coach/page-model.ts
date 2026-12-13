@@ -10,6 +10,7 @@ import type { FusedSource } from "./load-fusion";
 import { overviewOf, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
+import { WEEK_GONE_BY } from "./reply-text";
 import type { SeasonPageModel } from "./season-view";
 import { COACH_SWIM_WRITER } from "./swim-block";
 import { swimStartOf } from "./swim-choice";
@@ -155,6 +156,7 @@ export type CoachPageInput = {
 
 /** What the athlete wrote and what the coach made of it, as it is kept. */
 export type Conversation = {
+  answered?: readonly string[];
   replies: readonly StoredReply[]; proposals: readonly StoredProposal[]; nothings: readonly StoredNothing[]; /** What the coach answered when it was asked something. */ says?: readonly StoredSays[]; seasonProposals?: readonly StoredSeasonProposal[]; weekProposals?: readonly StoredWeekProposal[]; swimProposals?: readonly StoredSwimProposal[];
   /** The workouts they told the coach, and what came of saving them. */
   logProposals?: readonly StoredLogProposal[]; saved?: readonly StoredSaved[];
@@ -171,14 +173,18 @@ const appliedView = (record: StoredProposal["preview"], id: string, day: CoachLa
 /** What the page shows of a workout that can no longer be saved. */
 export const STALE_LOG = "That workout can't be saved.";
 
-/** What a change that no longer holds is said to be. */
-export const STALE_REPLY = "The plan has changed since. Send it again.";
 
 /** What the page says when a week of the plan is over and its note has not been written. */
 export const NOTE_OVERDUE = "This week's note isn't written yet.";
 
 /** What a change to the season that no longer holds is said to be. */
-export const STALE_SEASON = "The plan has changed since this was proposed.";
+
+function savedPreview(record: StoredProposal["preview"], basisMatches: boolean, labels: CoachLabels, retry = true) {
+  const view = previewViewOf(record, basisMatches ? "open" : "stale", labels.day);
+  if (!basisMatches) view.blocked = [record.blocked, retry ? "Update this proposal with your latest training and answers before saving it." : "A newer proposal replaces this one."].filter(Boolean).join(" ");
+  if (retry && (!basisMatches || record.blocked === WEEK_GONE_BY)) view.retry = true;
+  return view;
+}
 
 /** What a layout of a week made for a plan that has since changed is said to be. */
 export const STALE_WEEK = "Your plan has changed since I wrote this week.";
@@ -225,13 +231,11 @@ function swimProposalItem(proposal: StoredSwimProposal, basis: string | null, la
   return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_SWIM };
 }
 
-/** A change the coach proposed in a note: the change to look at, what was accepted or declined, or in a line that it no longer holds. One that a newer note replaced is not shown. */
+/** Keep the proposal readable after the note or its basis changes. */
 function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos): ThreadItem | null {
-  if (proposal.status === "superseded") return null;
   if (proposal.status === "approved") return { kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) };
   if (proposal.status === "rejected") return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) };
-  if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) };
-  return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_SEASON };
+  return { kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, proposal.status !== "superseded") };
 }
 
 /** What a workout is shown as: the card to look at and save, what was saved or declined, or in a line that it can no longer be saved. One that a newer card replaced is not shown. */
@@ -266,8 +270,7 @@ export function conversationGroups(conversation: Conversation, basis: string | n
     if (proposal) {
       if (proposal.status === "approved") return group([{ kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) }, ...workout]);
       if (proposal.status === "rejected") return group([{ kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout]);
-      if (proposal.status === "pending" && basis !== null && proposal.basis === basis) return group([{ kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "open", labels.day) }, ...workout]);
-      return group([{ kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_REPLY }, ...workout]);
+      return group([{ kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, proposal.status !== "superseded") }, ...workout]);
     }
     const nothing = conversation.nothings.find((entry) => entry.statementId === reply.id);
     if (nothing) {
@@ -350,13 +353,18 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     const unread = input.seen !== newest.id;
     const items: ThreadItem[] = [{ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) }];
     // A question the athlete has answered since is shown as answered.
-    const answered = new Set((input.conversation?.replies ?? []).flatMap((reply) => (reply.noteId === newest.id && reply.questionId ? [reply.questionId] : [])));
-    const proposal = input.conversation?.seasonProposals?.filter((entry) => entry.noteId === newest.id).at(-1);
-    const proposed = proposal ? seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation)) : null;
-    newestNote = noteViewOf(newest, labels, input.dismissed, answered, proposed !== null);
+    const answered = new Set([...(input.conversation?.answered ?? []), ...(input.conversation?.replies ?? []).flatMap((reply) => reply.noteId === newest.id ? [...(reply.questionId ? [reply.questionId] : []), ...(reply.answers ?? []).map((answer) => answer.questionId)] : [])]);
+    const proposals = (input.conversation?.seasonProposals ?? []).filter((entry) => entry.noteId === newest.id);
+    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation)) ?? []);
+    newestNote = noteViewOf(newest, labels, input.dismissed, answered, proposals.some((proposal) => proposal.status !== "superseded"));
     items.push({ kind: "note", id: newest.id, note: newestNote, reveal: unread, unread });
-    if (proposed) items.push(proposed);
+    items.push(...proposed.reverse());
     groups.push({ at: newest.createdAt, items });
+  }
+  for (const proposal of input.conversation?.seasonProposals ?? []) {
+    if (proposal.noteId === newest?.id) continue;
+    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation));
+    if (item) groups.push({ at: proposal.createdAt, items: [item] });
   }
   // The layout of the week that follows the note. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for. One the athlete
   // asked for after accepting is the one to look at while it is open, and when they decline it the accepted one stands.
@@ -437,6 +445,8 @@ export function firstSentence(summary: string): string {
 
 export type TeaserInput = {
   run: (CoachRunView & { note: StoredNote }) | null; seen: string | null; today: string; labels: CoachLabels;
+  /** Saved answers to this note; null if their status could not be read. */
+  answered: readonly string[] | null;
   /** How the sync stands now, when it could be read. */
   health?: GarminHealth | null;
 };
@@ -451,5 +461,7 @@ export function teaserOf(input: TeaserInput): TeaserModel | null {
   if (!run || run.note.asOf < addDaysToYmd(input.today, -7)) return null;
   const ends = recordEndsOf(run.note);
   if (ends !== null && input.health?.savedOn != null && input.health.savedOn > ends) return null;
-  return { eyebrow: `Week of ${input.labels.day(weekOf(run.note))}`, text: firstSentence(run.note.summary), questions: run.note.questions.length, unread: input.seen !== run.id };
+  const answered = input.answered === null ? null : new Set(input.answered);
+  const questions = answered === null ? 0 : run.note.questions.filter((_, i) => !answered.has(`q${i}`)).length;
+  return { eyebrow: `Week of ${input.labels.day(weekOf(run.note))}`, text: firstSentence(run.note.summary), questions, unread: input.seen !== run.id };
 }

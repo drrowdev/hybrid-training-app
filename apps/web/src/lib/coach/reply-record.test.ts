@@ -194,12 +194,12 @@ describe("what a reading of them comes to (DC-K4: the athlete's word is taken, i
     expect(consider({ raw: behind, intake, roadmap, tells: [knee], today: "2027-01-24" }).told).toEqual(intake);
   });
 
-  it("is read, and not stopped, when the season is a week behind, and is stopped when the words also hold a change to the season", async () => {
+  it("retains mixed record and plan tells when a weekly note blocks the plan change", async () => {
     const trip = { kind: "unavailable", modality: "strength", from: "2027-01-26", until: "2027-01-27" };
     const ask = (changes: unknown[]): Ask => vi.fn<Ask>(async () => answer(reading(changes)));
     const read = (changes: unknown[]) => readReply({ raw: behind, state, said: "words", answering: null, ask: ask(changes) });
     expect(await read([knee])).toMatchObject({ status: "read", considered: { effect: "intake" } });
-    expect(await read([knee, trip])).toMatchObject({ status: "stopped", reason: "week_gone_by" });
+    expect(await read([knee, trip])).toMatchObject({ status: "read", considered: { effect: "blocked", taken: [expect.objectContaining({ kind: "injury" }), trip], revised: null } });
   });
 
   it("works out again from the list as it is, so an injury they put on it meanwhile is not put on twice", () => {

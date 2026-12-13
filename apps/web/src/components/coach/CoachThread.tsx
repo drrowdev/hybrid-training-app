@@ -11,6 +11,7 @@ import { revealMs, splitWords, type EditOutcome, type ThreadItem } from "./coach
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import type { SwimAnswer } from "@/lib/coach/swim-questions";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
+import type { NoteAnswer } from "@/lib/coach/reply-store";
 import styles from "./CoachThread.module.css";
 import { SwimAskCard } from "./SwimAskCard";
 import { SwimOfferCard } from "./SwimOfferCard";
@@ -24,6 +25,7 @@ import { WorkoutLogCard } from "./WorkoutLogCard";
 export type ThreadHandlers = {
   /** Absent where the athlete cannot reply. `itemId` is the note, or the swimming proposal, the question is in. */
   onAnswer?: (itemId: string, questionId: string) => void;
+  onAnswers?: (noteId: string, answers: NoteAnswer[]) => Promise<boolean>;
   /** Absent where the athlete cannot reply. A question a change still needs answered, which is written in the field below. */
   onAnswerLine?: (question: string) => void;
   /** Absent where the athlete cannot answer the questions about how they swim. */
@@ -32,6 +34,7 @@ export type ThreadHandlers = {
   /** Absent where there are no changes to apply. */
   onApply?: (previewId: string, confirm?: WeekWriteConfirm) => void | Promise<void>;
   onBuild?: (previewId: string, hours: number | null, weeks?: number) => Promise<void>;
+  onRetry?: (previewId: string) => Promise<void>;
   onNotNow?: (previewId: string) => void;
   /** Absent where nothing can be put back. */
   onUndo?: (previewId: string) => void | Promise<void>;
@@ -76,14 +79,13 @@ function NoteRow({ item, handlers }: { item: Extract<ThreadItem, { kind: "note" 
     return () => clearTimeout(timer);
   }, [revealing, words]);
 
-  const { onAnswer } = handlers;
   return (
     <Row orb={{ state: revealing ? "speaking" : "idle", attention: unread }}>
       <CoachNote
         note={item.note}
         revealing={revealing}
         onSkip={() => setDone(true)}
-        onAnswer={onAnswer ? (questionId) => onAnswer(item.id, questionId) : undefined}
+        onAnswers={handlers.onAnswers ? (answers) => handlers.onAnswers!(item.id, answers) : undefined}
         onDismissSuggestion={() => handlers.onDismissSuggestion(item.id)}
       />
     </Row>
@@ -129,7 +131,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "preview":
       return (
         <Row orb={{ state: "idle" }}>
-          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onBuild ? { onBuild: (hours: number | null, weeks?: number) => handlers.onBuild!(item.id, hours, weeks) } : {})} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} {...(handlers.onAnswerLine ? { onAnswer: handlers.onAnswerLine } : {})} />
+          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onBuild ? { onBuild: (hours: number | null, weeks?: number) => handlers.onBuild!(item.id, hours, weeks) } : {})} {...(handlers.onRetry ? { onRetry: () => handlers.onRetry!(item.id) } : {})} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} {...(handlers.onAnswerLine ? { onAnswer: handlers.onAnswerLine } : {})} />
         </Row>
       );
     case "week":

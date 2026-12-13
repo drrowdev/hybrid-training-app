@@ -7,7 +7,8 @@ import type { CoachPageModel } from "@/lib/coach/page-model";
 import type { Tell } from "@/lib/coach/tell";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
-import { CoachPage } from "./CoachPage";
+import { CoachPage, type CoachPageProps } from "./CoachPage";
+import type { NoteAnswer } from "@/lib/coach/reply-store";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
 import { applyOutcomeOf, changeOutcomeOf, editOutcomeOf, effortOutcomeOf, effortRequestOf, outcomeOf, planTheWeek, replyOutcomeOf, SWIM_OFFER_ID, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type ChangeResult, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
@@ -34,7 +35,7 @@ const post = async (url: string, body?: unknown): Promise<{ status: number; body
  * The coach page on real data. The server works out what is shown; this holds only what is in flight: a request for a note or a reply, the one line that says how it went, and what the athlete has
  * just decided that the server has not yet shown back.
  */
-export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
+export function CoachLive({ model, history }: { model: CoachPageModel; history?: CoachPageProps["history"] }): ReactElement {
   const router = useRouter();
   const reduced = useReducedMotion();
   const [refreshing, startTransition] = useTransition();
@@ -126,11 +127,11 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
   };
 
   /** Resolves to whether the words were sent, so that when they were not they go back in the field. */
-  const send = async ({ text, questionId, quote }: { text: string; questionId: string | null; quote?: string }): Promise<boolean> => {
+  const send = async ({ text, questionId, quote, answers, noteId }: { text: string; questionId: string | null; quote?: string; answers?: NoteAnswer[]; noteId?: string }): Promise<boolean> => {
     setNotice(null);
     setSent({ text, quote: quote ?? questionText(questionId) });
     setSending(true);
-    const answer = await post("/api/coach/tell", { text, noteId: model.latestNoteId, questionId });
+    const answer = await post("/api/coach/tell", { text, noteId: noteId ?? model.latestNoteId, questionId, ...(answers ? { answers } : {}) });
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
     setSending(false);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
@@ -159,6 +160,14 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
   const build = async (buildId: string, weeklyHours: number | null, weeks?: number): Promise<void> => {
     setNotice(null);
     const answer = await post("/api/coach/tell", { buildId, weeklyHours, weeks });
+    const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.sent) refresh();
+  };
+
+  const retry = async (retryId: string): Promise<void> => {
+    setNotice(null);
+    const answer = await post("/api/coach/tell", { retryId });
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.sent) refresh();
@@ -266,15 +275,22 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
       enabled={model.enabled}
       canPlan={model.canPlan}
       planAgain={model.planAgain}
+      history={history}
       handlers={{
         onWrite: () => void write(),
         onPlan: () => void plan(),
         onSend: send,
+        onAnswers: async (noteId, answers) => {
+          const note = model.thread.find((item) => item.kind === "note" && item.id === noteId);
+          const text = answers.map((answer) => `${note?.kind === "note" ? note.note.questions.find((question) => question.id === answer.questionId)?.text ?? "" : ""}\n${answer.text}`).join("\n\n");
+          return send({ text, questionId: null, answers, noteId });
+        },
         onChange: change,
         onUndoChange: undoChange,
         onReadImage: (image) => readImage(image, model.resumes),
         onApply: apply,
         onBuild: build,
+        onRetry: model.enabled ? retry : undefined,
         onNotNow: notNow,
         onUndo: undo,
         onEdit: edit,

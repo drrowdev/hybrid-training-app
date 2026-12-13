@@ -27,7 +27,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
     let payload: Row = {};
     let upsertKey = "";
     const filters: ((row: Row) => boolean)[] = [];
-    let order: { column: string; ascending: boolean } | null = null;
+    const orders: { column: string; ascending: boolean }[] = [];
     let limit = Infinity;
     let one: "single" | "maybe" | null = null;
     let wantsRows = false;
@@ -63,7 +63,13 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
       } else if (op === "delete") { out = matching(); for (const row of out) rows.splice(rows.indexOf(row), 1); }
       else {
         out = matching();
-        if (order) out = [...out].sort((a, b) => String(a[order!.column]).localeCompare(String(b[order!.column])) * (order!.ascending ? 1 : -1));
+        if (orders.length) out = [...out].sort((a, b) => {
+          for (const order of orders) {
+            const compared = String(a[order.column]).localeCompare(String(b[order.column])) * (order.ascending ? 1 : -1);
+            if (compared) return compared;
+          }
+          return 0;
+        });
         out = out.slice(0, limit);
       }
       if (one === "single") return out.length === 1 ? { data: out[0], error: null } : { data: null, error: { message: "no row", code: "PGRST116" } };
@@ -82,8 +88,14 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
       is(column: string, value: null) { filters.push((row) => (value === null ? valueAt(row, column) == null : valueAt(row, column) === value)); return api; },
       not(column: string, operator: string, value: null) { filters.push((row) => (operator === "is" && value === null ? valueAt(row, column) != null : true)); return api; },
       gte(column: string, value: string) { filters.push((row) => String(row[column]) >= value); return api; },
-      in(column: string, values: unknown[]) { filters.push((row) => values.includes(row[column])); return api; },
-      order(column: string, options: { ascending: boolean } = { ascending: true }) { order = { column, ascending: options.ascending }; return api; },
+      in(column: string, values: unknown[]) { filters.push((row) => values.includes(valueAt(row, column))); return api; },
+      or(expression: string) {
+        const cursor = /^recorded_at\.lt\.([^,]+),and\(recorded_at\.eq\.([^,]+),id\.lt\.([A-Za-z0-9-]+)\)$/.exec(expression);
+        if (!cursor) throw new Error(`Unsupported fake query: ${expression}`);
+        filters.push((row) => String(row["recorded_at"]) < cursor[1]! || row["recorded_at"] === cursor[2] && String(row["id"]) < cursor[3]!);
+        return api;
+      },
+      order(column: string, options: { ascending: boolean } = { ascending: true }) { orders.push({ column, ascending: options.ascending }); return api; },
       limit(n: number) { limit = n; return api; },
       single() { one = "single"; return api; },
       maybeSingle() { one = "maybe"; return api; },

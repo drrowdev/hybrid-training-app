@@ -135,7 +135,11 @@ export function overviewFixture(variant: OverviewVariant, options: { enabled?: b
   const { sessions, setLogs } = history();
   const monday = mondayOfYmd(TODAY);
   const lastLogged = variant === "garmin" ? addDaysToYmd(TODAY, -3) : TODAY;
-  const thisWeek: FusedSource[] = [{ date: monday, day: monday, modality: "strength", minutes: 55, session: { id: "strength-now-0" } }];
+  const thisWeek: FusedSource[] = [
+    { date: monday, day: monday, modality: "strength", minutes: 55, session: { id: "strength-now-0" } },
+    { date: monday, day: monday, modality: "bike", minutes: 28, activity: { distance_m: 12_000, duration_s: 1680 } },
+    { date: TODAY, day: TODAY, modality: "bike", minutes: 60, activity: { distance_m: 25_500, duration_s: 3600 } },
+  ];
   const all = variant === "empty" ? [] : [...sessions, ...thisWeek].filter((session) => session.day <= lastLogged);
   const note = noteView();
   const layout: KeptLayout = { status: "approved", weekStart: monday, layout: currentLayout() };

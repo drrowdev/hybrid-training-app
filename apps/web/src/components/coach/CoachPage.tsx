@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import Link from "next/link";
 import type { OverviewModel } from "@/lib/coach/overview-model";
 import { CoachComposer } from "./CoachComposer";
 import { CoachOrb } from "./CoachOrb";
@@ -12,6 +13,7 @@ import type { ImageOutcome, StatusTone, ThreadItem } from "./coach-view";
 import styles from "./CoachPage.module.css";
 
 export type CoachPageHandlers = {
+  onAnswers?: ThreadHandlers["onAnswers"];
   onWrite: () => void;
   /** Absent where the week cannot be laid out: there is then no button for it. */
   onPlan?: () => void;
@@ -26,6 +28,7 @@ export type CoachPageHandlers = {
   onDismissSuggestion: ThreadHandlers["onDismissSuggestion"];
   onApply?: ThreadHandlers["onApply"];
   onBuild?: ThreadHandlers["onBuild"];
+  onRetry?: ThreadHandlers["onRetry"];
   onNotNow?: ThreadHandlers["onNotNow"];
   onUndo?: ThreadHandlers["onUndo"];
   onEdit?: ThreadHandlers["onEdit"];
@@ -54,11 +57,12 @@ export type CoachPageProps = {
   canPlan?: boolean;
   /** The athlete accepted a layout of the week already: laying it out is asking again. */
   planAgain?: boolean;
+  history?: { earlier: string | null; older: boolean; failed: boolean };
   handlers: CoachPageHandlers;
 };
 
 /** The coach page: who it is and what it is doing, the conversation, the Coach view, and the field to write in. It shows what it is given and holds only what the athlete is typing and the section of the Coach view that is open. */
-export function CoachPage({ status, writing, planning = false, thread, overview, enabled, canPlan = false, planAgain = false, handlers }: CoachPageProps): ReactElement {
+export function CoachPage({ status, writing, planning = false, thread, overview, enabled, canPlan = false, planAgain = false, history, handlers }: CoachPageProps): ReactElement {
   const reduced = useReducedMotion();
   const [quote, setQuote] = useState<{ questionId: string | null; text: string } | null>(null);
   const [focusKey, setFocusKey] = useState(0);
@@ -126,8 +130,13 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
           <CoachThread
             listRef={list}
             items={thread}
-            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onAnswerLine: handlers.onSend ? onAnswerLine : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onBuild: handlers.onBuild, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onRateEffort: handlers.onRateEffort, onSkipEffort: handlers.onSkipEffort, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
+            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onAnswers: handlers.onAnswers, onAnswerLine: handlers.onSend ? onAnswerLine : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onBuild: handlers.onBuild, onRetry: handlers.onRetry, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onRateEffort: handlers.onRateEffort, onSkipEffort: handlers.onSkipEffort, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
           />
+          {history && <nav aria-label="Conversation history">
+            {history.failed && <p role="alert">Couldn&apos;t load your messages. Reload to try again.</p>}
+            {history.earlier && <Link className="cp-btn ghost" href={`/app/coach?before=${encodeURIComponent(history.earlier)}`}>Earlier messages</Link>}
+            {history.older && <Link className="cp-btn ghost" href="/app/coach">Latest messages</Link>}
+          </nav>}
         </div>
 
         {overview && <aside className={styles.rail}><OverviewCard model={overview} onOpen={setSection} /></aside>}
