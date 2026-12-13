@@ -186,6 +186,10 @@ function savedPreview(record: StoredProposal["preview"], basisMatches: boolean, 
   return view;
 }
 
+function canRetryProposal(proposal: StoredProposal | StoredSeasonProposal, siblings: readonly (StoredProposal | StoredSeasonProposal)[]): boolean {
+  return proposal.status !== "superseded" && !(proposal.status === "stale" && siblings.some((entry) => entry.replaces === proposal.id));
+}
+
 /** What a layout of a week made for a plan that has since changed is said to be. */
 export const STALE_WEEK = "Your plan has changed since I wrote this week.";
 
@@ -232,10 +236,10 @@ function swimProposalItem(proposal: StoredSwimProposal, basis: string | null, la
 }
 
 /** Keep the proposal readable after the note or its basis changes. */
-function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos): ThreadItem | null {
+function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[]): ThreadItem | null {
   if (proposal.status === "approved") return { kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) };
   if (proposal.status === "rejected") return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) };
-  return { kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, proposal.status !== "superseded") };
+  return { kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, canRetryProposal(proposal, siblings)) };
 }
 
 /** What a workout is shown as: the card to look at and save, what was saved or declined, or in a line that it can no longer be saved. One that a newer card replaced is not shown. */
@@ -275,7 +279,7 @@ export function conversationGroups(conversation: Conversation, basis: string | n
         return group([...questions, { kind: "preview", id: proposal.id, preview: appliedView(record, proposal.id, labels.day, undos) }, ...workout]);
       }
       if (proposal.status === "rejected") return group([{ kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout]);
-      return group([{ kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, proposal.status !== "superseded") }, ...workout]);
+      return group([{ kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, canRetryProposal(proposal, conversation.proposals)) }, ...workout]);
     }
     const nothing = conversation.nothings.find((entry) => entry.statementId === reply.id);
     if (nothing) {
@@ -354,21 +358,22 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     });
   }
   let newestNote: NoteView | null = null;
+  const seasonProposals = input.conversation?.seasonProposals ?? [];
   if (newest) {
     const unread = input.seen !== newest.id;
     const items: ThreadItem[] = [{ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) }];
     // A question the athlete has answered since is shown as answered.
     const answered = new Set([...(input.conversation?.answered ?? []), ...(input.conversation?.replies ?? []).flatMap((reply) => reply.noteId === newest.id ? [...(reply.questionId ? [reply.questionId] : []), ...(reply.answers ?? []).map((answer) => answer.questionId)] : [])]);
-    const proposals = (input.conversation?.seasonProposals ?? []).filter((entry) => entry.noteId === newest.id);
-    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation)) ?? []);
+    const proposals = seasonProposals.filter((entry) => entry.noteId === newest.id);
+    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), proposals) ?? []);
     newestNote = noteViewOf(newest, labels, input.dismissed, answered, proposals.some((proposal) => proposal.status !== "superseded"));
     items.push({ kind: "note", id: newest.id, note: newestNote, reveal: unread, unread });
     items.push(...proposed.reverse());
     groups.push({ at: newest.createdAt, items });
   }
-  for (const proposal of input.conversation?.seasonProposals ?? []) {
+  for (const proposal of seasonProposals) {
     if (proposal.noteId === newest?.id) continue;
-    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation));
+    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), seasonProposals);
     if (item) groups.push({ at: proposal.createdAt, items: [item] });
   }
   // The layout of the week that follows the note. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for. One the athlete

@@ -74,6 +74,20 @@ test.describe("@mobile coach page", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 
+  test("sends edits from the proposal card and shows a replacement to review", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=stale-plan`);
+    const stale = page.getByTestId("coach-preview").filter({ has: page.getByRole("button", { name: "Review again" }) });
+    const update = stale.getByRole("button", { name: "Update proposal" });
+    await expect(update).toBeDisabled();
+    await stale.getByRole("textbox", { name: "Tell the coach what to change" }).fill("Make the first block eight weeks.");
+    await update.click();
+    const replacement = page.getByTestId("coach-preview").filter({ hasText: "Updated training plan" });
+    await expect(replacement.getByTestId("coach-apply")).toBeVisible();
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("coach-preview-revision")!)))
+      .toEqual({ proposalId: "stale-fitness", revision: "Make the first block eight weeks." });
+    await expect(page.getByRole("button", { name: "Review again" })).toHaveCount(0);
+  });
+
   test("an accepted change can still be undone", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=answer-near`);
     const preview = page.getByTestId("coach-preview");

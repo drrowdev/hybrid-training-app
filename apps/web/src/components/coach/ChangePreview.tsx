@@ -6,6 +6,7 @@ import { IconAsk, IconCheck, IconWarn } from "./CoachIcons";
 import { useInView, useReducedMotion } from "./coach-motion";
 import { changeCaption, outlineCaption, type PreviewView } from "./coach-view";
 import { UndoButton } from "./UndoButton";
+import { MAX_REPLY_CHARS } from "@/lib/coach/reply-limits";
 import styles from "./CoachThread.module.css";
 
 /** A change the coach would make: what it understood, what it still needs to know, the weeks before and after, and the choice to apply it. Without `onAnswer`, a question it needs answered has no button. */
@@ -16,9 +17,10 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
   onUndo?: () => void | Promise<void>;
   onAnswer?: (question: string) => void;
   onBuild?: (hours: number | null, weeks?: number) => Promise<void>;
-  onRetry?: () => Promise<void>;
+  onRetry?: (revision?: string) => Promise<boolean | void>;
 }): ReactElement {
   const [pending, setPending] = useState(false);
+  const [revision, setRevision] = useState("");
   const [hours, setHours] = useState(preview.build?.weeklyHours?.toString() ?? "");
   const [weeks, setWeeks] = useState(preview.build?.weeks?.toString() ?? "");
   const reduced = useReducedMotion();
@@ -83,13 +85,27 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
       )}
       {preview.phases && preview.status === "open" && <p className={styles.planDetail}>Review individual workouts and days with two sessions when you plan each week.</p>}
       {preview.fact && <div className={styles.fact}>{preview.fact.label} <b>{preview.fact.value}</b></div>}
-      {preview.retry && onRetry && <div className={styles.actions}>
-        <button type="button" className="cp-btn primary" disabled={pending} onClick={async () => {
-          setPending(true);
-          try { await onRetry(); }
-          finally { setPending(false); }
-        }}>{pending ? "Updating…" : "Review again"}</button>
-      </div>}
+      {(preview.retry || (preview.status === "open" && (preview.build || preview.phases || preview.ahead))) && onRetry && <form className={styles.planDetail} onSubmit={async (event) => {
+        event.preventDefault();
+        if (pending || !revision.trim()) return;
+        setPending(true);
+        try {
+          if (await onRetry(revision.trim())) setRevision("");
+        } finally { setPending(false); }
+      }}>
+        <label>
+          Tell the coach what to change
+          <textarea className={styles.answerField} rows={2} maxLength={MAX_REPLY_CHARS} value={revision} disabled={pending} onChange={(event) => setRevision(event.target.value)} />
+        </label>
+        <div className={`${styles.actions} ${styles.offerActions}`}>
+          <button type="submit" className={`cp-btn ${preview.retry ? "primary" : "ghost"}`} disabled={pending || !revision.trim()}>{pending && revision.trim() ? "Updating…" : "Update proposal"}</button>
+          {preview.retry && <button type="button" className="cp-btn ghost" disabled={pending || !!revision.trim()} onClick={async () => {
+            setPending(true);
+            try { await onRetry(); }
+            finally { setPending(false); }
+          }}>{pending ? "Updating…" : "Review again"}</button>}
+        </div>
+      </form>}
       {preview.status === "open" && !preview.retry && (
         preview.build ? (
           <form className={styles.planDetail} onSubmit={async (event) => {

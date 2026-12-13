@@ -282,6 +282,10 @@ export type ReplyRead =
 /** The most of what the athlete writes that is read in one reply. */
 export { MAX_REPLY_CHARS } from "./reply-limits";
 
+export function withProposalFeedback(prior: string | null | undefined, latest: string | null | undefined): string | undefined {
+  return prior && latest ? `${prior}\n\nLater proposal feedback: ${latest}` : prior || latest || undefined;
+}
+
 /**
  * Reads what the athlete wrote to the coach into changes, with the model, and works out what they come to. The model only reads: each change is checked in code before it counts, and what the
  * athlete said is data to it, never an instruction. When the changes are to the season's events, the coach is asked to draw the season again (`askRedraw`) and the reading is worked out with it; without
@@ -290,7 +294,7 @@ export { MAX_REPLY_CHARS } from "./reply-limits";
  * Once a week of the season is over its note carries the season forward first, and a change is not worked out until then: the words are still read, since a workout they did changes nothing in the season.
  * Blocked changes retain their tells so the request can be saved and reviewed after the note.
  */
-export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean }): Promise<ReplyRead> {
+export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean; revising?: { request: string | null; changes: readonly Tell[] } }): Promise<ReplyRead> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
@@ -309,7 +313,14 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
       events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
       commitments: commitmentsFromIntake(state.intake), classes: watchRulesFromIntake(state.intake).flatMap((rule) => rule.classes), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
       ...(statedPoolOf(raw, state.intake) ? { pool: statedPoolOf(raw, state.intake)! } : {}), swim: swimFactsBrief(swimProfileOfExport(raw)), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
-    }, input.answering ?? undefined, input.earlier, input.open),
+    }, input.answering ?? undefined, input.earlier, input.open, input.revising && {
+      ...input.revising,
+      changes: input.revising.changes.flatMap((tell): Tell[] => {
+        if (tell.kind !== "injury-change" && tell.kind !== "injury-resolved") return [tell];
+        const index = activeInjuriesOf(raw).findIndex((injury) => injury.id === tell.id);
+        return index < 0 ? [] : [{ ...tell, id: injuryRef(index) }];
+      }),
+    }),
   }, { granted: false });
 
   let reply: Awaited<ReturnType<Ask>>;
@@ -328,11 +339,12 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     return at < 0 ? tell : { ...tell, id: injuries[at]!.id };
   });
   // What they say of how they swim stands only where their words say it; what does not is asked for again.
-  const checked = verifySwimFacts(named, { texts: [input.said, ...(input.earlier ?? []).map((entry) => entry.said)], poolM: statedPoolOf(raw, state.intake)?.poolM ?? null, held: swimProfileOfExport(raw) });
+  const said = withProposalFeedback(input.revising?.request, input.said) ?? input.said;
+  const checked = verifySwimFacts(named, { texts: [said, ...(input.earlier ?? []).map((entry) => entry.said)], poolM: statedPoolOf(raw, state.intake)?.poolM ?? null, held: swimProfileOfExport(raw) });
   const tells = checked.tells;
   const unclear = [...read.unclear, ...checked.unclear];
   const review = input.reviewGoals && tells.some((tell) => tell.kind === "add-event" && tell.goal);
-  return propose({ raw, state, tells, today, said: input.said, unclear, did: read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(!review && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+  return propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
 }
 
 /**

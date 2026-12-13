@@ -37,6 +37,7 @@ export type ProposalStatus = "pending" | "approved" | "rejected" | "stale" | "su
 /** A change to the season the coach proposed in a note, as it is kept: what it said, its reasons and weeks, and the proposal itself for applying. */
 export type StoredSeasonProposal = {
   id: string; createdAt: string; status: ProposalStatus; basis: string; noteId: string; suggestion: string; because: Because; candidate: RoadmapCandidate; preview: PreviewRecord;
+  replaces?: string;
 };
 
 /** The most a season proposal takes of the table's 64 KB for the items of one proposal, so that a long one is refused here and not by the database. */
@@ -98,6 +99,8 @@ export type NoteAnswer = { questionId: string; text: string };
 export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; answers?: NoteAnswer[]; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
 export type StoredProposal = {
   id: string; statementId: string | null; createdAt: string; status: ProposalStatus; basis: string; tells: Tell[]; preview: PreviewRecord;
+  priorRequest?: string;
+  replaces?: string;
   /** The season the coach drew again for the events the reply changed, which applying it works out again against the season as it stands. */
   redraw?: Redraw;
 };
@@ -170,7 +173,7 @@ export type KeptReply = {
   /** What the coach answered, when they asked it something. */
   says?: string;
 } & (
-  | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord; redraw?: Redraw }
+  | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord; redraw?: Redraw; priorRequest?: string; replaces?: string }
   | { reading: "nothing"; lines: PreviewRecord["lines"] }
   | { reading: "words" }
 );
@@ -241,7 +244,9 @@ export function parseProposal(row: unknown): StoredProposal | null {
   if ("errors" in read || read.unclear.length > 0 || read.tells.length === 0 || !preview) return null;
   const redraw = item["redraw"] === undefined ? undefined : redrawOf(item["redraw"]);
   if (redraw === null) return null;
-  return { id: row["id"], statementId: text(item["statementId"]), createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], tells: read.tells, preview, ...(redraw ? { redraw } : {}) };
+  const priorRequest = text(item["priorRequest"]);
+  const replaces = text(item["replaces"]);
+  return { id: row["id"], statementId: text(item["statementId"]), createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], tells: read.tells, preview, ...(redraw ? { redraw } : {}), ...(priorRequest ? { priorRequest } : {}), ...(replaces ? { replaces } : {}) };
 }
 
 const digestOf = (basis: string, tells: readonly Tell[], statementId: string): string => createHash("sha256").update(JSON.stringify({ basis, tells, statementId })).digest("hex");
@@ -254,9 +259,10 @@ export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
   const suggestion = text(item["suggestion"]);
   const preview = previewOf(item["preview"]);
   if (!suggestion || !preview) return null;
+  const replaces = text(item["replaces"]);
   return {
     id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], noteId: item["noteId"], suggestion,
-    because: becauseOf(item["because"]), candidate: item["candidate"] as unknown as RoadmapCandidate, preview,
+    because: becauseOf(item["because"]), candidate: item["candidate"] as unknown as RoadmapCandidate, preview, ...(replaces ? { replaces } : {}),
   };
 }
 
@@ -433,7 +439,7 @@ export type ReplyStore = {
    */
   keepWeek(kept: { layout: WeekLayout; basis: string; warnings: readonly string[]; unmatched?: readonly string[]; because?: Because; lastDone?: LastDoneMap; detail?: boolean; done?: DoneBefore; block?: Block; swimProposalId?: string; why?: KeptWhy; again?: boolean; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** Keeps a change the coach proposes for the note given and what asking for it cost, and marks the ones it replaces that are still open as superseded. */
-  keepSeason(kept: { noteId: string; proposal: SeasonProposal; costUsd: number }): Promise<{ proposalId: string }>;
+  keepSeason(kept: { noteId: string; proposal: SeasonProposal; costUsd: number; replaces?: string }): Promise<{ proposalId: string }>;
   /** Keeps the words, what the coach made of them and what it cost, and says which proposal was made, if one was. */
   keep(reply: KeptReply): Promise<{ statementId: string; proposalId: string | null }>;
   /** Keeps what a call cost when nothing else is kept of it. */
@@ -568,8 +574,8 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       return data ? parseSeasonProposal(data) : null;
     },
 
-    async keepSeason({ noteId, proposal, costUsd }) {
-      const items = [{ kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview }];
+    async keepSeason({ noteId, proposal, costUsd, replaces }) {
+      const items = [{ kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview, ...(replaces ? { replaces } : {}) }];
       if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       // What the coach proposed before and the athlete has not answered is replaced by this.
       const open = await this.seasonProposals("1970-01-01T00:00:00Z", 50, ["pending"]);
@@ -820,7 +826,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
     async keep(reply) {
       const statementId = randomUUID();
       // A season drawn again is as large as a season proposal can be, and a long one is refused here before anything is written, and not by the database.
-      const items = reply.reading === "proposal" ? [{ statementId, tells: reply.tells, preview: reply.preview, ...(reply.redraw ? { redraw: reply.redraw } : {}) }] : null;
+      const items = reply.reading === "proposal" ? [{ statementId, tells: reply.tells, preview: reply.preview, ...(reply.redraw ? { redraw: reply.redraw } : {}), ...(reply.priorRequest ? { priorRequest: reply.priorRequest } : {}), ...(reply.replaces ? { replaces: reply.replaces } : {}) }] : null;
       if (items && JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : {}) }, statementId);
       if (said.error) return fail("conversation");

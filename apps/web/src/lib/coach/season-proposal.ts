@@ -123,7 +123,7 @@ function previewOf(head: Revision, now: Revision, input: { suggestion: string; t
  * changed and why; the application works the weeks out, holds them to the cited bounds and the checks on the weeks, and refuses what does not pass. Nothing is kept here and nothing is changed: the
  * proposal is the athlete's to accept. The roadmap is read as it is after the week's carry-forward, so the weeks previewed are the weeks the athlete would have.
  */
-export async function proposeSeason(input: { raw: Record<string, unknown>; state: CoachState; suggestion: string; ask: Ask; day: DayLabel }): Promise<Proposed> {
+export async function proposeSeason(input: { raw: Record<string, unknown>; state: CoachState; suggestion: string; athleteSaid?: string; previousProposal?: RoadmapCandidate["phases"]; ask: Ask; day: DayLabel }): Promise<Proposed> {
   const { raw, state, suggestion, ask } = input;
   // The athlete chose whether the model is sent their training data, and may have turned it off since the note was asked for.
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
@@ -145,7 +145,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
 
   // What the athlete did is read against the revision the week was lived against, which is the one the carry-forward came from.
   const parent = state.roadmap.roadmap.revisions.find((revision) => revision.id === head.parent);
-  const because: Because = { coachSuggested: suggestion };
+  const because: Because = { coachSuggested: suggestion, ...(input.athleteSaid ? { athleteSaid: input.athleteSaid } : {}) };
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const prepared = prepareModelPayload({
@@ -156,13 +156,14 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
-      revising: { current: phasesFrom(head.intents, head.facts.start), lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs },
+      revising: { current: phasesFrom(head.intents, head.facts.start), lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
     }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;
   try {
-    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM}`, prepared, day: today });
+    const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Keep its intent where it still fits, give the latest athlete feedback precedence, and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
+    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM}${feedback}`, prepared, day: today });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }

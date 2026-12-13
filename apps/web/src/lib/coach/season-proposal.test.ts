@@ -284,6 +284,25 @@ async function kept() {
 }
 
 describe("keeping a change the coach proposed", () => {
+  it("uses the selected draft and the athlete's edits together, without saving the plan", async () => {
+    const { keep, deps, store, replies, proposal } = await kept();
+    const { proposalId } = await keep();
+    await replies.decide(proposalId, "stale");
+    const before = (await store.state())!;
+    const ask = vi.fn<NonNullable<ReplyDeps["ask"]>>(async () => answer(reply(before, {}, (phase) => ({
+      ...phase, objective: "Make room for easy riding.", targets: { ...phase.targets, strength: Math.round((phase.targets.strength ?? 0) / 2) },
+    }))));
+    const retryDeps: ReplyDeps = { ...deps, readExport: async () => ({ ok: true, payload: raw }), env: { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "test-key" }, day: dayLabel, ask };
+    const revision = "Keep some time for cycling in the first phase.";
+    const next = await tellRequest(retryDeps, { retryId: proposalId, revision });
+    expect(next.body.kind).toBe("previewed");
+    expect(JSON.parse(ask.mock.calls[0]![1].prepared.body).brief.training.roadmap.revising)
+      .toMatchObject({ athleteSaid: revision, coachSuggested: CHANGE, previousProposal: proposal.candidate.phases });
+    expect(await replies.seasonProposal(String(next.body.proposalId))).toMatchObject({ status: "pending", noteId: "note-1", replaces: proposalId, because: { athleteSaid: revision, coachSuggested: CHANGE } });
+    expect((await replies.seasonProposal(proposalId))?.status).toBe("stale");
+    expect(await store.state()).toEqual(before);
+  });
+
   it("regenerates an old note's proposal against current context and preserves the old preview if generation fails", async () => {
     const { keep, deps, store, replies } = await kept();
     const first = await keep("old-note");
