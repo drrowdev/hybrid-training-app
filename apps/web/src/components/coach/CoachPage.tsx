@@ -25,6 +25,7 @@ export type CoachPageHandlers = {
   onReadImage?: (image: Blob) => Promise<ImageOutcome>;
   onDismissSuggestion: ThreadHandlers["onDismissSuggestion"];
   onApply?: ThreadHandlers["onApply"];
+  onBuild?: ThreadHandlers["onBuild"];
   onNotNow?: ThreadHandlers["onNotNow"];
   onUndo?: ThreadHandlers["onUndo"];
   onEdit?: ThreadHandlers["onEdit"];
@@ -125,7 +126,7 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
           <CoachThread
             listRef={list}
             items={thread}
-            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onAnswerLine: handlers.onSend ? onAnswerLine : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onRateEffort: handlers.onRateEffort, onSkipEffort: handlers.onSkipEffort, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
+            handlers={{ onAnswer: handlers.onSend ? onAnswer : undefined, onAnswerLine: handlers.onSend ? onAnswerLine : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onBuild: handlers.onBuild, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onRateEffort: handlers.onRateEffort, onSkipEffort: handlers.onSkipEffort, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
           />
         </div>
 

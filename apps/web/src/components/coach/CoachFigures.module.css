@@ -199,3 +199,20 @@
   .seg,
   .was { transition: none; }
 }
+.weekChoice {
+  min-height: 44px;
+  color: inherit;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+  padding: 2px;
+}
+.weekChoice span { display: block; }
+.wk[data-details] { position: relative; }
+.weekChoice::after { content: ""; position: absolute; inset: 0; }
+.weekChoice span:last-child { white-space: nowrap; }
+.weekChoice[aria-pressed="true"] { border-color: var(--cp-border); }
+.weekDetail { display: grid; gap: 4px; margin-top: 12px; font-size: 0.875rem; }

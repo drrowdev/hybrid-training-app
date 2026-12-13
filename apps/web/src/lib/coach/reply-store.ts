@@ -193,7 +193,12 @@ function previewOf(value: unknown): PreviewRecord | null {
   if (!isRow(value) || typeof value["title"] !== "string") return null;
   const ahead = Array.isArray(value["ahead"]) ? value["ahead"].flatMap((entry) => { const week = weekOf(entry); return week ? [week] : []; }) : [];
   const fact = isRow(value["fact"]) && typeof value["fact"]["label"] === "string" && typeof value["fact"]["value"] === "string" ? { label: value["fact"]["label"], value: value["fact"]["value"] } : null;
-  return { title: value["title"], lines: linesOf(value["lines"]), blocked: text(value["blocked"]), ahead: ahead.length > 0 ? ahead : null, fact };
+  const build = value["build"];
+  const phases = Array.isArray(value["phases"]) ? value["phases"].flatMap((phase) => isRow(phase) && typeof phase["label"] === "string" && typeof phase["objective"] === "string" ? [{ label: phase["label"], objective: phase["objective"] }] : []) : [];
+  return { title: value["title"], lines: linesOf(value["lines"]), blocked: text(value["blocked"]), ahead: ahead.length > 0 ? ahead : null, fact,
+    ...(isRow(build) && (build["weeklyHours"] === null || typeof build["weeklyHours"] === "number") ? { build: { weeklyHours: build["weeklyHours"], ...(typeof build["weeks"] === "number" ? { weeks: build["weeks"] } : {}) } } : {}),
+    ...(phases.length > 0 ? { phases } : {}),
+  };
 }
 
 const STATUSES: readonly string[] = ["pending", "approved", "rejected", "stale", "superseded"];

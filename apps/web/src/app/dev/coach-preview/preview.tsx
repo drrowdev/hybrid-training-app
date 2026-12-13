@@ -72,6 +72,10 @@ function initial(scenario: Scenario): State {
     case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
     case "answer": return { ...base, items: [{ kind: "preview", id: "preview-0", preview: goalPreview() }, { kind: "notice", id: "says-0", tone: "plain", coach: true, text: "I'd suggest 40 weeks from this week, so the April HYROX and the July ride stay first and there's a block for triathlon after the ride." }, { kind: "athlete", id: "me-0", text: "What do you recommend? I want 2 full body strength days included in the program", quote: null }, ...readyItems(false)] };
     case "answer-near": return { ...base, items: [{ kind: "preview", id: "preview-0", preview: goalPreview(true) }, ...readyItems(false)] };
+    case "fitness-plan": return { ...base, items: [{ kind: "preview", id: "fitness-draft", preview: {
+      ...goalPreview(), title: "What I’ll use to build the plan", ahead: null, fact: null, build: { weeklyHours: null, weeks: 6 },
+      lines: [{ tone: "ok", text: "Build triathlon fitness after the spring race" }, { tone: "ok", text: "Typical recent week: 4 h logged" }],
+    } }] };
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
     case "plan-swim": return { ...base, items: readyItems(false), canPlan: true, canPlanSwim: true };
     default: return base;
@@ -259,6 +263,14 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
         },
         onDismissSuggestion: () => setState((s) => ({ ...s, items: s.items.map((item) => (item.kind === "note" && item.note.suggestion ? { ...item, note: { ...item.note, suggestion: { ...item.note.suggestion, dismissed: true } } } : item)) })),
         onApply: apply,
+        onBuild: async (id) => {
+          if (id !== "fitness-draft") return;
+          setState((s) => ({ ...s, items: [{ kind: "preview", id: "fitness-built", preview: {
+            ...goalPreview(true), title: "Proposed training plan", fact: null,
+            lines: [{ tone: "ok", text: "Start with easy rides while you recover from the race." }],
+            phases: [{ label: "Recover", objective: "Keep the rides easy while you recover." }, { label: "Build", objective: "Add time on the bike before adding harder efforts." }],
+          } }] }));
+        },
         onNotNow: (previewId) => (previewId === "swim-offer" ? setState((s) => ({ ...s, items: s.items.filter((item) => item.id !== previewId) })) : setPreview(previewId, "dismissed")),
         onUndo: undo,
         onEdit: edit,

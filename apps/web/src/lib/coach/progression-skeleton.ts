@@ -371,7 +371,7 @@ export function buildSkeleton(input: SkeletonInput): Skeleton {
     tapers.forEach((share, back) => { const at = index - tapers.length + back; if (at >= 0 && !role.has(at)) role.set(at, { kind: "taper", share, race: false }); });
     if (!final && index + 1 < weekCount && !role.has(index + 1)) role.set(index + 1, { kind: "recovery", share: RECOVERY_SHARE, race: false });
   });
-  for (const date of planned.filter((entry) => !races.includes(entry))) {
+  for (const date of plannedEvents(events).filter((event) => event.goal && !event.horizon).map((event) => event.date)) {
     const index = weeksBetween(input.start, mondayOf(date));
     if (index >= 0 && index < weekCount && !role.has(index)) role.set(index, { kind: "deload", share: DELOAD_SHARE, race: false });
   }

@@ -119,7 +119,7 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   const now = found >= 0 ? found : today < skeleton[0]!.weekStart ? 0 : skeleton.length - 1;
 
   const races = head.facts.events.map((event, index): SeasonRaceView => ({
-    id: `race-${index}`, name: eventName(event), date: event.date, dateLabel: day(event.date), priority: event.priority, goal: event.goal === true,
+    id: `race-${index}`, name: eventName(event), date: event.date, dateLabel: day(event.date), priority: event.priority, goal: event.goal === true, ...(event.horizon ? { horizon: true } : {}),
     course: event.triathlon ? `${TRI_LABEL[event.triathlon.distance]}: ${courseText(event.triathlon)}` : null,
     becomes: event.goal === true
       ? { eventKind: event.kind, ...(event.triathlon ? { triathlon: { distance: event.triathlon.distance, ...(event.triathlon.basis === "stated" ? { swimM: event.triathlon.swimM, bikeKm: event.triathlon.bikeKm, runKm: event.triathlon.runKm } : {}) } } : {}) }

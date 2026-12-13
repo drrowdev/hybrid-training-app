@@ -19,7 +19,7 @@ export type TriathlonTell = { distance: TriDistance; swimM?: number; bikeKm?: nu
 
 /** Something the athlete tells the coach that changes what it plans for. */
 export type Tell =
-  | { kind: "add-event"; name: string; date: string; eventKind?: EventKind; priority?: EventPriority; distanceKm?: number; expectedHours?: number; target?: string; triathlon?: TriathlonTell; /** No race: a day they want to be ready by, which the plan builds towards and ends on. */ goal?: true; /** A goal's first day, a Monday, when they said it starts after something and not this week. */ from?: string }
+  | { kind: "add-event"; name: string; date: string; eventKind?: EventKind; priority?: EventPriority; distanceKm?: number; expectedHours?: number; target?: string; triathlon?: TriathlonTell; goal?: true; /** An ongoing goal's planning end, not a readiness deadline. */ horizon?: true; /** A goal's first day, a Monday, when they said it starts after something and not this week. */ from?: string }
   | { kind: "remove-event"; date: string }
   /** An event they have, changed where it stands: its name, its day or its priority, whichever they said. `label` is what the card calls it, set by the code and never read from words. */
   | { kind: "change-event"; date: string; name?: string; to?: string; priority?: EventPriority; label?: string }
@@ -258,6 +258,9 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     const eventKind = tell.eventKind ?? (tell.triathlon ? "triathlon" : undefined);
     // An event told on a day that has one takes its place, and is the same event when both are goals or both are races: it keeps its id and what the athlete chose for it, and a goal its start when the words give none.
     const replaced = events.find((event) => event["date"] === tell.date);
+    if (replaced && (tell.horizon === true || replaced["horizon"] === true) && (replaced["horizon"] !== tell.horizon || replaced["name"] !== name)) {
+      throw new TellError(`There is already an event or goal on ${tell.date}. Choose a different date.`);
+    }
     const kept = replaced !== undefined && (replaced["goal"] === true) === (tell.goal === true) ? replaced : undefined;
     const ids = new Set(events.map((event) => event["id"]));
     let id = eventIdFrom(`${today}|${name}|${tell.date}`);
@@ -265,7 +268,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     const from = tell.from ?? (tell.goal === true && typeof kept?.["from"] === "string" ? kept["from"] : undefined);
     const entry: Row = {
       id: kept ? kept["id"] : id, name, date: tell.date,
-      ...(eventKind ? { kind: eventKind } : {}), ...(tell.priority ? { priority: tell.priority } : {}), ...(tell.goal === true ? { goal: true } : {}), ...(from !== undefined ? { from } : {}),
+      ...(eventKind ? { kind: eventKind } : {}), ...(tell.priority ? { priority: tell.priority } : {}), ...(tell.goal === true ? { goal: true, ...(tell.horizon ? { horizon: true } : {}) } : {}), ...(from !== undefined ? { from } : {}),
       ...(kindOf({ ...(eventKind ? { kind: eventKind } : {}), name }) === "triathlon" ? triathlonFields(tell.triathlon, name) : {}),
       ...(distanceKm ? { distanceKm } : {}), ...(expectedHours ? { expectedHours } : {}), ...(tell.target?.trim() ? { target: tell.target.trim() } : {}),
       ...(kept?.["buildTo"] !== undefined ? { buildTo: kept["buildTo"] } : {}), ...(kept?.["buildToOn"] !== undefined ? { buildToOn: kept["buildToOn"] } : {}),

@@ -1,4 +1,4 @@
-import { addDaysToYmd } from "../dates";
+import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
 import { CoachConfigError } from "./config";
@@ -7,14 +7,14 @@ import { storedLedger, type CoachStore } from "./coach-store";
 import type { EarlierWords } from "./earlier";
 import { localDate, profileTimeZone, exportDay } from "./effort-facts";
 import { isRunId } from "./ids";
-import { watchRulesFromIntake } from "./intake";
+import { runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readChanges, readReply, type Considered } from "./reply";
 import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
 import { NO_MATCH, NO_MINUTES, NO_REPS, NO_WORKOUT } from "./reply-text";
 import type { CheckedLog } from "./workout-log";
-import { previewRecordOf, readingLines, tellLines, type PreviewRecord } from "./reply-view";
-import { FORM_KINDS, MAX_FORM_CHANGES, NOTE_MAX, type Tell } from "./tell";
+import { previewRecordOf, readingLines, tellLines, withDays, type PreviewRecord } from "./reply-view";
+import { FORM_KINDS, MAX_FORM_CHANGES, NOTE_MAX, WEEKLY_HOURS_RANGE, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
 import { reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
@@ -34,6 +34,10 @@ import { saveWorkout, type WorkoutWriter } from "./workout-save";
 import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 import type { DayLabel } from "@/components/coach/coach-view";
 import type { Ask } from "./week-run";
+import { athleteSkeleton } from "./athlete-skeleton";
+import { maxWeeklyMinutesFromIntake } from "./events";
+import { baselineFrom } from "./progression-skeleton";
+import { PHASE_LABEL, trainingTime } from "@/components/coach/coach-view";
 
 export type ReplyRequest = { status: number; body: { kind: string; [key: string]: unknown } };
 
@@ -110,17 +114,33 @@ export type SeenReading = { lines?: PreviewRecord["lines"]; preview?: PreviewRec
 export async function tellRequest(deps: ReplyDeps, body: unknown, options: { form?: boolean; seen?: SeenReading } = {}): Promise<ReplyRequest> {
   const started = Date.now();
   const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  const buildId = isRunId(input["buildId"]) ? input["buildId"] : null;
+  if (input["buildId"] !== undefined && !buildId) return reply(400, "invalid");
+  const draft = buildId ? await deps.replies.proposal(buildId) : null;
+  if (buildId && (!draft?.preview.build || draft.status !== "pending")) return reply(200, "build_stale");
+  const hours = input["weeklyHours"];
+  const weeks = input["weeks"];
+  if (draft && hours !== null && (typeof hours !== "number" || !Number.isFinite(hours) || hours < WEEKLY_HOURS_RANGE.min || hours > WEEKLY_HOURS_RANGE.max)) return reply(400, "build_hours");
+  if (draft && weeks !== undefined && (draft.preview.build?.weeks === undefined || typeof weeks !== "number" || !Number.isInteger(weeks) || weeks < 1 || weeks > 52)) return reply(400, "invalid");
+  const state = await deps.store.state();
+  if (!state) return reply(404, "no_coach");
+  if (!state.shared) return reply(200, "stopped", { reason: "not_shared" });
+  if (draft && (!state.roadmap || draft.basis !== basisOf(headOf(state.roadmap.roadmap).id, state.intake))) return reply(200, "build_stale");
   // A form gives the changes themselves, which are checked here as the model's are; what the athlete is shown of what they did is made of them, and is not what the browser says it is.
-  const formChanges = input["tells"] === undefined ? null : formTells(input["tells"]);
+  const formChanges = draft ? [
+    ...draft.tells.filter((tell) => tell.kind !== "weekly-hours" && tell.kind !== "clear-weekly-hours").map((tell): Tell =>
+      tell.kind === "add-event" && tell.horizon && typeof weeks === "number" && draft.preview.build?.weeks !== undefined
+        ? { ...tell, date: addDaysToYmd(tell.date, (weeks - draft.preview.build.weeks) * 7) } : tell),
+    ...(hours === null ? maxWeeklyMinutesFromIntake(state.intake) === undefined ? [] : [{ kind: "clear-weekly-hours" } as const]
+      : hours === draft.preview.build?.weeklyHours ? draft.tells.filter((tell) => tell.kind === "weekly-hours")
+      : [{ kind: "weekly-hours" as const, hours: Number(hours) }]),
+  ] : input["tells"] === undefined ? null : formTells(input["tells"]);
   if (input["tells"] !== undefined && formChanges === null) return reply(400, "invalid");
   const said = formChanges ? formChanges.flatMap((tell) => tellLines(tell, deps.day)).join("; ") : typeof input["text"] === "string" ? input["text"].trim() : "";
   if (said === "" || said.length > MAX_REPLY_CHARS) return reply(400, "invalid");
   const noteId = !formChanges && isRunId(input["noteId"]) ? input["noteId"] : null;
   const questionId = !formChanges && typeof input["questionId"] === "string" && QUESTION.test(input["questionId"]) ? input["questionId"] : null;
 
-  const state = await deps.store.state();
-  if (!state) return reply(404, "no_coach");
-  if (!state.shared) return reply(200, "stopped", { reason: "not_shared" });
   let config: AzureConfig;
   try {
     config = replyConfig(deps.env);
@@ -157,7 +177,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   // Whatever goes wrong in the reading, what the model was billed is kept: a reply paid for and then lost to an error has a cost and no result.
   let read: Awaited<ReturnType<typeof readReply>>;
   try {
-    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said, askRedraw }) : await readReply({ raw: exported.payload, state, said, answering: quote, ...(open ? { open } : {}), earlier, ask, askRedraw });
+    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said, askRedraw }) : await readReply({ raw: exported.payload, state, said, answering: quote, ...(open ? { open } : {}), earlier, ask, askRedraw, reviewGoals: true });
   } catch {
     await deps.replies.keepCost(billed).catch(() => undefined);
     return reply(200, "failed", { code: "error" });
@@ -176,7 +196,12 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   const { considered, unclear } = read;
   // The second call is counted even when nothing came of it, so that what was billed is what is kept.
   const costUsd = Math.max(read.costUsd, billed);
-  const kept = { text: said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says } : {}) };
+  if (draft && (!read.redraw || considered.refused.length > 0)) {
+    await deps.replies.keepCost(costUsd).catch(() => undefined);
+    return reply(200, "build_failed");
+  }
+  const kept = { text: draft ? "Build the plan" : said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says } : {}) };
+  const reviewGoal = !formChanges && considered.redraw && considered.taken.some((tell) => tell.kind === "add-event" && tell.goal);
 
   // A workout they say they did is read apart from what they changed, once, with what is left of the request. It changes nothing in the plan, and is saved only when they say so.
   let workout: LogRead | null = null;
@@ -245,10 +270,41 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         : await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "nothing", lines }));
     } else {
       const preview: PreviewRecord = previewRecordOf(considered, unclear, deps.day);
+      if (reviewGoal && (unclear.length > 0 || considered.refused.length > 0)) {
+        preview.title = "Before building the plan";
+        preview.blocked = "Resolve the details above first.";
+      } else if (reviewGoal) {
+        const inputs = athleteSkeleton(exported.payload, considered.told, { asOf: exportDay(exported.payload)!, externalRuns: runSourceFromIntake(considered.told) !== undefined });
+        const races = inputs.events.filter((event) => !event.goal);
+        preview.title = "What I’ll use to build the plan";
+        preview.blocked = null;
+        preview.lines = [
+          ...considered.taken.filter((tell) => tell.kind !== "weekly-hours" && tell.kind !== "clear-weekly-hours").flatMap((tell) => tell.kind === "add-event" && tell.horizon
+            ? [tell.from ? `${tell.name} from ${deps.day(tell.from)}` : tell.name] : tellLines(tell, deps.day)).map((text) => ({ tone: "ok" as const, text })),
+          ...races.map((race) => ({ tone: "ok" as const, text: `${race.name ?? "Event"} · ${deps.day(race.date)}` })),
+          ...inputs.sessionLimits.map((limit) => ({ tone: "ok" as const, text: tellLines({ kind: "session-limit", ...limit }, deps.day)[0]! })),
+          ...runScheduleFromIntake(considered.told).map((run) => ({ tone: "ok" as const, text: `Run · ${run.day}${run.kind ? ` · ${run.kind}` : ""}` })),
+          { tone: "ok", text: `Typical recent week: ${trainingTime(baselineFrom(inputs.recent).total)} logged (as of ${deps.day(exportDay(exported.payload)!)})` },
+        ];
+        const horizons = considered.taken.filter((tell) => tell.kind === "add-event" && tell.horizon);
+        const goal = horizons.length === 1 ? horizons[0] : undefined;
+        const weeks = goal && goal.kind === "add-event" ? Math.floor(daysBetweenYmd(goal.from ?? mondayOfYmd(exportDay(exported.payload)!), goal.date) / 7) + 1 : undefined;
+        const minutes = maxWeeklyMinutesFromIntake(considered.told);
+        preview.build = { weeklyHours: minutes === undefined ? null : minutes / 60, ...(weeks !== undefined ? { weeks } : {}) };
+      }
+      if (draft && read.redraw) {
+        preview.title = "Proposed training plan";
+        preview.phases = read.redraw.candidate.phases.map((phase) => ({
+          label: `${PHASE_LABEL[phase.role]} · ${deps.day(phase.from)}–${deps.day(phase.until)}`,
+          objective: withDays(phase.objective, deps.day),
+        }));
+        preview.fact = null;
+      }
       if (options.seen) options.seen.preview = preview;
       ({ statementId, proposalId } = await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "proposal", basis: considered.basis, tells: considered.taken, preview: { ...preview, lines: [...preview.lines, ...noWorkout] }, ...(read.redraw ? { redraw: read.redraw } : {}) }));
     }
     owed -= costUsd + withWorkout;
+    if (draft && proposalId) await deps.replies.decide(draft.id, "superseded").catch(() => false);
     if (checked) await keepCards(statementId);
     // Notes are kept as they were told, with no card to apply: the card stays, applied, with how to take it back. When that cannot be done it is left to apply, as any change is.
     if (proposalId && !options.form && keptAtOnce(considered)) await applyRequest(deps, { proposalId }).catch(() => undefined);
@@ -311,6 +367,7 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   const proposal = await deps.replies.proposal(id);
   if (!proposal) return reply(404, "gone");
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
+  if (proposal.preview.build) return reply(200, "blocked", { reason: "Build the plan first." });
 
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");

@@ -97,6 +97,13 @@ export type OutlineView = { bands: OutlineBandView[]; /** The kinds of week ther
 /** The weeks of a change: the next block as bars, and what lies beyond it as an outline. */
 export type AheadView = { weeks: AheadWeekView[]; legend: { modality: Modality; label: string }[]; outline: OutlineView | null };
 
+export function trainingTime(minutes: number): string {
+  const rounded = Math.round(minutes);
+  const hours = Math.floor(rounded / 60);
+  const rest = rounded % 60;
+  return hours === 0 ? `${rest} min` : rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
 /** The change from what the week was before, as it is written: +95, −40, ±0. */
 export function deltaOf(total: number, was: number | null): DeltaView | null {
   if (was === null) return null;
@@ -294,6 +301,8 @@ export type PreviewView = {
   /** Why the change cannot be applied, when it cannot. */
   blocked: string | null;
   ahead: AheadView | null;
+  build?: { weeklyHours: number | null; weeks?: number };
+  phases?: { label: string; objective: string }[];
   /** One figure worth stating, as a label and its value: "Week of 7 Dec", "445 → 295 min". */
   fact: { label: string; value: string } | null;
   status: "open" | "applied" | "undone" | "dismissed";
@@ -1141,6 +1150,9 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
   switch (answer["kind"]) {
     case "previewed":
     case "nothing": return { sent: true, notice: null };
+    case "build_stale": return warn("The season has changed. Ask for the plan again.");
+    case "build_hours": return warn("Enter 3 to 40 hours, or leave the limit blank.");
+    case "build_failed": return warn("Couldn't build the plan. Try again.");
     case "log": return { sent: true, notice: answer["already"] === true ? { tone: "plain", text: answer["status"] === "approved" ? "That workout is already saved." : "That workout is already above." } : null };
     case "stopped":
       if (answer["reason"] === "not_shared") return { sent: true, notice: null };

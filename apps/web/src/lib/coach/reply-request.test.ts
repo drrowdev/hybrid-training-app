@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { headOf } from "./accepted-roadmap";
+import { headOf, phasesFrom } from "./accepted-roadmap";
 import type { StoredNote } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
-import { eventIdOf } from "./events";
+import { eventIdOf, eventsFromIntake } from "./events";
 import { fakeClient } from "./fake-client";
 import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provider";
 import { basisOf, REDRAW_FAILED } from "./reply";
@@ -49,6 +49,56 @@ const shown = (body: unknown) => JSON.stringify(body);
 const idOf = (result: { body: unknown }): string => (result.body as { proposalId: string }).proposalId;
 
 describe("a reply to the coach", () => {
+  it("reviews an ongoing goal before building, and sends the edited horizon and weekly limit to the planner without saving them", async () => {
+    const { deps, ask, tables, replies } = await setup();
+    const before = JSON.stringify(tables["coach_state"]);
+    ask.mockResolvedValueOnce(answer(reading([{ kind: "add-event", name: "70.3 fitness", eventKind: "triathlon", triathlon: { distance: "half" }, goal: true, horizon: true, after: "2027-04-16" }])));
+    const draft = await tellRequest(deps, { text: "Build fitness toward a 70.3 after HYROX, without a race date." });
+    expect(draft.body.kind).toBe("previewed");
+    const draftId = idOf(draft);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(await replies.proposal(draftId)).toMatchObject({ preview: { build: { weeklyHours: null, weeks: 6 } }, tells: [{ date: "2027-05-30", from: "2027-04-19", goal: true, horizon: true }] });
+    expect((await applyRequest(deps, { proposalId: draftId })).body.kind).toBe("blocked");
+
+    const head = headOf(roadmap.roadmap);
+    const phase = phasesFrom(head.intents, head.facts.start).find((entry) => entry.role === "build")!;
+    const objective = "Add easy time on the bike after the race.";
+    expect((await tellRequest(deps, { buildId: draftId, weeklyHours: 8, weeks: 7 })).body.kind).toBe("build_failed");
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ id: "fitness", phases: [{ ...phase, id: "bike-build", from: "2027-06-07", until: "2027-06-13", objective }], tradeoffs: ["Build bike endurance after HYROX."] })));
+    const built = await tellRequest(deps, { buildId: draftId, weeklyHours: 8, weeks: 8 });
+    expect(built.body.kind).toBe("previewed");
+    expect(ask).toHaveBeenCalledTimes(2);
+    const call = ask.mock.calls[1]![1];
+    expect(call.system).toBe(ROADMAP_SYSTEM);
+    expect(JSON.stringify(call.prepared)).toContain('"limitMinutes":480');
+    const proposal = await replies.proposal(idOf(built));
+    expect(proposal?.preview.phases).toContainEqual(expect.objectContaining({ objective }));
+    expect(proposal?.tells).toContainEqual(expect.objectContaining({ date: "2027-06-13", from: "2027-04-19", horizon: true }));
+    expect((await replies.proposal(draftId))?.status).toBe("superseded");
+    expect(JSON.stringify(tables["coach_state"])).toBe(before);
+    expect((await applyRequest(deps, { proposalId: idOf(built) })).body.kind).toBe("applied");
+  });
+
+  it("keeps an existing race's default priority when an ongoing goal ends later", () => {
+    const race = { date: "2027-04-16", name: "Spring race", provenance: "reported" };
+    const goal = { date: "2027-05-30", name: "Bike endurance", goal: true, provenance: "reported" };
+    expect(eventsFromIntake(intakeOf([race, { ...goal, horizon: true }])).map((entry) => entry.priority)).toEqual(["A", "A"]);
+    expect(eventsFromIntake(intakeOf([race, goal])).map((entry) => entry.priority)).toEqual(["B", "A"]);
+  });
+
+  it("can remove a newly proposed limit before building and keeps assumptions available when the planner fails", async () => {
+    const { deps, ask, replies } = await setup();
+    ask.mockResolvedValueOnce(answer(reading([{ kind: "add-event", name: "Bike endurance", eventKind: "ride", goal: true }, { kind: "weekly-hours", hours: 6 }])));
+    const draft = await tellRequest(deps, { text: "Build bike endurance without a deadline. I have six hours per week." });
+    const draftId = idOf(draft);
+    expect((await replies.proposal(draftId))?.preview.build?.weeklyHours).toBe(6);
+    ask.mockResolvedValueOnce(answer("Not a roadmap."));
+    expect((await tellRequest(deps, { buildId: draftId, weeklyHours: null })).body.kind).toBe("build_failed");
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(ask.mock.calls[1]![1].prepared)).not.toContain('"limitMinutes":360');
+    expect((await replies.proposal(draftId))?.status).toBe("pending");
+  });
+
   it("is read into what it comes to and kept for the page, and the browser is told which proposal was made and nothing of what was said or read", async () => {
     const { deps, tables, ask } = await setup();
     const result = await tellRequest(deps, { text: `  ${SAID}  ` });

@@ -223,7 +223,7 @@ export function overviewOf(input: OverviewInput): OverviewModel {
   const verdict = verdictOf(trendWeeks, day);
   const standing = standingsOf(trendWeeks);
   const events = [...head.facts.events].sort((a, b) => a.date.localeCompare(b.date));
-  const upcoming = events.filter((event) => event.date >= today);
+  const upcoming = events.filter((event) => event.date >= today && !event.horizon);
   const nextEvent: TrainingEvent | undefined = upcoming.find((event) => event.priority !== "C") ?? upcoming[0];
   const eventAway = nextEvent ? daysBetweenYmd(today, nextEvent.date) : null;
 
@@ -277,7 +277,7 @@ export function overviewOf(input: OverviewInput): OverviewModel {
     const gap = daysBetweenYmd(today, race.date);
     return {
       id: race.id, name: race.name, date: race.date, dateLabel: race.dateLabel, month: monthOf(race.date), dayOfMonth: Number(race.date.slice(8, 10)),
-      away: gap >= 0 ? gap : null, priority: race.priority, goal: race.goal, lines,
+      away: gap >= 0 && !race.horizon ? gap : null, priority: race.priority, goal: race.goal, lines,
       keeps,
     };
   });
