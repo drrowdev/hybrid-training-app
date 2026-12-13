@@ -34,7 +34,7 @@ export type ThreadHandlers = {
   /** Absent where there are no changes to apply. */
   onApply?: (previewId: string, confirm?: WeekWriteConfirm) => void | Promise<void>;
   onBuild?: (previewId: string, hours: number | null, weeks?: number) => Promise<void>;
-  onRetry?: (previewId: string) => Promise<void>;
+  onRetry?: (previewId: string, revision?: string) => Promise<boolean | void>;
   onNotNow?: (previewId: string) => void;
   /** Absent where nothing can be put back. */
   onUndo?: (previewId: string) => void | Promise<void>;
@@ -131,7 +131,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "preview":
       return (
         <Row orb={{ state: "idle" }}>
-          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onBuild ? { onBuild: (hours: number | null, weeks?: number) => handlers.onBuild!(item.id, hours, weeks) } : {})} {...(handlers.onRetry ? { onRetry: () => handlers.onRetry!(item.id) } : {})} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} {...(handlers.onAnswerLine ? { onAnswer: handlers.onAnswerLine } : {})} />
+          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onBuild ? { onBuild: (hours: number | null, weeks?: number) => handlers.onBuild!(item.id, hours, weeks) } : {})} {...(handlers.onRetry ? { onRetry: (revision?: string) => handlers.onRetry!(item.id, revision) } : {})} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} {...(handlers.onAnswerLine ? { onAnswer: handlers.onAnswerLine } : {})} />
         </Row>
       );
     case "week":

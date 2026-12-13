@@ -165,12 +165,13 @@ export function CoachLive({ model, history }: { model: CoachPageModel; history?:
     if (outcome.sent) refresh();
   };
 
-  const retry = async (retryId: string): Promise<void> => {
+  const retry = async (retryId: string, revision?: string): Promise<boolean> => {
     setNotice(null);
-    const answer = await post("/api/coach/tell", { retryId });
+    const answer = await post("/api/coach/tell", { retryId, ...(revision ? { revision } : {}) });
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.sent) refresh();
+    return answer.status === 200 && typeof answer.body === "object" && answer.body !== null && "kind" in answer.body && answer.body.kind === "previewed";
   };
 
   const apply = async (proposalId: string, confirm?: WeekWriteConfirm): Promise<void> => {

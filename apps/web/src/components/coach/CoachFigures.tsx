@@ -72,7 +72,7 @@ export function AheadBars({ view, active, showWas = true, details = false }: { v
           </div>
           {details && shown ? <div className={styles.weekDetail}>
             <strong>Week of {shown.dateLabel} · {trainingTime(shown.total)}</strong>
-            {showWas && shown.was !== null && shown.was !== shown.total && <span>Previously {trainingTime(shown.was)}</span>}
+            {showWas && shown.was !== null && shown.was !== shown.total && <span>Same week in the prior plan: {trainingTime(shown.was)}</span>}
             <div className={styles.mods}>{shown.segments.map((segment) => (
               <span key={segment.modality} style={style({ "--c": modalityColour(segment.modality) })}><i />{segment.label} {trainingTime(segment.minutes)}</span>
             ))}</div>

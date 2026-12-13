@@ -116,9 +116,40 @@ describe("a reply to the coach", () => {
     const other = replyStore(client, client, "other");
     const foreign = await other.keep({ text: "private", noteId: null, questionId: null, quote: null, costUsd: 0, reading: "proposal", tells: [trip], basis: "x", preview: { title: "Private", blocked: null, ahead: null, fact: null, lines: [] } });
     expect((await tellRequest(deps, { retryId: foreign.proposalId })).body.kind).toBe("build_stale");
+    expect((await tellRequest(deps, { retryId: foreign.proposalId, revision: "Change the time limit." })).body.kind).toBe("build_stale");
     await replies.decide(idOf(first), "approved");
     expect((await tellRequest(deps, { retryId: idOf(first) })).body.kind).toBe("build_stale");
     expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("revises the selected goal's assumptions without saving them or discarding the draft on an unclear edit", async () => {
+    const { deps, ask, tables, replies } = await setup();
+    const before = JSON.stringify(tables["coach_state"]);
+    const request = "Build triathlon fitness after the April race in a 16-week block.";
+    const goal = { kind: "add-event", name: "Triathlon fitness", eventKind: "triathlon", triathlon: { distance: "half" }, goal: true, horizon: true, after: "2027-04-16", weeks: 16 };
+    ask.mockResolvedValueOnce(answer(reading([goal])));
+    const original = await tellRequest(deps, { text: request });
+    const retryId = idOf(original);
+    const draft = await replies.proposal(retryId);
+    expect((await tellRequest(deps, { retryId, revision: " " })).status).toBe(400);
+    ask.mockResolvedValueOnce(answer(reading([], ["Which limit should I change?"])));
+    expect((await tellRequest(deps, { retryId, revision: "Change the limit." })).body.kind).toBe("nothing");
+    expect(await replies.proposal(retryId)).toEqual(draft);
+
+    const revision = "Keep the block length. Set a nine-hour weekly limit.";
+    ask.mockResolvedValueOnce(answer(reading([goal, { kind: "weekly-hours", hours: 9 }])));
+    const updated = await tellRequest(deps, { retryId, revision });
+    expect(updated.body.kind).toBe("previewed");
+    expect(JSON.parse(ask.mock.calls.at(-1)![1].prepared.body).brief.training).toMatchObject({ said: revision, revising: { request, changes: draft!.tells } });
+    expect(await replies.proposal(idOf(updated))).toMatchObject({ status: "pending", priorRequest: request, preview: { build: { weeks: 16, weeklyHours: 9 } }, tells: [draft!.tells[0], { kind: "weekly-hours", hours: 9 }] });
+    expect((await replies.proposal(retryId))?.status).toBe("superseded");
+    ask.mockResolvedValueOnce(answer("not a plan"));
+    expect((await tellRequest(deps, { buildId: idOf(updated), weeklyHours: 9, weeks: 16 })).body.kind).toBe("build_failed");
+    const building = JSON.parse(ask.mock.calls.at(-1)![1].prepared.body).brief.training.roadmap.revising;
+    expect(building.athleteSaid).toContain(request);
+    expect(building.athleteSaid).toContain(revision);
+    expect((await replies.proposal(idOf(updated)))?.status).toBe("pending");
+    expect(JSON.stringify(tables["coach_state"])).toBe(before);
   });
 
   it("reviews an ongoing goal before building, and sends the edited horizon and weekly limit to the planner without saving them", async () => {

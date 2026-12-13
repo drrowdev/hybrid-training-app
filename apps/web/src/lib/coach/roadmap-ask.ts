@@ -74,7 +74,7 @@ export type RoadmapBriefInput = {
    * Present when the coach is asked to change a roadmap it proposed before: the phases of it that are still to come, what the athlete did against it, and why it is asked,
    * in the words it was given.
    */
-  revising?: { current: readonly PhaseIntent[]; lived: LivedAccount | null; because?: Because; earlierTradeoffs?: readonly string[] };
+  revising?: { current: readonly PhaseIntent[]; lived: LivedAccount | null; because?: Because; earlierTradeoffs?: readonly string[]; previousProposal?: RoadmapCandidate["phases"] };
 };
 
 /** The facts the roadmap is written from, each with where it comes from. */
@@ -110,6 +110,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
             ...(input.revising.lived && input.revising.lived.weeks.length > 0 ? { lived: livedForBrief(input.revising.lived) } : {}),
             ...(input.revising.because?.athleteSaid ? { athleteSaid: input.revising.because.athleteSaid } : {}),
             ...(input.revising.because?.coachSuggested ? { coachSuggested: input.revising.because.coachSuggested } : {}),
+            ...(input.revising.previousProposal ? { previousProposal: input.revising.previousProposal } : {}),
             ...(input.revising.earlierTradeoffs && input.revising.earlierTradeoffs.length > 0 ? { yourEarlierTradeoffs: input.revising.earlierTradeoffs } : {}),
           },
         } : {}),

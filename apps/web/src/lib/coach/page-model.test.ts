@@ -295,6 +295,11 @@ describe("what the athlete has written since the newest note", () => {
       if (items[0]?.kind === "preview") expect(items[0].preview.retry).toBe(over.status === "superseded" ? undefined : true);
     }
     expect(after(page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { basis: null }))[0]).toMatchObject({ kind: "preview", preview: { status: "stale", retry: true } });
+    const stale = proposal("a", { status: "stale" });
+    const updated = proposal("b", { replaces: stale.id });
+    const original = after(page({ replies: [reply("a"), reply("b")], proposals: [stale, updated], nothings: [] })).find((item) => item.id === stale.id);
+    expect(original).toMatchObject({ kind: "preview", preview: { status: "stale" } });
+    if (original?.kind === "preview") expect(original.preview.retry).toBeUndefined();
   });
 
   it("says in a line why nothing changes, and that nothing does when there is no reason to give", () => {
@@ -396,6 +401,9 @@ describe("a change the coach proposed in its note", () => {
     const replaced = page([season({ status: "superseded" })]).thread.at(-1);
     expect(replaced).toMatchObject({ kind: "preview", preview: { status: "stale" } });
     if (replaced?.kind === "preview") expect(replaced.preview.retry).toBeUndefined();
+    const stale = page([season({ status: "stale" }), season({ id: "s2", replaces: "s1" })]).thread.find((item) => item.id === "s1");
+    expect(stale).toMatchObject({ kind: "preview", preview: { status: "stale" } });
+    if (stale?.kind === "preview") expect(stale.preview.retry).toBeUndefined();
   });
 
   it("is under the note it answers, and below what the athlete wrote since", () => {

@@ -287,12 +287,14 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
             phases: [{ label: "Recover", objective: "Keep the rides easy while you recover." }, { label: "Build", objective: "Add time on the bike before adding harder efforts." }],
           } }] }));
         },
-        onRetry: async (proposalId) => {
+        onRetry: async (proposalId, revision) => {
+          if (revision) sessionStorage.setItem("coach-preview-revision", JSON.stringify({ proposalId, revision }));
           await new Promise((resolve) => later(400, () => resolve(null)));
           setState((s) => ({ ...s, items: [
             { kind: "preview", id: "updated-fitness", preview: { ...goalPreview(true), title: "Updated training plan" } },
             ...s.items.map((item) => item.kind === "preview" && item.id === proposalId ? { ...item, preview: { ...item.preview, retry: undefined, blocked: "A newer proposal replaces this one." } } : item),
           ] }));
+          return true;
         },
         onNotNow: (previewId) => (previewId === "swim-offer" ? setState((s) => ({ ...s, items: s.items.filter((item) => item.id !== previewId) })) : setPreview(previewId, "dismissed")),
         onUndo: undo,
