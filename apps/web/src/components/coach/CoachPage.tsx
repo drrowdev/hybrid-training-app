@@ -55,6 +55,7 @@ export type CoachPageProps = {
   enabled: boolean;
   /** The week can be laid out: the button for it is shown. */
   canPlan?: boolean;
+  planWeekLabel?: string;
   /** The athlete accepted a layout of the week already: laying it out is asking again. */
   planAgain?: boolean;
   history?: { earlier: string | null; older: boolean; failed: boolean };
@@ -62,7 +63,7 @@ export type CoachPageProps = {
 };
 
 /** The coach page: who it is and what it is doing, the conversation, the Coach view, and the field to write in. It shows what it is given and holds only what the athlete is typing and the section of the Coach view that is open. */
-export function CoachPage({ status, writing, planning = false, thread, overview, enabled, canPlan = false, planAgain = false, history, handlers }: CoachPageProps): ReactElement {
+export function CoachPage({ status, writing, planning = false, thread, overview, enabled, canPlan = false, planWeekLabel, planAgain = false, history, handlers }: CoachPageProps): ReactElement {
   const reduced = useReducedMotion();
   const [quote, setQuote] = useState<{ questionId: string | null; text: string } | null>(null);
   const [focusKey, setFocusKey] = useState(0);
@@ -109,11 +110,9 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
               <button type="button" className={`cp-btn ${styles.plan}`} data-testid="coach-plan" onClick={handlers.onPlan} disabled={planning || writing}>
                 {planning ? (
                   <><span className={styles.spinSoft} aria-hidden />Planning</>
-                ) : planAgain ? (
-                  <><span className={styles.long}>Plan this week again</span><span className={styles.short}>Plan again</span></>
-                ) : (
-                  <><span className={styles.long}>Plan this week</span><span className={styles.short}>Plan week</span></>
-                )}
+                ) : planWeekLabel ? (
+                  planAgain ? `Replan week of ${planWeekLabel}` : `Plan week of ${planWeekLabel}`
+                ) : planAgain ? "Plan week again" : "Plan weekly workouts"}
               </button>
             )}
             <button type="button" className={`cp-btn primary ${styles.write}`} data-testid="coach-write" onClick={handlers.onWrite} disabled={writing || planning}>

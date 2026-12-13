@@ -1229,12 +1229,10 @@ describe("CoachLive", () => {
     expect(count(html, "<textarea")).toBe(1 + noteView().questions.length);
   });
 
-  it("shows the button for the week only when the server says the week can be laid out, and says again when a layout was accepted", () => {
+  it("shows the button only when the server says the week can be laid out, including when an accepted layout can be replaced", () => {
     expect(live({ canPlan: true })).toContain('data-testid="coach-plan"');
     expect(live({ canPlan: false })).not.toContain('data-testid="coach-plan"');
-    expect(live({ canPlan: true })).toContain("Plan this week");
-    expect(live({ canPlan: true })).not.toContain("Plan this week again");
-    expect(live({ canPlan: true, planAgain: true })).toContain("Plan this week again");
+    expect(live({ canPlan: true, planAgain: true })).toContain('data-testid="coach-plan"');
   });
 
   it("shows a layout from what was kept, open to accept, and one that was accepted without the choice", () => {

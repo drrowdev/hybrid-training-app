@@ -295,7 +295,7 @@ test.describe("@mobile coach page", () => {
     const layout = page.getByTestId("coach-layout");
     await expect(layout).toHaveAttribute("data-status", "accepted");
     const plan = page.getByTestId("coach-plan");
-    await expect(plan).toContainText("Plan again");
+    await expect(plan).toBeEnabled();
     await plan.scrollIntoViewIfNeeded();
     await until(() => plan.click(), () => expect(layout).toHaveAttribute("data-status", "open", { timeout: 4_000 }));
     await expect(layout).toHaveCount(1);

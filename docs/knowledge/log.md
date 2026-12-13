@@ -6890,3 +6890,7 @@ The Today teaser now uses saved answers to the displayed note, including both si
 ## [2026-12-13] fix | Continue planning after recording preferences
 
 Existing calendar priorities carry forward into a new goal review. A delegated duration goes into the editable block length, not just the coach's reply. When a decision is missing, the question appears outside the applied note, and the recent reply context carries the original brief into the answer. See [ADR 0096](../adr/0096-the-coach-inside-the-application.md#the-reply).
+
+## [2026-12-13] copy | Name the roadmap week in the planning action
+
+The Coach action drafts workouts for the active roadmap's current planning week, which may be underway or upcoming. The button names the date instead of implying a calendar week or a season week number. If planning may first move the roadmap to another week, the button leaves the date to the preview. Planning behavior is unchanged.
