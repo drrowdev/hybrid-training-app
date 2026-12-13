@@ -266,6 +266,20 @@ describe("what the athlete has written since the newest note", () => {
     expect(after(model).map((item) => item.id)).toEqual(["p-b", "reply-b"]);
   });
 
+  it("shows the coach's question separately from the notes it applied", () => {
+    const text = "When are you back from holiday?";
+    const items = after(page({
+      replies: [reply("a")],
+      proposals: [proposal("a", { status: "approved", preview: { ...preview, lines: [...preview.lines, { tone: "ask", text }] } })],
+      nothings: [],
+    }));
+    expect(items).toMatchObject([
+      { kind: "notice", coach: true, text },
+      { kind: "preview", preview: { status: "applied", lines: preview.lines } },
+      { kind: "athlete" },
+    ]);
+  });
+
   it("is a change still to be decided only while the plan is what it was worked out from, and applied or dismissed once it was", () => {
     const status = (over: Partial<StoredProposal>) => (after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] }))[0] as { preview: { status: string } }).preview.status;
     expect(status({})).toBe("open");

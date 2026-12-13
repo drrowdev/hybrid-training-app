@@ -268,7 +268,12 @@ export function conversationGroups(conversation: Conversation, basis: string | n
     const answer = (conversation.says ?? []).filter((entry) => entry.statementId === reply.id).map((entry): ThreadItem => ({ kind: "notice", id: `says-${entry.id}`, tone: "plain", text: withDays(entry.text, labels.day), coach: true }));
     const group = (came: ThreadItem[]) => ({ at: reply.recordedAt, items: [...came, ...answer, said] });
     if (proposal) {
-      if (proposal.status === "approved") return group([{ kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) }, ...workout]);
+      if (proposal.status === "approved") {
+        const questions = proposal.preview.lines.flatMap((line, i): ThreadItem[] => line.tone === "ask"
+          ? [{ kind: "notice", id: `${proposal.id}-ask-${i}`, tone: "plain", text: line.text, coach: true }] : []);
+        const record = { ...proposal.preview, lines: proposal.preview.lines.filter((line) => line.tone !== "ask") };
+        return group([...questions, { kind: "preview", id: proposal.id, preview: appliedView(record, proposal.id, labels.day, undos) }, ...workout]);
+      }
       if (proposal.status === "rejected") return group([{ kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout]);
       return group([{ kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, proposal.status !== "superseded") }, ...workout]);
     }

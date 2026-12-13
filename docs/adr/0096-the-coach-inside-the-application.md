@@ -104,6 +104,8 @@ A goal discussed in chat goes through two decisions: review the planning inputs,
 
 An ongoing fitness goal has a block end, not a readiness deadline. Its end does not trigger a taper, test, or countdown. An explicit readiness date or race keeps its meaning.
 
+Saving a preference does not answer a request for a plan. The interpreter carries existing calendar priorities into the review unless the athlete changes them, and puts a delegated duration into the editable block length. If a decision is still needed, the coach asks it separately from any applied notes. The next reply can resolve the original request using the recent conversation window (three messages within 12 hours); this is not a persistent pending-plan queue.
+
 **No new table.** A reply reuses `coach_memory` and `coach_proposals` (ADR 0088, migration 0171), written with the athlete's
 own client under the policies that already exist. The words are a `statement` (topic `reply`); a reading that changes
 nothing is an `observation` (`reply-reading`); the cost is an `action` (`model-call`); a change to confirm is a
