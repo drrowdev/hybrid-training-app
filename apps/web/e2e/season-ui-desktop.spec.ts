@@ -308,7 +308,7 @@ test.describe("@desktop season page", () => {
     expect(await sentBy(page)).toEqual([{ kind: "clear-run-schedule" }]);
 
     await page.goto(PREVIEW);
-    await until(() => details(page).getByRole("button", { name: /Change mobility/ }).click(), () => expect(details(page).getByRole("form", { name: "Regular session" })).toBeVisible({ timeout: 1_000 }));
+    await until(() => details(page).getByRole("button", { name: /Change classes/ }).click(), () => expect(details(page).getByRole("form", { name: "Regular session" })).toBeVisible({ timeout: 1_000 }));
     const session = details(page).getByRole("form", { name: "Regular session" });
     await expect(session.getByRole("button", { name: "Same every week" })).toHaveAttribute("aria-pressed", "true");
     await session.getByLabel("Minutes a week").fill("60");

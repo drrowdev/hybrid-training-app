@@ -54,7 +54,7 @@ test.describe("@mobile season page", () => {
   test("the forms open inside the card, fit the width and every control in them meets the touch floor", async ({ page }) => {
     await page.goto(PREVIEW);
     const details = page.getByTestId("season-details");
-    for (const [open, form] of [["Change pool", "Pool"], ["Change strokes", "Swimming"], ["Add a race", "Race"], ["Add days away", "Days away"], ["Add a session limit", "Session length"], ["Change runs", "Runs"], ["Change mobility", "Regular session"], ["Change gymnastics", "Class"], ["Add a sport", "Sport"], ["Change basics", "About you"], ["Change left knee strain", "Injury"], ["Add a note", "Note"]] as const) {
+    for (const [open, form] of [["Change pool", "Pool"], ["Change strokes", "Swimming"], ["Add a race", "Race"], ["Add days away", "Days away"], ["Add a session limit", "Session length"], ["Change runs", "Runs"], ["Change classes", "Regular session"], ["Change gymnastics", "Class"], ["Add a sport", "Sport"], ["Change basics", "About you"], ["Change left knee strain", "Injury"], ["Add a note", "Note"]] as const) {
       await page.goto(PREVIEW);
       const trigger = details.getByRole("button", { name: open });
       await trigger.scrollIntoViewIfNeeded();
