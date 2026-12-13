@@ -124,12 +124,19 @@ describe("a reply to the coach", () => {
   it("reviews an ongoing goal before building, and sends the edited horizon and weekly limit to the planner without saving them", async () => {
     const { deps, ask, tables, replies } = await setup();
     const before = JSON.stringify(tables["coach_state"]);
-    ask.mockResolvedValueOnce(answer(reading([{ kind: "add-event", name: "70.3 fitness", eventKind: "triathlon", triathlon: { distance: "half" }, goal: true, horizon: true, after: "2027-04-16" }])));
-    const draft = await tellRequest(deps, { text: "Build fitness toward a 70.3 after HYROX, without a race date." });
+    const preference = "I want two full-body strength sessions a week.";
+    ask.mockResolvedValueOnce(answer(reading([
+      { kind: "add-event", name: "70.3 fitness", eventKind: "triathlon", triathlon: { distance: "half" }, goal: true, horizon: true, after: "2027-04-16", weeks: 16 },
+      { kind: "note", text: preference },
+    ])));
+    const draft = await tellRequest(deps, { text: `Build fitness toward a 70.3 after HYROX, without a race date. You choose the block length. ${preference}` });
     expect(draft.body.kind).toBe("previewed");
     const draftId = idOf(draft);
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(await replies.proposal(draftId)).toMatchObject({ preview: { build: { weeklyHours: null, weeks: 6 } }, tells: [{ date: "2027-05-30", from: "2027-04-19", goal: true, horizon: true }] });
+    expect(await replies.proposal(draftId)).toMatchObject({
+      preview: { build: { weeklyHours: null, weeks: 16 }, lines: expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining(preference) })]) },
+      tells: [{ date: "2027-08-08", from: "2027-04-19", goal: true, horizon: true }, { kind: "note", text: preference }],
+    });
     expect((await applyRequest(deps, { proposalId: draftId })).body.kind).toBe("blocked");
 
     const head = headOf(roadmap.roadmap);
@@ -143,12 +150,49 @@ describe("a reply to the coach", () => {
     const call = ask.mock.calls[1]![1];
     expect(call.system).toBe(ROADMAP_SYSTEM);
     expect(JSON.stringify(call.prepared)).toContain('"limitMinutes":480');
+    expect(call.prepared.body).toContain(preference);
+    expect(JSON.parse(call.prepared.body).brief.training.roadmap.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ goal: true, horizon: true, startsOn: "2027-04-19", date: "2027-06-13" }),
+      ...eventsFromIntake(intake).filter((event) => !event.goal).map(({ date, priority }) => expect.objectContaining({ date, priority })),
+    ]));
     const proposal = await replies.proposal(idOf(built));
     expect(proposal?.preview.phases).toContainEqual(expect.objectContaining({ objective }));
     expect(proposal?.tells).toContainEqual(expect.objectContaining({ date: "2027-06-13", from: "2027-04-19", horizon: true }));
     expect((await replies.proposal(draftId))?.status).toBe("superseded");
     expect(JSON.stringify(tables["coach_state"])).toBe(before);
     expect((await applyRequest(deps, { proposalId: idOf(built) })).body.kind).toBe("applied");
+  });
+
+  it("keeps a preference while awaiting a missing decision and carries the original brief into the reply", async () => {
+    const { deps, ask, replies, store, tables } = await setup();
+    const text = "Make me a cycling endurance plan once I'm back from holiday. Pick a length. I can use an indoor trainer.";
+    const preference = "I can use an indoor trainer.";
+    const question = "When are you back from holiday?";
+    const recommendation = "I'd suggest a 10-week block, assuming your recent training time stays steady.";
+    const clocked = { ...deps, now: () => new Date("2026-12-01T06:00:00Z") };
+    const races = eventsFromIntake((await store.state())!.intake);
+
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [{ kind: "note", text: preference }], unclear: [question], reply: recommendation })));
+    const saved = await tellRequest(clocked, { text });
+    expect(await replies.proposal(idOf(saved))).toMatchObject({ status: "approved", tells: [{ kind: "note", text: preference }] });
+    const state = (await store.state())!;
+    expect(eventsFromIntake(state.intake)).toEqual(races);
+    for (const row of tables["coach_memory"]!) row["recorded_at"] = "2026-12-01T05:00:00.000Z";
+    tables["coach_proposals"]![0]!["created_at"] = "2026-12-01T05:00:00.000Z";
+
+    const goal = { kind: "add-event", name: "Cycling endurance", eventKind: "ride", goal: true, horizon: true, after: "2027-04-18", weeks: 10 };
+    ask.mockResolvedValueOnce(answer(reading([goal])));
+    const draft = await tellRequest(clocked, { text: "April 18, 2027." });
+    const { brief } = JSON.parse(ask.mock.calls[1]![1].prepared.body);
+    expect(brief.training.earlier).toEqual([{ on: expect.any(String), said: text, coachAsked: [question], coachAnswered: recommendation }]);
+    expect(ask.mock.calls[1]![1].prepared.body).toContain(preference);
+    expect(await replies.proposal(idOf(draft))).toMatchObject({
+      status: "pending",
+      basis: basisOf(headOf(state.roadmap!.roadmap).id, state.intake),
+      tells: [{ kind: goal.kind, name: goal.name, from: "2027-04-19", date: "2027-06-27" }],
+      preview: { build: { weeks: 10 } },
+    });
+    expect((await store.state())!.intake).toEqual(state.intake);
   });
 
   it("keeps an existing race's default priority when an ongoing goal ends later", () => {

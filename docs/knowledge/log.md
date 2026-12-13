@@ -6886,3 +6886,7 @@ The Coach view printed a total only above the last complete week's bar, while sh
 ## [2026-12-13] fix | Count only open coach questions on Today
 
 The Today teaser now uses saved answers to the displayed note, including both single replies and grouped check-ins. It keeps the note summary and removes the question badge once every question is answered.
+
+## [2026-12-13] fix | Continue planning after recording preferences
+
+Existing calendar priorities carry forward into a new goal review. A delegated duration goes into the editable block length, not just the coach's reply. When a decision is missing, the question appears outside the applied note, and the recent reply context carries the original brief into the answer. See [ADR 0096](../adr/0096-the-coach-inside-the-application.md#the-reply).

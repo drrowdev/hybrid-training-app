@@ -48,12 +48,12 @@ describe("what the interpreter asks the athlete", () => {
     expect(TELL_SYSTEM).toMatch(/the questions in the context are not yours to ask/);
   });
 
-  it("is told that a goal is trained for from this week unless they said it starts after something, to ask how it sits with the events on the calendar before it adds one, and never to put it after an event they did not say it follows or take one off unless they said to", () => {
+  it("is told to preserve the goal start and existing calendar unless the athlete requested a change", () => {
     expect(TELL_SYSTEM).toMatch(/A goal is trained for from this week, unless they said it starts after something/);
     expect(TELL_SYSTEM).toMatch(/give after \(YYYY-MM-DD\), the last day before it starts/);
     expect(TELL_SYSTEM).toMatch(/A goal that starts later is a goal with after, never a note/);
-    expect(TELL_SYSTEM).toMatch(/how the goal sits with them, leave the goal out and put one short question under unclear that names those events with their dates/);
-    expect(TELL_SYSTEM).toMatch(/never put the goal after an event they did not say it follows, and never take an event off the calendar, unless they said to/);
+    expect(TELL_SYSTEM).toMatch(/Keep existing events and priorities unless the athlete asked to change them, and plan alongside them/);
+    expect(TELL_SYSTEM).toMatch(/Their presence alone does not require a question/);
     expect(TELL_SYSTEM).toMatch(/never a length chosen to put it after an event they did not say it follows/);
   });
 });
@@ -73,9 +73,10 @@ describe("what the interpreter is given of what was said before", () => {
     expect((brief.training as { earlier: unknown }).earlier).toEqual([{ on: "2026-11-30", said: "squat, bench", coachAsked: ["Did you do these?", "What weights?"] }, { on: "2026-12-01", said: "my knee hurts" }]);
   });
 
-  it("tells the interpreter to read an answer with the words it answers, to take changes from the new words only, and to ignore earlier words otherwise", () => {
-    expect(TELL_SYSTEM).toMatch(/read it together with the earlier words it answers, and a change is only what the words they say now hold/);
-    expect(TELL_SYSTEM).toMatch(/When what they say now is about something else, ignore earlier/);
+  it("tells the interpreter to resolve the original request without repeating unrelated changes", () => {
+    expect(TELL_SYSTEM).toMatch(/Give the change that needed the answer once its details are clear/);
+    expect(TELL_SYSTEM).toMatch(/Do not repeat notes already saved or other changes already proposed/);
+    expect(TELL_SYSTEM).toMatch(/Do not revive resolved requests or use earlier words for unrelated messages/);
   });
 
   it("holds a question the coach has open apart from the one an answer answers, and is the same brief without it", () => {
