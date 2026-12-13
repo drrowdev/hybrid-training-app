@@ -44,7 +44,7 @@ describe("the Coach view", () => {
     expect(stopped.garmin).toContain("Garmin hasn't synced since 21 Nov");
     // The days after the record's end are not days of doing nothing.
     expect(stopped.now.week[0]!.pills.map((pill) => pill.state)).toEqual(["unknown"]);
-    expect(synced.now.week[0]!.pills.map((pill) => pill.state)).toEqual(["done"]);
+    expect(synced.now.week[0]!.pills.map((pill) => [pill.sport, pill.state])).toEqual([["strength", "done"], ["bike", "done"]]);
     expect(stopped.now.matrix.rows[0]!.cells.at(-1)!.dots).toEqual(["unknown"]);
   });
 
