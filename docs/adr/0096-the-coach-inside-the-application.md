@@ -110,18 +110,22 @@ nothing is an `observation` (`reply-reading`); the cost is an `action` (`model-c
 `coach_proposals` row holding the tells, what was shown, and the basis it was worked out against. `coach_state` is written
 only by the server, and only if its `updated_at` is still the one that was read.
 
-**The model reads the words; code applies them.** `POST /api/coach/tell` checks the text (at most 1,000 characters) and
+**The model reads the words; code applies them.** `POST /api/coach/tell` checks the text (at most 2,000 characters) and
 that a quoted question is one in the stored note, reads it with the routine tier into the closed set of tells
 (`tell-interpret.ts`), and applies each in code: the intake changes (`intake`), or the roadmap gets a revision from
 `patchRoadmap` against the skeleton before and after (`revision`), or the reply is `none` or `blocked`. The browser is
 told only that there is a preview, nothing, a stop or a failure, and reads the preview from where it is kept. An answer
-that explains what happened is kept as a note with the weeks it is about; an answer that explains nothing changes nothing.
+that explains what happened stays in the conversation with its week. Only information relevant to current or upcoming planning, or explicitly requested memory, belongs in intake; a past absence or one-off choice is not a standing preference. Typed changes carry dates where applicable.
 Replies are sent without the health tier (`granted: false`).
+
+**One check-in, one submission.** Weekly questions have answer fields and one send action. The server verifies each question against the athlete's stored note, interprets the answers together in one call, and saves one statement with the individual question/answer associations in its JSON data. Failed sends retain the fields. Both legacy single answers and grouped answers feed the next weekly review and mark questions answered independently of conversation pagination. The question guidance now starts from a missing planning decision, not a ranked list of modality gaps: small time differences, routine attendance and excluded activities do not justify questions on their own. No numeric cutoff or athlete-specific text filter decides relevance.
 
 **Apply re-derives.** `POST /api/coach/apply` takes only the proposal id, re-reads the tells from the stored row, derives
 them again against the current state, and writes intake and roadmap together in one conditional update. A proposal whose
 basis (the head revision plus a hash of the canonical intake; jsonb reorders keys) is no longer the current one is marked
-stale and the page says "The plan has changed since. Send it again." A write that loses to another one (a second tab applying the same change) is not decided, so the other's approval stands. Not now rejects it.
+stale. Its saved preview and original message remain readable, with no Apply control. Review again uses the saved tells and request against current context, or regenerates a note's season suggestion as a coach suggestion, not an athlete instruction. A failed regeneration leaves the old proposal intact. A replacement is offered for review rather than applied. Replaced proposals remain read-only. A write that loses to another one (a second tab applying the same change) is not decided, so the other's approval stands. Not now rejects it.
+
+**History survives weekly notes.** Chat is no longer restricted to messages written after the newest note. Twenty messages at a time are read with their associated results by statement ID; earlier pages use a timestamp-and-ID cursor, including ties. Form-only changes do not crowd chat out of a page. An unreadable history is reported rather than silently presented as empty. A season proposal from an older note is still shown; this does not restore text that an earlier version never saved.
 
 **An event that moved, was added or was dropped.** A reply that adds, removes or moves an event, or says what to build towards,
 cannot be carried by the season as it is. The reading is worked out as before, and then the coach is asked once to draw the season
@@ -157,8 +161,8 @@ before. Checked on the owner's record and head: the same note that gave the card
 
 **Held back, with the reason said.** A reply is not worked out against a season that a week has gone by since: a real run showed the
 carry-forward mixing into the preview (400 to 495 minutes), so once a week of the season is over, which is when its note
-can be written, the reply stops with "A week has gone by since the last note. Write this week's note first." before the
-model is asked, and the words stay in the field. Until then, through the first week of the season, a reply is worked out
+can be written, a plan-affecting reading is kept with its original words and tells but blocked until that note is written.
+It can then be reviewed again without reconstructing the request. Record-only answers remain readable and do not require a plan change. Until then, through the first week of the season, a reply is worked out
 against the season's own weeks from where it starts; a first version held replies whenever the next Monday was later than the
 season's start, which was every day of that week. An athlete with too little recorded training is told so rather than
 crashing the skeleton.

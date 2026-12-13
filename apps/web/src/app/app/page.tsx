@@ -70,6 +70,7 @@ import { coachSummary } from "@/lib/coach/coach-server";
 import { garminLine, readGarminHealth } from "@/lib/coach/garmin-health";
 import { coachLabels } from "@/lib/coach/labels";
 import { teaserOf } from "@/lib/coach/page-model";
+import { replyStore } from "@/lib/coach/reply-store";
 import { loadWeekWatch } from "@/lib/today/week-watch";
 
 export default async function TodayPage() {
@@ -553,7 +554,14 @@ export default async function TodayPage() {
   let promptPlacement = selectedPrompt?.placement;
   if (!selectedPrompt) {
     const coach = await coachSummary(userId);
-    const teaser = coach ? teaserOf({ run: coach.latest, seen: (await readCoachCookies()).seen, today: todayIso, labels: coachLabels(profile), health: garminHealth }) : null;
+    const run = coach?.latest;
+    const teaser = run ? await Promise.all([
+      readCoachCookies(),
+      run.note.questions.length > 0 ? replyStore(supabase, supabase, userId).answered(run.id).catch(() => {
+        console.error(JSON.stringify({ event: "coach_answers_read_failed", surface: "today" }));
+        return null;
+      }) : [],
+    ]).then(([{ seen }, answered]) => teaserOf({ run, seen, today: todayIso, labels: coachLabels(profile), health: garminHealth, answered })) : null;
     if (teaser) {
       prompt = <CoachTeaser {...teaser} />;
       promptPlacement = "after-workouts";

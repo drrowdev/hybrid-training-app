@@ -94,7 +94,8 @@ export type StoredSwimPlan = {
 /** A swimming proposal: a plan to accept, or the questions the coach asked instead because it cannot choose a plan without the answers. */
 export type StoredSwimProposal = { id: string; createdAt: string; status: ProposalStatus; basis: string; ask: string[]; plan: StoredSwimPlan | null };
 
-export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
+export type NoteAnswer = { questionId: string; text: string };
+export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; answers?: NoteAnswer[]; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
 export type StoredProposal = {
   id: string; statementId: string | null; createdAt: string; status: ProposalStatus; basis: string; tells: Tell[]; preview: PreviewRecord;
   /** The season the coach drew again for the events the reply changed, which applying it works out again against the season as it stands. */
@@ -161,6 +162,7 @@ export type KeptReply = {
   text: string;
   noteId: string | null;
   questionId: string | null;
+  answers?: NoteAnswer[];
   quote: string | null;
   costUsd: number;
   /** Made with a form in the Coach view and applied there. */
@@ -174,6 +176,14 @@ export type KeptReply = {
 );
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
+
+function statementOf(row: unknown): StoredReply | null {
+  if (!isRow(row) || !isRow(row["data"]) || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string") return null;
+  const kept = row["data"];
+  const said = text(kept["text"]);
+  const answers = Array.isArray(kept["answers"]) ? kept["answers"].flatMap((answer): NoteAnswer[] => isRow(answer) && typeof answer["questionId"] === "string" && typeof answer["text"] === "string" ? [{ questionId: answer["questionId"], text: answer["text"] }] : []) : [];
+  return said ? { id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]), ...(answers.length ? { answers } : {}), ...(kept["form"] === true ? { form: true as const } : {}) } : null;
+}
 
 function lineOf(value: unknown): PreviewRecord["lines"][number] | null {
   return isRow(value) && (value["tone"] === "ok" || value["tone"] === "ask" || value["tone"] === "warn") && typeof value["text"] === "string" ? { tone: value["tone"], text: value["text"] } : null;
@@ -347,13 +357,15 @@ const UNIQUE_VIOLATION = "23505";
 
 export type ReplyStore = {
   /** The latest of what the athlete wrote since the day given, oldest first. */
-  replies(since: string, limit: number): Promise<StoredReply[]>;
+  replies(since: string, limit: number, options?: { before?: Pick<StoredReply, "recordedAt" | "id">; chatOnly?: true }): Promise<StoredReply[]>;
+  statement(id: string): Promise<StoredReply | null>;
+  answered(noteId: string): Promise<string[]>;
   /** The latest of the changes the coach was ready to make from what they wrote since then, oldest first. */
-  proposals(since: string, limit: number): Promise<StoredProposal[]>;
+  proposals(since: string, limit: number, statementIds?: readonly string[]): Promise<StoredProposal[]>;
   /** The latest of what came of what they wrote when it came to nothing to apply, since then, oldest first. */
-  nothings(since: string, limit: number): Promise<StoredNothing[]>;
+  nothings(since: string, limit: number, statementIds?: readonly string[]): Promise<StoredNothing[]>;
   /** What the coach answered when it was asked something, oldest first. */
-  says(since: string, limit: number): Promise<StoredSays[]>;
+  says(since: string, limit: number, statementIds?: readonly string[]): Promise<StoredSays[]>;
   /**
    * What the athlete said in the last `hours` hours up to `now`, the last `limit` statements, oldest first, each with what the coach asked after it: the questions among the lines kept of what came of it, whether it came to nothing or to a
    * change. Only their words and the coach's questions: what the coach answered, proposed or read of them is not given.
@@ -458,41 +470,62 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
   };
 
   return {
-    async replies(since, limit) {
-      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
-        .eq("user_id", userId).eq("kind", "statement")        .eq("topic", REPLY_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+    async replies(since, limit, options) {
+      const query = own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "statement").eq("topic", REPLY_TOPIC).gte("recorded_at", since);
+      if (options?.chatOnly) query.is("data->>form", null);
+      const before = options?.before;
+      if (before) query.or(`recorded_at.lt.${before.recordedAt},and(recorded_at.eq.${before.recordedAt},id.lt.${before.id})`);
+      const { data, error } = await query.order("recorded_at", { ascending: false }).order("id", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
-              return [...(data ?? [])].reverse().flatMap((row): StoredReply[] => {
-        const said = isRow(row) && isRow(row["data"]) ? text(row["data"]["text"]) : null;
-        if (!isRow(row) || !said || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string") return [];
-        const kept = row["data"] as Row;
-        return [{ id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]), ...(kept["form"] === true ? { form: true as const } : {}) }];
-      });
+      return [...(data ?? [])].reverse().flatMap((row) => { const statement = statementOf(row); return statement ? [statement] : []; });
     },
 
-    async proposals(since, limit) {
-      const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at")
+    async statement(id) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "statement").eq("topic", REPLY_TOPIC).eq("id", id).maybeSingle();
+      if (error) return fail("conversation");
+      return statementOf(data);
+    },
+
+    async answered(noteId) {
+      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "statement").eq("topic", REPLY_TOPIC).eq("data->>noteId", noteId);
+      if (error) return fail("answers");
+      return [...new Set((data ?? []).flatMap((row) => {
+        const reply = statementOf(row);
+        return reply ? [...(reply.questionId ? [reply.questionId] : []), ...(reply.answers ?? []).map((answer) => answer.questionId)] : [];
+      }))];
+    },
+
+    async proposals(since, limit, statementIds) {
+      if (statementIds?.length === 0) return [];
+      const query = own.from("coach_proposals").select("id, basis, status, items, created_at")
         // The changes the athlete's words came to have no kind of their own: the coach's other proposals, which share the table, cannot crowd them out of the limit.
-        .eq("user_id", userId).is("items->0->>kind", null).gte("created_at", since)
-        .order("created_at", { ascending: false }).limit(limit);
+        .eq("user_id", userId).is("items->0->>kind", null).gte("created_at", since);
+      const { data, error } = await (statementIds ? query.in("items->0->>statementId", [...statementIds]) : query.limit(limit)).order("created_at", { ascending: false });
       if (error) return fail("conversation");
       return [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseProposal(row); return proposal ? [proposal] : []; });
     },
 
-    async nothings(since, limit) {
-      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
-        .eq("user_id", userId).eq("kind", "observation")        .eq("topic", READING_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+    async nothings(since, limit, statementIds) {
+      if (statementIds?.length === 0) return [];
+      const query = own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", READING_TOPIC).gte("recorded_at", since);
+      const { data, error } = await (statementIds ? query.in("data->>statementId", [...statementIds]) : query.limit(limit)).order("recorded_at", { ascending: false });
       if (error) return fail("conversation");
-              return [...(data ?? [])].reverse().flatMap((row): StoredNothing[] => {
+      return [...(data ?? [])].reverse().flatMap((row): StoredNothing[] => {
         if (!isRow(row) || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string" || !isRow(row["data"])) return [];
         const statementId = text(row["data"]["statementId"]);
         return statementId ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], lines: linesOf(row["data"]["lines"]) }] : [];
       });
     },
 
-    async says(since, limit) {
-      const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
-        .eq("user_id", userId).eq("kind", "observation").eq("topic", SAYS_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
+    async says(since, limit, statementIds) {
+      if (statementIds?.length === 0) return [];
+      const query = own.from("coach_memory").select("id, recorded_at, data")
+        .eq("user_id", userId).eq("kind", "observation").eq("topic", SAYS_TOPIC).gte("recorded_at", since);
+      const { data, error } = await (statementIds ? query.in("data->>statementId", [...statementIds]) : query.limit(limit)).order("recorded_at", { ascending: false });
       if (error) return fail("conversation");
       return [...(data ?? [])].reverse().flatMap((row): StoredSays[] => {
         if (!isRow(row) || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string" || !isRow(row["data"])) return [];
@@ -789,7 +822,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       // A season drawn again is as large as a season proposal can be, and a long one is refused here before anything is written, and not by the database.
       const items = reply.reading === "proposal" ? [{ statementId, tells: reply.tells, preview: reply.preview, ...(reply.redraw ? { redraw: reply.redraw } : {}) }] : null;
       if (items && JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
-      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : {}) }, statementId);
+      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : {}) }, statementId);
       if (said.error) return fail("conversation");
       if (reply.says) {
         const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says });

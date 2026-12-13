@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import type { NoteAnswer } from "@/lib/coach/reply-store";
+import { MAX_REPLY_CHARS } from "@/lib/coach/reply-limits";
 import { AheadBars, LastWeekBars } from "./CoachFigures";
 import { IconBulb, IconCheck } from "./CoachIcons";
 import { useInView, useReducedMotion } from "./coach-motion";
@@ -36,12 +38,12 @@ export function Figure({ active, delay, caption, sub, gone = false, children }: 
 }
 
 /** The weekly note: the text appears word by word the first time it is read; tapping skips that. Then what they did last week, the weeks ahead, the questions and one suggestion. */
-export function CoachNote({ note, revealing, onSkip, onAnswer, onDismissSuggestion }: {
+export function CoachNote({ note, revealing, onSkip, onAnswers, onDismissSuggestion }: {
   note: NoteView;
   revealing: boolean;
   onSkip: () => void;
   /** Absent where the athlete cannot reply: a question is then shown without a button. */
-  onAnswer?: (questionId: string) => void;
+  onAnswers?: (answers: NoteAnswer[]) => Promise<boolean>;
   onDismissSuggestion: () => void;
 }): ReactElement {
   const paragraphs = useMemo(() => note.paragraphs.map(splitWords), [note.paragraphs]);
@@ -49,6 +51,12 @@ export function CoachNote({ note, revealing, onSkip, onAnswer, onDismissSuggesti
   const total = paragraphs.reduce((count, words) => count + words.length, 0);
   const settled = !revealing;
   const article = useRef<HTMLElement | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const unanswered = note.questions.filter((question) => !question.answered);
+  const answers = unanswered.flatMap((question) => drafts[question.id]?.trim() ? [{ questionId: question.id, text: drafts[question.id]!.trim() }] : []);
+  const tooLong = answers.map((answer) => `${unanswered.find((question) => question.id === answer.questionId)!.text}\n${answer.text}`).join("\n\n").length > MAX_REPLY_CHARS;
   // The button that was pressed is about to become unreachable: keep keyboard focus in the note.
   const dismiss = () => {
     article.current?.focus({ preventScroll: true });
@@ -86,18 +94,35 @@ export function CoachNote({ note, revealing, onSkip, onAnswer, onDismissSuggesti
       {note.questions.length > 0 && (
         <Figure active={settled} delay={0.1} caption="Questions" sub={note.questions.length}>
           {() => (
-            <div className={styles.questions}>
+            <form className={styles.questions} onSubmit={async (event) => {
+              event.preventDefault();
+              if (!onAnswers || sending || answers.length === 0 || tooLong) return;
+              setSending(true);
+              setFailed(false);
+              try {
+                if (await onAnswers(answers)) setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !answers.some((answer) => answer.questionId === id))));
+                else setFailed(true);
+              } catch {
+                setFailed(true);
+              } finally {
+                setSending(false);
+              }
+            }}>
               {note.questions.map((question) => (
                 <div key={question.id} className={styles.question} data-answered={question.answered}>
-                  <div>{question.text}</div>
                   {question.answered ? (
-                    <span className={styles.answered}><IconCheck />Answered</span>
-                  ) : onAnswer ? (
-                    <button type="button" className={`cp-btn ${styles.small}`} data-testid="coach-answer" onClick={() => onAnswer(question.id)} aria-label={`Answer: ${question.text}`}>Answer</button>
-                  ) : null}
+                    <><div>{question.text}</div><span className={styles.answered}><IconCheck />Answered</span></>
+                  ) : onAnswers ? (
+                    <label className={styles.questionLabel}>{question.text}
+                      <textarea className={styles.answerField} rows={2} maxLength={MAX_REPLY_CHARS} value={drafts[question.id] ?? ""} disabled={sending} onChange={(event) => setDrafts((current) => ({ ...current, [question.id]: event.target.value }))} />
+                    </label>
+                  ) : <div>{question.text}</div>}
                 </div>
               ))}
-            </div>
+              {onAnswers && unanswered.length > 0 && <button className={`cp-btn primary ${styles.small}`} type="submit" disabled={sending || answers.length === 0 || tooLong}>{sending ? "Sending…" : "Send answers"}</button>}
+              {tooLong && <p role="alert">Shorten the answers before sending.</p>}
+              {failed && <p role="alert">Couldn&apos;t send your answers. Try again.</p>}
+            </form>
           )}
         </Figure>
       )}

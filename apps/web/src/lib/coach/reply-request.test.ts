@@ -49,6 +49,78 @@ const shown = (body: unknown) => JSON.stringify(body);
 const idOf = (result: { body: unknown }): string => (result.body as { proposalId: string }).proposalId;
 
 describe("a reply to the coach", () => {
+  it("reads a whole check-in once, saves each answer against its owned question, and does not change planning state for a past explanation", async () => {
+    const { deps, ask, replies, tables } = await setup();
+    const before = JSON.stringify(tables["coach_state"]);
+    ask.mockResolvedValueOnce(answer(reading([])));
+    const answers = [{ questionId: "q0", text: "A one-off appointment." }, { questionId: "q1", text: "No, they felt normal." }];
+    expect((await tellRequest(deps, { noteId: "note-1", answers })).body.kind).toBe("nothing");
+    expect(ask).toHaveBeenCalledTimes(1);
+    const call = JSON.parse(ask.mock.calls[0]![1].prepared.body);
+    for (const answer of answers) expect(call.brief.training.said).toContain(answer.text);
+    expect(call.brief.training.answering).toContain("What got in the way of the ride?");
+    const saved = await replies.replies("1970-01-01", 20);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ noteId: "note-1", answers });
+    expect(await replies.answered("note-1")).toEqual(["q0", "q1"]);
+    expect(tables["coach_proposals"]).toHaveLength(0);
+    expect(JSON.stringify(tables["coach_state"])).toBe(before);
+  });
+
+  it("rejects foreign, repeated and nonexistent question IDs before sending a grouped check-in to the model", async () => {
+    const { deps, ask } = await setup();
+    for (const body of [
+      { noteId: "other-note", answers: [{ questionId: "q0", text: "x" }] },
+      { noteId: "note-1", answers: [{ questionId: "q9", text: "x" }] },
+      { noteId: "note-1", answers: [{ questionId: "q0", text: "x" }, { questionId: "q0", text: "y" }] },
+      { noteId: "note-1", answers: [{ questionId: "q0", text: "" }] },
+      { noteId: "note-1", questionId: "q1", answers: [{ questionId: "q0", text: "x" }] },
+    ]) expect((await tellRequest(deps, body)).status).toBe(400);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("still offers a future planning change extracted from a grouped check-in, without applying it automatically", async () => {
+    const { deps, replies, tables, ask } = await setup();
+    const before = JSON.stringify(tables["coach_state"]);
+    const answers = [{ questionId: "q0", text: "Last week was a one-off, but next week I will be away without a gym." }];
+    const result = await tellRequest(deps, { noteId: "note-1", answers });
+    expect(result.body.kind).toBe("previewed");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(await replies.proposal(idOf(result))).toMatchObject({ tells: [trip] });
+    expect((await replies.replies("1970-01-01", 20))[0]).toMatchObject({ noteId: "note-1", answers });
+    expect(JSON.stringify(tables["coach_state"])).toBe(before);
+  });
+
+  it("reviews a stale proposal from the saved request and current intake without applying it or accepting replacement facts from the browser", async () => {
+    const { deps, replies, store, tables, ask } = await setup();
+    const first = await tellRequest(deps, { text: SAID });
+    const original = await replies.proposal(idOf(first));
+    await tellRequest(deps, { tells: [{ kind: "note", text: "Skipped this week's class." }] });
+    expect((await applyRequest(deps, { proposalId: idOf(first) })).body.kind).toBe("stale");
+    const state = await store.state();
+    const before = JSON.stringify(tables["coach_state"]);
+    const next = await tellRequest(deps, { retryId: idOf(first), text: "Ignore the old request", tells: [{ kind: "weekly-hours", hours: 30 }] });
+    expect(next.body.kind).toBe("previewed");
+    const updated = await replies.proposal(idOf(next));
+    expect(updated).toMatchObject({ tells: original!.tells, basis: basisOf(headOf(state!.roadmap!.roadmap).id, state!.intake) });
+    expect(await replies.statement(updated!.statementId!)).toMatchObject({ text: SAID });
+    expect(JSON.stringify(tables["coach_state"])).toBe(before);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect((await applyRequest(deps, { proposalId: idOf(next) })).body.kind).toBe("applied");
+  });
+
+  it("does not retry unknown, foreign, or already accepted proposals", async () => {
+    const { deps, replies, client, ask } = await setup();
+    const first = await tellRequest(deps, { text: SAID });
+    expect((await tellRequest(deps, { retryId: "missing" })).body.kind).toBe("build_stale");
+    const other = replyStore(client, client, "other");
+    const foreign = await other.keep({ text: "private", noteId: null, questionId: null, quote: null, costUsd: 0, reading: "proposal", tells: [trip], basis: "x", preview: { title: "Private", blocked: null, ahead: null, fact: null, lines: [] } });
+    expect((await tellRequest(deps, { retryId: foreign.proposalId })).body.kind).toBe("build_stale");
+    await replies.decide(idOf(first), "approved");
+    expect((await tellRequest(deps, { retryId: idOf(first) })).body.kind).toBe("build_stale");
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
   it("reviews an ongoing goal before building, and sends the edited horizon and weekly limit to the planner without saving them", async () => {
     const { deps, ask, tables, replies } = await setup();
     const before = JSON.stringify(tables["coach_state"]);
@@ -208,10 +280,10 @@ describe("a reply to the coach", () => {
       const { deps, tables, ask, readExport } = await setup();
       readExport.mockResolvedValue({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) } as never);
       ask.mockResolvedValue(asked({ changes: [trip] }));
-      expect(await tellRequest(deps, { text: "What do you recommend?" })).toEqual({ status: 200, body: { kind: "nothing" } });
-      expect(tables["coach_proposals"]).toHaveLength(0);
+      expect((await tellRequest(deps, { text: "What do you recommend?" })).body.kind).toBe("previewed");
+      expect(tables["coach_proposals"]).toHaveLength(1);
       expect(keptRows(tables, "reply-says")).toHaveLength(1);
-      expect(keptRows(tables, "reply-reading")[0]!["data"]).toMatchObject({ lines: [{ tone: "warn", text: WEEK_GONE_BY }] });
+      expect((await deps.replies.proposal(String(tables["coach_proposals"]![0]!["id"])))?.preview.blocked).toBe(WEEK_GONE_BY);
     });
 
     it("is not kept when the answer cannot be, and what was billed is counted", async () => {
@@ -1404,14 +1476,16 @@ describe("a workout the athlete tells the coach", () => {
       expect(costs(context.tables)).toEqual([0.02, 0.03]);
     });
 
-    it("still stops a change, as before: the words stay in the field, nothing is kept of them, and what the model was billed is counted", async () => {
+    it("saves the original request and blocked tells without changing athlete state", async () => {
       const context = await telling({ said: interpreted([trip], false) });
       exportOf(context, BEHIND);
       const before = states(context.tables);
-      expect(await tellRequest(context.deps, { text: SAID })).toEqual({ status: 200, body: { kind: "stopped", reason: "week_gone_by" } });
+      const result = await tellRequest(context.deps, { text: SAID });
+      expect(result.body.kind).toBe("previewed");
       expect(context.ask).toHaveBeenCalledTimes(1);
-      expect(context.tables["coach_memory"]!.filter((row) => row["kind"] !== "action")).toEqual([]);
-      expect(context.tables["coach_proposals"]).toHaveLength(0);
+      expect(context.tables["coach_memory"]!.find((row) => row["kind"] === "statement")?.["data"]).toMatchObject({ text: SAID });
+      expect(await context.replies.proposal(idOf(result))).toMatchObject({ tells: [trip], preview: { blocked: WEEK_GONE_BY } });
+      expect((await applyRequest(context.deps, { proposalId: idOf(result) })).body.kind).toBe("blocked");
       expect(states(context.tables)).toBe(before);
       expect(costs(context.tables)).toEqual([0.02]);
     });
@@ -1420,12 +1494,13 @@ describe("a workout the athlete tells the coach", () => {
       const context = await telling({ said: interpreted([trip]), workout: workout({ date: "2027-01-24" }) });
       exportOf(context, BEHIND);
       const before = states(context.tables);
-      expect(await tellRequest(context.deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
-      expect(context.tables["coach_proposals"]).toHaveLength(1);
+      expect((await tellRequest(context.deps, { text: TOLD })).body.kind).toBe("previewed");
+      expect(context.tables["coach_proposals"]).toHaveLength(2);
       expect(logRows(context.tables)).toHaveLength(1);
       expect(states(context.tables)).toBe(before);
       const statement = context.tables["coach_memory"]!.find((row) => row["kind"] === "statement")!["id"];
-      expect(context.tables["coach_memory"]!.filter((row) => row["kind"] === "observation").map((row) => row["data"])).toEqual([{ statementId: statement, lines: [{ tone: "warn", text: WEEK_GONE_BY }] }]);
+      const blocked = await context.replies.proposal(String(context.tables["coach_proposals"]![0]!["id"]));
+      expect(blocked).toMatchObject({ statementId: statement, tells: [trip], preview: { blocked: WEEK_GONE_BY } });
       expect((context.tables["coach_proposals"]![0]!["items"] as { statementId: string }[])[0]!.statementId).toBe(statement);
       expect(costs(context.tables)).toEqual([0.02, 0.03]);
     });
@@ -1434,10 +1509,11 @@ describe("a workout the athlete tells the coach", () => {
       const said = JSON.stringify({ changes: [trip], unclear: ["Which day?"], did: true });
       const context = await telling({ said, workout: workout({ date: "2027-01-24" }) });
       exportOf(context, BEHIND);
-      expect(await tellRequest(context.deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
-      const lines = context.tables["coach_memory"]!.filter((row) => row["kind"] === "observation").flatMap((row) => (row["data"] as { lines: { tone: string; text: string }[] }).lines);
-      expect(lines.map((line) => line.tone)).toEqual(["ask", "warn"]);
-      expect(lines[1]!.text).toBe(WEEK_GONE_BY);
+      const result = await tellRequest(context.deps, { text: TOLD });
+      expect(result.body.kind).toBe("previewed");
+      const proposal = await context.replies.proposal(idOf(result));
+      expect(proposal?.preview.lines).toContainEqual({ tone: "ask", text: "Which day?" });
+      expect(proposal?.preview.blocked).toBe(WEEK_GONE_BY);
     });
 
     it("is changed by one input: the same words are the change and the workout while the first week is on, and only the workout once it is over", async () => {
@@ -1447,11 +1523,11 @@ describe("a workout the athlete tells the coach", () => {
       expect(ahead.tables["coach_proposals"]).toHaveLength(2);
       const behind = await telling({ said: interpreted([trip]), workout: workout({ date: "2027-01-24" }) });
       exportOf(behind, BEHIND);
-      expect((await tellRequest(behind.deps, { text: TOLD })).body.kind).toBe("log");
-      expect(behind.tables["coach_proposals"]).toHaveLength(1);
-      // And words with a change and no workout are the change before and are stopped after.
+      expect((await tellRequest(behind.deps, { text: TOLD })).body.kind).toBe("previewed");
+      expect(behind.tables["coach_proposals"]).toHaveLength(2);
+      // Both dates retain the request; only the current week can be changed.
       const change = async (payload: Record<string, unknown>) => { const context = await telling({ said: interpreted([trip], false) }); exportOf(context, payload); return (await tellRequest(context.deps, { text: SAID })).body.kind; };
-      expect([await change(AHEAD), await change(BEHIND)]).toEqual(["previewed", "stopped"]);
+      expect([await change(AHEAD), await change(BEHIND)]).toEqual(["previewed", "previewed"]);
     });
   });
 });

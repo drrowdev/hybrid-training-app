@@ -305,7 +305,8 @@ export type PreviewView = {
   phases?: { label: string; objective: string }[];
   /** One figure worth stating, as a label and its value: "Week of 7 Dec", "445 → 295 min". */
   fact: { label: string; value: string } | null;
-  status: "open" | "applied" | "undone" | "dismissed";
+  status: "open" | "applied" | "undone" | "dismissed" | "stale";
+  retry?: true;
   /** An applied change that can be put back. */
   undoable?: true;
 };
@@ -1150,7 +1151,7 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
   switch (answer["kind"]) {
     case "previewed":
     case "nothing": return { sent: true, notice: null };
-    case "build_stale": return warn("The season has changed. Ask for the plan again.");
+    case "build_stale": return warn("This proposal can't be updated. Open the latest proposal.");
     case "build_hours": return warn("Enter 3 to 40 hours, or leave the limit blank.");
     case "build_failed": return warn("Couldn't build the plan. Try again.");
     case "log": return { sent: true, notice: answer["already"] === true ? { tone: "plain", text: answer["status"] === "approved" ? "That workout is already saved." : "That workout is already above." } : null };

@@ -5,7 +5,7 @@ import type { CoachState, RoadmapState } from "./coach-state";
 import { coachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
 import { CoachProviderError, type CoachResult } from "./provider";
-import { applyRequest, type ReplyDeps } from "./reply-request";
+import { applyRequest, tellRequest, type ReplyDeps } from "./reply-request";
 import { aheadOf, basisOf } from "./reply";
 import { intake, roadmap } from "./reply-fixtures";
 import { parseSeasonProposal, replyStore } from "./reply-store";
@@ -284,6 +284,27 @@ async function kept() {
 }
 
 describe("keeping a change the coach proposed", () => {
+  it("regenerates an old note's proposal against current context and preserves the old preview if generation fails", async () => {
+    const { keep, deps, store, replies } = await kept();
+    const first = await keep("old-note");
+    const state = (await store.state())!;
+    const ask = vi.fn<NonNullable<ReplyDeps["ask"]>>(async () => answer("not a plan"));
+    const retryDeps: ReplyDeps = { ...deps, readExport: async () => ({ ok: true, payload: raw }), env: { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "test-key" }, day: dayLabel, ask };
+    await tellRequest(retryDeps, { tells: [{ kind: "note", text: "Skipped class this week." }] });
+    const updatedState = (await store.state())!;
+    expect(updatedState.intake).not.toEqual(state.intake);
+    const before = await replies.seasonProposal(first.proposalId);
+    expect((await tellRequest(retryDeps, { retryId: first.proposalId })).body.kind).toBe("build_failed");
+    expect(await replies.seasonProposal(first.proposalId)).toEqual(before);
+    ask.mockResolvedValueOnce(answer(reply(updatedState)));
+    const next = await tellRequest(retryDeps, { retryId: first.proposalId });
+    expect(next.body.kind).toBe("previewed");
+    expect(await store.state()).toEqual(updatedState);
+    expect(await replies.seasonProposal(String(next.body.proposalId))).toMatchObject({ noteId: "old-note", basis: basisOf(headOf(updatedState.roadmap!.roadmap).id, updatedState.intake), because: { coachSuggested: CHANGE } });
+    expect((await replies.seasonProposal(first.proposalId))?.status).toBe("superseded");
+    expect(JSON.stringify(ask.mock.calls.at(-1)![1].prepared)).toContain("Skipped class this week.");
+  });
+
   it("keeps it with the note it answers, in the proposals table with no new column, and counts what asking cost as a season call", async () => {
     const { keep, tables, replies, proposal } = await kept();
     const { proposalId } = await keep();

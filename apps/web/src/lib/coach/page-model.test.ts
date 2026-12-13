@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
+import { fakeClient } from "./fake-client";
 import { unseenWeekLine } from "./note-record";
-import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_REPLY, STALE_SEASON, STALE_SWIM, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
+import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_SWIM, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
+import { replyStore } from "./reply-store";
 import { storedSwimPlan } from "./swim-proposal-fixtures";
 import type { SwimResultCandidate } from "./swim-result-match";
 import type { EffortAsk } from "./effort-ask";
@@ -271,11 +273,14 @@ describe("what the athlete has written since the newest note", () => {
     expect(status({ status: "rejected" })).toBe("dismissed");
   });
 
-  it("says the plan has changed, and offers nothing to apply, when what it was worked out from has moved on", () => {
+  it("keeps the original preview read-only after its basis changes and offers recovery only for unreplaced proposals", () => {
     for (const over of [{ basis: "r2:abc" }, { status: "stale" as const }, { status: "superseded" as const }]) {
-      expect(after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] })).map((item) => item.kind), JSON.stringify(over)).toEqual(["notice", "athlete"]);
+      const items = after(page({ replies: [reply("a")], proposals: [proposal("a", over)], nothings: [] }));
+      expect(items.map((item) => item.kind), JSON.stringify(over)).toEqual(["preview", "athlete"]);
+      expect(items[0]).toMatchObject({ preview: { status: "stale", lines: preview.lines, blocked: expect.any(String) } });
+      if (items[0]?.kind === "preview") expect(items[0].preview.retry).toBe(over.status === "superseded" ? undefined : true);
     }
-    expect(after(page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { basis: null }))[0]).toMatchObject({ kind: "notice", text: STALE_REPLY });
+    expect(after(page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { basis: null }))[0]).toMatchObject({ kind: "preview", preview: { status: "stale", retry: true } });
   });
 
   it("says in a line why nothing changes, and that nothing does when there is no reason to give", () => {
@@ -368,17 +373,19 @@ describe("a change the coach proposed in its note", () => {
     expect(page([season()]).thread.find((item) => item.kind === "preview")).toMatchObject({ id: "s1" });
   });
 
-  it("says the plan has changed, and offers nothing to accept, when it no longer holds, and shows nothing for one a newer note replaced", () => {
+  it("retains outdated and replaced season previews without allowing their acceptance", () => {
     for (const over of [{ basis: "r3:abc" }, { status: "stale" as const }]) {
-      expect(kinds(page([season(over)])).slice(-2), JSON.stringify(over)).toEqual(["note", "notice"]);
-      expect(page([season(over)]).thread.at(-1)).toMatchObject({ kind: "notice", text: STALE_SEASON });
+      expect(kinds(page([season(over)])).slice(-2), JSON.stringify(over)).toEqual(["note", "preview"]);
+      expect(page([season(over)]).thread.at(-1)).toMatchObject({ kind: "preview", preview: { status: "stale", lines: preview.lines, retry: true } });
     }
-    expect(kinds(page([season()], { basis: null })).slice(-1)).toEqual(["notice"]);
-    expect(kinds(page([season({ status: "superseded" })]))).toEqual(["divider", "note"]);
+    expect(status(page([season()], { basis: null }))?.status).toBe("stale");
+    const replaced = page([season({ status: "superseded" })]).thread.at(-1);
+    expect(replaced).toMatchObject({ kind: "preview", preview: { status: "stale" } });
+    if (replaced?.kind === "preview") expect(replaced.preview.retry).toBeUndefined();
   });
 
   it("is under the note it answers, and below what the athlete wrote since", () => {
-    expect(kinds(page([season({ noteId: "older" })]))).toEqual(["divider", "note"]);
+    expect(kinds(page([season({ noteId: "older" })]))).toEqual(["preview", "divider", "note"]);
     const reply: StoredReply = { id: "a", recordedAt: "2027-01-26T19:00:00Z", text: "words", noteId: "n1", questionId: null, quote: null };
     const model = coachPageOf(input({ notes: [done("n1", "2027-01-26")], seen: "n1", basis: BASIS, conversation: { replies: [reply], proposals: [], nothings: [], seasonProposals: [season()] } }));
     expect(kinds(model)).toEqual(["athlete", "divider", "note", "preview"]);
@@ -651,22 +658,39 @@ describe("the coach's layout of the week", () => {
 });
 
 describe("the teaser on Today", () => {
+  const input = { run: done("c", "2027-01-26"), seen: null, today: "2027-01-27", labels, answered: [] };
+
   it("is the first sentence of the latest note, with its questions, ringing while unread", () => {
     expect(firstSentence("First one. Second.\n\nThird.")).toBe("First one.");
-    expect(teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-01-27", labels })).toEqual({ eyebrow: "Week of 01-18", text: "First paragraph.", questions: 1, unread: true });
-    expect(teaserOf({ run: done("c", "2027-01-26"), seen: "c", today: "2027-01-27", labels })!.unread).toBe(false);
+    expect(teaserOf(input)).toEqual({ eyebrow: "Week of 01-18", text: "First paragraph.", questions: 1, unread: true });
+    expect(teaserOf({ ...input, seen: "c" })!.unread).toBe(false);
+  });
+
+  it("counts only unanswered questions from saved single and grouped replies to this note", async () => {
+    const run = done("c", "2027-01-26", { questions: ["Why?", "What changed?"] });
+    const { client } = fakeClient();
+    const replies = replyStore(client, client, "athlete");
+    const response = { reading: "words", text: "Travel.", quote: null, costUsd: 0 } as const;
+    const teaser = async () => teaserOf({ ...input, run, answered: await replies.answered(run.id) });
+    await replies.keep({ ...response, noteId: "older", questionId: "q1" });
+    expect((await teaser())?.questions).toBe(2);
+    await replies.keep({ ...response, noteId: run.id, questionId: "q0" });
+    expect((await teaser())?.questions).toBe(1);
+    await replies.keep({ ...response, noteId: run.id, questionId: null, answers: [{ questionId: "q1", text: "Travel." }] });
+    expect(await teaser()).toMatchObject({ questions: 0, text: "First paragraph." });
+    expect(teaserOf({ ...input, run, answered: null })).toMatchObject({ questions: 0, text: "First paragraph." });
   });
 
   it("is absent with no note, and for a note more than a week old", () => {
-    expect(teaserOf({ run: null, seen: null, today: "2027-01-27", labels })).toBeNull();
-    expect(teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-02-02", labels })).not.toBeNull();
-    expect(teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-02-03", labels })).toBeNull();
+    expect(teaserOf({ ...input, run: null })).toBeNull();
+    expect(teaserOf({ ...input, today: "2027-02-02" })).not.toBeNull();
+    expect(teaserOf({ ...input, today: "2027-02-03" })).toBeNull();
   });
 });
 
 describe("the teaser on Today when the note was written against a record that has since moved on", () => {
   const teaser = (savedOn: string | null, over: Partial<StoredNote>, today = "2027-01-27") =>
-    teaserOf({ run: done("c", "2027-01-26", over), seen: null, today, labels, health: { status: "ok", savedOn } });
+    teaserOf({ run: done("c", "2027-01-26", over), seen: null, today, labels, answered: [], health: { status: "ok", savedOn } });
 
   it("is held back once the watch has stored an activity from a day after the one the note says its record ends, varying only that day", () => {
     const written = { recordEnds: "2027-01-21" };
@@ -686,13 +710,14 @@ describe("the teaser on Today when the note was written against a record that ha
   });
 
   it("is unchanged when the note names no end to the record, and when how the sync stands cannot be read", () => {
-    const plain = teaserOf({ run: done("c", "2027-01-26"), seen: null, today: "2027-01-27", labels });
+    const input = { run: done("c", "2027-01-26"), seen: null, today: "2027-01-27", labels, answered: [] };
+    const plain = teaserOf(input);
     expect(plain).not.toBeNull();
     expect(teaser("2027-01-27", {})).toEqual(plain);
     expect(teaser("2027-01-27", { lived: ["Strength: 100 of 60 planned minutes."] })).toEqual(plain);
     const ended = done("c", "2027-01-26", { recordEnds: "2027-01-21" });
-    expect(teaserOf({ run: ended, seen: null, today: "2027-01-27", labels, health: null })).toEqual(plain);
-    expect(teaserOf({ run: ended, seen: null, today: "2027-01-27", labels })).toEqual(plain);
+    expect(teaserOf({ ...input, run: ended, health: null })).toEqual(plain);
+    expect(teaserOf({ ...input, run: ended })).toEqual(plain);
     expect(teaser(null, { recordEnds: "2027-01-21" })).toEqual(plain);
   });
 });

@@ -188,6 +188,22 @@ describe("what stands out", () => {
 });
 
 describe("the matrix and the trends", () => {
+  it("counts both current-week rides and keeps their distance separate from the previous week's zero", () => {
+    const list = facts([
+      session("2026-12-09", "bike", 28, { activity: { distance_m: 12_000, duration_s: 1680 } }),
+      session("2026-12-10", "bike", 60, { activity: { distance_m: 25_500, duration_s: 3600 } }),
+    ], { plan: plan({}) }).slice(-8);
+    expect(at(list, "2026-12-07").sports.bike).toMatchObject({ sessions: 2, minutes: 88, amount: 37.5 });
+    const bike = trendsOf(list, day).find((trend) => trend.sport === "bike")!;
+    expect(bike.bars.at(-2)).toMatchObject({ value: 0, current: false, partial: false });
+    expect(bike.bars.at(-1)).toMatchObject({ value: 37.5, current: true, partial: true });
+    const gap = standoutsOf({ weeks: facts([
+      session("2026-12-10", "bike", 60, { activity: { distance_m: 25_500, duration_s: 3600 } }),
+    ], { plan: plan({ bike: 90 }) }), lastDone: { bike: TODAY }, day }).find((entry) => entry.sport === "bike");
+    expect(gap?.head).not.toContain(day(TODAY));
+    expect(gap).toBeDefined();
+  });
+
   it("draws a dot for every session: done, planned and not done, beyond the plan, and unknown for a week not in the record", () => {
     const sessions = [session("2026-11-17", "swim", 40), session("2026-11-18", "swim", 40), session("2026-11-24", "swim", 40), session("2026-12-01", "swim", 40), session("2026-12-02", "swim", 40), session("2026-12-03", "swim", 40)];
     const layouts = [{ status: "approved", weekStart: "2026-11-30", layout: { weekStart: "2026-11-30", reasons: [], days: Object.fromEntries(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((name) => [name, name === "Tue" || name === "Thu" ? [{ modality: "swim", title: "x", minutes: 40, intensity: "easy" }] : []])) as WeekLayout["days"] } }];

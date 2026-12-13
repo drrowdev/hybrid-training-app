@@ -214,7 +214,6 @@
   gap: 10px;
   padding: 12px 14px;
   border: 1px solid var(--cp-border);
-  border-left: 2px solid var(--cp-accent);
   border-radius: 10px;
   background: var(--cp-bg-elevated);
   font-size: 14.5px;
@@ -223,8 +222,21 @@
 }
 .question[data-answered="true"] {
   opacity: 0.6;
-  border-left-color: var(--cp-border-strong);
 }
+.questionLabel { display: grid; gap: 10px; }
+.answerField {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--cp-border-strong);
+  border-radius: 6px;
+  background: var(--cp-bg);
+  color: var(--cp-text);
+  font: inherit;
+  caret-color: var(--cp-accent);
+}
+.answerField:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 2px; }
 .answered {
   display: inline-flex;
   align-items: center;

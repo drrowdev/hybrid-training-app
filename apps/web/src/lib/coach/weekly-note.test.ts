@@ -44,7 +44,7 @@ describe("the weekly note", () => {
 
   it("holds nothing of sleep, variability, resting heart rate or stress, and the instructions leave how the athlete is to the athlete", () => {
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/theirs to say/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Do not infer illness, tiredness, motivation or recovery from minutes/);
   });
 
   it("carries what the application read of the week, and nothing when it read none", () => {
@@ -74,7 +74,7 @@ describe("the weekly note", () => {
     expect(weeklyNoteBrief({ before, head, lived, runs: null }).training).not.toHaveProperty("weekly.runs");
     expect(weeklyNoteBrief({ before, head, lived, runs: { days: [], told: [] } }).training).not.toHaveProperty("weekly.runs.by");
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.training\.weekly\.runs/);
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/never for their plan or calendar as a whole/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Do not ask for a whole calendar or information already available/);
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, runs }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
@@ -91,10 +91,11 @@ describe("the weekly note", () => {
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, recordEnds: "2026-12-03" }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
-  it("tells the coach what a verdict rests on and what it may not say: a week is judged only against the range it was given, an event is never called doable or not, questions come only from gaps, and the weeks ahead are said to start from the week they did", () => {
+  it("tells the coach what a verdict rests on, and asks only for decision-relevant missing information rather than gaps", () => {
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never call a week safe or unsafe/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never say that the athlete can or cannot do the event/);
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Ask only about gaps: when there are none, ask nothing/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/A gap, even one marked forNextEvent, is a clue, not an instruction to ask/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Ask zero questions when nothing material is missing/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/start from the minutes of the week they did and move toward what each phase aims for/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/When there is no read, no complete week has gone by: give no verdict/);
     // DC-P4: how they are is theirs to say, so what they wrote of an injury, pain or illness is asked about until a later statement ends it, and an ended one is left out.

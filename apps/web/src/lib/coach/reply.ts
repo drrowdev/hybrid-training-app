@@ -288,7 +288,7 @@ export { MAX_REPLY_CHARS } from "./reply-limits";
  * one, or when it cannot, the reading says the season could not be redrawn. Nothing is kept here. `answering` is the coach's own question, when the words answer one, and `earlier` is what they said a little while ago with what the coach asked after it, which words that answer it are read with.
  * `open` is a question the coach put to them that they have not answered: what they say may be the answer, and is then read as one that asks nothing back.
  * Once a week of the season is over its note carries the season forward first, and a change is not worked out until then: the words are still read, since a workout they did changes nothing in the season.
- * Words that hold changes are stopped, and words that hold a workout and changes go on as the workout, with `held` saying why the changes did not.
+ * Blocked changes retain their tells so the request can be saved and reviewed after the note.
  */
 export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean }): Promise<ReplyRead> {
   const { raw, state, ask } = input;
@@ -298,8 +298,6 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   if (!today) return { status: "stopped", reason: "no_date" };
 
   const externalRuns = runSourceFromIntake(state.intake) !== undefined;
-  const head = headOf(state.roadmap.roadmap);
-  const behind = noteWritable(head, today);
   const before = skeletonOf(raw, state.intake, { asOf: today, externalRuns });
   if (!before) return { status: "stopped", reason: "no_history" };
   const memory = intakeToLedger(state.intake, today);
@@ -333,11 +331,6 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const checked = verifySwimFacts(named, { texts: [input.said, ...(input.earlier ?? []).map((entry) => entry.said)], poolM: statedPoolOf(raw, state.intake)?.poolM ?? null, held: swimProfileOfExport(raw) });
   const tells = checked.tells;
   const unclear = [...read.unclear, ...checked.unclear];
-  if (behind && tells.some((tell) => !isRecordTell(tell))) {
-    // What changes the plan waits for the week's note. A workout they told with it goes on, and so does what the coach answers; nothing of the plan is worked out for the changes.
-    if (!read.did && !read.says) return { status: "stopped", reason: "week_gone_by", costUsd: reply.costUsd };
-    return { status: "read", considered: consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: [], today }), unclear, costUsd: reply.costUsd, did: read.did, held: WEEK_GONE_BY, ...(read.says ? { says: read.says } : {}) };
-  }
   const review = input.reviewGoals && tells.some((tell) => tell.kind === "add-event" && tell.goal);
   return propose({ raw, state, tells, today, said: input.said, unclear, did: read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(!review && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
 }
@@ -346,14 +339,15 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
  * What changes the athlete made with a form come to, with no model reading them: the changes are given, each is checked in code as any is, and the season is drawn again by the coach when they are to its events.
  * `said` is what the athlete is shown of what they did, and the coach is given it as the reason for the change.
  */
-export async function readChanges(input: { raw: Row; state: CoachState; tells: readonly Tell[]; said: string; askRedraw?: Ask }): Promise<ReplyRead> {
+export async function readChanges(input: { raw: Row; state: CoachState; tells: readonly Tell[]; said: string; askRedraw?: Ask; reviewGoals?: boolean }): Promise<ReplyRead> {
   const { raw, state } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
   const today = exportDay(raw);
   if (!today) return { status: "stopped", reason: "no_date" };
   if (noteWritable(headOf(state.roadmap.roadmap), today) && input.tells.some((tell) => !isRecordTell(tell))) return { status: "stopped", reason: "week_gone_by" };
-  return propose({ raw, state, tells: input.tells, today, said: input.said, unclear: [], did: false, costUsd: 0, ...(input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+  const review = input.reviewGoals && input.tells.some((tell) => tell.kind === "add-event" && tell.goal);
+  return propose({ raw, state, tells: input.tells, today, said: input.said, unclear: [], did: false, costUsd: 0, ...(!review && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
 }
 
 /** What the changes come to, with the season drawn again by the coach when they need it and it can be. */

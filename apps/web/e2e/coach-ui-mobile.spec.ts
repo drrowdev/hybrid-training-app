@@ -35,30 +35,55 @@ test.describe("@mobile coach page", () => {
     }).toPass({ timeout: 5_000 });
   });
 
-  test("answering a question quotes it; the reply becomes a change that can be applied", async ({ page }) => {
+  test("answers the weekly questions together without a separate note for each", async ({ page }) => {
     await openReady(page);
-    await until(
-      () => page.getByTestId("coach-answer").first().click(),
-      () => expect(page.getByTestId("coach-quote")).toBeVisible({ timeout: 1_000 }),
-    );
-    const field = page.getByLabel("Message to your coach");
-    await field.fill("A one-off, it was a good week.");
-    await field.press("Enter");
+    const fields = page.getByTestId("coach-note").locator("textarea");
+    await expect(fields).toHaveCount(2);
+    await fields.nth(0).fill("A one-off appointment.");
+    await fields.nth(1).fill("Normal hours next week.");
+    expect(await page.evaluate(() => sessionStorage.getItem("coach-preview-answers"))).toBeNull();
+    await page.getByRole("button", { name: "Send answers", exact: true }).click();
+    await expect(fields).toHaveCount(0);
+    const sent = await page.evaluate(() => JSON.parse(sessionStorage.getItem("coach-preview-answers")!));
+    expect(sent.answers).toEqual([{ questionId: "q1", text: "A one-off appointment." }, { questionId: "q2", text: "Normal hours next week." }]);
+    await expect(page.getByTestId("coach-preview")).toHaveCount(0);
+  });
 
-    await expect(page.getByTestId("coach-quote")).toHaveCount(0);
+  test("keeps every check-in answer after a send failure", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=check-in-error`);
+    const fields = page.getByTestId("coach-note").locator("textarea");
+    await fields.nth(0).fill("A one-off appointment.");
+    await fields.nth(1).fill("Normal hours next week.");
+    await page.getByRole("button", { name: "Send answers", exact: true }).click();
+    await expect(page.getByTestId("coach-note").getByRole("alert")).toBeVisible();
+    await expect(fields.nth(0)).toHaveValue("A one-off appointment.");
+    await expect(fields.nth(1)).toHaveValue("Normal hours next week.");
+    await page.getByRole("button", { name: "Send answers", exact: true }).click();
+    await expect(fields).toHaveCount(0);
+  });
+
+  test("retains the request and stale plan while a replacement is reviewed", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=stale-plan`);
+    const stale = page.getByTestId("coach-preview").filter({ has: page.getByRole("button", { name: "Review again" }) });
+    await expect(stale).toBeVisible();
+    await expect(stale.getByTestId("coach-apply")).toHaveCount(0);
+    await page.getByRole("button", { name: "Review again" }).click();
+    await expect(page.getByTestId("coach-preview")).toHaveCount(2);
+    await expect(page.getByText("Build triathlon fitness after the spring race, with two strength sessions each week.", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("coach-preview").filter({ hasText: "Proposed training plan" }).getByTestId("coach-apply")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
+  test("an accepted change can still be undone", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=answer-near`);
     const preview = page.getByTestId("coach-preview");
-    await expect(preview).toBeVisible();
     await page.getByTestId("coach-apply").click();
     await expect(preview).toHaveAttribute("data-status", "applied");
-    await expect(page.getByTestId("coach-apply")).toHaveCount(0);
-
     const undo = page.getByTestId("coach-undo");
     await expect(undo).toBeVisible();
     expect((await undo.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
     await undo.click();
     await expect(preview).toHaveAttribute("data-status", "undone");
-    await expect(page.getByTestId("coach-undo")).toHaveCount(0);
-    await expect(page.getByTestId("coach-undone")).toBeVisible();
   });
 
   test("a told workout can be changed before it is saved, with fields and buttons a thumb can hit", async ({ page }) => {
@@ -162,6 +187,23 @@ test.describe("@mobile coach page", () => {
     const bar = dialog.locator('[role="img"][aria-label^="16 Nov"]').first();
     await bar.scrollIntoViewIfNeeded();
     await until(() => bar.click(), () => expect(dialog.getByRole("tooltip")).toContainText("16 Nov – 22 Nov", { timeout: 1_000 }));
+  });
+
+  test("the cycling chart labels this week's two rides rather than the previous week's zero", async ({ page }) => {
+    await openReady(page);
+    const dialog = page.getByTestId("coach-overview-dialog");
+    await page.getByTestId("coach-overview").scrollIntoViewIfNeeded();
+    await until(() => page.getByTestId("coach-overview").click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
+    const cycling = dialog.getByRole("heading", { name: "Cycling", exact: true }).locator("..");
+    await cycling.scrollIntoViewIfNeeded();
+    await expect(cycling.locator("svg text").filter({ hasText: /^37\.5 km$/ })).toBeVisible();
+    await expect(cycling.locator("svg text").filter({ hasText: /^0 km$/ })).toHaveCount(0);
+    const current = cycling.getByRole("img", { name: /\(this week\)/ });
+    await current.tap();
+    await expect(dialog.getByRole("tooltip")).toContainText("37.5 km so far");
+    await current.tap();
+    await expect(dialog.getByRole("tooltip")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 
   test("dismissing the suggestion collapses it and takes it out of the tab order", async ({ page }) => {
