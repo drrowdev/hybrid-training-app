@@ -50,6 +50,7 @@ export type TrainingEvent = {
   triathlon?: Triathlon;
   /** The athlete has no race, only a day they want to be ready by: the plan builds towards it and ends on it, and it has no race day, no taper and no recovery after it. */
   goal?: true;
+  horizon?: true;
   /** A goal's first day, a Monday, when they said it starts after something and not this week: the weeks before it are for the other events. */
   from?: string;
 };
@@ -78,8 +79,8 @@ export const swimText = (metres: number): string => (metres >= 1000 ? `${trimmed
 export const courseText = (course: TriCourse): string => `${swimText(course.swimM)} swim, ${trimmed(course.bikeKm)} km ride, ${trimmed(course.runKm)} km run`;
 
 /** What the coach is told of an event beyond its kind and priority: the kinds of training it is done in when it is more than one, a triathlon's course and where each length comes from (or that it is not known), that it is a goal and no race, and the day a goal starts when they said it starts later than this week. */
-export function eventBrief(event: Pick<TrainingEvent, "kind" | "triathlon" | "goal" | "from">): { goal?: true; startsOn?: string; legs?: Modality[]; course?: { distance: string; swimMetres: number; rideKm: number; runKm: number; from: string } | "not known" } {
-  const goal = event.goal === true ? { goal: true as const, ...(event.from ? { startsOn: event.from } : {}) } : {};
+export function eventBrief(event: Pick<TrainingEvent, "kind" | "triathlon" | "goal" | "from" | "horizon">): { goal?: true; horizon?: true; startsOn?: string; legs?: Modality[]; course?: { distance: string; swimMetres: number; rideKm: number; runKm: number; from: string } | "not known" } {
+  const goal = event.goal === true ? { goal: true as const, ...(event.horizon ? { horizon: true as const } : {}), ...(event.from ? { startsOn: event.from } : {}) } : {};
   if (event.kind !== "triathlon") return goal;
   const legs = [...eventLegs(event)];
   const tri = event.triathlon;
@@ -153,9 +154,10 @@ export function eventsFromIntake(intake: Row, options: { rideKmh?: number } = {}
   const goals = isRow(intake["goals"]) ? intake["goals"] : {};
   const entries = (Array.isArray(goals["events"]) ? goals["events"] : []).filter(isRow).filter((entry) => entry["provenance"] === "reported" && typeof entry["date"] === "string");
   const sorted = [...entries].sort((a, b) => String(a["date"]).localeCompare(String(b["date"])));
+  const lastDated = sorted.findLastIndex((entry) => entry["goal"] !== true || entry["horizon"] !== true);
   return sorted.map((entry, index) => {
     const kind = kindOf(entry);
-    const priority = entry["priority"] === "A" || entry["priority"] === "B" || entry["priority"] === "C" ? entry["priority"] : index === sorted.length - 1 ? "A" : "B";
+    const priority = entry["priority"] === "A" || entry["priority"] === "B" || entry["priority"] === "C" ? entry["priority"] : index === lastDated || index === sorted.length - 1 ? "A" : "B";
     const hours = entry["expectedHours"];
     const distance = entry["distanceKm"];
     const stated = typeof hours === "number" && hours > 0;
@@ -166,6 +168,6 @@ export function eventsFromIntake(intake: Row, options: { rideKmh?: number } = {}
     const from = entry["goal"] === true && typeof entry["from"] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry["from"]) && entry["from"] < String(entry["date"]) ? entry["from"] : undefined;
     const name = typeof entry["name"] === "string" ? entry["name"] : undefined;
     const stored = typeof entry["id"] === "string" && entry["id"] !== "" ? entry["id"] : undefined;
-    return { id: stored ?? derivedEventId({ date: String(entry["date"]), name }), date: String(entry["date"]), ...(name !== undefined ? { name } : {}), kind, priority, ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}), ...(triathlon ? { triathlon } : {}), ...(entry["goal"] === true ? { goal: true as const } : {}), ...(from ? { from } : {}) };
+    return { id: stored ?? derivedEventId({ date: String(entry["date"]), name }), date: String(entry["date"]), ...(name !== undefined ? { name } : {}), kind, priority, ...(minutes ? { minutes, minutesBasis } : {}), ...(entry["buildTo"] === "minimum" || entry["buildTo"] === "recommended" ? { buildTo: entry["buildTo"] } : {}), ...(triathlon ? { triathlon } : {}), ...(entry["goal"] === true ? { goal: true as const, ...(entry["horizon"] === true ? { horizon: true as const } : {}) } : {}), ...(from ? { from } : {}) };
   });
 }

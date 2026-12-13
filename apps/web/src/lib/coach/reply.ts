@@ -290,7 +290,7 @@ export { MAX_REPLY_CHARS } from "./reply-limits";
  * Once a week of the season is over its note carries the season forward first, and a change is not worked out until then: the words are still read, since a workout they did changes nothing in the season.
  * Words that hold changes are stopped, and words that hold a workout and changes go on as the workout, with `held` saying why the changes did not.
  */
-export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; ask: Ask; askRedraw?: Ask }): Promise<ReplyRead> {
+export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean }): Promise<ReplyRead> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
@@ -338,7 +338,8 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     if (!read.did && !read.says) return { status: "stopped", reason: "week_gone_by", costUsd: reply.costUsd };
     return { status: "read", considered: consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: [], today }), unclear, costUsd: reply.costUsd, did: read.did, held: WEEK_GONE_BY, ...(read.says ? { says: read.says } : {}) };
   }
-  return propose({ raw, state, tells, today, said: input.said, unclear, did: read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+  const review = input.reviewGoals && tells.some((tell) => tell.kind === "add-event" && tell.goal);
+  return propose({ raw, state, tells, today, said: input.said, unclear, did: read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(!review && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
 }
 
 /**

@@ -14,6 +14,8 @@ export type PreviewRecord = {
   blocked: string | null;
   ahead: AheadWeekInput[] | null;
   fact: { label: string; value: string } | null;
+  build?: PreviewView["build"];
+  phases?: { label: string; objective: string }[];
 };
 
 const kind = (modality: Modality | undefined): string => (modality === undefined ? "training" : SPORT[modality]);
@@ -31,7 +33,7 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
   const span = (from: string, until: string) => (from === until ? day(from) : `${day(from)} to ${day(until)}`);
   const onDays = (days?: readonly string[]) => (days && days.length > 0 && days.length < 7 ? ` on ${days.join(", ")}` : "");
   switch (tell.kind) {
-    case "add-event": return tell.goal ? `Goal: ${tell.name}, ${tell.from ? `from ${day(tell.from)}, ` : ""}ready by ${day(tell.date)}` : `Add ${tell.name} on ${day(tell.date)}`;
+    case "add-event": return tell.goal ? `${tell.name}${tell.from ? ` from ${day(tell.from)}` : ""}${tell.horizon ? ` · first plan through ${day(tell.date)}` : ` · ready by ${day(tell.date)}`}` : `Add ${tell.name} on ${day(tell.date)}`;
     case "remove-event": return `Remove the event on ${day(tell.date)}`;
     case "change-event": {
       const event = tell.label ?? `the event on ${day(tell.date)}`;
@@ -137,13 +139,13 @@ export function previewRecordOf(considered: Considered, unclear: readonly string
     lines: readingLines(considered, unclear, day),
     blocked: considered.blocked,
     ahead: considered.ahead.length > 0 ? considered.ahead : null,
-    fact: factOf(considered.ahead, day),
+    fact: considered.redraw || considered.reasons.length > 0 ? null : factOf(considered.ahead, day),
   };
 }
 
 /** A kept reading as the page draws it, with the weeks drawn from their minutes. */
 export function previewViewOf(record: PreviewRecord, status: PreviewView["status"], day: DayLabel, undoable = false): PreviewView {
-  return { title: record.title, lines: record.lines, blocked: record.blocked, ahead: record.ahead ? aheadView([...record.ahead], day) : null, fact: record.fact, status, ...(undoable && status === "applied" ? { undoable: true as const } : {}) };
+  return { title: record.title, lines: record.lines, blocked: record.blocked, ahead: record.ahead ? aheadView([...record.ahead], day) : null, fact: record.fact, status, ...(record.build ? { build: record.build } : {}), ...(record.phases ? { phases: record.phases } : {}), ...(undoable && status === "applied" ? { undoable: true as const } : {}) };
 }
 
 /** What is said back when a reply holds nothing to apply: why, when there is a why, and otherwise that nothing changes. */

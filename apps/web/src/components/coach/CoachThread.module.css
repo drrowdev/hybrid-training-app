@@ -312,6 +312,23 @@
   color: var(--cp-warning);
 }
 .previewFigure { margin-top: 14px; }
+.line[data-tone="ok"] { display: block; }
+.planDetail { margin-top: 14px; }
+.planDetail summary { cursor: pointer; }
+.planDetail dl { display: grid; gap: 10px; margin-block: 10px 0; }
+.planDetail dt { font-weight: 600; }
+.planDetail dd { margin: 2px 0 0; }
+.planDetail label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.planDetail input {
+  min-height: 44px;
+  width: 9rem;
+  padding-inline: 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--cp-surface);
+  border: 1px solid var(--cp-border);
+  border-radius: 6px;
+}
 .outlineAfter { margin-top: 20px; }
 .fact {
   margin-top: 12px;

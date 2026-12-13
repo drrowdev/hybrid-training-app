@@ -100,6 +100,10 @@ capped at 4 MB: at weekly notes that is about a year. Trimming old revisions is 
 
 ## The reply
 
+A goal discussed in chat goes through two decisions: review the planning inputs, then review the generated season. The first card lets the athlete change the weekly time limit and, for a single ongoing goal, the length of the first block. Building from it does not change the season or intake. Saving the resulting season proposal uses the existing apply flow; individual workouts and double days remain part of weekly planning.
+
+An ongoing fitness goal has a block end, not a readiness deadline. Its end does not trigger a taper, test, or countdown. An explicit readiness date or race keeps its meaning.
+
 **No new table.** A reply reuses `coach_memory` and `coach_proposals` (ADR 0088, migration 0171), written with the athlete's
 own client under the policies that already exist. The words are a `statement` (topic `reply`); a reading that changes
 nothing is an `observation` (`reply-reading`); the cost is an `action` (`model-call`); a change to confirm is a

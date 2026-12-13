@@ -1,8 +1,8 @@
 "use client";
 
-import type { CSSProperties, ReactElement } from "react";
+import { useState, type CSSProperties, type ReactElement } from "react";
 import { useCountUp } from "./coach-motion";
-import type { AheadView, LastWeekView, OutlineView } from "./coach-view";
+import { trainingTime, type AheadView, type LastWeekView, type OutlineView } from "./coach-view";
 import styles from "./CoachFigures.module.css";
 
 const style = (vars: Record<string, string | number>): CSSProperties => vars as CSSProperties;
@@ -37,14 +37,17 @@ function WeekTotal({ value, active, delay }: { value: number; active: boolean; d
 }
 
 /** The weeks ahead as stacked bars by modality, each with its change from the week before and that week as a dashed outline; beyond them, when there are any, the outline of the weeks after as bands of the same kind of week. */
-export function AheadBars({ view, active, showWas = true }: { view: AheadView; active: boolean; showWas?: boolean }): ReactElement {
+export function AheadBars({ view, active, showWas = true, details = false }: { view: AheadView; active: boolean; showWas?: boolean; details?: boolean }): ReactElement {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const shown = view.weeks.find((week) => week.key === (hovered ?? selected)) ?? view.weeks[0];
   return (
     <>
       {view.weeks.length > 0 && (
         <>
           <div className={styles.wks} data-active={active} style={style({ "--n": view.weeks.length })}>
             {view.weeks.map((week, k) => (
-              <div key={week.key} className={styles.wk} data-testid="coach-week" style={style({ "--k": k, "--c": `var(--k-${week.kind})` })}>
+              <div key={week.key} className={styles.wk} data-details={details || undefined} data-testid="coach-week" style={style({ "--k": k, "--c": `var(--k-${week.kind})` })}>
                 <span className={styles.wkKind}>{week.kindLabel}</span>
                 <div className={styles.wkArea}>
                   {showWas && week.wasPct !== null && <div className={styles.was} data-testid="coach-was" style={style({ "--was": week.wasPct })} />}
@@ -54,17 +57,30 @@ export function AheadBars({ view, active, showWas = true }: { view: AheadView; a
                     ))}
                   </div>
                 </div>
-                <WeekTotal value={week.total} active={active} delay={200 + k * 110} />
-                <span className={styles.delta} data-tone={week.delta?.tone}>{week.delta?.label}</span>
-                <span className={styles.wkDate}>{week.dateLabel}</span>
+                {details ? (
+                  <button type="button" className={styles.weekChoice} aria-label={`Week of ${week.dateLabel}, ${trainingTime(week.total)}`} aria-pressed={shown?.key === week.key}
+                    onClick={() => setSelected(week.key)} onPointerEnter={(event) => { if (event.pointerType === "mouse") setHovered(week.key); }} onPointerLeave={() => setHovered(null)}>
+                    <span>{trainingTime(week.total)}</span><span>{week.dateLabel}</span>
+                  </button>
+                ) : <>
+                  <WeekTotal value={week.total} active={active} delay={200 + k * 110} />
+                  <span className={styles.delta} data-tone={week.delta?.tone}>{week.delta?.label}</span>
+                  <span className={styles.wkDate}>{week.dateLabel}</span>
+                </>}
               </div>
             ))}
           </div>
-          <div className={styles.mods}>
+          {details && shown ? <div className={styles.weekDetail}>
+            <strong>Week of {shown.dateLabel} · {trainingTime(shown.total)}</strong>
+            {showWas && shown.was !== null && shown.was !== shown.total && <span>Previously {trainingTime(shown.was)}</span>}
+            <div className={styles.mods}>{shown.segments.map((segment) => (
+              <span key={segment.modality} style={style({ "--c": modalityColour(segment.modality) })}><i />{segment.label} {trainingTime(segment.minutes)}</span>
+            ))}</div>
+          </div> : <div className={styles.mods}>
             {view.legend.map((entry) => (
               <span key={entry.modality} style={style({ "--c": modalityColour(entry.modality) })}><i />{entry.label}</span>
             ))}
-          </div>
+          </div>}
         </>
       )}
     </>

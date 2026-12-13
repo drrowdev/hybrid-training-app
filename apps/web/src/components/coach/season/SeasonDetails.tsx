@@ -83,7 +83,7 @@ export function SeasonDetails({ model, submit, races = true, bare = false }: { m
               <Fragment key={race.id}>
                 <li data-testid={`race-${race.id}`}>
                   <b>{race.name}</b>
-                  <small>{race.dateLabel} · {race.goal ? "Goal" : `Priority ${race.priority}`}</small>
+                  <small>{race.horizon ? `Fitness block through ${race.dateLabel}` : `${race.dateLabel} · ${race.goal ? "Goal" : `Priority ${race.priority}`}`}</small>
                   {race.course !== null && <small>{race.course}</small>}
                   {editable && race.goal && open !== `goal-${race.id}` && <button type="button" className={`cp-btn ghost ${styles.inline}`} disabled={sending !== null} onClick={() => setOpen(`goal-${race.id}`)}>Set race day</button>}
                   {editable && <button type="button" className={styles.rowAction} disabled={sending !== null} aria-label={`Remove ${race.name}`} onClick={() => send(race.id, [{ kind: "remove-event", date: race.date }])}>Remove</button>}

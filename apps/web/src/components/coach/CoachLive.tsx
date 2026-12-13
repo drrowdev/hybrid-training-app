@@ -156,6 +156,14 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
     return outcome.undone ? { done: true, lines: [{ tone: "ok", text: "Undone" }], undoId: null } : { done: false, lines: [{ tone: "warn", text: outcome.notice?.text ?? "Couldn't undo that. Try again." }], undoId: null };
   };
 
+  const build = async (buildId: string, weeklyHours: number | null, weeks?: number): Promise<void> => {
+    setNotice(null);
+    const answer = await post("/api/coach/tell", { buildId, weeklyHours, weeks });
+    const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    if (outcome.sent) refresh();
+  };
+
   const apply = async (proposalId: string, confirm?: WeekWriteConfirm): Promise<void> => {
     setNotice(null);
     const answer = await post("/api/coach/apply", { proposalId, ...(confirm ? { confirm } : {}) });
@@ -266,6 +274,7 @@ export function CoachLive({ model }: { model: CoachPageModel }): ReactElement {
         onUndoChange: undoChange,
         onReadImage: (image) => readImage(image, model.resumes),
         onApply: apply,
+        onBuild: build,
         onNotNow: notNow,
         onUndo: undo,
         onEdit: edit,

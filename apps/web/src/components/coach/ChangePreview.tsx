@@ -9,14 +9,17 @@ import { UndoButton } from "./UndoButton";
 import styles from "./CoachThread.module.css";
 
 /** A change the coach would make: what it understood, what it still needs to know, the weeks before and after, and the choice to apply it. Without `onAnswer`, a question it needs answered has no button. */
-export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer }: {
+export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, onBuild }: {
   preview: PreviewView;
   onApply: () => void | Promise<void>;
   onNotNow: () => void;
   onUndo?: () => void | Promise<void>;
   onAnswer?: (question: string) => void;
+  onBuild?: (hours: number | null, weeks?: number) => Promise<void>;
 }): ReactElement {
   const [pending, setPending] = useState(false);
+  const [hours, setHours] = useState(preview.build?.weeklyHours?.toString() ?? "");
+  const [weeks, setWeeks] = useState(preview.build?.weeks?.toString() ?? "");
   const reduced = useReducedMotion();
   const [ref, seen] = useInView<HTMLDivElement>(true, 0.2);
 
@@ -35,7 +38,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer }: 
       <ul className={styles.lines}>
         {preview.lines.map((line, i) => (
           <li key={i} className={styles.line} data-tone={line.tone}>
-            {line.tone === "ask" ? <IconAsk /> : line.tone === "warn" ? <IconWarn /> : <IconCheck />}
+            {line.tone === "ask" ? <IconAsk /> : line.tone === "warn" ? <IconWarn /> : null}
             {line.tone === "ask" && onAnswer && preview.status === "open" ? (
               <div className={styles.asked}>
                 <span>{line.text}</span>
@@ -58,23 +61,47 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer }: 
           {preview.ahead.weeks.length > 0 && (
             <>
               <div className={styles.caption}><span className={styles.eyebrow}>{changeCaption(preview.ahead)}</span></div>
-              <AheadBars view={preview.ahead} active={seen || reduced} showWas={preview.status !== "applied"} />
+              <AheadBars view={preview.ahead} active={seen || reduced} showWas={preview.status !== "applied"} details />
             </>
           )}
           {preview.ahead.outline && (
             <div className={preview.ahead.weeks.length > 0 ? styles.outlineAfter : undefined}>
-              <div className={styles.caption}><span className={styles.eyebrow}>{outlineCaption(preview.ahead.outline)}</span></div>
+              <div className={styles.caption}>{outlineCaption(preview.ahead.outline)}</div>
               <OutlineBands outline={preview.ahead.outline} />
             </div>
           )}
+          {preview.phases && (
+            <details className={styles.planDetail}>
+              <summary>Why the plan changes week to week</summary>
+              <dl>
+                {preview.phases.map((phase, index) => <div key={index}><dt>{phase.label}</dt><dd>{phase.objective}</dd></div>)}
+              </dl>
+            </details>
+          )}
         </div>
       )}
+      {preview.phases && preview.status === "open" && <p className={styles.planDetail}>Review individual workouts and days with two sessions when you plan each week.</p>}
       {preview.fact && <div className={styles.fact}>{preview.fact.label} <b>{preview.fact.value}</b></div>}
       {preview.status === "open" && (
-        <div className={styles.actions}>
+        preview.build ? (
+          <form className={styles.planDetail} onSubmit={async (event) => {
+            event.preventDefault();
+            if (!onBuild || pending) return;
+            setPending(true);
+            try { await onBuild(hours.trim() === "" ? null : Number(hours), weeks === "" ? undefined : Number(weeks)); }
+            finally { setPending(false); }
+          }}>
+            <label>Weekly limit (hours) <input type="number" min={3} max={40} step="any" value={hours} onChange={(event) => setHours(event.target.value)} placeholder="No limit set" disabled={pending} /></label>
+            {preview.build.weeks !== undefined && <label>First block (weeks) <input type="number" min={1} max={52} value={weeks} onChange={(event) => setWeeks(event.target.value)} required disabled={pending} /></label>}
+            <div className={styles.actions}>
+              <button type="submit" className={`cp-btn primary ${styles.apply}`} disabled={pending || !onBuild}>{pending ? "Building…" : "Build the plan"}</button>
+              <button type="button" className="cp-btn ghost" onClick={onNotNow} disabled={pending}>Not now</button>
+            </div>
+          </form>
+        ) : <div className={styles.actions}>
           {!preview.blocked && (
             <button type="button" className={`cp-btn primary ${styles.apply}`} data-testid="coach-apply" onClick={apply} disabled={pending}>
-              {pending ? <span className={styles.spin} role="status" aria-label="Applying" /> : "Apply"}
+              {pending ? <span className={styles.spin} role="status" aria-label="Applying" /> : preview.phases ? "Save season plan" : "Apply"}
             </button>
           )}
           <button type="button" className="cp-btn ghost" data-testid="coach-not-now" onClick={onNotNow} disabled={pending}>{preview.blocked ? "Dismiss" : "Not now"}</button>
