@@ -233,7 +233,7 @@ test.describe("@desktop coach page", () => {
     await expect(card.getByRole("button", { name: "Remove plan" })).toBeVisible();
   });
 
-  test("Plan this week makes the week around the swim plan, shows the plan in the week, and lets the plan be opened", async ({ page }) => {
+  test("The roadmap week is planned around the swim plan, shown in the week, and can be opened", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=plan-swim`);
     await expect(page.getByTestId("coach-plan-swim")).toHaveCount(0);
     const button = page.getByTestId("coach-plan");

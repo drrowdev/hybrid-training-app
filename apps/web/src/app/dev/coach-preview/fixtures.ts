@@ -210,8 +210,9 @@ const PLAN_SWIM = {
 };
 
 /** The week of 30 November laid out by day, each session saying what it is; with `held`, the runs are the ones someone else sets, and say nothing of what they are; with `swimPlan`, the swims are the swimming plan's, set by it and carrying its lines. */
+export const PLANNING_WEEK = "2026-11-30";
 export const weekLayout = (held = false, swimPlan = false): WeekLayout => ({
-  weekStart: "2026-11-30",
+  weekStart: PLANNING_WEEK,
   reasons: held
     ? ["The two runs are on the days they are set for."]
     : ["Thursday and Saturday are the hard days, with Friday free between them.", "The ride is on Sunday, the one day without another session."],

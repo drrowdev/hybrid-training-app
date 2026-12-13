@@ -6,6 +6,7 @@ import { STALE_RUN_MS } from "./coach-store";
 import { eventName } from "./events";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import { recordEndsOf } from "./note-record";
+import { roadmapForNote } from "./note-start";
 import type { FusedSource } from "./load-fusion";
 import { overviewOf, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
@@ -325,6 +326,8 @@ export type CoachPageModel = {
   resumes: string;
   /** The coach is on and the plan has a week that is not over with no layout open for it: the week can be laid out. */
   canPlan: boolean;
+  /** The formatted start of the week, omitted if the request may first move the roadmap. */
+  planWeekLabel?: string;
   /** The week can be laid out and the athlete has accepted a layout of it already: laying it out is asking again. */
   planAgain: boolean;
   /** The coach is on, the season holds swimming and the athlete has no swimming plan and no proposal for one open: planning the week asks for a swimming plan first, which is made with the week and shown in it. */
@@ -426,6 +429,8 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const ofHead = (input.conversation?.weekProposals ?? []).filter((entry) => head !== null && entry.weekStart === head.facts.start);
   const weekOpen = ofHead.some(openFor);
   const canPlan = enabled && head !== null && weekEnds !== null && weekEnds >= input.today && !weekOpen;
+  const roadmap = input.state.roadmap?.roadmap;
+  const planWeekLabel = canPlan && roadmap && roadmapForNote(roadmap, input.today) === roadmap ? labels.day(head.facts.start) : undefined;
   const planAgain = canPlan && ofHead.some((entry) => entry.status === "approved");
   // The swims written again are the week's, shown in its card and accepted with it: the offer is made where the week can be laid out.
   if (canPlan && canPlanSwim && swimMoved) groups.push({ at: NOW, items: [{ kind: "swim-offer", id: SWIM_OFFER_ID, offer: swimOfferOf(swimMoved) }] });
@@ -444,7 +449,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
         note: newest && newestNote ? { id: newest.id, asOf: newest.note.asOf, questions: newestNote.questions.map(({ id, text }) => ({ id, text })), suggestion: newestNote.suggestion } : null,
       })
     : null;
-  return { status, writing, thread, overview, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan, planAgain, canPlanSwim };
+  return { status, writing, thread, overview, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan, planWeekLabel, planAgain, canPlanSwim };
 }
 
 /** The first sentence of a note, for Today. */

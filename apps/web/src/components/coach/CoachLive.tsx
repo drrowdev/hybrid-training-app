@@ -275,6 +275,7 @@ export function CoachLive({ model, history }: { model: CoachPageModel; history?:
       overview={model.overview}
       enabled={model.enabled}
       canPlan={model.canPlan}
+      planWeekLabel={model.planWeekLabel}
       planAgain={model.planAgain}
       history={history}
       handlers={{

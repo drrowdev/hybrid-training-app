@@ -9,7 +9,7 @@ import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
-import { AWAY_TOTAL, earlier, editedWorkoutLogFixture, effortFixture, goalPreview, noteView, previewView, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, TODAY, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, day, type Scenario } from "./fixtures";
+import { AWAY_TOTAL, earlier, editedWorkoutLogFixture, effortFixture, goalPreview, noteView, PLANNING_WEEK, previewView, SCENARIOS, swimAskFixture, swimPlanFixture, swimProgressionFixtures, swimResultFixtures, TODAY, weekLayoutFixture, weekReviewFixture, weekWrittenFixture, workoutLogFixture, day, type Scenario } from "./fixtures";
 import type { OverviewModel } from "@/lib/coach/overview-model";
 import { garminNotice } from "@/lib/coach/garmin-health";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
@@ -254,6 +254,7 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
       overview={overview}
       enabled={state.enabled}
       canPlan={state.canPlan}
+      planWeekLabel={day(PLANNING_WEEK)}
       planAgain={state.planAgain}
       handlers={{
         onWrite: write,

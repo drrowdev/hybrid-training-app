@@ -33,9 +33,9 @@ function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
     }),
   };
 }
-function roadmap(events: { name: string; date: string; kind: string }[] = [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox" }]): RoadmapState {
+function roadmap(events: { name: string; date: string; kind: string }[] = [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox" }], start?: string): RoadmapState {
   const intake = { goals: { main: "keep fit", events: events.map((event) => ({ ...event, provenance: "reported" })) } };
-  const built = athleteSkeleton(syntheticExport({ asOf: "2027-01-17" }), intake, { asOf: "2027-01-17" });
+  const built = athleteSkeleton(syntheticExport({ asOf: "2027-01-17" }), intake, { asOf: "2027-01-17", ...(start ? { start } : {}) });
   const accepted = acceptCandidate(proposalFrom(built), { at: "2027-01-17", facts: roadmapFactsOf(built), baseline: built.skeleton, unavailable: built.unavailable });
   if (!accepted.accepted) throw new Error(`refused: ${accepted.reasons.join("; ")}`);
   return { roadmap: accepted.roadmap, assumptions: [], tradeoffs: [] };
@@ -642,6 +642,13 @@ describe("the coach's layout of the week", () => {
 
   describe("whether the week can be laid out", () => {
     const can = (weekProposals: StoredWeekProposal[], over: Partial<CoachPageInput> = {}) => page(weekProposals, over).canPlan;
+
+    it("labels the date of the week being planned as the roadmap advances", () => {
+      expect(page([]).planWeekLabel).toBe("01-18");
+      const state = { roadmap: roadmap(undefined, "2027-01-25"), shared: true };
+      expect(page([], { state, today: "2027-01-24" }).planWeekLabel).toBe("01-25");
+      expect(page([], { today: "2027-01-25" }).planWeekLabel).toBeUndefined();
+    });
 
     it("can while the plan's first week is not over, with no layout of it open, and says it is asking again only when the athlete accepted one", () => {
       expect(can([])).toBe(true);
