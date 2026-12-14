@@ -36,9 +36,9 @@ describe("writing an accepted swimming plan with the swimming module", () => {
   it("accepts an unchanged preview after JSONB reordered its object keys", async () => {
     const plan = await storedSwimPlan({}, { sameDay: [{ date: "2027-01-19", title: "Strength" }] });
     const reordered = { ...plan, preview: jsonbReordered(plan.preview) as StoredSwimPlan["preview"] };
-    const module = actions({ sameDay: [{ date: "2027-01-19", title: "Strength" }] });
-    expect(await swimWriter(own(), "user-a", module.actions).write({ proposalId: "p", plan: reordered })).toEqual({ status: "written", swims: 6 });
-    expect(module.create).toHaveBeenCalledOnce();
+    const swimModule = actions({ sameDay: [{ date: "2027-01-19", title: "Strength" }] });
+    expect(await swimWriter(own(), "user-a", swimModule.actions).write({ proposalId: "p", plan: reordered })).toEqual({ status: "written", swims: 6 });
+    expect(swimModule.create).toHaveBeenCalledOnce();
   });
 
   it("previews again and saves with the module's own action, with the preview it was just given and a request id that belongs to the proposal", async () => {
