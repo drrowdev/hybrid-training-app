@@ -3,6 +3,7 @@ import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
 import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
 import { injuryKind, injuryName, injuryProblem, isInjuryTell, SEVERITIES, type ActiveInjury, type InjuryTells } from "./injuries";
+import { noteKey } from "./intake";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
@@ -49,6 +50,9 @@ export type Tell =
   | { kind: "run-schedule"; source?: string; days: { day: Day; kind?: "quality" | "long" }[] }
   /** Their runs are not set on days they have given: the coach places them. */
   | { kind: "clear-run-schedule" }
+  /** The athlete assigns this modality's programming to someone or something else. */
+  | { kind: "external-program"; modality: Modality; source?: string; days?: Day[]; minutesPerWeek?: number }
+  | { kind: "clear-external-program"; modality: Modality }
   /** Minutes a week they spend on a kind of training whatever the plan is, such as a class; `held` is that it stays as it is in every week. One is told by its kind and what it is. */
   | { kind: "commitment"; modality: Modality; minutesPerWeek: number; what?: string; held?: boolean }
   | { kind: "clear-commitment"; modality: Modality; what?: string }
@@ -59,9 +63,13 @@ export type Tell =
   | { kind: "athlete"; sex?: string; birthYear?: number; heightCm?: number; trainingYears?: number; trainingBackground?: string }
   /** How they swim: the strokes they know, the kit they have, how they call their level and how far they swim without stopping. Kept with them in their profile, each with the words it rests on when it was read from what they said. */
   | SwimFactsTell
+  /** The target for the total distance of the longest swim workout, not continuous distance. */
+  | { kind: "swim-session-goal"; metres: number; from?: string }
+  | { kind: "clear-swim-session-goal" }
   /** An injury they have, one that is better or worse, or one that has healed: kept on their injuries list in the app. */
   | InjuryTells
   | { kind: "note"; text: string }
+  | { kind: "replace-note"; previous: string; text: string }
   | { kind: "clear-note"; text: string };
 
 export type SwimFactsTell = {
@@ -74,11 +82,12 @@ export type SwimFactKey = "strokes" | "equipment" | "experience" | "comfortableM
 export const SWIM_FACT_KEYS: readonly SwimFactKey[] = ["strokes", "equipment", "experience", "comfortableMetres"];
 
 /** A tell that moves nothing the season is worked out from: where they swim, how they swim, what is on their injuries list, and who they are. It is taken in any week. */
-export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || tell.kind === "swim-facts" || tell.kind === "athlete" || isInjuryTell(tell);
+export const isNoteTell = (tell: Tell): boolean => tell.kind === "note" || tell.kind === "replace-note" || tell.kind === "clear-note";
+export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || tell.kind === "swim-facts" || tell.kind === "athlete" || isNoteTell(tell) || isInjuryTell(tell);
 
 /** The changes a form on the Season page makes: each is one a person can state exactly, so none is read by the model. */
 export const FORM_KINDS: readonly Tell["kind"][] = [
-  "pool", "swim-facts", "weekly-hours", "clear-weekly-hours", "add-event", "remove-event", "build-to", "unavailable", "clear-unavailable",
+  "pool", "swim-facts", "swim-session-goal", "clear-swim-session-goal", "weekly-hours", "clear-weekly-hours", "add-event", "remove-event", "build-to", "unavailable", "clear-unavailable",
   "session-limit", "clear-limit", "focus", "clear-focus", "clear-avoid", "injury-change", "injury-resolved", "note", "clear-note",
   "run-schedule", "clear-run-schedule", "commitment", "clear-commitment", "class", "clear-class", "athlete",
 ];
@@ -107,16 +116,21 @@ export function describeTell(tell: Tell): string {
     case "pool": return `swims in a ${tell.lengthM} m pool${tell.from ? ` from ${tell.from}` : ""}`;
     case "run-schedule": return `runs on ${tell.days.map((entry) => `${entry.day}${entry.kind ? ` (${entry.kind})` : ""}`).join(", ")}${tell.source ? `, set in ${tell.source}` : ""}`;
     case "clear-run-schedule": return "runs are not set on days they have given";
+    case "external-program": return `${SPORT[tell.modality]} is programmed elsewhere${tell.source ? ` by ${tell.source}` : ""}${tell.days?.length ? ` on ${tell.days.join(", ")}` : ""}${tell.minutesPerWeek !== undefined ? `, ${tell.minutesPerWeek} minutes a week` : ""}`;
+    case "clear-external-program": return `${SPORT[tell.modality]} is planned by the Coach again`;
     case "commitment": return `${tell.minutesPerWeek} minutes a week of ${tell.modality}${tell.what ? ` (${tell.what})` : ""}${tell.held ? ", the same every week" : ""}`;
     case "clear-commitment": return `no ${tell.modality}${tell.what ? ` (${tell.what})` : ""} that is in every week`;
     case "class": return `${tell.name} on ${tell.weekday} from ${tell.from} to ${tell.to}${tell.ignored ? ", left out of the plan" : ""}`;
     case "clear-class": return `no ${tell.name} on ${tell.weekday}`;
     case "athlete": return `athlete: ${[tell.sex ? tell.sex : null, tell.birthYear !== undefined ? `born ${tell.birthYear}` : null, tell.heightCm !== undefined ? `${tell.heightCm} cm` : null, tell.trainingYears !== undefined ? `${tell.trainingYears} years of training` : null, tell.trainingBackground ? tell.trainingBackground : null].filter(Boolean).join(", ")}`;
     case "swim-facts": return `swimming: ${[tell.strokes ? `strokes ${tell.strokes.join(", ")}` : null, tell.equipment ? `equipment ${tell.equipment.length > 0 ? tell.equipment.join(", ") : "none"}` : null, tell.without ? `no longer ${[...(tell.without.strokes ?? []), ...(tell.without.equipment ?? [])].join(", ")}` : null, tell.experience ? `level ${tell.experience}` : null, tell.comfortableMetres !== undefined ? `${tell.comfortableMetres} m without stopping` : null].filter(Boolean).join("; ")}`;
+    case "swim-session-goal": return `longest swim workout total: ${tell.metres} m${tell.from ? `, from "${tell.from}"` : ""}`;
+    case "clear-swim-session-goal": return "no longest swim workout distance goal";
     case "injury": return `injury: ${injuryName({ region: tell.region, side: tell.side ?? null, kind: injuryKind(tell.region, tell.what) })}, ${tell.severity}`;
     case "injury-change": return `injury ${tell.area ?? tell.id} is ${tell.severity}`;
     case "injury-resolved": return `injury ${tell.area ?? tell.id} has healed`;
     case "note": return `note: ${tell.text}`;
+    case "replace-note": return `corrected note: ${tell.text}`;
     case "clear-note": return `no note: ${tell.text}`;
   }
 }
@@ -159,10 +173,7 @@ const namesClass = (what: unknown, name: string): boolean => {
   return typeof what === "string" && words(name) !== "" && ` ${words(what)} `.includes(` ${words(name)} `);
 };
 /** A note against the words it is told in: the same words with other spacing or capitals are the same note. */
-const sameNote = (held: unknown, given: string): boolean => {
-  const key = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
-  return typeof held === "string" && key(held) === key(given);
-};
+const sameNote = (held: unknown, given: string): boolean => typeof held === "string" && noteKey(held) === noteKey(given);
 /** An event's entry with the id it holds, or the one worked out from its day and name when it holds none. */
 const withEventId = (event: Row): Row => {
   const date = event["date"];
@@ -373,6 +384,24 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     if (!world?.swim?.available) throw new TellError("Swimming details can't be saved yet.");
     const change = swimFactsChangeOfTell(tell);
     if (sameSwimProfile(world.swim.profile, withSwimFacts(world.swim.profile, change, today))) throw new TellError("That's already saved.");
+  } else if (tell.kind === "swim-session-goal" || tell.kind === "clear-swim-session-goal") {
+    const swimming = isRow(next["swimming"]) ? next["swimming"] : {};
+    const previous = swimming["longestSessionGoalMetres"];
+    if (tell.kind === "clear-swim-session-goal") {
+      if (!isRow(previous) || previous["provenance"] !== "reported") throw new TellError("There is no swim distance goal to remove.");
+      const kept = Object.fromEntries(Object.entries(swimming).filter(([key]) => key !== "longestSessionGoalMetres"));
+      if (Object.keys(kept).length === 0) delete next["swimming"];
+      else next["swimming"] = kept;
+    } else {
+      if (!Number.isInteger(tell.metres) || tell.metres < 25 || tell.metres > 50_000) throw new TellError("A swim workout total is a whole number from 25 to 50,000 metres.");
+      const from = tell.from?.trim();
+      if (from !== undefined && (from === "" || from.length > NOTE_MAX)) throw new TellError(`The words this goal rests on are at most ${NOTE_MAX} characters.`);
+      if (isRow(previous) && previous["provenance"] === "reported" && previous["value"] === tell.metres) throw new TellError("That's already saved.");
+      next["swimming"] = {
+        ...swimming,
+        longestSessionGoalMetres: { value: tell.metres, ...(from ? { from } : {}), ...stamp },
+      };
+    }
   } else if (tell.kind === "injury" || tell.kind === "injury-change" || tell.kind === "injury-resolved") {
     // An injury is kept on the athlete's list in the app, not in what they told the coach: here it is held to what that list takes, and what the coach holds does not change.
     if (!world) throw new TellError("An injury can't be put on your list from here.");
@@ -431,9 +460,57 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     if (source !== undefined && source.length > RUN_SOURCE_MAX) throw new TellError(`Who sets your runs is at most ${RUN_SOURCE_MAX} characters.`);
     const days = DAYS.flatMap((day) => tell.days.filter((entry) => entry.day === day).map((entry) => ({ day, ...(entry.kind ? { kind: entry.kind } : {}) })));
     next["runSchedule"] = { ...(source ? { source } : {}), days, ...stamp };
+    const programs = (Array.isArray(next["externalPrograms"]) ? next["externalPrograms"] : []).filter((entry) => !(isRow(entry) && entry["modality"] === "run"));
+    next["externalPrograms"] = source
+      ? [...programs, { modality: "run", source, days: days.map((entry) => entry.day), ...stamp }]
+      : programs;
   } else if (tell.kind === "clear-run-schedule") {
     if (!isRow(next["runSchedule"])) throw new TellError("There are no run days to remove.");
     delete next["runSchedule"];
+    const programs = (Array.isArray(next["externalPrograms"]) ? next["externalPrograms"] : []).filter((entry) => !(isRow(entry) && entry["modality"] === "run"));
+    if (programs.length === 0) delete next["externalPrograms"];
+    else next["externalPrograms"] = programs;
+  } else if (tell.kind === "external-program" || tell.kind === "clear-external-program") {
+    if (!MODALITIES.includes(tell.modality)) throw new TellError(`A modality is one of ${MODALITIES.join(", ")}.`);
+    const programs = (Array.isArray(next["externalPrograms"]) ? next["externalPrograms"] : []).filter(isRow);
+    const existing = programs.filter((entry) => entry["modality"] === tell.modality && entry["provenance"] === "reported");
+    const legacySchedule = tell.modality === "run" && isRow(next["runSchedule"]) && next["runSchedule"]["provenance"] === "reported"
+      ? next["runSchedule"]
+      : undefined;
+    const hasLegacyRunOwner = tell.modality === "run" && typeof legacySchedule?.["source"] === "string" && legacySchedule["source"].trim() !== "";
+    if (tell.kind === "clear-external-program") {
+      if (existing.length === 0 && !hasLegacyRunOwner) throw new TellError(`There is no ${SPORT[tell.modality]} program set elsewhere to remove.`);
+      const kept = programs.filter((entry) => !(entry["modality"] === tell.modality && entry["provenance"] === "reported"));
+      if (kept.length === 0) delete next["externalPrograms"];
+      else next["externalPrograms"] = kept;
+      if (hasLegacyRunOwner && legacySchedule) {
+        const schedule = { ...legacySchedule };
+        delete schedule["source"];
+        if (Array.isArray(schedule["days"]) && schedule["days"].length > 0) next["runSchedule"] = { ...schedule, ...stamp };
+        else delete next["runSchedule"];
+      }
+    } else {
+      const source = tell.source?.trim();
+      if (source !== undefined && source.length > RUN_SOURCE_MAX) throw new TellError(`Who programs this modality is at most ${RUN_SOURCE_MAX} characters.`);
+      if (tell.days !== undefined) {
+        if (tell.days.some((day) => !DAYS.includes(day))) throw new TellError(`A day is one of ${DAYS.join(", ")}.`);
+        if (new Set(tell.days).size !== tell.days.length) throw new TellError("A day is given once.");
+      }
+      if (tell.minutesPerWeek !== undefined && (!Number.isInteger(tell.minutesPerWeek) || tell.minutesPerWeek < 1 || tell.minutesPerWeek > 3000)) {
+        throw new TellError("Weekly minutes are a whole number from 1 to 3000.");
+      }
+      const kept = programs.filter((entry) => !(entry["modality"] === tell.modality && entry["provenance"] === "reported"));
+      next["externalPrograms"] = [
+        ...kept,
+        { modality: tell.modality, ...(source ? { source } : {}), ...(tell.days?.length ? { days: DAYS.filter((day) => tell.days!.includes(day)) } : {}), ...(tell.minutesPerWeek !== undefined ? { minutesPerWeek: tell.minutesPerWeek } : {}), ...stamp },
+      ];
+      if (tell.modality === "run" && legacySchedule && hasLegacyRunOwner) {
+        const schedule = { ...legacySchedule };
+        delete schedule["source"];
+        if (Array.isArray(schedule["days"]) && schedule["days"].length > 0) next["runSchedule"] = { ...schedule, ...stamp };
+        else delete next["runSchedule"];
+      }
+    }
   } else if (tell.kind === "commitment" || tell.kind === "clear-commitment") {
     if (!COMMITMENT_MODALITIES.includes(tell.modality)) throw new TellError(`A fixed session is one of ${COMMITMENT_MODALITIES.join(", ")}.`);
     const what = tell.what?.trim() ?? "";
@@ -493,11 +570,19 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       ...(sex ? { sex } : {}), ...(tell.birthYear !== undefined ? { birthYear: tell.birthYear } : {}), ...(tell.heightCm !== undefined ? { heightCm: tell.heightCm } : {}),
       ...(tell.trainingYears !== undefined ? { trainingYears: tell.trainingYears } : {}), ...(background ? { trainingBackground: background } : {}), ...stamp,
     };
-  } else if (tell.kind === "clear-note") {
-    const text = tell.text.trim();
+  } else if (tell.kind === "clear-note" || tell.kind === "replace-note") {
+    const previous = tell.kind === "replace-note" ? tell.previous : tell.text;
     const held = Array.isArray(goals["constraints"]) ? goals["constraints"] : [];
-    const kept = held.filter((entry) => !(isRow(entry) && sameNote(entry["text"], text)));
-    if (kept.length === held.length) throw new TellError("That note isn't there.");
+    const matches = (entry: unknown) => isRow(entry) && sameNote(entry["text"], previous);
+    const index = held.findIndex(matches);
+    if (index < 0) throw new TellError("That note isn't there.");
+    const kept = held.filter((entry) => !matches(entry));
+    if (tell.kind === "replace-note") {
+      const text = tell.text.trim();
+      if (text === "" || text.length > NOTE_MAX) throw new TellError(`Use 1 to ${NOTE_MAX} characters for the note.`);
+      if (sameNote(previous, text)) throw new TellError("That note already says this.");
+      if (!kept.some((entry) => isRow(entry) && sameNote(entry["text"], text))) kept.splice(index, 0, { text, ...stamp });
+    }
     if (kept.length === 0) delete goals["constraints"];
     else goals["constraints"] = kept;
   } else {

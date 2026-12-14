@@ -18,7 +18,7 @@ const state = { intake, roadmap, shared: true };
 const toldOf = (tells: readonly Tell[]): Record<string, unknown> => tells.reduce((acc, tell) => applyTell(acc, tell, AS_OF), intake as Record<string, unknown>);
 const redraw = (ask: Ask, over: Partial<Parameters<typeof redrawSeason>[0]> = {}) => redrawSeason({ raw, state, told: toldOf(moveHyrox), said: SAID, ask, ...over });
 const dose = (event: string, why: string, modality: EventDose["modality"] = "hyrox"): EventDose => ({ event, modality, minimum: { longestSessionMinutes: 60 }, recommended: { longestSessionMinutes: 90 }, basis: "assumed", why });
-type Sent = { brief: { training: { roadmap: { events: { date: string }[]; earlierDoses?: { event: string }[]; recentWeeksMinutes: { weeks: unknown[] }; revising: { current: { from: string }[]; athleteSaid: string } } } } };
+type Sent = { brief: { training: { roadmap: { events: { date: string }[]; earlierDoses?: { event: string; modality: string }[]; recentWeeksMinutes: { weeks: unknown[] }; revising: { current: { from: string }[]; athleteSaid: string } } } } };
 const sentTo = (ask: ReturnType<typeof asking>) => (JSON.parse(ask.mock.calls[0]![0].prepared.body) as Sent).brief.training.roadmap;
 const head = headOf(roadmap.roadmap);
 const current = phasesFrom(head.intents, head.facts.start);
@@ -48,6 +48,40 @@ describe("drawing the season again for events that changed", () => {
     const task = ask.mock.calls[0]![0].task;
     expect(task).toContain("to 2027-06-06");
     expect(task).not.toContain("2027-09-04");
+  });
+
+  it("removes outside-program ownership from the redraw context and does not carry its earlier event doses forward", async () => {
+    const response = JSON.parse(hyroxRedraw()) as { phases: Record<string, unknown>[]; doses: EventDose[] };
+    response.phases = response.phases.map((phase) => ({
+      ...phase,
+      targets: Object.fromEntries(Object.entries(phase["targets"] as Record<string, number>).filter(([modality]) => modality !== "swim" && modality !== "bike")),
+      protect: [],
+      longRide: undefined,
+    }));
+    response.doses = [];
+    const told = toldOf([
+      ...moveHyrox,
+      { kind: "external-program", modality: "swim" },
+      { kind: "external-program", modality: "bike" },
+    ]);
+    const seeded = structuredClone(roadmap);
+    headOf(seeded.roadmap).doses = [dose("2027-06-06", "Swim.", "swim"), dose("2027-06-06", "Ride.", "bike"), dose("2027-06-06", "Hybrid.", "hyrox")];
+
+    const ask = asking(JSON.stringify(response));
+    const result = await redraw(ask, { told, state: { ...state, roadmap: seeded } });
+    if (result.status !== "redrawn") throw new Error(`not redrawn: ${JSON.stringify(result)}`);
+    const revising = sentTo(ask).revising as { current: { targets?: Record<string, number>; protect?: string[]; longRide?: number }[] };
+    for (const phase of revising.current) {
+      expect(phase.targets).not.toHaveProperty("swim");
+      expect(phase.targets).not.toHaveProperty("bike");
+      expect(phase.protect ?? []).not.toContain("swim");
+      expect(phase.protect ?? []).not.toContain("bike");
+      expect(phase).not.toHaveProperty("longRide");
+    }
+    expect(sentTo(ask).earlierDoses?.map((entry) => [entry.event, entry.modality])).toEqual([["2027-06-06", "hyrox"]]);
+    expect(result.redraw.candidate.doses?.map((entry) => entry.modality)).toContain("hyrox");
+    expect(result.redraw.candidate.doses?.map((entry) => entry.modality)).not.toContain("swim");
+    expect(result.redraw.candidate.doses?.map((entry) => entry.modality)).not.toContain("bike");
   });
 
   it("leaves the phases as they are when the coach writes none, and takes what it writes as the whole season when there were no phases to leave", async () => {

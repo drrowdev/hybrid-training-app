@@ -6894,3 +6894,15 @@ Existing calendar priorities carry forward into a new goal review. A delegated d
 ## [2026-12-13] copy | Name the roadmap week in the planning action
 
 The Coach action drafts workouts for the active roadmap's current planning week, which may be underway or upcoming. The button names the date instead of implying a calendar week or a season week number. If planning may first move the roadmap to another week, the button leaves the date to the preview. Planning behavior is unchanged.
+
+## [2026-12-13] feat | The athlete chooses which modalities the Coach plans
+
+The athlete can assign any supported modality to another program or person through the Coach conversation; no provider name, schedule or volume is required for the ownership choice. The existing `coach_state.intake` JSONB holds this as reported ownership, which is carried into memory and the roadmap and weekly-layout prompts. Candidate checks, redraw filtering, weekly-layout validation, swim-plan eligibility and swim acceptance all respect the assignment. Known external volume remains held; non-running placeholders require a known volume and scheduled day. No migration; accepted plans and calendar entries are preserved. See [ADR 0096](../adr/0096-the-coach-inside-the-application.md#who-plans-each-modality).
+
+## [2026-12-13] fix | Correct and undo remembered Coach notes
+
+Chat can replace an active saved note when the athlete corrects it, without redrawing training. Auto-applied notes use the existing sealed Undo flow. Replaced and deleted notes no longer appear as applied in chat, while the athlete's messages remain.
+
+## [2026-12-14] feat | Swim milestones run with the season
+
+The Coach's roadmap now carries the total distance of the longest complete swim workout to each phase endpoint, grounded in recent measured distance and the athlete's stated milestone. A milestone is not continuous distance or a season cap: later phases may progress beyond it. The season view shows phase endpoints across the season and weekly targets only for the next block; each detailed swim block is written from those targets and the current record, with shortfalls surfaced for review. External swim ownership suppresses Coach targets. No migration; see ADR 0112.

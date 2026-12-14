@@ -144,6 +144,13 @@ describe("setting up a swimming plan on request", () => {
       await stoppedFor(await setup({ export: { ...pool(2500), exported_at: null } }), "no_date");
     });
 
+    it("does not read the athlete's export or ask for a swimming plan when swimming is assigned elsewhere", async () => {
+      const { deps, readExport, calls } = await setup({ intake: { ...said(...KNOWN), externalPrograms: [{ modality: "swim", provenance: "reported" }] } });
+      expect(await swimPlanRequest(deps)).toEqual({ status: 200, body: { kind: "stopped", reason: "externally_programmed" } });
+      expect(readExport).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(0);
+    });
+
     it("has a swimming plan that has not ended: the module holds one at a time; varying only its last day, one that ended is no plan", async () => {
       await stoppedFor(await setup({ export: { ...pool(2500), ...swimPlanRows({ start: "2027-01-11", weeks: 2 }) } }), "has_plan");
       const ended = await setup({ export: { ...pool(2500), ...swimPlanRows({ start: "2027-01-11", weeks: 2, endsOn: "2027-01-16" }) } });

@@ -2,6 +2,7 @@ import { addDaysISO } from "@hta/domain";
 import { eventIdOf, racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
+import type { Day } from "./plan-eval";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { RAIL_RISE, type RisePolicy } from "./rise";
 import { baselineFrom, heldToRamp, mondayOf, phasesOf, longRideRoom, weeksBetween, withCommitments, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
@@ -28,6 +29,8 @@ export type PhaseIntent = {
   targets: Partial<ModalityMinutes>;
   /** The longest ride at the end of the phase, in minutes. */
   longRide?: number;
+  /** Total distance of the longest complete swim workout at the end of the phase, in metres. */
+  longestSwimMetres?: number;
   /** What the phase must not give up first when the athlete's time is short: the application takes minutes from the other modalities, in proportion, and only then from these. */
   protect?: (keyof ModalityMinutes)[];
   basis: Basis;
@@ -73,6 +76,8 @@ export type RoadmapFacts = {
   recent: readonly Partial<ModalityMinutes>[];
   /** Minutes a week of a modality that is in every week because someone else sets it. */
   held?: Partial<ModalityMinutes>;
+  /** Modalities assigned elsewhere, with only stated or measured weekly volume. */
+  externalPrograms?: readonly { modality: keyof ModalityMinutes; days?: readonly Day[]; minutesPerWeek?: number; basis: "stated" | "measured" | "unknown" }[];
   /** The most minutes a week the athlete can train, on the clock. */
   maxWeeklyMinutes?: number;
   /** The longest single ride they can fit in. */
@@ -85,6 +90,8 @@ export type RoadmapFacts = {
   focus?: FocusFacts;
   /** The last day a stance holds, for the ones they gave one for: the weeks after it are the coach's to decide again. */
   focusUntil?: FocusUntil;
+  /** Swim-distance context uses total workout distance, not continuous distance. */
+  swimming?: { recentLongestSessionMetres?: number; goalLongestSessionMetres?: number; poolMetres?: number };
   /** The minutes a week of the athlete's own classes and walks that a plan may hold: what they told, or the most of the last four weeks of their record that was one, and none when they have none. A plan programs none of its own, so it never holds more; a plan from before this was kept has no limit. */
   classes?: number;
 };
@@ -101,6 +108,44 @@ const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum 
 const zero = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
 const filled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(Math.max(0, minutes[key] ?? 0))])) as ModalityMinutes;
 const MAX_TARGET_MINUTES = 3000;
+const MAX_SWIM_SESSION_METRES = 50_000;
+
+/** Whether the Coach owns swim planning for this season and has enough signal to plan workout-distance progression. */
+export function hasSwimProgression(facts: RoadmapFacts): boolean {
+  if ((facts.externalPrograms ?? []).some((program) => program.modality === "swim")) return false;
+  return facts.swimming?.goalLongestSessionMetres !== undefined
+    || facts.recent.some((week) => (week.swim ?? 0) > 0)
+    || facts.events.some((event) => event.triathlon !== undefined)
+    || facts.focus?.swim !== undefined;
+}
+
+/** Interpolates each phase's end-of-phase longest workout total from the recent measurement or previous phase. */
+export function longestSwimByWeek(
+  phases: readonly PhaseIntent[],
+  weeks: readonly Pick<SkeletonWeek, "weekStart">[],
+  swimming: RoadmapFacts["swimming"] = {},
+): Map<string, number | null> {
+  const targets = new Map<string, number | null>(weeks.map((week) => [week.weekStart, null]));
+  const pool = swimming.poolMetres;
+  const toLength = (metres: number): number => {
+    if (!pool || !Number.isFinite(pool) || pool <= 0 || metres <= 0) return Math.max(0, Math.round(metres));
+    return Math.max(0, Math.round((Math.round(metres / pool) * pool) * 10) / 10);
+  };
+  let previous = swimming.recentLongestSessionMetres === undefined ? null : toLength(swimming.recentLongestSessionMetres);
+  for (const phase of phases) {
+    if (phase.longestSwimMetres === undefined) continue;
+    const phaseWeeks = weeks.filter((week) => week.weekStart >= phase.from && week.weekStart <= phase.until);
+    if (phaseWeeks.length === 0) continue;
+    const end = phase.longestSwimMetres;
+    const start = previous ?? end;
+    phaseWeeks.forEach((week, index) => {
+      const interpolated = start + ((end - start) * (index + 1)) / phaseWeeks.length;
+      targets.set(week.weekStart, toLength(interpolated));
+    });
+    previous = end;
+  }
+  return targets;
+}
 
 const racedDates = (events: readonly TrainingEvent[]) => [...new Set(events.filter((event) => event.priority !== "C").map((event) => event.date))].sort();
 
@@ -112,6 +157,8 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[
   if (!lastRace) return ["There is no event to plan towards."];
   if (typeof candidate !== "object" || candidate === null || !Array.isArray((candidate as RoadmapCandidate).phases) || (candidate as RoadmapCandidate).phases.length === 0) return ["The candidate has no phases."];
   const phases = (candidate as RoadmapCandidate).phases;
+  const external = new Set((facts.externalPrograms ?? []).map((program) => program.modality));
+  const needsSwimProgression = hasSwimProgression(facts);
   const ids = new Set<string>();
   phases.forEach((phase, index) => {
     const at = `Phase ${index + 1}`;
@@ -127,9 +174,15 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[
     if (index < phases.length - 1 && weekday(phase.until) !== 0) errors.push(`${at} does not end on a Sunday.`);
     for (const [key, value] of Object.entries(phase.targets ?? {})) {
       if (!MODALITIES.includes(key as never) || typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_TARGET_MINUTES) errors.push(`${at} has a target for ${key} that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
+      else if (external.has(key as keyof ModalityMinutes)) errors.push(`${at} targets ${key}, which the athlete has assigned elsewhere.`);
     }
     if (phase.protect !== undefined && (!Array.isArray(phase.protect) || phase.protect.some((key) => !MODALITIES.includes(key)))) errors.push(`${at} protects something that is not one of ${MODALITIES.join(", ")}.`);
+    else if (phase.protect?.some((key) => external.has(key))) errors.push(`${at} protects a modality the athlete has assigned elsewhere.`);
     if (phase.longRide !== undefined && (typeof phase.longRide !== "number" || !Number.isFinite(phase.longRide) || phase.longRide < 0 || phase.longRide > MAX_TARGET_MINUTES)) errors.push(`${at} has a long ride that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
+    else if (phase.longRide !== undefined && external.has("bike")) errors.push(`${at} gives a long-ride target for cycling, which the athlete has assigned elsewhere.`);
+    if (phase.longestSwimMetres !== undefined && (typeof phase.longestSwimMetres !== "number" || !Number.isFinite(phase.longestSwimMetres) || phase.longestSwimMetres < 0 || phase.longestSwimMetres > MAX_SWIM_SESSION_METRES)) errors.push(`${at} has a longest-swim workout total that is not between 0 and ${MAX_SWIM_SESSION_METRES} metres.`);
+    else if (phase.longestSwimMetres !== undefined && external.has("swim")) errors.push(`${at} gives a swim distance target, which the athlete has assigned elsewhere.`);
+    else if (needsSwimProgression && phase.longestSwimMetres === undefined) errors.push(`${at} does not give the total distance of its longest swim workout.`);
   });
   if (errors.length > 0) return errors;
   if (phases[0]!.from !== facts.start) errors.push(`The plan starts ${facts.start}, the first phase ${phases[0]!.from}.`);
@@ -163,6 +216,7 @@ export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDo
     const problem = ((): string | undefined => {
       if (typeof dose.event !== "string" || !events.has(dose.event)) return "is not for an event that is still to come";
       if (typeof dose.modality !== "string" || !MODALITIES.includes(dose.modality as never)) return `has no modality of ${MODALITIES.join(", ")}`;
+      if ((facts.externalPrograms ?? []).some((program) => program.modality === dose.modality)) return `is for ${dose.modality}, which the athlete has assigned elsewhere`;
       if (!BASES.includes(dose.basis as never)) return "does not say where its numbers come from";
       if (typeof dose.why !== "string" || dose.why.trim() === "") return "does not say why";
       for (const level of ["minimum", "recommended"] as const) {

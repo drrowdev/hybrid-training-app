@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { eventsFromIntake, maxWeeklyMinutesFromIntake } from "./events";
+import { externalProgramsFromIntake, intakeToLedger, isExternallyProgrammed, swimSessionGoalFromIntake } from "./intake";
 import { buildSkeleton } from "./progression-skeleton";
+import { MODALITIES } from "./progression-eval";
 import { applyTell, compareSkeletons, describeTell, TellError, warningsOf, type Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 
@@ -42,6 +44,23 @@ describe("what the athlete tells the coach", () => {
     const told = applyTell(applyTell(INTAKE, { kind: "weekly-hours", hours: 12.5 }, TODAY), { kind: "note", text: " long rides are on Sundays " }, TODAY);
     expect(maxWeeklyMinutesFromIntake(told)).toBe(750);
     expect((told["goals"] as { constraints: { text: string; provenance: string }[] }).constraints).toEqual([{ text: "long rides are on Sundays", provenance: "reported", reportedOn: TODAY }]);
+  });
+
+  it("remembers a longest complete swim-workout total as a goal, not continuous distance or a ceiling", () => {
+    const goal: Tell = { kind: "swim-session-goal", metres: 2000, from: "the longest workout total" };
+    const saved = applyTell(INTAKE, goal, TODAY);
+    expect(swimSessionGoalFromIntake(saved)).toEqual({ metres: 2000, from: "the longest workout total", reportedOn: TODAY });
+    expect(saved["swimming"]).toMatchObject({ longestSessionGoalMetres: { value: 2000, provenance: "reported", reportedOn: TODAY } });
+    expect(describeTell(goal)).toContain("longest swim workout total");
+
+    const cleared = applyTell({ ...saved, swimming: { pool: { value: "25 m", provenance: "reported" }, ...(saved["swimming"] as Record<string, unknown>) } }, { kind: "clear-swim-session-goal" }, TODAY);
+    expect(swimSessionGoalFromIntake(cleared)).toBeNull();
+    expect(cleared["swimming"]).toMatchObject({ pool: { value: "25 m" } });
+    expect(() => applyTell(INTAKE, { kind: "clear-swim-session-goal" }, TODAY)).toThrow(TellError);
+  });
+
+  it.each([24, 50_001, 2000.5])("refuses %s metres as a longest-workout goal", (metres) => {
+    expect(() => applyTell(INTAKE, { kind: "swim-session-goal", metres }, TODAY)).toThrow(TellError);
   });
 
   it("takes a time limit away when they say they have none, and refuses when there is none to take", () => {
@@ -163,5 +182,32 @@ describe("the runs the athlete tells the coach that someone else sets", () => {
     const tell: Tell = { kind: "runs", runs: [run(day(1), "2 km easy")] };
     expect(parseTells(JSON.stringify({ changes: [tell] }))).toEqual({ tells: [tell], unclear: [], did: false });
     expect(describeTell(tell)).toContain(`${day(1)} 2 km easy`);
+  });
+});
+
+describe("modalities the athlete assigns elsewhere", () => {
+  it.each(MODALITIES)("keeps %s outside the Coach until the athlete assigns it back", (modality) => {
+    const assigned = applyTell(INTAKE, { kind: "external-program", modality }, TODAY);
+    expect(isExternallyProgrammed(assigned, modality)).toBe(true);
+    expect(externalProgramsFromIntake(assigned)).toContainEqual({ modality });
+    expect(intakeToLedger(assigned, TODAY).filter((entry) => entry.topic === "program_ownership")).toMatchObject([
+      { data: { modality: expect.any(String) } },
+    ]);
+
+    const returned = applyTell(assigned, { kind: "clear-external-program", modality }, TODAY);
+    expect(isExternallyProgrammed(returned, modality)).toBe(false);
+    expect(externalProgramsFromIntake(returned)).not.toContainEqual(expect.objectContaining({ modality }));
+  });
+
+  it("keeps the source, days and stated volume as reported facts without requiring them for ownership", () => {
+    const assigned = applyTell(INTAKE, { kind: "external-program", modality: "swim", source: "Another planner", days: ["Tue", "Fri"], minutesPerWeek: 120 }, TODAY);
+    expect(externalProgramsFromIntake(assigned)).toEqual([{ modality: "swim", source: "Another planner", days: ["Tue", "Fri"], minutesPerWeek: 120 }]);
+    expect(() => applyTell(INTAKE, { kind: "clear-external-program", modality: "swim" }, TODAY)).toThrow(TellError);
+  });
+
+  it("keeps the existing externally programmed run setting as ownership", () => {
+    const legacy = { ...INTAKE, runSchedule: { source: "Another planner", days: [{ day: "Wed" }], provenance: "reported" } };
+    expect(isExternallyProgrammed(legacy, "run")).toBe(true);
+    expect(externalProgramsFromIntake(legacy)).toContainEqual({ modality: "run", source: "Another planner", days: ["Wed"] });
   });
 });

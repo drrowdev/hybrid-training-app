@@ -4,7 +4,7 @@ import { MIN_BLOCK_WEEKS, underWayOf, type Block, type BlockWeek } from "./block
 import { PARTS_RULE_WITH_SPECIALISTS } from "./coach-prompts";
 import { eventBrief } from "./events";
 import type { Conversation } from "./conversation";
-import { runScheduleFromIntake, runSourceFromIntake } from "./intake";
+import { externalProgramsFromIntake, isExternallyProgrammed, runScheduleFromIntake } from "./intake";
 import type { CoachSession } from "./done-detail";
 import type { LayoutVsLived, ProgramDays, UsualDays, UsualSessions } from "./layout-lived";
 import { cleanParts, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS } from "./layout-detail";
@@ -45,6 +45,7 @@ export type LayoutSession = {
   steps?: string[];
 };
 export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[] };
+type ExternalProgramFact = { modality: Modality; days?: readonly Day[]; minutesPerWeek?: number; basis: "stated" | "measured" | "unknown" };
 /** A layout as it is kept, with what has become of it: the readers of a week's layout take it from a list of these. */
 export type KeptLayout = { status: string; weekStart: string; layout: WeekLayout };
 
@@ -78,6 +79,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   "You are the athlete's coach, laying out their coming week day by day: which sessions, on which day, how long and how hard. You do not change the plan or write to the athlete's programs: what you lay out is a proposal, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.week.plan is how big the season makes this week: its kind, its total in minutes and the minutes by modality that the total was split into. The total is the size of the week. The split by modality is where the season started from and is a guide, not a quota and not a verdict on what the athlete can do. days are the seven days with their dates; a day marked over has gone by and takes no session, and firstDay is the first that can. cannot is what they said they cannot train, by day: any is every kind of training. sessionLimits are the longest a session of a kind may be, on the days named or on every day when none are. statedWeeklyMinutes, when present, is the time they said they have in a week. held is what is in every week because someone else sets it. events are their coming events with the days to each; inWeek marks one that falls in this week; one with goal: true is a day they want to be ready by and not a race, so there is no race to taper for or to say anything of. Memory and context hold what they told you, and the limitations in the payload are movements none of your sessions may ask for.",
   "brief.training.week.runs, when present, says someone else programs the athlete's runs: do not write a run of your own. Put each of those runs on a day in runs.days as a session with held: true, at the minutes and kind given; when its day is not given, leave it out and say so in reasons. held: true is honoured only for such a run, or for a kind that has minutes in held; on any other session it is left off. runs.told, when present, is what the athlete told you of the run on a day of this week, in their words, each with its day: it is theirs, and you do not write it or change it, but you plan around it, by what it says of its length and how hard it is, and a held run whose day has a told run is given the minutes it says when it says them. A brick on one of these runs is the ride and then the held run, listed right after it on the same day, with \"brick\": true on the run: the athlete rides and then does that run straight off the bike. Write one only for a day that has a told run, since without it you do not know what you are asking them to do after the ride.",
+  "brief.training.week.externalPrograms, when present, names modalities programmed elsewhere, with any known schedule and volume. Do not write Coach sessions for those modalities. A held placeholder is allowed only when its weekly volume is known and only on a listed day; if its days or volume are unknown, leave it out. The running schedule follows the runs rule above.",
   "brief.training.week.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own. Its sessions are the swims of the week still to come, each on its day with its title, minutes and what is in it, and they are put in the layout as they are given: lay the other sessions out around them, as you would around a swim of that length. When sessions is empty the plan has no swim left in this week, and the week has none. A swim you write is left out.",
   `brief.training.week.${PROGRAM_PROMPT} programDays, when present, is by program the weekdays its week has sessions on, as the app holds it. The layout is your record of the week and writes nothing to those programs: when you put a session on a day other than where a program has it, say so in reasons.`,
   "brief.garmin.usualDays, when present, is measured from their record: for each weekday, in how many of the latest complete weeks they trained and the sessions of each kind. It says what they have done, and is not a rule for this week. brief.training.week.soFar, when present, is what their record shows they did on the days of this week that have gone by: for each day, sessions lists each session on its own with its kind and minutes (a day with two runs lists two), and did is the minutes of the day by kind. A strength or HYROX session lists exercises, each a slug with its working sets: reps, kg and seconds are what was done, and n is how many consecutive sets were the same. A run, ride, row or swim lists cardio, with only what their record has: distanceM in metres, seconds it moved for, avgHr its average heart rate, and for a run paceSecPerKm and for a swim secPer100m. That is all that is known of those sessions, so say nothing of how heavy or hard they were beyond it. brief.training.week.lastWeek, when present, is the layout you proposed for last week and they accepted, with what their record shows they did, by day and by kind in minutes, and, on each day they did something, sessions listing each session as soFar does: what they did differently is what happened, and is not to be blamed or made up. brief.training.week.conversation, when present, is what has been said since your last notes; what they wrote is theirs and dated, and a later statement overrides an earlier one on the same matter.",
@@ -121,6 +123,8 @@ export type LayoutBriefInput = {
   /** The time a week the athlete said they have, when they said it. */
   statedWeeklyMinutes?: number;
   externalRuns?: ExternalRuns | null;
+  /** Modalities the athlete has assigned elsewhere, with only known days and stated or measured weekly volume. */
+  externalPrograms?: readonly ExternalProgramFact[];
   /** The swims of an active swimming plan that covers the week, which the coach places the week around; null or absent when none does. */
   swimPlan?: SwimPlanWeek;
   program?: readonly ProgramFacts[];
@@ -197,6 +201,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(input.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: input.statedWeeklyMinutes } : {}),
         ...(held ? { held } : {}),
         ...(runs ? { runs: { setElsewhere: true, ...(runs.source ? { by: runs.source } : {}), days: runs.days, ...(runs.stated.some((run) => run.kind) ? { kinds: Object.fromEntries(runs.stated.filter((run) => run.kind).map((run) => [run.day, run.kind])) } : {}), ...(runs.told && runs.told.length > 0 ? { told: runs.told } : {}) } } : {}),
+        ...(input.externalPrograms && input.externalPrograms.length > 0 ? { externalPrograms: input.externalPrograms.map(({ modality, days, minutesPerWeek, basis }) => ({ modality, ...(days ? { days } : {}), ...(minutesPerWeek !== undefined ? { minutesPerWeek } : {}), volumeBasis: basis })) } : {}),
         ...(input.swimPlan ? { swims: { setBy: "the athlete's swimming plan", sessions: input.swimPlan.sessions.map(({ day, date, title, minutes, lines }) => ({ day, date, title, minutes, lines })) } } : {}),
         events,
         ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
@@ -329,6 +334,8 @@ export type LayoutFacts = {
   sessionLimits: readonly SessionLimit[];
   /** Someone else sets the athlete's runs: a run the layout writes is refused, and one it places as held, on a day of theirs, is not. */
   externalRuns: boolean;
+  /** Modalities assigned elsewhere; placeholders are allowed only with known volume on a listed day. */
+  externalPrograms?: readonly ExternalProgramFact[];
   /** The days those runs are on, from what the athlete said or their record shows; absent when the day is not checked. */
   runDays?: readonly Day[];
   /** What is in every week because someone else sets it, by kind: a session of a kind with minutes here may be placed as held. Absent when nothing is. */
@@ -361,8 +368,10 @@ export type LayoutFacts = {
 export type LayoutCheck = { ok: true; layout: WeekLayout; warnings: string[] } | { ok: false; reasons: string[] };
 
 /** Whether a session of a kind on a day is one someone else sets: a run when they set the athlete's runs and the day is one of theirs, any other kind when something of it is held in every week. */
-function heldOn(facts: Pick<LayoutFacts, "externalRuns" | "runDays" | "held">, kind: Modality, day: Day): boolean {
+function heldOn(facts: Pick<LayoutFacts, "externalRuns" | "runDays" | "held" | "externalPrograms">, kind: Modality, day: Day): boolean {
   if (kind === "run") return facts.externalRuns && (facts.runDays === undefined || facts.runDays.includes(day));
+  const external = facts.externalPrograms?.find((program) => program.modality === kind);
+  if (external) return (external.minutesPerWeek ?? 0) > 0 && external.days?.includes(day) === true;
   return (facts.held?.[kind] ?? 0) > 0;
 }
 
@@ -416,14 +425,15 @@ export function foldBricks(sessions: readonly LayoutSession[]): LayoutSession[] 
  * to its minutes. Last: a week more than 10% over the plan's total (the plan's split by modality is a guide, and is not warned of). The runs someone else sets are in the plan's minutes and not the
  * layout's, so they are left out of both.
  */
-export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits">>, departures: readonly Departure[] = []): string[] {
+export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "externalPrograms" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits">>, departures: readonly Departure[] = []): string[] {
   const said: string[] = [];
   const record: string[] = [];
   const spacing: string[] = [];
   const shape: string[] = [];
   const against: string[] = [];
   const { planned, externalRuns } = facts;
-  const counted = MODALITIES.filter((modality) => !(externalRuns && modality === "run"));
+  const external = new Set((facts.externalPrograms ?? []).map((program) => program.modality));
+  const counted = MODALITIES.filter((modality) => !(external.has(modality) || (externalRuns && modality === "run")));
   // From the middle of the week the plan's minutes are what is left of them after what the athlete did.
   const left = facts.today !== undefined && facts.weekStart !== undefined && facts.today > facts.weekStart;
   if (planned) {
@@ -602,6 +612,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
         if (limit !== null && minutesOk && (minutes as number) > limit) reasons.push(`${where}: a ${kind} session of ${minutes as number} min, the athlete can fit in ${limit}.`);
       }
       if (facts.externalRuns && kind === "run" && !held) reasons.push(`${where}: a run was written, and the athlete's runs are set elsewhere.`);
+      if (kind !== "run" && facts.externalPrograms?.some((program) => program.modality === kind) && !held) reasons.push(`${where}: ${kind} was written, and the athlete has assigned it elsewhere.`);
       // A brick is a run, the coach's own or one someone else sets, listed straight after a ride: that is what the mark says, and a mark that is not so is not read.
       const brick = session.brick === true;
       if (brick && (kind !== "run" || sessions[position - 1]?.modality !== "bike")) reasons.push(`${where}: a brick is a run listed straight after a ride on the same day.`);
@@ -634,11 +645,21 @@ export function runDaysOf(intake: Record<string, unknown>, usual: readonly Day[]
 }
 
 /** What the athlete has stated that a layout is held to, as the plan stands and what they have told the coach: the plan's absences with theirs, their session limits, whether someone else sets their runs, and what else is held. */
-export function statedFactsOf(head: { unavailable: readonly Unavailable[]; facts: { held?: Partial<Record<Modality, number>> } }, intake: Record<string, unknown>, from: string): Pick<LayoutFacts, "unavailable" | "sessionLimits" | "externalRuns" | "held"> {
+export function statedFactsOf(head: { unavailable: readonly Unavailable[]; facts: { held?: Partial<Record<Modality, number>>; externalPrograms?: readonly ExternalProgramFact[] } }, intake: Record<string, unknown>, from: string): Pick<LayoutFacts, "unavailable" | "sessionLimits" | "externalRuns" | "externalPrograms" | "held"> {
   return {
     unavailable: mergeUnavailable(head.unavailable, unavailableFromIntake(intake, from)),
     sessionLimits: sessionLimitsFromIntake(intake, from),
-    externalRuns: runSourceFromIntake(intake) !== undefined,
+    externalRuns: isExternallyProgrammed(intake, "run"),
+    externalPrograms: externalProgramsFromIntake(intake).map((program) => {
+      const kept = head.facts.externalPrograms?.find((entry) => entry.modality === program.modality);
+      const minutesPerWeek = program.minutesPerWeek ?? kept?.minutesPerWeek;
+      return {
+        modality: program.modality,
+        ...(program.days ? { days: program.days } : {}),
+        ...(minutesPerWeek !== undefined ? { minutesPerWeek } : {}),
+        basis: program.minutesPerWeek !== undefined ? "stated" as const : kept?.basis ?? "unknown" as const,
+      };
+    }),
     held: head.facts.held ?? {},
   };
 }

@@ -36,7 +36,7 @@ const MINUTES: Record<Exclude<SeasonModality, "mobility">, number[]> = {
 
 const weeks: SeasonWeekView[] = KINDS.map((kind, i) => {
   const minutes = { strength: MINUTES.strength[i]!, run: MINUTES.run[i]!, hyrox: MINUTES.hyrox[i]!, swim: MINUTES.swim[i]!, bike: MINUTES.bike[i]!, mobility: 0 };
-  return { start: weekStartOf(i), startLabel: day(weekStartOf(i)), kind, minutes, total: Object.values(minutes).reduce((sum, value) => sum + value, 0) };
+  return { start: weekStartOf(i), startLabel: day(weekStartOf(i)), kind, minutes, total: Object.values(minutes).reduce((sum, value) => sum + value, 0), longestSwimMetres: i < 6 ? 1700 + i * 50 : null };
 });
 
 const BLOCKS: { title: string; from: number; to: number; purpose: string; protects?: SeasonModality[] }[] = [
@@ -103,7 +103,11 @@ const sports: SeasonSportView[] = (["swim", "strength", "bike", "run", "hyrox"] 
 export function seasonFixture(over: Partial<SeasonPageModel> = {}): SeasonPageModel {
   return {
     rangeLabel: `${day(weeks[0]!.start)} – ${day(ymd(Date.parse(`${weeks.at(-1)!.start}T00:00:00Z`) + 6 * DAY_MS))}`,
-    weeks, now: 0, nowAt: placed.nowAt, blocks, events: placed.events,
+    weeks, now: 0, nowAt: placed.nowAt, swimMilestones: [
+      { id: "swim-build-1", label: "Build 1", dateLabel: day(weekStartOf(7)), metres: 2000 },
+      { id: "swim-build-2", label: "Build 2", dateLabel: day(weekStartOf(15)), metres: 2400 },
+      { id: "swim-build-3", label: "Build 3", dateLabel: day(weekStartOf(28)), metres: 2800 },
+    ], blocks, events: placed.events,
     races: RACES.map((race, i) => ({ id: `race-${i}`, name: race.name, date: race.date, priority: race.priority, goal: race.goal === true, course: race.course ?? null, becomes: race.goal === true ? { eventKind: "triathlon" as const, triathlon: { distance: "half" as const } } : null, dateLabel: day(race.date) })),
     thisWeek: { startLabel: day(weeks[0]!.start), days },
     said: { text: "HYROX first until April, then the ride for the 300 km. Keep lifting twice a week and build up the swimming.", on: "24 Nov" },

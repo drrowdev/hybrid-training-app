@@ -320,12 +320,17 @@ export function parseSwimProposal(row: unknown): StoredSwimProposal | null {
   const smaller = isRow(plan["smaller"]) && typeof plan["smaller"]["plannedMetres"] === "number" && typeof plan["smaller"]["recentMetres"] === "number" ? { plannedMetres: plan["smaller"]["plannedMetres"], recentMetres: plan["smaller"]["recentMetres"] } : null;
   const notes = isRow(plan["notes"]) ? plan["notes"] : {};
   const firstWeek = isRow(notes["firstWeek"]) && typeof notes["firstWeek"]["metres"] === "number" && typeof notes["firstWeek"]["recentMetres"] === "number" ? { metres: notes["firstWeek"]["metres"], recentMetres: notes["firstWeek"]["recentMetres"] } : null;
+  const roadmapSwimTargetShortfalls = Array.isArray(notes["roadmapSwimTargetShortfalls"]) ? notes["roadmapSwimTargetShortfalls"].flatMap((entry) =>
+    isRow(entry) && typeof entry["weekStart"] === "string" && typeof entry["targetMetres"] === "number" && typeof entry["proposedMetres"] === "number"
+      ? [{ weekStart: entry["weekStart"], targetMetres: entry["targetMetres"], proposedMetres: entry["proposedMetres"] }]
+      : [],
+  ) : [];
   return {
     ...base, ask: [],
     plan: {
       form: plan["form"] as SwimForm, start: plan["start"], weekdays, sessionMinutes: plan["sessionMinutes"], weeks: plan["weeks"], goal: plan["goal"],
       setup: Array.isArray(plan["setup"]) ? (plan["setup"] as SwimSetupFact[]) : [], preview: plan["preview"] as unknown as StoredSwimPreview, digest: plan["digest"],
-      reasons: strings(plan["reasons"]), unmatched: strings(plan["unmatched"]), notes: { absentDates: strings(notes["absentDates"]), firstWeek, repeats: notes["repeats"] === true }, smaller, generator: plan["generator"],
+      reasons: strings(plan["reasons"]), unmatched: strings(plan["unmatched"]), notes: { absentDates: strings(notes["absentDates"]), firstWeek, roadmapSwimTargetShortfalls, repeats: notes["repeats"] === true }, smaller, generator: plan["generator"],
       ...(isRow(plan["replaces"]) && typeof plan["replaces"]["endedOn"] === "string" ? { replaces: { endedOn: plan["replaces"]["endedOn"], ...(typeof plan["replaces"]["poolM"] === "number" ? { poolM: plan["replaces"]["poolM"] } : {}) } } : {}),
     },
   };

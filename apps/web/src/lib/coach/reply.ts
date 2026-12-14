@@ -8,7 +8,7 @@ import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { eventsFromIntake, type TrainingEvent } from "./events";
 import { contextInputFromExport } from "./export-input";
-import { commitmentsFromIntake, intakeToLedger, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { commitmentsFromIntake, externalProgramsFromIntake, intakeToLedger, isExternallyProgrammed, notesFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CoachProviderError } from "./provider";
@@ -68,13 +68,18 @@ export function toldFacts(head: RoadmapFacts, before: RoadmapFacts, after: Roadm
     if (minutes !== undefined && minutes > 0) held[key] = minutes;
     else delete held[key];
   }
+  const externalPrograms = MODALITIES.flatMap((modality) => {
+    const of = (facts: RoadmapFacts) => facts.externalPrograms?.find((program) => program.modality === modality);
+    const program = same(of(before), of(after)) ? of(head) : of(after);
+    return program ? [program] : [];
+  });
   const kept = <Key extends "maxWeeklyMinutes" | "maxLongRideMinutes" | "longRideShare" | "classes">(key: Key): Partial<Pick<RoadmapFacts, Key>> => {
     const value = same(before[key], after[key]) ? head[key] : after[key];
     return (value === undefined ? {} : { [key]: value }) as Partial<Pick<RoadmapFacts, Key>>;
   };
-  const { maxWeeklyMinutes: _a, maxLongRideMinutes: _b, longRideShare: _c, held: _d, classes: _e, ...rest } = after;
-  void [_a, _b, _c, _d, _e];
-  return { ...rest, held, ...kept("maxWeeklyMinutes"), ...kept("maxLongRideMinutes"), ...kept("longRideShare"), ...kept("classes") };
+  const { maxWeeklyMinutes: _a, maxLongRideMinutes: _b, longRideShare: _c, held: _d, classes: _e, externalPrograms: _f, ...rest } = after;
+  void [_a, _b, _c, _d, _e, _f];
+  return { ...rest, held, ...(externalPrograms.length > 0 ? { externalPrograms } : {}), ...kept("maxWeeklyMinutes"), ...kept("maxLongRideMinutes"), ...kept("longRideShare"), ...kept("classes") };
 }
 
 /** JSON with its keys in order, so that the same facts are the same text whichever order a database returned them in. */
@@ -189,7 +194,7 @@ const noteWritable = (head: Revision, today: string): boolean => addDaysToYmd(he
  */
 export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; tells: readonly Tell[]; today: string; redraw?: Redraw }): Considered {
   const { raw, intake, roadmap, today } = input;
-  const externalRuns = runSourceFromIntake(intake) !== undefined;
+  const externalRuns = isExternallyProgrammed(intake, "run");
   const head = headOf(roadmap.roadmap);
   const basis = basisOf(head.id, intake);
   const none = (taken: Tell[], refused: Considered["refused"]): Considered => ({ basis, taken, refused, effect: "none", blocked: null, warnings: [], told: intake, revised: null, ahead: [], ...undrawn() });
@@ -213,14 +218,14 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   if (taken.length === 0) return none(taken, refused);
 
   const effects = taken.flatMap((tell) => (tell.kind === "injury" ? (reachLine(injuryReach({ region: tell.region, muscles: tell.muscles }, movementCatalog())) ?? []) : []));
-  // Where they swim and what is on their injuries list do not move the season, so they are taken whatever week it is and the weeks are not worked out for them.
+  // Record-only changes do not redraw the season and can be saved even if the weekly review is overdue.
   if (taken.every(isRecordTell)) return { basis, taken, refused, effect: "intake", blocked: null, warnings: [], told, revised: null, ahead: [], ...undrawn(), effects };
   const blocked = (reason: string, warnings: string[] = []): Considered => ({ basis, taken, refused, effect: "blocked", blocked: reason, warnings, told, revised: null, ahead: [], ...undrawn() });
   // A season that is a week behind is carried forward by the week's note, not by a reply: what a reply changes is then what the athlete told the coach and nothing else.
   if (noteWritable(head, today)) return blocked(WEEK_GONE_BY);
   const options = { asOf: today, externalRuns, start: head.facts.start };
   // Who sets their runs is part of what they told: a tell that gives or takes it away changes how the weeks are worked out.
-  const externalRunsAfter = runSourceFromIntake(told) !== undefined;
+  const externalRunsAfter = isExternallyProgrammed(told, "run");
   const before = skeletonOf(raw, intake, options);
   let after: ReturnType<typeof athleteSkeleton> | null;
   try {
@@ -301,18 +306,22 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const today = exportDay(raw);
   if (!today) return { status: "stopped", reason: "no_date" };
 
-  const externalRuns = runSourceFromIntake(state.intake) !== undefined;
+  const externalRuns = isExternallyProgrammed(state.intake, "run");
   const before = skeletonOf(raw, state.intake, { asOf: today, externalRuns });
   if (!before) return { status: "stopped", reason: "no_history" };
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
+  const swimSessionGoal = swimSessionGoalFromIntake(state.intake);
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: [], catalog: catalogLines(movementCatalog()),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: tellBrief(input.said, today, {
       events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
-      commitments: commitmentsFromIntake(state.intake), classes: watchRulesFromIntake(state.intake).flatMap((rule) => rule.classes), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
-      ...(statedPoolOf(raw, state.intake) ? { pool: statedPoolOf(raw, state.intake)! } : {}), swim: swimFactsBrief(swimProfileOfExport(raw)), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
+      notes: notesFromIntake(state.intake).map((note) => note.text),
+      commitments: commitmentsFromIntake(state.intake), classes: watchRulesFromIntake(state.intake).flatMap((rule) => rule.classes), externalPrograms: externalProgramsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
+      ...(statedPoolOf(raw, state.intake) ? { pool: statedPoolOf(raw, state.intake)! } : {}),
+      ...(swimSessionGoal ? { swimSessionGoalMetres: swimSessionGoal.metres } : {}),
+      swim: swimFactsBrief(swimProfileOfExport(raw)), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
     }, input.answering ?? undefined, input.earlier, input.open, input.revising && {
       ...input.revising,
       changes: input.revising.changes.flatMap((tell): Tell[] => {

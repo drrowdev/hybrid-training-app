@@ -181,3 +181,53 @@ describe("the runs someone else sets for the athlete, as the interpreter reads t
     expect(TELL_SYSTEM).toContain("with no figure in it that they did not give");
   });
 });
+
+describe("modalities the athlete assigns elsewhere, as the interpreter reads them", () => {
+  it.each(["strength", "run", "hyrox", "swim", "mobility", "bike"])("reads %s ownership without requiring a named provider or schedule", (modality) => {
+    expect(parseTells(reply({ changes: [{ kind: "external-program", modality }] }))).toEqual({
+      tells: [{ kind: "external-program", modality }],
+      unclear: [],
+      did: false,
+    });
+
+    describe("a total distance goal for the longest complete swim workout", () => {
+      const read = (change: Record<string, unknown>) => parseTells(reply({ changes: [change] }));
+
+      it("reads a whole-workout target, and a request to clear it", () => {
+        expect(read({ kind: "swim-session-goal", metres: 2000, from: "the longest workout total" })).toEqual({
+          tells: [{ kind: "swim-session-goal", metres: 2000, from: "the longest workout total" }], unclear: [], did: false,
+        });
+        expect(read({ kind: "clear-swim-session-goal" })).toEqual({ tells: [{ kind: "clear-swim-session-goal" }], unclear: [], did: false });
+        for (const metres of [24, 50_001, 2000.5, "2000"]) expect(read({ kind: "swim-session-goal", metres })).toMatchObject({ tells: [], unclear: [expect.stringMatching(/^Could not take a change/)] });
+      });
+
+      it("gives the interpreter the saved goal and distinguishes total workout distance from continuous distance", () => {
+        const brief = tellBrief("Make the longest swim 2,000 m", "2026-12-01", { events: [], sessionLimits: [], avoid: [], swimSessionGoalMetres: 2000 });
+        expect(brief.training).toMatchObject({ state: { longestSwimSessionMetres: 2000 } });
+        expect(TELL_SYSTEM).toContain("distance across the whole workout, not how far they swim without stopping");
+        expect(TELL_SYSTEM).toContain("a target to reach, not a maximum; later workouts may go farther");
+      });
+    });
+    expect(TELL_SYSTEM).toContain("a modality the athlete says is programmed elsewhere");
+    expect(TELL_SYSTEM).toContain("No provider or schedule details are required");
+  });
+
+  it("reads only valid ownership details and a request to return one modality to the Coach", () => {
+    expect(parseTells(reply({ changes: [{ kind: "external-program", modality: "bike", source: "Another planner", days: ["Tue", "Sat"], minutesPerWeek: 180 }] }))).toEqual({
+      tells: [{ kind: "external-program", modality: "bike", source: "Another planner", days: ["Tue", "Sat"], minutesPerWeek: 180 }],
+      unclear: [],
+      did: false,
+    });
+    expect(parseTells(reply({ changes: [{ kind: "clear-external-program", modality: "bike" }] }))).toEqual({
+      tells: [{ kind: "clear-external-program", modality: "bike" }],
+      unclear: [],
+      did: false,
+    });
+    for (const change of [
+      { kind: "external-program", modality: "rowing" },
+      { kind: "external-program", modality: "swim", days: ["Funday"] },
+      { kind: "external-program", modality: "bike", minutesPerWeek: 0 },
+      { kind: "clear-external-program", modality: "rowing" },
+    ]) expect(parseTells(reply({ changes: [change] }))).toMatchObject({ tells: [], unclear: [expect.stringMatching(/^Could not take a change/)] });
+  });
+});

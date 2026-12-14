@@ -7,6 +7,7 @@ import { MAX_BLOCK_WEEKS as DEFAULT_GOAL_WEEKS } from "./block";
 import { STANCES, type Focus, type Stance } from "./focus";
 import type { SpecialistBrief } from "./outbound";
 import type { WatchRule } from "./garmin-modality";
+import type { ExternalProgram } from "./intake";
 import type { Tell, SwimFactKey, SwimFactsTell, TriathlonTell } from "./tell";
 import { isCalendarDay } from "./tell";
 import type { SwimExperienceFact } from "../settings/swim-profile";
@@ -37,7 +38,9 @@ export const TELL_SYSTEM = [
   "- clear-unavailable: modality, from and until as in unavailable, when they can do it again.",
   "- class: name, weekday, from and to, copied as they are for a class in brief.training.state.classes (never for one that is not there), with ignored true, only when they say the class does not count in their training, to leave it out or ignore it, or that the coach should not plan around or count it.",
   "- runs: runs, a list of {date, text} (date as YYYY-MM-DD): the runs someone else or an app sets for them, as they listed them for days to come, by weekday or by date. Give ONE runs change for the whole list, with each run's date worked out from today and the day they named, and its text in their own words, short, with no figure in it that they did not give. Leave out a run whose date you cannot work out and say so under unclear, and a day for which they said nothing of the run beyond that there is one. A run they already did is did and not runs, and a plan of their own or a feeling about a run is neither.",
+  "- external-program: modality (strength, run, hyrox, swim, mobility or bike), and only when given source (who or what sets it), days (Mon, Tue, Wed, Thu, Fri, Sat, Sun) or minutesPerWeek (a whole number): a modality the athlete says is programmed elsewhere. This means the Coach must not plan sessions for it. No provider or schedule details are required; do not infer them. Give one change per modality. clear-external-program: modality, when they want the Coach to plan it again.",
   "- pool: lengthM, the length of the pool they swim in, in metres, to one decimal at most (25 for a 25 m pool, 33.3 for a 33 1/3 m pool), and from (YYYY-MM-DD) only when they gave the day they start swimming in it. brief.training.state.swimPool is the pool the coach holds. A pool in yards is not one the coach can write swims for: leave it out and say so under unclear.",
+  '- swim-session-goal: metres, and from (an exact quote from what they said) when they gave a target for the total distance of their longest complete swim workout. This is the distance across the whole workout, not how far they swim without stopping, and it is a target to reach, not a maximum; later workouts may go farther. brief.training.state.longestSwimSessionMetres is the goal already held. clear-swim-session-goal has no fields when they no longer want a distance goal.',
   '- swim-facts: how they swim, each only when they said it of themselves now, as {"value": ..., "from": a quote copied exactly from what they said that says it}: strokes (a list from freestyle, backstroke, breaststroke, butterfly), equipment (a list from kickboard, pull_buoy, fins, paddles, snorkel) and experience (beginner, returning, regular or trained) as value; comfortableMetres (how far they can swim without stopping, in metres). Give only the strokes and equipment they named: they are added to what the coach holds, which brief.training.state.swim shows. What they said they no longer have or do goes in without, as {"strokes": [...], "equipment": [...], "from": a quote copied exactly from what they said that says it}: "I sold my fins" is without equipment fins, "I don\'t swim butterfly any more" is without strokes butterfly. Only what they said they no longer have, never a wish or a plan to get rid of something, and never something they did not name. A distance they gave as a minimum (at least), as a total, a session or in repeats is not how far they can swim without stopping. Never guess a detail they did not say. The pool is pool, not this.',
   '- focus: modality (strength, run, hyrox, swim, mobility or bike) and stance (build, maintain or pause): what they want of one sport across the season, which brief.training.state.focus shows for the sports they already said it of. build is to grow it, maintain is to keep it where it is, pause is to put it down for now. "I want to focus on swimming" is swim, build. "Keep running as it is" is run, maintain. "Stop swimming for now" is swim, pause. One change for each sport they name, and never a focus for a sport they did not name. Words that only say how they feel about a sport, or a sport for one session, are not a focus. When they said how long they want a pause or keeping a sport where it is to last, give until (YYYY-MM-DD, the last day it holds, worked out from today): "no swimming until the Doubles is done" is until the day of that event in brief.training.state.events, and "keep the running as it is for three months" is three months from today. A build has no until. What they cannot do (an injury, a trip, a closed pool, a class that is cancelled) is unavailable, not a pause.',
   "- clear-focus: modality, as in focus, when they no longer want to say what they want of a sport and leave it to the coach.",
@@ -45,6 +48,7 @@ export const TELL_SYSTEM = [
   "- injury-change: id (the ref of one of brief.training.state.injuries) and severity: an injury on their list that they say is better or worse and is still there.",
   "- injury-resolved: id (the ref of one of brief.training.state.injuries): an injury on their list that they say has healed or no longer holds them back. Better but still there is injury-change.",
   "- note: text, only for a stated fact that matters to current or upcoming planning and that none of the typed kinds above can represent, or something they explicitly ask you to remember. State its time scope in their words when given. Never save routine attendance, a one-off missed session, a minor duration difference or an answer merely because they answered a check-in. Keep those in the conversation, with changes empty unless they also stated a planning change. Never turn a temporary explanation into a standing limitation or preference. Write one short plain fact, not a coaching conclusion.",
+  "- replace-note: previous (copy one exact note from brief.training.state.notes), text (the corrected fact). Use when they correct what an existing note meant, including when they correct a misunderstanding without saying 'edit note'. Keep its scope and any details they did not change. Do not add a second, incompatible note. If several notes could be the one they mean, ask which. clear-note: text (copy the saved note) if they ask to forget it without replacing it. The saved notes are in state.notes; earlier conversation is not a list of active notes.",
   "When they ask for a plan and give facts to remember, include both the goal change and any relevant notes. If a missing decision prevents the goal change, keep the relevant facts and put the decision needed under unclear. Notes or a prose recommendation alone do not fulfill a request to build a plan.",
   "When brief.training.revising is present, said is feedback on that unsaved proposal. For relevant feedback, return the full revised set of changes, retaining the draft changes unless the feedback replaces or removes them. The draft can include edits after the original request. Do not assume any of it was applied. If the feedback is unrelated, return no changes; if unclear, ask before proposing a replacement. Do not log workouts from proposal feedback.",
   "A message may hold several changes, and a change that is only a feeling or a question holds none. Work out dates from today. Never invent a number or a date they did not give, unless they left the choice to you as described next: put what is missing under unclear as one short sentence each, and leave the change out. Under unclear put only what you cannot read their words without: never ask them about their health, injuries or limitations unless their words name one (what the coach holds is in brief.training.state.injuries), and the questions in the context are not yours to ask. Use the kinds exactly, in lowercase.",
@@ -55,10 +59,10 @@ export const TELL_SYSTEM = [
 
 export const TELL_TASK = "Turn what the athlete said into changes, as the system instructions describe.";
 
-export type TellState = { events: readonly TrainingEvent[]; sessionLimits: readonly SessionLimit[]; avoid: readonly Trigger[]; unavailable?: readonly Unavailable[]; /** The classes and other fixed parts of their week, and the kind of training each is. */ commitments?: Partial<Record<Modality, number>>; /** The classes they told the coach of, each as they said it, and left out of their plan when they said so. */ classes?: readonly WatchRule["classes"][number][]; weeklyMinutes?: number; /** The pool they said they swim in. */ pool?: { poolM: number; from: string }; /** What they have kept of how they swim, each fact with the day they gave it. */ swim?: Record<string, unknown> | null; /** What they said they want of each sport. */ focus?: readonly Pick<Focus, "modality" | "stance" | "until">[]; /** The injuries on their list in the app. */ injuries?: readonly ActiveInjury[] };
+export type TellState = { events: readonly TrainingEvent[]; sessionLimits: readonly SessionLimit[]; avoid: readonly Trigger[]; unavailable?: readonly Unavailable[]; /** The classes and other fixed parts of their week, and the kind of training each is. */ commitments?: Partial<Record<Modality, number>>; /** The classes they told the coach of, each as they said it, and left out of their plan when they said so. */ classes?: readonly WatchRule["classes"][number][]; /** Modalities the athlete has assigned outside the Coach. */ externalPrograms?: readonly ExternalProgram[]; weeklyMinutes?: number; /** The pool they said they swim in. */ pool?: { poolM: number; from: string }; /** What they have kept of how they swim, each fact with the day they gave it. */ swim?: Record<string, unknown> | null; /** The distance goal for the total of their longest complete swim workout. */ swimSessionGoalMetres?: number; /** What they said they want of each sport. */ focus?: readonly Pick<Focus, "modality" | "stance" | "until">[]; /** The injuries on their list in the app. */ injuries?: readonly ActiveInjury[] };
 
 /** What the interpreter is given: their words, today, and what is already held, so a change can replace it. */
-export function tellBrief(said: string, today: string, state: TellState, answering?: string, earlier?: readonly EarlierWords[], open?: string, revising?: { request: string | null; changes: readonly Tell[] }): SpecialistBrief {
+export function tellBrief(said: string, today: string, state: TellState & { notes?: readonly string[] }, answering?: string, earlier?: readonly EarlierWords[], open?: string, revising?: { request: string | null; changes: readonly Tell[] }): SpecialistBrief {
   return {
     kind: "tell",
     training: {
@@ -71,12 +75,15 @@ export function tellBrief(said: string, today: string, state: TellState, answeri
         events: state.events.map((event) => ({ date: event.date, ...(event.name ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority, ...(event.buildTo ? { buildTo: event.buildTo } : {}) })),
         sessionLimits: state.sessionLimits,
         avoid: state.avoid.map((trigger) => trigger.label),
+        notes: state.notes ?? [],
         ...(state.unavailable && state.unavailable.length > 0 ? { unavailable: state.unavailable } : {}),
         ...(state.commitments && Object.keys(state.commitments).length > 0 ? { commitmentsMinutesPerWeek: state.commitments } : {}),
         ...(state.classes && state.classes.length > 0 ? { classes: state.classes } : {}),
+        ...(state.externalPrograms && state.externalPrograms.length > 0 ? { externalPrograms: state.externalPrograms } : {}),
         ...(state.weeklyMinutes !== undefined ? { weeklyMinutes: state.weeklyMinutes } : {}),
         ...(state.pool ? { swimPool: { lengthM: state.pool.poolM, from: state.pool.from } } : {}),
         ...(state.swim ? { swim: state.swim } : {}),
+        ...(state.swimSessionGoalMetres !== undefined ? { longestSwimSessionMetres: state.swimSessionGoalMetres } : {}),
         ...(state.focus && state.focus.length > 0 ? { focus: state.focus.map((entry) => ({ modality: entry.modality, stance: entry.stance, ...(entry.until ? { until: entry.until } : {}) })) } : {}),
         ...(state.injuries && state.injuries.length > 0 ? { injuries: state.injuries.map((injury, index) => ({ ref: injuryRef(index), name: injuryName(injury), severity: injury.severity })) } : {}),
       },
@@ -182,6 +189,13 @@ export function readChange(row: Row, today?: string): Tell | string {
       const lengthM = number(row["lengthM"]);
       return lengthM !== undefined ? { kind, lengthM, ...(text(row["from"]) ? { from: text(row["from"])! } : {}) } : "a pool needs its length in metres";
     }
+    case "swim-session-goal": {
+      const metres = number(row["metres"]);
+      if (metres === undefined || !Number.isInteger(metres) || metres < 25 || metres > 50_000) return "a longest swim workout goal is a whole number from 25 to 50,000 metres";
+      const from = text(row["from"]);
+      return { kind, metres, ...(from ? { from } : {}) };
+    }
+    case "clear-swim-session-goal": return { kind };
     case "swim-facts": {
       // A fact is given bare, as a form gives it, or with the words it rests on, as the interpreter gives it.
       const from: NonNullable<SwimFactsTell["from"]> = {};
@@ -252,6 +266,11 @@ export function readChange(row: Row, today?: string): Tell | string {
     }
     case "injury-resolved": { const id = text(row["id"]); return id ? { kind, id, ...(text(row["area"]) ? { area: text(row["area"])! } : {}) } : "an injury that has healed needs the injury"; }
     case "note": { const body = text(row["text"]); return body ? { kind, text: body } : "a note is empty"; }
+    case "replace-note": {
+      const previous = text(row["previous"]);
+      const body = text(row["text"]);
+      return previous && body ? { kind, previous, text: body } : "a note correction needs the saved note and its replacement";
+    }
     case "clear-note": { const body = text(row["text"]); return body ? { kind, text: body } : "a note to remove needs its text"; }
     case "run-schedule": {
       if (!Array.isArray(row["days"])) return "runs need the days they are on";
@@ -266,6 +285,16 @@ export function readChange(row: Row, today?: string): Tell | string {
       return { kind, days, ...(text(row["source"]) ? { source: text(row["source"])! } : {}) };
     }
     case "clear-run-schedule": return { kind };
+    case "external-program": {
+      if (!MODALITIES.includes(row["modality"] as string)) return "a program set elsewhere needs a modality";
+      const source = text(row["source"]);
+      if (row["days"] !== undefined && (!Array.isArray(row["days"]) || row["days"].some((day) => !DAYS.some((known) => known === day)))) return "the program days are weekdays (Mon to Sun)";
+      const days = Array.isArray(row["days"]) ? row["days"] as Day[] : undefined;
+      const minutesPerWeek = number(row["minutesPerWeek"]);
+      if (row["minutesPerWeek"] !== undefined && (minutesPerWeek === undefined || !Number.isInteger(minutesPerWeek) || minutesPerWeek < 1 || minutesPerWeek > 3000)) return "weekly minutes are a whole number from 1 to 3000";
+      return { kind, modality: row["modality"] as Modality, ...(source ? { source } : {}), ...(days?.length ? { days } : {}), ...(minutesPerWeek !== undefined ? { minutesPerWeek } : {}) };
+    }
+    case "clear-external-program": return MODALITIES.includes(row["modality"] as string) ? { kind, modality: row["modality"] as Modality } : "a program to return to the Coach needs a modality";
     case "commitment": {
       const minutes = number(row["minutesPerWeek"]);
       if (!MODALITIES.includes(row["modality"] as string) || minutes === undefined) return "a fixed session needs a kind of training and the minutes a week";

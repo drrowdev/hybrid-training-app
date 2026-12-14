@@ -12,7 +12,7 @@ import type { SwimResultCandidate } from "./swim-result-match";
 import type { EffortAsk } from "./effort-ask";
 import type { SwimProgressionFacts } from "./swim-progression";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
-import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
+import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
 import type { WeekLayout } from "./week-layout";
 import type { WeekLayoutView } from "@/components/coach/coach-view";
@@ -21,6 +21,9 @@ const labels: CoachLabels = { day: (ymd) => ymd.slice(5), weekday: (ymd) => `on 
 
 function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
   const weeks = built.skeleton.weeks;
+  const facts = roadmapFactsOf(built);
+  const swimTarget = facts.swimming?.goalLongestSessionMetres ?? facts.swimming?.recentLongestSessionMetres ?? 0;
+  const externalSwim = built.externalPrograms.some((program) => program.modality === "swim");
   return {
     id: "c1",
     phases: built.skeleton.phases.map((phase): PhaseIntent => {
@@ -29,6 +32,7 @@ function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
         id: `p${phase.index}`, role: phase.kind, from: phase.startDate, until: phase.endDate, objective: `${phase.kind} objective`, basis: "assumed",
         targets: { strength: last.minutes.strength, run: last.minutes.run, hyrox: last.minutes.hyrox, swim: last.minutes.swim, mobility: last.minutes.mobility, bike: last.minutes.bike },
         ...(last.longRide !== undefined ? { longRide: last.longRide } : {}),
+        ...(hasSwimProgression(facts) && !externalSwim ? { longestSwimMetres: swimTarget } : {}),
       };
     }),
   };
@@ -278,6 +282,26 @@ describe("what the athlete has written since the newest note", () => {
       { kind: "preview", preview: { status: "applied", lines: preview.lines } },
       { kind: "athlete" },
     ]);
+  });
+
+  it("shows only currently remembered notes as applied, without removing the conversation or other changes", () => {
+    const old = { kind: "note", text: "Prefer evenings" } as const;
+    const corrected = { kind: "replace-note", previous: old.text, text: "Prefer mornings" } as const;
+    const noteLine = (text: string) => ({ tone: "ok" as const, text: `Remember: ${text}` });
+    const p = proposal("a", { status: "approved", tells: [old], preview: { ...preview, title: "Note", lines: [noteLine(old.text)] } });
+    const fixed = proposal("b", { status: "approved", tells: [corrected], preview: { ...preview, title: "Note", lines: [noteLine(corrected.text)] } });
+    const mixed = proposal("c", { status: "approved", tells: [old, { kind: "weekly-hours", hours: 5 }], preview: { ...preview, lines: [noteLine(old.text), ...preview.lines] } });
+    const thread = (constraints: { text: string; provenance: string }[]) => after(page(
+      { replies: [reply("a"), reply("b"), reply("c")], proposals: [p, fixed, mixed], nothings: [], undoable: [fixed.id] },
+      { state: { roadmap: roadmap(), shared: true, intake: { goals: { constraints } } } },
+    ));
+    const active = thread([{ text: corrected.text, provenance: "reported" }]);
+    expect(active.map((item) => item.id)).not.toContain(p.id);
+    expect(active.find((item) => item.id === fixed.id)).toMatchObject({ preview: { status: "applied", undoable: true } });
+    expect(active.find((item) => item.id === mixed.id)).toMatchObject({ preview: { lines: preview.lines } });
+    const deleted = thread([]);
+    expect(deleted.map((item) => item.id)).not.toContain(fixed.id);
+    expect(deleted.map((item) => item.id)).toEqual(expect.arrayContaining(["reply-a", "reply-b", "reply-c", mixed.id]));
   });
 
   it("is a change still to be decided only while the plan is what it was worked out from, and applied or dismissed once it was", () => {
@@ -914,6 +938,13 @@ describe("the coach's swimming plan, on the page", () => {
       expect(can([])).toBe(true);
       expect(can([], { swimPlanActive: false })).toBe(true);
     });
+
+    it("cannot offer the swimming plan when the athlete assigns swimming elsewhere", () => {
+      const state = { roadmap: roadmap(), shared: true, intake: { externalPrograms: [{ modality: "swim", provenance: "reported" }] } };
+      expect(can([], { state })).toBe(false);
+      expect(page([], { state, swimPlanActive: true, swimMoved: { pool: { was: 50, now: 25 } } }).thread.some((item) => item.kind === "swim-offer")).toBe(false);
+    });
+
 
     it("cannot where the swimming module cannot write a plan from the coach's swims, since it could not be accepted: varying only that", async () => {
       expect(can([], { swimPlanAvailable: true })).toBe(true);

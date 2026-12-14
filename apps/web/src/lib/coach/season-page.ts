@@ -4,12 +4,14 @@ import { headOf, type Revision } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
 import { courseText, eventName, TRI_LABEL } from "./events";
 import { injuryName, type ActiveInjury } from "./injuries";
-import { commitmentListFromIntake, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { commitmentListFromIntake, isExternallyProgrammed, notesFromIntake, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { avoidFromIntake, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { seasonInputOf } from "./page-model";
+import { MAX_BLOCK_WEEKS } from "./block";
 import { DAYS, type Day } from "./plan-eval";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
+import { longestSwimByWeek } from "./roadmap-candidate";
 import type { StoredWeekProposal } from "./reply-store";
 import { SEASON_LABEL, type DetailEdit, type SeasonBlockView, type SeasonDayView, type SeasonDetailGroup, type SeasonDetailRow, type SeasonModality, type SeasonPageModel, type SeasonRaceView, type SeasonSessionView, type SeasonSportView, type SeasonWeekView } from "./season-view";
 import { focusFromIntake, outcomeOf, sportPlanOf } from "./focus";
@@ -114,9 +116,28 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   const skeleton = head.skeleton.weeks;
   if (skeleton.length === 0) return null;
   const { day, intake, today } = input;
-  const weeks = skeleton.map((week): SeasonWeekView => ({ start: week.weekStart, startLabel: day(week.weekStart), kind: week.kind, minutes: week.minutes, total: week.total }));
   const found = skeleton.findIndex((week) => week.weekStart <= today && today <= addDaysToYmd(week.weekStart, 6));
   const now = found >= 0 ? found : today < skeleton[0]!.weekStart ? 0 : skeleton.length - 1;
+  const swimOwned = !isExternallyProgrammed(intake, "swim");
+  const swimTargets = swimOwned ? longestSwimByWeek(head.intents, skeleton, head.facts.swimming) : new Map<string, number | null>();
+  const weeks = skeleton.map((week, index): SeasonWeekView => ({
+    start: week.weekStart, startLabel: day(week.weekStart), kind: week.kind, minutes: week.minutes, total: week.total,
+    longestSwimMetres: swimOwned && index >= now && index < now + MAX_BLOCK_WEEKS ? swimTargets.get(week.weekStart) ?? null : null,
+  }));
+  const roleCounts = new Map<SkeletonKind, number>();
+  const roleNumbers = new Map<SkeletonKind, number>();
+  for (const intent of head.intents) roleCounts.set(intent.role, (roleCounts.get(intent.role) ?? 0) + 1);
+  const swimMilestones = swimOwned ? head.intents.flatMap((intent) => {
+    if (intent.longestSwimMetres === undefined) return [];
+    const number = (roleNumbers.get(intent.role) ?? 0) + 1;
+    roleNumbers.set(intent.role, number);
+    return [{
+      id: intent.id,
+      label: roleCounts.get(intent.role)! > 1 ? `${KIND_TITLE[intent.role]} ${number}` : KIND_TITLE[intent.role],
+      dateLabel: day(intent.until),
+      metres: intent.longestSwimMetres,
+    }];
+  }) : [];
 
   const races = head.facts.events.map((event, index): SeasonRaceView => ({
     id: `race-${index}`, name: eventName(event), date: event.date, dateLabel: day(event.date), priority: event.priority, goal: event.goal === true, ...(event.horizon ? { horizon: true } : {}),
@@ -147,7 +168,7 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   const main = typeof goals["main"] === "string" && goals["provenance"] === "reported" && goals["main"].trim() !== "" ? goals["main"].trim() : null;
   const saidOn = typeof goals["reportedOn"] === "string" ? goals["reportedOn"] : typeof intake["receivedOn"] === "string" ? intake["receivedOn"] : null;
 
-  return { rangeLabel: `${day(skeleton[0]!.weekStart)} – ${day(addDaysToYmd(skeleton.at(-1)!.weekStart, 6))}`, weeks, now, nowAt: placed?.nowAt ?? 0, blocks: blocksOf(head, day), events: placed?.events ?? [], races, thisWeek, said: main ? { text: main, on: saidOn ? day(saidOn) : null } : null, sports: sportsOf(head, intake, skeleton[now]!.weekStart, day), details: detailsOf(input, head), resumes: input.resumes, enabled: input.enabled };
+  return { rangeLabel: `${day(skeleton[0]!.weekStart)} – ${day(addDaysToYmd(skeleton.at(-1)!.weekStart, 6))}`, weeks, now, nowAt: placed?.nowAt ?? 0, swimMilestones, blocks: blocksOf(head, day), events: placed?.events ?? [], races, thisWeek, said: main ? { text: main, on: saidOn ? day(saidOn) : null } : null, sports: sportsOf(head, intake, skeleton[now]!.weekStart, day), details: detailsOf(input, head), resumes: input.resumes, enabled: input.enabled };
 }
 
 /** The sports the season holds and the ones the athlete said something of, with what the plan does with each from the week they are in; the ones they said something of first. */
@@ -306,8 +327,7 @@ function detailsOf(input: SeasonPageInput, head: Revision): SeasonDetailGroup[] 
     ],
   });
 
-  const goals = isRow(intake["goals"]) ? intake["goals"] : {};
-  const notes = (Array.isArray(goals["constraints"]) ? goals["constraints"] : []).filter((entry): entry is Row & { text: string } => isRow(entry) && entry["provenance"] === "reported" && typeof entry["text"] === "string");
+  const notes = notesFromIntake(intake);
   groups.push({
     title: "Notes",
     rows: notes.map((note, index) => ({ id: `note-${index}`, label: "Note", value: note.text, basis: typeof note["reportedOn"] === "string" ? `You told it · ${day(note["reportedOn"])}` : "You told it", remove: { label: "Remove", tells: [{ kind: "clear-note", text: note.text }] } })),

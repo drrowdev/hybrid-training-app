@@ -53,12 +53,19 @@ describe("the runs they say are on set days (DC-K4: what the athlete says is the
     const runner = { ...baseIntake, runSchedule: { source: "Runna", days: ["Wed", "Sat"], provenance: "reported" } };
     const season = roadmapFor(runner, { externalRuns: true });
     const heldRun = (state: typeof season) => headOf(state.roadmap).facts.held?.run ?? 0;
+    const candidateFor = (state: typeof season) => {
+      const head = headOf(state.roadmap);
+      return { id: "redrawn", phases: phasesFrom(head.intents, head.facts.start) };
+    };
     expect(heldRun(season)).toBeGreaterThan(0);
-    const cleared = consider({ raw, intake: runner, roadmap: season, tells: [{ kind: "clear-run-schedule" }], today: AS_OF });
-    expect(cleared.refused).toEqual([]);
+    const clear = { raw, intake: runner, roadmap: season, tells: [{ kind: "clear-run-schedule" }] satisfies Tell[], today: AS_OF };
+    expect(consider(clear)).toMatchObject({ refused: [], redraw: true, revised: null });
+    const cleared = consider({ ...clear, redraw: { candidate: candidateFor(roadmap), because: { athleteSaid: "Coach my runs" } } });
     expect(cleared.effect).toBe("revision");
-    expect(headOf(cleared.revised!.roadmap).facts.held?.run ?? 0).toBe(0);
-    const given = consider({ raw, intake: baseIntake, roadmap, tells: [{ kind: "run-schedule", source: "Runna", days: [{ day: "Wed" }, { day: "Sat" }] }], today: AS_OF });
+    expect(heldRun(cleared.revised!)).toBe(0);
+    const give = { raw, intake: baseIntake, roadmap, tells: [{ kind: "run-schedule", source: "Runna", days: [{ day: "Wed" }, { day: "Sat" }] }] satisfies Tell[], today: AS_OF };
+    expect(consider(give)).toMatchObject({ refused: [], redraw: true, revised: null });
+    const given = consider({ ...give, redraw: { candidate: candidateFor(season), because: { athleteSaid: "Runna plans my runs" } } });
     expect(given.effect).toBe("revision");
     expect(headOf(given.revised!.roadmap).facts.held?.run ?? 0).toBeGreaterThan(0);
   });

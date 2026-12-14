@@ -10,7 +10,7 @@ import { storedLedger, type CoachStore } from "./coach-store";
 import { withoutCoachsWords } from "./conversation";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
-import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { intakeToLedger, isExternallyProgrammed, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { toldRunsInWeek, toldRunsOf } from "./told-runs";
 import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { lastDoneFor, lastDoneFromExport, LAST_DONE_KEPT } from "./last-done";
@@ -141,7 +141,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const underWay = activeBlock(live, weekStart, season);
   const newBlock = blockWeeksOf(season, weekStart);
 
-  const externalRuns = runSourceFromIntake(state.intake) !== undefined;
+  const externalRuns = isExternallyProgrammed(state.intake, "run");
   let athlete: ReturnType<typeof athleteSkeleton>;
   try {
     athlete = athleteSkeleton(raw, state.intake, { asOf: today, externalRuns });
@@ -159,6 +159,13 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));
   // The days their runs are on, which a run placed as held has to be on: what they said and what their record shows.
   const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
+  const externalPrograms = athlete.externalPrograms.map((program) => ({
+    modality: program.modality,
+    ...((program.modality === "run" ? runDays : program.days)?.length ? { days: program.modality === "run" ? runDays : program.days } : {}),
+    ...(program.minutesPerWeek !== undefined ? { minutesPerWeek: program.minutesPerWeek } : {}),
+    basis: program.basis,
+  }));
+  const otherExternalPrograms = externalPrograms.filter((program) => program.modality !== "run");
   // The swims of their own swimming plan, when an active one covers the week: the swimming module sets them, and the week is laid out around them. Failing that, or when the plan the coach proposed replaces the active one because it was written for
   // another pool than the athlete swims in now, the swims of the plan the coach proposed for what it knows now and the athlete has not accepted yet: they are the week's swims, and accepting the week accepts the plan.
   let swimPlan = swimPlanWeek(raw, weekStart, today);
@@ -184,6 +191,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits,
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake), told: toldRunsInWeek(toldRunsOf(state.intake), weekStart) } } : {}),
+      ...(otherExternalPrograms.length > 0 ? { externalPrograms: otherExternalPrograms } : {}),
       ...(swimPlan ? { swimPlan } : {}),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart),
       usualSessions: usualSessionsOf(sessions, weekStart, { recordEnds: garminEndsOn }), soFar, lastWeek, conversation,
@@ -203,7 +211,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const read = parseWeekLayout(text);
     if (!("draft" in read)) return { ok: false as const, code: "not_read" as const, reasons: read.errors };
     const checked = checkLayout(withSwimPlan(read.draft, swimPlan), {
-      weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
+      weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
       ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),

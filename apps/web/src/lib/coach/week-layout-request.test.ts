@@ -250,6 +250,21 @@ describe("laying out the coming week on request", () => {
     expect(own.briefOf().training.week).not.toHaveProperty("runs");
   });
 
+  it("does not write a modality assigned elsewhere and only carries its stated session as held", async () => {
+    const elsewhere = { ...intake, externalPrograms: [{ modality: "swim", source: "Another planner", days: ["Tue"], minutesPerWeek: 80, provenance: "reported" }] };
+    const authored = await setup({ intake: elsewhere });
+    expect(await weekLayoutRequest(authored.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+    expect(authored.briefOf().training.week["externalPrograms"]).toEqual([{ modality: "swim", days: ["Tue"], minutesPerWeek: 80, volumeBasis: "stated" }]);
+    expect(proposals(authored.tables)).toHaveLength(0);
+
+    const held = await setup({
+      intake: elsewhere,
+      reply: async () => result(answer({ Tue: [{ ...session("swim", 40, "easy"), held: true }], Sat: [] })),
+    });
+    expect(await weekLayoutRequest(held.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    expect(JSON.stringify(proposals(held.tables)[0]!["items"])).toContain('"held":true');
+  });
+
   it("keeps what the conventions said of the layout with it, and says nothing is refused for them", async () => {
     const { deps, tables } = await setup({ reply: async () => result(answer({ Thu: [session("strength", 65, "hard")] })) });
     expect(await weekLayoutRequest(deps)).toEqual({ status: 200, body: { kind: "made" } });

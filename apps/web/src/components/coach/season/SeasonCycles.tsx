@@ -11,6 +11,7 @@ const LEVELS: { value: Level; label: string }[] = [{ value: "season", label: "Se
 const style = (vars: Record<string, string | number>): CSSProperties => vars as CSSProperties;
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const hours = (minutes: number): string => (minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`);
+const swimDistance = (metres: number): string => `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Math.round(metres))} m`;
 const place = (event: { at: number; align: "start" | "center" | "end" }): CSSProperties =>
   event.align === "start" ? { left: `${Math.max(0, event.at * 100 - 1.5)}%` } : event.align === "end" ? { right: 0, textAlign: "right" } : { left: `${event.at * 100}%`, transform: "translateX(-50%)" };
 
@@ -28,6 +29,8 @@ export function SeasonCycles({ model }: { model: SeasonPageModel }): ReactElemen
   const week = weeks[weekIx]!;
   const scaleMax = Math.max(1, ...weeks.map((entry) => entry.total)) * 1.05;
   const lanes = Math.max(1, ...model.events.map((event) => event.lane + 1));
+  const blockOffset = `${(block.from / weeks.length) * 100}%`;
+  const blockScale = (block.to - block.from + 1) / weeks.length;
   const pick = (index: number, to?: Level) => {
     setWeekIx(index);
     if (to) setLevel(to);
@@ -51,7 +54,7 @@ export function SeasonCycles({ model }: { model: SeasonPageModel }): ReactElemen
       {level === "season" && (
         <>
           <div className={styles.chart} style={style({ "--n": weeks.length, "--lanes": lanes })} data-testid="season-chart">
-            <div className={styles.picked} style={{ left: `${(block.from / weeks.length) * 100}%`, width: `${((block.to - block.from + 1) / weeks.length) * 100}%` }} />
+            <div className={styles.picked} style={{ transform: `translateX(${blockOffset}) scaleX(${blockScale})` }} />
             <div className={styles.cols}>
               {weeks.map((entry, i) => (
                 <button
@@ -85,6 +88,14 @@ export function SeasonCycles({ model }: { model: SeasonPageModel }): ReactElemen
           <div className={styles.legend}>
             {MODALITIES.filter((modality) => weeks.some((entry) => entry.minutes[modality] > 0)).map((modality) => <span key={modality} style={style({ "--c": `var(--m-${modality})` })}><i />{SEASON_LABEL[modality]}</span>)}
           </div>
+          {model.swimMilestones.length > 0 && (
+            <section className={styles.swimMilestones} aria-label="Longest swim workout by phase">
+              <h3>Longest swim workout by phase</h3>
+              <ol>
+                {model.swimMilestones.map((milestone) => <li key={milestone.id}><span>{milestone.label} · {milestone.dateLabel}</span><b>{swimDistance(milestone.metres)}</b></li>)}
+              </ol>
+            </section>
+          )}
           <BlockSummary block={block} weeks={weeks} showTitle onOpen={() => setLevel("block")} />
         </>
       )}
@@ -140,10 +151,11 @@ export function Chips({ label, modalities }: { label: string; modalities: readon
 }
 
 /** A block's weeks by sport, as the plan holds them, shaded by how much each week holds against the most that sport holds in any week of the season. */
-function BlockGrid({ block, weeks, now, picked, onPick }: { block: SeasonBlockView; weeks: readonly SeasonWeekView[]; now: number; picked: number; onPick: (index: number) => void }): ReactElement {
+export function BlockGrid({ block, weeks, now, picked, onPick }: { block: SeasonBlockView; weeks: readonly SeasonWeekView[]; now: number; picked: number; onPick: (index: number) => void }): ReactElement {
   const held = weeks.slice(block.from, block.to + 1);
   const most = Object.fromEntries(MODALITIES.map((modality) => [modality, Math.max(1, ...weeks.map((week) => week.minutes[modality]))])) as Record<SeasonModality, number>;
   const shown = MODALITIES.filter((modality) => weeks.some((week) => week.minutes[modality] > 0));
+  const hasSwimTargets = held.some((week) => week.longestSwimMetres !== null);
   return (
     <div className={styles.gridWrap}>
       <p className={styles.caption}>Planned minutes a week</p>
@@ -174,6 +186,12 @@ function BlockGrid({ block, weeks, now, picked, onPick }: { block: SeasonBlockVi
             <th scope="row">Total</th>
             {held.map((week) => <td key={week.start}>{hours(week.total)}</td>)}
           </tr>
+          {hasSwimTargets && (
+            <tr className={styles.swimTarget} data-testid="swim-distance-target-row">
+              <th scope="row">Longest swim workout</th>
+              {held.map((week) => <td key={week.start}>{week.longestSwimMetres === null ? "–" : swimDistance(week.longestSwimMetres)}</td>)}
+            </tr>
+          )}
         </tbody>
       </table>
     </div>

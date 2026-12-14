@@ -67,6 +67,15 @@ describe("intake to memory", () => {
     expect(schedule?.data).toEqual({ swimWithHybridWorkout: "allowed", allowsTwoADays: true, athleteStatement: "fine with two-a-days" });
   });
 
+  it("keeps a stated longest-swim workout total with its meaning and basis in coach memory", () => {
+    const withGoal = { ...intake, swimming: { ...intake.swimming, longestSessionGoalMetres: { value: 2000, from: "longest workout total", provenance: "reported", reportedOn: "2026-11-22" } } };
+    const swim = intakeToLedger(withGoal, "2026-11-22").find((entry) => entry.topic === "swim");
+    expect(swim?.data).toMatchObject({ longestSessionGoal: {
+      totalMetres: 2000, basis: "stated", meaning: "target for the total distance of one complete swim workout; not continuous distance and not a ceiling",
+      from: "longest workout total",
+    } });
+  });
+
   it("reads the weekly minutes the athlete says they commit to, and nothing they only suggested or that is not a modality", () => {
     const entry = { modality: "mobility", minutesPerWeek: 75, provenance: "reported" };
     expect(commitmentsFromIntake({ commitments: [entry, { ...entry, modality: "swim", minutesPerWeek: 80 }, { ...entry, minutesPerWeek: 15 }] })).toEqual({ mobility: 90, swim: 80 });

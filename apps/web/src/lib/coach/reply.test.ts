@@ -155,14 +155,15 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
 
   it("says there is not enough training recorded to plan from, and does not fail, for an athlete with no recent training", () => {
     const bare = { exported_at: raw["exported_at"] };
-    expect(consider({ raw: bare, intake, roadmap, tells: [note], today: AS_OF })).toMatchObject({ effect: "blocked", blocked: NOT_ENOUGH_TRAINING, revised: null });
+    expect(consider({ raw: bare, intake, roadmap, tells: [trip], today: AS_OF })).toMatchObject({ effect: "blocked", blocked: NOT_ENOUGH_TRAINING, revised: null });
+    expect(consider({ raw: bare, intake, roadmap, tells: [note], today: AS_OF })).toMatchObject({ effect: "intake", revised: null });
     expect(consider({ raw: bare, intake, roadmap, tells: [{ kind: "weekly-hours", hours: 2 }], today: AS_OF }).effect).toBe("none");
   });
 
-  it("waits for the week's note when the season is a week behind, so that a reply changes what the athlete told the coach and nothing else", () => {
+  it("waits for the weekly review to change the season, but can remember a note straight away", () => {
     const later = syntheticExport({ asOf: "2027-01-24" });
-    expect(consider({ raw: later, intake, roadmap, tells: [note], today: "2027-01-24" })).toMatchObject({ effect: "blocked", blocked: WEEK_GONE_BY, revised: null });
-    expect(applyReply({ raw: later, state: state(), tells: [note], basis: basisOf(headOf(roadmap.roadmap).id, intake) })).toEqual({ status: "blocked", reason: WEEK_GONE_BY });
+    expect(consider({ raw: later, intake, roadmap, tells: [trip], today: "2027-01-24" })).toMatchObject({ effect: "blocked", blocked: WEEK_GONE_BY, revised: null });
+    expect(applyReply({ raw: later, state: state(), tells: [note], basis: basisOf(headOf(roadmap.roadmap).id, intake) })).toMatchObject({ status: "ready", considered: { effect: "intake", revised: null } });
   });
 
   it("is worked out against the season's own weeks all through the first week of it, and is held only once that week is over and its note carries the season forward", () => {

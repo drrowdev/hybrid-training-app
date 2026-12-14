@@ -539,6 +539,35 @@ describe("what they tell the coach to remember", () => {
     expect(JSON.stringify((await store.state())!.intake)).not.toContain("Evenings suit me best");
   });
 
+  it("replaces a saved note in chat and Undo restores only the previous note state", async () => {
+    const { deps, ask, store, replies } = await setup();
+    const other = { kind: "note", text: "Prefer the outdoor track" } as const;
+    ask.mockResolvedValueOnce(answer(reading([note, other])));
+    await tellRequest(deps, { text: `${note.text}. ${other.text}.` });
+    const before = (await store.state())!;
+    const corrected = "Mornings suit me best";
+    ask.mockResolvedValueOnce(answer(reading([{ kind: "replace-note", previous: note.text, text: corrected }])));
+    const result = await tellRequest(deps, { text: "I meant mornings, not evenings." });
+    const payload = JSON.parse(ask.mock.calls[1]![1].prepared.body);
+    expect(payload.brief.training.state.notes).toEqual([note.text, other.text]);
+    const after = (await store.state())!;
+    expect(after.intake.goals).toMatchObject({ constraints: [{ text: corrected }, { text: other.text }] });
+    expect(after.roadmap).toEqual(before.roadmap);
+    const id = idOf(result);
+    expect(await replies.proposal(id)).toMatchObject({ status: "approved" });
+    expect(await replies.undoable("1970-01-01", 20)).toContain(id);
+    expect((await undoRequest({ store, replies, removeSession: vi.fn() }, { proposalId: id })).body).toEqual({ kind: "undone" });
+    expect((await store.state())!.intake).toEqual(before.intake);
+  });
+
+  it("does not save a new note when the one being corrected no longer exists", async () => {
+    const { deps, ask, store } = await setup();
+    const before = (await store.state())!.intake;
+    ask.mockResolvedValueOnce(answer(reading([{ kind: "replace-note", previous: note.text, text: "Mornings suit me best" }])));
+    expect((await tellRequest(deps, { text: "I meant mornings" })).body.kind).toBe("nothing");
+    expect((await store.state())!.intake).toEqual(before);
+  });
+
   it("is left to apply when anything else comes with it, when the reading is a form's, and when what comes of it is not kept as it was", async () => {
     const beside = await setup();
     beside.ask.mockResolvedValue(answer(reading([note, trip])));
@@ -1213,6 +1242,18 @@ describe("accepting the coach's layout of a week", () => {
       const statusOf = async (id: string) => (await context.replies.swimProposal(id))?.status ?? (await context.replies.weekProposal(id))?.status;
       return { ...context, deps, proposalId, swimId, writeSwim, writeWeek, statusOf };
     };
+
+    it("marks a pending swimming plan stale and never writes it after the athlete assigns swimming elsewhere", async () => {
+      const context = await setup();
+      const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
+      const { proposalId } = await context.replies.keepSwim({ basis: basisOf(head, intake), plan: await storedSwimPlan(), costUsd: 0 });
+      await context.store.saveState({ intake: { ...intake, externalPrograms: [{ modality: "swim", provenance: "reported" }] }, roadmap, shared: true });
+      const write = vi.fn<SwimWriter["write"]>(async () => ({ status: "written", swims: 6 }));
+
+      expect(await applyRequest({ ...context.deps, today: "2027-01-17", swims: { write } }, { proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+      expect(write).not.toHaveBeenCalled();
+      expect((await context.replies.swimProposal(proposalId))?.status).toBe("stale");
+    });
 
     it("accepts the plan first and then adds the week, and both are accepted", async () => {
       const { deps, proposalId, swimId, writeSwim, writeWeek, statusOf } = await linking();

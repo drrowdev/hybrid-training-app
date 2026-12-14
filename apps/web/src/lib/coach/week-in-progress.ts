@@ -4,7 +4,7 @@ import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
 import type { CoachState } from "./coach-state";
 import type { CoachStore } from "./coach-store";
 import { watchRecordEnds } from "./garmin-health";
-import { runSourceFromIntake } from "./intake";
+import { isExternallyProgrammed } from "./intake";
 import { roadmapForNote, weekAheadStart } from "./note-start";
 import type { NoteRequestDeps } from "./write-note-request";
 
@@ -42,7 +42,7 @@ export async function carriedToThisWeek(input: {
     }
   }
   try {
-    const externalRuns = runSourceFromIntake(state.intake) !== undefined;
+    const externalRuns = isExternallyProgrammed(state.intake, "run");
     const start = weekAheadStart(today);
     const roadmap = roadmapForNote(state.roadmap.roadmap, today);
     const head = headOf(roadmap);

@@ -757,6 +757,7 @@ export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"
     notes.push(plan.notes.absentDates.length === 1 ? `You said you can't train on ${shown[0]}, and there's a swim then.` : `You said you can't train on ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}, and there are swims then.`);
   }
   if (plan.notes.firstWeek) notes.push(`The first week is ${plan.notes.firstWeek.metres} m of swimming. In your last full weeks you swam up to ${plan.notes.firstWeek.recentMetres} m.`);
+  for (const shortfall of plan.notes.roadmapSwimTargetShortfalls ?? []) notes.push(`Week of ${day(shortfall.weekStart)}: longest swim is ${shortfall.proposedMetres} m; season target is ${shortfall.targetMetres} m.`);
   if (plan.notes.repeats) notes.push("Several of these swims are the same.");
   if (plan.smaller) notes.push(`These swims are about ${plan.smaller.plannedMetres} m. Your last swims were about ${plan.smaller.recentMetres} m.`);
   return {
