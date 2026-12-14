@@ -109,7 +109,8 @@ export const blockHolds = (block: Block, season: readonly BlockWeek[]): boolean 
  */
 export function activeBlock(kept: readonly { status: string; weekStart: string; block?: Block | undefined }[], weekStart: string, season: readonly BlockWeek[]): Block | null {
   const found = kept.filter((entry) => entry.status === "approved" && entry.block !== undefined && entry.weekStart < weekStart && entry.block.weeks.some((week) => week.weekStart === weekStart)).at(-1)?.block;
-  return found !== undefined && blockHolds(found, season) ? found : null;
+  // The roadmap drops elapsed weeks on rebase, but they still count in the block's position.
+  return found !== undefined && blockHolds({ ...found, weeks: found.weeks.filter((week) => week.weekStart >= weekStart) }, season) ? found : null;
 }
 
 /** What the coach is told of the block under way for the week: where the week is in it, what the block's levers say rises, and its lifts. */

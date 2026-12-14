@@ -6906,3 +6906,7 @@ Chat can replace an active saved note when the athlete corrects it, without redr
 ## [2026-12-14] feat | Swim milestones run with the season
 
 The Coach's roadmap now carries the total distance of the longest complete swim workout to each phase endpoint, grounded in recent measured distance and the athlete's stated milestone. A milestone is not continuous distance or a season cap: later phases may progress beyond it. The season view shows phase endpoints across the season and weekly targets only for the next block; each detailed swim block is written from those targets and the current record, with shortfalls surfaced for review. External swim ownership suppresses Coach targets. No migration; see ADR 0112.
+
+## [2026-12-14] decision | Anchor Coach main lifts to saved 1RMs
+
+Coach-written strength sessions use the strength builder's standard working percentage wave against the saved 1RM, not the athlete's derived training max. The Coach still chooses the workouts and sets. The working wave holds its last load rather than introducing a max test; lighter weeks use the builder's recovery reference. An accepted block keeps its week position when the roadmap drops elapsed weeks. Lifts without a usable max keep the existing recent-set or RIR approach, and the Coach can prescribe a lighter load with a reason (DC-K4). Externally programmed strength is not changed.

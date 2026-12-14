@@ -2,7 +2,7 @@ import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
-import { activeBlock, blockWeeksOf, readBlock } from "./block";
+import { activeBlock, blockPosition, blockWeeksOf, readBlock } from "./block";
 import { watchRecordEnds } from "./garmin-health";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
@@ -23,6 +23,7 @@ import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type 
 import type { ReplyStore, StoredWeekProposal } from "./reply-store";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
+import { strengthLoadingOf } from "./strength-loading";
 import { swimPlanWeek, proposedSwimWeek, withSwimPlan } from "./swim-plan";
 import { basisOf } from "./reply";
 import { COACH_SWIM_WRITER } from "./swim-block";
@@ -166,6 +167,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     basis: program.basis,
   }));
   const otherExternalPrograms = externalPrograms.filter((program) => program.modality !== "run");
+  const strengthBlockWeek = underWay ? blockPosition(underWay, weekStart)?.week ?? 1 : 1;
+  const strengthLoading = externalPrograms.some((program) => program.modality === "strength") ? undefined
+    : strengthLoadingOf(raw, catalog, week.kind, strengthBlockWeek);
   // The swims of their own swimming plan, when an active one covers the week: the swimming module sets them, and the week is laid out around them. Failing that, or when the plan the coach proposed replaces the active one because it was written for
   // another pool than the athlete swims in now, the swims of the plan the coach proposed for what it knows now and the athlete has not accepted yet: they are the week's swims, and accepting the week accepts the plan.
   let swimPlan = swimPlanWeek(raw, weekStart, today);
@@ -197,6 +201,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       usualSessions: usualSessionsOf(sessions, weekStart, { recordEnds: garminEndsOn }), soFar, lastWeek, conversation,
       recent: recentFacts(history, weekStart, today), ...(athlete.progress ? { progress: athlete.progress } : {}),
       lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
+      ...(strengthLoading ? { strengthLoading } : {}),
       ...(underWay ? { block: underWay } : newBlock.length > 0 ? { newBlock } : {}),
       ...(garminEndsOn ? { garminEndsOn } : {}),
     }),
@@ -213,6 +218,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const checked = checkLayout(withSwimPlan(read.draft, swimPlan), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
+      ...(strengthLoading ? { strengthLoading } : {}),
       ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
@@ -234,7 +240,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     if (!judged.ok) {
       record(judged.reasons, 1);
       // The coach now and then writes what cannot be built (a movement that is not in the catalog, a load in a form the app does not take). It is asked once more with what was wrong, when the request has the time for a layout, and the answer is held to the same checks:
-      // nothing is repaired in code. If the second try cannot be had or is no better, the first answer's outcome stands, and both calls are paid for.
+      // the app's calculated strength loads are applied the same way on both attempts. If the second try cannot be had or is no better, the first answer's outcome stands, and both calls are paid for.
       const remaining = REQUEST_BUDGET_MS - (Date.now() - started);
       if (remaining >= RETRY_MIN_MS) {
         try {
