@@ -6,6 +6,13 @@ import { offlinePreview } from "./swim-offline";
 
 export const SWIM_WORDS = "I can swim 400 m without stopping.";
 
+/** Mimic JSONB's object-key reordering without changing array order. */
+export function jsonbReordered(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(jsonbReordered);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.length - b.length || a.localeCompare(b)).map(([key, item]) => [key, jsonbReordered(item)]));
+}
+
 type Item = Omit<SwimCourseItem, "equipment"> & { equipment?: SwimCourseItem["equipment"] };
 const item = (repeats: number, distanceMetres: number, stroke: SwimCourseItem["stroke"], effort: SwimCourseItem["effort"], extra: Partial<Item> = {}): SwimCourseItem => ({ repeats, distanceMetres, stroke, effort, equipment: [], ...extra });
 const section = (kind: SwimCourseSection["kind"], label: string, ...items: SwimCourseItem[]): SwimCourseSection => ({ kind, label, rounds: 1, items });

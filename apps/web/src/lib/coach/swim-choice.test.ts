@@ -166,6 +166,8 @@ describe("what the swimming module is asked", () => {
     expect(previewDigestOf(stored)).toBe(previewDigestOf(storedPreviewOf(previewed.preview)));
     // The minutes the coach put to a swim are not what the module previews: they are not in the digest.
     expect(previewDigestOf(storedPreviewOf(previewed.preview, new Map([["2027-01-19", 40]])))).toBe(previewDigestOf(stored));
+    expect(previewDigestOf({ ...stored, weeks: [...stored.weeks].reverse() })).not.toBe(previewDigestOf(stored));
+    expect(previewDigestOf({ ...stored, weeks: stored.weeks.map((week, index) => index === 0 ? { ...week, swims: [...week.swims].reverse() } : week) })).not.toBe(previewDigestOf(stored));
     const changed = await offlinePreview()(swimFormOf(choice(), stocked, "2027-01-18", fixtureCourse(2)));
     expect(changed.ok && previewDigestOf(storedPreviewOf(changed.preview))).not.toBe(previewDigestOf(stored));
   });

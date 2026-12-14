@@ -6,7 +6,7 @@ import type { StoredSwimPlan } from "./reply-store";
 import { formDataOf } from "./swim-choice";
 import { offlinePreview } from "./swim-offline";
 import { COACH_SWIM_WRITER } from "./swim-block";
-import { fixtureCourse, storedSwimPlan } from "./swim-proposal-fixtures";
+import { fixtureCourse, jsonbReordered, storedSwimPlan } from "./swim-proposal-fixtures";
 import { courseSwimActions, swimPreviewer, swimWriter, type CourseActions, type SwimActions } from "./swim-writer";
 
 afterEach(() => vi.restoreAllMocks());
@@ -33,6 +33,14 @@ function actions(over: { sameDay?: readonly { date: string; title: string }[]; p
 const fieldsOf = (call: FormData) => Object.fromEntries([...call.entries()].map(([key, value]) => [key, String(value)]));
 
 describe("writing an accepted swimming plan with the swimming module", () => {
+  it("accepts an unchanged preview after JSONB reordered its object keys", async () => {
+    const plan = await storedSwimPlan({}, { sameDay: [{ date: "2027-01-19", title: "Strength" }] });
+    const reordered = { ...plan, preview: jsonbReordered(plan.preview) as StoredSwimPlan["preview"] };
+    const module = actions({ sameDay: [{ date: "2027-01-19", title: "Strength" }] });
+    expect(await swimWriter(own(), "user-a", module.actions).write({ proposalId: "p", plan: reordered })).toEqual({ status: "written", swims: 6 });
+    expect(module.create).toHaveBeenCalledOnce();
+  });
+
   it("previews again and saves with the module's own action, with the preview it was just given and a request id that belongs to the proposal", async () => {
     const plan = await storedSwimPlan();
     const swimModule = actions();
