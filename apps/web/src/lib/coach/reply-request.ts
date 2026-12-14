@@ -7,14 +7,14 @@ import { storedLedger, type CoachStore } from "./coach-store";
 import type { EarlierWords } from "./earlier";
 import { localDate, profileTimeZone, exportDay } from "./effort-facts";
 import { isRunId } from "./ids";
-import { runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { isExternallyProgrammed, runScheduleFromIntake, watchRulesFromIntake } from "./intake";
 import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readChanges, readReply, withProposalFeedback, type Considered } from "./reply";
 import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
 import { NO_MATCH, NO_MINUTES, NO_REPS, NO_WORKOUT } from "./reply-text";
 import type { CheckedLog } from "./workout-log";
 import { previewRecordOf, readingLines, tellLines, withDays, type PreviewRecord } from "./reply-view";
-import { FORM_KINDS, MAX_FORM_CHANGES, NOTE_MAX, WEEKLY_HOURS_RANGE, type Tell } from "./tell";
+import { FORM_KINDS, isNoteTell, MAX_FORM_CHANGES, NOTE_MAX, WEEKLY_HOURS_RANGE, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
 import { proposeSeason, reviseFromProposal, stateWith } from "./season-proposal";
 import { sharedSeedCatalog } from "./seed-catalog";
@@ -328,7 +328,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         preview.title = "Before building the plan";
         preview.blocked = "Resolve the details above first.";
       } else if (reviewGoal) {
-        const inputs = athleteSkeleton(exported.payload, considered.told, { asOf: exportDay(exported.payload)!, externalRuns: runSourceFromIntake(considered.told) !== undefined });
+        const inputs = athleteSkeleton(exported.payload, considered.told, { asOf: exportDay(exported.payload)!, externalRuns: isExternallyProgrammed(considered.told, "run") });
         const races = inputs.events.filter((event) => !event.goal);
         preview.title = "What I’ll use to build the plan";
         preview.blocked = null;
@@ -371,7 +371,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
 
 /** What the athlete told the coach to remember, or to forget, and nothing else: it moves nothing of the season and has nothing to look over, so it is kept as they said it. */
 const keptAtOnce = (considered: Considered): boolean =>
-  considered.effect === "intake" && considered.refused.length === 0 && considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "note" || tell.kind === "clear-note");
+  considered.effect === "intake" && considered.refused.length === 0 && considered.taken.length > 0 && considered.taken.every(isNoteTell);
 
 /** What `applyRequest` is given beyond the coach's state and what it keeps: the athlete's own day, which a change to the season is held against, and what saves a workout. */
 export type ApplyDeps = Pick<ReplyDeps, "store" | "replies" | "readExport"> & {
@@ -596,7 +596,7 @@ async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
   const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
-  if (!state.roadmap || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
+  if (isExternallyProgrammed(state.intake, "swim") || !state.roadmap || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
   if (proposal.plan.generator !== COACH_SWIM_WRITER) return stale();
   if (deps.today && proposal.plan.start < deps.today) return stale();
   if (!deps.swims) return reply(503, "not_set_up");

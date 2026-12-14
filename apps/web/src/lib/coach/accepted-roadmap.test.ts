@@ -17,7 +17,7 @@ import { checkSkeleton, withSkeleton } from "./skeleton-plan";
 import { describeAccount, describeRevision, seasonAccount } from "./season-account";
 import { CONVENTIONAL_RISE, RAIL_RISE } from "./rise";
 import { TAPER_EVIDENCE, taperDepth, taperFindings } from "./taper";
-import { checkCandidate, fitTo, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { checkCandidate, fitTo, hasSwimProgression, longestSwimByWeek, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { planFromSkeleton, skeletonFindings } from "./skeleton-contract";
 
 /**
@@ -35,7 +35,7 @@ const FACTS: RoadmapFacts = { start: "2026-11-30", events: EVENTS, recent: RECEN
 
 let count = 0;
 const phase = (role: PhaseIntent["role"], from: string, until: string, targets: PhaseIntent["targets"], longRide?: number, objective = `${role} from ${from}`): PhaseIntent =>
-  ({ id: `p${++count}`, role, from, until, objective, targets, ...(longRide !== undefined ? { longRide } : {}), basis: "assumed" });
+  ({ id: `p${++count}`, role, from, until, objective, targets, ...(longRide !== undefined ? { longRide } : {}), ...(targets.swim !== undefined ? { longestSwimMetres: targets.swim * 25 } : {}), basis: "assumed" });
 
 const candidate = (): RoadmapCandidate => {
   count = 0;
@@ -137,6 +137,40 @@ describe("a roadmap the coach proposes and code accepts", () => {
     const warnings = headOf(accepted(acceptCandidate(steep, context())).roadmap).warnings.filter((warning) => /ramp/.test(warning));
     expect(warnings.length).toBeGreaterThan(0);
     expect(warnings.every((warning) => warning.includes("a convention with no source"))).toBe(true);
+  });
+});
+
+describe("season swim workout-distance progression", () => {
+  const phases = [
+    { ...phase("build", "2027-01-18", "2027-02-07", { swim: 80 }), longestSwimMetres: 2000 },
+    { ...phase("build", "2027-02-08", "2027-02-14", { swim: 90 }), longestSwimMetres: 2400 },
+  ];
+
+  it("interpolates phase-end total workout distances from the recent longest workout, and carries progression beyond the stated milestone", () => {
+    const weeks = ["2027-01-18", "2027-01-25", "2027-02-01", "2027-02-08"].map((weekStart) => ({ weekStart }));
+    expect([...longestSwimByWeek(phases, weeks, { recentLongestSessionMetres: 1700, poolMetres: 25 })]).toEqual([
+      ["2027-01-18", 1800], ["2027-01-25", 1900], ["2027-02-01", 2000], ["2027-02-08", 2400],
+    ]);
+  });
+
+  it("requires a phase-end workout total when the Coach owns swim planning, but not when swim is assigned elsewhere", () => {
+    expect(hasSwimProgression(FACTS)).toBe(true);
+    const missing = candidate();
+    missing.phases = missing.phases.map(({ longestSwimMetres: _distance, ...entry }) => entry);
+    expect(checkCandidate(missing, FACTS)).toContain("Phase 1 does not give the total distance of its longest swim workout.");
+    const external = { ...FACTS, externalPrograms: [{ modality: "swim" as const, basis: "stated" as const }] };
+    expect(hasSwimProgression(external)).toBe(false);
+    expect(checkCandidate(candidate(), external)).toContain("Phase 1 gives a swim distance target, which the athlete has assigned elsewhere.");
+  });
+
+  it("shows measured recent distance, the stated total-workout goal, and pool length with the roadmap facts", () => {
+    const facts = { ...FACTS, swimming: { recentLongestSessionMetres: 1700, goalLongestSessionMetres: 2000, poolMetres: 25 } };
+    const brief = roadmapBrief({ today: "2027-01-17", facts, weeklyTime: { minutes: 480, stated: false }, sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null });
+    expect(brief.training).toMatchObject({ roadmap: { swimming: {
+      recentLongestSessionMetres: { metres: 1700, basis: "measured" },
+      statedLongestSessionGoalMetres: { metres: 2000, basis: "stated" },
+      poolLengthMetres: { metres: 25, basis: "stated" },
+    } } });
   });
 });
 
@@ -641,7 +675,7 @@ describe("asking the coach for a roadmap, and reading what it answers", () => {
     expect(ROADMAP_SYSTEM).toMatch(/An event the athlete added is trained for from the first week still to come, or from its startsOn when it has one, alongside the events already there, which keep their days and their tapers/);
     expect(ROADMAP_SYSTEM).toMatch(/When it has startsOn, the athlete said it starts that day: the weeks before it are for their other events, and no phase before it builds towards the goal/);
     const asked = roadmapOf(brief());
-    expect(asked).toMatchObject({ start: "2026-11-30", lastEvent: "2027-07-09", weeks: 32, weeklyTime: { limit: "none set", bestFourWeeksInARowMinutes: 428, bestFourWeeksInARowBasis: "measured" }, held: { basis: "stated" }, longestSessionMinutes: { bike: 240, basis: "stated" }, athleteLongestRideMinutes: { minutes: 271, basis: "measured" } });
+    expect(asked).toMatchObject({ start: "2026-11-30", lastEvent: "2027-07-09", weeks: 32, weeklyTime: { limit: "none set", bestFourWeeksInARowMinutes: 428, bestFourWeeksInARowBasis: "measured" }, held: { minutesPerWeek: { mobility: 75 } }, longestSessionMinutes: { bike: 240, basis: "stated" }, athleteLongestRideMinutes: { minutes: 271, basis: "measured" } });
     expect(asked["recentWeeksMinutes"]).toMatchObject({ basis: "measured" });
     expect(roadmapOf(brief({ weeklyTime: { minutes: 360, stated: true } }))["weeklyTime"]).toEqual({ limitMinutes: 360, basis: "stated" });
     expect(Object.keys(roadmapOf(brief({ facts: { ...FACTS, held: undefined, maxLongRideMinutes: undefined }, athleteLongestRideMinutes: null })))).not.toEqual(expect.arrayContaining(["held", "longestSessionMinutes", "athleteLongestRideMinutes", "unavailable"]));
@@ -684,7 +718,7 @@ describe("writing sessions inside an accepted roadmap", () => {
     const training = brief.training as { roadmap: { phases: Record<string, unknown>[]; assumptions: string[]; tradeoffs: string[] }; skeleton: { weeks: unknown[] } };
     expect(training.skeleton.weeks).toHaveLength(32);
     expect(training.roadmap.phases).toHaveLength(19);
-    expect(Object.keys(training.roadmap.phases[0]!).sort()).toEqual(["from", "objective", "role", "until"]);
+    expect(Object.keys(training.roadmap.phases[0]!).sort()).toEqual(["from", "longestSwimMetres", "objective", "role", "until"]);
     expect(training.roadmap).toMatchObject({ assumptions: ["Weekly time is assumed."], tradeoffs: ["Riding waits until April."] });
     expect(JSON.stringify(training.roadmap)).not.toMatch(/"targets"|"longRide"|"basis"/);
     expect(Object.keys(withRoadmapPlan(undefined, candidate()).training as object)).toEqual(["roadmap"]);
@@ -731,6 +765,60 @@ describe("what the athlete tells the coach reaches the roadmap as the next revis
     if (!learned.committed) throw new Error(learned.detail.join("; "));
     expect(headOf(learned.roadmap)).toMatchObject({ id: "r2", cause: { kind: "facts" }, facts: { longRideShare: 1 } });
   });
+
+  it("keeps an outside-programmed modality at its stated volume and requires a new candidate when ownership changes", () => {
+    const assigned = told({ kind: "external-program", modality: "swim", minutesPerWeek: 80 });
+    const built = athleteSkeleton(raw, assigned, { asOf });
+    expect(built.externalPrograms).toEqual([{ modality: "swim", minutesPerWeek: 80, basis: "stated" }]);
+    expect(built.held.swim).toBe(80);
+    expect(built.skeleton.weeks.every((week) => week.minutes.swim >= 80)).toBe(true);
+
+    const facts = roadmapFactsOf(built);
+    const brief = roadmapBrief({ today: asOf, facts, weeklyTime: { minutes: 480, stated: false }, sessionLimits: [], unavailable: [], athleteLongestRideMinutes: null });
+    expect((brief.training as { roadmap: { externalPrograms: unknown[] } }).roadmap.externalPrograms).toEqual([{ modality: "swim", minutesPerWeek: 80, volumeBasis: "stated" }]);
+
+    const invalid = candidate();
+    invalid.phases[0] = { ...invalid.phases[0]!, protect: ["swim"] };
+    expect(checkCandidate(invalid, facts)).toEqual(expect.arrayContaining([
+      "Phase 1 targets swim, which the athlete has assigned elsewhere.",
+      "Phase 1 protects a modality the athlete has assigned elsewhere.",
+    ]));
+    const dose = readDoses([{ event: "2027-04-16", modality: "swim", minimum: {}, recommended: {}, basis: "assumed", why: "A sample dose." }], facts);
+    expect(dose.doses).toEqual([]);
+    expect(dose.dropped).toEqual(["dose 1 is for swim, which the athlete has assigned elsewhere"]);
+
+    for (const modality of MODALITIES) {
+      const modalityFacts: RoadmapFacts = { ...FACTS, externalPrograms: [{ modality, basis: "stated" }] };
+      const modalityCandidate = candidate();
+      modalityCandidate.phases[0] = {
+        ...modalityCandidate.phases[0]!,
+        targets: { ...modalityCandidate.phases[0]!.targets, [modality]: 10 },
+        protect: [modality],
+        ...(modality === "bike" ? { longRide: 30 } : {}),
+      };
+      const errors = checkCandidate(modalityCandidate, modalityFacts);
+      expect(errors).toContain(`Phase 1 targets ${modality}, which the athlete has assigned elsewhere.`);
+      expect(errors).toContain("Phase 1 protects a modality the athlete has assigned elsewhere.");
+      const outsideDose = readDoses([{ event: "2027-04-16", modality, minimum: {}, recommended: {}, basis: "assumed", why: "A sample dose." }], modalityFacts);
+      expect(outsideDose.doses).toEqual([]);
+      expect(outsideDose.dropped[0]).toContain(`is for ${modality}, which the athlete has assigned elsewhere`);
+      if (modality === "bike") expect(errors).toContain("Phase 1 gives a long-ride target for cycling, which the athlete has assigned elsewhere.");
+    }
+
+    const { roadmap } = roadmapFrom();
+    const changed = patchRoadmap(roadmap, roadmapChangeOf(built, headOf(roadmap).id, asOf));
+    expect(changed).toMatchObject({ committed: false, reason: "needs-candidate" });
+    expect(!changed.committed && changed.detail.join(" ")).toContain("swimming is now programmed elsewhere");
+  });
+
+  it("carries a stated swim-workout goal into roadmap facts and treats a goal change as a roadmap change", () => {
+    const baselineRoadmap = roadmapFrom().roadmap;
+    const toldGoal = told({ kind: "swim-session-goal", metres: 2000, from: "longest workout total" });
+    const built = athleteSkeleton(raw, toldGoal, { asOf });
+    expect(roadmapFactsOf(built).swimming).toMatchObject({ goalLongestSessionMetres: 2000 });
+    expect(roadmapChangeOf(built, headOf(baselineRoadmap).id, asOf).id).not.toBe(roadmapChangeOf(athleteSkeleton(raw, intake, { asOf }), headOf(baselineRoadmap).id, asOf).id);
+  });
+
   it("takes the level to build towards as what the plan is for: the season has to be proposed again, and each level is its own change", () => {
     const { roadmap } = roadmapFrom();
     const chosen = (level: "minimum" | "recommended" | "none"): Tell => ({ kind: "build-to", date: "2027-09-04", level });
@@ -1104,7 +1192,7 @@ describe("changing a roadmap the coach proposed, for a reason the athlete gave",
   it("writes a revision as the phases it changes: the rest stay as they were, the changes stand in for whole phases, and what does not tile is refused", () => {
     const current = candidate().phases;
     const target = { strength: 70, run: 30, hyrox: 30, swim: 40, bike: 20 };
-    const change = (id: string, from: string, until: string, role: PhaseIntent["role"] = "build"): PhaseIntent => ({ id, role, from, until, objective: "changed", targets: target, basis: "derived" });
+    const change = (id: string, from: string, until: string, role: PhaseIntent["role"] = "build"): PhaseIntent => ({ id, role, from, until, objective: "changed", targets: target, longestSwimMetres: target.swim! * 25, basis: "derived" });
     const errors = (changes: PhaseIntent[]) => { const result = overwritePhases(current, changes); return "errors" in result ? result.errors.join(" ") : ""; };
     // One phase replaced: every other phase is the phase it was, number for number.
     const one = written(current, [change("n1", "2026-12-14", "2026-12-20")]);
@@ -1138,7 +1226,7 @@ describe("changing a roadmap the coach proposed, for a reason the athlete gave",
   it("lets the plan end on a new last event when the athlete's events changed: a change may start after the old end and end on the new one, and the phases past it are dropped", () => {
     const current = candidate().phases;
     const target = { strength: 70, run: 30, hyrox: 30, swim: 40, bike: 20 };
-    const change = (id: string, from: string, until: string, role: PhaseIntent["role"] = "build"): PhaseIntent => ({ id, role, from, until, objective: "changed", targets: target, basis: "derived" });
+    const change = (id: string, from: string, until: string, role: PhaseIntent["role"] = "build"): PhaseIntent => ({ id, role, from, until, objective: "changed", targets: target, longestSwimMetres: target.swim! * 25, basis: "derived" });
     const result = (changes: PhaseIntent[], end?: string) => overwritePhases(current, changes, end ? { end } : {});
     const ids = (value: ReturnType<typeof overwritePhases>) => ("phases" in value ? value.phases.map((entry) => entry.id) : value.errors);
     // A later last event: the change starts the day after the old end and ends on the new one, which only a plan that says it now ends there allows.

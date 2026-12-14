@@ -440,6 +440,11 @@ describe("the swimming plan as the card shows it", () => {
     expect(out[0]).toContain("1700 m");
   });
 
+  it("shows a proposed longest swim that falls short of its season progression with both distances", () => {
+    const notes = view({ notes: { absentDates: [], firstWeek: null, repeats: false, roadmapSwimTargetShortfalls: [{ weekStart: "2026-12-01", targetMetres: 2000, proposedMetres: 1750 }] } }).notes;
+    expect(notes).toEqual(["Week of 12-01: longest swim is 1750 m; season target is 2000 m."]);
+  });
+
   it("says that the swims are smaller than the athlete's last ones, with both distances", () => {
     expect(view({ smaller: { plannedMetres: 900, recentMetres: 1500 } }).notes).toEqual(["These swims are about 900 m. Your last swims were about 1500 m."]);
   });

@@ -13,7 +13,8 @@ import type { Tell, TriathlonTell } from "./tell";
 export type SeasonModality = keyof ModalityMinutes;
 export const SEASON_LABEL: Record<SeasonModality, string> = { strength: "Strength", run: "Running", hyrox: "HYROX", swim: "Swimming", mobility: "Classes", bike: "Cycling" };
 
-export type SeasonWeekView = { start: string; startLabel: string; kind: SkeletonKind; minutes: ModalityMinutes; total: number };
+export type SeasonWeekView = { start: string; startLabel: string; kind: SkeletonKind; minutes: ModalityMinutes; total: number; longestSwimMetres: number | null };
+export type SeasonSwimMilestone = { id: string; label: string; dateLabel: string; metres: number };
 /** A block of the season: the weeks the coach built up and the lighter week that follows them, or a taper, a recovery or a return on its own. */
 export type SeasonBlockView = {
   id: string;
@@ -91,6 +92,8 @@ export type SeasonPageModel = {
   now: number;
   /** Where today falls along the weeks, 0 to 1. */
   nowAt: number;
+  /** The longest complete swim workout at the end of each roadmap phase, when the Coach owns swim planning. */
+  swimMilestones: SeasonSwimMilestone[];
   blocks: SeasonBlockView[];
   /** The races that fall in the weeks, as the chart places them. */
   events: SeasonEventView[];

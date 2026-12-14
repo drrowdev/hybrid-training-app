@@ -177,10 +177,13 @@
 .picked {
   position: absolute;
   top: 16px;
+  left: 0;
+  width: 100%;
   height: var(--plot);
   border-radius: 6px;
   background: var(--cp-accent-soft);
-  transition: left 0.3s var(--coach-ease), width 0.3s var(--coach-ease);
+  transform-origin: left;
+  transition: transform 0.3s var(--coach-ease);
 }
 .cols {
   position: absolute;
@@ -253,6 +256,12 @@
 .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 11.5px; color: var(--cp-text-muted); }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+.swimMilestones { margin-top: 12px; }
+.swimMilestones h3 { margin: 0 0 4px; font: 500 10.5px var(--cp-font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--cp-text-muted); }
+.swimMilestones ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 0 12px; margin: 0; padding: 0; list-style: none; }
+.swimMilestones li { display: grid; gap: 3px; padding: 8px 0; border-top: 1px solid var(--cp-border); }
+.swimMilestones li span { font-size: 11.5px; color: var(--cp-text-muted); }
+.swimMilestones li b { font: 500 13px var(--cp-font-mono); color: var(--cp-text); font-variant-numeric: tabular-nums; }
 
 .summary { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--cp-border); }
 .summaryHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
@@ -298,6 +307,9 @@
 }
 .grid .sum th { padding-top: 4px; }
 .grid .sum td { height: 32px; background: transparent; border-top: 1px solid var(--cp-border); border-radius: 0; color: var(--cp-text-soft); }
+.grid .swimTarget th, .grid .swimTarget td { border-top: 1px solid var(--cp-border); }
+.grid .swimTarget th { padding-top: 6px; white-space: normal; }
+.grid .swimTarget td { height: 34px; background: color-mix(in srgb, var(--m-swim) 16%, var(--cp-bg)); font-size: 11px; }
 .caption { margin: 10px 0 0; font: 500 10.5px var(--cp-font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--cp-text-muted); }
 
 .weekPlain { margin-top: 12px; }

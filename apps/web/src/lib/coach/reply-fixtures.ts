@@ -1,7 +1,8 @@
 import { acceptCandidate, headOf, phasesFrom } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { RoadmapState } from "./coach-state";
-import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
+import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { MODALITIES } from "./progression-eval";
 import { syntheticExport } from "./synthetic-athlete";
 import type { Tell } from "./tell";
 
@@ -11,16 +12,19 @@ export const raw = syntheticExport({ asOf: AS_OF });
 export const events = [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }, { name: "Half marathon", date: "2027-06-06", kind: "general", provenance: "reported" }];
 export const intakeOf = (list: readonly Record<string, unknown>[] = events): Record<string, unknown> => ({ goals: { main: "keep fit", events: list } });
 
-function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
+function proposalFrom(built: AthleteSkeleton, facts: RoadmapFacts): RoadmapCandidate {
   const weeks = built.skeleton.weeks;
+  const external = new Set(built.externalPrograms.map((program) => program.modality));
+  const swimTarget = facts.swimming?.goalLongestSessionMetres ?? facts.swimming?.recentLongestSessionMetres ?? 0;
   return {
     id: "c1",
     phases: built.skeleton.phases.map((phase): PhaseIntent => {
       const last = weeks.filter((week) => week.phase === phase.index).at(-1)!;
       return {
         id: `p${phase.index}`, role: phase.kind, from: phase.startDate, until: phase.endDate, objective: `${phase.kind} objective`, basis: "assumed",
-        targets: { strength: last.minutes.strength, run: last.minutes.run, hyrox: last.minutes.hyrox, swim: last.minutes.swim, mobility: last.minutes.mobility, bike: last.minutes.bike },
-        ...(last.longRide !== undefined ? { longRide: last.longRide } : {}),
+        targets: Object.fromEntries(MODALITIES.filter((modality) => !external.has(modality)).map((modality) => [modality, last.minutes[modality]])),
+        ...(last.longRide !== undefined && !external.has("bike") ? { longRide: last.longRide } : {}),
+        ...(hasSwimProgression(facts) && !external.has("swim") ? { longestSwimMetres: swimTarget } : {}),
       };
     }),
   };
@@ -28,7 +32,8 @@ function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
 export function roadmapFor(intake: Record<string, unknown>, options: { externalRuns?: boolean; raw?: Record<string, unknown> } = {}): RoadmapState {
   const { raw: record = raw, ...skeletonOptions } = options;
   const built = athleteSkeleton(record, intake, { asOf: AS_OF, ...skeletonOptions });
-  const accepted = acceptCandidate(proposalFrom(built), { at: AS_OF, facts: roadmapFactsOf(built, skeletonOptions), baseline: built.skeleton, unavailable: built.unavailable });
+  const facts = roadmapFactsOf(built, skeletonOptions);
+  const accepted = acceptCandidate(proposalFrom(built, facts), { at: AS_OF, facts, baseline: built.skeleton, unavailable: built.unavailable });
   if (!accepted.accepted) throw new Error(`refused: ${accepted.reasons.join("; ")}`);
   return { roadmap: accepted.roadmap, assumptions: [], tradeoffs: [] };
 }

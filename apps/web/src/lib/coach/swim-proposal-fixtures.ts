@@ -79,7 +79,7 @@ export async function storedSwimPlan(over: Partial<StoredSwimPlan> = {}, options
   const preview = storedPreviewOf(previewed.preview);
   return {
     form, start, weekdays: choice.weekdays, sessionMinutes: choice.sessionMinutes, weeks: choice.weeks, goal: choice.goal, setup: setupFactsOf(facts, (metres) => `${metres} m`),
-    preview, digest: previewDigestOf(preview), reasons: choice.reasons, unmatched: [], notes: { absentDates: [], firstWeek: null, repeats: false }, smaller: null, generator: COACH_SWIM_WRITER,
+    preview, digest: previewDigestOf(preview), reasons: choice.reasons, unmatched: [], notes: { absentDates: [], firstWeek: null, roadmapSwimTargetShortfalls: [], repeats: false }, smaller: null, generator: COACH_SWIM_WRITER,
     ...(options.replaces ? { replaces: { endedOn: options.replaces.endedOn, ...(options.replaces.poolM !== undefined ? { poolM: options.replaces.poolM } : {}) } } : {}), ...over,
   };
 }

@@ -4,7 +4,8 @@ import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf, type AthleteSkeleton 
 import type { CoachState, RoadmapState } from "./coach-state";
 import { recordEndsOf } from "./note-record";
 import { CoachProviderError, type CoachResult } from "./provider";
-import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
+import { MODALITIES } from "./progression-eval";
+import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
 import { writeWeekNote, type Ask } from "./week-run";
@@ -16,14 +17,18 @@ const intake = { goals: { main: "keep fit", events: [{ name: "HYROX Open", date:
 /** A proposal standing for what the coach writes: one phase for each phase of the athlete's own baseline, aiming for the minutes that phase ends on. */
 function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
   const weeks = built.skeleton.weeks;
+  const external = new Set(built.externalPrograms.map((program) => program.modality));
+  const facts = roadmapFactsOf(built);
+  const swimTarget = facts.swimming?.goalLongestSessionMetres ?? facts.swimming?.recentLongestSessionMetres ?? 0;
   return {
     id: "c1",
     phases: built.skeleton.phases.map((phase): PhaseIntent => {
       const last = weeks.filter((week) => week.phase === phase.index).at(-1)!;
       return {
         id: `p${phase.index}`, role: phase.kind, from: phase.startDate, until: phase.endDate, objective: `${phase.kind} from ${phase.startDate}`, basis: "assumed",
-        targets: { strength: last.minutes.strength, run: last.minutes.run, hyrox: last.minutes.hyrox, swim: last.minutes.swim, mobility: last.minutes.mobility, bike: last.minutes.bike },
-        ...(last.longRide !== undefined ? { longRide: last.longRide } : {}),
+        targets: Object.fromEntries(MODALITIES.filter((modality) => !external.has(modality)).map((modality) => [modality, last.minutes[modality]])),
+        ...(last.longRide !== undefined && !external.has("bike") ? { longRide: last.longRide } : {}),
+        ...(hasSwimProgression(facts) && !external.has("swim") ? { longestSwimMetres: swimTarget } : {}),
       };
     }),
   };

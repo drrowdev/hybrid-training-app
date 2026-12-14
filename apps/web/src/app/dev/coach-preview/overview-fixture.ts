@@ -110,7 +110,7 @@ const currentLayout = (): WeekLayout => ({
 /** The season page's own model, as the Coach view's details and events read it. */
 function pageOf(enabled: boolean): SeasonPageModel {
   const base = seasonFixture({ enabled });
-  const weeks = skeletonWeeks.map((week) => ({ start: week.weekStart, startLabel: day(week.weekStart), kind: week.kind, minutes: week.minutes, total: week.total }));
+  const weeks = skeletonWeeks.map((week) => ({ start: week.weekStart, startLabel: day(week.weekStart), kind: week.kind, minutes: week.minutes, total: week.total, longestSwimMetres: null }));
   const blocks: SeasonBlockView[] = [];
   for (let from = 0; from < weeks.length; ) {
     let to = from;
@@ -120,7 +120,7 @@ function pageOf(enabled: boolean): SeasonPageModel {
     from = to + 1;
   }
   const races: SeasonRaceView[] = EVENTS.map((event, index) => ({ id: `race-${index}`, name: event.name, date: event.date, dateLabel: day(event.date), priority: event.priority, goal: false, course: null, becomes: null }));
-  return { ...base, weeks, blocks, races, thisWeek: null, now: HISTORY - 1 };
+  return { ...base, weeks, swimMilestones: [], blocks, races, thisWeek: null, now: HISTORY - 1 };
 }
 
 const roadmapOf = (): RoadmapState => ({

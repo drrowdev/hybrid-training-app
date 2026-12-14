@@ -81,6 +81,14 @@ function initial(scenario: Scenario): State {
       { kind: "athlete", id: "original-request", text: "Build triathlon fitness after the spring race, with two strength sessions each week.", quote: null },
       ...readyItems(false),
     ] };
+    case "removed-note":
+    case "remembered-note": {
+      const correction = { kind: "athlete", id: "correction", text: "I meant mornings on workdays, not evenings.", quote: null } as const;
+      return { ...base, items: scenario === "removed-note" ? [correction] : [
+        correction,
+        { kind: "preview", id: "remembered", preview: { title: "Note", status: "applied", undoable: true, blocked: null, ahead: null, fact: null, lines: [{ tone: "ok", text: "Remember: I prefer morning sessions on workdays." }] } },
+      ] };
+    }
     case "plan": return { ...base, items: readyItems(false), canPlan: true };
     case "plan-swim": return { ...base, items: readyItems(false), canPlan: true, canPlanSwim: true };
     default: return base;

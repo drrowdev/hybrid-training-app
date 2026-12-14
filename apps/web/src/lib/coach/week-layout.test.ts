@@ -6,6 +6,7 @@ import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits
 import { intake, roadmap } from "./reply-fixtures";
 import { withSwimPlan } from "./swim-plan";
 import { GUIDELINES, type HistorySession } from "./plan-guidelines";
+import { MODALITIES } from "./progression-eval";
 import type { ModalityProgress } from "./modality-progress";
 import { addDaysToYmd } from "../dates";
 import { seedCatalog } from "./seed-catalog";
@@ -151,6 +152,27 @@ describe("what a layout is held to", () => {
     expect(checkLayout(draft, facts({ externalRuns: false })).ok).toBe(true);
     const held = drafted(week({ Wed: [{ ...session("run", 45), held: true }], Fri: [{ ...session("run", 45, "hard"), held: true }] }));
     expect(checkLayout(held, facts({ externalRuns: true })).ok).toBe(true);
+  });
+
+  it("refuses Coach-authored sessions for any outside-programmed modality and only keeps a placeholder with known volume on a stated day", () => {
+    const externalPrograms = [{ modality: "swim" as const, days: ["Tue" as const], minutesPerWeek: 80, basis: "stated" as const }];
+    const authored = drafted(week({ Tue: [session("swim", 40, "easy")], Sat: [] }));
+    const refused = checkLayout(authored, facts({ externalPrograms }));
+    expect(refused).toMatchObject({ ok: false, reasons: ["Tue session 1: swim was written, and the athlete has assigned it elsewhere."] });
+
+    const placeholder = drafted(week({ Tue: [{ ...session("swim", 40, "easy"), held: true }], Sat: [] }));
+    expect(checkLayout(placeholder, facts({ externalPrograms }))).toMatchObject({ ok: true, layout: { days: { Tue: [{ held: true }] } } });
+
+    const unknownVolume = checkLayout(placeholder, facts({ externalPrograms: [{ modality: "swim", days: ["Tue"], basis: "unknown" }] }));
+    expect(unknownVolume).toMatchObject({ ok: false, reasons: ["Tue session 1: swim was written, and the athlete has assigned it elsewhere."] });
+    const unlistedDay = checkLayout(drafted(week({ Tue: [], Sat: [{ ...session("swim", 40, "easy"), held: true }] })), facts({ externalPrograms }));
+    expect(unlistedDay).toMatchObject({ ok: false, reasons: ["Sat session 1: swim was written, and the athlete has assigned it elsewhere."] });
+
+    for (const modality of MODALITIES.filter((kind) => kind !== "run")) {
+      const authoredKind = drafted(week({ Mon: [session(modality, 40)], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] }));
+      const check = checkLayout(authoredKind, facts({ externalPrograms: [{ modality, days: ["Mon"], minutesPerWeek: 40, basis: "stated" }] }));
+      expect(!check.ok && check.reasons).toContain(`Mon session 1: ${modality} was written, and the athlete has assigned it elsewhere.`);
+    }
   });
 
   describe("a session placed as held, which someone else sets", () => {

@@ -61,7 +61,7 @@ describe("an injury the athlete tells the coach of", () => {
   it("is a record tell, as the pool is, and a tell that moves the season is not", () => {
     expect([knee, { kind: "pool", lengthM: 25 } as Tell, { kind: "injury-resolved", id: ID } as Tell].every(isRecordTell)).toBe(true);
     expect(isRecordTell({ kind: "unavailable", from: TODAY, until: TODAY })).toBe(false);
-    expect(isRecordTell({ kind: "note", text: "x" })).toBe(false);
+    expect(isRecordTell({ kind: "replace-note", previous: "x", text: "y" })).toBe(true);
   });
 
   it("is read from the interpreter's reply strictly: what is missing or not on the lists is reported and not repaired", () => {

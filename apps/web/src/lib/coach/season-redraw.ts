@@ -5,7 +5,7 @@ import type { CoachState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
-import { intakeToLedger, runSourceFromIntake } from "./intake";
+import { intakeToLedger, isExternallyProgrammed } from "./intake";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { CoachProviderError, type CoachResult } from "./provider";
@@ -45,7 +45,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   if (!today) return { status: "stopped", reason: "no_date" };
   const head = headOf(state.roadmap.roadmap);
 
-  const externalRuns = runSourceFromIntake(told) !== undefined;
+  const externalRuns = isExternallyProgrammed(told, "run");
   let built: ReturnType<typeof athleteSkeleton>;
   try {
     built = athleteSkeleton(raw, told, { asOf: today, externalRuns, start: head.facts.start });
@@ -65,12 +65,23 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     const was = head.facts.events.find((event) => event.date === dose.event);
     const id = dose.eventId ?? (was ? eventIdOf(was) : undefined);
     const event = id !== undefined ? racing.find((entry) => eventIdOf(entry) === id) : racing.find((entry) => entry.date === dose.event);
-    return event ? [{ ...dose, event: event.date, eventId: eventIdOf(event) }] : [];
+    return event && !facts.externalPrograms?.some((program) => program.modality === dose.modality) ? [{ ...dose, event: event.date, eventId: eventIdOf(event) }] : [];
   });
 
   const because: Because = { athleteSaid: input.said };
   const parent = state.roadmap.roadmap.revisions.find((revision) => revision.id === head.parent);
-  const current = phasesFrom(head.intents, head.facts.start);
+  const current = phasesFrom(head.intents, head.facts.start).map((phase) => {
+    const targets = Object.fromEntries(Object.entries(phase.targets).filter(([modality]) => !facts.externalPrograms?.some((program) => program.modality === modality)));
+    const protect = phase.protect?.filter((modality) => !facts.externalPrograms?.some((program) => program.modality === modality));
+    const { longRide: _longRide, ...withoutLongRide } = phase;
+    void _longRide;
+    return {
+      ...withoutLongRide,
+      targets,
+      ...(protect && protect.length > 0 ? { protect } : {}),
+      ...(!facts.externalPrograms?.some((program) => program.modality === "bike") && phase.longRide !== undefined ? { longRide: phase.longRide } : {}),
+    };
+  });
   const memory = intakeToLedger(told, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const prepared = prepareModelPayload({

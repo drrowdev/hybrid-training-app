@@ -2,7 +2,7 @@
 
 **Purpose:** Catalog of all hand-off files for the hybrid training app project. Organized by role in the Karpathy personal-knowledge-base pattern (plan §6.10): raw sources are immutable; wiki pages are LLM-maintained; the schema governs ingest, citation, and lint workflows. This file is the seed of `docs/knowledge/index.md` in the eventual repo.
 
-**Last updated:** 2026-09-23
+**Last updated:** 2026-12-14
 
 ---
 
@@ -74,6 +74,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
   the comparison of planned and recorded sessions, a recovery reading from HRV,
   resting heart rate and sleep, and a versioned roadmap with a decision log. Built
   and run offline on a fictional athlete; nothing here has run on real data.
+- [ADR 0112: Swim milestones run with the season, workouts come in blocks](../adr/0112-swim-milestones-run-with-the-season.md)
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,

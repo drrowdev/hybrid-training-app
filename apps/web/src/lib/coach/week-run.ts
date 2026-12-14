@@ -9,7 +9,7 @@ import { effortRatingsOf } from "./effort-ratings";
 import type { StoredEffort } from "./reply-store";
 import { contextInputFromExport } from "./export-input";
 import { roadmapForNote, weekAheadStart } from "./note-start";
-import { intakeToLedger, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
+import { intakeToLedger, isExternallyProgrammed, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { acceptedVsLived } from "./layout-lived";
 import { aheadOfPlan, describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
 import { fusedSessionsWithSources } from "./load-fusion";
@@ -64,7 +64,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   if (!today) return { status: "stopped", reason: "no_date", detail: [] };
 
   // Runs the athlete says someone else sets are held, not planned.
-  const externalRuns = runSourceFromIntake(state.intake) !== undefined;
+  const externalRuns = isExternallyProgrammed(state.intake, "run");
   const start = weekAheadStart(today);
   const athlete = athleteSkeleton(raw, state.intake, { asOf: today, start, externalRuns });
   const roadmap = roadmapForNote(state.roadmap.roadmap, today);

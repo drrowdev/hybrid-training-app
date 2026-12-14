@@ -111,13 +111,23 @@ describe("what the coach's weeks are held to", () => {
     expect(checkSwimBlock(draft(), input({ recentWeekMetres: 1800 }))).toMatchObject({ ok: true, notes: { firstWeek: null } });
     expect(checkSwimBlock(draft(), input({ recentWeekMetres: null }))).toMatchObject({ ok: true, notes: { firstWeek: null } });
   });
+
+  it("reports when a generated week's longest complete workout falls short of its season target, without refusing the block", () => {
+    const result = checkSwimBlock(draft(), input({ longestSwimTargets: [50_000, null, 1000] }));
+    if (!result.ok) throw new Error("refused");
+    const proposedMetres = Math.max(...result.swims.filter((swim) => swim.date < "2027-01-25").map((swim) => swim.metres));
+    expect(result.notes.roadmapSwimTargetShortfalls).toEqual([
+      { weekStart: "2027-01-18", targetMetres: 50_000, proposedMetres },
+      { weekStart: "2027-02-01", targetMetres: 1000, proposedMetres: 700 },
+    ]);
+  });
 });
 
 describe("what the coach is given to write the swims from", () => {
   const base = {
     today: "2027-01-17", start: "2027-01-18", weeks: 3, days: ["Tue", "Fri"], poolM: 25, goal: "technique" as const,
     facts: { comfortableMetres: 800, level: "regular", strokes: ["freestyle"], equipment: [] as string[] },
-    season: [{ weekStart: "2027-01-18", kind: "build", swimMinutes: 80, aboutMetres: 2850 }, { weekStart: "2027-01-25", kind: "easier", swimMinutes: 40, aboutMetres: 1450 }, { weekStart: "2027-02-01", kind: "build", swimMinutes: 90, aboutMetres: 3250 }, { weekStart: "2027-02-08", kind: "build", swimMinutes: 90, aboutMetres: 3250 }],
+    season: [{ weekStart: "2027-01-18", kind: "build", swimMinutes: 80, aboutMetres: 2850, longestSwimMetres: 1800 }, { weekStart: "2027-01-25", kind: "easier", swimMinutes: 40, aboutMetres: 1450, longestSwimMetres: 1600 }, { weekStart: "2027-02-01", kind: "build", swimMinutes: 90, aboutMetres: 3250, longestSwimMetres: 2000 }, { weekStart: "2027-02-08", kind: "build", swimMinutes: 90, aboutMetres: 3250, longestSwimMetres: 2200 }],
     recent: null, metresPerMinute: null, unavailable: [], sessionLimits: [],
   };
   const swimOf = (brief: ReturnType<typeof swimBlockBrief>) => (brief.training as { swim: Record<string, unknown> }).swim;
@@ -126,6 +136,9 @@ describe("what the coach is given to write the swims from", () => {
     const plain = swimOf(swimBlockBrief(base));
     expect(plain).toMatchObject({ start: "2027-01-18", weeks: 3, days: ["Tue", "Fri"], poolM: 25, facts: { comfortableMetres: 800, strokes: ["freestyle"], equipment: [] } });
     expect((plain["week"] as unknown[]).length).toBe(3);
+    expect(plain["week"]).toMatchObject([{ weekStart: "2027-01-18", longestSwimMetres: 1800 }, { weekStart: "2027-01-25", longestSwimMetres: 1600 }, { weekStart: "2027-02-01", longestSwimMetres: 2000 }]);
+    expect(SWIM_BLOCK_SYSTEM).toContain("whole workout, not continuous swimming");
+    expect(SWIM_BLOCK_SYSTEM).toContain("not a ceiling");
     for (const key of ["recent", "metresPerMinute", "progress", "previous", "cannot", "sessionLimits", "conversation"]) expect(plain, key).not.toHaveProperty(key);
     const said = swimOf(swimBlockBrief({
       ...base, recent: { swims: 4, weeks: 6, medianMetres: 1400, medianMinutes: 39, shortestMetres: 1000, longestMetres: 1600, weekdays: [2, 5] }, metresPerMinute: 36, progress: { weeks: [] },

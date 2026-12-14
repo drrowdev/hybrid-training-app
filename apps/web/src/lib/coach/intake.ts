@@ -1,12 +1,35 @@
 import { GARMIN_MODALITIES, WATCH_WEEKDAYS, type GarminModality, type WatchRule } from "./garmin-modality";
 import { appendMemory, type MemoryEntry, type MemoryLedger } from "./memory";
-import { describeFocus, focusFromIntake } from "./focus";
+import { describeFocus, focusFromIntake, SPORT } from "./focus";
 import { avoidFromIntake, describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
-import type { Day, Modality } from "./plan-eval";
+import { DAYS, type Day, type Modality } from "./plan-eval";
+import { MODALITIES } from "./progression-eval";
 
 type Row = Record<string, unknown>;
 const pick = (source: Row, keys: string[]) => Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
 const reported = (item: Row) => item["provenance"] === "reported";
+const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+export const noteKey = (text: string): string => text.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** A stated target for the total distance of one swim workout, distinct from how far the athlete swims without stopping. */
+export function swimSessionGoalFromIntake(intake: Row): { metres: number; from?: string; reportedOn?: string } | null {
+  const swimming = isRow(intake["swimming"]) ? intake["swimming"] : {};
+  const goal = swimming["longestSessionGoalMetres"];
+  if (!isRow(goal) || !reported(goal) || !Number.isInteger(goal["value"]) || (goal["value"] as number) < 25 || (goal["value"] as number) > 50_000) return null;
+  return {
+    metres: goal["value"] as number,
+    ...(typeof goal["from"] === "string" ? { from: goal["from"] } : {}),
+    ...(typeof goal["reportedOn"] === "string" ? { reportedOn: goal["reportedOn"] } : {}),
+  };
+}
+
+export function notesFromIntake(intake: Row): (Row & { text: string })[] {
+  const goals = intake["goals"];
+  const notes = isRow(goals) ? goals["constraints"] : undefined;
+  return Array.isArray(notes) ? notes.filter((note): note is Row & { text: string } => isRow(note) && reported(note) && typeof note["text"] === "string") : [];
+}
+export const EXTERNAL_PROGRAM_SOURCE_MAX = 40;
+export const EXTERNAL_PROGRAM_MINUTES_MAX = 3000;
 
 /** Keeps the body region and drops a parenthesised label, which is where diagnoses tend to sit. */
 const region = (area: unknown): string => String(area).replace(/\s*\([^)]*\)/g, "").trim();
@@ -14,12 +37,10 @@ const region = (area: unknown): string => String(area).replace(/\s*\([^)]*\)/g, 
 /** What a run another coach programs is: a quality run (easy, tempo or intervals) or the long run of the week. */
 export type RunKind = "quality" | "long";
 export type StatedRun = { day: Day; kind: RunKind | null };
+export type ExternalProgram = { modality: Modality; source?: string; days?: Day[]; minutesPerWeek?: number };
 
-/**
- * The days the athlete says their runs are on, and what each is, as `runSchedule.days`: a day name, or `{ day, kind }`. These beat the
- * days the watch history suggests. Only a reported schedule counts.
- */
-export function runScheduleFromIntake(intake: Row): StatedRun[] {
+/** The reported run days, kept for existing run-schedule tells. */
+function statedRunSchedule(intake: Row): StatedRun[] {
   const schedule = (intake["runSchedule"] ?? {}) as Row;
   if (!reported(schedule) || !Array.isArray(schedule["days"])) return [];
   const out: StatedRun[] = [];
@@ -32,11 +53,72 @@ export function runScheduleFromIntake(intake: Row): StatedRun[] {
   return out;
 }
 
-/** Who the athlete says programs their runs, by the name they give it, when they say. */
-export function runSourceFromIntake(intake: Row): string | undefined {
+/** Reported training programs the athlete has assigned outside the Coach. */
+function ownExternalPrograms(intake: Row): ExternalProgram[] {
+  const entries = Array.isArray(intake["externalPrograms"]) ? (intake["externalPrograms"] as Row[]) : [];
+  const byModality = new Map<Modality, ExternalProgram>();
+  for (const entry of entries) {
+    if (!reported(entry) || !MODALITIES.includes(entry["modality"] as Modality)) continue;
+    const modality = entry["modality"] as Modality;
+    const source = typeof entry["source"] === "string" && entry["source"].trim() !== ""
+      ? entry["source"].trim().slice(0, EXTERNAL_PROGRAM_SOURCE_MAX)
+      : undefined;
+    const days = Array.isArray(entry["days"])
+      ? DAYS.filter((day) => (entry["days"] as unknown[]).includes(day))
+      : undefined;
+    const minutes = entry["minutesPerWeek"];
+    const minutesPerWeek = typeof minutes === "number" && Number.isInteger(minutes) && minutes > 0 && minutes <= EXTERNAL_PROGRAM_MINUTES_MAX
+      ? minutes
+      : undefined;
+    byModality.set(modality, {
+      modality,
+      ...(source ? { source } : {}),
+      ...(days && days.length > 0 ? { days } : {}),
+      ...(minutesPerWeek !== undefined ? { minutesPerWeek } : {}),
+    });
+  }
+  return MODALITIES.flatMap((modality) => {
+    const program = byModality.get(modality);
+    if (!program) return [];
+    if (modality !== "run" || program.days) return [program];
+    const days = statedRunSchedule(intake).map((run) => run.day);
+    return [days.length > 0 ? { ...program, days } : program];
+  });
+}
+
+/**
+ * The days the athlete says their runs are on, and what each is, as `runSchedule.days`: a day name, or `{ day, kind }`. These beat the
+ * days the watch history suggests. Only a reported schedule counts.
+ */
+export function runScheduleFromIntake(intake: Row): StatedRun[] {
+  const external = ownExternalPrograms(intake).find((program) => program.modality === "run");
+  if (external?.days) {
+    const stated = statedRunSchedule(intake);
+    return external.days.map((day) => ({ day, kind: stated.find((run) => run.day === day)?.kind ?? null }));
+  }
+  return statedRunSchedule(intake);
+}
+
+/** Every modality the athlete says is programmed outside the Coach, including the legacy running preference. */
+export function externalProgramsFromIntake(intake: Row): ExternalProgram[] {
+  const programs = ownExternalPrograms(intake);
+  if (programs.some((program) => program.modality === "run")) return programs;
   const schedule = (intake["runSchedule"] ?? {}) as Row;
   const source = reported(schedule) ? schedule["source"] : undefined;
-  return typeof source === "string" && source.trim() !== "" ? source.trim().slice(0, 40) : undefined;
+  if (typeof source !== "string" || source.trim() === "") return programs;
+  const days = statedRunSchedule(intake).map((run) => run.day);
+  return MODALITIES.flatMap((modality) => modality === "run"
+    ? [{ modality, source: source.trim().slice(0, EXTERNAL_PROGRAM_SOURCE_MAX), ...(days.length > 0 ? { days } : {}) }]
+    : programs.filter((program) => program.modality === modality));
+}
+
+export function isExternallyProgrammed(intake: Row, modality: Modality): boolean {
+  return externalProgramsFromIntake(intake).some((program) => program.modality === modality);
+}
+
+/** Who the athlete says programs their runs, by the name they give it, when they say. */
+export function runSourceFromIntake(intake: Row): string | undefined {
+  return externalProgramsFromIntake(intake).find((program) => program.modality === "run")?.source;
 }
 
 export function runDaysFromIntake(intake: Row): Day[] | undefined {
@@ -120,17 +202,31 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   const goals = (intake["goals"] ?? {}) as Row;
   add("goal", pick(goals, ["main", "alsoWants"]));
   for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) add("race", pick(event, ["name", "date", "target", "kind", "priority", "distanceKm", "expectedHours"]));
-  for (const constraint of (goals["constraints"] as Row[] | undefined ?? []).filter(reported)) add("preference", { text: constraint["text"] });
+  for (const note of notesFromIntake(intake)) add("preference", { text: note.text });
   for (const limit of sessionLimitsFromIntake(intake, today)) add("preference", { text: `the athlete can fit in ${describeLimit(limit)}` });
   for (const absence of unavailableFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${describeAbsence(absence)}; the training that falls in it is dropped and not made up` });
   for (const avoided of avoidFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${avoided.label}${describeWindow(avoided)}; none of it is prescribed` });
   for (const focus of focusFromIntake(intake)) add("preference", { text: `${describeFocus(focus)}, as told on ${focus.on}` });
+  for (const program of externalProgramsFromIntake(intake)) {
+    add("program_ownership", {
+      modality: SPORT[program.modality],
+      ...(program.source ? { source: program.source } : {}),
+      ...(program.days ? { days: program.days } : {}),
+      ...(program.minutesPerWeek !== undefined ? { minutesPerWeek: program.minutesPerWeek } : {}),
+    });
+  }
 
   const swimming = (intake["swimming"] ?? {}) as Row;
   const swim: Row = {};
   for (const [key, value] of Object.entries(swimming)) {
     if (value !== null && typeof value === "object" && !Array.isArray(value) && reported(value as Row)) swim[key] = (value as Row)["value"];
   }
+  const swimGoal = swimSessionGoalFromIntake(intake);
+  if (swimGoal) swim["longestSessionGoal"] = {
+    totalMetres: swimGoal.metres, basis: "stated",
+    meaning: "target for the total distance of one complete swim workout; not continuous distance and not a ceiling",
+    ...(swimGoal.from ? { from: swimGoal.from } : {}),
+  };
   if (swimming["notes"] !== undefined) swim["notes"] = swimming["notes"];
   add("swim", swim);
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { addDaysToYmd } from "../dates";
 import { headOf, type Revision } from "./accepted-roadmap";
+import { MAX_BLOCK_WEEKS } from "./block";
 import type { ActiveInjury } from "./injuries";
 import { intake as baseIntake, roadmap, roadmapFor } from "./reply-fixtures";
 import type { StoredWeekProposal } from "./reply-store";
@@ -104,6 +106,41 @@ describe("the season page", () => {
     expect(model.blocks.flatMap((block) => Array.from({ length: block.to - block.from + 1 }, (_, i) => block.from + i))).toEqual(model.weeks.map((_, i) => i));
     expect(page({ today: "2020-01-01" }).now).toBe(0);
     expect(page({ today: "2099-01-01" }).now).toBe(model.weeks.length - 1);
+  });
+
+  it("shows phase-end swim totals across the season and weekly targets only in the current block", () => {
+    const state = structuredClone(roadmap);
+    const head = headOf(state.roadmap);
+    const skeleton = head.skeleton.weeks;
+    const endOf = (index: number) => addDaysToYmd(skeleton[index]!.weekStart, 6);
+    head.facts.swimming = { recentLongestSessionMetres: 1700, goalLongestSessionMetres: 2000, poolMetres: 25 };
+    head.intents = [
+      { id: "swim-build-1", role: "build", from: skeleton[0]!.weekStart, until: endOf(7), objective: "Build the swim.", targets: {}, basis: "measured", longestSwimMetres: 2000 },
+      { id: "swim-build-2", role: "build", from: skeleton[8]!.weekStart, until: endOf(skeleton.length - 1), objective: "Keep building the swim.", targets: {}, basis: "derived", longestSwimMetres: 2500 },
+    ];
+
+    const model = page({ roadmap: state, today: skeleton[0]!.weekStart });
+    expect(model.swimMilestones).toEqual([
+      { id: "swim-build-1", label: "Build 1", dateLabel: day(endOf(7)), metres: 2000 },
+      { id: "swim-build-2", label: "Build 2", dateLabel: day(endOf(skeleton.length - 1)), metres: 2500 },
+    ]);
+    expect(model.weeks.slice(0, MAX_BLOCK_WEEKS).every((week) => week.longestSwimMetres !== null)).toBe(true);
+    expect(model.weeks[0]!.longestSwimMetres).toBeGreaterThan(1700);
+    expect(model.weeks[0]!.longestSwimMetres! % 25).toBe(0);
+    expect(model.weeks[MAX_BLOCK_WEEKS]!.longestSwimMetres).toBeNull();
+  });
+
+  it("omits swim targets when the athlete assigns swimming elsewhere", () => {
+    const state = structuredClone(roadmap);
+    const head = headOf(state.roadmap);
+    const skeleton = head.skeleton.weeks;
+    head.facts.swimming = { recentLongestSessionMetres: 1700, goalLongestSessionMetres: 2000, poolMetres: 25 };
+    head.intents = [{ id: "swim-build", role: "build", from: skeleton[0]!.weekStart, until: addDaysToYmd(skeleton.at(-1)!.weekStart, 6), objective: "Build the swim.", targets: {}, basis: "measured", longestSwimMetres: 2000 }];
+    const intake = applyTell(baseIntake, { kind: "external-program", modality: "swim", source: "Another planner" }, TODAY);
+
+    const model = page({ roadmap: state, intake });
+    expect(model.swimMilestones).toEqual([]);
+    expect(model.weeks.every((week) => week.longestSwimMetres === null)).toBe(true);
   });
 
   it("has the races the plan is for, with their priority", () => {

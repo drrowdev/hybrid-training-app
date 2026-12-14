@@ -226,10 +226,11 @@ describe("what the plan takes from the athlete's own record", () => {
   it("holds the runs another coach programs in every week, as it holds a booked class, and holds none that nobody programs", () => {
     const raw = syntheticExport({ asOf: "2027-01-17" });
     const intake = { ...INTAKE, runSchedule: { days: ["Wed", "Sat"], source: "Plan app", provenance: "reported" } };
-    const external = athleteSkeleton(raw, intake, { asOf: "2027-01-17", externalRuns: true });
+    const external = athleteSkeleton(raw, intake, { asOf: "2027-01-17" });
     expect(external.commitments.run).toBeGreaterThan(0);
     expect(external.held.run).toBe(external.commitments.run);
-    expect(athleteSkeleton(raw, intake, { asOf: "2027-01-17" }).held.run ?? 0).toBe(0);
+    const selfPlanned = { ...intake, runSchedule: { days: ["Wed", "Sat"], provenance: "reported" } };
+    expect(athleteSkeleton(raw, selfPlanned, { asOf: "2027-01-17" }).held.run ?? 0).toBe(0);
   });
 
   it("reads who programs the runs from what the athlete said, and nothing otherwise", () => {
@@ -278,7 +279,7 @@ describe("what is told in the athlete's own words", () => {
     expect(brief.kind).toBe("tell");
     expect(brief.training).toEqual({
       said: "I can't ride more than 2 hours", today: TODAY,
-      state: { events: [{ date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "B" }, { date: "2027-07-09", name: "300 km", kind: "ride", priority: "A" }], sessionLimits: [{ modality: "run", maxMinutes: 90 }], avoid: ["burpees"], weeklyMinutes: 720 },
+      state: { events: [{ date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "B" }, { date: "2027-07-09", name: "300 km", kind: "ride", priority: "A" }], sessionLimits: [{ modality: "run", maxMinutes: 90 }], avoid: ["burpees"], notes: [], weeklyMinutes: 720 },
     });
   });
 });

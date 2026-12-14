@@ -6,7 +6,7 @@ import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
-import { intakeToLedger, runSourceFromIntake } from "./intake";
+import { intakeToLedger, isExternallyProgrammed } from "./intake";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { CoachProviderError, type CoachResult } from "./provider";
@@ -134,7 +134,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   const lastEvent = head.facts.events.filter((event) => event.priority !== "C").map((event) => event.date).sort().at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
 
-  const externalRuns = runSourceFromIntake(state.intake) !== undefined;
+  const externalRuns = isExternallyProgrammed(state.intake, "run");
   let built: ReturnType<typeof athleteSkeleton>;
   try {
     built = athleteSkeleton(raw, state.intake, { asOf: today, externalRuns, start: head.facts.start });

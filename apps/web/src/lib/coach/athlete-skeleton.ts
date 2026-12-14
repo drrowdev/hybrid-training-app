@@ -2,8 +2,9 @@ import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { eventsFromIntake, maxWeeklyMinutesFromIntake, type TrainingEvent } from "./events";
 import { externalRunMinutes, withStatedRunDays } from "./external-runs";
 import { garminSummaryFromExport } from "./garmin-summary";
-import { commitmentsFromIntake, runDaysFromIntake, watchRulesFromIntake } from "./intake";
+import { commitmentsFromIntake, externalProgramsFromIntake, runDaysFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
 import { fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
+import type { Day } from "./plan-eval";
 import type { ModalityMinutes } from "./progression-eval";
 import { withAbsences } from "./absences";
 import type { RoadmapChange } from "./accepted-roadmap";
@@ -12,12 +13,13 @@ import { avoidFromIntake, longRideCap, sessionLimitsFromIntake, unavailableFromI
 import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { focusFactsOf, focusUntilOf, type FocusFacts, type FocusUntil } from "./focus";
 import { withFocus } from "./focus-skeleton";
-import { buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
+import { baselineFrom, buildSkeleton, PEAK_TOTAL, weeklyCap, type Skeleton } from "./progression-skeleton";
 import { longRideShareFromExport, ridingFromExport, type LongRideShare } from "./riding";
 import type { Trigger } from "./triggers";
 import { runnerProfileFromExport, type RunnerProfile } from "./run-profile";
 import { modalityProgressFromExport, type ModalityProgress } from "./modality-progress";
 import { programFactsFromExport, type ProgramFacts } from "./program-facts";
+import { poolToPlanFor, recentSwimsFromExport } from "./swim-facts";
 import { demonstratedPeaks, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
 
 type Row = Record<string, unknown>;
@@ -36,6 +38,8 @@ export type AthleteSkeleton = {
   runner: RunnerProfile;
   commitments: Partial<ModalityMinutes>;
   held: Partial<ModalityMinutes>;
+  /** Modalities the athlete has assigned elsewhere, with only stated or measured weekly volume. */
+  externalPrograms: { modality: keyof ModalityMinutes; days?: readonly Day[]; minutesPerWeek?: number; basis: "stated" | "measured" | "unknown" }[];
   /** What the athlete has told the coach they cannot do or fit in, still in force. */
   sessionLimits: SessionLimit[];
   avoid: Trigger[];
@@ -49,6 +53,8 @@ export type AthleteSkeleton = {
   focusUntil: FocusUntil;
   /** The most of a week's riding a long ride may be for this athlete, from their own long-ride weeks, or the default. */
   longRideShare: LongRideShare;
+  /** Total distance of the recent longest complete pool workout, a stated workout-total goal, and the pool length when known. */
+  swimming: NonNullable<RoadmapFacts["swimming"]>;
 };
 
 /**
@@ -68,10 +74,31 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const recent = recentWeeksByModality(history.slice(-12), options.asOf);
   const garminSummary = garminSummaryFromExport(raw, rules);
   const runner = withStatedRunDays(runnerProfileFromExport(raw, options.asOf), runDaysFromIntake(intake));
-  // The runs another coach sets are part of the athlete's typical week and ease with it; a booked class stays as it is.
-  const commitments = { ...commitmentsFromIntake(intake), ...(options.externalRuns ? { run: externalRunMinutes(runner) } : {}) };
-  // What is in every week because someone else sets it: a class the athlete is booked into, and the runs another coach programs, whatever the week is.
-  const held = { ...commitmentsFromIntake(intake, { held: true }), ...(options.externalRuns && (commitments.run ?? 0) > 0 ? { run: commitments.run } : {}) };
+  const baseline = baselineFrom(recent);
+  const externalPrograms = externalProgramsFromIntake(intake).map((program) => {
+    const measured = program.modality === "run" && options.externalRuns ? externalRunMinutes(runner) : baseline[program.modality];
+    const minutesPerWeek = program.minutesPerWeek ?? (measured > 0 ? measured : undefined);
+    return {
+      modality: program.modality,
+      ...(program.days ? { days: program.days } : {}),
+      ...(minutesPerWeek !== undefined ? { minutesPerWeek } : {}),
+      basis: program.minutesPerWeek !== undefined ? "stated" as const : minutesPerWeek !== undefined ? "measured" as const : "unknown" as const,
+    };
+  });
+  const recentSwims = recentSwimsFromExport(raw, rules);
+  const swimGoal = swimSessionGoalFromIntake(intake);
+  const pool = poolToPlanFor(raw, intake, rules);
+  const swimming = {
+    ...(recentSwims?.longestMetres !== null && recentSwims?.longestMetres !== undefined ? { recentLongestSessionMetres: recentSwims.longestMetres } : {}),
+    ...(swimGoal ? { goalLongestSessionMetres: swimGoal.metres } : {}),
+    ...(pool ? { poolMetres: pool.poolM } : {}),
+  };
+  // Outside-programmed work stays at the stated volume or measured baseline; the Coach adds no sessions for those modalities.
+  const commitments = { ...commitmentsFromIntake(intake) };
+  for (const program of externalPrograms) if (program.minutesPerWeek !== undefined) commitments[program.modality] = Math.max(commitments[program.modality] ?? 0, program.minutesPerWeek);
+  // A booked class and any known outside-programmed volume stay in every week.
+  const held = { ...commitmentsFromIntake(intake, { held: true }) };
+  for (const program of externalPrograms) if (program.minutesPerWeek !== undefined) held[program.modality] = Math.max(held[program.modality] ?? 0, program.minutesPerWeek);
   // The time a week is what the athlete said; failing that, what their own best stretch shows they sustain, with the growth a plan may add to a usual week.
   const sustained = sustainedWeeklyMinutes(recentWeeksByModality(history, options.asOf));
   const stated = maxWeeklyMinutesFromIntake(intake);
@@ -89,9 +116,9 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const focusUntil = focusUntilOf(intake);
   const skeleton = withFocus(withAbsences(planned, unavailable, recent, held), { focus, focusUntil }, held);
   return {
-    skeleton, events, start, recent, history, garminSummary, progress: modalityProgressFromExport(raw, rules), program: programFactsFromExport(raw), runner, commitments, held, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
+    skeleton, events, start, recent, history, garminSummary, progress: modalityProgressFromExport(raw, rules), program: programFactsFromExport(raw), runner, commitments, held, externalPrograms, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
-    longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare, focus, focusUntil,
+    longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare, focus, focusUntil, swimming,
   };
 }
 
@@ -107,9 +134,11 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
   const classes = Math.max(built.held.mobility ?? 0, ...built.recent.slice(-4).map((week) => week.mobility ?? 0));
   return {
     start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(run > 0 ? { run } : {}) }, classes,
+    ...(built.externalPrograms.length > 0 ? { externalPrograms: built.externalPrograms } : {}),
     // Only a time the athlete gave is a limit. What their own best weeks show is for the coach to read, not a ceiling for the plan.
     ...(built.availability.stated ? { maxWeeklyMinutes: built.availability.weeklyMinutes } : {}), ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
     ...(built.longRideShare.basis === "measured" ? { longRideShare: built.longRideShare.share } : {}),
+    ...(built.externalPrograms.some((program) => program.modality === "swim") ? {} : Object.keys(built.swimming).length > 0 ? { swimming: built.swimming } : {}),
     ...(Object.keys(built.focus).length > 0 ? { focus: built.focus } : {}),
     ...(Object.keys(built.focusUntil).length > 0 ? { focusUntil: built.focusUntil } : {}),
   };
@@ -122,6 +151,6 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
 export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean; facts?: (facts: RoadmapFacts) => RoadmapFacts } = {}): RoadmapChange {
   const facts = options.facts ? options.facts(roadmapFactsOf(built, options)) : roadmapFactsOf(built, options);
   const stated = built.availability.stated ? built.availability.weeklyMinutes : undefined;
-  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null, ...(event.triathlon ? [event.triathlon] : []), ...(event.goal ? ["goal"] : []), ...(event.from ? [`from ${event.from}`] : [])]), facts.held, facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, stated ?? null, built.unavailable, ...(facts.focus ? [facts.focus] : []), ...(facts.focusUntil ? [facts.focusUntil] : [])])}`;
+  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null, ...(event.triathlon ? [event.triathlon] : []), ...(event.goal ? ["goal"] : []), ...(event.from ? [`from ${event.from}`] : [])]), facts.held, facts.externalPrograms ?? [], facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, facts.swimming ?? null, stated ?? null, built.unavailable, ...(facts.focus ? [facts.focus] : []), ...(facts.focusUntil ? [facts.focusUntil] : [])])}`;
   return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton };
 }

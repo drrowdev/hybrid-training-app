@@ -7,6 +7,7 @@ import { checkCandidate, readDoses, reconcileCandidate, type EventDose, type Pha
 import { skeletonFindings, type ContractFinding } from "./skeleton-contract";
 import { RAIL_RISE } from "./rise";
 import { taperFindings } from "./taper";
+import { SPORT } from "./focus";
 
 /**
  * One accepted version of the plan's macro and meso structure. A revision is never changed: a change to the plan is a new revision that names its
@@ -194,6 +195,11 @@ const byDate = (entries: readonly Unavailable[]) => [...entries].sort((a, b) => 
 /** What the athlete wants of each sport is what the season is for, as the events are: a change in it is not one the weeks can be patched for. */
 const focusChanges = (earlier: RoadmapFacts, later: RoadmapFacts): string[] =>
   MODALITIES.flatMap((key) => (same(earlier.focus?.[key], later.focus?.[key]) && same(earlier.focusUntil?.[key], later.focusUntil?.[key]) ? [] : [`the focus on ${key} is now ${later.focus?.[key] ?? "left to the coach"}${later.focusUntil?.[key] ? ` until ${later.focusUntil[key]}` : ""}`]));
+const externalOwnershipChanges = (earlier: RoadmapFacts, later: RoadmapFacts): string[] => {
+  const before = new Set((earlier.externalPrograms ?? []).map((program) => program.modality));
+  const after = new Set((later.externalPrograms ?? []).map((program) => program.modality));
+  return MODALITIES.flatMap((modality) => before.has(modality) === after.has(modality) ? [] : [`${SPORT[modality]} is ${after.has(modality) ? "now programmed elsewhere" : "no longer programmed elsewhere"}`]);
+};
 
 /**
  * A change in what the athlete has told the coach as the next revision: the time they have, the longest ride they can fit in, what is held,
@@ -209,7 +215,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
 
   // A plan that starts on a later day carries on from the weeks that have gone: that is a rebase, which also takes in whatever else changed.
   if (change.facts.start > head.facts.start) return rebaseRoadmap(roadmap, change);
-  const needs = [...eventChanges(head.facts, change.facts, head.facts.start), ...focusChanges(head.facts, change.facts)];
+  const needs = [...eventChanges(head.facts, change.facts, head.facts.start), ...focusChanges(head.facts, change.facts), ...externalOwnershipChanges(head.facts, change.facts)];
   if (change.facts.start < head.facts.start) needs.push(`the plan now starts ${change.facts.start}, before ${head.facts.start}`);
   if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
 
@@ -227,8 +233,10 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
     ...(change.facts.maxWeeklyMinutes !== undefined ? { maxWeeklyMinutes: change.facts.maxWeeklyMinutes } : {}),
     ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}), ...(change.facts.longRideShare !== undefined ? { longRideShare: change.facts.longRideShare } : {}),
     ...(change.facts.classes !== undefined ? { classes: change.facts.classes } : {}),
+    ...(change.facts.swimming ? { swimming: change.facts.swimming } : {}),
+    ...(change.facts.externalPrograms && change.facts.externalPrograms.length > 0 ? { externalPrograms: change.facts.externalPrograms } : {}),
   };
-  const factsChanged = renamed || !same(facts.maxWeeklyMinutes, head.facts.maxWeeklyMinutes) || !same(facts.maxLongRideMinutes, head.facts.maxLongRideMinutes) || !same(facts.longRideShare, head.facts.longRideShare) || !same(facts.held ?? {}, head.facts.held ?? {}) || !same(change.statedWeeklyMinutes, head.statedWeeklyMinutes) || (head.facts.classes !== undefined && !same(facts.classes, head.facts.classes));
+  const factsChanged = renamed || !same(facts.maxWeeklyMinutes, head.facts.maxWeeklyMinutes) || !same(facts.maxLongRideMinutes, head.facts.maxLongRideMinutes) || !same(facts.longRideShare, head.facts.longRideShare) || !same(facts.swimming ?? {}, head.facts.swimming ?? {}) || !same(facts.held ?? {}, head.facts.held ?? {}) || !same(facts.externalPrograms ?? [], head.facts.externalPrograms ?? []) || !same(change.statedWeeklyMinutes, head.statedWeeklyMinutes) || (head.facts.classes !== undefined && !same(facts.classes, head.facts.classes));
   const unavailable = byDate(change.unavailable);
   const absencesChanged = !same(unavailable, byDate(head.unavailable));
   if (!factsChanged && !absencesChanged) return { committed: false, reason: "unchanged", detail: ["nothing the plan is worked out from has changed"] };
@@ -302,7 +310,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const head = headOf(roadmap);
   if (change.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${change.base}, the roadmap is at ${head.id}`] };
   if (change.facts.start <= head.facts.start) return { committed: false, reason: "unchanged", detail: [`the plan does not start later than ${head.facts.start}`] };
-  const needs = [...eventChanges(head.facts, change.facts, change.facts.start), ...focusChanges(head.facts, change.facts)];
+  const needs = [...eventChanges(head.facts, change.facts, change.facts.start), ...focusChanges(head.facts, change.facts), ...externalOwnershipChanges(head.facts, change.facts)];
   if (needs.length > 0) return { committed: false, reason: "needs-candidate", detail: needs };
   if (head.intents.length === 0) return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to carry forward"] };
 

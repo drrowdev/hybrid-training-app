@@ -4,6 +4,7 @@ import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
 import { eventName } from "./events";
+import { isExternallyProgrammed, noteKey, notesFromIntake } from "./intake";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import { recordEndsOf } from "./note-record";
 import { roadmapForNote } from "./note-start";
@@ -257,8 +258,11 @@ function logItem(proposal: StoredLogProposal, saved: StoredSaved | undefined, la
  * The athlete's words and what came of each, one group for each: the change to look at, what was applied or dismissed, or in a line why nothing changes; and the workout they told, to save or leave. `at` is when they said it.
  * The page has the newest at the top, so what came of the words is above them, as the coach at work is above the words just sent, and the words are the last of their group.
  */
-export function conversationGroups(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): { at: string; items: ThreadItem[] }[] {
+type ConversationContext = { today: string; name?: MovementName; intake?: Record<string, unknown> };
+
+export function conversationGroups(conversation: Conversation, basis: string | null, labels: CoachLabels, context: ConversationContext = { today: "" }): { at: string; items: ThreadItem[] }[] {
   const undos = undosOf(conversation);
+  const notes = context.intake && new Set(notesFromIntake(context.intake).map((note) => noteKey(note.text)));
   return conversation.replies.filter((reply) => reply.form !== true).map((reply): { at: string; items: ThreadItem[] } => {
     const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote };
     const mine = (conversation.logProposals ?? []).filter((entry) => entry.statementId === reply.id);
@@ -276,8 +280,17 @@ export function conversationGroups(conversation: Conversation, basis: string | n
       if (proposal.status === "approved") {
         const questions = proposal.preview.lines.flatMap((line, i): ThreadItem[] => line.tone === "ask"
           ? [{ kind: "notice", id: `${proposal.id}-ask-${i}`, tone: "plain", text: line.text, coach: true }] : []);
-        const record = { ...proposal.preview, lines: proposal.preview.lines.filter((line) => line.tone !== "ask") };
-        return group([...questions, { kind: "preview", id: proposal.id, preview: appliedView(record, proposal.id, labels.day, undos) }, ...workout]);
+        const written = proposal.tells.flatMap((tell) => tell.kind === "note" || tell.kind === "replace-note" ? [noteKey(tell.text)] : []);
+        let nextNote = 0;
+        const lines = proposal.preview.lines.filter((line) => {
+          if (line.tone === "ask") return false;
+          // Saved cards contain formatted dates. Match the note lines in tell order, not by their localized display text.
+          if (!notes || undos.undone.has(proposal.id) || line.tone !== "ok" || !line.text.startsWith("Remember: ") || nextNote >= written.length) return true;
+          return notes.has(written[nextNote++]!);
+        });
+        const card: ThreadItem[] = lines.length === 0 && nextNote > 0 && !proposal.preview.ahead && !proposal.preview.phases && !proposal.preview.fact
+          ? [] : [{ kind: "preview", id: proposal.id, preview: appliedView({ ...proposal.preview, lines }, proposal.id, labels.day, undos) }];
+        return group([...questions, ...card, ...workout]);
       }
       if (proposal.status === "rejected") return group([{ kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) }, ...workout]);
       return group([{ kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, canRetryProposal(proposal, conversation.proposals)) }, ...workout]);
@@ -292,7 +305,7 @@ export function conversationGroups(conversation: Conversation, basis: string | n
 }
 
 /** The athlete's words and what came of each, the groups in the order they were said. */
-export function conversationItems(conversation: Conversation, basis: string | null, labels: CoachLabels, context: { today: string; name?: MovementName } = { today: "" }): ThreadItem[] {
+export function conversationItems(conversation: Conversation, basis: string | null, labels: CoachLabels, context: ConversationContext = { today: "" }): ThreadItem[] {
   return conversationGroups(conversation, basis, labels, context).flatMap((group) => group.items);
 }
 
@@ -402,7 +415,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const swimItem = swimNewest ? swimProposalItem(swimNewest, input.basis ?? null, labels, input.swimAskAnswered === true, input.swimUndoable?.has(swimNewest.id) === true) : null;
   if (swimNewest && swimItem) groups.push({ at: swimNewest.createdAt, items: [swimItem] });
   // A reply is shown whether or not a note has been written: the coach can be written to as soon as it is on.
-  if (input.conversation) groups.push(...conversationGroups(input.conversation, input.basis ?? null, labels, { today: input.today, ...(input.movementName ? { name: input.movementName } : {}) }));
+  if (input.conversation) groups.push(...conversationGroups(input.conversation, input.basis ?? null, labels, { today: input.today, intake: input.state.intake, ...(input.movementName ? { name: input.movementName } : {}) }));
   // The watch swims the athlete can record as swims of their plan, the newest first.
   const swimResults = [...(input.swimResults ?? [])].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (enabled && swimResults.length > 0) groups.push({ at: NOW, items: swimResults.map((candidate): ThreadItem => ({ kind: "swim-result", id: `swim-result-${candidate.activityId}`, result: swimResultView(candidate, labels.day) })) });
@@ -423,7 +436,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const swimOpen = swimKept.some((entry) => entry.status === "pending" && input.basis != null && entry.basis === input.basis && (entry.plan !== null ? !swimExpired(entry, input.today) : input.swimAskAnswered !== true));
   const swimAhead = head !== null && head.skeleton.weeks.some((week) => week.weekStart >= swimStartOf(input.today) && (week.minutes.swim ?? 0) > 0);
   const swimMoved = input.swimMoved ?? null;
-  const canPlanSwim = enabled && head !== null && swimAhead && (input.swimPlanActive !== true || swimMoved !== null) && input.swimWritable !== false && input.swimPlanAvailable !== false && !swimOpen;
+  const canPlanSwim = enabled && head !== null && swimAhead && !isExternallyProgrammed(input.state.intake ?? {}, "swim") && (input.swimPlanActive !== true || swimMoved !== null) && input.swimWritable !== false && input.swimPlanAvailable !== false && !swimOpen;
   // The week can be laid out while it is not over and no layout of it is open: one the athlete declined, one made for a plan that has moved, one that no longer fits what they told the coach, or one made before layouts said what each
   // session is, can be asked for again. When they accepted one, the week can be laid out again, as a proposal beside it.
   const ofHead = (input.conversation?.weekProposals ?? []).filter((entry) => head !== null && entry.weekStart === head.facts.start);
