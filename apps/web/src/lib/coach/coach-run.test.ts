@@ -5,14 +5,15 @@ import type { CoachRunView, CoachState, RoadmapState, StoredNote } from "./coach
 import type { Claim, CoachStore } from "./coach-store";
 import { runWeekNote } from "./coach-run";
 import { CoachProviderError, type CoachResult } from "./provider";
-import type { PhaseIntent, RoadmapCandidate } from "./roadmap-candidate";
+import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
 import type { Ask } from "./week-run";
 
 const intake = { goals: { main: "keep fit", events: [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }, { name: "300 km", date: "2027-09-04", kind: "ride", distanceKm: 300, provenance: "reported" }] } };
 
-function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
+function proposalFrom(built: AthleteSkeleton, facts: RoadmapFacts): RoadmapCandidate {
   const weeks = built.skeleton.weeks;
+  const swimTarget = facts.swimming?.goalLongestSessionMetres ?? facts.swimming?.recentLongestSessionMetres ?? 0;
   return {
     id: "c1",
     phases: built.skeleton.phases.map((phase): PhaseIntent => {
@@ -21,13 +22,15 @@ function proposalFrom(built: AthleteSkeleton): RoadmapCandidate {
         id: `p${phase.index}`, role: phase.kind, from: phase.startDate, until: phase.endDate, objective: `${phase.kind} from ${phase.startDate}`, basis: "assumed",
         targets: { strength: last.minutes.strength, run: last.minutes.run, hyrox: last.minutes.hyrox, swim: last.minutes.swim, mobility: last.minutes.mobility, bike: last.minutes.bike },
         ...(last.longRide !== undefined ? { longRide: last.longRide } : {}),
+        ...(hasSwimProgression(facts) ? { longestSwimMetres: swimTarget } : {}),
       };
     }),
   };
 }
 function kept(asOf: string): RoadmapState {
   const built = athleteSkeleton(syntheticExport({ asOf }), intake, { asOf });
-  const accepted = acceptCandidate(proposalFrom(built), { at: asOf, facts: roadmapFactsOf(built), baseline: built.skeleton, unavailable: built.unavailable });
+  const facts = roadmapFactsOf(built);
+  const accepted = acceptCandidate(proposalFrom(built, facts), { at: asOf, facts, baseline: built.skeleton, unavailable: built.unavailable });
   if (!accepted.accepted) throw new Error(`refused: ${accepted.reasons.join("; ")}`);
   return { roadmap: accepted.roadmap, assumptions: [], tradeoffs: [] };
 }
