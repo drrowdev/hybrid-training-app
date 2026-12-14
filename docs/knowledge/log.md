@@ -6910,3 +6910,7 @@ The Coach's roadmap now carries the total distance of the longest complete swim 
 ## [2026-12-14] decision | Anchor Coach main lifts to saved 1RMs
 
 Coach-written strength sessions use the strength builder's standard working percentage wave against the saved 1RM, not the athlete's derived training max. The Coach still chooses the workouts and sets. The working wave holds its last load rather than introducing a max test; lighter weeks use the builder's recovery reference. An accepted block keeps its week position when the roadmap drops elapsed weeks. Lifts without a usable max keep the existing recent-set or RIR approach, and the Coach can prescribe a lighter load with a reason (DC-K4). Externally programmed strength is not changed.
+
+## [2026-12-14] fix | Compare saved swim previews independent of key order
+
+The Coach compares a swimming preview independently of JSONB object-key order while retaining array order and changed-content checks. A linked weekly proposal can therefore be accepted when only the database's key order differs; genuinely changed previews remain stale. Already-stale proposals remain decided. See ADR 0096.

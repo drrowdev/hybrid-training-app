@@ -11,9 +11,10 @@ import { events, hyroxRedraw, intake, intakeOf, moveHyrox, raw, REASON, roadmap,
 import { NO_MATCH, NO_MINUTES, NO_WORKOUT, WEEK_GONE_BY } from "./reply-text";
 import { replyStore } from "./reply-store";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
-import { storedSwimPlan } from "./swim-proposal-fixtures";
+import { jsonbReordered, storedSwimPlan } from "./swim-proposal-fixtures";
+import { offlinePreview } from "./swim-offline";
 import { undoRequest } from "./undo-request";
-import type { SwimWriter, SwimWritten } from "./swim-writer";
+import { swimWriter, type SwimWriter, type SwimWritten } from "./swim-writer";
 import { syntheticExport } from "./synthetic-athlete";
 import type { Tell } from "./tell";
 import type { WeekLayout } from "./week-layout";
@@ -1262,6 +1263,29 @@ describe("accepting the coach's layout of a week", () => {
       expect(writeSwim.mock.calls[0]![0]).toMatchObject({ proposalId: swimId });
       expect(writeSwim.mock.invocationCallOrder[0]!).toBeLessThan(writeWeek.mock.invocationCallOrder[0]!);
       expect([await statusOf(swimId), await statusOf(proposalId)]).toEqual(["approved", "approved"]);
+    });
+
+    it("accepts the week after a JSONB-reordered swimming preview, but not after the preview actually changes", async () => {
+      for (const changed of [false, true]) {
+        const context = await linking();
+        context.tables["swim_plans"] = [];
+        const row = context.tables["coach_proposals"]!.find((item) => item["id"] === context.swimId)!;
+        row["items"] = jsonbReordered(row["items"]);
+        const create = vi.fn(async () => ({ ok: true, planId: "plan-new" }));
+        const swims = swimWriter(context.client, A, {
+          preview: async (data) => {
+            const form = Object.fromEntries([...data.keys()].map((key) => [key, data.getAll(key).length > 1 ? data.getAll(key) as string[] : String(data.get(key))]));
+            const previewed = await offlinePreview(changed ? [{ date: "2027-01-19", title: "Strength" }] : [])(form as never);
+            return previewed.ok ? { preview: { ...previewed.preview, id: "preview-1" } } : { errorCode: "validation" };
+          },
+          create,
+        }, () => "2027-01-17");
+        const result = await applyRequest({ ...context.deps, swims }, { proposalId: context.proposalId });
+        expect(result.body.kind).toBe(changed ? "stale" : "applied");
+        expect(create).toHaveBeenCalledTimes(changed ? 0 : 1);
+        expect(context.writeWeek).toHaveBeenCalledTimes(changed ? 0 : 1);
+        expect([await context.statusOf(context.swimId), await context.statusOf(context.proposalId)]).toEqual(changed ? ["stale", "stale"] : ["approved", "approved"]);
+      }
     });
 
     it("writes the week when the plan was accepted already, and does not write the plan again: a week that asked to confirm and is confirmed", async () => {

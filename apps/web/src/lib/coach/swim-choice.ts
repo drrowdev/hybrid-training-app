@@ -380,9 +380,15 @@ export function storedPreviewOf(preview: PreviewLike, minutes: ReadonlyMap<strin
   };
 }
 
-/** What a preview is, apart from the ids the module gives it and the minutes the coach put to it: the same plan has the same digest, and a plan that changed has another. */
+/** Ignore object-key order (including JSONB's), but retain array order and the preview's content. The module's IDs and coach's minutes are excluded. */
 export const previewDigestOf = (preview: StoredSwimPreview): string =>
-  createHash("sha256").update(JSON.stringify({ ...preview, weeks: preview.weeks.map((week) => ({ ...week, swims: week.swims.map((swim) => ({ date: swim.date, title: swim.title, total: swim.total, lines: swim.lines })) })) })).digest("hex");
+  createHash("sha256").update(JSON.stringify(
+    { ...preview, weeks: preview.weeks.map((week) => ({ ...week, swims: week.swims.map((swim) => ({ date: swim.date, title: swim.title, total: swim.total, lines: swim.lines })) })) },
+    (_key, value: unknown) => {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+      return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+    },
+  )).digest("hex");
 
 /** The metres of the first swim of a preview, read from its total: "1325 m" is 1325. Null when it is not in metres or yards. */
 export function metresOfTotal(total: string): number | null {
