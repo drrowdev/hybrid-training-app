@@ -1,3 +1,4 @@
+import { authoredRange } from "@hta/domain";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
 import { MIN_BLOCK_WEEKS, underWayOf, type Block, type BlockWeek } from "./block";
@@ -7,7 +8,7 @@ import type { Conversation } from "./conversation";
 import { externalProgramsFromIntake, isExternallyProgrammed, runScheduleFromIntake } from "./intake";
 import type { CoachSession } from "./done-detail";
 import type { LayoutVsLived, ProgramDays, UsualDays, UsualSessions } from "./layout-lived";
-import { cleanParts, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS } from "./layout-detail";
+import { cleanParts, loadKg, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, movementsOf, PART_NOTE_CHARS, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS } from "./layout-detail";
 import { LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
 import { avoidFromIntake, limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { SpecialistBrief } from "./outbound";
@@ -19,7 +20,8 @@ import { DAY_NAME, minutesText, SESSION_WORD } from "./week-words";
 import { MODALITIES } from "./progression-eval";
 import { progressForBrief, type ModalityProgress } from "./modality-progress";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
-import { cardioModality, checkSessionPartsOf, estimateMinutes, readParts, type CatalogMovement, type CoachPart } from "./session-parts";
+import { cardioModality, checkSessionPartsOf, estimateMinutes, readParts, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
+import type { StrengthLoading } from "./strength-loading";
 import type { SwimPlanWeek } from "./swim-plan";
 import type { Trigger } from "./triggers";
 
@@ -92,6 +94,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   'In a session\'s parts a movement\'s role can also be "warmup": what prepares for the work and is not work itself, which is the drills that get the body ready and an easier version of a lift that comes later in the session (the bodyweight version before the weighted one). Write them first, in the order they are done, and mark each one. Never write warm-up sets of a lift that you also give working sets of: the application adds the athlete\'s own ramp before every main lift, and a ramp you write is left out. The session reads warm-up, main lifts, accessories: "main" is only the one or two lifts the session is built around, and "accessory" is all the rest, supplemental volume included.',
   `brief.training.week.ahead, when present, is the plan's next weeks: each with its kind, its minutes by modality and its total, and event when one falls in it. Lay this week out knowing what follows it. brief.training.week.progress.lifts, when present, says how each main lift's weekly estimate has moved: its reading is rising, within scatter, falling or too few weeks. A lift whose reading is falling is held at what it was last taken to and not raised. brief.training.week.block, when present, is the block under way: this is its week, its levers say what rises across its weeks and its lifts are the main lifts of its strength sessions; lay the week out as the next of it. brief.training.week.newBlock, when present, is the kinds of the weeks of the block this week begins: add block with, for each kind of training you set yourself, one short sentence saying what rises across them.`,
   "Use only slugs from the catalog field (each line is slug|pattern|equipment|modality) and only equipment that their memory says is available, and none that the limitations name. brief.training.week.lastDone, when present, is what their record shows they last did of a movement, by slug, over the last ten weeks: on is the day, sets and reps are the working sets at topKg in that session (reps is missing when they were logged by time or distance), and heaviestKg is the heaviest working set in the window. It is what they did, and not what they can do. Work a load in kilograms out from lastDone, rounded to 2.5 kg, and give RIR for bodyweight, light or unlogged movements; never a percentage. A movement with no entry in lastDone, or no lastDone at all, has no load in kilograms. The exercises of a session add up to its minutes, rests and warm-up included, and its title is a short name: the detail lives in the parts or the steps.",
+  "For main rep-based strength lifts in brief.training.week.strengthLoading.targets, omit load: the app fills it from the saved 1RM. Choose the schedule and sets; use referenceReps or fewer at that load. When the athlete's instructions or record call for less weight, give lower kg and explain why in notes. Do not schedule a max test.",
   `Guidelines are what coaches do, and a guide and not a rule: ${guidelineLines().join(" ")} brief.garmin.recent, when present, is the athlete's own record the guidelines are measured against: weeklyMinutes is each of their last eight complete weeks in minutes, oldest first, biggestWeekMinutes is the biggest of them, longestRunMinutes is their longest run of the last thirty days (null when they had none), and weeksWithoutLighter is how many weeks in a row before this one were not a lighter week (null when their record does not say). You may lay out a week that departs from a guideline when what they told you, their record or the plan's week calls for it, and code does not refuse it. Code checks every layout against the guidelines and shows the athlete each one it departs from. For each departure add an entry to departures: the guideline's id and a short reason in the second person that says what rests on it. A departure with no entry is shown to the athlete without a reason; a run that someone else sets is shown with the figures and no reason asked for.`,
   "A brick is a ride followed straight away by a run on the same day: write it as the ride and then the run, two sessions in that order, the run with \"brick\": true, each with its own title, minutes and detail. A brick is read as one session when the day's busyness and spacing are counted. Whether a week has one, and how long and how hard its two parts are, is yours to decide from the athlete's event, their record and what they told you. A triathlon in events carries its course (the swim in metres, the ride and the run in kilometres, and where each length comes from) or says it is not known: a length that is not known is never assumed, and the race is never described as one they can or cannot do.",
   'Reply {"days": {"Mon": [session], "Tue": [session], "Wed": [session], "Thu": [session], "Fri": [session], "Sat": [session], "Sun": [session]}, "reasons": string[], "departures": [{"guideline": string, "why": string}], "block": {"levers": [{"modality": string, "lever": string}]} (only when brief.training.week.newBlock is present)}. Every day is a key, and a day with no session is []. A session is {"modality": "strength" | "run" | "hyrox" | "swim" | "mobility" | "bike", "title": string, "minutes": integer, "intensity": "easy" | "moderate" | "hard", "note": string (optional), "held": true (only for a session someone else sets, as described above), "brick": true (only on a run that follows a ride straight away on the same day, listed right after it), "parts": [part] (a strength or HYROX session, or a ride, that is not held), "steps": [string] (a swim, a mobility session or a run that is not held)}. "title" says what the session is in a few words; "note" is one short line about it, only when it needs one. "reasons" are two or three short statements the athlete reads, one string each: what this week is for in terms of their goals and the date of their next event, and the choices in it they would otherwise ask about (why a lift or a hard day is on the day it is, why a day is easy or empty, what was left out and why). When the week is lighter or heavier than they usually do, or sits close to their event, say so and why, and say why a kind of training appears once or not at all when they would expect more of it. Say it the way you would say it out loud to the person you train, in the second person: name a session by its day and what it is, and give what they did lately or told you as the reason ("you lifted on Monday, so Thursday is your lower-body day"), never how many minutes were left. When brief.training.week.plan.kind is not build, say first what kind of week it is and what that means for this week, in your own words. Never describe how the week was worked out: no plan, target, held, ramp, limit, bound, quota, budget, "asked for" or "came to", nothing of how minutes were split or counted, no "the watch shows", and no studies, papers or guidelines by name. A figure is in a reason only when it helps them decide something, and says what it rests on: what they told you, their record, a sum of those, or an assumption. Leave reasons [] only when nothing in the week needs saying, and give one when the week is empty. A reason is a statement about the layout of this week: it asks the athlete nothing and tells them nothing to do. Never say what they can or cannot do at an event. Nothing about sleep, heart rate variability, resting heart rate or stress is in what you were given: do not say how they feel or recover, which is theirs to say. No encouragement for its own sake, and no number that is not in the payload or a sum of numbers that are. Say nothing in reasons about how the layout is made or kept. "departures" is [] when the week departs from no guideline.',
@@ -140,6 +143,7 @@ export type LayoutBriefInput = {
   conversation?: Conversation | null;
   /** What their record shows they last did of the movements the coach may choose from: the loads in kilograms of a layout are worked out from it. */
   lastDone?: LastDoneMap;
+  strengthLoading?: StrengthLoading;
   /** Their own recent record that the guidelines are measured against; watch data, so it goes with the Garmin consent. */
   recent?: RecentFacts | null;
   /** How each main lift has been moving (its weekly estimate against its own scatter). The watch's effort and the swims are not given: the layout does not read them. */
@@ -210,6 +214,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(input.lastWeek ? { lastWeek: input.lastWeek } : {}),
         ...(input.conversation ? { conversation: input.conversation } : {}),
         ...(input.lastDone && Object.keys(input.lastDone).length > 0 ? { lastDone: input.lastDone } : {}),
+        ...(input.strengthLoading ? { strengthLoading: input.strengthLoading } : {}),
         ...(ahead.length > 0 ? { ahead } : {}),
         ...(shownProgress.training ? { progress: shownProgress.training } : {}),
         ...(underWay ? { block: underWay } : input.newBlock && input.newBlock.length >= MIN_BLOCK_WEEKS ? { newBlock: { weeks: input.newBlock.map((entry) => entry.kind) } } : {}),
@@ -355,6 +360,7 @@ export type LayoutFacts = {
   requireDetail?: boolean;
   /** What their record shows they last did, by movement: a load in kilograms with nothing logged behind it, or well over the heaviest logged, is warned of. Absent when the record is not given. */
   lastDone?: LastDoneMap;
+  strengthLoading?: StrengthLoading;
   /** The athlete's sessions from the watch and the app: the layout is read against the guidelines (`plan-guidelines.ts`) with them. Absent when the record is not given, and then no guideline is checked. */
   history?: readonly HistorySession[];
   /** The lifts whose sets have been falling, with the heaviest top set each was last taken to: one taken above it is warned of. */
@@ -425,7 +431,7 @@ export function foldBricks(sessions: readonly LayoutSession[]): LayoutSession[] 
  * to its minutes. Last: a week more than 10% over the plan's total (the plan's split by modality is a guide, and is not warned of). The runs someone else sets are in the plan's minutes and not the
  * layout's, so they are left out of both.
  */
-export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "externalPrograms" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits">>, departures: readonly Departure[] = []): string[] {
+export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "externalPrograms" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits" | "strengthLoading">>, departures: readonly Departure[] = [], anchored?: ReadonlySet<PartMovement>): string[] {
   const said: string[] = [];
   const record: string[] = [];
   const spacing: string[] = [];
@@ -504,7 +510,20 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
   if (catalog && facts.lastDone) {
     const names = new Map(catalog.map((entry) => [entry.slug, entry.displayName]));
     const parts = DAYS.flatMap((day) => layout.days[day].flatMap((session) => session.parts ?? []));
-    record.push(...loadWarnings(parts, facts.lastDone, (slug) => names.get(slug) ?? readableSlug(slug), LAST_DONE_WEEKS));
+    record.push(...loadWarnings(parts, facts.lastDone, (slug) => names.get(slug) ?? readableSlug(slug), LAST_DONE_WEEKS, anchored));
+  }
+  if (anchored && facts.strengthLoading) {
+    const { percent, referenceReps } = facts.strengthLoading;
+    const names = new Map(catalog?.map((entry) => [entry.slug, entry.displayName]));
+    const excessReps = new Map<string, number>();
+    for (const lift of anchored) {
+      if (lift.reps === undefined) continue;
+      const reps = authoredRange(lift.reps).max;
+      if (reps > referenceReps) excessReps.set(lift.slug, Math.max(reps, excessReps.get(lift.slug) ?? 0));
+    }
+    for (const [slug, reps] of excessReps) {
+      record.push(`${names.get(slug) ?? readableSlug(slug)}: ${reps} reps at ${percent}% of your saved 1RM, above the progression's ${referenceReps}-rep guideline.`);
+    }
   }
   return [...said, ...record, ...spacing, ...shape, ...against];
 }
@@ -517,7 +536,7 @@ export const MAX_LAYOUT_BYTES = 36_000;
  * that is not in the form asked for, more parts or circuit movements than a session may have, a ride that is not one cardio part on a cycling movement (a ride with steps and no part is read as it was), and what the checks of a session's parts fail (an unknown movement, one that cannot be built, a percentage, and a movement that
  * matches something the athlete said they cannot do, on a day it holds for: DC-K4, their statement is not overruled). What the checks only warn of is for `layoutWarnings`.
  */
-function detailOf(session: DraftSession, kind: Modality, minutes: number, where: string, date: string, facts: LayoutFacts, reasons: string[]): Pick<LayoutSession, "parts" | "steps"> {
+function detailOf(session: DraftSession, kind: Modality, minutes: number, where: string, date: string, facts: LayoutFacts, reasons: string[], anchored: Set<PartMovement>): Pick<LayoutSession, "parts" | "steps"> {
   const catalog = facts.catalog;
   if (!catalog) return { ...(session.parts ? { parts: session.parts } : {}), ...(session.steps ? { steps: session.steps } : {}) };
   const required = facts.requireDetail === true;
@@ -538,6 +557,19 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
     const cleaned = cleanParts(session.parts);
     if ("problem" in cleaned) { reasons.push(`${where}: ${cleaned.problem}.`); return {}; }
     refuseFindings(cleaned.parts);
+    if (kind === "strength" && facts.strengthLoading) {
+      const { percent, targets } = facts.strengthLoading;
+      for (const part of movementsOf(cleaned.parts)) {
+        const target = targets[part.slug];
+        if (!target || part.role !== "main" || part.reps === undefined || part.seconds || part.metres) continue;
+        const proposedKg = loadKg(part.load);
+        if (proposedKg !== null && proposedKg < target.kg && part.notes) continue;
+        const basis = `${percent}% of your saved ${target.oneRmKg} kg 1RM.`;
+        part.load = `${target.kg} kg`;
+        part.notes = part.notes ? clip(`${basis} ${part.notes}`, PART_NOTE_CHARS) : basis;
+        anchored.add(part);
+      }
+    }
     // A run or a ride written into a session of another kind is still a run or a ride on the day they said they cannot.
     for (const part of cleaned.parts) {
       if (part.kind !== "cardio") continue;
@@ -577,6 +609,7 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
  */
 export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck {
   const reasons: string[] = [];
+  const anchored = new Set<PartMovement>();
   const days = {} as Record<Day, LayoutSession[]>;
   for (const day of DAYS) days[day] = [];
   for (const [name, sessions] of Object.entries(draft.days)) {
@@ -616,7 +649,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
       // A brick is a run, the coach's own or one someone else sets, listed straight after a ride: that is what the mark says, and a mark that is not so is not read.
       const brick = session.brick === true;
       if (brick && (kind !== "run" || sessions[position - 1]?.modality !== "bike")) reasons.push(`${where}: a brick is a run listed straight after a ride on the same day.`);
-      const detail = planSwim ? (session.steps && session.steps.length > 0 ? { steps: session.steps } : {}) : held ? {} : detailOf(session, kind, typeof minutes === "number" ? minutes : 0, where, date, facts, reasons);
+      const detail = planSwim ? (session.steps && session.steps.length > 0 ? { steps: session.steps } : {}) : held ? {} : detailOf(session, kind, typeof minutes === "number" ? minutes : 0, where, date, facts, reasons, anchored);
       if (intensityOk && minutesOk) built.push({ modality: kind, title: session.title, minutes: minutes as number, intensity: intensity as Intensity, ...(session.note ? { note: session.note } : {}), ...(held ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}), ...(planSwim ? { setBy: "swim_plan" as const } : {}), ...detail });
     });
     days[day] = built;
@@ -626,7 +659,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
   if (reasons.length === 0 && JSON.stringify(days).length > MAX_LAYOUT_BYTES) reasons.push("The layout is too long to keep.");
   if (reasons.length > 0) return { ok: false, reasons };
   const layout: WeekLayout = { weekStart: facts.weekStart, days, reasons: draft.reasons };
-  return { ok: true, layout, warnings: layoutWarnings(layout, facts, draft.departures) };
+  return { ok: true, layout, warnings: layoutWarnings(layout, facts, draft.departures, anchored) };
 }
 
 /** What the athlete cannot train, from the plan's head and from what they have told the coach since: the two lists as one, each absence once. */

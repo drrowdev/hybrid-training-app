@@ -143,6 +143,20 @@ function liftSetsAgainstProgram(planned: readonly Row[], weeks: readonly number[
 
 type Max = { oneRepMaxKg: number; tmPercent: number };
 
+export function storedMaxesByMovement(raw: Row): ReadonlyMap<string, Max> {
+  const maxes = new Map<string, Max>();
+  for (const row of rowsOf(raw["training_maxes"])) {
+    const oneRepMaxKg = num(row["one_rm_kg"]);
+    if (oneRepMaxKg === null || oneRepMaxKg <= 0) continue;
+    const max = { oneRepMaxKg, tmPercent: num(row["tm_percent"]) ?? 100 };
+    const id = text(row, "movement_id");
+    const slug = isRow(row["movement"]) ? text(row["movement"], "slug") : null;
+    if (id) maxes.set(id, max);
+    if (slug) maxes.set(`slug:${slug}`, max);
+  }
+  return maxes;
+}
+
 /**
  * The main lifts the Test week's sessions prescribe, read from the prescriptions stored on those sessions (so an edit to one workout, or the same lift prescribed differently in two,
  * is what is shown) and resolved to a load by the application's own resolver, so that the coach is told the weight the athlete is shown.
@@ -214,16 +228,7 @@ export function programFactsFromExport(raw: Record<string, unknown>): ProgramFac
   const doneSets = doneSetsBySession(raw, completed);
   const progress = liftProgressFromExport(raw);
   const bodyweightKg = num(profile["bodyweight_kg"]);
-  const maxes = new Map<string, Max>();
-  for (const row of rowsOf(raw["training_maxes"])) {
-    const oneRepMaxKg = num(row["one_rm_kg"]);
-    if (oneRepMaxKg === null || oneRepMaxKg <= 0) continue;
-    const max = { oneRepMaxKg, tmPercent: num(row["tm_percent"]) ?? 100 };
-    const id = text(row, "movement_id");
-    const slug = isRow(row["movement"]) ? text(row["movement"], "slug") : null;
-    if (id) maxes.set(id, max);
-    if (slug) maxes.set(`slug:${slug}`, max);
-  }
+  const maxes = storedMaxesByMovement(raw);
   return blocks.map((block) => {
     const id = text(block, "id");
     const startsOn = mondayOfYmd(text(block, "started_on")!);

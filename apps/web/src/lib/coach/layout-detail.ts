@@ -7,7 +7,7 @@ export const MAX_STATIONS = 30;
 /** The most lines of what to do a swim, ride, mobility session or run that is not someone else's has. */
 export const MAX_STEPS = 8;
 export const STEP_CHARS = 100;
-const NOTE_CHARS = 200;
+export const PART_NOTE_CHARS = 200;
 const NAME_CHARS = 60;
 
 type Row = Record<string, unknown>;
@@ -66,7 +66,7 @@ function movementOf(raw: unknown, needSets: boolean): PartMovement | null {
   if (!absent(raw["load"])) { if (typeof raw["load"] !== "string" || raw["load"].length > 24) return null; if (raw["load"].trim() !== "") out.load = raw["load"].trim(); }
   if (!absent(raw["restSeconds"])) { const rest = amount(raw["restSeconds"], 3600); if (rest === null || !Number.isInteger(rest)) return null; out.restSeconds = rest; }
   if (!absent(raw["role"])) { if (!(ROLES as readonly unknown[]).includes(raw["role"])) return null; out.role = raw["role"] as (typeof ROLES)[number]; }
-  if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return null; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), NOTE_CHARS); }
+  if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return null; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), PART_NOTE_CHARS); }
   return out;
 }
 
@@ -93,7 +93,7 @@ function partOf(raw: unknown): CoachPart | null {
     if (!intervals.every((interval): interval is PartInterval => interval !== null)) return null;
     const out: CoachPart = { kind: "cardio", slug: raw["slug"], intensity: raw["intensity"] as "z2", intervals };
     if (!absent(raw["repeats"])) { if (typeof raw["repeats"] !== "number" || !Number.isInteger(raw["repeats"]) || raw["repeats"] < 1 || raw["repeats"] > 50) return null; out.repeats = raw["repeats"]; }
-    if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return null; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), NOTE_CHARS); }
+    if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return null; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), PART_NOTE_CHARS); }
     return out;
   }
   return null;
@@ -162,9 +162,10 @@ export const loadOverLine = (name: string, kg: number, heaviestKg: number, weeks
  * The loads in kilograms that the athlete's record does not back: for each movement, its heaviest load among the parts given, when the movement has no working set logged in the window or the load is more than double
  * the heaviest set logged of it. Each line names the movement and both figures, says a load with nothing behind it is the coach's guess, and says nothing of what the load should be.
  */
-export function loadWarnings(parts: readonly CoachPart[], done: LastDoneMap, name: (slug: string) => string, weeks: number): string[] {
+export function loadWarnings(parts: readonly CoachPart[], done: LastDoneMap, name: (slug: string) => string, weeks: number, anchored?: ReadonlySet<PartMovement>): string[] {
   const heaviest = new Map<string, number>();
   for (const movement of movementsOf(parts)) {
+    if (anchored?.has(movement) && !Object.hasOwn(done, movement.slug)) continue;
     const kg = loadKg(movement.load);
     if (kg !== null && kg > (heaviest.get(movement.slug) ?? 0)) heaviest.set(movement.slug, kg);
   }
