@@ -126,6 +126,18 @@ describe("a roadmap the coach proposes and code accepts", () => {
     expect(reconciled.filter((entry) => entry.because === "ramp").length).toBeGreaterThan(0);
   });
 
+  it.each([["hyrox", 34], ["hyrox", 33], ["swim", 38], ["bike", 39], ["strength", 33]] as const)(
+    "holds the first week to a rise the checks allow from the minutes the athlete did, when %s was %i and not on a five",
+    (modality, last) => {
+      const recent = RECENT.map((week, index) => (index >= RECENT.length - 2 ? { ...week, [modality]: last } : week));
+      const facts: RoadmapFacts = { ...FACTS, recent };
+      const eager = candidate();
+      eager.phases = eager.phases.map((entry, index) => (index === 0 ? { ...entry, targets: { ...entry.targets, [modality]: entry.targets[modality]! * 4 } } : entry));
+      const { roadmap } = accepted(acceptCandidate(eager, context({}, facts)));
+      expect(judged(headOf(roadmap).skeleton, EVENTS, recent).filter((finding) => finding.level === "fail" && /ramp/.test(finding.code))).toEqual([]);
+    },
+  );
+
   it("takes a rise the old convention cut when it is within what a source supports, and says the convention is one: the same proposal, held to the convention, is cut more", () => {
     const steep = candidate();
     steep.phases = steep.phases.map((entry) => (entry.role === "build" ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, Math.round(value! * 1.6)])) } : entry));
