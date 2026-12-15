@@ -1098,6 +1098,60 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
       expect(roadmapChangeOf(tired, "r1", asOf).id).toBe(roadmapChangeOf(rested, "r1", asOf).id);
     }
   });
+  it("carries on a season kept before it recorded who sets a sport and gave swim workout totals, as it was kept: a sport it held was already set elsewhere, and the rules that came since are asked of what the coach writes now", () => {
+    const held = { mobility: 75, run: 45 };
+    // The first revision as an earlier version kept it: no record of who sets a sport and no swim totals, running held in every week.
+    const kept = (facts: RoadmapFacts): AcceptedRoadmap => {
+      const old = structuredClone(accepted(acceptCandidate(candidate(), context({}, facts))).roadmap);
+      for (const entry of old.revisions[0]!.intents) delete entry.longestSwimMetres;
+      return old;
+    };
+    const original = kept({ ...FACTS, held });
+    const running = { modality: "run" as const, minutesPerWeek: 45, basis: "measured" as const };
+    const facts: RoadmapFacts = { ...after(original, 3), held, externalPrograms: [running] };
+
+    // Its running targets rise above what is held, which the weeks of the season as it was kept followed.
+    expect(headOf(original).skeleton.weeks.some((week) => week.minutes.run > 45)).toBe(true);
+    const head = headOf(taken(rebase(original, facts)));
+    expect(head).toMatchObject({ cause: { kind: "rebase" }, facts: { externalPrograms: [running] } });
+    // From here the season records who sets running, and holds it at what is held and never at a target.
+    expect(head.skeleton.weeks.every((week) => week.minutes.run === 45)).toBe(true);
+
+    // The one input that differs: a season that did not hold the sport was drawn with it planned by the coach, and now needs a new one.
+    const unheld = kept(FACTS);
+    const changed = rebase(unheld, { ...after(unheld, 3), externalPrograms: [{ modality: "run", basis: "unknown" }] });
+    expect(changed).toMatchObject({ committed: false, reason: "needs-candidate" });
+    expect(!changed.committed && changed.detail.join(" ")).toContain("running is now programmed elsewhere");
+  });
+
+  it("holds what the coach writes now to every rule, in a season kept without swim totals or with running planned elsewhere: a phase it writes gives its swim total and sets no target for what is set elsewhere", () => {
+    const held = { mobility: 75, run: 45 };
+    const old = structuredClone(accepted(acceptCandidate(candidate(), context({}, { ...FACTS, held }))).roadmap);
+    for (const entry of old.revisions[0]!.intents) delete entry.longestSwimMetres;
+    const facts: RoadmapFacts = { ...after(old, 3), held, externalPrograms: [{ modality: "run", minutesPerWeek: 45, basis: "measured" }] };
+    const phases = phasesFrom(headOf(old).intents, facts.start);
+    const later = phases[3]!;
+    const revise = (change: PhaseIntent | null) => reviseRoadmap(old, { id: `revise-${change?.id ?? "none"}`, base: "r1", at: facts.start, facts, unavailable: [], candidate: { id: "c", phases: written(phases, change ? [change] : []) } });
+    // The phases as they were kept pass, with no total and with running targets.
+    expect(revise(null)).toMatchObject({ committed: true });
+    // A phase the coach writes gives its total, and sets no target for running.
+    const rewritten = { ...later, id: "n1", objective: "rewritten", longestSwimMetres: 1800, targets: Object.fromEntries(Object.entries(later.targets).filter(([key]) => key !== "run")) };
+    expect(revise(rewritten)).toMatchObject({ committed: true });
+    const noTotal = revise({ ...rewritten, id: "n2", longestSwimMetres: undefined });
+    expect(noTotal).toMatchObject({ committed: false, reason: "failed" });
+    expect(!noTotal.committed && noTotal.detail.join(" ")).toContain("does not give the total distance of its longest swim workout");
+    // Writing over an accepted phase under its own id is writing it now: the same phase passes, a changed one without a total does not.
+    expect(revise({ ...later })).toMatchObject({ committed: true });
+    expect(revise({ ...later, objective: "rewritten" })).toMatchObject({ committed: false, reason: "failed" });
+    const targeted = revise({ ...rewritten, id: "n3", targets: later.targets });
+    expect(targeted).toMatchObject({ committed: false, reason: "failed" });
+    expect(!targeted.committed && targeted.detail.join(" ")).toContain("targets run, which the athlete has assigned elsewhere");
+    // A first draw is asked for all of it.
+    const fresh = candidate();
+    fresh.phases = fresh.phases.map((entry) => ({ ...entry, longestSwimMetres: undefined }));
+    expect(checkCandidate(fresh, facts)).toContain("Phase 1 does not give the total distance of its longest swim workout.");
+  });
+
   it("takes in what else changed with it, and refuses what a later start cannot carry: an event that came or went ahead, or none left", () => {
     const original = first();
     const facts = after(original, 4);
