@@ -2,16 +2,25 @@ import { formatSwimDistance, SWIM_COURSE_VERSION, type SwimStroke, type SwimWork
 import { SWIM_EQUIPMENT_LABEL, SWIM_STROKE_LABEL, swimFocusTitle } from "@/lib/swim/presentation";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { MAX_STEPS, readSteps } from "./layout-detail";
-import { metresPerMinuteOf } from "./swim-block";
+import { COACH_SWIM_WRITER, metresPerMinuteOf } from "./swim-block";
 import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
 import { DAYS, type Day, type Intensity } from "./plan-eval";
 import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftSession } from "./week-layout";
-import type { StoredSwimPlan } from "./reply-store";
+import type { StoredSwimPlan, StoredSwimProposal } from "./reply-store";
 
 /** A swim the athlete's swimming plan has on a day of the week: the swimming module wrote it, and the coach places the rest of the week around it. */
 export type PlanSwim = { day: Day; date: string; title: string; minutes: number; intensity: Intensity; lines: string[] };
-/** The swims of a week that an active swimming plan covers, none when the plan has no swim in it. Null when no active plan covers the week and so the coach lays the swims out itself. */
+/** The swims of a week that a swimming plan covers. Null when no plan covers the week. */
 export type SwimPlanWeek = { sessions: PlanSwim[] } | null;
+
+/** An unaccepted plan cannot be saved after its first day or with an obsolete preview generator. */
+export function currentSwimDraft(plan: StoredSwimPlan, today: string): boolean {
+  return plan.start >= today && plan.generator === COACH_SWIM_WRITER;
+}
+
+export function usableLinkedSwim(proposal: StoredSwimProposal | undefined, basis: string | null, today: string): boolean {
+  return !!proposal?.plan && (proposal.status === "approved" || (proposal.status === "pending" && proposal.basis === basis && currentSwimDraft(proposal.plan, today)));
+}
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);

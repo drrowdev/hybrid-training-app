@@ -3,66 +3,23 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { SWIM_COURSE_VERSION, trainingScheduleAdvice, swimScheduleAdvice, formatPoolCourse, formatSwimDistance, swimCourseWorkoutTitle } from "@hta/domain";
+import { SWIM_COURSE_VERSION, formatPoolCourse, formatSwimDistance, swimCourseWorkoutTitle } from "@hta/domain";
 import { compileSwimCourseWorkout } from "@hta/engine";
 import { addDaysToYmd } from "@/lib/dates";
 import type { ActionResult } from "@/lib/offline/outbox-core";
-import { parseSwimCourseFile, swimCourseWorkoutSchema } from "./course-file";
-import { planPrivateSwimCourse } from "./course-planning";
+import { swimCourseWorkoutSchema } from "./course-file";
 import { privateSwimCourseAvailable } from "./course-capability";
-import { parseSetupForm } from "./forms";
+import { preparePrivateSwimCourse } from "./course-preview";
 import { swimContext, swimActionFailure, SwimActionError, ownedSwimPlan, ownedSwimWorkout } from "./server-context";
 import { checkSwimWorkouts } from "./workout-safety";
-import { loadSwimStrengthContext } from "./strength-schedule";
 import { swimInputId, swimToday, swimWorkoutViewFromRow } from "./queries";
 import { createSwimPlan, listSwimPlans, updateSwimPlan } from "./storage";
 import type { SwimCourseImportPreview, SwimCourseEditInput, SwimCourseEditPreview } from "./course-view";
 import { SWIM_REFRESH_WARNING } from "./action-feedback";
 import { isPrivateSwimPlan, swimWorkoutDefinition } from "./model";
 import { workoutPresentation } from "./presentation";
-import { loadTrainingSchedule, scheduleReplay } from "@/lib/schedule/storage";
-import { loadSwimReplacement, replacementPlanId } from "./replacement";
-
-const choicesSchema = z.array(z.object({
-  weekIndex: z.number().int().min(0).max(15),
-  workoutIndex: z.number().int().min(0).max(6),
-  course: z.object({
-    numerator: z.number().int().min(1).max(1000000),
-    denominator: z.number().int().min(1).max(1000000), unit: z.literal("m"),
-  }).strict(),
-}).strict()).max(112);
-
-async function prepare(form: FormData) {
-  const { client, user } = await swimContext(true);
-  const schedule = await loadTrainingSchedule(client);
-  const replaces = await loadSwimReplacement(client, user.id, replacementPlanId(form));
-  if (!await privateSwimCourseAvailable(client)) throw new SwimActionError("Plan imports are unavailable.", "validation");
-  const source = parseSwimCourseFile(z.string().parse(form.get("courseFile")));
-  const fields = new FormData();
-  form.forEach((value, key) => fields.append(key, value));
-  fields.set("weeks", String(source.weeks.length));
-  const input = parseSetupForm(fields, "course");
-  if (input.observation) throw new SwimActionError("Import the course without an assessment.", "validation");
-  const { today } = await swimToday(client, user.id);
-  if (input.startDate < today) throw new SwimActionError("Choose today or a future start date.", "validation");
-  const poolChoices = choicesSchema.parse(JSON.parse(z.string().parse(form.get("poolChoices") ?? "[]")));
-  const planned = planPrivateSwimCourse({ source, ...input, poolChoices });
-  const strengthContext = await loadSwimStrengthContext(client, user.id);
-  const advice = swimScheduleAdvice(strengthContext, input.startDate, source.weeks.length, input.weekdays);
-  const conflicts = advice.conflicts.map((day) => day.label);
-  const sharedAdvice = trainingScheduleAdvice(schedule.entries, planned.workouts.map((workout) => workout.scheduled_date),
-    replaces ? { source: "swim", programId: replaces.id } : undefined);
-  await checkSwimWorkouts(client, user.id, planned.workouts.map((row) => row.definition.issued));
-  const id = swimInputId({
-    userId: user.id, definition: planned.definition, workouts: planned.workouts,
-    totals: planned.totals, today, strengthContext, confirmationKey: advice.confirmationKey, scheduleRevision: schedule.revision, replaces,
-  });
-  const preview: SwimCourseImportPreview = {
-    id, title: source.title, plan: planned.preview, totals: planned.totals, strengthDays: conflicts, replaces,
-    scheduleRevision: schedule.revision, overlaps: sharedAdvice.overlaps,
-  };
-  return { client, user, planned, preview, input };
-}
+import { scheduleReplay } from "@/lib/schedule/storage";
+import { replacementPlanId } from "./replacement";
 
 const editSchema = z.object({
   planId: z.string().uuid(), revision: z.number().int().positive(),
@@ -157,7 +114,7 @@ export async function savePrivateSwimEdit(input: SwimCourseEditInput, expectedPr
 }
 
 export async function previewPrivateSwimCourse(form: FormData): Promise<ActionResult & { preview?: SwimCourseImportPreview }> {
-  try { return { ok: true, preview: (await prepare(form)).preview }; }
+  try { return { ok: true, preview: (await preparePrivateSwimCourse(form, await swimContext(true))).preview }; }
   catch (error) { return swimActionFailure(error); }
 }
 
@@ -171,7 +128,7 @@ export async function importPrivateSwimCourse(
     const context = await swimContext(true);
     const replay = await scheduleReplay(context.client, requestId, replacementPlanId(form) ? "swim-replace" : "swim-create", requestInput);
     if (replay) return { ok: true, planId: z.object({ plan: z.object({ id: z.string().uuid() }) }).parse(replay).plan.id };
-    const prepared = await prepare(form);
+    const prepared = await preparePrivateSwimCourse(form, context);
     const { client, planned, preview, input } = prepared;
     if (preview.replaces && form.get("acceptReplacement") !== "on") throw new SwimActionError("Confirm the swimming program replacement.", "validation");
     if (preview.id !== expectedPreview) throw new SwimActionError("The plan changed. Review it again.", "validation");

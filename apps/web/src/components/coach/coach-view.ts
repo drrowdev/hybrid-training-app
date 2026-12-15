@@ -1108,6 +1108,7 @@ export function weekOutcomeOf(status: number, body: unknown, resumes: string): N
   switch (answer["kind"]) {
     case "made":
     case "already": return { refresh: true, notice: null };
+    case "swim_questions": return { refresh: true, notice: { tone: "plain", text: "Answer the swim questions to plan the week." } };
     case "nothing_new": return { refresh: true, notice: { tone: "plain", text: "There's no week to plan yet." } };
     case "stopped":
       switch (answer["reason"]) {

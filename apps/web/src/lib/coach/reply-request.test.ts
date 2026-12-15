@@ -302,6 +302,140 @@ describe("a reply to the coach", () => {
     const asked = (over: Record<string, unknown> = {}) => answer(JSON.stringify({ changes: [], unclear: [], reply: ANSWER, ...over }));
     const keptRows = (tables: Record<string, Record<string, unknown>[]>, topic: string) => tables["coach_memory"]!.filter((row) => row["topic"] === topic);
 
+    it.each([
+      { distanceM: 6700, loggedKm: "6.705", expectedDistance: { distanceM: 6700 } },
+      { distanceM: null, loggedKm: null, expectedDistance: {} },
+      { distanceM: null, loggedKm: "6.705", expectedDistance: { loggedDistanceM: 6705 } },
+    ])("grounds a follow-up in completed runs without counting app and watch twice ($distanceM m, $loggedKm km)", async ({ distanceM, loggedKm, expectedDistance }) => {
+      const { deps, tables, ask, readExport } = await setup();
+      const performedAt = "2027-01-15T07:00:00Z";
+      readExport.mockResolvedValue({ ok: true, payload: {
+        ...raw,
+        sessions: [...raw["sessions"] as Record<string, unknown>[], { id: "mirrored", performed_at: "2027-01-15T08:05:00Z", completed_at: "2027-01-15T09:00:00Z" }],
+        cardio_logs: [{ session_id: "mirrored", modality: "run", duration_sec: 2500, distance_km: loggedKm }],
+        garmin_activities: [
+          { garmin_activity_id: 601234567890, started_at: performedAt, sport: "running", duration_s: 2460, distance_m: distanceM, summary: { movingDuration: 2400, averageHR: 158 }, fetched_at: "2027-01-15T08:30:00Z" },
+          { started_at: "2027-01-15T17:00:00Z", sport: "trail_running", duration_s: 1200, distance_m: 2900 },
+          { started_at: "2027-01-17T19:00:00Z", sport: "running", duration_s: 5987, distance_m: 19876 },
+        ],
+      } });
+      const before = JSON.stringify(tables["coach_state"]);
+      ask.mockResolvedValueOnce(asked({ reply: "An easy run would fit better than hard intervals if you want to keep the week light." }));
+      await tellRequest(deps, { text: "What kind of run should I do?" });
+      ask.mockResolvedValueOnce(asked());
+      expect(await tellRequest(deps, { text: "How long based on what I've done?" })).toEqual({ status: 200, body: { kind: "nothing" } });
+      const call = ask.mock.calls[1]![1];
+      const { brief, biometrics } = JSON.parse(call.prepared.body);
+      expect(brief.training.recentCardio).toMatchObject({ through: "2027-01-17", sessions: [] });
+      expect(brief.training.plannedWeeks).toEqual([{ weekStart: weeks[0]!.weekStart, kind: weeks[0]!.kind, minutes: weeks[0]!.minutes }]);
+      expect(brief.garmin).toMatchObject({ recordEndsOn: "2027-01-15", recentCardio: [
+        { date: "2027-01-15", modality: "run", seconds: 1200, timeBasis: "recorded", distanceM: 2900 },
+        { date: "2027-01-15", modality: "run", seconds: 2400, timeBasis: "moving", ...expectedDistance },
+      ] });
+      expect(call.prepared.manifest.tiers).not.toContain("health");
+      expect(biometrics).toBeNull();
+      expect(call.prepared.body).not.toMatch(/601234567890|mirrored|averageHR|19876/);
+      expect(keptRows(tables, "reply-says")).toHaveLength(2);
+      expect(tables["coach_proposals"]).toHaveLength(0);
+      expect(JSON.stringify(tables["coach_state"])).toBe(before);
+    });
+
+    it("grounds a cycling question in app-only cardio, excluding incomplete and Strava records (DC-P4)", async () => {
+      const { deps, ask, readExport } = await setup();
+      const performedAt = "2027-01-14T22:15:00Z";
+      const completedAt = "2027-01-14T23:00:00Z";
+      const rows = [
+        { id: "ride", completed_at: completedAt },
+        { id: "in-progress", completed_at: null },
+        { id: "deleted", completed_at: completedAt, deleted_at: completedAt },
+        { id: "strava-session", completed_at: completedAt, strava_activity_id: 1 },
+        { id: "strava-log", completed_at: completedAt },
+        { id: "old-ride", performed_at: "2026-12-20T07:00:00Z", completed_at: "2026-12-20T08:00:00Z" },
+        { id: "finished-after-export", performed_at: "2027-01-17T17:00:00Z", completed_at: "2027-01-17T19:00:00Z" },
+      ];
+      readExport.mockResolvedValue({ ok: true, payload: {
+        ...raw,
+        profile: { timezone: "Europe/Helsinki" },
+        sessions: [...raw["sessions"] as Record<string, unknown>[], ...rows.map((entry) => ({ performed_at: performedAt, ...entry }))],
+        garmin_activities: [],
+        garmin_dailies: [{ sleep: 441, hrv: 68, restingHeartRate: 54, stress: 18 }],
+        cardio_logs: [
+          ...rows.map(({ id }) => ({ session_id: id, modality: "bike", duration_sec: 1800, distance_km: "11.700", ...(id === "strava-log" ? { external_source: "strava" } : {}) })),
+          { session_id: "ride", modality: "bike", duration_sec: 600, distance_km: null },
+        ],
+      } });
+      ask.mockResolvedValue(asked());
+      await tellRequest(deps, { text: "How much time did I spend riding lately?" });
+      const { prepared } = ask.mock.calls[0]![1];
+      const { brief } = JSON.parse(prepared.body);
+      expect(brief.training.recentCardio.sessions).toEqual([{ date: "2027-01-15", modality: "bike", seconds: 2400, timeBasis: "recorded" }]);
+      expect(brief.garmin).not.toHaveProperty("recentCardio");
+      expect(prepared.body).not.toMatch(/"(sleep|hrv|restingHeartRate|stress)"\s*:/);
+    });
+
+    it("grounds cross-modality advice in accepted sessions, what was logged and prior check-ins, without applying changes", async () => {
+      const { deps, ask, readExport, replies, tables } = await setup();
+      const weekStart = "2027-01-11";
+      const layout: WeekLayout = {
+        weekStart, reasons: ["Keep the ride easy to preserve the lift."],
+        days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [
+          { modality: "bike", title: "Continuity ride", minutes: 45, intensity: "easy", steps: ["Ride easy for 45 minutes."] },
+        ] },
+      };
+      const { proposalId } = await replies.keepWeek({ layout, basis: "test-accepted", warnings: [], costUsd: 0 });
+      await replies.decide(proposalId, "approved");
+      await replies.keepWeek({ layout: { ...layout, reasons: ["Unapproved draft reason"] }, basis: "test-draft", warnings: [], costUsd: 0, again: true });
+      const session = { id: "mixed-training", performed_at: "2027-01-15T10:00:00Z", completed_at: "2027-01-15T11:00:00Z", session_rpe: 8 };
+      const set = { session_id: session.id, movement: { slug: "barbell-back-squat" }, reps: 5, weight_kg: 95 };
+      const evidence = {
+        ...raw,
+        sessions: [...raw["sessions"] as Record<string, unknown>[], session, { ...session, id: "external-import", strava_activity_id: 123 }],
+        set_logs: [set],
+        cardio_logs: [{ session_id: session.id, modality: "row", duration_sec: 900, distance_km: 3 }],
+        training_blocks: [{ id: "scheduled-block", status: "active", started_on: weekStart }],
+        planned_sessions: [
+          { block_id: "scheduled-block", week_index: 0, day_index: 4, title: "Friday lift", session_modality: "strength", completed_session_id: session.id },
+          { block_id: "scheduled-block", week_index: 0, day_index: 5, title: "Saturday ride", session_modality: "bike", completed_session_id: "external-import" },
+        ],
+      };
+      tables["coach_runs"]![0]!["created_at"] = "2027-01-16T18:00:00Z";
+      await replies.keep({ text: "The Friday lift felt harder than usual.", reading: "nothing", noteId: "note-1", questionId: "q1", quote: "Did the legs feel heavy?", lines: [], costUsd: 0 });
+      keptRows(tables, "reply")[0]!["recorded_at"] = "2027-01-17T17:55:00Z";
+      const before = JSON.stringify(tables["coach_state"]);
+      ask.mockResolvedValue(asked());
+      for (const weight_kg of [95, 105]) {
+        readExport.mockResolvedValue({ ok: true, payload: { ...evidence, set_logs: [{ ...set, weight_kg }] } });
+        expect((await tellRequest(deps, { text: "Should I keep the ride easy after that lift?" })).body.kind).toBe("nothing");
+        const { brief } = JSON.parse(ask.mock.lastCall![1].prepared.body);
+        expect(brief.training.plan.weeks[0].acceptedLayout.days[0].sessions[0]).toMatchObject({ title: "Continuity ride", steps: ["Ride easy for 45 minutes."] });
+        expect(brief.training.plan.calendar).toContainEqual({ date: "2027-01-15", kind: "strength", title: "Friday lift", status: "completed" });
+        expect(brief.training.plan.calendar).toContainEqual({ date: "2027-01-16", kind: "bike", title: "Saturday ride", status: "unknown" });
+        expect(brief.training.strengthAndHyrox).toContainEqual({ date: "2027-01-15", modality: "strength", sessionRpe: 8, exercises: [{ slug: "barbell-back-squat", sets: [{ reps: 5, kg: weight_kg }] }] });
+        expect(brief.training.recentCardio.sessions).toContainEqual({ date: "2027-01-15", modality: "row", seconds: 900, timeBasis: "recorded", distanceM: 3000, scope: "mixed-workout segment" });
+        expect(brief.training.pastConversation.yourEarlierNotes[0].asked[1].theyAnswered[0].text).toBe("The Friday lift felt harder than usual.");
+        expect(ask.mock.lastCall![1].prepared.body).not.toMatch(/Unapproved draft reason|mixed-training|scheduled-block|external-import/);
+      }
+      expect(JSON.stringify(tables["coach_state"])).toBe(before);
+    });
+
+    it("keeps the newest recorded sessions per sport rather than letting one sport crowd out another", async () => {
+      const { deps, ask, readExport } = await setup();
+      const rides = Array.from({ length: 13 }, (_, index) => ({
+        started_at: `2027-01-${String(index + 1).padStart(2, "0")}T09:00:00Z`, sport: "cycling", duration_s: 1800 + index,
+      }));
+      readExport.mockResolvedValue({ ok: true, payload: { ...raw, garmin_activities: [
+        ...rides,
+        { started_at: "2026-12-21T07:00:00Z", sport: "running", duration_s: 2000 },
+        { started_at: "2026-12-20T07:00:00Z", sport: "running", duration_s: 6000 },
+      ] } });
+      ask.mockResolvedValue(asked());
+      await tellRequest(deps, { text: "What do my recent workouts show?" });
+      const { brief } = JSON.parse(ask.mock.calls[0]![1].prepared.body);
+      expect(brief.garmin.recentCardio.map((row: { seconds: number }) => row.seconds)).toEqual([
+        ...rides.slice(1).reverse().map((ride) => ride.duration_s), 2000,
+      ]);
+    });
+
     it("keeps the answer with the words and nothing else when it holds no change: no card, and not the line that says nothing changes", async () => {
       const { deps, tables, ask } = await setup();
       ask.mockResolvedValue(asked());
@@ -1009,8 +1143,8 @@ describe("a reply that moves an event", () => {
 
 describe("accepting the coach's layout of a week", () => {
   const WEEK = "2027-01-18";
-  const day = (modality: "strength" | "run" | "swim", minutes: number, intensity: "easy" | "moderate" | "hard" = "moderate") => [{ modality, title: `${modality} session`, minutes, intensity }];
-  const layout: WeekLayout = { weekStart: WEEK, reasons: [], days: { Mon: day("strength", 60), Tue: day("swim", 40, "easy"), Wed: day("run", 45), Thu: day("strength", 60), Fri: [], Sat: [], Sun: [] } };
+  const day = (modality: "strength" | "run", minutes: number) => [{ modality, title: `${modality} session`, minutes, intensity: "moderate" as const }];
+  const layout: WeekLayout = { weekStart: WEEK, reasons: [], days: { Mon: day("strength", 60), Tue: [], Wed: day("run", 45), Thu: day("strength", 60), Fri: [], Sat: [], Sun: [] } };
 
   async function laidOut(over: { basis?: string; today?: string } = {}) {
     const context = await setup();
@@ -1234,7 +1368,8 @@ describe("accepting the coach's layout of a week", () => {
       const context = await setup();
       const head = headOf((await context.store.state())!.roadmap!.roadmap).id;
       const swimId = (await context.replies.keepSwim({ basis: basisOf(head, intake), plan: await storedSwimPlan(), costUsd: 0 })).proposalId;
-      const { proposalId } = await context.replies.keepWeek({ layout, basis: `${head}:${WEEK}`, warnings: [], swimProposalId: swimId, costUsd: 0 });
+      const withSwim: WeekLayout = { ...layout, days: { ...layout.days, Tue: [{ modality: "swim", title: "Easy swim", minutes: 40, intensity: "easy", held: true, setBy: "swim_plan" }] } };
+      const { proposalId } = await context.replies.keepWeek({ layout: withSwim, basis: `${head}:${WEEK}`, warnings: [], swimProposalId: swimId, costUsd: 0 });
       let swimCalls = 0;
       let weekCalls = 0;
       const writeSwim = vi.fn<SwimWriter["write"]>(async () => (typeof swim === "function" ? swim(swimCalls++) : swim));

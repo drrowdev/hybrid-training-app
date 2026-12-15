@@ -18,12 +18,12 @@ export type ScheduledWeekDeps = {
   /** Brings the athlete's data up to date before it is read; a layout is not made when that cannot be done. */
   freshen?: WeekRequestDeps["freshen"];
   /** Where the layout is kept, made from the athlete's session, and the athlete's timezone. */
-  keeping: (session: OwnerSession) => Promise<{ replies: ReplyStore; timezone?: string }>;
+  keeping: (session: OwnerSession) => Promise<{ replies: ReplyStore; timezone?: string; swim?: WeekRequestDeps["scheduledSwim"] }>;
   ask?: WeekRequestDeps["ask"];
 };
 
 /** Outcomes that are the week working as it should: a layout made, no week to lay out yet, or one already laid out. A stop is fine only when the athlete has not chosen to share. */
-const FINE = new Set(["made", "nothing_new", "already"]);
+const FINE = new Set(["made", "nothing_new", "already", "swim_questions"]);
 
 /**
  * Lays out the coming week for the athlete without a browser, as the button does: the same request, with the athlete's own client read from a session the service role asks for and ends. It asks nothing of the model unless the
@@ -47,6 +47,7 @@ async function week(deps: ScheduledWeekDeps, session: OwnerSession): Promise<Sch
       readExport: () => deps.readExport(session),
       env: deps.env,
       scheduled: true,
+      ...(keeping.swim ? { scheduledSwim: keeping.swim } : {}),
       ...(keeping.timezone ? { timezone: keeping.timezone } : {}),
       ...(deps.freshen ? { freshen: deps.freshen } : {}),
       ...(deps.ask ? { ask: deps.ask } : {}),

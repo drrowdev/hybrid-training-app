@@ -702,6 +702,12 @@ export function layoutSlugs(layout: WeekLayout): string[] {
   return [...new Set(DAYS.flatMap((day) => layout.days[day].flatMap((session) => (session.parts ? slugsOfParts(session.parts) : []))))];
 }
 
+/** A swim drafted by the weekly planner has no calendar writer of its own. */
+export function hasUnscheduledSwim(layout: WeekLayout, from: string): boolean {
+  return DAYS.some((day, index) => addDaysToYmd(layout.weekStart, index) >= from &&
+    layout.days[day].some((session) => session.modality === "swim" && !session.held && session.setBy !== "swim_plan"));
+}
+
 /**
  * Whether a layout still holds what the athlete has stated since, for the days from `from`: accepting it and showing it as open both ask. Which days their runs are on and the days that have gone by are not held against it.
  * With the catalog, what they said they cannot do holds for the parts of its sessions too, from the day given at the earliest.

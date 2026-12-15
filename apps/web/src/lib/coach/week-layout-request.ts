@@ -24,10 +24,11 @@ import type { ReplyStore, StoredWeekProposal } from "./reply-store";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
 import { strengthLoadingOf } from "./strength-loading";
-import { swimPlanWeek, proposedSwimWeek, withSwimPlan } from "./swim-plan";
+import { currentSwimDraft, swimPlanWeek, proposedSwimWeek, usableLinkedSwim, withSwimPlan } from "./swim-plan";
+import { swimAskAnswered } from "./swim-ask";
 import { basisOf } from "./reply";
-import { COACH_SWIM_WRITER } from "./swim-block";
-import { acceptedLayoutOf, checkLayout, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
+import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
+import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
@@ -51,6 +52,7 @@ export type WeekRequestDeps = {
    * and asks again for one the athlete declined.
    */
   scheduled?: boolean;
+  scheduledSwim?: Pick<SwimPlanDeps, "previewSwim" | "swimAvailable">;
   /** The athlete asked for the week to be laid out once more after they accepted a layout of it: the accepted one does not stand, and the new one is a proposal beside it that replaces it only when they accept it. */
   again?: boolean;
 };
@@ -98,13 +100,20 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const week = head.skeleton.weeks.find((entry) => entry.weekStart === weekStart);
   if (!week || addDaysToYmd(weekStart, 6) < today || (deps.scheduled === true && today >= weekStart)) return { status: 200, body: { kind: "nothing_new" } };
   const basis = weekBasisOf(head);
+  const swimBasis = basisOf(head.id, state.intake);
+  const writable = deps.env["COACH_WRITE_WEEKS"] === "1";
   // What the week is and what became of what the season asked for it, from the plan as it stands: the coach is told it to explain the week, and the card keeps the week's kind with the event.
   const account = weekAccountOf(head, weekStart);
   const explain = account !== null && account.kind !== "build";
 
   let kept: StoredWeekProposal[];
+  const readSwim = () => deps.replies.swimProposals("1970-01-01T00:00:00Z", READ_LIMIT);
+  let proposed: Awaited<ReturnType<typeof readSwim>> | null;
   try {
-    kept = await deps.replies.weekProposals("1970-01-01T00:00:00Z", READ_LIMIT);
+    [kept, proposed] = await Promise.all([
+      deps.replies.weekProposals("1970-01-01T00:00:00Z", READ_LIMIT),
+      readSwim().catch(() => null),
+    ]);
   } catch {
     return { status: 503, body: { kind: "failed", code: "not_read" } };
   }
@@ -112,7 +121,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   // which cannot be decided on from the days and minutes it has.
   const catalog = sharedSeedCatalog();
   const injuryTriggers = avoidFromInjuries(activeInjuriesOf(exported.payload));
-  const unfit = kept.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis && (!entry.detail || !layoutFits(entry.layout, head, state.intake, today, catalog, injuryTriggers)));
+  const open = kept.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis);
+  if (!proposed && open.some((entry) => entry.swimProposalId)) return { status: 503, body: { kind: "failed", code: "not_read" } };
+  const unfit = open.filter((entry) => !entry.detail
+    || (entry.swimProposalId && !usableLinkedSwim(proposed?.find((swim) => swim.id === entry.swimProposalId), swimBasis, today))
+    || (writable && hasUnscheduledSwim(entry.layout, today))
+    || !layoutFits(entry.layout, head, state.intake, today, catalog, injuryTriggers));
   for (const entry of unfit) await deps.replies.decide(entry.id, "stale").catch(() => false);
   const live = kept.filter((entry) => !unfit.includes(entry));
   // A layout still open for a plan that has since moved is no layout for this one, and a declined one is asked for again by the button and not by a schedule. The week's layout is the one the athlete accepted.
@@ -134,7 +148,51 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     }
   }
   const raw = exported.payload;
-  const left = REQUEST_BUDGET_MS - (Date.now() - started);
+  const needsSwims = writable && !isExternallyProgrammed(state.intake, "swim");
+  let swimPlan = swimPlanWeek(raw, weekStart, today);
+  const pendingSwim = (entries: Awaited<ReturnType<typeof readSwim>>) => entries.filter((entry) =>
+    entry.status === "pending" && entry.plan !== null && entry.basis === swimBasis && currentSwimDraft(entry.plan, today)).at(-1);
+  const unanswered = (entries: Awaited<ReturnType<typeof readSwim>>) => {
+    const questions = entries.filter((entry) => entry.status === "pending" && entry.basis === swimBasis && entry.plan === null);
+    return questions.length ? swimAskAnswered(deps.replies, questions).then((answered) => !answered) : false;
+  };
+  let standingSwim = pendingSwim(proposed ?? []);
+  let layoutStarted = started;
+  if (!swimPlan && needsSwims) {
+    if (!proposed) return { status: 503, body: { kind: "failed", code: "not_read" } };
+    if (!standingSwim && await unanswered(proposed)) return { status: 200, body: { kind: "swim_questions" } };
+    if (!standingSwim && deps.scheduled && deps.scheduledSwim && (week.minutes.swim ?? 0) > 0) {
+      const swimStarted = Date.now();
+      const result = await swimPlanRequest({
+        ...deps.scheduledSwim, store: deps.store, replies: deps.replies, env: deps.env,
+        readExport: async () => ({ ok: true, payload: raw }),
+        scheduled: { weekStart, garminEndsOn },
+        ...(deps.timezone ? { timezone: deps.timezone } : {}),
+        ...(deps.ask ? { ask: deps.ask } : {}),
+      });
+      layoutStarted += Date.now() - swimStarted;
+      if (result.body.kind === "asked") return { status: 200, body: { kind: "swim_questions" } };
+      if (result.body.kind === "stopped" && result.body["reason"] === "not_shared") return result;
+      if (result.body.kind === "stopped" && result.body["reason"] === "externally_programmed") return { status: 200, body: { kind: "failed", code: "state_changed" } };
+      if (result.body.kind === "failed") return result;
+      if (result.body.kind === "refused" || result.body.kind === "not_set_up" || result.body.kind === "no_coach") {
+        return { status: 200, body: { kind: "failed", code: "swim_plan" } };
+      }
+      if (result.body.kind === "made" || result.body.kind === "already") {
+        proposed = await readSwim().catch(() => null);
+        standingSwim = pendingSwim(proposed ?? []);
+        if (!standingSwim && proposed && await unanswered(proposed)) return { status: 200, body: { kind: "swim_questions" } };
+        if (!standingSwim) return { status: 503, body: { kind: "failed", code: "swim_not_kept" } };
+      }
+    }
+  }
+  const proposedWeek = standingSwim?.plan ? proposedSwimWeek(standingSwim.plan, weekStart, today) : null;
+  const replacesRunning = standingSwim?.plan?.replaces?.poolM !== undefined;
+  const swimProposalId = standingSwim && (replacesRunning || (!swimPlan && proposedWeek)) ? standingSwim.id : undefined;
+  if (swimProposalId) swimPlan = proposedWeek;
+  const swimsMissing = needsSwims && !swimPlan;
+  const swimmingForLayout = swimsMissing ? { sessions: [] } : swimPlan;
+  const left = REQUEST_BUDGET_MS - (Date.now() - layoutStarted);
   if (left < MIN_PROPOSAL_MS) return { status: 200, body: { kind: "failed", code: "no_time" } };
 
   // The block the week is one of: the one under way, which the athlete accepted with an earlier week of it, or else the weeks of the one this week begins, for the coach to say what rises across.
@@ -170,20 +228,6 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const strengthBlockWeek = underWay ? blockPosition(underWay, weekStart)?.week ?? 1 : 1;
   const strengthLoading = externalPrograms.some((program) => program.modality === "strength") ? undefined
     : strengthLoadingOf(raw, catalog, week.kind, strengthBlockWeek);
-  // The swims of their own swimming plan, when an active one covers the week: the swimming module sets them, and the week is laid out around them. Failing that, or when the plan the coach proposed replaces the active one because it was written for
-  // another pool than the athlete swims in now, the swims of the plan the coach proposed for what it knows now and the athlete has not accepted yet: they are the week's swims, and accepting the week accepts the plan.
-  let swimPlan = swimPlanWeek(raw, weekStart, today);
-  let swimProposalId: string | undefined;
-  const proposed = await deps.replies.swimProposals("1970-01-01T00:00:00Z", READ_LIMIT).catch(() => []);
-  const standingSwim = proposed.filter((entry) => entry.status === "pending" && entry.plan !== null && entry.basis === basisOf(head.id, state.intake) && entry.plan.generator === COACH_SWIM_WRITER && entry.plan.start >= today).at(-1);
-  const proposedWeek = standingSwim?.plan ? proposedSwimWeek(standingSwim.plan, weekStart, today) : null;
-  // A plan that replaces the athlete's running one starts on a Monday after today, and the old one is finished when it is accepted: until then the week's swims are the coach's own, and the plan is accepted with the week all the same.
-  const replacesRunning = standingSwim?.plan?.replaces?.poolM !== undefined;
-  if (standingSwim && (replacesRunning || (!swimPlan && proposedWeek))) {
-    swimPlan = proposedWeek;
-    swimProposalId = standingSwim.id;
-  }
-
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   // What the record shows they last did of each movement, for loads in kilograms to be worked out from: the coach is given the most recent of the movements it may choose from, and the checks read the whole of it.
@@ -196,7 +240,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake), told: toldRunsInWeek(toldRunsOf(state.intake), weekStart) } } : {}),
       ...(otherExternalPrograms.length > 0 ? { externalPrograms: otherExternalPrograms } : {}),
-      ...(swimPlan ? { swimPlan } : {}),
+      ...(swimmingForLayout ? { swimPlan: swimmingForLayout } : {}),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart),
       usualSessions: usualSessionsOf(sessions, weekStart, { recordEnds: garminEndsOn }), soFar, lastWeek, conversation,
       recent: recentFacts(history, weekStart, today), ...(athlete.progress ? { progress: athlete.progress } : {}),
@@ -215,7 +259,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const judge = (text: string) => {
     const read = parseWeekLayout(text);
     if (!("draft" in read)) return { ok: false as const, code: "not_read" as const, reasons: read.errors };
-    const checked = checkLayout(withSwimPlan(read.draft, swimPlan), {
+    const checked = checkLayout(withSwimPlan(read.draft, swimmingForLayout), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
       ...(strengthLoading ? { strengthLoading } : {}),
@@ -241,7 +285,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       record(judged.reasons, 1);
       // The coach now and then writes what cannot be built (a movement that is not in the catalog, a load in a form the app does not take). It is asked once more with what was wrong, when the request has the time for a layout, and the answer is held to the same checks:
       // the app's calculated strength loads are applied the same way on both attempts. If the second try cannot be had or is no better, the first answer's outcome stands, and both calls are paid for.
-      const remaining = REQUEST_BUDGET_MS - (Date.now() - started);
+      const remaining = REQUEST_BUDGET_MS - (Date.now() - layoutStarted);
       if (remaining >= RETRY_MIN_MS) {
         try {
           result = await asked(retryTask(judged.reasons), remaining);
@@ -261,7 +305,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const { draft, checked } = judged;
     // The plan was read before the model was asked, and the athlete may have changed it, or turned sharing off, since: a layout of a week that is not the plan's now is paid for and not kept.
     const now = await deps.store.state();
-    if (!now || !now.shared || !now.roadmap || weekBasisOf(headOf(now.roadmap.roadmap)) !== basis) {
+    if (!now || !now.shared || !now.roadmap || weekBasisOf(headOf(now.roadmap.roadmap)) !== basis
+      || (deps.scheduled && writable && basisOf(head.id, now.intake) !== swimBasis)) {
       await deps.replies.keepCost(costUsd, "week").catch(() => undefined);
       return { status: 200, body: { kind: "failed", code: "state_changed" } };
     }
@@ -273,8 +318,10 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const done = doneBeforeOf(doneSoFar, weekStart, today);
     // The block is the one under way, or the one the coach wrote levers for with this week: what it said that cannot be read is left out, and never a reason to refuse the week.
     const block = underWay ?? (newBlock.length > 0 ? readBlock(draft.block, checked.layout, newBlock) : null);
+    const warnings = swimsMissing && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
+      ? [...checked.warnings, "Swims aren't scheduled."] : checked.warnings;
     const stored = await deps.replies.keepWeek({
-      layout: checked.layout, basis, warnings: checked.warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
+      layout: checked.layout, basis, warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
       ...(swimProposalId ? { swimProposalId } : {}),
       ...(account ? { why: keptWhyOf(account) } : {}),
       lastDone: lastDoneFor(lastDone, layoutSlugs(checked.layout), LAST_DONE_KEPT),

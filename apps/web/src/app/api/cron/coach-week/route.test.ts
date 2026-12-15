@@ -2,6 +2,8 @@
  * /api/cron/coach-week: rejects callers without the cron secret, fails without the personal account, and returns a status and a code only, as a failure when the week is not as it should be.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SwimPlanDeps } from "@/lib/coach/swim-plan-request";
+import type { preparePrivateSwimCourse as PreparePrivateSwimCourse } from "@/lib/swim/course-preview";
 
 const runScheduledWeek = vi.fn();
 const coachStore = vi.fn(() => ({ marker: "store" }));
@@ -13,6 +15,8 @@ const garminStore = vi.fn<(client: unknown, userId: string) => unknown>(() => ({
 const verifyOtp = vi.fn();
 const createSupabaseClient = vi.fn(() => ({ auth: { verifyOtp } }));
 const admin = { auth: { admin: { marker: "admin" } } };
+const privateSwimCourseAvailable = vi.fn();
+const preparePrivateSwimCourse = vi.fn<typeof PreparePrivateSwimCourse>();
 
 vi.mock("@/lib/supabase/server", () => ({ createAdmin: () => admin }));
 vi.mock("@/lib/coach/coach-store", () => ({ coachStore }));
@@ -23,6 +27,8 @@ vi.mock("@/lib/garmin/owner-sync", () => ({ syncOwnerGarmin }));
 vi.mock("@/lib/garmin/client", () => ({ createGarminClient }));
 vi.mock("@/lib/garmin/store", () => ({ garminStore }));
 vi.mock("@supabase/supabase-js", () => ({ createClient: createSupabaseClient }));
+vi.mock("@/lib/swim/course-capability", () => ({ privateSwimCourseAvailable }));
+vi.mock("@/lib/swim/course-preview", () => ({ preparePrivateSwimCourse }));
 
 const USER = "11111111-2222-3333-4444-555555555555";
 const call = async (headers: Record<string, string> = { authorization: "Bearer cron-secret" }) => {
@@ -43,6 +49,8 @@ describe("GET /api/cron/coach-week", () => {
     buildPersonalExport.mockReset();
     verifyOtp.mockReset();
     createSupabaseClient.mockClear();
+    privateSwimCourseAvailable.mockReset();
+    preparePrivateSwimCourse.mockReset();
   });
   afterEach(() => vi.unstubAllEnvs());
 
@@ -78,7 +86,7 @@ describe("GET /api/cron/coach-week", () => {
 
   it("returns a week that is as it should be as a success, whatever it made", async () => {
     vi.stubEnv("GARMIN_PERSONAL_USER_ID", USER);
-    for (const result of [{ ok: true, status: "nothing_new" }, { ok: true, status: "already" }, { ok: true, status: "stopped", code: "not_shared" }]) {
+    for (const result of [{ ok: true, status: "nothing_new" }, { ok: true, status: "already" }, { ok: true, status: "swim_questions" }, { ok: true, status: "stopped", code: "not_shared" }]) {
       runScheduledWeek.mockResolvedValue(result);
       expect(await call()).toEqual({ status: 200, body: result });
     }
@@ -94,7 +102,7 @@ describe("GET /api/cron/coach-week", () => {
         session: { admin: unknown; exchange: (hash: string) => Promise<unknown>; clientFor: (token: string) => unknown };
         freshen: () => Promise<unknown>;
         readExport: (session: { client: unknown; user: unknown }) => Promise<unknown>;
-        keeping: (session: { client: unknown; user: unknown }) => Promise<{ replies: unknown; timezone?: string }>;
+        keeping: (session: { client: unknown; user: unknown }) => Promise<{ replies: unknown; timezone?: string; swim: Required<Pick<SwimPlanDeps, "swimAvailable" | "previewSwim">> }>;
       };
     };
 
@@ -130,6 +138,20 @@ describe("GET /api/cron/coach-week", () => {
       expect(eq).toHaveBeenCalledWith("id", USER);
       expect(replyStore).toHaveBeenCalledWith(client, admin, USER);
       expect(keeping.timezone).toBe("Europe/Helsinki");
+    });
+
+    it("checks swim capability and previews the course with the same athlete session", async () => {
+      const deps = await wired();
+      const client = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) };
+      const session = { client, user: { id: USER } };
+      const { swim } = await deps.keeping(session);
+      privateSwimCourseAvailable.mockResolvedValue(true);
+      expect(await swim.swimAvailable()).toBe(true);
+      expect(privateSwimCourseAvailable).toHaveBeenCalledWith(client);
+      preparePrivateSwimCourse.mockRejectedValue(new Error("Synthetic preview failure"));
+      expect(await swim.previewSwim({ startDate: "2027-01-25", courseFile: "synthetic" })).toEqual({ ok: false, reason: "failed" });
+      expect(preparePrivateSwimCourse).toHaveBeenCalledWith(expect.any(FormData), session);
+      expect(preparePrivateSwimCourse.mock.calls[0]![0].get("startDate")).toBe("2027-01-25");
     });
 
     it("exchanges the sign-in with the public key, and gives a client that sends the token under the public key", async () => {

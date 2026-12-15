@@ -33,13 +33,17 @@ export type CourseActions = {
   archive?: SwimActions["archive"];
 };
 
+export function courseSwimPreview(previewCourse: CourseActions["preview"]): SwimActions["preview"] {
+  return async (form) => {
+    const { preview, ...rest } = await previewCourse(form);
+    return preview ? { ...rest, preview: { id: preview.id, course: preview.plan.course, weeks: preview.plan.weeks, overlaps: (preview.overlaps ?? []) as readonly { date: string; title: string }[] } } : rest;
+  };
+}
+
 /** The module's actions for a course, as the swims of a plan the coach wrote are previewed and written: the preview is the plan it would write and what is on the same days, and the import is the one the athlete's accept makes, which they have reviewed. */
 export function courseSwimActions(actions: CourseActions): SwimActions {
   return {
-    async preview(form): ReturnType<SwimActions["preview"]> {
-      const { preview, ...rest } = await actions.preview(form);
-      return preview ? { ...rest, preview: { id: preview.id, course: preview.plan.course, weeks: preview.plan.weeks, overlaps: (preview.overlaps ?? []) as readonly { date: string; title: string }[] } } : rest;
-    },
+    preview: courseSwimPreview(actions.preview),
     create(form) {
       form.set("reviewed", "on");
       return actions.import(form, String(form.get("previewId") ?? ""));
