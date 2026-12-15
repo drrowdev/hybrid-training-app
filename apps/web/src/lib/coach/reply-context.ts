@@ -1,0 +1,106 @@
+import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
+import type { AthleteSkeleton } from "./athlete-skeleton";
+import { activeBlock, underWayOf } from "./block";
+import type { Conversation } from "./conversation";
+import { coachSessionOf, doneDetailOf } from "./done-detail";
+import type { WatchRule } from "./garmin-modality";
+import { PLANNED, programDaysFromExport } from "./layout-lived";
+import { fusedSessionsWithSources } from "./load-fusion";
+import { progressForBrief } from "./modality-progress";
+import { DAYS } from "./plan-eval";
+import { recentCardioForReply } from "./recent-cardio";
+import type { StoredWeekProposal } from "./reply-store";
+import { swimPlanWeek } from "./swim-plan";
+import { scheduledTrainingOf } from "./training-summary";
+import { acceptedLayoutOf } from "./week-layout";
+import { weekAccountOf } from "./week-account";
+
+type Row = Record<string, unknown>;
+
+export function replyRecordAtExport(raw: Row): Row {
+  const cutoff = Date.parse(String(raw["exported_at"]));
+  const through = (table: unknown, ...stamps: string[]) => Array.isArray(table) ? table.filter((row: unknown) =>
+    row !== null && typeof row === "object" && stamps.every((key) => Date.parse(String((row as Row)[key])) <= cutoff)) : [];
+  return {
+    ...raw,
+    sessions: through(raw["sessions"], "performed_at", "completed_at"),
+    garmin_activities: through(raw["garmin_activities"], "started_at"),
+  };
+}
+
+export type ReplyHistory = {
+  layouts: readonly StoredWeekProposal[] | null;
+  conversation: Conversation | null;
+};
+
+/** Project the planner's evidence into chat, without sending exports or changing the planner's consent tiers. */
+export function replyContextOf(
+  raw: Row, today: string, roadmap: AcceptedRoadmap, athlete: AthleteSkeleton,
+  rules: readonly WatchRule[], history?: ReplyHistory,
+) {
+  const head = headOf(roadmap);
+  const current = mondayOfYmd(today);
+  const next = addDaysToYmd(current, 7);
+  const layouts = history?.layouts;
+  const workoutEvidence = recentCardioForReply(raw, today, rules);
+  const strengthAndHyrox = fusedSessionsWithSources(raw, rules)
+    .filter(({ day, session, modality }) => day >= workoutEvidence.training.from && day <= today
+      && session && (modality === "strength" || modality === "hyrox"))
+    .toSorted((a, b) => b.day.localeCompare(a.day))
+    .flatMap((source) => {
+      const modality = PLANNED[source.modality];
+      const detail = doneDetailOf(raw, source);
+      if (!modality || !detail?.exercises?.length) return [];
+      const { exercises } = coachSessionOf({ modality, minutes: source.minutes, detail });
+      const effort = source.session?.["session_rpe"];
+      const sessionRpe = typeof effort === "string" && effort.trim() !== "" ? Number(effort) : effort;
+      return [{ date: source.day, modality, exercises, ...(typeof sessionRpe === "number" && sessionRpe >= 0 && sessionRpe <= 10 ? { sessionRpe } : {}) }];
+    }).slice(0, 20);
+  const progress = athlete.progress && progressForBrief(athlete.progress);
+  const block = layouts && activeBlock(layouts, current, head.skeleton.weeks);
+  const weeks = [current, next].map((weekStart) => {
+    const accepted = layouts && acceptedLayoutOf(layouts, weekStart);
+    const account = weekAccountOf(head, weekStart);
+    return {
+      weekStart,
+      objective: account?.objective ?? null,
+      acceptedLayout: accepted ? {
+        days: DAYS.flatMap((day, index) => {
+          // The swim calendar below is authoritative for swims supplied by the swim module.
+          const sessions = accepted.layout.days[day].filter((session) => session.setBy !== "swim_plan");
+          return sessions.length ? [{ date: addDaysToYmd(weekStart, index), sessions }] : [];
+        }),
+        reasons: accepted.layout.reasons,
+      } : null,
+      upcomingSwims: swimPlanWeek(raw, weekStart, today)?.sessions ?? [],
+      programDays: programDaysFromExport(raw, weekStart),
+    };
+  });
+  return {
+    training: {
+      recentCardio: workoutEvidence.training,
+      strengthAndHyrox,
+      ...(progress?.training ? { liftProgress: progress.training } : {}),
+      programs: athlete.program.filter((program) => program.state !== "finished").slice(0, 8),
+      plannedWeeks: head.skeleton.weeks.filter((week) => week.weekStart === current || week.weekStart === next)
+        .map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes })),
+      plan: {
+        layoutHistoryAvailable: layouts != null,
+        weeks,
+        calendar: scheduledTrainingOf(raw, current, addDaysToYmd(next, 6)),
+        block: block ? underWayOf(block, current) : null,
+        phases: head.intents.map(({ role, from, until, objective, targets, longRide, longestSwimMetres }) => ({ role, from, until, objective, targets, longRide, longestSwimMetres })),
+        roadmap: head.skeleton.weeks.map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes })),
+        recentAcceptedDecisions: roadmap.revisions.filter((revision) => revision.because).slice(-5)
+          .map(({ at, because }) => ({ on: at.slice(0, 10), ...because })),
+      },
+      pastConversation: history?.conversation ?? null,
+    },
+    garmin: {
+      ...workoutEvidence.garmin,
+      weeklyVolume: athlete.history.slice(-12),
+      ...(progress?.garmin ? { progress: progress.garmin } : {}),
+    },
+  };
+}

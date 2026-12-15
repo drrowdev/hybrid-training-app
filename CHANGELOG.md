@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+### Coach
+- Coach chat uses your accepted plan, calendar, recent workouts, training trends and past check-ins when answering training questions.
+- When a swim plan ends, the Coach previews the next one before planning the upcoming week. If a new swim plan isn't available, the week doesn't list swims it can't add to your schedule.
+
 ### Data export
 - The data export is no longer cut off at 1000 rows per section. Sets, sessions, cardio logs and every other section now include all of your rows.
 - The export includes your Garmin activities and daily health once they are synced.

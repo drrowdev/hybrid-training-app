@@ -17,7 +17,9 @@ import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type 
 import { basisOf } from "./reply";
 import { longestSwimByWeek } from "./roadmap-candidate";
 import type { ReplyStore, StoredSwimPlan } from "./reply-store";
+import { swimAskAnswered } from "./swim-ask";
 import { BLOCK_REPEATS_SAYS, checkSwimBlock, COACH_SWIM_WRITER, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimBlockRetryTask, SWIM_BLOCK_SYSTEM, SWIM_BLOCK_TASK, type BlockCheck } from "./swim-block";
+import { currentSwimDraft } from "./swim-plan";
 import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, withProfileFacts, type SwimForm } from "./swim-choice";
 import { planMovedOf, planPoolM, planShapeOf, poolLabel, poolToPlanFor, recentSwimsFromExport, swimFromExport, YARD_POOL_M } from "./swim-facts";
 import { profileFactsOf, swimFactsBrief, swimProfileOfExport } from "./swim-profile-facts";
@@ -44,6 +46,7 @@ export type SwimPlanDeps = {
   ask?: NoteRequestDeps["ask"];
   freshen?: NoteRequestDeps["freshen"];
   timezone?: string;
+  scheduled?: { weekStart: string; garminEndsOn: string | null };
   /** Asks the swimming module for its own preview of a setup: nothing is written. */
   previewSwim: (form: SwimForm) => Promise<SwimPreviewed>;
   /** Whether the swimming module can write a plan from the coach's swims at all: absent where that is not in question. When it cannot, nothing is asked of the model. */
@@ -60,6 +63,8 @@ const MIN_PLAN_WEEKS = SWIM_WEEKS.min;
 /** The least time left for the coach to write the weeks of swims, and for it to write them again when the first answer cannot be used. */
 const MIN_BLOCK_MS = 40_000;
 const RETRY_BLOCK_MS = 60_000;
+/** Leaves the weekly layout its own budget within the 300-second scheduled route. */
+const SCHEDULED_SWIM_BUDGET_MS = 110_000;
 const askedBefore = (kept: readonly { ask: readonly string[] }[]): string[] => kept.filter((entry) => entry.ask.length > 0).at(-1)?.ask.slice() ?? [];
 /** The athlete's active plan the new one takes the place of: one that is over, or one that is running and was written for another pool (`poolM`, with its shape and the day it started). */
 type Replacing = { id: string; endedOn: string; poolM?: number; shape?: ReturnType<typeof planShapeOf>; startedOn?: string };
@@ -90,12 +95,15 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   if (!today) return { status: 200, body: { kind: "stopped", reason: "no_date" } };
 
   // A plan an earlier note moved past the week in progress is brought back to it before the swims are planned, so that the plan's first week is the week in progress.
-  const carried = await carriedToThisWeek({ store: deps.store, state, raw: exported.payload, today, readExport: deps.readExport, ...(deps.freshen ? { freshen: deps.freshen } : {}), ...(deps.timezone ? { timezone: deps.timezone } : {}) });
-  if (carried) state = carried;
+  if (!deps.scheduled) {
+    const carried = await carriedToThisWeek({ store: deps.store, state, raw: exported.payload, today, readExport: deps.readExport, ...(deps.freshen ? { freshen: deps.freshen } : {}), ...(deps.timezone ? { timezone: deps.timezone } : {}) });
+    if (carried) state = carried;
+  }
   if (!state.roadmap) return { status: 200, body: { kind: "stopped", reason: "no_roadmap" } };
 
   const head = headOf(state.roadmap.roadmap);
-  const start = swimStartOf(today);
+  const start = deps.scheduled?.weekStart ?? swimStartOf(today);
+  if (deps.scheduled && (start !== head.facts.start || start <= today)) return { status: 200, body: { kind: "failed", code: "state_changed" } };
   const weeks = head.skeleton.weeks.filter((week) => week.weekStart >= start);
   const maxWeeks = Math.min(SWIM_WEEKS.max, weeks.length);
   if (maxWeeks < MIN_PLAN_WEEKS) return { status: 200, body: { kind: "stopped", reason: "no_season" } };
@@ -111,7 +119,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const activePool = active ? planPoolM(active) : null;
   const movedOf = (pool: typeof statedPool, payload: Record<string, unknown>) => (active ? planMovedOf(active, { pool: pool?.basis === "stated" ? pool.poolM : null, profile: swimProfileOfExport(payload) }) : null);
   const moved = activePool !== null && movedOf(statedPool, exported.payload) !== null;
-  const replacing: Replacing | null = activeId && activeEnds ? (activeEnds < today ? { id: activeId, endedOn: activeEnds } : moved ? { id: activeId, endedOn: activeEnds, poolM: activePool, shape: planShapeOf(active!), startedOn: typeof active!["started_on"] === "string" ? (active!["started_on"] as string) : today } : null) : null;
+  const replacing: Replacing | null = activeId && activeEnds ? (activeEnds < (deps.scheduled ? start : today) ? { id: activeId, endedOn: activeEnds } : moved ? { id: activeId, endedOn: activeEnds, poolM: activePool, shape: planShapeOf(active!), startedOn: typeof active!["started_on"] === "string" ? (active!["started_on"] as string) : today } : null) : null;
   if (active && !replacing) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
 
   const basis = basisOf(head.id, state.intake);
@@ -123,14 +131,16 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   }
   // A plan whose first day has gone cannot be written (the module takes a start of today or later) and cannot be accepted: it is decided stale, so that it does not stand for a plan that can be. So is a plan the coach did not write the swims of: the plans kept before
   // the coach wrote them were made from facts the athlete had not been asked for, and are put again as the questions and the swims.
-  const unusable = (entry: (typeof kept)[number]): boolean => entry.status === "pending" && entry.plan !== null && (entry.plan.start < today || entry.plan.generator !== COACH_SWIM_WRITER);
+  const unusable = (entry: (typeof kept)[number]): boolean => entry.status === "pending" && entry.plan !== null && !currentSwimDraft(entry.plan, today);
   for (const entry of kept) if (unusable(entry)) await deps.replies.decide(entry.id, "stale").catch(() => false);
   const standing = kept.filter((entry) => entry.status === "pending" && entry.basis === basis && entry.plan !== null && !unusable(entry)).at(-1);
   if (standing) return { status: 200, body: { kind: "already", status: standing.status } };
+  const openQuestions = kept.filter((entry) => entry.basis === basis && entry.status === "pending" && entry.plan === null);
+  if (deps.scheduled && openQuestions.length && !await swimAskAnswered(deps.replies, openQuestions)) return { status: 200, body: { kind: "asked" } };
   // Where the swimming module cannot write a plan from the coach's swims, nothing is asked: it is said before the model is paid for.
   if (deps.swimAvailable && !(await deps.swimAvailable().catch(() => false))) return { status: 200, body: { kind: "stopped", reason: "not_available" } };
 
-  let garminEndsOn: string | null = null;
+  let garminEndsOn = deps.scheduled?.garminEndsOn ?? null;
   if (deps.freshen) {
     const fresh = await deps.freshen().catch((): { ok: false; code: string } => ({ ok: false, code: "error" }));
     if (fresh.ok) {
@@ -149,7 +159,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   if (replacing?.poolM !== undefined && movedOf(pool, raw) === null) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
   // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is said before anything is asked.
   if (Math.abs(poolM - YARD_POOL_M) < 0.15 || poolCourseOf(poolM) === null) return { status: 200, body: { kind: "stopped", reason: "yard_pool" } };
-  const left = REQUEST_BUDGET_MS - (Date.now() - started);
+  const remaining = () => (deps.scheduled ? SCHEDULED_SWIM_BUDGET_MS : REQUEST_BUDGET_MS) - (Date.now() - started);
+  const left = remaining();
   if (left < MIN_PROPOSAL_MS) return { status: 200, body: { kind: "failed", code: "no_time" } };
 
   const externalRuns = isExternallyProgrammed(state.intake, "run");
@@ -198,7 +209,6 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   let answered = 0;
   const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
   const asked = (call: Parameters<Ask>[0], timeLeft: number): Promise<CoachResult> => (deps.ask ?? askCoach)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, call, { ledger });
-  const remaining = (): number => REQUEST_BUDGET_MS - (Date.now() - started);
   // What the calls cost is counted as it is billed, and not from what comes back: an answer that was paid for and then refused has a cost and no result.
   const spent = (): number => Math.max(answered, billed);
   try {

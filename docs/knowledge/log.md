@@ -6914,3 +6914,21 @@ Coach-written strength sessions use the strength builder's standard working perc
 ## [2026-12-14] fix | Compare saved swim previews independent of key order
 
 The Coach compares a swimming preview independently of JSONB object-key order while retaining array order and changed-content checks. A linked weekly proposal can therefore be accepted when only the database's key order differs; genuinely changed previews remain stale. Already-stale proposals remain decided. See ADR 0096.
+
+## [2026-12-15] evidence | Rehearse the Coach's swim block handoff
+
+The synthetic rehearsal used fixed model replies and the application's scheduling, proposal, and acceptance logic. When the scheduled layout was made first after the last week of a swim block, the open layout disabled manual planning. It listed two swims but had no linked successor plan. Accepting it did not add either swim; replanning after acceptance could link the successor.
+
+A separate probe against a disposable migrated Postgres cluster exercised the real swim import and weekly schedule writes. When the proposal linked a successor, it finished the old block and saved six swim workouts and one strength session. With a schedule conflict on the strength date, the swim plan was saved before the week asked for confirmation. Confirming and retrying left one receipt for each write and no duplicates. Neither probe used a live account or the deployed model.
+
+## [2026-12-15] fix | Link the next swim block in Sunday's Coach draft
+
+The scheduled week now checks coverage of the week it will draft. It previews and links the successor through the athlete's own session and the same swimming preview used on request. Only acceptance writes to the calendar, and it cannot finish an expiring plan on its last usable day (DC-SW7). Open swim questions don't block replanning behind a weekly draft. With calendar writing enabled, weeks without a writable swim plan omit unscheduled swims, and an expired linked preview can be replanned. No change to swim progression, schema or RLS. See ADR 0096.
+
+## [2026-12-15] fix | Ground Coach chat in completed cardio
+
+The chat interpreter previously received counts, not workout distances or durations. It now receives recent completed cardio from the athlete's app logs and watch, with matched records counted once and missing metrics left unknown. Accepted week types and targets are labelled separately from actual workouts. The existing sharing gate and the Garmin and Strava boundaries still apply (DC-P4); advice still leaves plans and workout logs alone (DC-K4). The request regression covers the run follow-up and an app-only riding question. See [ADR 0102](../adr/0102-the-coach-answers-what-the-athlete-asks-it.md#recent-cardio-in-chat-2026-12-15).
+
+## [2026-12-15] fix | Ground recommendations in the athlete's plan and record
+
+Chat now uses the planner's evidence builders for phase and block context, accepted sessions, working sets and progress, along with calendar status and recent coaching context. Accepted prescriptions, logged training and past advice are distinguished so that old suggestions do not become training evidence. Existing sharing and acceptance boundaries are unchanged (DC-P4, DC-K4); no schema change. See [ADR 0102](../adr/0102-the-coach-answers-what-the-athlete-asks-it.md#context-for-recommendations-2026-12-15).

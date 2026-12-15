@@ -13,17 +13,21 @@ import { coachStore } from "@/lib/coach/coach-store";
 import { failureDetail, ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { replyStore } from "@/lib/coach/reply-store";
 import { runScheduledWeek } from "@/lib/coach/scheduled-week";
+import { courseSwimPreview, swimPreviewer } from "@/lib/coach/swim-writer";
 import { buildPersonalExport } from "@/lib/export/personal-export";
 import { garminClientFor } from "@/lib/garmin/relay";
 import { syncOwnerGarmin } from "@/lib/garmin/owner-sync";
 import { garminStore } from "@/lib/garmin/store";
 import { SUPABASE_GLOBAL_OPTIONS } from "@/lib/observability/logging";
 import { createAdmin } from "@/lib/supabase/server";
+import { privateSwimCourseAvailable } from "@/lib/swim/course-capability";
+import { preparePrivateSwimCourse } from "@/lib/swim/course-preview";
+import { swimActionFailure } from "@/lib/swim/server-context";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-/** A layout is one call of the model, which is given two minutes (`APP_CALL_TIMEOUT_MS`), as it is when the athlete asks for one. */
-export const maxDuration = 180;
+/** Makes room for a successor swim plan before laying out the week. */
+export const maxDuration = 300;
 
 const AUTH = { autoRefreshToken: false, persistSession: false };
 
@@ -63,7 +67,17 @@ export async function GET(req: Request): Promise<Response> {
     env: process.env,
     keeping: async (session) => {
       const { data: profile } = await session.client.from("profiles").select("timezone").eq("id", userId).maybeSingle();
-      return { replies: replyStore(session.client, admin, userId), ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}) };
+      return {
+        replies: replyStore(session.client, admin, userId),
+        ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}),
+        swim: {
+          swimAvailable: () => privateSwimCourseAvailable(session.client),
+          previewSwim: swimPreviewer({ preview: courseSwimPreview(async (form) => {
+            try { return { ok: true, preview: (await preparePrivateSwimCourse(form, session)).preview }; }
+            catch (error) { return swimActionFailure(error); }
+          }) }),
+        },
+      };
     },
   });
   console.info(JSON.stringify({ event: "coach_week", ...result }));

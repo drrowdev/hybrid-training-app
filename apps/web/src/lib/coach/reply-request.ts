@@ -27,11 +27,11 @@ import { injuryWritesOf } from "./injury-writes";
 import type { InjuryWriter } from "./injury-writer";
 import { swimFactsWritesOf } from "./swim-facts-tell";
 import type { SwimFactsWriter } from "./swim-facts-writer";
-import { layoutFits, weekBasisOf } from "./week-layout";
+import { hasUnscheduledSwim, layoutFits, weekBasisOf } from "./week-layout";
 import type { WeekWriteConfirm, WeekWriter } from "./week-write";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
 import { saveWorkout, type WorkoutWriter } from "./workout-save";
-import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
+import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
 import type { DayLabel } from "@/components/coach/coach-view";
 import type { Ask } from "./week-run";
 import { athleteSkeleton } from "./athlete-skeleton";
@@ -225,7 +225,14 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   // Whatever goes wrong in the reading, what the model was billed is kept: a reply paid for and then lost to an error has a cost and no result.
   let read: Awaited<ReturnType<typeof readReply>>;
   try {
-    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said: withProposalFeedback(priorRequest, said) ?? said, askRedraw, reviewGoals: retry !== null }) : await readReply({ raw: exported.payload, state, said, answering: grouped.length ? groupedQuestions.join("\n") : quote, ...(open ? { open } : {}), earlier, ask, askRedraw, reviewGoals: true, ...(retry && revision ? { revising: { request: priorRequest ?? null, changes: retry.tells } } : {}) });
+    const history = !formChanges && state.roadmap ? await Promise.all([
+      deps.replies.weekProposals("1970-01-01T00:00:00Z", 20, ["approved"]).catch(() => {
+        console.warn(JSON.stringify({ event: "coach_reply_layouts_unread" }));
+        return null;
+      }),
+      conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload)),
+    ]).then(([layouts, conversation]) => ({ layouts, conversation })) : undefined;
+    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said: withProposalFeedback(priorRequest, said) ?? said, askRedraw, reviewGoals: retry !== null }) : await readReply({ raw: exported.payload, state, said, answering: grouped.length ? groupedQuestions.join("\n") : quote, ...(open ? { open } : {}), earlier, ...(history ? { history } : {}), ask, askRedraw, reviewGoals: true, ...(retry && revision ? { revising: { request: priorRequest ?? null, changes: retry.tells } } : {}) });
   } catch {
     await deps.replies.keepCost(billed).catch(() => undefined);
     return reply(200, "failed", { code: "error" });
@@ -558,6 +565,7 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   if (deps.today && addDaysToYmd(proposal.weekStart, 6) < deps.today) return stale();
   // The days before today are not held against it: they were the coming days when it was laid out. What the athlete has stated since is: when it no longer fits, it is final as stale and the page says so in its own line.
   const from = deps.today ?? proposal.weekStart;
+  if (deps.weeks && hasUnscheduledSwim(proposal.layout, from)) return stale();
   // The injuries on their list are stated too, and not in what they told the coach: a list that cannot be read holds nothing against the layout, and what is written to the plan is held to the list again.
   const injuries = deps.readExport ? await deps.readExport().then((read) => (read.ok ? avoidFromInjuries(activeInjuriesOf(read.payload)) : []), () => []) : [];
   if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog(), injuries)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
@@ -599,6 +607,9 @@ async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   if (isExternallyProgrammed(state.intake, "swim") || !state.roadmap || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
   if (proposal.plan.generator !== COACH_SWIM_WRITER) return stale();
   if (deps.today && proposal.plan.start < deps.today) return stale();
+  if (deps.today && proposal.plan.replaces && proposal.plan.replaces.poolM === undefined && proposal.plan.replaces.endedOn >= deps.today) {
+    return reply(200, "blocked", { reason: "Accept the new plan after your current swim plan ends." });
+  }
   if (!deps.swims) return reply(503, "not_set_up");
   const written = await deps.swims.write({ proposalId: proposal.id, plan: proposal.plan });
   if (written.status === "off") return reply(503, "not_set_up");

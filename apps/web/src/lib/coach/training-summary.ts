@@ -189,19 +189,29 @@ function cardio(context: Context): CardioTrend[] {
   }).sort((a, b) => b.totalKm - a.totalKm);
 }
 
-function upcoming(context: Context): TrainingSummary["upcoming"] {
-  const table = (name: string) => rows.parse(context.raw[name] ?? []);
+export function scheduledTrainingOf(raw: Record<string, unknown>, from: string, through: string) {
+  const table = (name: string) => rows.parse(raw[name] ?? []);
   const blocks = table("training_blocks").filter((block) => block["status"] === "active" && block["deleted_at"] == null);
   const monday = new Map(blocks.map((block) => [text(block, "id"), mondayOfYmd(text(block, "started_on")!)]));
-  const horizon = addDaysToYmd(context.asOf, 14);
+  const excludedCompletions = new Set(table("sessions").filter(fromStrava).map((session) => text(session, "id")));
   return table("planned_sessions")
-    .filter((row) => monday.has(text(row, "block_id")) && row["role"] !== "rest" && row["completed_session_id"] == null && row["skipped_at"] == null)
+    .filter((row) => monday.has(text(row, "block_id")) && row["role"] !== "rest")
     .map((row) => ({
       date: addDaysToYmd(monday.get(text(row, "block_id"))!, (num(row, "week_index") ?? 0) * 7 + (num(row, "day_index") ?? 0)),
       kind: typeof row["session_modality"] === "string" ? (row["session_modality"] as string) : "unknown",
+      title: text(row, "title"),
+      status: row["completed_session_id"] != null
+        ? excludedCompletions.has(text(row, "completed_session_id")) ? "unknown" : "completed"
+        : row["skipped_at"] != null ? "skipped" : "scheduled",
     }))
-    .filter((entry) => entry.date >= context.asOf && entry.date <= horizon)
+    .filter((entry) => entry.date >= from && entry.date <= through)
     .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function upcoming(context: Context): TrainingSummary["upcoming"] {
+  return scheduledTrainingOf(context.raw, context.asOf, addDaysToYmd(context.asOf, 14))
+    .filter((entry) => entry.status === "scheduled")
+    .map(({ date, kind }) => ({ date, kind }));
 }
 
 /** The completed in-app sessions the coach summary counts: in the window and not linked to Strava. */

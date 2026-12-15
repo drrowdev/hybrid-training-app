@@ -12,6 +12,7 @@ import { commitmentsFromIntake, externalProgramsFromIntake, intakeToLedger, isEx
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CoachProviderError } from "./provider";
+import { replyContextOf, replyRecordAtExport, type ReplyHistory } from "./reply-context";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
@@ -299,7 +300,7 @@ export function withProposalFeedback(prior: string | null | undefined, latest: s
  * Once a week of the season is over its note carries the season forward first, and a change is not worked out until then: the words are still read, since a workout they did changes nothing in the season.
  * Blocked changes retain their tells so the request can be saved and reviewed after the note.
  */
-export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean; revising?: { request: string | null; changes: readonly Tell[] } }): Promise<ReplyRead> {
+export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; history?: ReplyHistory; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean; revising?: { request: string | null; changes: readonly Tell[] } }): Promise<ReplyRead> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
@@ -307,18 +308,21 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   if (!today) return { status: "stopped", reason: "no_date" };
 
   const externalRuns = isExternallyProgrammed(state.intake, "run");
-  const before = skeletonOf(raw, state.intake, { asOf: today, externalRuns });
+  const record = replyRecordAtExport(raw);
+  const before = skeletonOf(record, state.intake, { asOf: today, externalRuns });
   if (!before) return { status: "stopped", reason: "no_history" };
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const swimSessionGoal = swimSessionGoalFromIntake(state.intake);
+  const watchRules = watchRulesFromIntake(state.intake);
+  const evidence = replyContextOf(record, today, state.roadmap.roadmap, before, watchRules, input.history);
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: [], catalog: catalogLines(movementCatalog()),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: tellBrief(input.said, today, {
       events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
       notes: notesFromIntake(state.intake).map((note) => note.text),
-      commitments: commitmentsFromIntake(state.intake), classes: watchRulesFromIntake(state.intake).flatMap((rule) => rule.classes), externalPrograms: externalProgramsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
+      commitments: commitmentsFromIntake(state.intake), classes: watchRules.flatMap((rule) => rule.classes), externalPrograms: externalProgramsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
       ...(statedPoolOf(raw, state.intake) ? { pool: statedPoolOf(raw, state.intake)! } : {}),
       ...(swimSessionGoal ? { swimSessionGoalMetres: swimSessionGoal.metres } : {}),
       swim: swimFactsBrief(swimProfileOfExport(raw)), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
@@ -329,8 +333,8 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
         const index = activeInjuriesOf(raw).findIndex((injury) => injury.id === tell.id);
         return index < 0 ? [] : [{ ...tell, id: injuryRef(index) }];
       }),
-    }),
-  }, { granted: false });
+    }, evidence),
+  }, { granted: false, garmin: state.shared });
 
   let reply: Awaited<ReturnType<Ask>>;
   try {
