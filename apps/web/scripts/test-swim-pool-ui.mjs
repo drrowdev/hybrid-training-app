@@ -913,11 +913,14 @@ try {
     plugins: [{
       name: "synthetic-actions",
       setup(build) {
+        build.onResolve({ filter: /^(?:server-only|next\/headers)$/ }, args => ({
+          errors: [{ text: `Server-only import ${args.path} in browser fixture: ${args.importer}` }],
+        }));
         build.onResolve({ filter: /^@\/components\/cmd-k\/CommandPaletteProvider$/ }, args => ({ path: args.path, namespace: "test" }));
         build.onResolve({ filter: /^(?:\.\/PlanRedesign|@\/components\/plan\/PlanRedesign)$/ }, args =>
           args.importer.replaceAll("\\", "/").endsWith("/components/plan/ThisWeekRail.tsx")
             ? { path: "home-drawer", namespace: "test" } : undefined);
-        build.onResolve({ filter: /^@\/lib\/(?:sessions\/(?:actions|swap-actions|session-movement-actions|reorder-actions)|movements\/instructions)$/ },
+        build.onResolve({ filter: /^@\/lib\/(?:sessions\/(?:actions|swap-actions|session-movement-actions|reorder-actions|movement-history-actions)|movements\/instructions)$/ },
           args => ({ path: args.path, namespace: "test" }));
         build.onResolve({ filter: /^@\/lib\/planner\/actions$/ }, args => ({ path: args.path, namespace: "test" }));
         build.onResolve({ filter: /^@\/lib\/platform\/(?:actions|edit-context)$/ }, args => ({ path: args.path, namespace: "test" }));
@@ -934,6 +937,8 @@ try {
               ? "export const removeSessionMovementAction = () => { throw new Error('Unexpected removal'); };"
             : args.path === "@/lib/sessions/reorder-actions"
               ? "export const reorderSessionAccessories = () => { throw new Error('Unexpected reorder'); };"
+            : args.path === "@/lib/sessions/movement-history-actions"
+              ? "export const getMovementHistory = () => { throw new Error('Unexpected movement history read'); };"
             : args.path === "@/lib/planner/actions"
               ? "export const endBlock = form => window.endProgram(form); export const deleteBlock = form => window.deleteHistoryProgram(form); export const previewTrainingRestore = input => window.previewRestore(input); export const restoreBlock = (...args) => window.restoreBlock(...args); export const resumeBlock = (...args) => window.restoreBlock(...args); export const permanentlyDeleteBlock = () => { throw new Error('Unexpected deletion'); }; export const previewPlannedMove = () => { throw new Error('Unexpected move'); };"
             : args.path === "@/lib/sessions/planned-movement-actions"
@@ -957,7 +962,7 @@ try {
                   return result;
                 }`
             : args.path === "@/lib/sessions/swap-actions"
-              ? "export const loadSwapPrescription = id => window.loadOwnedPrescription(id); export const swapActiveMovement = form => { if (!window.swapOwnedMovement) throw new Error('Unexpected swap'); return window.swapOwnedMovement(form); };"
+              ? "export const loadSwapPrescription = id => window.loadOwnedPrescription(id); export const swapActiveMovement = form => { if (!window.swapOwnedMovement) throw new Error('Unexpected swap'); return window.swapOwnedMovement(form); }; export const retargetCompletedMovement = () => { throw new Error('Unexpected completed movement retarget'); };"
             : args.path === "@/lib/movements/instructions"
               ? "export const getMovementInstructions = async () => null;"
             : args.path === "home-drawer"

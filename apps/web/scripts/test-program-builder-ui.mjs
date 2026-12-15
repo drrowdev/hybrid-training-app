@@ -308,7 +308,7 @@ try {
   const mixed = await page.evaluate(() => window.compiled(3, 5));
   assert.equal(mixed.length, 6, "Three rounds means three run/station pairs");
   assert.deepEqual(mixed.filter(item => item.movementSlug === "run-easy-z2").map(item => item.distanceM.min), [700, 700, 700]);
-  for (const [week, dose, kg] of [[0, "4 × 5", "75 kg"], [3, "3 × 5", "72.5 kg"], [5, "1 × 3", "90 kg"]]) {
+  for (const [week, dose, kg] of [[0, "4 × 5", "75 kg"], [3, "3 × 5", "72.5 kg"], [5, "90% 1RM × 3+", "90 kg"]]) {
     await page.evaluate(week => window.showToday(week), week);
     await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
     const bench = page.getByTestId("today-hero-preview").locator("li").filter({ has: page.getByText("Bench press", { exact: true }) });
