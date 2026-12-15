@@ -107,6 +107,8 @@ const round5 = (value: number) => Math.round(value / 5) * 5;
 const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum + minutes[key], 0);
 const zero = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
 const filled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(Math.max(0, minutes[key] ?? 0))])) as ModalityMinutes;
+/** The athlete's own weeks as a rise is taken from them: rounded down to five, so that a week held to a rise from them is never more than the checks' rise from the minutes they really did. */
+const settled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, Math.floor(Math.max(0, minutes[key] ?? 0) / 5) * 5])) as ModalityMinutes;
 const MAX_TARGET_MINUTES = 3000;
 const MAX_SWIM_SESSION_METRES = 50_000;
 
@@ -251,7 +253,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   const cap = facts.maxWeeklyMinutes ?? Infinity;
   const limit = facts.maxLongRideMinutes ?? Infinity;
   const baseline = baselineFrom(facts.recent);
-  const sequence: ModalityMinutes[] = facts.recent.map(filled);
+  const sequence: ModalityMinutes[] = facts.recent.map(settled);
   const reconciled: Reconciliation[] = [];
   const weeks: SkeletonWeek[] = [];
   // The athlete's typical week with what is held in it, as big as their weeks show and only mixed differently.
