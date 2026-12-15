@@ -198,7 +198,9 @@ const focusChanges = (earlier: RoadmapFacts, later: RoadmapFacts): string[] =>
 const externalOwnershipChanges = (earlier: RoadmapFacts, later: RoadmapFacts): string[] => {
   const before = new Set((earlier.externalPrograms ?? []).map((program) => program.modality));
   const after = new Set((later.externalPrograms ?? []).map((program) => program.modality));
-  return MODALITIES.flatMap((modality) => before.has(modality) === after.has(modality) ? [] : [`${SPORT[modality]} is ${after.has(modality) ? "now programmed elsewhere" : "no longer programmed elsewhere"}`]);
+  // A season kept before it recorded who sets a sport held what someone else sets in every week and recorded nothing more, so a sport it held was already set elsewhere: the athlete saying so now is not a change.
+  const heldThen = (modality: (typeof MODALITIES)[number]) => earlier.externalPrograms === undefined && (earlier.held?.[modality] ?? 0) > 0;
+  return MODALITIES.flatMap((modality) => before.has(modality) === after.has(modality) || (after.has(modality) && heldThen(modality)) ? [] : [`${SPORT[modality]} is ${after.has(modality) ? "now programmed elsewhere" : "no longer programmed elsewhere"}`]);
 };
 
 /**
@@ -280,7 +282,7 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
   if (revising.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${revising.base}, the roadmap is at ${head.id}`] };
   // A revision made weeks into the plan carries on from the week the athlete last lived, as a rebase does.
   const facts = revising.facts.start > head.facts.start ? carriedFacts(revising.facts) : revising.facts;
-  const errors = checkCandidate(revising.candidate, facts);
+  const errors = checkCandidate(revising.candidate, facts, head.intents);
   if (errors.length > 0) return { committed: false, reason: "failed", detail: errors };
   const { skeleton: plain, reconciled } = reconcileCandidate(revising.candidate, facts);
   const { doses, dropped } = readDoses(revising.candidate.doses, facts);
@@ -318,7 +320,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   if (phases.length === 0) return { committed: false, reason: "failed", detail: [`every phase of the proposal is over by ${change.facts.start}`] };
   const facts = carriedFacts(change.facts);
   const candidate: RoadmapCandidate = { id: head.cause.ref, phases };
-  const errors = checkCandidate(candidate, facts);
+  const errors = checkCandidate(candidate, facts, head.intents);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
   // The weeks are the proposal worked out from where the athlete is, which is the last week they lived.
   const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts);

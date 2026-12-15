@@ -151,8 +151,9 @@ export function longestSwimByWeek(
 
 const racedDates = (events: readonly TrainingEvent[]) => [...new Set(events.filter((event) => event.priority !== "C").map((event) => event.date))].sort();
 
-/** What is wrong with a candidate as a plan from the start to the last event, in words. Empty when it is one. Never depends on what it says of itself. */
-export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[] {
+/** What is wrong with a candidate as a plan from the start to the last event, in words. Empty when it is one. Never depends on what it says of itself.
+ * `accepted` is the phases the athlete accepted before: a rule that arrived after they were accepted (who sets a sport, the swim workout totals) is asked of what the coach writes now, so a fault such a phase already had is not held against it. */
+export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted: readonly PhaseIntent[] = []): string[] {
   const errors: string[] = [];
   const races = racedDates(facts.events);
   const lastRace = races.at(-1);
@@ -161,6 +162,21 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[
   const phases = (candidate as RoadmapCandidate).phases;
   const external = new Set((facts.externalPrograms ?? []).map((program) => program.modality));
   const needsSwimProgression = hasSwimProgression(facts);
+  const earlier = new Map(accepted.map((entry) => [entry.id, entry]));
+  // A phase the coach has written over is written now: only one still as it was accepted keeps the faults it was accepted with. What a sport set elsewhere leaves out of a phase is not a difference.
+  const asAccepted = (phase: PhaseIntent, before: PhaseIntent): boolean => {
+    const shape = (entry: PhaseIntent) => JSON.stringify([
+      entry.role, entry.until, entry.objective, entry.basis,
+      Object.entries(entry.targets ?? {}).filter(([key]) => !external.has(key as keyof ModalityMinutes)).sort(([a], [b]) => a.localeCompare(b)),
+      (entry.protect ?? []).filter((key) => !external.has(key)).sort(),
+      external.has("bike") ? null : entry.longRide ?? null, external.has("swim") ? null : entry.longestSwimMetres ?? null,
+    ]);
+    return shape(phase) === shape(before);
+  };
+  const had = (phase: PhaseIntent, fault: (before: PhaseIntent) => boolean): boolean => {
+    const before = earlier.get(phase.id);
+    return before !== undefined && asAccepted(phase, before) && fault(before);
+  };
   const ids = new Set<string>();
   phases.forEach((phase, index) => {
     const at = `Phase ${index + 1}`;
@@ -176,15 +192,15 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts): string[
     if (index < phases.length - 1 && weekday(phase.until) !== 0) errors.push(`${at} does not end on a Sunday.`);
     for (const [key, value] of Object.entries(phase.targets ?? {})) {
       if (!MODALITIES.includes(key as never) || typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_TARGET_MINUTES) errors.push(`${at} has a target for ${key} that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
-      else if (external.has(key as keyof ModalityMinutes)) errors.push(`${at} targets ${key}, which the athlete has assigned elsewhere.`);
+      else if (external.has(key as keyof ModalityMinutes) && !had(phase, (before) => before.targets?.[key as keyof ModalityMinutes] !== undefined)) errors.push(`${at} targets ${key}, which the athlete has assigned elsewhere.`);
     }
     if (phase.protect !== undefined && (!Array.isArray(phase.protect) || phase.protect.some((key) => !MODALITIES.includes(key)))) errors.push(`${at} protects something that is not one of ${MODALITIES.join(", ")}.`);
-    else if (phase.protect?.some((key) => external.has(key))) errors.push(`${at} protects a modality the athlete has assigned elsewhere.`);
+    else if (phase.protect?.some((key) => external.has(key) && !had(phase, (before) => before.protect?.includes(key) === true))) errors.push(`${at} protects a modality the athlete has assigned elsewhere.`);
     if (phase.longRide !== undefined && (typeof phase.longRide !== "number" || !Number.isFinite(phase.longRide) || phase.longRide < 0 || phase.longRide > MAX_TARGET_MINUTES)) errors.push(`${at} has a long ride that is not between 0 and ${MAX_TARGET_MINUTES} minutes.`);
-    else if (phase.longRide !== undefined && external.has("bike")) errors.push(`${at} gives a long-ride target for cycling, which the athlete has assigned elsewhere.`);
+    else if (phase.longRide !== undefined && external.has("bike") && !had(phase, (before) => before.longRide !== undefined)) errors.push(`${at} gives a long-ride target for cycling, which the athlete has assigned elsewhere.`);
     if (phase.longestSwimMetres !== undefined && (typeof phase.longestSwimMetres !== "number" || !Number.isFinite(phase.longestSwimMetres) || phase.longestSwimMetres < 0 || phase.longestSwimMetres > MAX_SWIM_SESSION_METRES)) errors.push(`${at} has a longest-swim workout total that is not between 0 and ${MAX_SWIM_SESSION_METRES} metres.`);
-    else if (phase.longestSwimMetres !== undefined && external.has("swim")) errors.push(`${at} gives a swim distance target, which the athlete has assigned elsewhere.`);
-    else if (needsSwimProgression && phase.longestSwimMetres === undefined) errors.push(`${at} does not give the total distance of its longest swim workout.`);
+    else if (phase.longestSwimMetres !== undefined && external.has("swim") && !had(phase, (before) => before.longestSwimMetres !== undefined)) errors.push(`${at} gives a swim distance target, which the athlete has assigned elsewhere.`);
+    else if (needsSwimProgression && phase.longestSwimMetres === undefined && !had(phase, (before) => before.longestSwimMetres === undefined)) errors.push(`${at} does not give the total distance of its longest swim workout.`);
   });
   if (errors.length > 0) return errors;
   if (phases[0]!.from !== facts.start) errors.push(`The plan starts ${facts.start}, the first phase ${phases[0]!.from}.`);
@@ -250,6 +266,8 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   const weekCount = weeksBetween(facts.start, mondayOf(lastRace)) + 1;
   const held = filled(facts.held ?? {});
   const heldKeys = MODALITIES.filter((key) => held[key] > 0);
+  // What someone else sets is held at its volume and not stepped towards a target: a season kept before that was recorded may still carry one.
+  const external = new Set((facts.externalPrograms ?? []).map((program) => program.modality));
   const cap = facts.maxWeeklyMinutes ?? Infinity;
   const limit = facts.maxLongRideMinutes ?? Infinity;
   const baseline = baselineFrom(facts.recent);
@@ -269,7 +287,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   for (const phase of candidate.phases) {
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
     const from = { ...level };
-    const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
+    const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).filter(([key]) => !external.has(key as keyof ModalityMinutes)).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
     target.mobility = Math.min(target.mobility, classRoom);
     const easier = phase.role === "deload" || phase.role === "taper" || phase.role === "recovery";
     inPhase.forEach((weekStart, step) => {
@@ -295,7 +313,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       for (const key of MODALITIES) minutes[key] = fitted[key];
       for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], held[key])) note(key, Math.max(ramped[key], held[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");
       let longRide: number | undefined;
-      if (phase.longRide !== undefined && minutes.bike > 0) {
+      if (phase.longRide !== undefined && minutes.bike > 0 && !external.has("bike")) {
         const start = previousLong ?? longRideRoom(minutes.bike, facts.longRideShare);
         const wanted = round5(start + ((phase.longRide - start) * (step + 1)) / inPhase.length);
         longRide = Math.max(0, Math.min(wanted, limit, longRideRoom(minutes.bike, facts.longRideShare)));
