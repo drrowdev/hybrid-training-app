@@ -102,7 +102,7 @@ jobs:
           TESTED_SHA: ${{ github.event.pull_request.head.sha }}
         run: pnpm --filter @hta/db exec node integration-tests/swim-import-storage.mjs
   pool-storage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
       postgres:
