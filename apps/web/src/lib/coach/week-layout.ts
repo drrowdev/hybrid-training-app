@@ -564,9 +564,10 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
         if (!target || part.role !== "main" || part.reps === undefined || part.seconds || part.metres) continue;
         const proposedKg = loadKg(part.load);
         if (proposedKg !== null && proposedKg < target.kg && part.notes) continue;
-        const basis = `${percent}% of your saved ${target.oneRmKg} kg 1RM.`;
+        // What the coach wrote of the effort in another form than a weight, such as reps in reserve, is not lost when the saved 1RM's load takes the place of it.
+        const effort = part.load !== undefined && proposedKg === null ? `${part.load}.` : undefined;
         part.load = `${target.kg} kg`;
-        part.notes = part.notes ? clip(`${basis} ${part.notes}`, PART_NOTE_CHARS) : basis;
+        part.notes = clip([`${percent}% of your saved ${target.oneRmKg} kg 1RM.`, effort, part.notes].filter((text) => text !== undefined && text !== "").join(" "), PART_NOTE_CHARS);
         anchored.add(part);
       }
     }

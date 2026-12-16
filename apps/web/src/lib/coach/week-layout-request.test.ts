@@ -1206,6 +1206,25 @@ describe("what each session of the layout is", () => {
     expect(unanchored.item.warnings).toContainEqual(expect.stringMatching(/50 kg is my guess/));
   });
 
+  it("keeps what the coach wrote of the effort when the saved 1RM's load takes the place of a load that is not a weight, and sets from the saved 1RM what it left out or gave as a weight", async () => {
+    const maxes = [{ movement: { slug: "ohp-seated" }, one_rm_kg: 90, tm_percent: 80 }, { movement: { slug: "bench-press-flat" }, one_rm_kg: 100, tm_percent: 80 }];
+    const loading = async (slug: string, load: string | undefined, notes?: string) => {
+      const reply = async () => result(week([move(slug, "", { role: "main", sets: 3, load, ...(notes ? { notes } : {}) }), ...usual.filter((entry) => entry.slug !== slug && entry.slug !== "bench-press-flat").slice(0, 2)]));
+      const context = await setup({ export: { ...exported, training_maxes: maxes }, reply });
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      return itemOf(context.tables).layout.days.Mon[0]?.parts?.[0];
+    };
+    for (const [slug, oneRm, kg] of [["ohp-seated", 90, 67.5], ["bench-press-flat", 100, 75]] as const) {
+      const basis = `75% of your saved ${oneRm} kg 1RM.`;
+      expect(await loading(slug, undefined), slug).toMatchObject({ load: `${kg} kg`, notes: basis });
+      expect(await loading(slug, "50 kg"), slug).toMatchObject({ load: `${kg} kg`, notes: basis });
+      expect(await loading(slug, "RIR 3"), slug).toMatchObject({ load: `${kg} kg`, notes: `${basis} RIR 3.` });
+      expect(await loading(slug, "RIR 3", "Use a lighter triple."), slug).toMatchObject({ load: `${kg} kg`, notes: `${basis} RIR 3. Use a lighter triple.` });
+      // A lower weight with its reason is the coach's and stays.
+      expect(await loading(slug, "60 kg", "Your last sets were close to a max."), slug).toMatchObject({ load: "60 kg", notes: "Your last sets were close to a max." });
+    }
+  });
+
   it("refuses a strength session with no exercises, a swim with no steps and a movement that is not in the catalog, and counts what was paid; the same layout with its detail is made", async () => {
     const refusals: [string, string][] = [
       ["no exercises", answer({ Mon: [{ modality: "strength", title: "Strength session", minutes: 60, intensity: "moderate" }] })],
