@@ -970,6 +970,15 @@ describe("what comes of the model's answer", () => {
       expect(context.calls[1]!.task).toContain("back-squat-high-bar");
       expect(context.calls[1]!.task).not.toContain("zebra");
     });
+
+    it("tells the coach which load was wrong and which forms are taken, and keeps the week when the second answer is right", async () => {
+      const lifting = (load: string) => answer({ Mon: [{ modality: "strength", title: "Squats", minutes: 60, intensity: "moderate", parts: [{ kind: "movement", slug: "back-squat-high-bar", role: "accessory", sets: 4, reps: "5", load, restSeconds: 150 }] }] });
+      let asked = 0;
+      const context = await setup({ reply: async () => result(lifting(++asked === 1 ? "Light" : "RIR 2"), 0.05) });
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(context.calls).toHaveLength(2);
+      expect(context.calls[1]!.task).toContain('back-squat-high-bar: "Light" is not a load: write "80 kg" or "RIR 2", or leave it out');
+    });
   });
 
   it("is paid for and not kept when the plan changed while the coach was asked", async () => {

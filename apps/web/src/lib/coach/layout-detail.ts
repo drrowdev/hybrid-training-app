@@ -17,6 +17,8 @@ const RANGE = /^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?(?:\s*\/\s*(?:side|le
 const ROLES = ["warmup", "main", "accessory", "tendon"] as const;
 const INTENSITIES = ["z2", "threshold", "vo2", "alactic"] as const;
 const EFFORTS = ["easy", "steady", "hard", "recovery"] as const;
+const WHOLE_OR_RANGE = "a number from 1 or a range such as 8-10";
+const LOAD_FORMS = 'write "80 kg" or "RIR 2"';
 
 /** A slug as a name to read, for a movement the catalog does not name. */
 export function readableSlug(slug: string): string {
@@ -54,49 +56,68 @@ const count = (value: unknown): number | string | null => {
   return typeof value === "string" && value.trim().length <= 12 && RANGE.test(value.trim()) && Number.parseFloat(value.trim()) >= 1 ? value.trim() : null;
 };
 
-function movementOf(raw: unknown, needSets: boolean): PartMovement | null {
-  if (!isRow(raw) || typeof raw["slug"] !== "string" || !SLUG.test(raw["slug"])) return null;
+/** A movement of a part, or what is wrong with it in a few words, so that the next answer can be written right. What it takes is what it always took. */
+function movementOf(raw: unknown, needSets: boolean): PartMovement | string {
+  if (!isRow(raw)) return "is not an object";
+  if (typeof raw["slug"] !== "string" || !SLUG.test(raw["slug"])) return "has no catalog slug";
   const out: PartMovement = { slug: raw["slug"] };
-  if (!absent(raw["sets"])) { const sets = count(raw["sets"]); if (sets === null) return null; out.sets = sets; }
-  else if (needSets) return null;
-  if (!absent(raw["reps"])) { const reps = count(raw["reps"]); if (reps === null) return null; out.reps = reps; }
-  if (!absent(raw["seconds"])) { const seconds = amount(raw["seconds"], 36_000); if (seconds === null) return null; if (seconds > 0) out.seconds = seconds; }
-  if (!absent(raw["metres"])) { const metres = amount(raw["metres"], 100_000); if (metres === null) return null; if (metres > 0) out.metres = metres; }
-  if (out.reps === undefined && out.seconds === undefined && out.metres === undefined) return null;
-  if (!absent(raw["load"])) { if (typeof raw["load"] !== "string" || raw["load"].length > 24) return null; if (raw["load"].trim() !== "") out.load = raw["load"].trim(); }
-  if (!absent(raw["restSeconds"])) { const rest = amount(raw["restSeconds"], 3600); if (rest === null || !Number.isInteger(rest)) return null; out.restSeconds = rest; }
-  if (!absent(raw["role"])) { if (!(ROLES as readonly unknown[]).includes(raw["role"])) return null; out.role = raw["role"] as (typeof ROLES)[number]; }
-  if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return null; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), PART_NOTE_CHARS); }
+  if (!absent(raw["sets"])) { const sets = count(raw["sets"]); if (sets === null) return `sets is not ${WHOLE_OR_RANGE}`; out.sets = sets; }
+  else if (needSets) return "has no sets";
+  if (!absent(raw["reps"])) { const reps = count(raw["reps"]); if (reps === null) return `reps is not ${WHOLE_OR_RANGE}`; out.reps = reps; }
+  if (!absent(raw["seconds"])) { const seconds = amount(raw["seconds"], 36_000); if (seconds === null) return "seconds is not a number from 0 to 36000"; if (seconds > 0) out.seconds = seconds; }
+  if (!absent(raw["metres"])) { const metres = amount(raw["metres"], 100_000); if (metres === null) return "metres is not a number from 0 to 100000"; if (metres > 0) out.metres = metres; }
+  if (out.reps === undefined && out.seconds === undefined && out.metres === undefined) return "has none of reps, seconds or metres";
+  if (!absent(raw["load"])) {
+    if (typeof raw["load"] !== "string") return `load is not text: ${LOAD_FORMS}`;
+    if (raw["load"].length > 24) return `load "${clip(raw["load"], 20)}…" is over 24 characters: ${LOAD_FORMS}; words go in notes`;
+    if (raw["load"].trim() !== "") out.load = raw["load"].trim();
+  }
+  if (!absent(raw["restSeconds"])) { const rest = amount(raw["restSeconds"], 3600); if (rest === null || !Number.isInteger(rest)) return "restSeconds is not a whole number from 0 to 3600"; out.restSeconds = rest; }
+  if (!absent(raw["role"])) { if (!(ROLES as readonly unknown[]).includes(raw["role"])) return `role is not one of ${ROLES.join(", ")}`; out.role = raw["role"] as (typeof ROLES)[number]; }
+  if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return "notes is not text"; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), PART_NOTE_CHARS); }
   return out;
 }
 
-function intervalOf(raw: unknown): PartInterval | null {
-  if (!isRow(raw) || typeof raw["label"] !== "string" || raw["label"].trim() === "" || !(EFFORTS as readonly unknown[]).includes(raw["effort"])) return null;
+function intervalOf(raw: unknown): PartInterval | string {
+  if (!isRow(raw) || typeof raw["label"] !== "string" || raw["label"].trim() === "") return "has no label";
+  if (!(EFFORTS as readonly unknown[]).includes(raw["effort"])) return `effort is not one of ${EFFORTS.join(", ")}`;
   const out: PartInterval = { label: clip(raw["label"].trim(), NAME_CHARS), effort: raw["effort"] as PartInterval["effort"] };
-  if (!absent(raw["seconds"])) { const seconds = amount(raw["seconds"], 36_000); if (seconds === null) return null; if (seconds > 0) out.seconds = seconds; }
-  if (!absent(raw["metres"])) { const metres = amount(raw["metres"], 100_000); if (metres === null) return null; if (metres > 0) out.metres = metres; }
-  return out.seconds === undefined && out.metres === undefined ? null : out;
+  if (!absent(raw["seconds"])) { const seconds = amount(raw["seconds"], 36_000); if (seconds === null) return "seconds is not a number from 0 to 36000"; if (seconds > 0) out.seconds = seconds; }
+  if (!absent(raw["metres"])) { const metres = amount(raw["metres"], 100_000); if (metres === null) return "metres is not a number from 0 to 100000"; if (metres > 0) out.metres = metres; }
+  return out.seconds === undefined && out.metres === undefined ? "has neither seconds nor metres" : out;
 }
 
-function partOf(raw: unknown): CoachPart | null {
-  if (!isRow(raw)) return null;
-  if (raw["kind"] === "movement") { const movement = movementOf(raw, true); return movement ? { kind: "movement", ...movement } : null; }
+/** The first thing wrong with a list of entries read by `read`, with which entry it is in. */
+const firstProblem = <T>(entries: readonly (T | string)[], name: string): string | null => {
+  const at = entries.findIndex((entry) => typeof entry === "string");
+  return at < 0 ? null : `${name} ${at + 1} ${entries[at] as string}`;
+};
+
+function partOf(raw: unknown): CoachPart | string {
+  if (!isRow(raw)) return "is not an object";
+  if (raw["kind"] === "movement") { const movement = movementOf(raw, true); return typeof movement === "string" ? movement : { kind: "movement", ...movement }; }
   if (raw["kind"] === "circuit") {
     const rounds = raw["rounds"];
-    if (typeof raw["name"] !== "string" || raw["name"].trim() === "" || typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 1 || rounds > 20 || !Array.isArray(raw["movements"]) || raw["movements"].length === 0) return null;
+    if (typeof raw["name"] !== "string" || raw["name"].trim() === "") return "circuit has no name";
+    if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 1 || rounds > 20) return "rounds is not a whole number from 1 to 20";
+    if (!Array.isArray(raw["movements"]) || raw["movements"].length === 0) return "movements is not a list with a movement in it";
     const movements = raw["movements"].map((station) => movementOf(station, false));
-    return movements.every((station): station is PartMovement => station !== null) ? { kind: "circuit", name: clip(raw["name"].trim(), NAME_CHARS), rounds, movements } : null;
+    const problem = firstProblem(movements, "movement");
+    return problem ?? { kind: "circuit", name: clip(raw["name"].trim(), NAME_CHARS), rounds, movements: movements as PartMovement[] };
   }
   if (raw["kind"] === "cardio") {
-    if (typeof raw["slug"] !== "string" || !SLUG.test(raw["slug"]) || !(INTENSITIES as readonly unknown[]).includes(raw["intensity"]) || !Array.isArray(raw["intervals"]) || raw["intervals"].length === 0 || raw["intervals"].length > 20) return null;
+    if (typeof raw["slug"] !== "string" || !SLUG.test(raw["slug"])) return "has no catalog slug";
+    if (!(INTENSITIES as readonly unknown[]).includes(raw["intensity"])) return `intensity is not one of ${INTENSITIES.join(", ")}`;
+    if (!Array.isArray(raw["intervals"]) || raw["intervals"].length === 0 || raw["intervals"].length > 20) return "intervals is not a list of 1 to 20";
     const intervals = raw["intervals"].map(intervalOf);
-    if (!intervals.every((interval): interval is PartInterval => interval !== null)) return null;
-    const out: CoachPart = { kind: "cardio", slug: raw["slug"], intensity: raw["intensity"] as "z2", intervals };
-    if (!absent(raw["repeats"])) { if (typeof raw["repeats"] !== "number" || !Number.isInteger(raw["repeats"]) || raw["repeats"] < 1 || raw["repeats"] > 50) return null; out.repeats = raw["repeats"]; }
-    if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return null; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), PART_NOTE_CHARS); }
+    const problem = firstProblem(intervals, "interval");
+    if (problem) return problem;
+    const out: CoachPart = { kind: "cardio", slug: raw["slug"], intensity: raw["intensity"] as "z2", intervals: intervals as PartInterval[] };
+    if (!absent(raw["repeats"])) { if (typeof raw["repeats"] !== "number" || !Number.isInteger(raw["repeats"]) || raw["repeats"] < 1 || raw["repeats"] > 50) return "repeats is not a whole number from 1 to 50"; out.repeats = raw["repeats"]; }
+    if (!absent(raw["notes"])) { if (typeof raw["notes"] !== "string") return "notes is not text"; if (raw["notes"].trim() !== "") out.notes = clip(raw["notes"].trim(), PART_NOTE_CHARS); }
     return out;
   }
-  return null;
+  return "kind is not one of movement, circuit, cardio";
 }
 
 /**
@@ -107,7 +128,7 @@ export function cleanParts(raw: readonly unknown[]): { parts: CoachPart[] } | { 
   const parts: CoachPart[] = [];
   for (const [index, entry] of raw.entries()) {
     const part = partOf(entry);
-    if (!part) return { problem: `part ${index + 1} is not in the form asked for` };
+    if (typeof part === "string") return { problem: `part ${index + 1} is not in the form asked for: ${part}` };
     parts.push(part);
   }
   if (parts.length > MAX_PARTS) return { problem: `${parts.length} parts, at most ${MAX_PARTS}` };

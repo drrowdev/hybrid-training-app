@@ -874,7 +874,7 @@ describe("what each session of a layout is", () => {
 
       it("is refused with steps as well as the part, and with a part that is not in the form asked for", () => {
         expect(refused(rideOn([ride(90)], { steps: ["90 min easy"] }))).toEqual(["Sat session 1: a ride has its detail in one part, and no steps."]);
-        expect(refused(rideOn([{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [] }]))).toEqual(["Sat session 1: part 1 is not in the form asked for."]);
+        expect(refused(rideOn([{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [] }]))).toEqual(["Sat session 1: part 1 is not in the form asked for: intervals is not a list of 1 to 20."]);
       });
 
       it("is read as it was when it is written as steps, and a swim or a run is still held to steps", () => {
@@ -915,9 +915,25 @@ describe("what each session of a layout is", () => {
       expect(said([bench({ slug: "made-up-lift" })])).toBe("Sun session 1: unknown_slug: made-up-lift");
       expect(said([bench({ load: "75%" })])).toContain("percent_load: bench-press-flat: 75%. Give the load in kilograms.");
       expect(said([{ kind: "circuit", name: "Floor", rounds: 2, movements: [{ slug: "burpee", reps: 4 }, { slug: "broad-jump", reps: 3 }] }])).toContain("cannot_compile");
-      expect(said([bench({ sets: { many: true } })])).toBe("Sun session 1: part 1 is not in the form asked for.");
-      expect(said([{ kind: "movement", slug: "bench-press-flat", sets: 4 }])).toBe("Sun session 1: part 1 is not in the form asked for.");
+      expect(said([bench({ sets: { many: true } })])).toBe("Sun session 1: part 1 is not in the form asked for: sets is not a number from 1 or a range such as 8-10.");
+      expect(said([{ kind: "movement", slug: "bench-press-flat", sets: 4 }])).toBe("Sun session 1: part 1 is not in the form asked for: has none of reps, seconds or metres.");
       expect(said([{ kind: "circuit", name: "One", rounds: 3, movements: [{ slug: "farmer-carry-db", metres: 30 }] }])).toContain("short_circuit");
+    });
+
+    it("says what is wrong with a load that is not one the app takes, and what it takes, so that the second answer can be right", () => {
+      const strength = (parts: unknown[]) => ({ ...lined(), Sun: [{ ...session("strength", 5), parts }] });
+      const said = (parts: unknown[]) => refused(strength(parts)).join(" ");
+      // Words in place of a weight: the load is named, and so are the forms it can take.
+      expect(said([bench({ load: "Light" })])).toBe('Sun session 1: bad_load: bench-press-flat: "Light" is not a load: write "80 kg" or "RIR 2", or leave it out');
+      // A load too long to keep: its length and the forms, and that words go in notes, in the part and in a station of a circuit.
+      const long = "Familiar, submaximal load";
+      expect(said([bench({ load: long })])).toBe('Sun session 1: part 1 is not in the form asked for: load "Familiar, submaximal…" is over 24 characters: write "80 kg" or "RIR 2"; words go in notes.');
+      const station = said([{ kind: "circuit", name: "Carries", rounds: 3, movements: [{ slug: "farmer-carry-db", metres: 30, load: long }, { slug: "walking-lunge", metres: 12 }] }]);
+      expect(station).toContain("part 1 is not in the form asked for: movement 1 load");
+      // The coach is told only the first 160 characters of a reason: the forms are inside them.
+      for (const reason of [said([bench({ load: long })]), station]) expect(reason.slice(0, 160)).toContain('"RIR 2"');
+      // What it takes is as it was: kilograms and reps in reserve are read, and so is a load left out.
+      for (const load of ["80 kg", "RIR 2", undefined]) expect(() => ok(strength([bench({ load })]))).not.toThrow();
     });
 
     it("refuses more than 14 parts in a session, and more than 30 movements in its circuits between them, and no fewer", () => {
