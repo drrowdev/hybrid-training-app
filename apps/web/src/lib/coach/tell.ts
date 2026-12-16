@@ -574,8 +574,8 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       ...(tell.trainingYears !== undefined ? { trainingYears: tell.trainingYears } : {}), ...(background ? { trainingBackground: background } : {}), ...stamp,
     };
   } else if (tell.kind === "no-restrictions") {
-    // The coach holds a report that nothing restricts them for a while, then asks again: what it reads is that they said so, and on which day.
-    next["restrictions"] = { ...(isRow(next["restrictions"]) ? next["restrictions"] : {}), none: true, ...stamp };
+    // The coach holds a report that nothing restricts them for a while, then asks again: what it reads is that they said so, and on which day. An earlier report is replaced whole, with whatever words it was kept with, which are of the day it was made.
+    next["restrictions"] = { none: true, ...stamp };
   } else if (tell.kind === "clear-note" || tell.kind === "replace-note") {
     const previous = tell.kind === "replace-note" ? tell.previous : tell.text;
     const held = Array.isArray(goals["constraints"]) ? goals["constraints"] : [];
