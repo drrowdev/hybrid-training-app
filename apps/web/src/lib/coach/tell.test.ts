@@ -46,6 +46,19 @@ describe("what the athlete tells the coach", () => {
     expect((told["goals"] as { constraints: { text: string; provenance: string }[] }).constraints).toEqual([{ text: "long rides are on Sundays", provenance: "reported", reportedOn: TODAY }]);
   });
 
+  it("records that nothing hurts or restricts them with the day, keeps what else was held of it, and reads it from the interpreter as it is told", () => {
+    const frozen = structuredClone(INTAKE);
+    const told = applyTell(INTAKE, { kind: "no-restrictions" }, TODAY);
+    expect(INTAKE).toEqual(frozen);
+    expect(told["restrictions"]).toEqual({ none: true, provenance: "reported", reportedOn: TODAY });
+    expect(intakeToLedger(told, TODAY).filter((entry) => entry.topic === "limitation_status").map((entry) => entry.data)).toEqual([{ restricted: false, reportedOn: TODAY }]);
+    // Told again on a later day it is the later day, and what else the report held stays.
+    const again = applyTell({ ...told, restrictions: { ...(told["restrictions"] as object), source: "check-in" } }, { kind: "no-restrictions" }, "2026-12-20");
+    expect(again["restrictions"]).toEqual({ none: true, source: "check-in", provenance: "reported", reportedOn: "2026-12-20" });
+    expect(describeTell({ kind: "no-restrictions" })).toBe("no pain or restrictions");
+    expect(parseTells(JSON.stringify({ changes: [{ kind: "no-restrictions" }], unclear: [] }))).toEqual({ tells: [{ kind: "no-restrictions" }], unclear: [], did: false });
+  });
+
   it("remembers a longest complete swim-workout total as a goal, not continuous distance or a ceiling", () => {
     const goal: Tell = { kind: "swim-session-goal", metres: 2000, from: "the longest workout total" };
     const saved = applyTell(INTAKE, goal, TODAY);

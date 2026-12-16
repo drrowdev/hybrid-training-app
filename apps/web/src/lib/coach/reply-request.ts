@@ -376,9 +376,9 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   }
 }
 
-/** What the athlete told the coach to remember, or to forget, and nothing else: it moves nothing of the season and has nothing to look over, so it is kept as they said it. */
+/** What the athlete told the coach to remember, or to forget, or that nothing hurts or restricts them, and nothing else: it moves nothing of the season and has nothing to look over, so it is kept as they said it. */
 const keptAtOnce = (considered: Considered): boolean =>
-  considered.effect === "intake" && considered.refused.length === 0 && considered.taken.length > 0 && considered.taken.every(isNoteTell);
+  considered.effect === "intake" && considered.refused.length === 0 && considered.taken.length > 0 && considered.taken.every((tell) => isNoteTell(tell) || tell.kind === "no-restrictions");
 
 /** What `applyRequest` is given beyond the coach's state and what it keeps: the athlete's own day, which a change to the season is held against, and what saves a workout. */
 export type ApplyDeps = Pick<ReplyDeps, "store" | "replies" | "readExport"> & {

@@ -68,6 +68,8 @@ export type Tell =
   | { kind: "clear-swim-session-goal" }
   /** An injury they have, one that is better or worse, or one that has healed: kept on their injuries list in the app. */
   | InjuryTells
+  /** That nothing hurts or restricts them, as they said it: kept with the day, which the coach holds for as long as it takes a report to go out of date. */
+  | { kind: "no-restrictions" }
   | { kind: "note"; text: string }
   | { kind: "replace-note"; previous: string; text: string }
   | { kind: "clear-note"; text: string };
@@ -83,7 +85,7 @@ export const SWIM_FACT_KEYS: readonly SwimFactKey[] = ["strokes", "equipment", "
 
 /** A tell that moves nothing the season is worked out from: where they swim, how they swim, what is on their injuries list, and who they are. It is taken in any week. */
 export const isNoteTell = (tell: Tell): boolean => tell.kind === "note" || tell.kind === "replace-note" || tell.kind === "clear-note";
-export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || tell.kind === "swim-facts" || tell.kind === "athlete" || isNoteTell(tell) || isInjuryTell(tell);
+export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || tell.kind === "swim-facts" || tell.kind === "athlete" || tell.kind === "no-restrictions" || isNoteTell(tell) || isInjuryTell(tell);
 
 /** The changes a form on the Season page makes: each is one a person can state exactly, so none is read by the model. */
 export const FORM_KINDS: readonly Tell["kind"][] = [
@@ -130,6 +132,7 @@ export function describeTell(tell: Tell): string {
     case "injury-change": return `injury ${tell.area ?? tell.id} is ${tell.severity}`;
     case "injury-resolved": return `injury ${tell.area ?? tell.id} has healed`;
     case "note": return `note: ${tell.text}`;
+    case "no-restrictions": return "no pain or restrictions";
     case "replace-note": return `corrected note: ${tell.text}`;
     case "clear-note": return `no note: ${tell.text}`;
   }
@@ -570,6 +573,9 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       ...(sex ? { sex } : {}), ...(tell.birthYear !== undefined ? { birthYear: tell.birthYear } : {}), ...(tell.heightCm !== undefined ? { heightCm: tell.heightCm } : {}),
       ...(tell.trainingYears !== undefined ? { trainingYears: tell.trainingYears } : {}), ...(background ? { trainingBackground: background } : {}), ...stamp,
     };
+  } else if (tell.kind === "no-restrictions") {
+    // The coach holds a report that nothing restricts them for a while, then asks again: what it reads is that they said so, and on which day.
+    next["restrictions"] = { ...(isRow(next["restrictions"]) ? next["restrictions"] : {}), none: true, ...stamp };
   } else if (tell.kind === "clear-note" || tell.kind === "replace-note") {
     const previous = tell.kind === "replace-note" ? tell.previous : tell.text;
     const held = Array.isArray(goals["constraints"]) ? goals["constraints"] : [];
