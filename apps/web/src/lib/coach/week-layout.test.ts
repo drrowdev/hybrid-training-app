@@ -366,6 +366,15 @@ describe("what a layout is warned of", () => {
     expect(warned(week({ Sun: [] }))).toEqual([]);
   });
 
+  it("allows one hard session beyond what the events ask for before a week is more than the athlete usually has", () => {
+    const hardWeek = (friday: "easy" | "hard") => week({ Mon: [session("strength", 60, "hard")], Wed: [session("bike", 60, "hard")], Fri: [session("run", 45, friday)], Sat: [session("hyrox", 40, "hard")], Sun: [] });
+    const over = { planned: { ...planned, bike: 60, hyrox: 40 } };
+    const many = (days: Record<string, unknown[]>, extra: Partial<LayoutFacts> = {}) => warned(days, { ...over, ...extra }).filter((line) => /hard sessions, more than/.test(line));
+    expect(many(hardWeek("easy"))).toHaveLength(1);
+    expect(many(hardWeek("easy"), { practice: { sessions: {}, quality: 2 } })).toEqual([]);
+    expect(many(hardWeek("hard"), { practice: { sessions: {}, quality: 2 } })).toHaveLength(1);
+  });
+
   it("warns of a sport with fewer sessions than the events ask, with the coach's reason when it gave one, and not once it has them", () => {
     const practice = { sessions: { bike: 2 }, quality: 0 };
     const [line] = warned(week(), { practice });

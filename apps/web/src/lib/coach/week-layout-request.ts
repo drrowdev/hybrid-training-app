@@ -230,9 +230,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const strengthLoading = externalPrograms.some((program) => program.modality === "strength") ? undefined
     : strengthLoadingOf(raw, catalog, week.kind, strengthBlockWeek);
   const memory = intakeToLedger(state.intake, today);
-  // What the week owes the events it trains for, once: the coach is told it and every layout is read against it. A quality run someone else sets counts as one of the week's hard sessions.
-  const practice = practiceOf(head.facts.events, weekStart, week.kind, { externalRuns, planned: week.minutes });
-  const heldQuality = externalRuns ? runScheduleFromIntake(state.intake).filter((run) => run.kind === "quality").length : 0;
+  // What the week owes the events it trains for, once: the coach is told it and every layout is read against it. A quality run someone else sets counts as one of the week's hard sessions on its day.
+  const practice = practiceOf(head.facts.events, weekStart, week.kind, { externalRuns, external: externalPrograms.map((program) => program.modality), race: week.race, planned: week.minutes });
+  const heldQualityDays = externalRuns ? runScheduleFromIntake(state.intake).filter((run) => run.kind === "quality").map((run) => run.day) : [];
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   // What the record shows they last did of each movement, for loads in kilograms to be worked out from: the coach is given the most recent of the movements it may choose from, and the checks read the whole of it.
   const lastDone = lastDoneFromExport(raw, today);
@@ -270,7 +270,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(strengthLoading ? { strengthLoading } : {}),
       ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),
-      ...(practice ? { practice: { sessions: practice.sessions, quality: practice.quality, heldQuality } } : {}),
+      ...(practice ? { practice: { sessions: practice.sessions, quality: practice.quality, heldQualityDays } } : {}),
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
     });
     return checked.ok ? { ok: true as const, draft: read.draft, checked } : { ok: false as const, code: "refused" as const, reasons: checked.reasons };
