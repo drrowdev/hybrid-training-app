@@ -27,8 +27,6 @@ export type CoachQuestion = {
   blocks: "safety" | "prescription" | "quality";
 };
 
-/** How long the athlete's own report that nothing restricts them stands as the confirmation of their limitations. */
-export const NO_RESTRICTIONS_REPORT_DAYS = 30;
 const RECENT_DAYS = 28;
 const NEXT_BLOCK_HORIZON_DAYS = 14;
 
@@ -65,10 +63,10 @@ export function assembleCoachContext(input: CoachContextInput, memory: MemoryLed
   // An export made before it was paged stopped at exactly the cap; a longer history is complete.
   const possiblyTruncated = input.loggedRows === input.rowCap;
 
-  // Their own recent report that nothing restricts them is the confirmation of an empty record; an older one is asked for again.
+  // Their own report that nothing restricts them is the confirmation of an empty record, and it stands until they say otherwise or a limitation is recorded: what they have confirmed is not asked for again.
   const report = latestStated(memory, today, "limitation_status");
   const reportedOn = typeof report?.["reportedOn"] === "string" ? (report["reportedOn"] as string) : null;
-  const confirmedFree = report?.["restricted"] === false && reportedOn !== null && reportedOn <= today && daysBetween(reportedOn, today) <= NO_RESTRICTIONS_REPORT_DAYS;
+  const confirmedFree = report?.["restricted"] === false && reportedOn !== null && reportedOn <= today;
   const limitations: Fact<{ active: number }> = input.limitations.read === "error"
     ? { status: "missing", why: "read_failed" }
     : input.limitations.active > 0
