@@ -170,6 +170,15 @@ describe("coach outbound policy", () => {
       expect(manifest.tiers).toEqual(["training", "health", "garmin"]);
     });
 
+    it("sends the name of a workout with Garmin consent alone, and what the run was, which is read from the heart, only with both", () => {
+      const named: ModelInput = { ...base, garmin: { ...garmin, activities: [{ ...garmin.activities[0]!, kind: { kind: "intervals", hard: true, source: "workout" }, workout: "Intervals 6 x 800 m" }] } };
+      const garminOnly = prepareModelPayload(named, { granted: false, garmin: true });
+      expect(garminOnly.payload.garmin?.activities[0]).toMatchObject({ workout: "Intervals 6 x 800 m", heart: null });
+      expect(garminOnly.payload.garmin?.activities[0]).not.toHaveProperty("kind");
+      expect(garminOnly.body).not.toContain("intervals");
+      expect(prepareModelPayload(named, { granted: true, garmin: true }).payload.garmin?.activities[0]).toMatchObject({ kind: { kind: "intervals", hard: true, source: "workout" }, workout: "Intervals 6 x 800 m" });
+    });
+
     it("sends no Garmin field when the athlete has none, and does not call that withheld", () => {
       const { payload, manifest } = prepareModelPayload(base, { granted: true, garmin: true });
       expect(payload.garmin).toBeNull();

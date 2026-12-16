@@ -1,6 +1,7 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { classifyActivity, GARMIN_MODALITIES, garminModality, isLeftOut, SAME_SESSION_MINUTES, type GarminModality, type WatchRule } from "./garmin-modality";
 import { baselineWeekMinutes, fusedWeeklyLoad, watchLinks } from "./load-fusion";
+import { kindOfSession, usualMinutes, workoutNameOf, type KindSource, type SessionKind } from "./run-kind";
 
 export { garminModality, SAME_SESSION_MINUTES, type GarminModality };
 
@@ -16,7 +17,7 @@ export const ACTIVITY_DAYS = 28;
 const MAX_ACTIVITIES = 50;
 const MAX_LAPS = 40;
 
-/** Numbers about what the watch recorded. No names, places or tracks ever enter it. */
+/** Numbers about what the watch recorded, and the name of the workout a run or a ride was made from. No places or tracks ever enter it. */
 export type GarminActivityView = {
   date: string;
   modality: GarminModality;
@@ -29,6 +30,10 @@ export type GarminActivityView = {
   inApp: boolean;
   /** Heart-rate figures; sent only with health consent. */
   heart: { avgBpm: number | null; maxBpm: number | null; aerobicEffect: number | null; anaerobicEffect: number | null } | null;
+  /** What a run or a ride was, derived from its workout, its splits or its heart rate (`run-kind.ts`); absent when nothing could be read. The heart is in it, so it goes with the heart figures. */
+  kind?: { kind: SessionKind; hard: boolean | null; source: KindSource | null };
+  /** The name of the workout it was made from, when it was made from one. */
+  workout?: string;
 };
 export type GarminWeek = { weekStart: string; sessions: number; minutes: Record<GarminModality, number> };
 export type GarminSummary = {
@@ -51,7 +56,7 @@ function lapsOf(summary: Row): GarminActivityView["laps"] {
   });
 }
 
-function view(row: Row, inApp: boolean, rules: readonly WatchRule[] | undefined, timeZone: string): GarminActivityView | null {
+function view(row: Row, inApp: boolean, rules: readonly WatchRule[] | undefined, timeZone: string, usual: Partial<Record<GarminModality, number | null>> = {}): GarminActivityView | null {
   const startedAt = text(row, "started_at");
   const durationS = num(row, "duration_s");
   if (!startedAt || durationS === null) return null;
@@ -64,6 +69,8 @@ function view(row: Row, inApp: boolean, rules: readonly WatchRule[] | undefined,
     avgBpm: num(summary, "averageHR"), maxBpm: num(summary, "maxHR"),
     aerobicEffect: num(summary, "aerobicTrainingEffect"), anaerobicEffect: num(summary, "anaerobicTrainingEffect"),
   };
+  const read = modality === "run" || modality === "bike" ? kindOfSession({ minutes: durationS / 60, summary, usualMinutes: usual[modality] ?? null }) : null;
+  const workout = modality === "run" || modality === "bike" ? workoutNameOf(summary) : null;
   return {
     date: startedAt.slice(0, 10), modality, minutes: Math.round(durationS / 60),
     km: hasDistance ? round(meters / 1000, 2) : null,
@@ -71,7 +78,24 @@ function view(row: Row, inApp: boolean, rules: readonly WatchRule[] | undefined,
     swimPaceSecPer100m: hasDistance && durationS > 0 && modality === "swim" ? Math.round(durationS / (meters / 100)) : null,
     laps: lapsOf(summary), inApp,
     heart: Object.values(heart).some((value) => value !== null) ? heart : null,
+    ...(read && read.kind !== "unknown" ? { kind: { kind: read.kind, hard: read.hard, source: read.source } } : {}),
+    ...(workout ? { workout } : {}),
   };
+}
+
+/** How long the athlete's runs and rides usually are over the weeks the summary reads, for what is a long one. */
+function usualLengths(activities: readonly Row[], rules: readonly WatchRule[] | undefined, timeZone: string, from: string, asOf: string): Partial<Record<GarminModality, number | null>> {
+  const lengths: Partial<Record<GarminModality, number[]>> = {};
+  for (const row of activities) {
+    const startedAt = text(row, "started_at");
+    const durationS = num(row, "duration_s");
+    if (!startedAt || durationS === null || durationS <= 0 || startedAt.slice(0, 10) < from || startedAt.slice(0, 10) > asOf) continue;
+    const sport = text(row, "sport") ?? "";
+    if (isLeftOut(sport, startedAt, rules, timeZone)) continue;
+    const modality = classifyActivity(sport, startedAt, rules, timeZone);
+    if (modality === "run" || modality === "bike") (lengths[modality] ??= []).push(durationS / 60);
+  }
+  return { run: usualMinutes(lengths.run ?? []), bike: usualMinutes(lengths.bike ?? []) };
 }
 
 /**
@@ -91,9 +115,10 @@ export function garminSummaryFromExport(raw: Record<string, unknown>, rules?: re
 
   const from = mondayOfYmd(addDaysToYmd(asOf, -(GARMIN_SUMMARY_WEEKS - 1) * 7));
   const recentFrom = addDaysToYmd(asOf, -ACTIVITY_DAYS);
+  const usual = usualLengths(activities, rules, timeZone, from, asOf);
   const recent: GarminActivityView[] = [];
   for (const row of activities) {
-    const entry = view(row, linked.has(row), rules, timeZone);
+    const entry = view(row, linked.has(row), rules, timeZone, usual);
     if (!entry || entry.date > asOf || entry.date < from) continue;
     if (entry.date > recentFrom) recent.push(entry);
   }

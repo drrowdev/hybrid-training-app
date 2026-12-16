@@ -55,8 +55,8 @@ The cron runs once a day at 05:30 UTC, which any Vercel plan allows. The respons
 carries counts, the skipped parts and the days left on the key.
 
 **Stored, and not stored.** Summaries only: sport, time, duration, distance, heart
-rate, lap splits and recovery numbers. No GPS tracks, no FIT files, no names or
-notes. A row needs an activity id and a start time, and everything else is kept
+rate, lap splits and recovery numbers. No GPS tracks, no FIT files, no notes (names
+of workouts are kept since 2026-12-16; see the last amendment). A row needs an activity id and a start time, and everything else is kept
 only as a number or a short upper-case status word. Flags, names, notes, places,
 and device and account identifiers are dropped by key whatever Garmin sends,
 including any key that names a user or ends in an identifier suffix. Sleep is
@@ -202,4 +202,15 @@ The "Not verified" sentence above is left as it was written. What is now verifie
 - `GARMIN_RELAY_URL` and `GARMIN_RELAY_SECRET` are set in the Vercel production environment, and production was redeployed. The secret is not written here or in the repository.
 
 Not observed: a run of the cron's daily sync through the relay (the one watched was the sync made on opening the app), and how long Garmin goes on answering the key and the relay.
+
+## Amendment (2026-12-16): the workout's name and steps, the kind of each split, and the title are kept
+
+The owner decided that the names of workouts are kept ("Keep workout names"), where the rules above said no names, so that what a run or a ride was can be read from what the athlete did and not guessed from a label the app does not hold. What changed, and what did not:
+
+- **Kept.** The title of an activity (`activityName`, plain text of at most 80 characters, control characters and line breaks removed) and, for a run or a ride made from a workout, the workout's name, sport and steps (`summary.workout`: each step's role, what ends it and what it aims at; a repeat is a step that names the step it returns to and the number of repeats). The kind of each split Garmin summarises (`splitType`: `INTERVAL_ACTIVE`, `INTERVAL_WARMUP`, `INTERVAL_REST`, `INTERVAL_RECOVERY`, `INTERVAL_COOLDOWN`, `RWD_RUN`) with the number of splits it covers (`noOfSplits`). The names and notes of the steps, the description, the place and the coordinates are still dropped.
+- **Where it comes from.** `GET /activity-service/activity/{id}/workouts`, which the Personal API lists as the workout performed during an activity, with its name and steps; an empty list when the activity was not made from one. The activity's detail returns split summaries and not each lap: one entry for all the splits of a kind, with how many it covers. Runna sends its workouts to Garmin Connect as structured workouts, so a run started from the watch should return its Runna workout; that is not yet observed for the owner's runs. The Personal API has no endpoint for workouts that are scheduled and not yet done, so next week's sessions are still what the athlete says.
+- **How it is asked.** One more request for each new run or ride, within the same newest 40 of a run as the detail. A refusal or a limit on this request ends it for the rest of the run, and the sync is still ok, with `workouts:404` or `workouts` named; any other failure ends the run as it does for the detail. A scheduled run (not one made because the app was opened) also reads the workout of up to 12 earlier runs and rides of the last 60 days, newest first, until each has been read once: a row is marked `workoutRead` when asked, whether or not it had a workout.
+- **What the coach is given.** The workout's name goes with the other training figures. What a run was (`run-kind.ts`) is read from the heart as well as from the steps, so it goes with the heart figures, with health consent. The free-text title is not sent to the model: it is the athlete's own words and can name other people. The athlete can still see it in the app.
+- **The relay.** The Worker passes on a fourth path, `/activity-service/activity/{id}/workouts`. Until the owner deploys it (`npx wrangler deploy --config garmin-relay/wrangler.toml` from `apps/web`) the relay answers 404 to it, the sync names `workouts:404` and goes on without workouts, and nothing else changes.
+- **No migration.** The summary is JSONB with a size bound of 64 KB, which the sync keeps to (60,000 bytes); a workout that would not fit is dropped and the mark kept.
 

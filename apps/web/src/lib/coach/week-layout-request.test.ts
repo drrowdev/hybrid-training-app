@@ -314,6 +314,42 @@ describe("laying out the coming week on request", () => {
       shows(hardOf(moved.tables), "no hard session", "at least 2");
     });
 
+    it("reads whether the runs someone else sets were hard from what the watch recorded of them: a quality day stands as a hard session unless its runs clearly were not", async () => {
+      const elsewhere = { ...intake, runSchedule: { source: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Fri", kind: "long" }], provenance: "reported" } };
+      const zones = (shares: number[]) => Object.fromEntries(shares.map((share, i) => [`hrTimeInZone_${i + 1}`, Math.round(2400 * share)]));
+      const EASY = zones([0.05, 0.85, 0.1, 0, 0]);
+      const HARD = zones([0.02, 0.2, 0.3, 0.45, 0.03]);
+      const wednesdays = (summaries: Record<string, number>[]) => ["2027-01-13", "2027-01-06", "2026-12-30", "2026-12-23", "2026-12-16"].map((day, index) => ({ garmin_activity_id: 9000 + index, started_at: `${day}T10:00:00Z`, fetched_at: `${day}T12:00:00Z`, sport: "running", duration_s: 2400, distance_m: 6500, summary: summaries[index]! }));
+      const exportWith = (rows: unknown[]) => ({ ...raw, garmin_activities: [...(raw["garmin_activities"] as { sport: string }[]).filter((activity) => activity.sport !== "running"), ...rows] });
+      const runs = { Wed: [{ ...session("run", 45), held: true }], Fri: [{ ...session("run", 60, "easy"), held: true }] };
+      const hardOf = (tables: Record<string, Record<string, unknown>[]>) => warningsOf(tables).find((line) => /hard session/.test(line));
+      const made = async (summaries: Record<string, number>[], intakeOf: Record<string, unknown> = elsewhere) => {
+        const context = await setup({ intake: intakeOf, export: exportWith(wednesdays(summaries)), reply: async () => result(answer(runs)) });
+        expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+        return context;
+      };
+      const notHard = await made([EASY, EASY, EASY, EASY, EASY]);
+      const wednesday = (notHard.briefOf().garmin as { runsByDay: { Wed: { hard: number; of: number; runs: Record<string, unknown>[] } } }).runsByDay.Wed;
+      expect(wednesday).toMatchObject({ hard: 0, of: 5 });
+      expect(wednesday.runs).toHaveLength(5);
+      expect(wednesday.runs[0]).toEqual({ date: "2027-01-13", minutes: 40, kind: "easy", hard: false });
+      shows(hardOf(notHard.tables), "1 hard session", "at least 2");
+      for (const summaries of [[HARD, HARD, HARD, EASY, EASY], [HARD, EASY, EASY, HARD, EASY], [EASY, EASY, HARD, {}, {}], [{}, {}, {}, {}, {}]]) {
+        const stands = await made(summaries);
+        expect(hardOf(stands.tables), JSON.stringify(summaries)).toBeUndefined();
+      }
+      const own = await made([EASY, EASY, EASY, EASY, EASY], intake);
+      expect(own.briefOf().garmin ?? {}).not.toHaveProperty("runsByDay");
+    });
+
+    it("shows the coach a run's workout by name, and what the run was beside it", async () => {
+      const elsewhere = { ...intake, runSchedule: { source: "Runna", days: [{ day: "Wed", kind: "quality" }], provenance: "reported" } };
+      const rows = [{ garmin_activity_id: 9001, started_at: "2027-01-13T10:00:00Z", fetched_at: "2027-01-13T12:00:00Z", sport: "running", duration_s: 3000, distance_m: 9000, summary: { workout: { name: "Intervals 6 x 800 m", steps: [{ stepIndex: 0, intensity: "ACTIVE", durationType: "TIME", durationValue: 240 }, { stepIndex: 1, intensity: "REST", durationType: "TIME", durationValue: 90 }, { stepIndex: 2, intensity: "ACTIVE", durationType: "TIME", durationValue: 240 }, { stepIndex: 3, intensity: "REST", durationType: "TIME", durationValue: 90 }, { stepIndex: 4, intensity: "ACTIVE", durationType: "TIME", durationValue: 240 }] } } }];
+      const context = await setup({ intake: elsewhere, export: { ...raw, garmin_activities: [...(raw["garmin_activities"] as { sport: string }[]).filter((activity) => activity.sport !== "running"), ...rows] }, reply: async () => result(answer({ Wed: [{ ...session("run", 45), held: true }], Fri: [] })) });
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(context.briefOf().garmin).toMatchObject({ runsByDay: { Wed: { runs: [{ date: "2027-01-13", kind: "intervals", hard: true, workout: "Intervals 6 x 800 m" }] } } });
+    });
+
     it("shows the coach's reason for the departure beside it, and the week is kept either way", async () => {
       const context = await setup({ reply: async () => result(departing("The race is two weeks out.")) });
       expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });

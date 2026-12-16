@@ -33,6 +33,27 @@ describe("Garmin summary for the coach", () => {
     expect(summary.activities[1]).toMatchObject({ modality: "swim", minutes: 40, km: 1.5, paceSecPerKm: null, swimPaceSecPer100m: 160, heart: null });
   });
 
+  it("says what a run or a ride was, and the workout it was made from by name, and nothing of either for a swim or a session that could not be read", () => {
+    const zones = (minutes: number, shares: number[]) => Object.fromEntries(shares.map((share, i) => [`hrTimeInZone_${i + 1}`, Math.round(minutes * 60 * share)]));
+    const workout = { name: "Tempo 5 km", steps: [{ stepIndex: 0, intensity: "WARMUP", durationType: "TIME", durationValue: 600 }, { stepIndex: 1, intensity: "ACTIVE", durationType: "TIME", durationValue: 1500 }, { stepIndex: 2, intensity: "COOLDOWN", durationType: "TIME", durationValue: 600 }] };
+    const summary = garminSummaryFromExport(exportOf({ garmin_activities: [
+      activity(1, "2026-11-20T06:30:00Z", { duration_s: 2700, summary: { averageHR: 160, workout } }),
+      activity(2, "2026-11-19T06:30:00Z", { duration_s: 2400, summary: zones(40, [0.05, 0.85, 0.1, 0, 0]) }),
+      activity(3, "2026-11-18T06:30:00Z", { summary: { averageHR: 150 } }),
+      activity(4, "2026-11-17T06:30:00Z", { sport: "lap_swimming", duration_s: 2400, summary: { ...zones(40, [0, 0, 0, 1, 0]), workout: { name: "Swim set" } } }),
+      activity(5, "2026-11-16T06:30:00Z", { sport: "cycling", duration_s: 10800, summary: zones(180, [0.2, 0.7, 0.1, 0, 0]) }),
+      ...[1, 2, 3, 4].map((i) => activity(10 + i, `2026-11-${String(9 + i).padStart(2, "0")}T06:30:00Z`, { sport: "cycling", duration_s: 3600, summary: zones(60, [0.2, 0.7, 0.1, 0, 0]) })),
+    ] }))!;
+    const byId = (date: string) => summary.activities.find((item) => item.date === date)!;
+    expect(byId("2026-11-20")).toMatchObject({ kind: { kind: "tempo", hard: true, source: "workout" }, workout: "Tempo 5 km" });
+    expect(byId("2026-11-19")).toMatchObject({ kind: { kind: "easy", hard: false, source: "heart" } });
+    expect(byId("2026-11-19")).not.toHaveProperty("workout");
+    expect(byId("2026-11-18")).not.toHaveProperty("kind");
+    expect(byId("2026-11-17")).not.toHaveProperty("kind");
+    expect(byId("2026-11-17")).not.toHaveProperty("workout");
+    expect(byId("2026-11-16")).toMatchObject({ modality: "bike", kind: { kind: "long", hard: false } });
+  });
+
   it("counts a watch activity and the in-app session it matches once, in one weekly load", () => {
     const summary = garminSummaryFromExport(exportOf({
       sessions: [session("s1", "2026-11-20T06:50:00Z"), session("s2", "2026-11-18T06:00:00Z")],

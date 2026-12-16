@@ -84,10 +84,13 @@ describe("the relay itself", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
-  it("passes on a read of the activities and of one activity with their query, and the status Garmin gave, including a refusal", async () => {
+  it("passes on a read of the activities, of one activity and of its workout with their query, and the status Garmin gave, including a refusal", async () => {
     const list = upstream(() => new Response("[]", { status: 200 }));
     await relay(ask("/activitylist-service/activities/search/activities?startDate=2026-12-01&endDate=2026-12-10&start=0&limit=100", { headers: { authorization: "Bearer t" } }), { RELAY_SECRET: SECRET }, list.send);
     expect(list.seen[0]!.url).toBe(`https://${GARMIN_HOST}/activitylist-service/activities/search/activities?startDate=2026-12-01&endDate=2026-12-10&start=0&limit=100`);
+    const workouts = upstream(() => new Response("[]", { status: 200 }));
+    expect((await relay(ask("/activity-service/activity/42/workouts"), { RELAY_SECRET: SECRET }, workouts.send)).status).toBe(200);
+    expect(workouts.seen[0]!.url).toBe(`https://${GARMIN_HOST}/activity-service/activity/42/workouts`);
     const refused = upstream(() => new Response(null, { status: 500 }));
     expect((await relay(ask(TOKEN_PATH, { method: "POST" }), { RELAY_SECRET: SECRET }, refused.send)).status).toBe(500);
     const none = upstream(() => new Response(null, { status: 204 }));
@@ -106,9 +109,9 @@ describe("the relay itself", () => {
     expect(seen).toHaveLength(0);
   });
 
-  it("passes on nothing but the three requests the sync makes, by GET or POST: any other path, a path that only starts like one, and any other method are refused", async () => {
+  it("passes on nothing but the four requests the sync makes, by GET or POST: any other path, a path that only starts like one, and any other method are refused", async () => {
     const { send, seen } = upstream(() => new Response("never"));
-    for (const path of ["/", "/user-service/user", "/activity-service/activity/42/details", "/activity-service/activity/abc", `${TOKEN_PATH}/x`, "/activitylist-service/activities/search/activities/x", "//evil.example/activity-service/activity/42"]) {
+    for (const path of ["/", "/user-service/user", "/activity-service/activity/42/details", "/activity-service/activity/42/workouts/1", "/activity-service/activity/abc/workouts", "/activity-service/activity/abc", `${TOKEN_PATH}/x`, "/activitylist-service/activities/search/activities/x", "//evil.example/activity-service/activity/42"]) {
       expect((await relay(ask(path), { RELAY_SECRET: SECRET }, send)).status, path).toBe(404);
     }
     for (const method of ["PUT", "DELETE", "PATCH"]) expect((await relay(ask("/activity-service/activity/42", { method }), { RELAY_SECRET: SECRET }, send)).status, method).toBe(404);

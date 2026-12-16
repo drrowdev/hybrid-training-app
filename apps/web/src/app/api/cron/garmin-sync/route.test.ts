@@ -69,10 +69,11 @@ describe("GET /api/cron/garmin-sync", () => {
     vi.stubEnv("GARMIN_PERSONAL_API_KEY", "sentinel-key");
     vi.stubEnv("GARMIN_PERSONAL_USER_ID", USER);
     vi.stubEnv("GARMIN_PERSONAL_KEY_EXPIRES_ON", new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10));
-    runGarminSync.mockResolvedValue({ status: "ok", activities: 12, lapsFetched: 12, skipped: ["laps:404"] });
+    runGarminSync.mockResolvedValue({ status: "ok", activities: 12, lapsFetched: 12, workoutsFetched: 3, skipped: ["laps:404"] });
     const { status, body } = await call();
     expect(status).toBe(200);
-    expect(body).toMatchObject({ ok: true, status: "ok", activities: 12, laps_fetched: 12, skipped: ["laps:404"], key_expires_soon: true });
+    expect(body).toMatchObject({ ok: true, status: "ok", activities: 12, laps_fetched: 12, workouts_fetched: 3, skipped: ["laps:404"], key_expires_soon: true });
+    expect(runGarminSync).toHaveBeenCalledWith(expect.objectContaining({ catchUp: true }));
     expect(body).not.toHaveProperty("health_days");
     expect(createGarminClient).toHaveBeenCalledWith({ apiKey: "sentinel-key" });
     expect(JSON.stringify(body)).not.toContain("sentinel-key");

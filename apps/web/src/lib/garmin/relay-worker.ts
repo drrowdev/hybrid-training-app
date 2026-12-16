@@ -1,6 +1,6 @@
 /**
  * The relay (ADR 0090, amendment of 2026-12-10): a Cloudflare Worker of the owner's, deployed on its own from `apps/web/garmin-relay/wrangler.toml`. Garmin's token endpoint answers HTTP 500 to a valid key from some cloud hosts,
- * this app's among them, and answers from a Worker. It passes on the three requests the sync makes, to Garmin's host, with the credential it was given, and gives back what Garmin answered. It keeps nothing, logs nothing and
+ * this app's among them, and answers from a Worker. It passes on the four requests the sync makes (the token exchange, the activity list, one activity's detail and the workout it was made from), to Garmin's host, with the credential it was given, and gives back what Garmin answered. It keeps nothing, logs nothing and
  * holds no key: the secret it holds only says that a request is from the app. Nothing here imports from the app.
  */
 import { GARMIN_HOST, RELAY_DENIED_STATUS, RELAY_SECRET_HEADER, RELAY_UNREACHED_STATUS, RELAYED_PATHS, UPSTREAM_RAY_HEADER } from "./relay-protocol";
