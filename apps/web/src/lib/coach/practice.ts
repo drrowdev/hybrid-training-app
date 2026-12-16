@@ -1,0 +1,107 @@
+import { eventName, plannedEvents, type EventKind, type TrainingEvent } from "./events";
+import type { Modality } from "./plan-eval";
+import { mondayOf, weeksBetween, type SkeletonKind } from "./progression-skeleton";
+
+/**
+ * What coaches do for the weeks to an event, as data: the least sessions of a sport a week has, how many hard sessions it has by how near the event is, and what changes as it nears. A named default and not a fact about the athlete
+ * (`GUIDELINES` in `plan-guidelines.ts` checks a layout against it and shows what it departs from, DC-K4). Several events share a week: the least sessions of a sport is the most any one of them asks and never their sum, and a session serves
+ * every event it suits, so a ride is for a 70.3 and for a long ride alike. Sources: Mosley (MyProCoach, 26 Feb 2025) and Trindall (19 Feb 2026), read in full: Mosley gives two swims, two rides, two runs and two short lifts a week, a bike week of
+ * intervals and a long ride, and a run week of one quality run and one long; Trindall 2 to 3 swims, 2 to 3 rides with one long, 3 runs, base 40 to 50% of a plan, build 30 to 40%, peak 10 to 15%, a taper of 1 to 3 weeks and two quality
+ * sessions in a week. The IRONMAN 70.3 16-week guide (Newsom, 4 Aug 2026), read for its sessions per sport (two is enough to finish, three the sweet spot) and its 80/20 split, and from a research pass for its phases (base 16 to 13 weeks
+ * out, build 12 to 9, specific 8 to 5, a taper of 10 to 14 days). From a research pass and not read in full: Onward Physical Therapy's 16-week HYROX plan (11 May 2026), Lycan Strength (2026) and Centr (24 Feb 2026) for the station work and the
+ * simulations, and the ROUVY 12-week long-distance plan (11 Dec 2026) for the long ride. The wiki page `coach-programming-practice.md` has each with what it says.
+ */
+export type Phase = "base" | "build" | "specific" | "taper";
+
+/** Weeks to an event: from 13 on is base, 9 to 12 build, 3 to 8 specific and the last 2 a taper. The sources' own windows differ by a week or two, so the edges are a default. */
+export const phaseOf = (weeksOut: number): Phase => (weeksOut <= 2 ? "taper" : weeksOut <= 8 ? "specific" : weeksOut <= 12 ? "build" : "base");
+
+/** The least sessions a week of each kind that an event is trained for has. Runs are only asked when the athlete's runs are not set by someone else. */
+const SESSIONS: Record<EventKind, Partial<Record<Modality, number>>> = {
+  general: {},
+  hyrox: { hyrox: 1 },
+  ride: { bike: 2 },
+  triathlon: { swim: 2, bike: 2, run: 2 },
+};
+
+/** The shortest a session of a kind is taken to be: a sport whose minutes in the week cannot make this many sessions of it is not asked for them. */
+const SESSION_FLOOR: Partial<Record<Modality, number>> = { swim: 20, bike: 30, hyrox: 20, run: 20 };
+
+/** The least hard sessions of cardio or station work in a building week, by phase: one in base, two from 12 weeks out, one short one in a taper. */
+const QUALITY: Record<Phase, number> = { base: 1, build: 2, specific: 2, taper: 1 };
+
+type Lines = Partial<Record<Phase, readonly string[]>>;
+const LINES: Record<EventKind, Lines> = {
+  general: {},
+  hyrox: {
+    base: ["One station session a week, and sled work inside a lift. A quarter simulation can come around the fourth week of 16."],
+    build: ["Running straight out of a station at least once a week, the runs someone else sets counting. A mini simulation every 1 to 2 weeks."],
+    specific: ["Race-pace stations and running. A half simulation every 2 to 4 weeks, and one full simulation at least 10 days before the race, in place of that week's long run."],
+    taper: ["Short race-pace touches and much less volume. No further full simulation."],
+  },
+  triathlon: {
+    base: ["A harder ride (hills or intervals) and a long ride each week. The swims are technique and endurance."],
+    build: ["Intervals and race-pace work come in a little at a time. The long ride builds towards about 4 hours."],
+    specific: ["Race-pace bike work from about 8 weeks out. The longest ride is about 4 hours, and the swim keeps its sessions."],
+    taper: ["Volume down by a third to a half over 10 to 14 days, with the intensity kept."],
+  },
+  ride: {
+    base: ["At least two rides a week: one of intervals or tempo, and a long ride that grows week by week."],
+    build: ["The long ride keeps growing. A second long day straight after it, easy, is an option in some weeks."],
+    specific: ["The longest ride comes about 3 weeks before the event."],
+    taper: ["Two weeks, with volume down 40 to 60% and the intensity and the number of rides kept."],
+  },
+};
+
+export type EventPhase = { event: string; kind: EventKind; weeksOut: number; phase: Phase };
+
+/** What a week owes the events it trains for. */
+export type Practice = {
+  /** The least sessions of a kind the week has: the most any one event asks, not the sum. Absent for a kind nothing asks for, or whose minutes in the plan are too few for that many sessions. */
+  sessions: Partial<Record<Modality, number>>;
+  /** The least hard sessions of cardio or station work the week has; a run someone else sets as a quality run counts. */
+  quality: number;
+  events: EventPhase[];
+  /** What changes as each event nears, in its phase, each said once. */
+  lines: string[];
+};
+
+export type PracticeOptions = {
+  /** Someone else sets the athlete's runs: the week is not asked for runs, and their quality run is one of its hard sessions. */
+  externalRuns?: boolean;
+  /** The week's plan, by kind: a kind whose minutes cannot make the sessions asked for is not asked for them. */
+  planned?: Partial<Record<Modality, number>>;
+};
+
+/** The events the week is trained for: planned (A or B), not yet past, of a kind that asks for something, and, for a goal that starts later, from its first week. */
+const activeEvents = (events: readonly TrainingEvent[], weekStart: string): TrainingEvent[] =>
+  plannedEvents(events).filter((event) => event.kind !== "general" && event.date >= weekStart && !(event.goal === true && event.from !== undefined && event.from > weekStart));
+
+/**
+ * What the week owes, or null when no event asks for anything. A lighter week keeps its sessions and has no hard ones owed; a taper keeps its sessions and owes one short hard one; the weeks after an event owe nothing. A goal with no race
+ * has no taper: its last weeks are specific.
+ */
+export function practiceOf(events: readonly TrainingEvent[], weekStart: string, weekKind: SkeletonKind, options: PracticeOptions = {}): Practice | null {
+  const active = activeEvents(events, weekStart);
+  if (active.length === 0) return null;
+  const phased: EventPhase[] = active.map((event) => {
+    const weeksOut = Math.max(0, weeksBetween(weekStart, mondayOf(event.date)));
+    const phase = phaseOf(weeksOut);
+    return { event: eventName(event), kind: event.kind, weeksOut, phase: event.goal === true && phase === "taper" ? "specific" : phase };
+  });
+  const after = weekKind === "recovery" || weekKind === "return";
+  const sessions: Partial<Record<Modality, number>> = {};
+  if (!after) {
+    for (const entry of phased) {
+      for (const [modality, asked] of Object.entries(SESSIONS[entry.kind]) as [Modality, number][]) {
+        if (modality === "run" && options.externalRuns) continue;
+        const floor = SESSION_FLOOR[modality] ?? 0;
+        if (options.planned !== undefined && (options.planned[modality] ?? 0) < asked * floor) continue;
+        sessions[modality] = Math.max(sessions[modality] ?? 0, asked);
+      }
+    }
+  }
+  const quality = weekKind === "build" ? Math.max(...phased.map((entry) => QUALITY[entry.phase])) : weekKind === "taper" ? 1 : 0;
+  const lines = [...new Set(phased.flatMap((entry) => LINES[entry.kind][entry.phase] ?? []))];
+  return { sessions, quality, events: phased, lines };
+}
