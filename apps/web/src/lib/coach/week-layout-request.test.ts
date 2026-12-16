@@ -298,6 +298,22 @@ describe("laying out the coming week on request", () => {
       shows(warningsOf(easy.tables).find((line) => /hard session/.test(line)), "1 hard session", "at least 2");
     });
 
+    it("counts the quality run someone else sets as one of the week's hard sessions on its day, and is not asked for runs of the coach's own", async () => {
+      const elsewhere = { ...intake, runSchedule: { source: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Fri", kind: "long" }], provenance: "reported" } };
+      const runs = { Wed: [{ ...session("run", 45), held: true }], Fri: [{ ...session("run", 60, "easy"), held: true }] };
+      const hardOf = (tables: Record<string, Record<string, unknown>[]>) => warningsOf(tables).find((line) => /hard session/.test(line));
+      const counted = await setup({ intake: elsewhere, reply: async () => result(answer(runs)) });
+      expect(await weekLayoutRequest(counted.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(counted.briefOf().training.week["practice"]).toMatchObject({ quality: 2, sessions: {} });
+      expect(hardOf(counted.tables)).toBeUndefined();
+      const alone = await setup({ intake: elsewhere, reply: async () => result(answer({ ...runs, Tue: [session("swim", 40, "easy")] })) });
+      expect(await weekLayoutRequest(alone.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      shows(hardOf(alone.tables), "1 hard session", "at least 2");
+      const moved = await setup({ intake: elsewhere, reply: async () => result(answer({ Wed: [], Fri: [{ ...session("run", 45), held: true }], Tue: [session("swim", 40, "easy")] })) });
+      await weekLayoutRequest(moved.deps);
+      shows(hardOf(moved.tables), "no hard session", "at least 2");
+    });
+
     it("shows the coach's reason for the departure beside it, and the week is kept either way", async () => {
       const context = await setup({ reply: async () => result(departing("The race is two weeks out.")) });
       expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });

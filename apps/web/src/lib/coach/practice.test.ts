@@ -42,7 +42,19 @@ describe("what a week owes the events it trains for", () => {
     expect(practiceOf([event("ride", 28), event("hyrox", 10)], WEEK, "build")?.quality).toBe(2);
     const goal = practiceOf([event("triathlon", 1, { goal: true })], WEEK, "build");
     expect(goal?.events[0]).toMatchObject({ weeksOut: 1, phase: "specific" });
-    expect(practiceOf([event("triathlon", 1)], WEEK, "build")?.events[0]).toMatchObject({ phase: "taper" });
+    expect(practiceOf([event("triathlon", 1)], WEEK, "taper")?.events[0]).toMatchObject({ phase: "taper" });
+    // The week before a smaller race is a building week in the season, so it is not read as a taper.
+    expect(practiceOf([event("triathlon", 1)], WEEK, "build")?.events[0]).toMatchObject({ phase: "specific" });
+  });
+
+  it("owes nothing in a race week, asks nothing of a sport someone else programs, keeps an open-ended goal in base, and says nothing of a phase in a lighter week", () => {
+    const race = event("hyrox", 0);
+    expect(practiceOf([race], WEEK, "taper", { race: true })).toMatchObject({ sessions: {}, quality: 0 });
+    expect(practiceOf([race], WEEK, "taper")?.quality).toBe(1);
+    expect(practiceOf([event("triathlon", 10, { goal: true })], WEEK, "build", { external: ["bike", "run"] })?.sessions).toEqual({ swim: 2 });
+    expect(practiceOf([event("triathlon", 2, { goal: true, horizon: true })], WEEK, "build")?.events[0]).toMatchObject({ weeksOut: 2, phase: "base" });
+    expect(practiceOf([event("hyrox", 10)], WEEK, "deload")?.lines).toEqual([]);
+    expect(practiceOf([event("hyrox", 10)], WEEK, "build")?.lines).not.toEqual([]);
   });
 
   it("is about the events that are planned, ahead and ask for something, and says nothing when there are none", () => {

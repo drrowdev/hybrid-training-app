@@ -4,7 +4,7 @@ import type { GarminModality } from "./garmin-modality";
 import { loadKg, movementsOf, readableSlug } from "./layout-detail";
 import { isLighterWeek, LIGHTER_BASELINE_WEEKS, LIGHTER_SHARE } from "./lighter-week";
 import type { LiftProgress } from "./lift-progress";
-import { DAYS, type Modality } from "./plan-eval";
+import { DAYS, type Day, type Modality } from "./plan-eval";
 import type { CatalogMovement, CoachPart } from "./session-parts";
 import type { WeekLayout } from "./week-layout";
 import { DAY_NAME, listOf } from "./week-words";
@@ -59,7 +59,7 @@ export const GUIDELINES: readonly Guideline[] = [
   },
   {
     id: "quality-sessions", basis: "practice",
-    rule: "A building week has at least the hard sessions of cardio or station work in brief.training.week.practice.quality: 1 in base, 2 from 12 weeks before an event, and 1 short one in a taper. A lighter week owes none.",
+    rule: "A building week has at least the hard sessions of cardio or station work in brief.training.week.practice.quality (a quality run someone else sets counts): 1 in base, 2 from 12 weeks before an event, and 1 short one in a taper. A lighter week owes none.",
     source: "Trindall (19 Feb 2026) puts two quality sessions in a week and Mosley (26 Feb 2025) a bike interval session and a quality run; a research pass gives one hard session for someone new to intensity, two for many recreational athletes and three selectively (JustZone2, 2026). Easy training is most of the week in every source, and none fixes a count for each phase, so the counts are a default.",
   },
   {
@@ -158,8 +158,8 @@ export type GuidelineInput = {
   blockLifts?: readonly string[];
   /** A movement's name for the athlete; the slug as words when it is not given. */
   name?: (slug: string) => string;
-  /** What the week owes the events it trains for (`practice.ts`): a sport with fewer sessions than it asks, or fewer hard sessions than it asks, is a departure. `heldQuality` is the quality runs someone else sets, which count as hard sessions. */
-  practice?: { sessions: Partial<Record<Modality, number>>; quality: number; heldQuality?: number };
+  /** What the week owes the events it trains for (`practice.ts`): a sport with fewer sessions than it asks, or fewer hard sessions than it asks, is a departure. `heldQualityDays` are the days of the quality runs someone else sets: such a run, when the layout holds it that day and it is not easy, counts as a hard session. */
+  practice?: { sessions: Partial<Record<Modality, number>>; quality: number; heldQualityDays?: readonly Day[] };
 };
 
 /**
@@ -196,13 +196,14 @@ function practiceFindings(layout: WeekLayout, input: GuidelineInput): Finding[] 
   const out: Finding[] = [];
   const from = startOf(layout.weekStart, input.today);
   const sessions = DAYS.flatMap((day) => layout.days[day]);
-  const recorded = (modality: Modality): number => input.history.filter((entry) => (entry.modality as string) === modality && entry.day >= layout.weekStart && entry.day < from).length;
+  const recorded = (modality: Modality): number => input.history.filter((entry) => (entry.modality as string) === modality && entry.minutes > 0 && entry.day >= layout.weekStart && entry.day < from).length;
   const short = (Object.entries(practice.sessions) as [Modality, number][])
     .map(([modality, least]) => ({ modality, least, have: sessions.filter((session) => session.modality === modality).length + recorded(modality) }))
     .filter((entry) => entry.have < entry.least);
   if (short.length > 0) out.push({ id: "sport-frequency", held: false, text: `This week has ${listOf(short.map((entry) => sportCount(entry.modality, entry.have)))}. I usually give at least ${listOf(short.map((entry) => sportCount(entry.modality, entry.least)))}.` });
   if (practice.quality > 0 && input.today <= layout.weekStart) {
-    const hard = sessions.filter((session) => QUALITY_KINDS.has(session.modality) && session.intensity === "hard" && !(session.held === true && session.modality === "run")).length + (practice.heldQuality ?? 0);
+    const heldQuality = (practice.heldQualityDays ?? []).filter((day) => layout.days[day].some((session) => session.modality === "run" && session.held === true && session.intensity !== "easy")).length;
+    const hard = sessions.filter((session) => QUALITY_KINDS.has(session.modality) && session.intensity === "hard" && !(session.held === true && session.modality === "run")).length + heldQuality;
     if (hard < practice.quality) out.push({ id: "quality-sessions", held: false, text: `This week has ${hard === 0 ? "no" : hard} hard ${hard === 1 ? "session" : "sessions"} of cardio or station work. I usually give at least ${practice.quality}.` });
   }
   return out;

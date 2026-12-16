@@ -339,7 +339,7 @@ describe("guidelines: what the athlete is shown", () => {
 describe("guidelines: the sessions of a sport and the hard ones in the week", () => {
   const bikes = (count: number, intensity: LayoutSession["intensity"] = "easy"): Partial<Record<Day, LayoutSession[]>> =>
     Object.fromEntries(DAYS.slice(0, count).map((day) => [day, [session("bike", 60, { intensity })]])) as Partial<Record<Day, LayoutSession[]>>;
-  const asks = (sessions: Partial<Record<LayoutSession["modality"], number>>, quality = 0, heldQuality = 0) => ({ sessions, quality, heldQuality });
+  const asks = (sessions: Partial<Record<LayoutSession["modality"], number>>, quality = 0, heldQualityDays: Day[] = []) => ({ sessions, quality, heldQualityDays });
 
   it("finds a sport with fewer sessions than the events ask, said with both counts, and not one with enough", () => {
     const found = guidelineFindings(layout(bikes(1)), { history: [], today: TODAY, practice: asks({ bike: 2, swim: 2 }) });
@@ -356,13 +356,19 @@ describe("guidelines: the sessions of a sport and the hard ones in the week", ()
     expect(ids(guidelineFindings(week, { history: ridden, today: thursday, practice: asks({ bike: 2 }) }))).toEqual([]);
     expect(ids(guidelineFindings(week, { history: [], today: thursday, practice: asks({ bike: 2 }) }))).toEqual(["sport-frequency"]);
     expect(ids(guidelineFindings(week, { history: [], today: TODAY, practice: asks({}) }))).toEqual([]);
+    // A log row with no minutes is not a session.
+    expect(ids(guidelineFindings(week, { history: [{ ...ridden[0]!, minutes: 0 }], today: thursday, practice: asks({ bike: 2 }) }))).toEqual(["sport-frequency"]);
   });
 
-  it("finds a week with fewer hard sessions of cardio or station work than the events ask, and counts a quality run set elsewhere", () => {
+  it("finds a week with fewer hard sessions of cardio or station work than the events ask, and counts a quality run set elsewhere only on its day, as held, and not easy", () => {
     const one = layout({ ...bikes(1, "hard"), Tue: [session("strength", 50, { intensity: "hard" })] });
     expect(guidelineFindings(one, { history: [], today: TODAY, practice: asks({}, 2) })[0]).toMatchObject({ id: "quality-sessions", text: "This week has 1 hard session of cardio or station work. I usually give at least 2." });
     expect(ids(guidelineFindings(layout({ ...bikes(1, "hard"), Wed: [session("hyrox", 40, { intensity: "hard" })] }), { history: [], today: TODAY, practice: asks({}, 2) }))).toEqual([]);
-    expect(ids(guidelineFindings(one, { history: [], today: TODAY, practice: asks({}, 2, 1) }))).toEqual([]);
+    const withRun = (extra: Partial<LayoutSession>) => layout({ ...bikes(1, "hard"), Wed: [session("run", 45, { held: true, ...extra })] });
+    expect(ids(guidelineFindings(withRun({}), { history: [], today: TODAY, practice: asks({}, 2, ["Wed"]) }))).toEqual([]);
+    expect(ids(guidelineFindings(withRun({}), { history: [], today: TODAY, practice: asks({}, 2, ["Fri"]) }))).toEqual(["quality-sessions"]);
+    expect(ids(guidelineFindings(withRun({ intensity: "easy" }), { history: [], today: TODAY, practice: asks({}, 2, ["Wed"]) }))).toEqual(["quality-sessions"]);
+    expect(ids(guidelineFindings(layout(bikes(1, "hard")), { history: [], today: TODAY, practice: asks({}, 2, ["Wed"]) }))).toEqual(["quality-sessions"]);
     expect(guidelineFindings(layout({}), { history: [], today: TODAY, practice: asks({}, 1) })[0]!.text).toContain("no hard session");
   });
 

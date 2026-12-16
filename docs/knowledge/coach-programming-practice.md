@@ -25,7 +25,8 @@ What current coaches and published plans do for a week and for the weeks to an e
 
 | Source | What it says | |
 |---|---|---|
-| Trindall 2026, Mosley 2025 | Two quality sessions in a week for a 70.3 build; one bike interval session and one quality run. | read |
+| [Coach Trindall](https://trindalltrifit.com/blog/ultimate-guide-planning-triathlon-training-program), 19 Feb 2026 | Two quality sessions in a week: swim technique plus some intensity or run intervals on Tuesday, run or swim intensity on Thursday, with bike endurance or tempo on Wednesday. | read |
+| [Mosley](https://www.myprocoach.net/blog/no-time-to-train-for-triathlon-heres-the-ultimate-busy-triathlete-plan/), 26 Feb 2025 | A bike week of one interval session (30 to 60 minutes) and one long ride; a run week of one interval, tempo or hill session and one long easy run. Neither source is specific to a 70.3. | read |
 | [JustZone2, "How many hard sessions"](https://www.justzone2.com/research/how-many-hard-sessions), 2026 | One hard session for someone new to intensity, two for many recreational athletes, three selectively. A common default is 48 to 72 hours between hard endurance sessions. | pass |
 | Rosenblat et al., Sports Medicine, 2025 (individual-participant meta-analysis) | No overall difference between polarised and pyramidal training for time trial or VO2max; 52 of 348 participants were women. | pass |
 | Silva Oliveira et al., Sports Medicine, 2024 | A small polarised advantage for VO2peak and none for time trial; some risk of bias in the randomised studies. | pass |
@@ -52,6 +53,7 @@ The IRONMAN guide (per a research pass) puts base at 16 to 13 weeks out, build 1
 - A **300 km** plan. The sources are for 200 km and 200 miles, so the long-ride progression is extended from them.
 - A **hard-session count for each phase**, and the **frequency of HYROX sessions**: the published plans differ, and some count station work inside a lift.
 - A single **depth for a lighter week**: sources cut 20 to 60%. The season plans 25%.
+- How hard a **run that someone else sets** is. The Coach has no feed from the running app and the app's own word for the week's main run, "quality", covers easy, tempo and intervals, so the Coach counts that run as one of the week's hard sessions on its day when it is not marked easy. That is an assumption, not a measurement.
 - Whether **polarised** beats **pyramidal** for this athlete, and the **10% weekly rise** (no link to injury in 5,205 runners, Frandsen et al., Br J Sports Med 2025).
 
 ## Where it is used

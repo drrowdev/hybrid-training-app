@@ -34,15 +34,15 @@ type Lines = Partial<Record<Phase, readonly string[]>>;
 const LINES: Record<EventKind, Lines> = {
   general: {},
   hyrox: {
-    base: ["One station session a week, and sled work inside a lift. A quarter simulation can come around the fourth week of 16."],
+    base: ["One station session a week, and sled work inside a lift. A quarter simulation can come early in the block."],
     build: ["Running straight out of a station at least once a week, the runs someone else sets counting. A mini simulation every 1 to 2 weeks."],
-    specific: ["Race-pace stations and running. A half simulation every 2 to 4 weeks, and one full simulation at least 10 days before the race, in place of that week's long run."],
+    specific: ["Race-pace stations and running. A half simulation every 2 to 4 weeks, and one full simulation at least 10 days before the race."],
     taper: ["Short race-pace touches and much less volume. No further full simulation."],
   },
   triathlon: {
     base: ["A harder ride (hills or intervals) and a long ride each week. The swims are technique and endurance."],
-    build: ["Intervals and race-pace work come in a little at a time. The long ride builds towards about 4 hours."],
-    specific: ["Race-pace bike work from about 8 weeks out. The longest ride is about 4 hours, and the swim keeps its sessions."],
+    build: ["Intervals and race-pace work come in a little at a time. The long ride keeps building."],
+    specific: ["Race-pace bike work, and the swim keeps its sessions."],
     taper: ["Volume down by a third to a half over 10 to 14 days, with the intensity kept."],
   },
   ride: {
@@ -67,8 +67,12 @@ export type Practice = {
 };
 
 export type PracticeOptions = {
-  /** Someone else sets the athlete's runs: the week is not asked for runs, and their quality run is one of its hard sessions. */
+  /** Someone else sets the athlete's runs: the week is not asked for runs. */
   externalRuns?: boolean;
+  /** Kinds of training someone else programs (the runs among them): the week is not asked for sessions of them. */
+  external?: readonly Modality[];
+  /** The week is an event's race week: nothing is owed beyond the race itself. */
+  race?: boolean;
   /** The week's plan, by kind: a kind whose minutes cannot make the sessions asked for is not asked for them. */
   planned?: Partial<Record<Modality, number>>;
 };
@@ -78,30 +82,31 @@ const activeEvents = (events: readonly TrainingEvent[], weekStart: string): Trai
   plannedEvents(events).filter((event) => event.kind !== "general" && event.date >= weekStart && !(event.goal === true && event.from !== undefined && event.from > weekStart));
 
 /**
- * What the week owes, or null when no event asks for anything. A lighter week keeps its sessions and has no hard ones owed; a taper keeps its sessions and owes one short hard one; the weeks after an event owe nothing. A goal with no race
- * has no taper: its last weeks are specific.
+ * What the week owes, or null when no event asks for anything. A lighter week keeps its sessions and has no hard ones owed; a taper keeps its sessions and owes one short hard one; the weeks after an event and its race week owe nothing. A goal
+ * with no race has no taper, and an open-ended goal (a `horizon`) has no day to count down to, so it stays in base. A taper phase belongs to a taper week: the week before a smaller race is a building week and is read as specific.
  */
 export function practiceOf(events: readonly TrainingEvent[], weekStart: string, weekKind: SkeletonKind, options: PracticeOptions = {}): Practice | null {
   const active = activeEvents(events, weekStart);
   if (active.length === 0) return null;
   const phased: EventPhase[] = active.map((event) => {
     const weeksOut = Math.max(0, weeksBetween(weekStart, mondayOf(event.date)));
-    const phase = phaseOf(weeksOut);
-    return { event: eventName(event), kind: event.kind, weeksOut, phase: event.goal === true && phase === "taper" ? "specific" : phase };
+    const timed = phaseOf(weeksOut);
+    const phase: Phase = event.horizon === true ? "base" : timed === "taper" && (event.goal === true || weekKind !== "taper") ? "specific" : timed;
+    return { event: eventName(event), kind: event.kind, weeksOut, phase };
   });
-  const after = weekKind === "recovery" || weekKind === "return";
+  const quiet = weekKind === "recovery" || weekKind === "return" || options.race === true;
   const sessions: Partial<Record<Modality, number>> = {};
-  if (!after) {
+  if (!quiet) {
     for (const entry of phased) {
       for (const [modality, asked] of Object.entries(SESSIONS[entry.kind]) as [Modality, number][]) {
-        if (modality === "run" && options.externalRuns) continue;
+        if ((modality === "run" && options.externalRuns) || options.external?.includes(modality)) continue;
         const floor = SESSION_FLOOR[modality] ?? 0;
         if (options.planned !== undefined && (options.planned[modality] ?? 0) < asked * floor) continue;
         sessions[modality] = Math.max(sessions[modality] ?? 0, asked);
       }
     }
   }
-  const quality = weekKind === "build" ? Math.max(...phased.map((entry) => QUALITY[entry.phase])) : weekKind === "taper" ? 1 : 0;
-  const lines = [...new Set(phased.flatMap((entry) => LINES[entry.kind][entry.phase] ?? []))];
+  const quality = quiet ? 0 : weekKind === "build" ? Math.max(...phased.map((entry) => QUALITY[entry.phase])) : weekKind === "taper" ? 1 : 0;
+  const lines = weekKind === "build" || weekKind === "taper" ? [...new Set(phased.flatMap((entry) => LINES[entry.kind][entry.phase] ?? []))] : [];
   return { sessions, quality, events: phased, lines };
 }
