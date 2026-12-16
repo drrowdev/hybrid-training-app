@@ -124,7 +124,9 @@ coach had never been given the athlete's sex, age, height or years of training.
   replaces the program's value wherever the coach reads it; a dated report that nothing
   restricts them (`restrictions` in the intake) confirms an empty limitation record for
   30 days, after which it is asked for again, and never overrides a recorded
-  limitation; the intake keeps resolved injuries as history, out of what is sent; the
+  limitation; saying so to the coach, whether or not it asked, writes that report with
+  the day (the tell `no-restrictions`), kept at once like a note and put back by Undo;
+  the intake keeps resolved injuries as history, out of what is sent; the
   rules say that memory is current, that the athlete is never asked to change an app
   setting or record, and that an old injury is not mentioned. The runs another coach
   programs carry their kind from the athlete (`runSchedule.days` as `{ day, kind }`,

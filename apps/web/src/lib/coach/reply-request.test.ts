@@ -4,6 +4,7 @@ import type { StoredNote } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
 import { eventIdOf, eventsFromIntake } from "./events";
 import { fakeClient } from "./fake-client";
+import { intakeToLedger } from "./intake";
 import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provider";
 import { basisOf, REDRAW_FAILED } from "./reply";
 import { applyRequest, changeRequest, tellRequest, type ReplyDeps } from "./reply-request";
@@ -647,6 +648,30 @@ describe("a reply to the coach", () => {
     expect(result).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
     expect(ask).toHaveBeenCalledTimes(1);
     expect(tables["coach_memory"]!.filter((row) => row["kind"] === "action")).toHaveLength(1);
+  });
+});
+
+describe("their report that nothing hurts or restricts them", () => {
+  const none: Tell = { kind: "no-restrictions" };
+
+  it("is kept at once with its day, as what the coach reads limitations from, and can be taken back; said as the answer to a question it is the same", async () => {
+    for (const how of ["words", "answer"] as const) {
+      const { deps, tables, ask, store, replies } = await setup();
+      const before = (await store.state())!.intake;
+      expect(before).not.toHaveProperty("restrictions");
+      ask.mockResolvedValue(answer(reading([none])));
+      const result = how === "words"
+        ? await tellRequest(deps, { text: "No pain or restrictions." })
+        : await tellRequest(deps, { noteId: "note-1", answers: [{ questionId: "q1", text: "No pain or restrictions." }] });
+      expect(result.body, how).toEqual({ kind: "previewed", proposalId: tables["coach_proposals"]![0]!["id"] });
+      expect(tables["coach_proposals"]![0], how).toMatchObject({ status: "approved", decided_at: expect.any(String) });
+      const kept = (await store.state())!.intake;
+      expect(kept["restrictions"], how).toEqual({ none: true, provenance: "reported", reportedOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+      expect(intakeToLedger(kept, "2027-01-17").filter((entry) => entry.topic === "limitation_status").map((entry) => entry.data), how).toEqual([{ restricted: false, reportedOn: (kept["restrictions"] as { reportedOn: string }).reportedOn }]);
+      expect(ask, how).toHaveBeenCalledTimes(1);
+      expect((await undoRequest({ store, replies, removeSession: vi.fn() }, { proposalId: idOf(result) })).body, how).toEqual({ kind: "undone" });
+      expect((await store.state())!.intake, how).toEqual(before);
+    }
   });
 });
 

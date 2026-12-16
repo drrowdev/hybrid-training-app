@@ -70,6 +70,7 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
     case "note":
     case "replace-note": return `Remember: ${tell.text.replace(ISO, (iso) => day(iso))}`;
     case "clear-note": return `Remove note: ${tell.text.replace(ISO, (iso) => day(iso))}`;
+    case "no-restrictions": return "No pain or restrictions";
     case "run-schedule": return `Runs on ${tell.days.map((entry) => (entry.kind ? `${entry.day} (${entry.kind})` : entry.day)).join(", ")}${tell.source ? `, set in ${tell.source}` : ""}`;
     case "clear-run-schedule": return "No set run days";
     case "external-program": return `${sportLabel(tell.modality)} programmed elsewhere${tell.source ? ` by ${tell.source}` : ""}${onDays(tell.days)}${tell.minutesPerWeek !== undefined ? `, ${tell.minutesPerWeek} min a week` : ""}`;
@@ -143,8 +144,9 @@ export function previewRecordOf(considered: Considered, unclear: readonly string
   const onlyPool = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "pool");
   const onlySwimming = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "pool" || tell.kind === "swim-facts");
   const onlyInjuries = considered.taken.length > 0 && considered.taken.every(isInjuryTell);
+  const onlyHealth = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "no-restrictions");
   return {
-    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlySwimming ? "Swimming" : onlyInjuries ? "Injury" : "Plan change",
+    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlySwimming ? "Swimming" : onlyInjuries ? "Injury" : onlyHealth ? "Health" : "Plan change",
     lines: readingLines(considered, unclear, day),
     blocked: considered.blocked,
     ahead: considered.ahead.length > 0 ? considered.ahead : null,
