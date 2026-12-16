@@ -79,7 +79,7 @@ export function partsToAuthored(
     let load: AuthoredMovement["load"] = null;
     // "Bodyweight" says there is no external load, which is what no load means; any other words are the model's to fix.
     try { load = part.load && !/^(bodyweight|body weight|bw|none)$/i.test(part.load.trim()) ? parseAuthoredLoad(part.load) : null; }
-    catch { problems.push({ code: "bad_load", detail: `${part.slug}: ${part.load}` }); }
+    catch { problems.push({ code: "bad_load", detail: `${part.slug}: "${part.load}" is not a load: write "80 kg" or "RIR 2", or leave it out` }); }
     let sets: string = String(circuit ? 1 : part.sets ?? "");
     try { authoredRange(sets, SETS_MAX); } catch { problems.push({ code: "bad_sets", detail: `${part.slug}: ${String(part.sets)}` }); sets = "1"; }
     let dose: AuthoredMovement["dose"];
