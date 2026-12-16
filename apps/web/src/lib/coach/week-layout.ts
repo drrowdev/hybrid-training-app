@@ -426,8 +426,8 @@ export function foldBricks(sessions: readonly LayoutSession[]): LayoutSession[] 
  * source, and never as what coaches do or what a study found. In order of what the athlete said, then their own record, then how the days are spaced, then the shape of the days and sessions, and last how far the week is from what the coach had planned.
  * What they said: a session that seems to ask for something they said they cannot do (a match of their words, so it says "may"), a week of their own time (not what someone else sets) more than 10% over the time they said they have, and where a
  * swim of the swimming plan meets a day or a limit they gave. Their record (`history`, `lastDone`): a week that departs from a guideline of `plan-guidelines.ts`, with the coach's reason for it when it gave one (`departures`), and a load in kilograms
- * on a movement with no working set logged, which is the coach's guess, or more than double the heaviest. Spacing: the planner's own checks of one week (`auditPlan`) that need nothing the layout does not hold: hard sessions on consecutive
- * days, two that are not easy in one day, more than the usual hard sessions in the week, and no rest day. Shape: more than three sessions in a day, a session of more than 240 minutes, and, with the catalog, a session whose exercises do not add up
+ * on a movement with no working set logged, which is the coach's guess, or more than double the heaviest, and a week with a session on every day. Spacing: the planner's own checks of one week (`auditPlan`) that need nothing the layout does not hold: hard sessions on consecutive
+ * days, two that are not easy in one day, and more than the usual hard sessions in the week. Shape: more than three sessions in a day, a session of more than 240 minutes, and, with the catalog, a session whose exercises do not add up
  * to its minutes. Last: a week more than 10% over the plan's total (the plan's split by modality is a guide, and is not warned of). The runs someone else sets are in the plan's minutes and not the
  * layout's, so they are left out of both.
  */
@@ -490,7 +490,6 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
     planStart: layout.weekStart, races: [], baselineWeekMinutes: null, maxTrainingDays: 7, maxSessionsPerDay: MAX_SESSIONS_PER_DAY, minRunsPerWeek: 0, minSwimsPerWeek: 0, restricted: [], held: [], mustKeep: null, evidence: [],
   }).filter((finding) => finding.scope === "micro").map((finding) => finding.code));
   const hard = DAYS.map((day) => foldBricks(layout.days[day]).some((session) => session.intensity === "hard"));
-  if (found.has("no_rest_day")) spacing.push("Every day this week has a session, so there's no day off. Tell me a day you can't train and I'll plan around it.");
   if (found.has("hard_back_to_back")) DAYS.forEach((day, index) => { if (hard[index] && hard[index + 1]) spacing.push(`${DAY_NAME[day]} and ${DAY_NAME[DAYS[index + 1]!]} are both hard days, back to back.`); });
   if (found.has("heavy_double")) {
     for (const day of DAYS) {
@@ -499,14 +498,12 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
     }
   }
   if (found.has("many_hard_sessions")) spacing.push(`This week has ${DAYS.reduce((sum, day) => sum + foldBricks(layout.days[day]).filter((session) => session.intensity === "hard").length, 0)} hard sessions, more than I usually give.`);
-  if (facts.history || facts.fallingLifts || facts.blockLifts) {
-    const names = new Map((facts.catalog ?? []).map((entry) => [entry.slug, entry.displayName]));
-    const findings = guidelineFindings(layout, {
-      history: facts.history ?? [], today: facts.today ?? layout.weekStart, ...(facts.catalog ? { catalog: facts.catalog } : {}),
-      ...(facts.fallingLifts ? { fallingLifts: facts.fallingLifts } : {}), ...(facts.blockLifts ? { blockLifts: facts.blockLifts } : {}), name: (slug) => names.get(slug) ?? readableSlug(slug),
-    });
-    for (const finding of findings) record.push(findingLine(finding, departures));
-  }
+  const guidelineNames = new Map((facts.catalog ?? []).map((entry) => [entry.slug, entry.displayName]));
+  const findings = guidelineFindings(layout, {
+    history: facts.history ?? [], today: facts.today ?? layout.weekStart, ...(facts.catalog ? { catalog: facts.catalog } : {}),
+    ...(facts.fallingLifts ? { fallingLifts: facts.fallingLifts } : {}), ...(facts.blockLifts ? { blockLifts: facts.blockLifts } : {}), name: (slug) => guidelineNames.get(slug) ?? readableSlug(slug),
+  });
+  for (const finding of findings) record.push(findingLine(finding, departures));
   if (catalog && facts.lastDone) {
     const names = new Map(catalog.map((entry) => [entry.slug, entry.displayName]));
     const parts = DAYS.flatMap((day) => layout.days[day].flatMap((session) => session.parts ?? []));

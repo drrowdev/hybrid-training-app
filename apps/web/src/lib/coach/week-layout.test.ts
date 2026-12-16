@@ -355,6 +355,16 @@ describe("what a layout is warned of", () => {
     expect(warnings.join(" ")).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 
+  it("warns of a week with a session on every day with the coach's reason when it gave one, and asks nothing of the athlete", () => {
+    const everyDay = week({ Sun: [session("mobility", 30, "easy")] });
+    const [bare] = warned(everyDay);
+    shows(bare, "no day off");
+    expect(bare).not.toMatch(/tell me|can't train/i);
+    const checked = checkLayout({ ...drafted(everyDay), departures: [{ guideline: "rest-day", why: "Your swim plan sets a swim on every day." }] }, facts({ planned }));
+    expect(checked.ok && checked.warnings.filter((line) => line.includes("no day off"))).toEqual([`${bare} My reason: Your swim plan sets a swim on every day.`]);
+    expect(warned(week({ Sun: [] }))).toEqual([]);
+  });
+
   it("says each warning in the athlete's words and not in the checks'", () => {
     const trained = { Mon: [session("strength", 60, "hard"), session("run", 45, "hard"), session("swim", 40), session("mobility", 30)], Tue: [session("swim", 40), session("mobility", 30)], Wed: [session("run", 250, "hard")], Thu: [session("strength", 65, "hard")], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")], Sun: [session("mobility", 30, "easy")] };
     const lines = [...warned(week(trained)), ...weekLayoutFixture().warnings];

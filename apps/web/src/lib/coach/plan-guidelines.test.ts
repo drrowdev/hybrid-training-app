@@ -165,6 +165,39 @@ describe("guidelines: a lighter week every 6 weeks at the most", () => {
   it("says nothing when the record is too short to show it", () => {
     expect(weeksWithoutLighterBefore(record(300, 300, 300, 300), WEEK)).toBeNull();
   });
+
+  it("reads the week against the biggest of the three before it: 250 is 78% of the 320 it was cut from, and 81% of their mean", () => {
+    expect(ids(guidelineFindings(strengthWeek(250), { history: long, today: TODAY }))).toEqual([]);
+    expect(ids(guidelineFindings(strengthWeek(260), { history: long, today: TODAY }))).toEqual(["lighter-week"]);
+    expect(guidelineFindings(strengthWeek(320), { history: long, today: TODAY })[0]!.text).toContain("20% lighter");
+  });
+});
+
+describe("guidelines: a day with no session in the week", () => {
+  const everyDay = Object.fromEntries(DAYS.map((day) => [day, [session("swim", 30)]])) as Partial<Record<Day, LayoutSession[]>>;
+  const full = layout(everyDay);
+  const gone = [0, 1, 2].map((index): HistorySession => ({ day: addDaysToYmd(WEEK, index), modality: "strength", minutes: 40 }));
+  const THURSDAY = addDaysToYmd(WEEK, 3);
+
+  it("finds a week with a session on every day without a record, and not one with a day free", () => {
+    expect(guidelineFindings(full, { history: [], today: TODAY })).toEqual([expect.objectContaining({ id: "rest-day", held: false })]);
+    expect(ids(guidelineFindings(layout({ ...everyDay, Sun: [] }), { history: [], today: TODAY }))).toEqual([]);
+  });
+
+  it("counts a day gone by from the record, and a day with nothing logged as a day off", () => {
+    const rest = layout({ ...everyDay, Mon: [], Tue: [], Wed: [] });
+    expect(ids(guidelineFindings(rest, { history: gone, today: THURSDAY }))).toEqual(["rest-day"]);
+    expect(ids(guidelineFindings(layout({ ...everyDay, Mon: [], Tue: [], Wed: [], Sun: [] }), { history: gone, today: THURSDAY }))).toEqual([]);
+    expect(ids(guidelineFindings(rest, { history: gone.filter((entry) => entry.day !== addDaysToYmd(WEEK, 1)), today: THURSDAY }))).toEqual([]);
+  });
+
+  it("is not the coach's to answer for when what someone else sets fills every day", () => {
+    const held = layout(Object.fromEntries(DAYS.map((day) => [day, [session("swim", 30, { held: true })]])) as Partial<Record<Day, LayoutSession[]>>);
+    const [found] = guidelineFindings(held, { history: [], today: TODAY });
+    expect(found).toMatchObject({ id: "rest-day", held: true });
+    expect(findingLine(found!, [{ guideline: "rest-day", why: "Reason." }])).toBe(found!.text);
+    expect(guidelineFindings(full, { history: [], today: TODAY })[0]).toMatchObject({ held: false });
+  });
 });
 
 describe("guidelines: sessions with heavy leg work", () => {
@@ -291,7 +324,7 @@ describe("guidelines: what the athlete is shown", () => {
   });
 
   it("tells the coach every guideline with the id its departure is given under", () => {
-    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "heavy-legs", "falling-lift", "block-lifts"]);
+    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "rest-day", "heavy-legs", "falling-lift", "block-lifts"]);
     for (const guideline of GUIDELINES) expect(guideline.source.length).toBeGreaterThan(20);
   });
 
