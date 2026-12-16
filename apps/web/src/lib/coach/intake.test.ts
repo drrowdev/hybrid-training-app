@@ -92,6 +92,19 @@ describe("intake to memory", () => {
     expect(status({ none: true, reportedOn: "2026-11-24", provenance: "suggested" })).toEqual([]);
   });
 
+  it("stops holding the athlete's report that nothing restricts them once they say, after it, that they cannot do something that still holds", () => {
+    const said = { none: true, reportedOn: "2026-11-24", provenance: "reported" };
+    const avoid = (over: object) => ({ label: "sled work", patterns: ["sled"], provenance: "reported", reportedOn: "2026-12-10", ...over });
+    const status = (intake: object, today = "2026-12-20") => intakeToLedger({ restrictions: said, ...intake }, today).filter((entry) => entry.topic === "limitation_status").map((entry) => entry.data);
+    expect(status({ avoid: [avoid({})] })).toEqual([]);
+    expect(status({ avoid: [avoid({ until: "2026-12-31" })] })).toEqual([]);
+    expect(status({ avoid: [avoid({ until: "2026-12-15" })] })).toEqual([{ restricted: false, reportedOn: "2026-11-24" }]);
+    expect(status({ avoid: [avoid({ reportedOn: "2026-11-24" })] })).toEqual([{ restricted: false, reportedOn: "2026-11-24" }]);
+    expect(status({ avoid: [avoid({ reportedOn: "2026-11-01" })] })).toEqual([{ restricted: false, reportedOn: "2026-11-24" }]);
+    expect(status({ avoid: [avoid({ provenance: "suggested" })] })).toEqual([{ restricted: false, reportedOn: "2026-11-24" }]);
+    expect(status({ avoid: [avoid({})], restrictions: { ...said, reportedOn: "2026-12-12" } })).toEqual([{ restricted: false, reportedOn: "2026-12-12" }]);
+  });
+
   it("DC-K4 keeps the findings out of the request even when the athlete has consented to health data", () => {
     const { body } = prepareModelPayload({ today: "2026-11-22", context, memory: intakeToLedger(intake, "2026-11-22"), limitations: [] }, { granted: true });
     expect(body).not.toMatch(/SECRET|tendinopathy|imaging/);
