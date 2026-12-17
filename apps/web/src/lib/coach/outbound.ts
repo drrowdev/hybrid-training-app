@@ -191,12 +191,17 @@ export function isPrepared(value: object): boolean {
   return PREPARED.has(value);
 }
 
-/** Heart rate and training effect are health information; the rest is training. */
+/** Heart rate and training effect are health information, and so is what is read from them; the rest is training. */
 function shareGarmin(garmin: GarminSummary, consent: OutboundConsent, identity: readonly string[]): GarminSummary {
   const health = consent.granted;
   const shared: GarminSummary = {
     ...garmin,
-    activities: garmin.activities.map((activity) => (health ? activity : { ...activity, heart: null })),
+    activities: garmin.activities.map((activity) => {
+      if (health) return activity;
+      const withheld = { ...activity, heart: null };
+      delete withheld.kind;
+      return withheld;
+    }),
   };
   return clean(shared, identity) as GarminSummary;
 }

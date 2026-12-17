@@ -53,11 +53,12 @@ The IRONMAN guide (per a research pass) puts base at 16 to 13 weeks out, build 1
 - A **300 km** plan. The sources are for 200 km and 200 miles, so the long-ride progression is extended from them.
 - A **hard-session count for each phase**, and the **frequency of HYROX sessions**: the published plans differ, and some count station work inside a lift.
 - A single **depth for a lighter week**: sources cut 20 to 60%. The season plans 25%.
-- How hard a **run that someone else sets** is. The Coach has no feed from the running app and the app's own word for the week's main run, "quality", covers easy, tempo and intervals, so the Coach counts that run as one of the week's hard sessions on its day when it is not marked easy. That is an assumption, not a measurement.
+- How hard a **run that someone else sets** is. The app's own word for the week's main run, "quality", covers easy, tempo and intervals, and Runna has no feed. The Coach reads what the watch recorded of the runs on that day instead (`run-kind.ts`: the workout's steps, the kinds of split, then the time in each heart-rate zone) and counts the run as one of the week's hard sessions on its day unless the runs on that day clearly were not hard. The cut-offs are named defaults that were set from the literature's description of the work and looked at on one athlete's record; they are not a calibration, and they are the first thing to change when a reading is wrong.
 - Whether **polarised** beats **pyramidal** for this athlete, and the **10% weekly rise** (no link to injury in 5,205 runners, Frandsen et al., Br J Sports Med 2025).
 
 ## Where it is used
 
 - `practice.ts`: the least sessions of a sport (shared between events, never added up), the least hard sessions, the phase of each event and what changes as it nears.
 - `plan-guidelines.ts`: `rest-day`, `sport-frequency`, `quality-sessions`, `lighter-week` (`lighter-week.ts`).
+- `run-kind.ts`: what a run or a ride was, from the watch's record of it, and what the runs on each weekday have been.
 - ADR 0096, "What coaches do, and the week laid out against it".

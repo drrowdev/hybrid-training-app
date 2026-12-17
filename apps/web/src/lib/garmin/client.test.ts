@@ -163,15 +163,25 @@ describe("Garmin client", () => {
     expect(await createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).activities(range)).toHaveLength(1000);
   });
 
-  it("requests an activity's detail from its endpoint, and has no way to ask for sleep, variability, stress or a daily summary", async () => {
+  it("requests an activity's detail and its workout from their endpoints, and has no way to ask for sleep, variability, stress or a daily summary", async () => {
     const { impl, seen } = fakeGarmin({
       [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400))],
       "/activity-service/activity/42": [json({ splitSummaries: [] })],
+      "/activity-service/activity/42/workouts": [json([{ workoutName: "Long run" }]), json([], 200)],
     });
     const client = createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW });
     await client.activityDetail(42);
-    expect(seen.map((call) => call.url.pathname)).toEqual([TOKEN_PATH, "/activity-service/activity/42"]);
-    expect(Object.keys(client).sort()).toEqual(["activities", "activityDetail"]);
+    expect(await client.activityWorkouts(42)).toEqual([{ workoutName: "Long run" }]);
+    expect(await client.activityWorkouts(42)).toEqual([]);
+    expect(seen.map((call) => call.url.pathname)).toEqual([TOKEN_PATH, "/activity-service/activity/42", "/activity-service/activity/42/workouts", "/activity-service/activity/42/workouts"]);
+    expect(Object.keys(client).sort()).toEqual(["activities", "activityDetail", "activityWorkouts"]);
+  });
+
+  it("tells a workout that Garmin refuses from a key it rejects, by the stage and the status", async () => {
+    const { impl } = fakeGarmin({ [TOKEN_PATH]: [text(jwt(NOW / 1000 + 86400))], "/activity-service/activity/9/workouts": [text("", 404)] });
+    const error = await failure(createGarminClient({ apiKey: KEY, fetch: impl, now: () => NOW }).activityWorkouts(9));
+    expect(error).toMatchObject({ kind: "endpoint", status: 404 });
+    expect(error.detail).toEqual({ stage: "detail", status: 404 });
   });
   it("refuses a plain-http base URL and a missing key", () => {
     expect(() => createGarminClient({ apiKey: KEY, baseUrl: "http://garmin.test" })).toThrow(/https/);
