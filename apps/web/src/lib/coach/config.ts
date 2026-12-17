@@ -10,7 +10,7 @@ const TIERS: Record<CoachTier, {
   prefix: string; deployment: string; effort: ReasoningEffort; price: AzureConfig["price"]; timeoutMs: number; maxOutputTokens: number;
 }> = {
   plan: {
-    prefix: "COACH_PLAN", deployment: "gpt-6-2-astra", effort: "xhigh",
+    prefix: "COACH_PLAN", deployment: "gpt-6-3-astra", effort: "xhigh",
     price: { inputPerMTok: 9.6, outputPerMTok: 48 }, timeoutMs: 900_000, maxOutputTokens: 48_000,
   },
   routine: {

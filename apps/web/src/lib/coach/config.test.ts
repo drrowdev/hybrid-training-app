@@ -7,7 +7,7 @@ describe("coach configuration", () => {
   it("uses Astra at maximum effort for plans and Sol for routine work, from two settings", () => {
     const plan = coachConfigFromEnv(base, "plan");
     expect(plan).toMatchObject({
-      baseUrl: "https://hta-coach-eu.cognitiveservices.azure.com/openai/v1", deployment: "gpt-6-2-astra",
+      baseUrl: "https://hta-coach-eu.cognitiveservices.azure.com/openai/v1", deployment: "gpt-6-3-astra",
       reasoningEffort: "xhigh", price: { inputPerMTok: 9.6, outputPerMTok: 48 }, dailyCapUsd: 5,
     });
     const routine = coachConfigFromEnv(base, "routine");

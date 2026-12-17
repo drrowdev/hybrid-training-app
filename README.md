@@ -98,7 +98,7 @@ send for a real athlete and writes it under `.cache/coach-run` for review; it se
 nothing unless `--send` is added. `--consent` shares health information and
 `--garmin` shares data from the Garmin account. Both read `COACH_AZURE_BASE_URL` and
 `COACH_AZURE_API_KEY`, and optionally `COACH_PLAN_DEPLOYMENT` and
-`COACH_PLAN_EFFORT` (default `gpt-6-2-astra` at `xhigh`),
+`COACH_PLAN_EFFORT` (default `gpt-6-3-astra` at `xhigh`),
 `COACH_ROUTINE_DEPLOYMENT` and `COACH_ROUTINE_EFFORT` (default `gpt-6-2-sol` at
 `high`), and `COACH_DAILY_CAP_USD` (default 5).
 
