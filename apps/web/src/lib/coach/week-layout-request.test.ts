@@ -31,7 +31,7 @@ const detail = (modality: string, minutes: number) => modality === "strength" ||
 const session = (modality: string, minutes: number, intensity = "moderate") => ({ modality, title: `${modality} session`, minutes, intensity, ...detail(modality, minutes) });
 /** A week that sits within the conventions of the plan week (strength 125, running 90, swimming 80 minutes), with the runs on the athlete's usual days. */
 const days = (over: Record<string, unknown[]> = {}) => ({
-  Mon: [session("strength", 60)], Tue: [session("swim", 40, "easy")], Wed: [session("run", 45)], Thu: [session("strength", 65)], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")], Sun: [], ...over,
+  Mon: [session("strength", 60)], Tue: [session("swim", 40, "hard")], Wed: [session("run", 45)], Thu: [session("strength", 65)], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")], Sun: [], ...over,
 });
 const answer = (over: Record<string, unknown[]> = {}, reasons: string[] = ["Two runs, one of them hard."]) => JSON.stringify({ days: days(over), reasons });
 
@@ -269,7 +269,7 @@ describe("laying out the coming week on request", () => {
   it("keeps what the conventions said of the layout with it, and says nothing is refused for them", async () => {
     const { deps, tables } = await setup({ reply: async () => result(answer({ Thu: [session("strength", 65, "hard")] })) });
     expect(await weekLayoutRequest(deps)).toEqual({ status: 200, body: { kind: "made" } });
-    const spaced = withoutDue((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings);
+    const spaced = withoutDue((proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings).filter((line) => /back to back/.test(line));
     expect(spaced).toHaveLength(1);
     shows(spaced[0], "Thursday", "Friday");
   });
@@ -286,6 +286,32 @@ describe("laying out the coming week on request", () => {
       const lines = warningsOf(context.tables).filter(isDue);
       expect(lines).toHaveLength(1);
       shows(lines[0], 7);
+    });
+
+    it("gives the coach what the week owes the events it trains for, and warns when the week has fewer hard sessions than that", async () => {
+      const context = await setup();
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(context.briefOf().training.week["practice"]).toMatchObject({ quality: 2, events: [{ kind: "hyrox", phase: "build" }], lines: [expect.any(String)] });
+      expect(warningsOf(context.tables).filter((line) => /hard session/.test(line))).toEqual([]);
+      const easy = await setup({ reply: async () => result(answer({ Tue: [session("swim", 40, "easy")] })) });
+      expect(await weekLayoutRequest(easy.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      shows(warningsOf(easy.tables).find((line) => /hard session/.test(line)), "1 hard session", "at least 2");
+    });
+
+    it("counts the quality run someone else sets as one of the week's hard sessions on its day, and is not asked for runs of the coach's own", async () => {
+      const elsewhere = { ...intake, runSchedule: { source: "Runna", days: [{ day: "Wed", kind: "quality" }, { day: "Fri", kind: "long" }], provenance: "reported" } };
+      const runs = { Wed: [{ ...session("run", 45), held: true }], Fri: [{ ...session("run", 60, "easy"), held: true }] };
+      const hardOf = (tables: Record<string, Record<string, unknown>[]>) => warningsOf(tables).find((line) => /hard session/.test(line));
+      const counted = await setup({ intake: elsewhere, reply: async () => result(answer(runs)) });
+      expect(await weekLayoutRequest(counted.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(counted.briefOf().training.week["practice"]).toMatchObject({ quality: 2, sessions: {} });
+      expect(hardOf(counted.tables)).toBeUndefined();
+      const alone = await setup({ intake: elsewhere, reply: async () => result(answer({ ...runs, Tue: [session("swim", 40, "easy")] })) });
+      expect(await weekLayoutRequest(alone.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      shows(hardOf(alone.tables), "1 hard session", "at least 2");
+      const moved = await setup({ intake: elsewhere, reply: async () => result(answer({ Wed: [], Fri: [{ ...session("run", 45), held: true }], Tue: [session("swim", 40, "easy")] })) });
+      await weekLayoutRequest(moved.deps);
+      shows(hardOf(moved.tables), "no hard session", "at least 2");
     });
 
     it("shows the coach's reason for the departure beside it, and the week is kept either way", async () => {
