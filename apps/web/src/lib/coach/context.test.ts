@@ -34,14 +34,16 @@ describe("coach context", () => {
     expect(codes(failed)).not.toContain("confirm_limitations");
   });
 
-  it("DC-V1 takes the athlete's dated report that nothing restricts them as the confirmation, for a month, and never over a recorded limitation", () => {
-    const report = (reportedOn: string, restricted = false) => [{ id: "s", kind: "statement" as const, topic: "limitation_status", source: "athlete" as const, recordedAt: "2026-11-21", standing: true, data: { restricted, reportedOn } }];
+  it("DC-V1 takes the athlete's dated report that nothing restricts them as the confirmation, however old, and never over a recorded limitation or a later report that something does", () => {
+    const report = (reportedOn: string, restricted = false) => [{ id: `s-${reportedOn}`, kind: "statement" as const, topic: "limitation_status", source: "athlete" as const, recordedAt: "2026-11-21", standing: true, data: { restricted, reportedOn } }];
     const empty = input({ limitations: { read: "ok", active: 0 } });
     const confirmed = assembleCoachContext(empty, report("2026-11-20"));
     expect(confirmed.limitations).toEqual({ status: "known", value: { active: 0 } });
     expect(codes(confirmed)).not.toContain("confirm_limitations");
-    expect(assembleCoachContext(empty, report("2026-10-01")).limitations.status).toBe("unverified");
+    expect(assembleCoachContext(empty, report("2026-01-01")).limitations).toEqual({ status: "known", value: { active: 0 } });
+    expect(codes(assembleCoachContext(empty, report("2026-01-01")))).not.toContain("confirm_limitations");
     expect(assembleCoachContext(empty, report("2026-11-20", true)).limitations.status).toBe("unverified");
+    expect(assembleCoachContext(empty, [...report("2026-01-01"), ...report("2026-11-20", true)]).limitations.status).toBe("unverified");
     expect(assembleCoachContext(input({ limitations: { read: "ok", active: 2 } }), report("2026-11-20")).limitations).toEqual({ status: "known", value: { active: 2 } });
     expect(assembleCoachContext(input({ limitations: { read: "error", active: 0 } }), report("2026-11-20")).limitations.status).toBe("missing");
   });

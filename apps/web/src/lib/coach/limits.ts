@@ -62,6 +62,12 @@ export function avoidFromIntake(intake: Row, today: string): (Trigger & { from?:
   return out;
 }
 
+/** Whether the athlete has said, after `day`, that they cannot do something, and it still holds. */
+export function avoidedAfter(intake: Row, today: string, day: string): boolean {
+  return (Array.isArray(intake["avoid"]) ? intake["avoid"] : []).some((entry) =>
+    isRow(entry) && reported(entry) && live(entry, today) && typeof entry["reportedOn"] === "string" && entry["reportedOn"] > day);
+}
+
 /** The dates an avoided movement holds between, in words, for the plain record the coach reads. */
 export function describeAbsence(entry: Unavailable): string {
   return `${entry.modality ?? "any training"} from ${entry.from} until ${entry.until}`;

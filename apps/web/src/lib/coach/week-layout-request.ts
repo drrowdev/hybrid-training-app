@@ -30,6 +30,8 @@ import { basisOf } from "./reply";
 import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
 import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
 import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
+import { practiceOf } from "./practice";
+import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
 import { numbersNotGiven } from "./weekly-note";
 import { carriedToThisWeek } from "./week-in-progress";
 import { keptWhyOf, weekAccountOf } from "./week-account";
@@ -229,6 +231,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const strengthLoading = externalPrograms.some((program) => program.modality === "strength") ? undefined
     : strengthLoadingOf(raw, catalog, week.kind, strengthBlockWeek);
   const memory = intakeToLedger(state.intake, today);
+  // What their runs on each day were, from the watch, when someone else sets them: the coach reads a held run's intensity from it, and a day the athlete called a quality day is counted as a hard session unless
+  // the record clearly says its runs are not (`runsUsuallyHard`).
+  const runsByDay = externalRuns ? observedRunsByDay(raw, { asOf: today, rules: watchRulesFromIntake(state.intake) }) : {};
+  // What the week owes the events it trains for, once: the coach is told it and every layout is read against it. A quality run someone else sets counts as one of the week's hard sessions on its day.
+  const practice = practiceOf(head.facts.events, weekStart, week.kind, { externalRuns, external: externalPrograms.map((program) => program.modality), race: week.race, planned: week.minutes });
+  const heldQualityDays = externalRuns ? runScheduleFromIntake(state.intake).filter((run) => run.kind === "quality" && runsUsuallyHard(runsByDay[run.day]) !== false).map((run) => run.day) : [];
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   // What the record shows they last did of each movement, for loads in kilograms to be worked out from: the coach is given the most recent of the movements it may choose from, and the checks read the whole of it.
   const lastDone = lastDoneFromExport(raw, today);
@@ -247,6 +255,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       lastDone: lastDoneFor(lastDone, catalog.map((entry) => entry.slug)),
       ...(strengthLoading ? { strengthLoading } : {}),
       ...(underWay ? { block: underWay } : newBlock.length > 0 ? { newBlock } : {}),
+      ...(practice ? { practice } : {}),
+      ...(Object.keys(runsByDay).length > 0 ? { runsByDay } : {}),
       ...(garminEndsOn ? { garminEndsOn } : {}),
     }),
   }, { granted: true, garmin: true });
@@ -265,6 +275,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(strengthLoading ? { strengthLoading } : {}),
       ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),
+      ...(practice ? { practice: { sessions: practice.sessions, quality: practice.quality, heldQualityDays } } : {}),
       ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
     });
     return checked.ok ? { ok: true as const, draft: read.draft, checked } : { ok: false as const, code: "refused" as const, reasons: checked.reasons };

@@ -6,6 +6,7 @@ import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits
 import { intake, roadmap } from "./reply-fixtures";
 import { withSwimPlan } from "./swim-plan";
 import { GUIDELINES, type HistorySession } from "./plan-guidelines";
+import { practiceOf } from "./practice";
 import { MODALITIES } from "./progression-eval";
 import type { ModalityProgress } from "./modality-progress";
 import { addDaysToYmd } from "../dates";
@@ -355,6 +356,35 @@ describe("what a layout is warned of", () => {
     expect(warnings.join(" ")).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 
+  it("warns of a week with a session on every day with the coach's reason when it gave one, and asks nothing of the athlete", () => {
+    const everyDay = week({ Sun: [session("mobility", 30, "easy")] });
+    const [bare] = warned(everyDay);
+    shows(bare, "no day off");
+    expect(bare).not.toMatch(/tell me|can't train/i);
+    const checked = checkLayout({ ...drafted(everyDay), departures: [{ guideline: "rest-day", why: "Your swim plan sets a swim on every day." }] }, facts({ planned }));
+    expect(checked.ok && checked.warnings.filter((line) => line.includes("no day off"))).toEqual([`${bare} My reason: Your swim plan sets a swim on every day.`]);
+    expect(warned(week({ Sun: [] }))).toEqual([]);
+  });
+
+  it("allows one hard session beyond what the events ask for before a week is more than the athlete usually has", () => {
+    const hardWeek = (friday: "easy" | "hard") => week({ Mon: [session("strength", 60, "hard")], Wed: [session("bike", 60, "hard")], Fri: [session("run", 45, friday)], Sat: [session("hyrox", 40, "hard")], Sun: [] });
+    const over = { planned: { ...planned, bike: 60, hyrox: 40 } };
+    const many = (days: Record<string, unknown[]>, extra: Partial<LayoutFacts> = {}) => warned(days, { ...over, ...extra }).filter((line) => /hard sessions, more than/.test(line));
+    expect(many(hardWeek("easy"))).toHaveLength(1);
+    expect(many(hardWeek("easy"), { practice: { sessions: {}, quality: 2 } })).toEqual([]);
+    expect(many(hardWeek("hard"), { practice: { sessions: {}, quality: 2 } })).toHaveLength(1);
+  });
+
+  it("warns of a sport with fewer sessions than the events ask, with the coach's reason when it gave one, and not once it has them", () => {
+    const practice = { sessions: { bike: 2 }, quality: 0 };
+    const [line] = warned(week(), { practice });
+    shows(line, "0 rides", "at least 2 rides");
+    const checked = checkLayout({ ...drafted(week()), departures: [{ guideline: "sport-frequency", why: "Your legs are carrying a race this week." }] }, facts({ planned, practice }));
+    expect(checked.ok && checked.warnings.join(" ")).toContain(`${line} My reason: Your legs are carrying a race this week.`);
+    const twice = week({ Tue: [session("swim", 40, "easy"), session("bike", 60, "easy")], Sat: [session("swim", 40, "easy"), session("bike", 60, "easy")] });
+    expect(warned(twice, { practice, planned: { ...planned, bike: 120 } })).toEqual([]);
+  });
+
   it("says each warning in the athlete's words and not in the checks'", () => {
     const trained = { Mon: [session("strength", 60, "hard"), session("run", 45, "hard"), session("swim", 40), session("mobility", 30)], Tue: [session("swim", 40), session("mobility", 30)], Wed: [session("run", 250, "hard")], Thu: [session("strength", 65, "hard")], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")], Sun: [session("mobility", 30, "easy")] };
     const lines = [...warned(week(trained)), ...weekLayoutFixture().warnings];
@@ -526,6 +556,16 @@ describe("what a layout is warned of against the athlete's own record", () => {
     expect(weekLayoutBrief({ ...input, recent }).garmin).toEqual({ recent });
     expect(weekLayoutBrief({ ...input, recent, usualDays: { weeks: 8, days: {} } }).garmin).toEqual({ usualDays: { weeks: 8, days: {} }, recent });
     expect(weekLayoutBrief({ ...input, recent: null }).garmin).toBeUndefined();
+  });
+
+  it("tells the coach what the week owes the events it trains for, only when an event asks, and to write each sport once", () => {
+    const input = { head, weekStart: WEEK, today: "2027-01-17", unavailable: [], sessionLimits: [] };
+    const practice = practiceOf([{ kind: "triathlon", date: "2027-04-11", priority: "A", goal: true }], WEEK, "build")!;
+    const weekOf = (brief: ReturnType<typeof weekLayoutBrief>) => (brief.training as { week: Record<string, unknown> }).week;
+    expect(weekOf(weekLayoutBrief({ ...input, practice }))["practice"]).toEqual(practice);
+    expect(practice).toMatchObject({ sessions: { swim: 2, bike: 2, run: 2 }, quality: 2 });
+    expect(weekOf(weekLayoutBrief(input))).not.toHaveProperty("practice");
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/write each sport once for the week and not once for each goal/);
   });
 
   it("tells the coach the day the watch's record ends when Garmin could not be reached, beside what else it is given of the watch, and nothing when it could", () => {

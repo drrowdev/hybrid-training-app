@@ -13,6 +13,7 @@ function fakeClient(overrides: Partial<GarminClient> = {}) {
   const known: GarminClient = {
     activities: async (range) => { calls.activities.push(range.startDate); return [activity(Number(range.startDate.replaceAll("-", "")), `${range.startDate}T06:30:00Z`)]; },
     activityDetail: async () => { throw new Error("a backfill does not fetch laps"); },
+    activityWorkouts: async () => { throw new Error("a backfill does not fetch workouts"); },
     ...overrides,
   };
   return { client: known, calls };

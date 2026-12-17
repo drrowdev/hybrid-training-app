@@ -38,16 +38,18 @@ export async function GET(req: Request): Promise<Response> {
     client: garminClientFor(process.env)(config.apiKey),
     store: garminStore(createAdmin(), config.userId),
     now,
+    catchUp: true,
   });
   console.info(JSON.stringify({
     event: "garmin_sync", status: result.status, activities: result.activities,
-    lapsFetched: result.lapsFetched, skipped: result.skipped, ...(result.failure ? { failure: result.failure } : {}),
+    lapsFetched: result.lapsFetched, workoutsFetched: result.workoutsFetched, skipped: result.skipped, ...(result.failure ? { failure: result.failure } : {}),
   }));
   return NextResponse.json({
     ok: result.status === "ok",
     status: result.status,
     activities: result.activities,
     laps_fetched: result.lapsFetched,
+    workouts_fetched: result.workoutsFetched,
     skipped: result.skipped,
     ...(result.failure ? { failure: result.failure } : {}),
     key_days_left: config.daysLeft,

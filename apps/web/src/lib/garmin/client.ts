@@ -69,6 +69,8 @@ export interface GarminClient {
   activities(range: DateRange): Promise<unknown[]>;
   /** One activity's detail, which carries its splits; the Personal API has no separate splits endpoint. */
   activityDetail(activityId: number): Promise<unknown>;
+  /** The workout the athlete performed in one activity, with its name and steps: a list, empty when the activity was not made from one. */
+  activityWorkouts(activityId: number): Promise<unknown>;
 }
 
 function tokenExpiry(token: string, now: number): number {
@@ -175,5 +177,6 @@ export function createGarminClient(options: GarminClientOptions): GarminClient {
       return out;
     },
     activityDetail: (activityId) => get(`/activity-service/activity/${encodeURIComponent(String(activityId))}`, {}, "detail"),
+    activityWorkouts: (activityId) => get(`/activity-service/activity/${encodeURIComponent(String(activityId))}/workouts`, {}, "detail"),
   };
 }

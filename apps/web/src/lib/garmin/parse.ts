@@ -2,8 +2,8 @@
  * Garmin response → stored rows (ADR 0090). Pure.
  *
  * A row is kept when it carries the few fields the app filters on, and the rest of what Garmin sent
- * is kept only as numbers and short upper-case status words; flags, names, notes, places, device and
- * account identifiers and tracks are never kept, whatever the response contains. Daily health (sleep, HRV,
+ * is kept only as numbers and short upper-case status words. The title of an activity and the name of the workout it was made from are kept as short plain text (the owner's decision of 2026-12-16);
+ * notes, places, device and account identifiers and tracks are never kept, whatever the response contains. Daily health (sleep, HRV,
  * resting heart rate, stress) is not stored: the sync does not ask Garmin for it.
  */
 
@@ -53,8 +53,15 @@ const kept = (key: string) => ACTIVITY_FIELDS.has(key) || ACTIVITY_FIELD_PATTERN
 const LAP_KEYS = [
   "lapIndex", "duration", "movingDuration", "elapsedDuration", "distance", "averageSpeed", "averageHR", "maxHR", "minHR",
   "elevationGain", "elevationLoss", "averagePower", "averageRunCadence", "averageBikeCadence", "averageSwimCadence",
-  "calories", "totalNumberOfStrokes", "averageSWOLF", "intensityType",
+  "calories", "totalNumberOfStrokes", "averageSWOLF", "noOfSplits",
 ] as const;
+/** What names a split: the kind of work it summarises (`INTERVAL_ACTIVE`, `INTERVAL_WARMUP`, `RWD_RUN`), which Garmin gives one summary of for all its splits of that kind. */
+const LAP_WORDS = ["intensityType", "splitType"] as const;
+/** The longest title kept: a label for the activity and not a note on it. */
+const NAME_CHARS = 80;
+const WORKOUT_STEPS = 60;
+const STEP_NUMBERS = ["stepIndex", "durationValue", "targetValue", "targetValueLow", "targetValueHigh"] as const;
+const STEP_WORDS = ["intensity", "durationType", "targetType"] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -87,6 +94,14 @@ function summarise(raw: unknown, options: SummariseOptions): Summary {
 const nonNegative = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 
+/** A title as plain text: control characters and line breaks become spaces, runs of space one, cut at `NAME_CHARS` letters; null when nothing is left. */
+function plainName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  const cut = [...text].slice(0, NAME_CHARS).join("").trim();
+  return cut === "" ? null : cut;
+}
+
 function parseStart(raw: Record<string, unknown>): string | null {
   const gmt = raw.startTimeGMT;
   if (typeof gmt === "string") {
@@ -114,12 +129,15 @@ export function parseActivity(raw: unknown): ActivityRow | null {
   if (!startedAt) return null;
   const duration = nonNegative(raw.duration);
   const distance = nonNegative(raw.distance);
-  const options = { maxKeys: ACTIVITY_KEYS, allow: kept };
+  const options = { maxKeys: ACTIVITY_KEYS - 1, allow: kept };
   const summary = summarise(raw, options);
   for (const [key, value] of Object.entries(summarise(raw.summaryDTO, options))) {
-    if (Object.keys(summary).length >= ACTIVITY_KEYS) break;
+    if (Object.keys(summary).length >= ACTIVITY_KEYS - 1) break;
     if (!(key in summary)) summary[key] = value;
   }
+  // The title has the one key the others leave.
+  const name = plainName(raw.activityName);
+  if (name) summary["activityName"] = name;
   return {
     garminActivityId: id,
     startedAt,
@@ -130,11 +148,11 @@ export function parseActivity(raw: unknown): ActivityRow | null {
   };
 }
 
-export interface ActivityDetail { laps: Summary[]; extra: Summary }
+export interface ActivityDetail { laps: Summary[]; extra: Summary; name?: string }
 
 /**
- * What an activity's detail adds to its list entry: the splits Garmin returns as `splitSummaries`
- * (or `lapDTOs`), and a short list of figures from its `summaryDTO`. Empty when Garmin sent neither.
+ * What an activity's detail adds to its list entry: the split summaries Garmin returns as `splitSummaries`
+ * (or `lapDTOs`), one for each kind of split with the number of splits it covers and not one for each lap, a short list of figures from its `summaryDTO`, and its title. Empty when Garmin sent none.
  */
 export function parseActivityDetail(raw: unknown): ActivityDetail {
   const source = isRecord(raw) ? raw.splitSummaries ?? raw.lapDTOs ?? raw.laps : raw;
@@ -145,16 +163,64 @@ export function parseActivityDetail(raw: unknown): ActivityDetail {
     for (const key of LAP_KEYS) {
       const value = lap[key];
       if (typeof value === "number" && Number.isFinite(value)) picked[key] = round(value, 2);
-      else if (key === "intensityType" && typeof value === "string" && STATUS_WORD.test(value)) picked[key] = value;
+    }
+    for (const key of LAP_WORDS) {
+      const value = lap[key];
+      if (typeof value === "string" && STATUS_WORD.test(value)) picked[key] = value;
     }
     if (Object.keys(picked).length > 0) laps.push(picked);
   }
   const extra = isRecord(raw) ? summarise(raw.summaryDTO, { maxKeys: DETAIL_KEYS.size, allow: DETAIL_KEYS }) : {};
-  return { laps, extra };
+  const name = isRecord(raw) ? plainName(raw.activityName) : null;
+  return { laps, extra, ...(name ? { name } : {}) };
 }
 
-/** Adds the detail to a summary only while the whole stays within the table's size bound. */
+/**
+ * The workout an activity was made from, when it was started from one (what Runna sends to Garmin Connect for a run): its name, its sport and its steps, each step with the role Garmin gives it
+ * (`WARMUP`, `ACTIVE`, `RECOVERY`, `COOLDOWN`), what ends it, and what it aims at. A repeat is a step with `REPEAT_UNTIL_STEPS_CMPLT`: its `durationValue` is the step it goes back to and its `targetValue` the number of repeats.
+ * The names and notes of the steps are not kept. Null when Garmin returns no workout; the first when it returns several.
+ */
+export function parseActivityWorkouts(raw: unknown): Summary | null {
+  const list = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.workouts) ? raw.workouts : [];
+  for (const item of list) {
+    if (!isRecord(item)) continue;
+    const name = plainName(item.workoutName);
+    const steps: Summary[] = [];
+    for (const step of Array.isArray(item.steps) ? item.steps.slice(0, WORKOUT_STEPS) : []) {
+      if (!isRecord(step)) continue;
+      const picked: Summary = {};
+      for (const key of STEP_NUMBERS) {
+        const value = step[key];
+        if (typeof value === "number" && Number.isFinite(value)) picked[key] = round(value, 2);
+      }
+      for (const key of STEP_WORDS) {
+        const value = step[key];
+        if (typeof value === "string" && STATUS_WORD.test(value)) picked[key] = value;
+      }
+      if (Object.keys(picked).length > 0) steps.push(picked);
+    }
+    if (name === null && steps.length === 0) continue;
+    const sport = typeof item.sport === "string" && STATUS_WORD.test(item.sport) ? item.sport : null;
+    return { ...(name ? { name } : {}), ...(sport ? { sport } : {}), ...(steps.length > 0 ? { steps } : {}) };
+  }
+  return null;
+}
+
+/** Adds the detail to a summary only while the whole stays within the table's size bound. The title the list gave stands; the detail's is used for a row that has none. */
 export function withDetail(row: ActivityRow, detail: ActivityDetail): ActivityRow {
-  const summary: Summary = { ...row.summary, ...detail.extra, ...(detail.laps.length > 0 ? { laps: detail.laps } : {}) };
+  const summary: Summary = {
+    ...row.summary, ...detail.extra, ...(detail.laps.length > 0 ? { laps: detail.laps } : {}),
+    ...(row.summary["activityName"] === undefined && detail.name ? { activityName: detail.name } : {}),
+  };
   return size(summary) <= ACTIVITY_SUMMARY_BYTES ? { ...row, summary } : row;
+}
+
+/**
+ * Marks that the activity's workout was asked for, so that it is not asked for again, and adds the workout when Garmin gave one. The mark is kept whether or not there was a workout: most activities were not made from one.
+ */
+export function withWorkout(row: ActivityRow, workout: Summary | null): ActivityRow {
+  const summary: Summary = { ...row.summary, workoutRead: 1, ...(workout ? { workout } : {}) };
+  if (size(summary) <= ACTIVITY_SUMMARY_BYTES) return { ...row, summary };
+  const marked: Summary = { ...row.summary, workoutRead: 1 };
+  return size(marked) <= ACTIVITY_SUMMARY_BYTES ? { ...row, summary: marked } : row;
 }

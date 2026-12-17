@@ -9,9 +9,10 @@ export const RELAY_DENIED_STATUS = 511;
 /** What it answers when Garmin could not be reached from it. */
 export const RELAY_UNREACHED_STATUS = 502;
 export const GARMIN_HOST = "personal.connectapi.garmin.com";
-/** The only paths it passes on: the token exchange and the two reads the sync makes. */
+/** The only paths it passes on: the token exchange and the reads the sync makes. */
 export const RELAYED_PATHS: readonly RegExp[] = [
   /^\/personalapitoken-service\/personal-api\/personal-api-key\/token$/,
   /^\/activitylist-service\/activities\/search\/activities$/,
   /^\/activity-service\/activity\/\d+$/,
+  /^\/activity-service\/activity\/\d+\/workouts$/,
 ];

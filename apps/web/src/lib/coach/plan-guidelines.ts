@@ -2,8 +2,9 @@ import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { liftsOf } from "./block";
 import type { GarminModality } from "./garmin-modality";
 import { loadKg, movementsOf, readableSlug } from "./layout-detail";
+import { isLighterWeek, LIGHTER_BASELINE_WEEKS, LIGHTER_SHARE } from "./lighter-week";
 import type { LiftProgress } from "./lift-progress";
-import { DAYS } from "./plan-eval";
+import { DAYS, type Day, type Modality } from "./plan-eval";
 import type { CatalogMovement, CoachPart } from "./session-parts";
 import type { WeekLayout } from "./week-layout";
 import { DAY_NAME, listOf } from "./week-words";
@@ -13,7 +14,7 @@ import { DAY_NAME, listOf } from "./week-words";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "heavy-legs" | "falling-lift" | "block-lifts";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "falling-lift" | "block-lifts";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -24,9 +25,7 @@ export const WEEK_RISE_MIN_RECORD_WEEKS = 4;
 export const LONG_RUN_STEP_MINUTES = 15;
 export const LONG_RUN_STEP_SHARE = 0.3;
 export const LONG_RUN_DAYS = 30;
-/** A week is lighter when it is at most this share of the mean of the three weeks before it, and a lighter week is due after this many weeks in a row without one. */
-export const LIGHTER_SHARE = 0.8;
-export const LIGHTER_BASELINE_WEEKS = 3;
+/** A lighter week (`lighter-week.ts`) is due after this many weeks in a row without one. */
 export const LIGHTER_DUE_WEEKS = 6;
 export const MAX_HEAVY_LEG_SESSIONS = 2;
 /** A lift whose sets have been falling is held at the heaviest top set of this many of the weeks it was done in, and not raised past it. */
@@ -45,8 +44,23 @@ export const GUIDELINES: readonly Guideline[] = [
   },
   {
     id: "lighter-week", basis: "practice",
-    rule: `A lighter week, at most ${(LIGHTER_SHARE * 100).toFixed(0)}% of the ${LIGHTER_BASELINE_WEEKS} weeks before it, comes at least every ${LIGHTER_DUE_WEEKS} weeks.`,
-    source: "Friel 2 to 5 weeks, Dixon 3, Fink 4, a consensus of 21 strength coaches 4 to 6 (Bell et al. 2023); they cut 20 to 50%.",
+    rule: `A lighter week, at most ${(LIGHTER_SHARE * 100).toFixed(0)}% of the biggest of the ${LIGHTER_BASELINE_WEEKS} weeks before it, comes at least every ${LIGHTER_DUE_WEEKS} weeks.`,
+    source: "Friel 2 to 5 weeks, Dixon 3, Fink 4, a consensus of 21 strength coaches 4 to 6 (Bell et al. 2023); they cut 20 to 50%. Trindall (19 Feb 2026) every 3 to 4 weeks, cutting 30 to 40%; Walsh (Roadman Cycling, 2026) cuts 40 to 60%; Moody (TrainingPeaks) goes to 50 to 60% of the week before. The season plans a 25% cut and a week counts from 20% (`lighter-week.ts`).",
+  },
+  {
+    id: "rest-day", basis: "practice",
+    rule: "A week has at least one day with no session.",
+    source: "Mosley (MyProCoach, 26 Feb 2025): at least one full rest day a week, with active recovery listed apart from it; the IRONMAN 70.3 16-week guide (Newsom, 4 Aug 2026) takes at least one full day off at four sessions a sport; Trindall (19 Feb 2026) makes Monday a rest or recovery day.",
+  },
+  {
+    id: "sport-frequency", basis: "practice",
+    rule: "A week has at least the sessions of each sport that its events ask for (brief.training.week.practice.sessions), shared between the events and never added up.",
+    source: "Mosley (MyProCoach, 26 Feb 2025): two swims, two rides and two runs a week, and two rides the least for a bike; the IRONMAN 70.3 16-week guide (Newsom, 4 Aug 2026): two of each sport is enough to finish and three the sweet spot; Trindall (19 Feb 2026): 2 to 3 swims, 2 to 3 rides with one long, 3 runs; Onward Physical Therapy's 16-week HYROX plan (11 May 2026) has a station session each week. A sport with too few minutes in the plan for that many sessions is not asked for them.",
+  },
+  {
+    id: "quality-sessions", basis: "practice",
+    rule: "A building week has at least the hard sessions of cardio or station work in brief.training.week.practice.quality (a quality run someone else sets counts): 1 in base, 2 from 12 weeks before an event, and 1 short one in a taper. A lighter week owes none.",
+    source: "Trindall (19 Feb 2026) puts two quality sessions in a week and Mosley (26 Feb 2025) a bike interval session and a quality run; a research pass gives one hard session for someone new to intensity, two for many recreational athletes and three selectively (JustZone2, 2026). Easy training is most of the week in every source, and none fixes a count for each phase, so the counts are a default.",
   },
   {
     id: "heavy-legs", basis: "practice",
@@ -82,7 +96,6 @@ const minutesIn = (history: readonly HistorySession[], from: string, until: stri
   history.reduce((sum, entry) => (LOADED.has(entry.modality) && entry.minutes > 0 && entry.day >= from && entry.day < until ? sum + entry.minutes : sum), 0);
 
 const weekTotal = (history: readonly HistorySession[], weekStart: string): number => minutesIn(history, weekStart, addDaysToYmd(weekStart, 7));
-const mean = (values: readonly number[]): number => values.reduce((sum, value) => sum + value, 0) / values.length;
 
 /** The first day the layout can have a session on: today when the week has begun, else the week's first day. */
 const startOf = (weekStart: string, today: string): string => (today > weekStart ? today : weekStart);
@@ -91,9 +104,6 @@ const startOf = (weekStart: string, today: string): string => (today > weekStart
 function priorWeeks(history: readonly HistorySession[], weekStart: string, count: number): number[] {
   return Array.from({ length: count }, (_, index) => weekTotal(history, addDaysToYmd(weekStart, -7 * (count - index))));
 }
-
-/** Whether a week of `total` minutes is a lighter one against the weeks before it. */
-const isLighter = (total: number, before: readonly number[]): boolean => total <= LIGHTER_SHARE * mean(before);
 
 /**
  * How many weeks in a row before `weekStart` were not a lighter week. When the record ends before a lighter week is found, the count is what the record shows (at least that many), and is given only once it is enough for a lighter week to be
@@ -106,7 +116,7 @@ export function weeksWithoutLighterBefore(history: readonly HistorySession[], we
   for (let back = 1; back <= LIGHTER_DUE_WEEKS + 6; back++) {
     const start = addDaysToYmd(weekStart, -7 * back);
     if (first > addDaysToYmd(start, -7 * LIGHTER_BASELINE_WEEKS)) return count >= LIGHTER_DUE_WEEKS - 1 ? count : null;
-    if (isLighter(weekTotal(history, start), priorWeeks(history, start, LIGHTER_BASELINE_WEEKS))) return count;
+    if (isLighterWeek(weekTotal(history, start), priorWeeks(history, start, LIGHTER_BASELINE_WEEKS))) return count;
     count++;
   }
   return count;
@@ -148,6 +158,8 @@ export type GuidelineInput = {
   blockLifts?: readonly string[];
   /** A movement's name for the athlete; the slug as words when it is not given. */
   name?: (slug: string) => string;
+  /** What the week owes the events it trains for (`practice.ts`): a sport with fewer sessions than it asks, or fewer hard sessions than it asks, is a departure. `heldQualityDays` are the days of the quality runs someone else sets: such a run, when the layout holds it that day and it is not easy, counts as a hard session. */
+  practice?: { sessions: Partial<Record<Modality, number>>; quality: number; heldQualityDays?: readonly Day[] };
 };
 
 /**
@@ -163,10 +175,51 @@ export function fallingLifts(lifts: readonly Pick<LiftProgress, "slug" | "frame"
 
 /**
  * Where a layout departs from the guidelines, measured against the athlete's own record. Each finding is a sentence a coach would say: the athlete's own figures, and the rule of thumb it is held to as the coach's own default, with no source claimed for it. It says nothing of what the athlete should do. The days of the week that have gone by are
- * counted from the record, since the layout holds none of them. Nothing is found when there is no record, or when what a guideline needs is not in it.
+ * counted from the record, since the layout holds none of them. A guideline whose measure is not in the record finds nothing, so a layout is not read against a record that does not exist.
  */
 export function guidelineFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
-  return [...historyFindings(layout, input), ...fallingLiftFindings(layout, input), ...blockLiftFindings(layout, input)];
+  return [...restDayFindings(layout, input), ...practiceFindings(layout, input), ...historyFindings(layout, input), ...fallingLiftFindings(layout, input), ...blockLiftFindings(layout, input)];
+}
+
+const SPORT_WORD: Partial<Record<Modality, readonly [string, string]>> = { bike: ["ride", "rides"], swim: ["swim", "swims"], run: ["run", "runs"], hyrox: ["station session", "station sessions"] };
+const sportCount = (modality: Modality, count: number): string => `${count} ${SPORT_WORD[modality]?.[count === 1 ? 0 : 1] ?? modality}`;
+/** The kinds of session that are a hard one of cardio or station work when the coach says they are hard. */
+const QUALITY_KINDS = new Set<Modality>(["bike", "swim", "run", "hyrox"]);
+
+/**
+ * A sport with fewer sessions than the events ask, and a week with fewer hard sessions than they ask. The sessions of the days gone by are counted from the record; the hard ones only for a week that has not begun, since the record holds no
+ * hardness. A session someone else sets counts as a session, and the run they set as a quality run as a hard one.
+ */
+function practiceFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
+  const { practice } = input;
+  if (!practice) return [];
+  const out: Finding[] = [];
+  const from = startOf(layout.weekStart, input.today);
+  const sessions = DAYS.flatMap((day) => layout.days[day]);
+  const recorded = (modality: Modality): number => input.history.filter((entry) => (entry.modality as string) === modality && entry.minutes > 0 && entry.day >= layout.weekStart && entry.day < from).length;
+  const short = (Object.entries(practice.sessions) as [Modality, number][])
+    .map(([modality, least]) => ({ modality, least, have: sessions.filter((session) => session.modality === modality).length + recorded(modality) }))
+    .filter((entry) => entry.have < entry.least);
+  if (short.length > 0) out.push({ id: "sport-frequency", held: false, text: `This week has ${listOf(short.map((entry) => sportCount(entry.modality, entry.have)))}. I usually give at least ${listOf(short.map((entry) => sportCount(entry.modality, entry.least)))}.` });
+  if (practice.quality > 0 && input.today <= layout.weekStart) {
+    const heldQuality = (practice.heldQualityDays ?? []).filter((day) => layout.days[day].some((session) => session.modality === "run" && session.held === true && session.intensity !== "easy")).length;
+    const hard = sessions.filter((session) => QUALITY_KINDS.has(session.modality) && session.intensity === "hard" && !(session.held === true && session.modality === "run")).length + heldQuality;
+    if (hard < practice.quality) out.push({ id: "quality-sessions", held: false, text: `This week has ${hard === 0 ? "no" : hard} hard ${hard === 1 ? "session" : "sessions"} of cardio or station work. I usually give at least ${practice.quality}.` });
+  }
+  return out;
+}
+
+/**
+ * A week with a session on every day. A day gone by has one when the record shows a session on it, and a day to come when the layout does; it is the athlete's record that is read, so a week with no record leaves its days gone by as days off.
+ * The finding is held when someone else's sessions or the record fill every day, so that nothing the coach laid out takes the day off.
+ */
+function restDayFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
+  const from = startOf(layout.weekStart, input.today);
+  const days = DAYS.map((day, index) => ({ day, date: addDaysToYmd(layout.weekStart, index) }));
+  const recorded = (date: string): boolean => input.history.some((entry) => entry.day === date && LOADED.has(entry.modality) && entry.minutes > 0);
+  if (!days.every(({ day, date }) => (date < from ? recorded(date) : layout.days[day].length > 0))) return [];
+  const held = days.every(({ day, date }) => (date < from ? true : layout.days[day].some((session) => session.held === true)));
+  return [{ id: "rest-day", held, text: "Every day this week has a session, so there's no day off. I usually leave at least one." }];
 }
 
 /** The main lifts of a layout that are not among those of the block under way: one finding for all of them, with the block's lifts. */
@@ -237,8 +290,8 @@ function historyFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
   }
 
   const streak = weeksWithoutLighterBefore(history, layout.weekStart);
-  if (streak !== null && streak + 1 >= LIGHTER_DUE_WEEKS && !isLighter(total, before.slice(-LIGHTER_BASELINE_WEEKS))) {
-    out.push({ id: "lighter-week", held: false, text: `That's ${streak + 1} weeks in a row without a lighter one, counting this week. I usually plan one at least every ${LIGHTER_DUE_WEEKS} weeks.` });
+  if (streak !== null && streak + 1 >= LIGHTER_DUE_WEEKS && !isLighterWeek(total, before)) {
+    out.push({ id: "lighter-week", held: false, text: `That's ${streak + 1} weeks in a row without a week at least ${round((1 - LIGHTER_SHARE) * 100)}% lighter than the ones before it, counting this week. I usually plan one at least every ${LIGHTER_DUE_WEEKS} weeks.` });
   }
 
   if (input.catalog) {
