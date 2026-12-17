@@ -1,7 +1,7 @@
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
-import { eventName, TRI_DISTANCES, type EventKind, type TrainingEvent } from "./events";
+import { eventName, isEventKind, TRI_DISTANCES, type EventKind, type TrainingEvent } from "./events";
 import type { GarminHealth } from "./garmin-health";
 import { usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import type { FusedSource } from "./load-fusion";
@@ -169,7 +169,7 @@ export type OverviewInput = {
 const eventKeeps = (entry: Row | undefined): EventKeeps => {
   if (!entry) return {};
   const kind = entry["kind"];
-  const eventKind: EventKind | undefined = kind === "general" || kind === "hyrox" || kind === "ride" || kind === "triathlon" ? kind : undefined;
+  const eventKind: EventKind | undefined = isEventKind(kind) ? kind : undefined;
   const positive = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined);
   const distance = TRI_DISTANCES.find((candidate) => candidate === entry["triDistance"]);
   const [swimM, bikeKm, runKm] = [positive(entry["swimM"]), positive(entry["bikeKm"]), positive(entry["runKm"])];

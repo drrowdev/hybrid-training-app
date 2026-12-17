@@ -7,7 +7,10 @@ import type { Modality } from "./plan-eval";
  * much the rest of the plan gives way to it, and a date. The coach is told about events by the athlete; nothing about a particular
  * sport is written into the planning, only into what a kind asks for.
  */
-export type EventKind = "general" | "hyrox" | "ride" | "triathlon";
+/** What a kind of event is: the sport it is done in, `triathlon` for the three together, and `general` for one that is none of these, which the planner treats as HYROX work until the athlete says what it is. */
+export type EventKind = "general" | "hyrox" | "ride" | "run" | "swim" | "triathlon";
+export const EVENT_KINDS: readonly EventKind[] = ["general", "hyrox", "ride", "run", "swim", "triathlon"];
+export const isEventKind = (value: unknown): value is EventKind => EVENT_KINDS.includes(value as EventKind);
 export type EventPriority = "A" | "B" | "C";
 
 /** The distances a triathlon is raced over, by the name athletes give them. `custom` is a course whose three segments the athlete gives. */
@@ -61,7 +64,7 @@ export const derivedEventId = (event: { date: string; name?: string }): string =
 export const eventIdOf = (event: { id?: string; date: string; name?: string }): string => (event.id !== undefined && event.id !== "" ? event.id : derivedEventId(event));
 
 /** The training type an event itself is done in, which is what its race day is in the plan. A triathlon is done in three: its race day is taken as its longest leg, the ride. */
-export const EVENT_MODALITY: Record<EventKind, Modality> = { general: "hyrox", hyrox: "hyrox", ride: "bike", triathlon: "bike" };
+export const EVENT_MODALITY: Record<EventKind, Modality> = { general: "hyrox", hyrox: "hyrox", ride: "bike", run: "run", swim: "swim", triathlon: "bike" };
 
 /** The kinds of training an event is done in, all of them: a triathlon is done in swimming, riding and running. */
 export const eventLegs = (event: Pick<TrainingEvent, "kind">): readonly Modality[] => (event.kind === "triathlon" ? ["swim", "bike", "run"] : [EVENT_MODALITY[event.kind]]);
@@ -131,7 +134,7 @@ export function triathlonOf(entry: Row, name: string): Triathlon | undefined {
 
 export function kindOf(entry: Row): EventKind {
   const stated = entry["kind"];
-  if (stated === "general" || stated === "hyrox" || stated === "ride" || stated === "triathlon") return stated;
+  if (isEventKind(stated)) return stated;
   const name = String(entry["name"] ?? "");
   if (/hyrox/i.test(name)) return "hyrox";
   if (/triathlon|iron ?man|\b70\.3\b|\b140\.6\b|\btri\b(?!-)/i.test(name)) return "triathlon";

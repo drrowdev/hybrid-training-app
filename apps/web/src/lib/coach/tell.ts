@@ -1,4 +1,4 @@
-import { derivedEventId, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
+import { derivedEventId, EVENT_KINDS, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
 import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
 import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
@@ -150,7 +150,6 @@ export const isCalendarDay = (value: string): boolean => {
 };
 export const WEEKLY_HOURS_RANGE = { min: 3, max: 40 } as const;
 export const EVENT_NAME_MAX = 80;
-const EVENT_KINDS: readonly EventKind[] = ["general", "hyrox", "ride", "triathlon"];
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
 

@@ -17,7 +17,7 @@ type FormProps = { onCancel: () => void; submit: Submit };
 
 const POOLS = [{ metres: 25, label: "25 m" }, { metres: 33.3, label: "33⅓ m" }, { metres: 50, label: "50 m" }];
 const SPORTS: SeasonModality[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
-const KINDS = [{ value: "hyrox", label: "HYROX" }, { value: "ride", label: "Ride" }, { value: "triathlon", label: "Triathlon" }, { value: "general", label: "Other" }] as const;
+const KINDS = [{ value: "hyrox", label: "HYROX" }, { value: "ride", label: "Ride" }, { value: "run", label: "Run" }, { value: "swim", label: "Swim" }, { value: "triathlon", label: "Triathlon" }, { value: "general", label: "Other" }] as const;
 const PRIORITIES = ["A", "B", "C"] as const;
 
 /** A form's frame: its fields, and what saves it or puts it away. */
