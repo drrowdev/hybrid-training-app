@@ -196,7 +196,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
 
   // What the model costs is counted as it is billed, and not from what comes back: a reply that was paid for and then refused has a cost and no result.
   let billed = 0;
-  const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
+  const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger });
   // Drawing the season again is the long call, as a change the coach proposes in a note is: it has the time the request has left, is asked once, and is not asked for when too little is left.
   const askRedraw: Ask = async (call) => {

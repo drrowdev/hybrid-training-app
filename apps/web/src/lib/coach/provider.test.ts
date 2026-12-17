@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assembleCoachContext } from "./context";
+import { storedLedger } from "./coach-store";
 import { prepareModelPayload, type ModelInput } from "./outbound";
 import {
   askCoach, CoachProviderError, MAX_IMAGE_BASE64_CHARS, MAX_TASK_CHARS, memoryLedger, type AzureConfig, type CoachCall, type ProviderErrorCode, type Send, type SendResponse,
@@ -120,6 +121,17 @@ describe("coach provider", () => {
     expect(await code(askCoach(tight, callWith(), { send, ledger }))).toBe("over_budget");
     expect(seen).toHaveLength(1);
     await askCoach(tight, callWith({ day: "2026-11-23" }), { send, ledger });
+    expect(seen).toHaveLength(2);
+  });
+
+  it("holds a later call of the same request to the cap with the earlier one's cost in it, when the ledger is the stored month's, and starts a new request from what the store holds", async () => {
+    const { send, seen } = fakeSend(ok(), ok());
+    const ledger = storedLedger({ spentInMonth: async () => 0 });
+    const tight = { ...config, dailyCapUsd: 0.055 };
+    await askCoach(tight, callWith(), { send, ledger });
+    expect(await code(askCoach(tight, callWith(), { send, ledger }))).toBe("over_budget");
+    expect(seen).toHaveLength(1);
+    await askCoach(tight, callWith(), { send, ledger: storedLedger({ spentInMonth: async () => 0 }) });
     expect(seen).toHaveLength(2);
   });
 

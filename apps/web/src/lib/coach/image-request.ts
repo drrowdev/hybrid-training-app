@@ -70,7 +70,7 @@ export async function imageRequest(deps: ImageDeps, upload: { bytes: Uint8Array 
 
   // What the model costs is counted as it is billed, and not from what comes back: a reading that was paid for and then refused has a cost and no result.
   let billed = 0;
-  const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
+  const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger });
   const read = await readImage({ bytes, today: dayOf(deps), ask });
   const spent = Math.max(read.costUsd, billed);
