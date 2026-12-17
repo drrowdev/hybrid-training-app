@@ -303,7 +303,7 @@ Still written rules, by decision and not by oversight: the ramps and easier-week
 evaluator and audit enforce (DC-K4 safety rails), the weekly layout of a block, and the
 vocabulary of what an athlete can tell the coach. Still written, and to be replaced by what
 the athlete's record and words hold: what each kind of event asks of training (`KIND_PROFILES`;
-a marathon or a triathlon is planned as a general event), the growth, taper and easier-week
+a marathon or a triathlon is planned as a general event; amended 2026-12-17: an event the athlete tells as a run or a swim is its own kind, and a triathlon has been since ADR 0098), the growth, taper and easier-week
 shares, which are not fitted to how this athlete has responded to past blocks. Readiness is
 no longer one of them: see below.
 ## Review of this design by a second model (2026-11-24)

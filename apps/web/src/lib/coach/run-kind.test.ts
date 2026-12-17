@@ -25,12 +25,23 @@ describe("what a session was, from the steps of the workout it was made from", (
     }
   });
 
-  it("is a tempo for one sustained work step between a warm-up or a cool-down, and not for one with neither, which is a steady run with a target", () => {
+  it("is a tempo for one sustained work step between a warm-up or a cool-down only when the heart also shows hard work, and not for steps with neither, which is a steady run with a target", () => {
     const block = (extra: object[]) => ({ steps: [...extra, step(1, "ACTIVE", "TIME", 1500, { targetType: "SPEED" })] });
-    expect(kindOfSession({ minutes: 50, summary: { workout: { steps: [warmUp, step(1, "ACTIVE", "TIME", 1500, { targetType: "SPEED" }), coolDown(2)] } } })).toMatchObject({ kind: "tempo", hard: true, source: "workout" });
-    expect(kindOfSession({ minutes: 40, summary: { workout: block([warmUp]) } })).toMatchObject({ kind: "tempo", source: "workout" });
+    const tempo = { steps: [warmUp, step(1, "ACTIVE", "TIME", 1500, { targetType: "SPEED" }), coolDown(2)] };
+    expect(kindOfSession({ minutes: 50, summary: { workout: tempo, ...zoned(50, [0.1, 0.15, 0.2, 0.5, 0.05]) } })).toMatchObject({ kind: "tempo", hard: true, source: "workout", why: "one sustained work step of 25 min between a warm-up and a cool-down, and 55% of 50 min in zones 4 and 5 (28 min)" });
+    expect(kindOfSession({ minutes: 40, summary: { workout: block([warmUp]), ...zoned(40, [0.1, 0.1, 0.2, 0.55, 0.05]) } })).toMatchObject({ kind: "tempo", source: "workout" });
     expect(kindOfSession({ minutes: 40, summary: { workout: { steps: [step(0, "ACTIVE", "DISTANCE", 8000, { targetType: "SPEED" })] }, ...zoned(40, [0, 0.2, 0.8, 0, 0]) } })).toMatchObject({ kind: "steady", source: "heart" });
     expect(kindOfSession({ minutes: 40, summary: { workout: { steps: [warmUp, step(1, "ACTIVE", "TIME", 300)] }, ...zoned(40, [0, 0.2, 0.8, 0, 0]) } })).toMatchObject({ kind: "steady", source: "heart" });
+  });
+
+  it("reads the same steps by the heart when it does not show hard work, and says nothing without a heart to read", () => {
+    const workout = { steps: [warmUp, step(1, "ACTIVE", "TIME", 1500, { targetType: "SPEED" }), coolDown(2)] };
+    // Only the heart differs between these four sessions of the same workout.
+    expect(kindOfSession({ minutes: 50, summary: { workout, ...zoned(50, [0.1, 0.8, 0.1, 0, 0]) } })).toMatchObject({ kind: "easy", hard: false, source: "heart" });
+    expect(kindOfSession({ minutes: 50, summary: { workout, ...zoned(50, [0.02, 0.18, 0.78, 0.02, 0]) } })).toMatchObject({ kind: "steady", hard: false, source: "heart" });
+    expect(kindOfSession({ minutes: 50, summary: { workout, ...zoned(50, [0.1, 0.15, 0.2, 0.5, 0.05]) } })).toMatchObject({ kind: "tempo", hard: true });
+    expect(kindOfSession({ minutes: 50, summary: { workout, averageHR: 150 } })).toMatchObject({ kind: "unknown", hard: null, source: null, why: "one sustained work step of 25 min between a warm-up and a cool-down, and no heart rate to tell a tempo from a steady run" });
+    expect(kindOfSession({ minutes: 50, summary: { workout, ...zoned(50, [0.1, 0.1, 0.1, 0, 0]) } })).toMatchObject({ kind: "unknown", hard: null });
   });
 
   it("holds against the heart: intervals whose heart rate lagged the repeats are still intervals", () => {
@@ -42,10 +53,19 @@ describe("what a session was, from the steps of the workout it was made from", (
 describe("what a session was, from the kinds of split the watch summarised", () => {
   const split = (splitType: string, duration: number, noOfSplits: number, distance = 0) => ({ splitType, duration, noOfSplits, distance });
 
-  it("is intervals for several work splits with rest or recovery, and a tempo for one long one between a warm-up and a cool-down", () => {
+  it("is intervals for several work splits with rest or recovery, and a tempo for one long one between a warm-up and a cool-down when the heart shows hard work", () => {
     const laps = [split("INTERVAL_WARMUP", 600, 1, 1800), split("INTERVAL_ACTIVE", 1500, 5, 5000), split("INTERVAL_RECOVERY", 450, 5, 500), split("INTERVAL_COOLDOWN", 500, 1, 1500)];
     expect(kindOfSession({ minutes: 50, summary: { laps } })).toMatchObject({ kind: "intervals", hard: true, source: "splits" });
-    expect(kindOfSession({ minutes: 45, summary: { laps: [split("INTERVAL_WARMUP", 600, 1), split("INTERVAL_ACTIVE", 1500, 1, 6000), split("INTERVAL_COOLDOWN", 500, 1)] } })).toMatchObject({ kind: "tempo", hard: true, source: "splits" });
+    const block = [split("INTERVAL_WARMUP", 600, 1), split("INTERVAL_ACTIVE", 1500, 1, 6000), split("INTERVAL_COOLDOWN", 500, 1)];
+    expect(kindOfSession({ minutes: 45, summary: { laps: block, ...zoned(45, [0.1, 0.15, 0.2, 0.5, 0.05]) } })).toMatchObject({ kind: "tempo", hard: true, source: "splits" });
+    expect(kindOfSession({ minutes: 45, summary: { laps: block, ...zoned(45, [0.1, 0.8, 0.1, 0, 0]) } })).toMatchObject({ kind: "easy", hard: false, source: "heart" });
+    expect(kindOfSession({ minutes: 45, summary: { laps: block } })).toMatchObject({ kind: "unknown", hard: null });
+  });
+
+  it("reads a ride's long block with the same rule: a threshold block is a tempo and the same block ridden steadily is not", () => {
+    const laps = [split("INTERVAL_WARMUP", 900, 1), split("INTERVAL_ACTIVE", 1800, 1, 15000), split("INTERVAL_COOLDOWN", 600, 1)];
+    expect(kindOfSession({ minutes: 75, summary: { laps, ...zoned(75, [0.1, 0.2, 0.15, 0.5, 0.05]) } })).toMatchObject({ kind: "tempo", hard: true, source: "splits" });
+    expect(kindOfSession({ minutes: 75, summary: { laps, ...zoned(75, [0.1, 0.2, 0.68, 0.02, 0]) } })).toMatchObject({ kind: "steady", hard: false, source: "heart" });
   });
 
   it("is neither for strides, for work splits with no recovery, for one short block, or for run and walk summaries, which carry no structure", () => {

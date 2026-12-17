@@ -60,6 +60,17 @@ describe("coach outbound policy", () => {
     expect(prepareModelPayload(input, { granted: true }).body).toContain("synthetic finding");
   });
 
+  it("sends which sports someone else programs without consent, since that is plan logistics, and keeps what the athlete said of their body back", () => {
+    const external = entry({ id: "own-1", topic: "program_ownership", standing: true, data: { modality: "run", source: "a running app", days: ["Wed", "Sat"] } });
+    const body = entry({ id: "athlete-1", topic: "athlete", standing: true, data: { heightCm: 183, trainingYears: 20 } });
+    const withheld = prepareModelPayload({ ...base, memory: [external, body] }, { granted: false });
+    expect(withheld.payload.memory.map((item) => item.id)).toEqual(["own-1"]);
+    expect(withheld.body).toContain("a running app");
+    expect(withheld.body).not.toContain("183");
+    expect(withheld.manifest.withheld.memoryEntries).toBe(1);
+    expect(prepareModelPayload({ ...base, memory: [external, body] }, { granted: true }).payload.memory.map((item) => item.id)).toEqual(["own-1", "athlete-1"]);
+  });
+
   it("removes contact details, links and the athlete's own names from typed text, keys included", () => {
     const input: ModelInput = {
       ...base,

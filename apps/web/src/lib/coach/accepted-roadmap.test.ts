@@ -683,6 +683,9 @@ describe("asking the coach for a roadmap, and reading what it answers", () => {
     expect(ROADMAP_SYSTEM).toContain(`${Math.round(TAPER_EVIDENCE.minCut * 100)} to ${Math.round(TAPER_EVIDENCE.maxCut * 100)}%`);
     expect(ROADMAP_SYSTEM).not.toContain("holds an event at most");
     expect(ROADMAP_SYSTEM).toMatch(/never describe the data or the application: no "the watch shows"/);
+    // DC-P4: what the athlete's sleep, variability or resting heart rate was is not in the payload, and the coach is not told it may be.
+    expect(ROADMAP_SYSTEM).toMatch(/Nothing about their sleep, heart-rate variability, resting heart rate or stress is in what you were given/);
+    expect(ROADMAP_SYSTEM).not.toMatch(/may be in the payload/);
     // An event added to a season that is changed is trained for from the first week still to come, as far as it asks anything of them, and the others keep their days and tapers.
     expect(ROADMAP_SYSTEM).toMatch(/An event the athlete added is trained for from the first week still to come, or from its startsOn when it has one, alongside the events already there, which keep their days and their tapers/);
     expect(ROADMAP_SYSTEM).toMatch(/When it has startsOn, the athlete said it starts that day: the weeks before it are for their other events, and no phase before it builds towards the goal/);

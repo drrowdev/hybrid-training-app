@@ -322,7 +322,7 @@ describe("what the page does with the answer to a reply", () => {
     expect(out(503, { kind: "failed", code: "export" })).toEqual(warn("Couldn't read your training. Try again."));
     expect(out(200, { kind: "stopped", reason: "no_roadmap" })).toEqual(warn("There's no season to reply to yet."));
     expect(out(200, { kind: "stopped", reason: "no_history" })).toEqual(warn("There isn't enough training recorded to reply from yet."));
-    expect(out(200, { kind: "stopped", reason: "week_gone_by" })).toEqual(warn("A week has gone by since the last note. Write this week's note first."));
+    expect(out(200, { kind: "stopped", reason: "week_gone_by" })).toEqual(warn(WEEK_GONE_BY));
     expect(out(503, { kind: "not_set_up" })).toEqual(warn("The coach isn't connected."));
     expect(out(404, { kind: "no_coach" })).toEqual(warn("There's no coach here."));
     expect(out(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
@@ -989,7 +989,7 @@ describe("what the page does with the answer to applying a change", () => {
     expect(apply(503, { kind: "failed", code: "export" })).toEqual(warn("Couldn't read your training. Try again."));
     expect(apply(503, { kind: "failed", code: "not_written" })).toEqual(warn("Couldn't add that to your schedule. Try again."));
     expect(apply(401, { kind: "signed_out" })).toEqual(warn("Sign in again."));
-    expect(apply(200, { kind: "blocked", reason: "A week has gone by since the last note. Write this week's note first." })).toEqual(warn("A week has gone by since the last note. Write this week's note first."));
+    expect(apply(200, { kind: "blocked", reason: WEEK_GONE_BY })).toEqual(warn(WEEK_GONE_BY));
     for (const answer of [null, "x", { kind: "surprise" }]) expect(apply(500, answer)).toEqual(warn("Couldn't apply that. Try again."));
   });
 
