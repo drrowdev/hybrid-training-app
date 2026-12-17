@@ -37,7 +37,7 @@ describe("Garmin summary for the coach", () => {
     const zones = (minutes: number, shares: number[]) => Object.fromEntries(shares.map((share, i) => [`hrTimeInZone_${i + 1}`, Math.round(minutes * 60 * share)]));
     const workout = { name: "Tempo 5 km", steps: [{ stepIndex: 0, intensity: "WARMUP", durationType: "TIME", durationValue: 600 }, { stepIndex: 1, intensity: "ACTIVE", durationType: "TIME", durationValue: 1500 }, { stepIndex: 2, intensity: "COOLDOWN", durationType: "TIME", durationValue: 600 }] };
     const summary = garminSummaryFromExport(exportOf({ garmin_activities: [
-      activity(1, "2026-11-20T06:30:00Z", { duration_s: 2700, summary: { averageHR: 160, workout } }),
+      activity(1, "2026-11-20T06:30:00Z", { duration_s: 2700, summary: { averageHR: 160, workout, ...zones(45, [0.05, 0.15, 0.2, 0.55, 0.05]) } }),
       activity(2, "2026-11-19T06:30:00Z", { duration_s: 2400, summary: zones(40, [0.05, 0.85, 0.1, 0, 0]) }),
       activity(3, "2026-11-18T06:30:00Z", { summary: { averageHR: 150 } }),
       activity(4, "2026-11-17T06:30:00Z", { sport: "lap_swimming", duration_s: 2400, summary: { ...zones(40, [0, 0, 0, 1, 0]), workout: { name: "Swim set" } } }),
