@@ -3,11 +3,12 @@
  * the Coach is told it, and the checks count hard sessions with it, so that a session someone else sets (a run of Runna's) is read from what was done and not from a guess.
  *
  * What it reads, in this order, and where each stops:
- *   1. The workout's steps (`summary.workout`): repeats of a work step with recovery are intervals; one sustained work step between a warm-up or a cool-down is a tempo. The structure wins over the heart,
- *      since the heart lags short repeats and shows less of them than they were. A run made from a workout with no such structure goes on to the next.
+ *   1. The workout's steps (`summary.workout`): repeats of a work step with recovery are intervals. The structure wins over the heart there, since the heart lags short repeats and shows less of them than they
+ *      were. One sustained work step between a warm-up or a cool-down is only a candidate for a tempo: the same steps are a steady run with a pace target, which the structure cannot tell from a tempo, so it is a tempo
+ *      only when the heart also shows hard work (below), is read by the heart when it does not, and is `unknown` when there is no heart to read. A run made from a workout with neither shape goes on to the next.
  *   2. The split summaries (`summary.laps`, one for each kind of split Garmin names): the same two shapes, from the kinds `INTERVAL_ACTIVE`, `INTERVAL_REST`, `INTERVAL_RECOVERY`, `INTERVAL_WARMUP` and `INTERVAL_COOLDOWN`.
  *   3. The heart (`hrTimeInZone_1..5`, the watch's own zones): time in zones 4 and 5 makes the session hard, more time in zones 1 and 2 than in 3 makes it easy, and the rest steady. Heart alone cannot say intervals
- *      from a tempo, so a hard session read from the heart alone is `hard`. A session of at least 1.5 times the athlete's usual length that is not hard is `long`.
+ *      from a tempo, so a hard session read from the heart alone is `hard`; with a sustained block in its steps it is a `tempo`. A session of at least 1.5 times the athlete's usual length that is not hard is `long`.
  * The name of the workout is not read: a name is the athlete's or the program's word and not a measure, and it goes to the Coach as it is, to read as it reads anything the athlete says.
  *
  * Every reading is derived (AGENTS.md, "Coach claims"): it says which of the three it comes from and the figures it rests on, and it is `unknown`, with `hard: null`, when there is nothing to read. The cut-offs below are named
@@ -31,7 +32,7 @@ const median = (values: readonly number[]) => {
 };
 
 export type SessionKind = "easy" | "steady" | "long" | "tempo" | "intervals" | "hard" | "unknown";
-/** Where a reading comes from: the steps of the workout, the watch's split summaries, or the heart rate. */
+/** Where a reading comes from: the steps of the workout, the watch's split summaries, or the heart rate. A tempo comes from the first two and is confirmed by the heart, whose figures its `why` carries. */
 export type KindSource = "workout" | "splits" | "heart";
 export type SessionRead = {
   kind: SessionKind;
@@ -46,7 +47,7 @@ export type SessionRead = {
 export const REP_SECONDS = 60;
 export const REP_METRES = 300;
 export const MIN_REPS = 3;
-/** One sustained work step this long, between a warm-up or a cool-down, is a tempo. */
+/** One sustained work step this long, between a warm-up or a cool-down, is a candidate for a tempo, which the heart confirms. */
 export const BLOCK_SECONDS = 600;
 export const BLOCK_METRES = 2000;
 /** Time in zones 4 and 5 that makes a session hard: at least this many minutes and at least this share of the session. Less is touching threshold. */
@@ -83,8 +84,11 @@ const isRest = (step: Step) => step.repeats === null && (step.role === "REST" ||
 const longRep = (end: string, value: number) => (end === "TIME" && value >= REP_SECONDS) || (end === "DISTANCE" && value >= REP_METRES);
 const longBlock = (end: string, value: number) => (end === "TIME" && value >= BLOCK_SECONDS) || (end === "DISTANCE" && value >= BLOCK_METRES);
 
+/** What the structure says: repeated work with recovery, which stands by itself, or one sustained block, which only the heart can make a tempo. */
+type Shape = { read: SessionRead } | { block: { source: Exclude<KindSource, "heart">; shape: string } };
+
 /** The structure of a workout's steps: repeated work with recovery, or one sustained block between a warm-up or a cool-down; null for anything else. */
-function fromWorkout(workout: unknown): SessionRead | null {
+function fromWorkout(workout: unknown): Shape | null {
   const steps = stepsOf(workout);
   if (steps.length === 0) return null;
   // How many times each step is done: a repeat step goes back to the step its value names and does the steps from there up to itself `repeats` times in all.
@@ -93,15 +97,15 @@ function fromWorkout(workout: unknown): SessionRead | null {
     for (const step of steps) if (step.index >= repeat.value && step.index < repeat.index) times.set(step.index, (times.get(step.index) ?? 1) * Math.max(1, repeat.repeats!));
   }
   const reps = steps.filter((step) => isWork(step) && longRep(step.end, step.value)).reduce((sum, step) => sum + (times.get(step.index) ?? 1), 0);
-  if (reps >= MIN_REPS && steps.some(isRest)) return read("intervals", "workout", `${reps} work steps with recovery between them`);
+  if (reps >= MIN_REPS && steps.some(isRest)) return { read: read("intervals", "workout", `${reps} work steps with recovery between them`) };
   const warmed = steps.some((step) => step.role === "WARMUP" || step.role === "COOLDOWN");
   const block = steps.find((step) => isWork(step) && longBlock(step.end, step.value));
-  if (warmed && block && reps < MIN_REPS) return read("tempo", "workout", `one sustained work step of ${block.end === "TIME" ? mins(block.value) : `${Math.round(block.value)} m`} between a warm-up and a cool-down`);
+  if (warmed && block && reps < MIN_REPS) return { block: { source: "workout", shape: `one sustained work step of ${block.end === "TIME" ? mins(block.value) : `${Math.round(block.value)} m`} between a warm-up and a cool-down` } };
   return null;
 }
 
 /** The same shapes from the kinds of split the watch summarised, one entry for all the splits of a kind with how many it covers. */
-function fromSplits(laps: readonly Row[]): SessionRead | null {
+function fromSplits(laps: readonly Row[]): Shape | null {
   const of = (...types: string[]) => laps.filter((lap) => types.includes(text(lap, "splitType") ?? ""));
   const work = of("INTERVAL_ACTIVE");
   if (work.length === 0) return null;
@@ -110,9 +114,9 @@ function fromSplits(laps: readonly Row[]): SessionRead | null {
   const metres = work.reduce((sum, lap) => sum + (num(lap, "distance") ?? 0), 0);
   const each = { seconds: seconds / reps, metres: metres / reps };
   const rested = of("INTERVAL_REST", "INTERVAL_RECOVERY").length > 0;
-  if (reps >= MIN_REPS && rested && (each.seconds >= REP_SECONDS || each.metres >= REP_METRES)) return read("intervals", "splits", `${reps} work splits of about ${mins(each.seconds)} with recovery between them`);
+  if (reps >= MIN_REPS && rested && (each.seconds >= REP_SECONDS || each.metres >= REP_METRES)) return { read: read("intervals", "splits", `${reps} work splits of about ${mins(each.seconds)} with recovery between them`) };
   const warmed = of("INTERVAL_WARMUP", "INTERVAL_COOLDOWN").length > 0;
-  if (reps < MIN_REPS && warmed && (seconds >= BLOCK_SECONDS || metres >= BLOCK_METRES)) return read("tempo", "splits", `one sustained work split of ${mins(seconds)} between a warm-up and a cool-down`);
+  if (reps < MIN_REPS && warmed && (seconds >= BLOCK_SECONDS || metres >= BLOCK_METRES)) return { block: { source: "splits", shape: `one sustained work split of ${mins(seconds)} between a warm-up and a cool-down` } };
   return null;
 }
 
@@ -131,15 +135,20 @@ function zonesOf(summary: Row, minutes: number): number[] | null {
 export function kindOfSession(input: { minutes: number; summary: Row; usualMinutes?: number | null }): SessionRead {
   const { minutes, summary } = input;
   if (!(minutes > 0)) return unreadable("no length");
-  const structured = fromWorkout(summary["workout"]) ?? fromSplits(rowsOf(summary["laps"]));
-  if (structured) return structured;
+  const shapes = [fromWorkout(summary["workout"]), fromSplits(rowsOf(summary["laps"]))];
+  const repeated = shapes.find((shape): shape is { read: SessionRead } => shape !== null && "read" in shape);
+  if (repeated) return repeated.read;
+  const sustained = shapes.find((shape): shape is Extract<Shape, { block: unknown }> => shape !== null && "block" in shape)?.block ?? null;
   const zones = zonesOf(summary, minutes);
-  if (!zones) return unreadable("no structure and no heart rate to read");
+  if (!zones) return unreadable(sustained ? `${sustained.shape}, and no heart rate to tell a tempo from a steady run` : "no structure and no heart rate to read");
   const total = zones.reduce((sum, value) => sum + value, 0);
   const high = zones[3]! + zones[4]!;
   const low = zones[0]! + zones[1]!;
   const percent = (seconds: number) => `${Math.round((100 * seconds) / total)}%`;
-  if (high >= HARD_MINUTES * 60 && high / total >= HARD_SHARE) return read("hard", "heart", `${percent(high)} of ${Math.round(total / 60)} min in zones 4 and 5 (${mins(high)})`);
+  if (high >= HARD_MINUTES * 60 && high / total >= HARD_SHARE) {
+    const figures = `${percent(high)} of ${Math.round(total / 60)} min in zones 4 and 5 (${mins(high)})`;
+    return sustained ? read("tempo", sustained.source, `${sustained.shape}, and ${figures}`) : read("hard", "heart", figures);
+  }
   const usual = input.usualMinutes ?? null;
   if (usual !== null && minutes >= LONG_MINUTES && minutes >= usual * LONG_RATIO) return read("long", "heart", `${Math.round(minutes)} min against a usual ${Math.round(usual)}, and ${percent(high)} in zones 4 and 5`);
   return low / total >= EASY_SHARE
