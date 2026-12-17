@@ -12,6 +12,19 @@ const session = (id: string, performedAt: string, overrides: Record<string, unkn
 const exportOf = (parts: Record<string, unknown>) => ({ exported_at: NOW, ...parts });
 
 describe("Garmin summary for the coach", () => {
+  it("dates an activity, and the summary's last day, by the athlete's own day: after local midnight is the day it was, in the week it began", () => {
+    // Monday 18 January 00:30 in Helsinki is Sunday 17 January 22:30 in UTC, and the export is made ten minutes later.
+    const at = { exported_at: "2027-01-17T22:40:00Z", garmin_activities: [activity(1, "2027-01-17T22:30:00Z", { duration_s: 2700 })] };
+    const helsinki = garminSummaryFromExport({ ...at, profile: { timezone: "Europe/Helsinki" } })!;
+    expect(helsinki.asOf).toBe("2027-01-18");
+    expect(helsinki.activities.map((item) => item.date)).toEqual(["2027-01-18"]);
+    expect(helsinki.weeks.at(-1)).toMatchObject({ weekStart: "2027-01-18", sessions: 1, minutes: { run: 45 } });
+    // Varying one input: with no time zone it is Sunday's, in the week before.
+    const utc = garminSummaryFromExport(at)!;
+    expect(utc.asOf).toBe("2027-01-17");
+    expect(utc.activities.map((item) => item.date)).toEqual(["2027-01-17"]);
+    expect(utc.weeks.at(-1)).toMatchObject({ weekStart: "2027-01-11", sessions: 1, minutes: { run: 45 } });
+  });
   it("has nothing to say when the export holds no Garmin data", () => {
     expect(garminSummaryFromExport(exportOf({}))).toBeNull();
     expect(garminSummaryFromExport(exportOf({ garmin_activities: [] }))).toBeNull();
