@@ -21,6 +21,8 @@ const SESSIONS: Record<EventKind, Partial<Record<Modality, number>>> = {
   general: {},
   hyrox: { hyrox: 1 },
   ride: { bike: 2 },
+  run: { run: 2 },
+  swim: { swim: 2 },
   triathlon: { swim: 2, bike: 2, run: 2 },
 };
 
@@ -33,6 +35,12 @@ const QUALITY: Record<Phase, number> = { base: 1, build: 2, specific: 2, taper: 
 type Lines = Partial<Record<Phase, readonly string[]>>;
 const LINES: Record<EventKind, Lines> = {
   general: {},
+  run: {
+    base: ["One quality run and one long run each week."],
+  },
+  swim: {
+    base: ["The swims are technique and endurance."],
+  },
   hyrox: {
     base: ["One station session a week, and sled work inside a lift. A quarter simulation can come early in the block."],
     build: ["Running straight out of a station at least once a week, the runs someone else sets counting. A mini simulation every 1 to 2 weeks."],
