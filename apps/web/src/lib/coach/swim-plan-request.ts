@@ -207,7 +207,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
 
   let billed = 0;
   let answered = 0;
-  const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
+  const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
   const asked = (call: Parameters<Ask>[0], timeLeft: number): Promise<CoachResult> => (deps.ask ?? askCoach)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, call, { ledger });
   // What the calls cost is counted as it is billed, and not from what comes back: an answer that was paid for and then refused has a cost and no result.
   const spent = (): number => Math.max(answered, billed);

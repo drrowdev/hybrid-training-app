@@ -177,7 +177,8 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   const layouts = deps.proposing ? await acceptedLayouts(deps.proposing.replies) : [];
   const efforts = deps.proposing ? await ratedEfforts(deps.proposing.replies, today) : [];
 
-  const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger: storedLedger(deps.store) });
+  const ledger = storedLedger(deps.store);
+  const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger });
   const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(conversation ? { conversation } : {}), ...(layouts.length > 0 ? { layouts } : {}), ...(efforts.length > 0 ? { efforts } : {}), ...(record ? { record } : {}), ...(deps.now ? { now: deps.now } : {}) });
   const body = describeOutcome(outcome);
   if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
@@ -207,7 +208,7 @@ async function proposeAfterNote(input: { deps: NoteRequestDeps; raw: Record<stri
     if (!state) return "failed";
     const config = coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, input.left));
     // What the call costs is counted as it is billed, so that one that was paid for and then refused still has its cost.
-    const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
+    const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
     const proposed = await proposeSeason({ raw: input.raw, state, suggestion: input.suggestion, day, ask: (call) => (deps.ask ?? askCoach)(config, call, { ledger }) });
     if (proposed.status === "stopped") return "none";
     const costUsd = Math.max(proposed.costUsd, billed);

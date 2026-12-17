@@ -112,7 +112,14 @@ describe("what the coach keeps for an athlete", () => {
     expect(await coachStore(client, A).spentInMonth("2027-01-20")).toBe(9);
     expect(await coachStore(client, A).spentInMonth("2026-10-02")).toBe(0);
     expect(await storedLedger(coachStore(client, A)).spentUsd("2026-12-15")).toBe(0.75);
-    await storedLedger(coachStore(client, A)).addUsd("2026-12-15", 5);
+    // What a request is billed is counted by its own ledger, and told to the request, but is not written to the store: the run records its own cost.
+    const billed: number[] = [];
+    const own = storedLedger(coachStore(client, A), (amount) => billed.push(amount));
+    await own.addUsd("2026-12-15", 0.5);
+    await own.addUsd("2026-12-15", 0.25);
+    expect(await own.spentUsd("2026-12-15")).toBe(1.5);
+    expect(billed).toEqual([0.5, 0.25]);
+    expect(await storedLedger(coachStore(client, A)).spentUsd("2026-12-15")).toBe(0.75);
     expect(await coachStore(client, A).spentInMonth("2026-12-15")).toBe(0.75);
   });
 
