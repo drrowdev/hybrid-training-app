@@ -132,7 +132,7 @@ export function commitmentListFromIntake(intake: Row): Commitment[] {
   const out: Commitment[] = [];
   for (const entry of Array.isArray(intake["commitments"]) ? (intake["commitments"] as Row[]) : []) {
     const minutes = entry["minutesPerWeek"];
-    if (!reported(entry) || typeof minutes !== "number" || !(minutes > 0) || !["strength", "run", "hyrox", "swim", "mobility"].includes(entry["modality"] as string)) continue;
+    if (!reported(entry) || typeof minutes !== "number" || !(minutes > 0) || !MODALITIES.includes(entry["modality"] as Modality)) continue;
     const what = typeof entry["what"] === "string" && entry["what"].trim() !== "" ? entry["what"].trim() : null;
     out.push({ modality: entry["modality"] as Modality, minutesPerWeek: minutes, what, held: entry["held"] === true });
   }

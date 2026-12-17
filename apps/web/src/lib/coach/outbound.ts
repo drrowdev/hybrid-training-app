@@ -7,7 +7,7 @@ import type { Trigger } from "./triggers";
 
 /** Topics that hold plan logistics only. Any other topic is treated as health information. */
 const TRAINING_TOPICS: ReadonlySet<string> = new Set([
-  "authority", "equipment", "goal", "pool", "preference", "program", "race", "schedule", "swim",
+  "authority", "equipment", "goal", "pool", "preference", "program", "program_ownership", "race", "schedule", "swim",
 ]);
 
 const MAX_TEXT = 500;
