@@ -36,7 +36,7 @@ describe("the day a session was on, where the athlete lives", () => {
   const exportOf = (timezone: string | null) => ({ ...raw, exported_at: "2027-01-24T18:00:00Z", profile: { ...(raw["profile"] as Record<string, unknown>), ...(timezone ? { timezone } : {}) }, sessions: [], set_logs: [], garmin_activities: [lateSunday] });
   const late = (timezone: string | null) => fusedSessions(exportOf(timezone));
 
-  it("is the athlete's own day, and the day in UTC stays as the weekly load counts it", () => {
+  it("is the athlete's own day, and the day in UTC is kept beside it", () => {
     expect(late("America/Los_Angeles")).toEqual([{ date: "2027-01-18", day: "2027-01-17", modality: "run", minutes: 45 }]);
     // Varying one input: with no time zone in the profile the two days are the same.
     expect(late(null)).toEqual([{ date: "2027-01-18", day: "2027-01-18", modality: "run", minutes: 45 }]);
@@ -65,10 +65,18 @@ describe("the day a session was on, where the athlete lives", () => {
     expect(sessionsOf).toEqual([{ date: "2027-01-18", day: "2027-01-17", modality: "strength", minutes: 55 }]);
   });
 
-  it("does not change the weekly load the plan is read against: the session is still counted on its UTC date", () => {
+  it("counts a session in the week of the day it was on where the athlete lives, and in the week of its UTC date when the profile holds no time zone", () => {
     const weeks = fusedWeeklyLoad(exportOf("America/Los_Angeles"), 2);
-    expect(weeks).toEqual(fusedWeeklyLoad(exportOf(null), 2));
-    expect(weeks.map((week) => [week.weekStart, week.minutes])).toEqual([["2027-01-11", 0], ["2027-01-18", 45]]);
+    expect(weeks.map((week) => [week.weekStart, week.minutes])).toEqual([["2027-01-11", 45], ["2027-01-18", 0]]);
+    // Varying one input: the same session and export with no time zone is a Monday run of the week that has begun.
+    expect(fusedWeeklyLoad(exportOf(null), 2).map((week) => [week.weekStart, week.minutes])).toEqual([["2027-01-11", 0], ["2027-01-18", 45]]);
+  });
+
+  it("ends the load at the athlete's own day of the export, so a session after local midnight that UTC calls the day before is counted and not left out", () => {
+    // Monday 18 January 00:30 in Helsinki is Sunday 17 January 22:30 in UTC; the export is made a few minutes later.
+    const helsinki = { ...exportOf("Europe/Helsinki"), exported_at: "2027-01-17T22:40:00Z", garmin_activities: [{ ...lateSunday, started_at: "2027-01-17T22:30:00Z" }] };
+    expect(fusedWeeklyLoad(helsinki, 2).map((week) => [week.weekStart, week.minutes])).toEqual([["2027-01-11", 0], ["2027-01-18", 45]]);
+    expect(fusedWeeklyLoad({ ...helsinki, profile: { ...(helsinki.profile as object), timezone: "UTC" } }, 2).map((week) => [week.weekStart, week.minutes])).toEqual([["2027-01-04", 0], ["2027-01-11", 45]]);
   });
 });
 

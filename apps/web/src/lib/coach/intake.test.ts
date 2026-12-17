@@ -76,10 +76,11 @@ describe("intake to memory", () => {
     } });
   });
 
-  it("reads the weekly minutes the athlete says they commit to, and nothing they only suggested or that is not a modality", () => {
+  it("reads the weekly minutes the athlete says they commit to, in any kind of training, and nothing they only suggested or that is not a modality", () => {
     const entry = { modality: "mobility", minutesPerWeek: 75, provenance: "reported" };
     expect(commitmentsFromIntake({ commitments: [entry, { ...entry, modality: "swim", minutesPerWeek: 80 }, { ...entry, minutesPerWeek: 15 }] })).toEqual({ mobility: 90, swim: 80 });
-    expect(commitmentsFromIntake({ commitments: [{ ...entry, provenance: "suggested" }, { ...entry, modality: "bike" }, { ...entry, minutesPerWeek: 0 }, { ...entry, minutesPerWeek: "75" }] })).toEqual({});
+    expect(commitmentsFromIntake({ commitments: [{ ...entry, modality: "bike", minutesPerWeek: 90 }] })).toEqual({ bike: 90 });
+    expect(commitmentsFromIntake({ commitments: [{ ...entry, provenance: "suggested" }, { ...entry, modality: "yoga" }, { ...entry, minutesPerWeek: 0 }, { ...entry, minutesPerWeek: "75" }] })).toEqual({});
     expect(commitmentsFromIntake({})).toEqual({});
     expect(commitmentsFromIntake({ commitments: [{ ...entry, held: true }, { ...entry, modality: "swim", minutesPerWeek: 80 }] }, { held: true })).toEqual({ mobility: 75 });
   });

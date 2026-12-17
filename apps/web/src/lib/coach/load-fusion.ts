@@ -1,5 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { localDate, profileTimeZone } from "./effort-facts";
+import { exportDay, localDate, profileTimeZone } from "./effort-facts";
 import { classifyActivity, isLeftOut, type GarminModality, SAME_ACTIVITY_DURATION_RATIO, SAME_SESSION_MINUTES, type WatchRule } from "./garmin-modality";
 import { sessionsInCoachSummary } from "./training-summary";
 
@@ -13,8 +13,8 @@ export type LoadWeek = {
 };
 
 /**
- * One session of the athlete's record: a watch activity, or an app session the watch did not record. `date` is the day it started in UTC, which is how the weekly load counts it; `day` is the day it was
- * on where the athlete lives, which is the day they would call it and is what a session is placed on in a week.
+ * One session of the athlete's record: a watch activity, or an app session the watch did not record. `day` is the day it was on where the athlete lives, which is the day they would call it, and is what the weekly load
+ * and a session placed in a week count it on; `date` is the day it started in UTC.
  */
 export type FusedSession = { date: string; day: string; modality: GarminModality; minutes: number };
 
@@ -136,19 +136,22 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
 
   const linked = links.sessions;
   const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
+  // A session of theirs with no watch activity that holds cardio of one sport and nothing else is that sport; a session with sets is strength; any other is not a kind the watch records.
+  const cardioSport = new Map(cardioOnlySessions(raw).map((cardio) => [cardio.id, cardio.sport] as const));
   sessionsInCoachSummary(raw).forEach((session, index) => {
     const performedAt = text(session, "performed_at");
     if (!performedAt || linked.has(sessionKey(session, index))) return;
-    out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality: hasSets.has(text(session, "id")) ? "strength" : "other", minutes: num(session, "duration_min") ?? 0, session });
+    const id = text(session, "id");
+    const modality: GarminModality = hasSets.has(id) ? "strength" : (id ? cardioSport.get(id) : undefined) ?? "other";
+    out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality, minutes: num(session, "duration_min") ?? 0, session });
   });
   return out;
 }
 
-/** One weekly training load from the sessions of {@link fusedSessions}, for the last `weeks` weeks to the day the export was made. A class the athlete leaves out of their plan is not in it. */
+/** One weekly training load from the sessions of {@link fusedSessions}, for the last `weeks` weeks to the day the export was made, each session counted on the day it was on where the athlete lives. A class the athlete leaves out of their plan is not in it. */
 export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?: readonly WatchRule[]): LoadWeek[] {
-  const exportedAt = text(raw, "exported_at");
-  if (!exportedAt) return [];
-  const asOf = exportedAt.slice(0, 10);
+  const asOf = exportDay(raw);
+  if (!asOf) return [];
   const timeZone = profileTimeZone(raw);
   const from = mondayOfYmd(addDaysToYmd(asOf, -(weeks - 1) * 7));
   const table = new Map<string, LoadWeek>();
@@ -156,9 +159,9 @@ export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?
     const weekStart = addDaysToYmd(from, index * 7);
     table.set(weekStart, { weekStart, sessions: 0, minutes: 0, byModality: {} });
   }
-  for (const { date, modality, minutes, activity } of fusedSessionsWithSources(raw, rules)) {
-    const week = table.get(mondayOfYmd(date));
-    if (!week || date > asOf || minutes <= 0) continue;
+  for (const { day, modality, minutes, activity } of fusedSessionsWithSources(raw, rules)) {
+    const week = table.get(mondayOfYmd(day));
+    if (!week || day > asOf || minutes <= 0) continue;
     if (activity && isLeftOut(text(activity, "sport") ?? "", text(activity, "started_at") ?? "", rules, timeZone)) continue;
     week.sessions++;
     week.minutes += minutes;

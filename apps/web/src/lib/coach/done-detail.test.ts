@@ -69,9 +69,9 @@ describe("what the record holds of a run, a ride or a swim they did", () => {
   it("is what the app's cardio log holds for a cardio session the watch did not record", () => {
     const export_ = raw({ sessions: [session("s1", { duration_min: 40 })], cardio_logs: [{ session_id: "s1", modality: "run", duration_sec: 2400, distance_km: 6.5, avg_hr_bpm: 152 }] });
     const source = only(export_);
-    expect(source.modality).toBe("other");
-    // The app session is cardio only; the kind is the watch's, and a session the watch did not record is not a run to the record.
-    expect(doneDetailOf(export_, { ...source, modality: "run" })).toEqual({ cardio: { distanceM: 6500, seconds: 2400, avgHr: 152 } });
+    // Held on its own, an app session of one sport's cardio is that sport.
+    expect(source.modality).toBe("run");
+    expect(doneDetailOf(export_, source)).toEqual({ cardio: { distanceM: 6500, seconds: 2400, avgHr: 152 } });
     const two = raw({ sessions: [session("s1")], cardio_logs: [{ session_id: "s1", modality: "run", duration_sec: 600, distance_km: 1, avg_hr_bpm: 140 }, { session_id: "s1", modality: "run", duration_sec: 1200, distance_km: 3, avg_hr_bpm: 150 }] });
     expect(doneDetailOf(two, { ...only(two), modality: "run" })).toEqual({ cardio: { distanceM: 4000, seconds: 1800 } });
   });

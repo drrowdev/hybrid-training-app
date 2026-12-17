@@ -1,4 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { exportDay, localDate, profileTimeZone } from "./effort-facts";
 import { classifyActivity, GARMIN_MODALITIES, garminModality, isLeftOut, SAME_SESSION_MINUTES, type GarminModality, type WatchRule } from "./garmin-modality";
 import { baselineWeekMinutes, fusedWeeklyLoad, watchLinks } from "./load-fusion";
 import { kindOfSession, usualMinutes, workoutNameOf, type KindSource, type SessionKind } from "./run-kind";
@@ -72,7 +73,7 @@ function view(row: Row, inApp: boolean, rules: readonly WatchRule[] | undefined,
   const read = modality === "run" || modality === "bike" ? kindOfSession({ minutes: durationS / 60, summary, usualMinutes: usual[modality] ?? null }) : null;
   const workout = modality === "run" || modality === "bike" ? workoutNameOf(summary) : null;
   return {
-    date: startedAt.slice(0, 10), modality, minutes: Math.round(durationS / 60),
+    date: localDate(startedAt, timeZone), modality, minutes: Math.round(durationS / 60),
     km: hasDistance ? round(meters / 1000, 2) : null,
     paceSecPerKm: hasDistance && durationS > 0 && (modality === "run" || modality === "walk") ? Math.round(durationS / (meters / 1000)) : null,
     swimPaceSecPer100m: hasDistance && durationS > 0 && modality === "swim" ? Math.round(durationS / (meters / 100)) : null,
@@ -89,7 +90,9 @@ function usualLengths(activities: readonly Row[], rules: readonly WatchRule[] | 
   for (const row of activities) {
     const startedAt = text(row, "started_at");
     const durationS = num(row, "duration_s");
-    if (!startedAt || durationS === null || durationS <= 0 || startedAt.slice(0, 10) < from || startedAt.slice(0, 10) > asOf) continue;
+    if (!startedAt || durationS === null || durationS <= 0) continue;
+    const day = localDate(startedAt, timeZone);
+    if (day < from || day > asOf) continue;
     const sport = text(row, "sport") ?? "";
     if (isLeftOut(sport, startedAt, rules, timeZone)) continue;
     const modality = classifyActivity(sport, startedAt, rules, timeZone);
@@ -106,10 +109,9 @@ function usualLengths(activities: readonly Row[], rules: readonly WatchRule[] | 
 export function garminSummaryFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[]): GarminSummary | null {
   const activities = rowsOf(raw["garmin_activities"]);
   if (activities.length === 0) return null;
-  const exportedAt = typeof raw["exported_at"] === "string" ? (raw["exported_at"] as string) : null;
-  if (!exportedAt) return null;
-  const asOf = exportedAt.slice(0, 10);
-  const timeZone = isRow(raw["profile"]) && typeof raw["profile"]["timezone"] === "string" ? (raw["profile"]["timezone"] as string) : "UTC";
+  const asOf = exportDay(raw);
+  if (!asOf) return null;
+  const timeZone = profileTimeZone(raw);
 
   const linked = watchLinks(raw, rules).activities;
 
