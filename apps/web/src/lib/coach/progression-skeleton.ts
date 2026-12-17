@@ -1,5 +1,6 @@
 import { addDaysISO } from "@hta/domain";
 import { plannedEvents, racedEvents, type EventKind, type TrainingEvent } from "./events";
+import { LIGHTER_PLAN_SHARE } from "./lighter-week";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CONVENTIONAL_RISE, type RisePolicy } from "./rise";
 
@@ -49,8 +50,8 @@ export const HYROX_FLOOR = 20;
 /** The usual run of building weeks before an easier week, and the most a block may be stretched to so that it ends cleanly at a taper. */
 export const BUILD_WEEKS = 3;
 export const MAX_BUILD_WEEKS = 4;
-/** An easier week, as a share of the building week before it. */
-export const DELOAD_SHARE = 0.75;
+/** An easier week, as a share of the building week before it (`lighter-week.ts`). */
+export const DELOAD_SHARE = LIGHTER_PLAN_SHARE;
 /** An easier week is also this much of the average of the block before it at most: a block that rose steeply ends far above its own average. */
 const DELOAD_BLOCK_SHARE = 0.78;
 const DELOAD_FLOOR = 0.6;
