@@ -12,7 +12,7 @@ export type StrengthLoading = {
   targets: Readonly<Record<string, StrengthTarget>>;
 };
 
-/** Reuse the builder's standard working wave, not its dedicated max test. */
+/** The Coach's main lifts follow Tactical Barbell III's submaximal progressive overload (the owner's decision): the template's working wave against the saved 1RM, never its max test. */
 export function strengthLoadingOf(
   raw: Record<string, unknown>, catalog: readonly CatalogMovement[], kind: SkeletonKind, blockWeek: number,
 ): StrengthLoading | undefined {
