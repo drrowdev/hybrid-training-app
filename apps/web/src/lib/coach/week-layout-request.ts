@@ -263,7 +263,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
 
   // What the call costs is counted as it is billed, and not from what comes back: a layout that was paid for and then refused has a cost and no result.
   let billed = 0;
-  const ledger: SpendLedger = { ...storedLedger(deps.store), addUsd: async (_day, amount) => { billed += amount; } };
+  const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
   const asked = (task: string, timeLeft: number): Promise<CoachResult> => (deps.ask ?? askCoach)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, { system: WEEK_LAYOUT_SYSTEM, task, prepared, day: today }, { ledger });
   // An answer as the application takes it: read, and held to what the athlete stated and to what can be built. The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
   const judge = (text: string) => {

@@ -133,8 +133,13 @@ export function coachStore(client: SupabaseClient, userId: string): CoachStore {
 
 /**
  * The spend ledger the provider counts against, kept in the stored runs so that a cap holds across restarts. The cap is a month's, and the provider asks for the spend of a day:
- * the month that day falls in is what it is given. A run records its own cost when it ends, so adding to the ledger is not a write of its own.
+ * the month that day falls in is what it is given. A run records its own cost when it ends, so adding to the ledger is not a write of its own; it is counted by the ledger it was added to, so that a second call
+ * in the same request is held to the cap with the first one's cost in it, and `onBilled` is told what each call cost for a request that keeps it as its own.
  */
-export function storedLedger(store: Pick<CoachStore, "spentInMonth">): SpendLedger {
-  return { spentUsd: (day) => store.spentInMonth(day), addUsd: async () => undefined };
+export function storedLedger(store: Pick<CoachStore, "spentInMonth">, onBilled?: (amount: number) => void): SpendLedger {
+  let added = 0;
+  return {
+    spentUsd: async (day) => (await store.spentInMonth(day)) + added,
+    addUsd: async (_day, amount) => { added += amount; onBilled?.(amount); },
+  };
 }

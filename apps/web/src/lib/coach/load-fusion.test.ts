@@ -107,8 +107,22 @@ describe("a cardio session logged after the fact and the watch's activity of it"
     expect(total(told())).toMatchObject({ sessions: 1, minutes: 22, byModality: { run: 22 } });
   });
 
-  it("counts them twice when only the sport differs", () => {
-    expect(total(told({ sport: "cycling" }))).toMatchObject({ sessions: 2, minutes: 42, byModality: { bike: 22, other: 20 } });
+  it("counts them twice when only the sport differs, each under its own sport: the run the athlete told is a run", () => {
+    expect(total(told({ sport: "cycling" }))).toMatchObject({ sessions: 2, minutes: 42, byModality: { bike: 22, run: 20 } });
+  });
+
+  it("counts an app session with no watch activity under the one sport it holds, and as other when it holds two or none", () => {
+    const only = (modalities: string[]) => exportOf({
+      sessions: [session("s1", "2026-11-19T20:00:00Z", 60)],
+      cardio_logs: modalities.map((modality) => ({ session_id: "s1", modality, duration_sec: 1800 })),
+    });
+    expect(total(only(["bike"])).byModality).toEqual({ bike: 60 });
+    expect(total(only(["swimming"])).byModality).toEqual({ swim: 60 });
+    expect(total(only(["run", "run"])).byModality).toEqual({ run: 60 });
+    expect(total(only(["bike", "run"])).byModality).toEqual({ other: 60 });
+    expect(total(only([])).byModality).toEqual({ other: 60 });
+    // With sets in it, it is strength whatever cardio it holds.
+    expect(total({ ...only(["run"]), set_logs: [{ session_id: "s1" }] }).byModality).toEqual({ strength: 60 });
   });
 
   it("counts them twice when only the day differs, in the athlete's own time zone", () => {

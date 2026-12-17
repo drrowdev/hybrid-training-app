@@ -1,4 +1,4 @@
-import { derivedEventId, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
+import { derivedEventId, EVENT_KINDS, kindOf, TRI_DISTANCES, TRI_RANGE, triDistanceFromName, type EventKind, type EventPriority, type TriDistance } from "./events";
 import { eventIdFrom } from "./event-id";
 import { parsePoolLengthInput } from "@hta/domain";
 import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
@@ -150,7 +150,6 @@ export const isCalendarDay = (value: string): boolean => {
 };
 export const WEEKLY_HOURS_RANGE = { min: 3, max: 40 } as const;
 export const EVENT_NAME_MAX = 80;
-const EVENT_KINDS: readonly EventKind[] = ["general", "hyrox", "ride", "triathlon"];
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
 
@@ -160,7 +159,8 @@ export const RUN_SOURCE_MAX = 40;
 /** Minutes a week a fixed session is held to: from a short mobility slot to a long training day. Bounds on what a form takes. */
 export const COMMITMENT_MINUTES_RANGE = { min: 10, max: 1200 } as const;
 export const COMMITMENT_WHAT_MAX = 60;
-export const COMMITMENT_MODALITIES: readonly Modality[] = ["strength", "run", "hyrox", "swim", "mobility"];
+/** What a fixed session in the week can be: any kind of training. The one list; the intake reads commitments by it. */
+export const COMMITMENT_MODALITIES: readonly Modality[] = MODALITIES;
 export const CLASS_NAME_MAX = 40;
 /** The longest a note a form takes is: the words of one thing the coach is to know. */
 export const NOTE_MAX = 300;
