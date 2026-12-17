@@ -1,7 +1,7 @@
 import { GARMIN_MODALITIES, WATCH_WEEKDAYS, type GarminModality, type WatchRule } from "./garmin-modality";
 import { appendMemory, type MemoryEntry, type MemoryLedger } from "./memory";
 import { describeFocus, focusFromIntake, SPORT } from "./focus";
-import { avoidFromIntake, describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
+import { avoidedAfter, avoidFromIntake, describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 
@@ -194,9 +194,10 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   for (const limitation of (intake["limitations"] as Row[] | undefined ?? []).filter(reported)) {
     add("limitation", { ...pick(limitation, ["status", "aggravators", "tolerated", "mustKeep"]), area: region(limitation["area"]) });
   }
-  // The athlete's own report of whether anything restricts them now, with its date: it is what confirms the limitations are none.
+  // The athlete's own report of whether anything restricts them now, with its date: it is what confirms the limitations are none. It stops confirming once they say they cannot do something that still holds, which they said after it.
   const restrictions = (intake["restrictions"] ?? {}) as Row;
-  if (reported(restrictions) && typeof restrictions["none"] === "boolean" && typeof restrictions["reportedOn"] === "string") {
+  if (reported(restrictions) && typeof restrictions["none"] === "boolean" && typeof restrictions["reportedOn"] === "string"
+    && !(restrictions["none"] && avoidedAfter(intake, today, restrictions["reportedOn"]))) {
     add("limitation_status", { restricted: !restrictions["none"], reportedOn: restrictions["reportedOn"] });
   }
   const goals = (intake["goals"] ?? {}) as Row;

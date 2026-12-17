@@ -122,9 +122,14 @@ coach had never been given the athlete's sex, age, height or years of training.
   (Runna has no data feed), whether an old injury had changed, and about activity the
   athlete had already called occasional. Now: the athlete's statement of two-a-days
   replaces the program's value wherever the coach reads it; a dated report that nothing
-  restricts them (`restrictions` in the intake) confirms an empty limitation record for
-  30 days, after which it is asked for again, and never overrides a recorded
-  limitation; saying so to the coach, whether or not it asked, writes that report with
+  restricts them (`restrictions` in the intake) confirms an empty limitation record
+  until they say otherwise (it lapsed after 30 days until 2026-12-16, when the owner said
+  that what they have confirmed is not to be asked for again), and never overrides a recorded
+  limitation; it also stops confirming once they say, after it, that they cannot do
+  something that still holds (`avoid`), so one question about it can follow, and their
+  answer, dated later, confirms again. A limitation recorded from an injury is not
+  affected: the record reads as having active limitations then, and the earlier dated report
+  stays beside it in what the coach is given; saying so to the coach, whether or not it asked, writes that report with
   the day (the tell `no-restrictions`), kept at once like a note and put back by Undo;
   the intake keeps resolved injuries as history, out of what is sent; the
   rules say that memory is current, that the athlete is never asked to change an app
