@@ -29,7 +29,8 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
   Additive migration 0171 is unapplied; no coach or model reads or writes it yet.
 - [ADR 0089: Coach model access and health-data policy](../adr/0089-coach-model-access-and-health-data.md)
   records what a model provider may receive, split into a training tier and a
-  consent-gated health tier, the Azure EU deployments of GPT-6.2 Astra for plans
+  consent-gated health tier, the Azure EU deployments of GPT-6.3 Astra (6.2 before
+  17 December 2026) for plans
   and Sol for routine work, and the evaluation behind that choice. Proposed.
 - [ADR 0090: Garmin Connect personal sync for the coach](../adr/0090-garmin-connect-personal-sync.md)
   records a read-only pull of the owner's Garmin activities and daily health into

@@ -122,6 +122,17 @@ Data Zone Standard deployments `gpt-6-2-sol`, `gpt-6-2-astra` and `gpt-6-1-sol`
 (50K tokens per minute each) and a $20 monthly budget alert. The key is read
 from the resource when needed and is not stored in the repository.
 
+Amendment, 17 December 2026: the plan tier's default deployment is `gpt-6-3-astra`
+(`gpt-6.3-astra`, version 2026-12-11, Data Zone Standard, 50K tokens per minute),
+created next to `gpt-6-2-astra`, which is left in place to go back to. The owner
+asked for the change. One call at `xhigh` with `store: false`, the shape the coach
+sends, was answered. The price in `config.ts` (9.6 input and 48 output) is 6.2
+Astra's: Azure's retail price list has no 6.3 meters yet and OpenAI's list price
+for 6.3 Astra ($8 and $40) is the same as for 6.2 Astra, whose Data Zone price is
+that plus 20%. It only sets what the spend cap counts, so it is to be checked
+against the first bill. Plan quality is not compared with 6.2: the coach's weekly
+layouts, notes and replies with 6.3 are not yet checked.
+
 ## Consequences
 
 - Granting and withdrawing health consent, and recording each call's manifest,
