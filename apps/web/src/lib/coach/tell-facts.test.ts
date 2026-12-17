@@ -98,7 +98,8 @@ describe("the regular sessions in their week", () => {
   it("refuses minutes out of bounds, a kind it does not read, and words that are too long", () => {
     expect(() => tell(INTAKE, { kind: "commitment", modality: "mobility", minutesPerWeek: 5 })).toThrow("between 10 and 1200");
     expect(() => tell(INTAKE, { kind: "commitment", modality: "mobility", minutesPerWeek: 1201 })).toThrow("between 10 and 1200");
-    expect(() => tell(INTAKE, { kind: "commitment", modality: "bike", minutesPerWeek: 60 })).toThrow("A fixed session is one of");
+    expect(() => tell(INTAKE, { kind: "commitment", modality: "yoga" as never, minutesPerWeek: 60 })).toThrow("A fixed session is one of");
+    expect(tell(INTAKE, { kind: "commitment", modality: "bike", minutesPerWeek: 60, what: "group ride" })["commitments"]).toContainEqual(expect.objectContaining({ modality: "bike", minutesPerWeek: 60, what: "group ride" }));
     expect(() => tell(INTAKE, { kind: "commitment", modality: "run", minutesPerWeek: 60, what: "x".repeat(61) })).toThrow("at most 60");
   });
 
