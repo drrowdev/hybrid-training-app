@@ -130,8 +130,16 @@ sends, was answered. The price in `config.ts` (9.6 input and 48 output) is 6.2
 Astra's: Azure's retail price list has no 6.3 meters yet and OpenAI's list price
 for 6.3 Astra ($8 and $40) is the same as for 6.2 Astra, whose Data Zone price is
 that plus 20%. It only sets what the spend cap counts, so it is to be checked
-against the first bill. Plan quality is not compared with 6.2: the coach's weekly
-layouts, notes and replies with 6.3 are not yet checked.
+against the first bill.
+
+Correction, the same day: this changes what the offline scripts use (`coach:plan`,
+`coach:smoke`, the plan-eval judge) and nothing the application does. The application
+asks the model at the routine tier everywhere (`app-config.ts`: `coachConfigForApp`,
+`coachConfigForProposal` and `coachConfigForWeekLayout` all name `"routine"`), so notes,
+season proposals, weekly layouts, replies, swim plans and the reading of a workout run
+on `gpt-6-2-sol`, as ADR 0096 says, and every real-model check of the coach so far was
+made with it. The owner chose to leave the application on Sol. The `gpt-6-3-astra`
+deployment is not used by it, and nothing of the coach has been checked with 6.3.
 
 ## Consequences
 
