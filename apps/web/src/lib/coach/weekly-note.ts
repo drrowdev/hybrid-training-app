@@ -123,6 +123,8 @@ export type WeeklyNote = { summary: string; questions: string[]; suggestion: str
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec";
+/** The units whose payload fields name them, and which a number is then held to. */
+type Unit = "kg" | "km";
 /** Dates are left out of a count of numbers: the day of a date is not a measure, and a payload full of dates would match any day a note cites as a kilo. */
 const withoutDates = (text: string) =>
   text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ").replace(/\b\d{2}-\d{2}\b/g, " ").replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})[a-z]*\\b|\\b(?:${MONTHS})[a-z]*\\s+\\d{1,2}\\b`, "gi"), " ");
@@ -130,21 +132,29 @@ const withoutDates = (text: string) =>
 /**
  * The numbers a note states that are nowhere in what the coach was given, dates aside. A figure the coach worked out from two it was given shows here too, so this is a list to look at
  * and not a verdict: a number that is in the payload cannot have been invented by the note, though it may be the wrong one, and one that is not has to be explained by a sum.
+ * A number the note gives in kilograms or kilometres is also listed, as "40 kg", when the payload has the number but not in those units: its keys and its text say which they are (`topKg`, `distanceKm`, "100 kg"),
+ * where minutes, shares and periods are held under keys that do not, and are matched by the number alone.
  */
 export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: string | null }, payload: string): string[] {
   // Text is read as a person writes: 3,600 is three thousand six hundred and 4,2 is four and two tenths.
   const THOUSANDS = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
-  const numbers = (text: string) => withoutDates(text).match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?/g)?.map((value) => String(Number(THOUSANDS.test(value) ? value.replaceAll(",", "") : value.replace(",", ".")))) ?? [];
+  const normal = (value: string) => String(Number(THOUSANDS.test(value) ? value.replaceAll(",", "") : value.replace(",", ".")));
+  const NUMBER = /(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)(?:\s*(kg|km)\b)?/gi;
+  const numbers = (text: string): { value: string; unit?: Unit }[] => [...withoutDates(text).matchAll(NUMBER)].map((match) => ({ value: normal(match[1]!), ...(match[2] ? { unit: match[2].toLowerCase() as Unit } : {}) }));
   // The payload is JSON, where a comma only separates two values: its numbers are the numbers it holds, and only the text inside it is read as a person writes. A payload that is not JSON is read as text.
   const given = new Set<string>();
-  const collect = (value: unknown): void => {
-    if (typeof value === "number") { if (Number.isFinite(value)) { given.add(String(value)); given.add(String(Math.abs(value))); } }
-    else if (typeof value === "string") numbers(value).forEach((entry) => given.add(entry));
-    else if (Array.isArray(value)) value.forEach(collect);
-    else if (isRow(value)) Object.values(value).forEach(collect);
+  const inUnit: Record<Unit, Set<string>> = { kg: new Set(), km: new Set() };
+  const addNumber = (value: string, unit?: Unit) => { given.add(value); if (unit) inUnit[unit].add(value); };
+  const collect = (value: unknown, key = ""): void => {
+    const unit = (["kg", "km"] as const).find((candidate) => key.toLowerCase().includes(candidate));
+    if (typeof value === "number") { if (Number.isFinite(value)) { addNumber(String(value), unit); addNumber(String(Math.abs(value)), unit); } }
+    else if (typeof value === "string") numbers(value).forEach((entry) => addNumber(entry.value, entry.unit ?? unit));
+    else if (Array.isArray(value)) value.forEach((entry) => collect(entry, key));
+    else if (isRow(value)) Object.entries(value).forEach(([name, entry]) => collect(entry, name));
   };
-  try { collect(JSON.parse(payload)); } catch { numbers(payload).forEach((entry) => given.add(entry)); }
-  return [...new Set([note.summary, ...note.questions, note.suggestion ?? "", note.change ?? ""].flatMap(numbers).filter((value) => !given.has(value)))];
+  try { collect(JSON.parse(payload)); } catch { numbers(payload).forEach((entry) => addNumber(entry.value, entry.unit)); }
+  const stated = [note.summary, ...note.questions, note.suggestion ?? "", note.change ?? ""].flatMap(numbers);
+  return [...new Set(stated.flatMap(({ value, unit }) => (!given.has(value) ? [value] : unit && !inUnit[unit].has(value) ? [`${value} ${unit}`] : [])))];
 }
 
 /** The note as written; one that is not what was asked for is reported and not repaired. */

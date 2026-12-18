@@ -276,7 +276,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),
       ...(practice ? { practice: { sessions: practice.sessions, quality: practice.quality, heldQualityDays } } : {}),
-      ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
+      ...(externalRuns ? { runDays, statedRunDays: runScheduleFromIntake(state.intake).map((run) => run.day), toldRunDays: toldRunsInWeek(toldRunsOf(state.intake), weekStart).map((run) => run.day) } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
     });
     return checked.ok ? { ok: true as const, draft: read.draft, checked } : { ok: false as const, code: "refused" as const, reasons: checked.reasons };
   };

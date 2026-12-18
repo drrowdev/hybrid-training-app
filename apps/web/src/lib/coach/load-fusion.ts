@@ -56,8 +56,26 @@ export function cardioOnlySessions(raw: Record<string, unknown>): CardioOnlySess
   return out;
 }
 
+/** The watch sports a logged lift is never taken to be when the two did not overlap: an activity of one of them that began after the lift ended is a session of its own. */
+const LIFT_IS_NOT: ReadonlySet<GarminModality> = new Set<GarminModality>(["run", "bike", "swim", "walk"]);
+
 /**
- * The one place an app session and a watch activity are taken to be the same session. First, an app session that starts within {@link SAME_SESSION_MINUTES} of a watch activity's start. Second, an app session of cardio only
+ * Whether a watch activity of a sport could be an app session of a kind: a session with sets is a lift, which is not a run, a ride, a swim or a walk; cardio of one sport is not an activity of another sport;
+ * a session of no kind the app can tell, and an activity the watch could not name, could be either.
+ */
+export function couldBeSameSession(app: GarminModality | null, watch: GarminModality): boolean {
+  if (app === null || watch === "other") return true;
+  if (app === "strength") return !LIFT_IS_NOT.has(watch);
+  return app === watch;
+}
+
+/** How much of the shorter of two sessions of different sports must have gone on at the same time for them to be taken as one that was recorded under the wrong sport. */
+const OVERLAP_SAME_SESSION = 0.5;
+
+/**
+ * The one place an app session and a watch activity are taken to be the same session. First, an app session that starts within {@link SAME_SESSION_MINUTES} of a watch activity's start and could be it
+ * ({@link couldBeSameSession}), or is not told apart by its sport and was going on for half of the shorter of the two at the same time: a lift the watch recorded under the wrong sport is the lift, and a run that
+ * began after the lift ended is a run. Second, an app session of cardio only
  * whose time is only when it was logged (a workout the coach saved before the watch synced, or one logged after) and the one watch activity of the same sport on the same day that is not linked yet and whose length is within
  * {@link SAME_ACTIVITY_DURATION_RATIO} of it; the closest lengths pair first, and a session and an activity pair once. Pure, on the same export the coach summary reads.
  */
@@ -73,14 +91,31 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
   const sessionByKey = new Map(sessions.map((session, index) => [sessionKey(session, index), session] as const));
 
   const watchStarts = activities.map((activity) => Date.parse(text(activity, "started_at")!));
+  const watchKinds = activities.map((activity) => classifyActivity(text(activity, "sport") ?? "", text(activity, "started_at")!, rules, timeZone));
+  const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
+  const cardioSport = new Map(cardioOnlySessions(raw).map((cardio) => [cardio.id, cardio.sport] as const));
+  const appKinds = sessions.map((session): GarminModality | null => {
+    const id = text(session, "id");
+    return id && hasSets.has(id) ? "strength" : (id ? cardioSport.get(id) : undefined) ?? null;
+  });
+  // A session whose length is not known could have been going on at the same time: it is not told apart on that.
+  const together = (session: number, activity: number): boolean => {
+    const minutes = num(sessions[session]!, "duration_min");
+    const seconds = num(activities[activity]!, "duration_s")!;
+    if (minutes === null || minutes <= 0 || seconds <= 0) return true;
+    const [own, theirs] = [minutes * 60_000, seconds * 1000];
+    const both = Math.min(startsOf[session]! + own, watchStarts[activity]! + theirs) - Math.max(startsOf[session]!, watchStarts[activity]!);
+    return both >= OVERLAP_SAME_SESSION * Math.min(own, theirs);
+  };
+  const near = (session: number, activity: number) => Math.abs(watchStarts[activity]! - startsOf[session]!) <= window && (couldBeSameSession(appKinds[session]!, watchKinds[activity]!) || together(session, activity));
   sessions.forEach((session, index) => {
-    if (watchStarts.some((at) => Math.abs(at - startsOf[index]!) <= window)) linkedSessions.add(sessionKey(session, index));
+    if (activities.some((_, at) => near(index, at))) linkedSessions.add(sessionKey(session, index));
   });
   activities.forEach((activity, index) => {
     let closest = -1;
     startsOf.forEach((start, at) => {
       const apart = Math.abs(start - watchStarts[index]!);
-      if (apart <= window && (closest < 0 || apart < Math.abs(startsOf[closest]! - watchStarts[index]!))) closest = at;
+      if (near(at, index) && (closest < 0 || apart < Math.abs(startsOf[closest]! - watchStarts[index]!))) closest = at;
     });
     if (closest < 0) return;
     linkedActivities.add(activity);
