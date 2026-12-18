@@ -9,7 +9,7 @@ import { applyRequest, tellRequest, type ReplyDeps } from "./reply-request";
 import { aheadOf, basisOf } from "./reply";
 import { intake, roadmap } from "./reply-fixtures";
 import { parseSeasonProposal, replyStore } from "./reply-store";
-import { weekChanges } from "./revision-reader";
+import { weekChanges, REVISION_READER_SYSTEM } from "./revision-reader";
 import { CHECK_REASON, DOSES_STAY, PROPOSAL_TASK_ADDENDUM, proposeSeason, refusalText, refusedProposal, reviseFromProposal, stateWith, type SeasonProposal } from "./season-proposal";
 import { syntheticExport } from "./synthetic-athlete";
 import { undoRequest } from "./undo-request";
@@ -283,6 +283,68 @@ describe("a change to the season the coach proposes", () => {
   });
 });
 
+describe("a change to the season read by a second model", () => {
+  const READER_COST = 0.07;
+  /** The coach writes the change, and the reader, which has its own instructions, says what it says. */
+  const asked = (state: CoachState, reader: () => string) => vi.fn<Ask>(async (call) => (call.system === REVISION_READER_SYSTEM ? answer(reader(), READER_COST) : answer(reply(state))));
+  const reading = (over: Record<string, unknown> = {}) => JSON.stringify({ changes: [], account: { matches: true, mismatches: [] }, ...over });
+  const unargued = (what: string) => ({ what, arguedBy: "neither", restsOn: "", why: "" });
+  const read = async (state: CoachState, ask: Ask, review?: Ask) => proposeSeason({ raw, state, suggestion: CHANGE, ask, ...(review ? { review } : {}), day: dayLabel });
+  const warnsOf = (made: Awaited<ReturnType<typeof read>>) => (made.status === "proposed" ? made.proposal.preview.lines.filter((line) => line.tone === "warn").map((line) => line.text) : []);
+
+  it("shows what no word or record of the athlete argues for, and what the coach's account says that the weeks do not, beside the change; its cost is counted and the reader is sent the weeks that changed", async () => {
+    const state = await carried();
+    const review = asked(state, () => reading({ changes: [unargued("The week of 2027-01-25: strength is cut by half")], account: { matches: false, mismatches: ["The account says the swimming is left alone and it is halved."] } }));
+    const plain = await read(state, askWith(reply(state)));
+    const made = await read(state, askWith(reply(state)), review);
+    if (made.status !== "proposed") throw new Error("not proposed");
+    const shown = warnsOf(made).filter((text) => !warnsOf(plain).includes(text));
+    expect(shown).toEqual(["The week of d:01-25: strength is cut by half: nothing you said or did argues for it.", "The account says the swimming is left alone and it is halved."]);
+    expect(made.costUsd).toBeCloseTo(0.1 + READER_COST);
+    expect(review).toHaveBeenCalledTimes(1);
+    const sent = review.mock.calls[0]![0];
+    expect(sent.system).toBe(REVISION_READER_SYSTEM);
+    const body = JSON.parse(sent.prepared.body) as { brief: { kind: string; training: { revision: { changes: unknown[]; coachAccount: string[] } } } };
+    expect(body.brief.kind).toBe("revision-reader");
+    expect(body.brief.training.revision.changes.length).toBeGreaterThan(0);
+    expect(body.brief.training.revision.coachAccount).toEqual(made.proposal.candidate.tradeoffs);
+    expect(sent.prepared.body).not.toMatch(/sleep|hrv|resting_hr|restingHr|stress/i);
+  });
+
+  it("says so beside a figure that nothing the reader was given holds, and shows no more than three lines", async () => {
+    const state = await carried();
+    const lines = ["A", "B", "C", "D", "E"].map((name) => unargued(`${name} changes by 7777 minutes`));
+    const made = await read(state, askWith(reply(state)), asked(state, () => reading({ changes: lines })));
+    const plain = warnsOf(await read(state, askWith(reply(state))));
+    const shown = warnsOf(made).filter((text) => !plain.includes(text));
+    expect(shown).toHaveLength(3);
+    expect(shown[0]).toBe("A changes by 7777 minutes: nothing you said or did argues for it. I can't match 7777 to anything in your training.");
+  });
+
+  it("is the change as it was when the reader fails, cannot be read, or lists no change for weeks that differ; what it cost is counted when it answered", async () => {
+    const state = await carried();
+    const plain = await read(state, askWith(reply(state)));
+    if (plain.status !== "proposed") throw new Error("not proposed");
+    const failing = vi.fn<Ask>(async (call) => { if (call.system === REVISION_READER_SYSTEM) throw new CoachProviderError("timeout", "Too slow."); return answer(reply(state)); });
+    for (const [review, cost] of [[failing, 0.1], [asked(state, () => "no"), 0.1 + READER_COST], [asked(state, () => reading()), 0.1 + READER_COST]] as const) {
+      const made = await read(state, review, review);
+      if (made.status !== "proposed") throw new Error("not proposed");
+      expect(made.proposal.preview).toEqual(plain.proposal.preview);
+      expect(made.costUsd).toBeCloseTo(cost);
+    }
+  });
+
+  it("is not asked of a change that is nothing, refused or stopped, and is asked of no change when no reader is given", async () => {
+    const state = await carried();
+    const review = asked(state, () => reading({ changes: [unargued("x")] }));
+    const none = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(JSON.stringify({ id: "c", phases: [], tradeoffs: [] })), review, day: dayLabel });
+    const refused = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state, {}, (phase) => ({ ...phase, from: "2027-02-02" }))), review, day: dayLabel });
+    const stopped = await proposeSeason({ raw, state: { ...state, shared: false }, suggestion: CHANGE, ask: askWith(reply(state)), review, day: dayLabel });
+    expect([none.status, refused.status, stopped.status]).toEqual(["none", "refused", "stopped"]);
+    expect(review).not.toHaveBeenCalled();
+  });
+});
+
 async function kept() {
   const fake = fakeClient();
   const store = coachStore(fake.client, A);
@@ -314,6 +376,21 @@ describe("keeping a change the coach proposed", () => {
     expect(await replies.seasonProposal(String(next.body.proposalId))).toMatchObject({ status: "pending", noteId: "note-1", replaces: proposalId, because: { athleteSaid: revision, coachSuggested: CHANGE } });
     expect((await replies.seasonProposal(proposalId))?.status).toBe("stale");
     expect(await store.state()).toEqual(before);
+  });
+
+  it("is read by a second model, from another deployment, when the athlete asks for it again and the environment turns that on, and the cost of both is counted", async () => {
+    const { keep, deps, store, replies } = await kept();
+    const { proposalId } = await keep();
+    await replies.decide(proposalId, "stale");
+    const before = (await store.state())!;
+    const ask = vi.fn<NonNullable<ReplyDeps["ask"]>>(async (_config, call) => call.system === REVISION_READER_SYSTEM
+      ? answer(JSON.stringify({ changes: [{ what: "The first week: strength is cut by half", arguedBy: "neither", restsOn: "", why: "" }], account: { matches: true, mismatches: [] } }), 0.2)
+      : answer(reply(before, {}, (phase) => ({ ...phase, objective: "Make room for easy riding.", targets: { ...phase.targets, strength: Math.round((phase.targets.strength ?? 0) / 2) } }))));
+    const env = { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "test-key", COACH_REVIEW: "1" };
+    const next = await tellRequest({ ...deps, readExport: async () => ({ ok: true, payload: raw }), env, day: dayLabel, ask }, { retryId: proposalId, revision: "Keep some time for cycling in the first phase." });
+    expect(next.body).toMatchObject({ kind: "previewed" });
+    expect(ask.mock.calls.map(([config, call]) => [call.system === REVISION_READER_SYSTEM ? "reader" : "season", config.deployment])).toEqual([["season", "gpt-6-2-sol"], ["reader", "gpt-6-3-astra"]]);
+    expect(JSON.stringify((await replies.seasonProposal(String(next.body.proposalId)))?.preview)).toContain("nothing you said or did argues for it");
   });
 
   it("regenerates an old note's proposal against current context and preserves the old preview if generation fails", async () => {

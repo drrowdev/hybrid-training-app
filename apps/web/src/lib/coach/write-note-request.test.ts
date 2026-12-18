@@ -9,6 +9,7 @@ import { fakeClient } from "./fake-client";
 import { intake, raw, roadmap } from "./reply-fixtures";
 import { replyStore } from "./reply-store";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
+import { REVISION_READER_SYSTEM } from "./revision-reader";
 import { syntheticExport } from "./synthetic-athlete";
 import type { WeekLayout } from "./week-layout";
 import { describeOutcome, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, writeNoteRequest, type NoteRequestDeps } from "./write-note-request";
@@ -366,10 +367,11 @@ describe("a change the coach proposes in its note", () => {
     const store = coachStore(fake.client, "user-a");
     await store.saveState({ intake, roadmap, shared: true });
     const replies = replyStore(fake.client, fake.client, "user-a");
-    const calls: { system: string; config: { maxOutputTokens: number; timeoutMs: number; maxRetries?: number }; body: string }[] = [];
+    const calls: { system: string; config: { maxOutputTokens: number; timeoutMs: number; maxRetries?: number; deployment: string }; body: string }[] = [];
     let plan: (call: { system: string }, providerDeps: Parameters<NonNullable<NoteRequestDeps["ask"]>>[2]) => Promise<ReturnType<typeof result>> = async () => result(candidateJson, 0.1);
     const ask: NonNullable<NoteRequestDeps["ask"]> = async (config, call, providerDeps) => {
-      calls.push({ system: call.system, config: { maxOutputTokens: config.maxOutputTokens, timeoutMs: config.timeoutMs, ...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}) }, body: call.prepared.body });
+      calls.push({ system: call.system, config: { maxOutputTokens: config.maxOutputTokens, timeoutMs: config.timeoutMs, deployment: config.deployment, ...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}) }, body: call.prepared.body });
+      if (call.system === REVISION_READER_SYSTEM) return result(JSON.stringify({ changes: [{ what: "The first week: strength is cut by half", arguedBy: "neither", restsOn: "", why: "" }], account: { matches: true, mismatches: [] } }), 0.2);
       return call.system === ROADMAP_SYSTEM ? plan(call, providerDeps) : result(noteJson(change));
     };
     const deps: NoteRequestDeps = { store, readExport: async () => ({ ok: true as const, payload: SUNDAY }), env, ask, ...(options.proposing === false ? {} : { proposing: { replies, day: (ymd: string) => `d:${ymd.slice(5)}` } }) };
@@ -404,6 +406,33 @@ describe("a change the coach proposes in its note", () => {
     const quiet = await setup();
     await writeNoteRequest(quiet.deps);
     expect(quiet.calls.find((call) => call.system === ROADMAP_SYSTEM)!.body).not.toContain('"conversation"');
+  });
+
+  it("is read by a second model, from another deployment than the one that wrote it, when the environment turns that on, and by none otherwise", async () => {
+    const on = await setup();
+    const reviewing = { ...on.deps, env: { ...env, COACH_REVIEW: "1" } };
+    expect(await writeNoteRequest(reviewing)).toEqual({ status: 200, body: { kind: "written", proposal: "made" } });
+    expect(on.calls.map((call) => call.system === ROADMAP_SYSTEM ? "season" : call.system === REVISION_READER_SYSTEM ? "reader" : "note")).toEqual(["note", "season", "reader"]);
+    expect(on.calls[2]!.config.deployment).not.toBe(on.calls[1]!.config.deployment);
+    expect(on.calls[2]!.config).toMatchObject({ deployment: "gpt-6-3-astra", maxOutputTokens: 8_000, maxRetries: 0 });
+    expect(on.calls[2]!.config.timeoutMs).toBeLessThanOrEqual(120_000);
+    const [row] = on.tables["coach_proposals"]!;
+    expect(JSON.stringify((row!["items"] as { preview: unknown }[])[0]!.preview)).toContain("nothing you said or did argues for it");
+    for (const flag of [undefined, "0", "true", ""]) {
+      const off = await setup();
+      await writeNoteRequest({ ...off.deps, env: { ...env, ...(flag !== undefined ? { COACH_REVIEW: flag } : {}) } });
+      expect(off.calls.some((call) => call.system === REVISION_READER_SYSTEM)).toBe(false);
+    }
+  });
+
+  it("is not read when too little of the request is left for the reader, and the change is offered as it is", async () => {
+    let now = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const late = await setup();
+    // The season call takes all of the request but 30 s, which is less than a read needs.
+    late.onPlan(async () => { now = REQUEST_BUDGET_MS - 30_000 + 1; return result(candidateJson, 0.1); });
+    expect(await writeNoteRequest({ ...late.deps, env: { ...env, COACH_REVIEW: "1" } })).toEqual({ status: 200, body: { kind: "written", proposal: "made" } });
+    expect(late.calls.some((call) => call.system === REVISION_READER_SYSTEM)).toBe(false);
   });
 
   it("proposes nothing when the note proposes no change, or when there is nowhere to keep one", async () => {
