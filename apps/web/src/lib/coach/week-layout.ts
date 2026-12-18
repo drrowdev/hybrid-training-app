@@ -69,6 +69,8 @@ const TITLE_CHARS = 80;
 const NOTE_CHARS = 200;
 /** A figure over a modality's, or over the week's, that is a warning and not a refusal: conventions with no source. */
 const WEEK_SLACK = 0.1;
+/** A longest ride under this share of the season's for the week is warned of: a convention with no source. */
+const LONG_RIDE_SHORT = 0.8;
 
 const INTENSITIES: readonly string[] = ["easy", "moderate", "hard"];
 const MODALITY_KEYS: readonly string[] = MODALITIES;
@@ -198,16 +200,19 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   }));
   const runs = input.externalRuns;
   const ahead = head.skeleton.weeks.filter((entry) => entry.weekStart > weekStart).slice(0, AHEAD_WEEKS).map((entry) => ({
-    weekStart: entry.weekStart, kind: entry.kind, minutes: minutesOf(entry.minutes), total: entry.total, ...(entry.race ? { event: true } : {}),
+    weekStart: entry.weekStart, kind: entry.kind, minutes: minutesOf(entry.minutes), total: entry.total, ...(entry.longRide !== undefined ? { longRideMinutes: entry.longRide } : {}), ...(entry.race ? { event: true } : {}),
   }));
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
   const underWay = input.block ? underWayOf(input.block, weekStart) : null;
+  // What the season drew for the phase this week is in: its aim and what it keeps over the others. The coach's own earlier statement, and not a quota.
+  const phase = head.intents.find((intent) => intent.from <= weekStart && weekStart <= intent.until);
   return {
     kind: "week-layout",
     training: {
       week: {
         today, weekStart, firstDay, days,
-        ...(week ? { plan: { kind: week.kind, minutes: minutesOf(week.minutes), total: week.total, ...(week.race ? { event: true } : {}) } } : {}),
+        ...(week ? { plan: { kind: week.kind, minutes: minutesOf(week.minutes), total: week.total, ...(week.longRide !== undefined ? { longRideMinutes: week.longRide } : {}), ...(week.race ? { event: true } : {}) } } : {}),
+        ...(phase ? { season: { phase: phase.role, aim: phase.objective, ...(phase.protect && phase.protect.length > 0 ? { protects: phase.protect } : {}) } } : {}),
         ...(input.usualSessions ? { usualSessions: { weeksRead: input.usualSessions.weeks, ...Object.fromEntries(Object.entries(input.usualSessions.kinds).map(([kind, usual]) => [kind, { sessionsPerWeek: usual.perWeek, typicalMinutes: usual.minutes }])) } } : {}),
         ...(Object.keys(cannot).length > 0 ? { cannot } : {}),
         ...(input.sessionLimits.length > 0 ? { sessionLimits: input.sessionLimits.map((limit) => ({ modality: limit.modality, maxMinutes: limit.maxMinutes, ...(limit.days ? { days: limit.days } : {}) })) } : {}),
@@ -358,6 +363,8 @@ export type LayoutFacts = {
   held?: Partial<Record<Modality, number>>;
   /** The plan week's minutes by modality, which the layout is read against for the warnings; none are given when it is not known. */
   planned?: Partial<Record<Modality, number>>;
+  /** The longest ride the season has in the week, in minutes, for a week laid out from its start: a layout whose longest ride is well under it is warned of. Absent when the season has none or the rides are someone else's. */
+  longRide?: number;
   /** Movements and kinds of work the athlete said they cannot do, in their own words: a session that seems to ask for one is warned of. */
   avoid?: readonly (Trigger & { from?: string; until?: string })[];
   /** The time a week the athlete said they have: a layout well over it is warned of. */
@@ -441,10 +448,10 @@ export function foldBricks(sessions: readonly LayoutSession[]): LayoutSession[] 
  * swim of the swimming plan meets a day or a limit they gave. Their record (`history`, `lastDone`): a week that departs from a guideline of `plan-guidelines.ts`, with the coach's reason for it when it gave one (`departures`), and a load in kilograms
  * on a movement with no working set logged, which is the coach's guess, or more than double the heaviest, and a week with a session on every day. Spacing: the planner's own checks of one week (`auditPlan`) that need nothing the layout does not hold: hard sessions on consecutive
  * days, two that are not easy in one day, and more than the usual hard sessions in the week. Shape: more than three sessions in a day, a session of more than 240 minutes, and, with the catalog, a session whose exercises do not add up
- * to its minutes. Last: a week more than 10% over the plan's total (the plan's split by modality is a guide, and is not warned of). The runs someone else sets are in the plan's minutes and not the
+ * to its minutes. Last: a week more than 10% over the plan's total (the plan's split by modality is a guide, and is not warned of), and, for a week laid out from its start, a longest ride under 80% of the season's. The runs someone else sets are in the plan's minutes and not the
  * layout's, so they are left out of both.
  */
-export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "externalPrograms" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits" | "strengthLoading" | "practice">>, departures: readonly Departure[] = [], anchored?: ReadonlySet<PartMovement>): string[] {
+export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "externalPrograms" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits" | "strengthLoading" | "practice" | "longRide">>, departures: readonly Departure[] = [], anchored?: ReadonlySet<PartMovement>): string[] {
   const said: string[] = [];
   const record: string[] = [];
   const spacing: string[] = [];
@@ -461,6 +468,11 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
     const planTotal = counted.reduce((sum, modality) => sum + (planned[modality] ?? 0), 0);
     const laidTotal = counted.reduce((sum, modality) => sum + (laid[modality] ?? 0), 0);
     if (laidTotal > planTotal * (1 + WEEK_SLACK)) against.push(`${left ? "The rest of the week is" : "The week is"} ${minutesText(laidTotal)}; I'd planned ${planTotal}.`);
+  }
+  // A week laid out from its start is read against the season's longest ride in it: a ride someone else sets is not the coach's to plan, and from the middle of the week a ride may be done already.
+  if (facts.longRide !== undefined && !left && !external.has("bike")) {
+    const longest = Math.max(0, ...DAYS.flatMap((day) => layout.days[day].filter((session) => session.modality === "bike").map((session) => session.minutes)));
+    if (longest < facts.longRide * LONG_RIDE_SHORT) against.push(longest === 0 ? `The week has no ride; I'd planned a ${minutesText(facts.longRide)} one.` : `The longest ride is ${minutesText(longest)}; I'd planned ${minutesText(facts.longRide)}.`);
   }
   if (facts.statedWeeklyMinutes !== undefined) {
     const sessions = DAYS.flatMap((day) => layout.days[day]);

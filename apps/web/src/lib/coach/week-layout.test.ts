@@ -329,6 +329,36 @@ describe("what a layout is warned of", () => {
     expect(warned(days(56))).toHaveLength(1);
     shows(warned(days(56))[0], 331, 300);
   });
+
+  describe("of the season's longest ride in the week", () => {
+    const rides = (minutes: number) => week({ Sat: [], Sun: [session("bike", minutes, "easy")] });
+    const long = (days: Record<string, unknown[]>, over: Partial<LayoutFacts> = {}) => warned(days, { planned: { ...planned, bike: 130 }, longRide: 120, ...over }).filter((line) => /ride/.test(line));
+
+    it("says when it is under four fifths of the season's, with both figures, and nothing at or over", () => {
+      expect(long(rides(96))).toEqual([]);
+      expect(long(rides(120))).toEqual([]);
+      const short = long(rides(95));
+      expect(short).toHaveLength(1);
+      shows(short[0], 95, 120);
+      // A week with no ride at all is said so.
+      const none = long(week());
+      expect(none).toHaveLength(1);
+      shows(none[0], "no ride", 120);
+    });
+
+    it("is read against the season's figure and not a fixed one, and says nothing when the season has no long ride in the week", () => {
+      expect(long(rides(95), { longRide: 100 })).toEqual([]);
+      expect(long(rides(95), { longRide: 150 })).toHaveLength(1);
+      expect(long(week(), { longRide: undefined })).toEqual([]);
+    });
+
+    it("is not said of a week that has begun, which may have had its ride, or of rides someone else sets", () => {
+      const begun = week({ Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [session("bike", 60, "easy")] });
+      expect(long(begun, { today: "2027-01-21" })).toEqual([]);
+      expect(long(begun)).toHaveLength(1);
+      expect(long(week(), { externalPrograms: [{ modality: "bike", days: ["Sun"], minutesPerWeek: 120, basis: "stated" }] })).toEqual([]);
+    });
+  });
   it("says it again from the middle of the week, against what is left of the plan's total and not the whole of it", () => {
     const ahead = week({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 65)], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")] });
     const total = (today: string) => warned(ahead, { today, planned: { strength: 60, run: 40, swim: 35 } });
@@ -656,6 +686,24 @@ describe("what the coach is given of the week", () => {
     const midweek = trainingOf(weekLayoutBrief({ ...input, today: "2027-01-20" }));
     expect(midweek.days.filter((entry: { over?: boolean }) => entry.over).map((entry: { day: string }) => entry.day)).toEqual(["Mon", "Tue"]);
     expect(midweek.firstDay).toBe("Wed");
+  });
+
+  it("tells the coach the longest ride the season has in the week and what its phase is for and keeps, only when the season has them", () => {
+    const phase = head.intents.find((entry) => entry.from <= WEEK && WEEK <= entry.until)!;
+    const plain = trainingOf(weekLayoutBrief(input));
+    expect(plain.plan).not.toHaveProperty("longRideMinutes");
+    expect(plain.season).toEqual({ phase: phase.role, aim: phase.objective });
+    const planned = {
+      ...head,
+      skeleton: { ...head.skeleton, weeks: head.skeleton.weeks.map((entry, index) => (index <= 1 ? { ...entry, longRide: 95 + index * 10 } : entry)) },
+      intents: head.intents.map((entry) => (entry.id === phase.id ? { ...entry, protect: ["strength" as const] } : entry)),
+    };
+    const week = trainingOf(weekLayoutBrief({ ...input, head: planned }));
+    expect(week.plan).toMatchObject({ longRideMinutes: 95 });
+    expect(week.season).toEqual({ phase: phase.role, aim: phase.objective, protects: ["strength"] });
+    expect((week.ahead as { longRideMinutes?: number }[])[0]).toMatchObject({ longRideMinutes: 105 });
+    // A season with no phase for the week, as one built by code has none, has nothing of its aim to say.
+    expect(trainingOf(weekLayoutBrief({ ...input, head: { ...head, intents: [] } }))).not.toHaveProperty("season");
   });
 
   it("says by day what the athlete cannot train, what a session may take and the time they have, and only when there is something to say", () => {

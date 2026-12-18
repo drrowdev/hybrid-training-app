@@ -126,6 +126,23 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it("tells the coach what the athlete has done above the plan once three building weeks in a row have gone by, review after review, though each review keeps only the weeks from the last", async () => {
+    const told = applyTell(intake, { kind: "weekly-hours", hours: 4 } satisfies Tell, FIRST);
+    let current = state({ intake: told, roadmap: kept(FIRST, told) });
+    const brief = (ask: ReturnType<typeof asking>) => (JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: { aheadOfPlan?: { weeks: number } } } } }).brief.training.weekly;
+    const seen: (number | null)[] = [];
+    for (const day of ["2027-01-24", "2027-01-31", "2027-02-07", "2027-02-14", "2027-02-21"]) {
+      const ask = asking();
+      const result = await week(day, ask, current);
+      if (result.status !== "done") throw new Error(`${day}: ${JSON.stringify(result)}`);
+      seen.push(brief(ask).aheadOfPlan?.weeks ?? null);
+      current = { ...current, roadmap: result.roadmap };
+    }
+    // The first two reviews have fewer than three weeks to read, and no revision ever holds three complete weeks of its own.
+    expect(seen.slice(0, 2)).toEqual([null, null]);
+    expect(seen.slice(2)).toContain(3);
+  });
+
   it("keeps nothing when the model fails, so that the next try carries the same week forward again, and names the failure and not what was sent", async () => {
     const result = await week(SECOND, vi.fn<Ask>(async () => { throw new CoachProviderError("timeout", "The model did not answer in time."); }));
     expect(result).toEqual({ status: "failed", reason: "model", code: "timeout", costUsd: 0 });
