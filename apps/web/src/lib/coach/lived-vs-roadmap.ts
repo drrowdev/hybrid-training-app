@@ -1,7 +1,8 @@
 import { addDaysISO } from "@hta/domain";
-import type { Revision } from "./accepted-roadmap";
+import type { AcceptedRoadmap, Revision } from "./accepted-roadmap";
 import type { LoadWeek } from "./load-fusion";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
+import type { SkeletonWeek } from "./progression-skeleton";
 import { datedWeeksByModality } from "./skeleton-plan";
 
 /** One week gone by: the minutes the roadmap had in it by modality and the minutes the athlete's record shows they did. */
@@ -43,26 +44,41 @@ export const AHEAD_MIN_MINUTES = 20;
 export type AheadOfPlan = { weeks: number; since: string; modalities: { modality: keyof ModalityMinutes; planned: number; did: number }[] };
 
 /**
- * What the athlete has been doing above the plan, week after week: the last `AHEAD_WEEKS` complete weeks of the plan, all of them building weeks following one another, in which a modality the plan held was
- * above it by `AHEAD_SHARE` and by `AHEAD_MIN_MINUTES` in every one. Measured from their record. Null when there is none, and when the weeks are not enough, are not all building weeks or are not in the plan.
+ * What the athlete has been doing above the plan, week after week: the last `AHEAD_WEEKS` complete weeks, all of them building weeks following one another, in which a modality the plan held was
+ * above it by `AHEAD_SHARE` and by `AHEAD_MIN_MINUTES` in every one. Each week is read against what the roadmap held for it when it was lived (`prescribedFor`), and not against the revision it is at now: a
+ * weekly review carries the roadmap forward from the week just gone, so the revision at the head holds one complete week and never three. Measured from their record. Null when there is none, and when the weeks
+ * are not enough, are not all building weeks or were not in the plan.
  * The weeks ahead are never raised by the application for it, which only lets them fall to what the athlete can do. A modality in `except`, one whose response has fallen, is left out: more than the plan
  * with a response that has fallen is not an athlete who is ahead.
  */
-export function aheadOfPlan(revision: Pick<Revision, "skeleton">, load: readonly LoadWeek[], asOf: string, except: ReadonlySet<keyof ModalityMinutes> = new Set()): AheadOfPlan | null {
-  const recent = revision.skeleton.weeks.filter((week) => addDaysISO(week.weekStart, 6) <= asOf).slice(-AHEAD_WEEKS);
-  if (recent.length < AHEAD_WEEKS) return null;
-  if (recent.some((week, index) => (week.kind !== "build" && week.kind !== "return") || (index > 0 && week.weekStart !== addDaysISO(recent[index - 1]!.weekStart, 7)))) return null;
+export function aheadOfPlan(roadmap: Pick<AcceptedRoadmap, "revisions">, load: readonly LoadWeek[], asOf: string, except: ReadonlySet<keyof ModalityMinutes> = new Set()): AheadOfPlan | null {
+  const lastSunday = addDaysISO(asOf, -new Date(`${asOf}T00:00:00Z`).getUTCDay());
+  const starts = Array.from({ length: AHEAD_WEEKS }, (_, index) => addDaysISO(lastSunday, -6 - (AHEAD_WEEKS - 1 - index) * 7));
+  const recent = starts.map((weekStart) => prescribedFor(roadmap, weekStart));
+  if (recent.some((week) => week === undefined)) return null;
+  const weeks = recent as SkeletonWeek[];
+  if (weeks.some((week) => week.kind !== "build" && week.kind !== "return")) return null;
   const lived = new Map(datedWeeksByModality(load, asOf).map((week) => [week.weekStart, week.minutes]));
-  const did = recent.map((week) => lived.get(week.weekStart));
+  const did = weeks.map((week) => lived.get(week.weekStart));
   if (did.some((minutes) => minutes === undefined)) return null;
   const mean = (values: readonly number[]) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
   const modalities = MODALITIES.filter((modality) => !except.has(modality)).flatMap((modality) => {
-    const planned = recent.map((week) => week.minutes[modality]);
+    const planned = weeks.map((week) => week.minutes[modality]);
     const done = did.map((minutes) => minutes![modality]);
     const ahead = planned.every((minutes, index) => minutes > 0 && done[index]! >= minutes * (1 + AHEAD_SHARE) && done[index]! - minutes >= AHEAD_MIN_MINUTES);
     return ahead ? [{ modality, planned: mean(planned), did: mean(done) }] : [];
   });
-  return modalities.length > 0 ? { weeks: AHEAD_WEEKS, since: recent[0]!.weekStart, modalities } : null;
+  return modalities.length > 0 ? { weeks: AHEAD_WEEKS, since: weeks[0]!.weekStart, modalities } : null;
+}
+
+/**
+ * The week the roadmap held for a week of the plan when it was lived: from the last revision that began on or before the week and was made by the end of it. A revision made later does not change what the athlete was
+ * shown then. Undefined when no revision held the week.
+ */
+export function prescribedFor(roadmap: Pick<AcceptedRoadmap, "revisions">, weekStart: string): SkeletonWeek | undefined {
+  const end = addDaysISO(weekStart, 6);
+  const inForce = roadmap.revisions.filter((revision) => revision.facts.start <= weekStart && revision.at <= end).at(-1);
+  return inForce?.skeleton.weeks.find((week) => week.weekStart === weekStart);
 }
 
 /** The account as lines for the athlete: each week, what was planned and what they did, and the modalities that differ. */

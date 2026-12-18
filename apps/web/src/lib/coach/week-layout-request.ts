@@ -271,6 +271,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     if (!("draft" in read)) return { ok: false as const, code: "not_read" as const, reasons: read.errors };
     const checked = checkLayout(withSwimPlan(read.draft, swimmingForLayout), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
+      ...(week.longRide !== undefined ? { longRide: week.longRide } : {}),
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
       ...(strengthLoading ? { strengthLoading } : {}),
       ...(explain ? { explain: true } : {}),

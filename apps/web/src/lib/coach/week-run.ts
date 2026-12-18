@@ -79,7 +79,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const account = covered === null ? whole : withoutWeeksAfter(whole, covered);
   // What they have done above the plan, week after week, which the weeks ahead do not follow of themselves: the coach is told, and may propose raising them. A modality whose response has fallen is not offered: more is not ahead.
   const falling = fallingModalities(athlete.progress);
-  const aboveThePlan = aheadOfPlan(head, athlete.history, covered ?? today, falling);
+  const aboveThePlan = aheadOfPlan(roadmap, athlete.history, covered ?? today, falling);
   // What the weeks ahead start from: the weeks the record covers. The week after the last of them, which it does not, is not read as a week in which they trained little.
   const basis = covered === null ? athlete :   athleteSkeleton(raw, state.intake, { asOf: covered, start, externalRuns });
     const patched = patchRoadmap(roadmap,  roadmapChangeOf(basis, head.id, today, { externalRuns }));
