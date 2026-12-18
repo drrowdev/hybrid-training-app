@@ -221,15 +221,58 @@ describe("guidelines: sessions with heavy leg work", () => {
     expect(ids(guidelineFindings(press, { history, today: TODAY, catalog }))).toEqual([]);
   });
 
-  it("counts a main hinge or Olympic lift as it counts a squat, and only in a strength session", () => {
+  it("counts a main hinge or Olympic lift as it counts a squat, in a strength session and in a station session", () => {
     const of = (slug: string, modality: LayoutSession["modality"] = "strength") => layout(Object.fromEntries((["Mon", "Wed", "Fri"] as Day[]).map((day) => [day, [session(modality, 60, { parts: parts(slug, "main") })]])));
     expect(ids(guidelineFindings(of("conventional-deadlift"), { history, today: TODAY, catalog }))).toEqual(["heavy-legs"]);
     expect(ids(guidelineFindings(of("power-clean"), { history, today: TODAY, catalog }))).toEqual(["heavy-legs"]);
-    expect(ids(guidelineFindings(of("back-squat-high-bar", "hyrox"), { history, today: TODAY, catalog }))).toEqual([]);
+    expect(ids(guidelineFindings(of("back-squat-high-bar", "hyrox"), { history, today: TODAY, catalog }))).toEqual(["heavy-legs"]);
+    expect(ids(guidelineFindings(of("back-squat-high-bar", "swim"), { history, today: TODAY, catalog }))).toEqual([]);
+  });
+
+  it("counts a session of ten sets of leg work with no main lift in it, a station session among them, and not nine or a warm-up", () => {
+    const legs = (sets: number[], role: "accessory" | "warmup" = "accessory"): CoachPart[] => sets.map((count, index) => ({ kind: "movement", slug: ["walking-lunge", "sled-push-heavy", "leg-press-45", "reverse-lunge"][index % 4]!, sets: count, reps: 8, role }));
+    const week = (parts: CoachPart[], modality: LayoutSession["modality"] = "hyrox") => layout(Object.fromEntries((["Mon", "Wed", "Fri"] as Day[]).map((day) => [day, [session(modality, 60, { parts })]])));
+    expect(ids(guidelineFindings(week(legs([4, 3, 3])), { history, today: TODAY, catalog }))).toEqual(["heavy-legs"]);
+    expect(ids(guidelineFindings(week(legs([3, 3, 3])), { history, today: TODAY, catalog }))).toEqual([]);
+    expect(ids(guidelineFindings(week(legs([4, 3, 3], "warmup")), { history, today: TODAY, catalog }))).toEqual([]);
+    const circuit: CoachPart[] = [{ kind: "circuit", name: "Legs", rounds: 5, movements: [{ slug: "walking-lunge", reps: 10 }, { slug: "sled-push-heavy", metres: 25 }] }];
+    expect(ids(guidelineFindings(week(circuit), { history, today: TODAY, catalog }))).toEqual(["heavy-legs"]);
   });
 
   it("is not checked without the catalog", () => {
     expect(ids(guidelineFindings(lifting("Mon", "Wed", "Fri"), { history, today: TODAY }))).toEqual([]);
+  });
+});
+
+describe("guidelines: heavy leg work next to a hard run", () => {
+  const catalog = seedCatalog();
+  const heavy: CoachPart[] = [{ kind: "movement", slug: "back-squat-high-bar", sets: 4, reps: 5, role: "main" }];
+  const upper: CoachPart[] = [{ kind: "movement", slug: "bench-press-flat", sets: 4, reps: 5, role: "main" }];
+  const squat = (parts: CoachPart[] = heavy) => session("strength", 60, { parts });
+  const findings = (days: Partial<Record<Day, LayoutSession[]>>, extra: Partial<Parameters<typeof guidelineFindings>[1]> = {}) => guidelineFindings(layout(days), { history: [], today: TODAY, catalog, ...extra }).filter((found) => found.id === "leg-spacing");
+
+  it("finds heavy leg work the day before a hard run, and the same day, and not with a day between or an easy run", () => {
+    const before = findings({ Mon: [squat()], Tue: [session("run", 45, { intensity: "hard" })] });
+    expect(before).toHaveLength(1);
+    expect(before[0]!.text).toContain("Monday's heavy leg work is the day before Tuesday's hard run");
+    expect(findings({ Mon: [squat()], Wed: [session("run", 45, { intensity: "hard" })] })).toEqual([]);
+    expect(findings({ Mon: [squat()], Tue: [session("run", 45, { intensity: "easy" })] })).toEqual([]);
+    expect(findings({ Mon: [squat(upper)], Tue: [session("run", 45, { intensity: "hard" })] })).toEqual([]);
+    expect(findings({ Mon: [squat(), session("run", 45, { intensity: "hard" })] })[0]!.text).toContain("Monday has heavy leg work and a hard run, and nothing says which comes first");
+  });
+
+  it("reads a quality run someone else sets as hard on the days the athlete called quality, and Monday against the Sunday that closed last week", () => {
+    const held = session("run", 45, { held: true, intensity: "moderate" });
+    expect(findings({ Mon: [squat()], Tue: [held] }, { practice: { sessions: {}, quality: 1, heldQualityDays: ["Tue"] } })).toHaveLength(1);
+    expect(findings({ Mon: [squat()], Tue: [held] }, { practice: { sessions: {}, quality: 1, heldQualityDays: ["Thu"] } })).toEqual([]);
+    expect(findings({ Mon: [session("run", 45, { intensity: "hard" })] }, { lastWeekEndedHeavyLegs: true })[0]!.text).toContain("Sunday's heavy leg work, which closed last week, is the day before Monday's hard run");
+    expect(findings({ Mon: [session("run", 45, { intensity: "hard" })] }, { lastWeekEndedHeavyLegs: false })).toEqual([]);
+    expect(findings({ Mon: [session("run", 45, { intensity: "hard" })] })).toEqual([]);
+  });
+
+  it("is not read without the catalog, and a session with no exercises listed is not known to be heavy", () => {
+    expect(findings({ Mon: [squat()], Tue: [session("run", 45, { intensity: "hard" })] }, { catalog: undefined })).toEqual([]);
+    expect(findings({ Mon: [session("strength", 60)], Tue: [session("run", 45, { intensity: "hard" })] })).toEqual([]);
   });
 });
 
@@ -324,7 +367,7 @@ describe("guidelines: what the athlete is shown", () => {
   });
 
   it("tells the coach every guideline with the id its departure is given under", () => {
-    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "rest-day", "sport-frequency", "quality-sessions", "heavy-legs", "falling-lift", "block-lifts"]);
+    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "rest-day", "sport-frequency", "quality-sessions", "heavy-legs", "leg-spacing", "falling-lift", "block-lifts"]);
     for (const guideline of GUIDELINES) expect(guideline.source.length).toBeGreaterThan(20);
   });
 

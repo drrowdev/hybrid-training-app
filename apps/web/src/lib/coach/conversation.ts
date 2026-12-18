@@ -17,7 +17,8 @@ export type Conversation = {
 export const EARLIER_NOTES = 3;
 export const ATHLETE_WORDS = 60;
 const ANSWERS_PER_QUESTION = 2;
-const WORDS_CHARS = 400;
+/** A message is given whole up to this many characters: enough for a report of an injury in the athlete's own words, with where it is, what brings it on and how long, which a shorter cut would lose the end of. */
+export const WORDS_CHARS = 1000;
 
 const clip = (text: string) => (text.length > WORDS_CHARS ? `${text.slice(0, WORDS_CHARS - 1).trimEnd()}…` : text);
 /** The day a stamp falls on, as the athlete lives it when they say which: the notes and the day of the brief are theirs, and a reply written after midnight their time is not the day before. */

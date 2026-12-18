@@ -383,6 +383,14 @@ describe("what the athlete has written since the newest note", () => {
     expect(after(page({ replies: [reply("a", { form: true })], proposals: [], nothings: [], says: [answered("a", "x")] }))).toEqual([]);
   });
 
+  it("says what in the coach's answer it cannot match to the athlete's training, in a line of its own after the answer", () => {
+    const answered = (statementId: string, text: string, unmatched?: string[]) => ({ id: `s-${statementId}`, statementId, recordedAt: "2027-01-26T19:00:01Z", text, ...(unmatched ? { unmatched } : {}) });
+    const model = page({ replies: [reply("a")], proposals: [], nothings: [], says: [answered("a", "That is about 16 weeks, or 24 hours.", ["16", "24"])] });
+    expect(after(model).map((item) => item.id)).toEqual(["says-s-a", "says-unmatched-s-a", "reply-a"]);
+    expect(after(model).find((item) => item.id === "says-unmatched-s-a")).toMatchObject({ tone: "plain", text: "I can't match 16 and 24 to anything in your training." });
+    expect(after(page({ replies: [reply("a")], proposals: [], nothings: [], says: [answered("a", "Keep it as it is.")] })).map((item) => item.id)).toEqual(["says-s-a", "reply-a"]);
+  });
+
   it("is shown when no note has been written yet", () => {
     const model = page({ replies: [reply("a")], proposals: [proposal("a")], nothings: [] }, { notes: [], seen: null });
     expect(model.thread.map((item) => item.kind)).toEqual(["preview", "athlete"]);

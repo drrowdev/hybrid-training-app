@@ -45,6 +45,16 @@ describe("drawing the season again for events that changed", () => {
     expect(sent.revising).toMatchObject({ athleteSaid: SAID, current: current.map((phase) => ({ from: phase.from })) });
   });
 
+  it("is given what the athlete wrote since the coach's last notes, in their words, when there is some, and nothing when there is none", async () => {
+    const conversation = { yourEarlierNotes: [], theyWrote: [{ on: "2027-01-15", text: "My right shoulder has been sore since Monday" }] };
+    const given = asking(hyroxRedraw());
+    await redraw(given, { conversation });
+    expect(sentTo(given).revising).toMatchObject({ conversation });
+    const none = asking(hyroxRedraw());
+    await redraw(none);
+    expect(sentTo(none).revising).not.toHaveProperty("conversation");
+  });
+
   it("draws the season to the last event that is raced, and not to one the athlete only fits in", async () => {
     const ask = asking(hyroxRedraw());
     await redraw(ask, { told: toldOf([...moveHyrox, { kind: "add-event", name: "Fun ride", date: "2027-09-04", eventKind: "ride", priority: "C" }]) });

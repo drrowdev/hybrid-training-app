@@ -14,6 +14,8 @@ import { prepareModelPayload } from "./outbound";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CoachProviderError } from "./provider";
 import { replyContextOf, replyRecordAtExport, type ReplyHistory } from "./reply-context";
+import type { Conversation } from "./conversation";
+import { numbersNotGiven } from "./weekly-note";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
@@ -281,7 +283,7 @@ export type ReplyRead =
    * `costUsd` is what the reading and, when the events changed, the redrawing of the season cost. `redraw` is the season as the coach drew it, when the reading holds it to be applied. `held` is why the changes
    * the words hold were not taken, when a workout they did is all that goes on: the season is a week behind, which a workout does not touch.
    */
-  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw; /** What the coach answers when they asked it something. */ says?: string };
+  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw; /** What the coach answers when they asked it something. */ says?: string; /** The numbers in that answer that are nowhere in what the coach was given. */ saysUnmatched?: string[] };
 
 /** The most of what the athlete writes that is read in one reply. */
 export { MAX_REPLY_CHARS } from "./reply-limits";
@@ -355,7 +357,24 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const tells = checked.tells;
   const unclear = [...read.unclear, ...checked.unclear];
   const review = input.reviewGoals && tells.some((tell) => tell.kind === "add-event" && tell.goal);
-  return propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+  // What the coach answers is held to what it was given, as a note is: its figures that are in none of it are listed for the athlete, and the coach's own earlier questions and answers are not a source.
+  const saysUnmatched = read.says ? numbersNotGiven({ summary: read.says, questions: [], suggestion: null }, withoutCoachsQuestions(prepared.body)) : [];
+  return propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(saysUnmatched.length > 0 ? { saysUnmatched } : {}), ...(input.history?.conversation ? { conversation: input.history.conversation } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+}
+
+/** The payload of a reading without the coach's own earlier words: the questions it asked and what it answered, which are no more a source of a figure than the athlete's record is of what the coach said. */
+function withoutCoachsQuestions(body: string): string {
+  try {
+    const payload = JSON.parse(body) as { brief?: { training?: { answering?: unknown; open?: unknown; earlier?: { coachAsked?: unknown; coachAnswered?: unknown }[] } } };
+    const training = payload.brief?.training;
+    if (!training) return body;
+    delete training.answering;
+    delete training.open;
+    for (const entry of Array.isArray(training.earlier) ? training.earlier : []) { delete entry.coachAsked; delete entry.coachAnswered; }
+    return JSON.stringify(payload);
+  } catch {
+    return body;
+  }
 }
 
 /**
@@ -374,17 +393,17 @@ export async function readChanges(input: { raw: Row; state: CoachState; tells: r
 }
 
 /** What the changes come to, with the season drawn again by the coach when they need it and it can be. */
-async function propose(input: { raw: Row; state: CoachState; tells: readonly Tell[]; today: string; said: string; unclear: string[]; did: boolean; costUsd: number; says?: string; askRedraw?: Ask }): Promise<ReplyRead> {
+async function propose(input: { raw: Row; state: CoachState; tells: readonly Tell[]; today: string; said: string; unclear: string[]; did: boolean; costUsd: number; says?: string; saysUnmatched?: string[]; askRedraw?: Ask; conversation?: Conversation }): Promise<ReplyRead> {
   const { raw, state, tells, today } = input;
   const roadmap = state.roadmap!;
-  const says = input.says ? { says: input.says } : {};
+  const says = input.says ? { says: input.says, ...(input.saysUnmatched ? { saysUnmatched: input.saysUnmatched } : {}) } : {};
   const considered = consider({ raw, intake: state.intake, roadmap, tells, today });
   if (!considered.redraw || !input.askRedraw) return { status: "read", considered, unclear: input.unclear, costUsd: input.costUsd, did: input.did, ...says };
 
   // Whatever goes wrong in drawing the season again leaves the reading as it was: blocked, and with what the calls cost counted.
   let costUsd = input.costUsd;
   try {
-    const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw });
+    const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, ...(input.conversation ? { conversation: input.conversation } : {}) });
     if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
     if (redrawn.status === "redrawn") {
       const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });

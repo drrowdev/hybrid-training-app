@@ -41,3 +41,19 @@ export const WEEK_LAYOUT_OUTPUT_TOKENS = 24_000;
 export function coachConfigForWeekLayout(env: Record<string, string | undefined>, timeoutMs: number = APP_CALL_TIMEOUT_MS): AzureConfig {
   return { ...coachConfigForProposal(env, timeoutMs), maxOutputTokens: WEEK_LAYOUT_OUTPUT_TOKENS };
 }
+
+/** Whether a change the coach proposes is read by a second model before the athlete is shown it. Off unless the environment turns it on: the read is a call of its own, at the plan tier's price. */
+export const reviewIsOn = (env: Record<string, string | undefined>): boolean => env["COACH_REVIEW"] === "1";
+
+/** The most output the second reader has to write, thinking included: it lists a few changes and a few lines about the coach's account. */
+export const REVIEW_OUTPUT_TOKENS = 8_000;
+
+/**
+ * The configuration for the second reader of a change to the season: not the model that wrote it. The coach inside the application is at the routine tier, so the reader is at the plan tier, at high effort
+ * unless the environment names another (the plan tier's own default is for a plan that is written once and not for a read inside a request), asked once and with the time the request has left.
+ */
+export function coachConfigForReview(env: Record<string, string | undefined>, timeoutMs: number): AzureConfig {
+  const named = env["COACH_MONTHLY_CAP_USD"]?.trim();
+  const config = coachConfigFromEnv({ COACH_PLAN_EFFORT: "high", ...env, COACH_DAILY_CAP_USD: named ? named : String(DEFAULT_MONTHLY_CAP_USD) }, "plan");
+  return { ...config, maxOutputTokens: REVIEW_OUTPUT_TOKENS, timeoutMs, maxRetries: 0 };
+}

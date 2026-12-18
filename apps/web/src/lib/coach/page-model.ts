@@ -22,6 +22,7 @@ import type { SwimProgressionFacts } from "./swim-progression";
 import type { EffortAsk } from "./effort-ask";
 import type { ToldRun } from "./told-runs";
 import { acceptedLayoutOf, hasUnscheduledSwim, weekBasisOf, type WeekLayout } from "./week-layout";
+import { noRecordOf } from "./week-words";
 import type { Modality } from "./plan-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 
@@ -272,7 +273,10 @@ export function conversationGroups(conversation: Conversation, basis: string | n
     });
     const proposal = conversation.proposals.find((entry) => entry.statementId === reply.id);
     // What the coach answered stands between what came of the words and the words: it is the reply to them, and the change it suggests is the card above it.
-    const answer = (conversation.says ?? []).filter((entry) => entry.statementId === reply.id).map((entry): ThreadItem => ({ kind: "notice", id: `says-${entry.id}`, tone: "plain", text: withDays(entry.text, labels.day), coach: true }));
+    const answer = (conversation.says ?? []).filter((entry) => entry.statementId === reply.id).flatMap((entry): ThreadItem[] => [
+      { kind: "notice", id: `says-${entry.id}`, tone: "plain", text: withDays(entry.text, labels.day), coach: true },
+      ...(entry.unmatched && entry.unmatched.length > 0 ? [{ kind: "notice" as const, id: `says-unmatched-${entry.id}`, tone: "plain" as const, text: noRecordOf(entry.unmatched), coach: true as const }] : []),
+    ]);
     const group = (came: ThreadItem[]) => ({ at: reply.recordedAt, items: [...came, ...answer, said] });
     if (proposal) {
       if (proposal.status === "approved") {

@@ -84,6 +84,7 @@ const LIMIT_FACT: Partial<Record<Because, string>> = {
   "weekly time": "the weekly time they said they have",
   "session limit": "the longest session they said they can fit in",
   "your focus": "what they asked of the sport: to keep it where it is or to put it down",
+  "accepted plan": "a week is not planned above what they accepted for it, however much they did since",
 };
 
 /**

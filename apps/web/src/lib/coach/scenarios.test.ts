@@ -82,7 +82,9 @@ function acceptedOn(scenario: Scenario, asOf: string): RoadmapState {
 }
 
 type PlanWeek = { weekStart: string; kind: string; total: number; minutes: Record<string, number> };
-type Review = { day: string; outcome: string; weeks: PlanWeek[]; body: Record<string, unknown> };
+type Review = { day: string; outcome: string; weeks: PlanWeek[]; plain: PlanWeek[]; body: Record<string, unknown> };
+
+const planWeeks = (weeks: { weekStart: string; kind: string; total: number; minutes: object }[]): PlanWeek[] => weeks.map((week) => ({ weekStart: week.weekStart, kind: week.kind, total: week.total, minutes: { ...week.minutes } as Record<string, number> }));
 
 /** Every Sunday from the first review to a week after the last event, each with the coach as the Sunday before left it. */
 async function season(scenario: Scenario): Promise<Review[]> {
@@ -92,8 +94,8 @@ async function season(scenario: Scenario): Promise<Review[]> {
     const ask = asking();
     const result = await writeWeekNote({ raw: exportOf(day, scenario), state, ask });
     if (result.status === "done") state = { ...state, roadmap: result.roadmap };
-    const weeks = headOf(state.roadmap!.roadmap).skeleton.weeks.map((week) => ({ weekStart: week.weekStart, kind: week.kind, total: week.total, minutes: { ...week.minutes } as Record<string, number> }));
-    reviews.push({ day, outcome: result.status === "done" ? "done" : `${result.status}: ${"reason" in result ? result.reason : ""}`, weeks, body: ask.mock.calls[0] ? JSON.parse(ask.mock.calls[0][0].prepared.body) as Record<string, unknown> : {} });
+    const head = headOf(state.roadmap!.roadmap);
+    reviews.push({ day, outcome: result.status === "done" ? "done" : `${result.status}: ${"reason" in result ? result.reason : ""}`, weeks: planWeeks(head.skeleton.weeks), plain: planWeeks(head.plain.weeks), body: ask.mock.calls[0] ? JSON.parse(ask.mock.calls[0][0].prepared.body) as Record<string, unknown> : {} });
   }
   return reviews;
 }
@@ -192,6 +194,19 @@ describe("a season for an athlete the coach was not built around, Sunday after S
         expect(week.total, `${name} ${review.day} ${week.weekStart}`).toBeLessThanOrEqual(RISE_EVIDENCE.rail * before + 5);
       });
     }
+  });
+
+  it.each(Object.keys(SCENARIOS))("%s: no week is planned above what the Sunday before had for it, since doing more than the plan is no approval to plan more", async (name) => {
+    // A told absence moves the weeks after it, so what is held to is the plan before absences are taken out of it, and the weeks as shown only where there is none.
+    const absences = SCENARIOS[name]!.told?.["unavailable"] !== undefined;
+    const reviews = planned(await seasonOf(name));
+    reviews.forEach((review, index) => {
+      if (index === 0) return;
+      for (const kind of absences ? (["plain"] as const) : (["plain", "weeks"] as const)) {
+        const before = new Map(reviews[index - 1]![kind].map((week) => [week.weekStart, week.total]));
+        for (const week of review[kind]) if (before.has(week.weekStart)) expect(week.total, `${name} ${review.day} ${kind} ${week.weekStart}`).toBeLessThanOrEqual(before.get(week.weekStart)! + 5);
+      }
+    });
   });
 
   it("plans a taper before each event of a cyclist who has two, a recovery after the first, and keeps both of their sports in every week", async () => {

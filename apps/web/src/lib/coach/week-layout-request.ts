@@ -29,7 +29,7 @@ import { swimAskAnswered } from "./swim-ask";
 import { basisOf } from "./reply";
 import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
 import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
-import { fallingLifts, recentFacts, type HistorySession } from "./plan-guidelines";
+import { fallingLifts, hasHeavyLegs, recentFacts, type HistorySession } from "./plan-guidelines";
 import { practiceOf } from "./practice";
 import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
 import { numbersNotGiven } from "./weekly-note";
@@ -214,12 +214,16 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   // The athlete's sessions from the watch and the app, which the week is read against what coaches do (`plan-guidelines.ts`): both the coach and the checks have the same record.
   const history: HistorySession[] = sessions.map(({ day, modality, minutes }) => ({ day, modality, minutes }));
   const lastWeek = acceptedVsLived(live, addDaysToYmd(weekStart, -7), sessions, today, raw);
+  const lastWeekLayout = acceptedLayoutOf(live, addDaysToYmd(weekStart, -7))?.layout;
   const conversation = await conversationFor(deps.store, deps.replies, deps.timezone);
   // What they did on the days gone by, with what each session held, for the card. The coach is given each session with its kind and minutes, the exercises and sets of a strength or HYROX session and the figures of a cardio session: without them it cannot tell what a day already covered.
   const doneSoFar = livedSoFar(sessions, weekStart, today, raw);
   const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));
-  // The days their runs are on, which a run placed as held has to be on: what they said and what their record shows.
-  const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays) : [];
+  // The days their runs are on, which a run placed as held has to be on: what they said, the days of a run they told of, and what their record shows. Of those the record alone only suggests a day: it is told so, and a run there is not required.
+  const toldRuns = externalRuns ? toldRunsInWeek(toldRunsOf(state.intake), weekStart) : [];
+  const statedRunDays = externalRuns ? runScheduleFromIntake(state.intake).map((run) => run.day) : [];
+  const runDays = externalRuns ? runDaysOf(state.intake, athlete.runner.usualRunDays, toldRuns.map((run) => run.day)) : [];
+  const guessedRunDays = runDays.filter((day) => !statedRunDays.includes(day) && !toldRuns.some((run) => run.day === day));
   const externalPrograms = athlete.externalPrograms.map((program) => ({
     modality: program.modality,
     ...((program.modality === "run" ? runDays : program.days)?.length ? { days: program.modality === "run" ? runDays : program.days } : {}),
@@ -246,7 +250,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     brief: weekLayoutBrief({
       head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits,
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
-      ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, stated: runScheduleFromIntake(state.intake), told: toldRunsInWeek(toldRunsOf(state.intake), weekStart) } } : {}),
+      ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, ...(guessedRunDays.length > 0 ? { guessed: guessedRunDays } : {}), stated: runScheduleFromIntake(state.intake), told: toldRuns } } : {}),
       ...(otherExternalPrograms.length > 0 ? { externalPrograms: otherExternalPrograms } : {}),
       ...(swimmingForLayout ? { swimPlan: swimmingForLayout } : {}),
       program: athlete.program, programDays: programDaysFromExport(raw, weekStart), usualDays: usualTrainingDays(sessions, weekStart),
@@ -277,8 +281,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),
       ...(practice ? { practice: { sessions: practice.sessions, quality: practice.quality, heldQualityDays } } : {}),
-      ...(externalRuns ? { runDays, statedRunDays: runScheduleFromIntake(state.intake).map((run) => run.day), toldRunDays: toldRunsInWeek(toldRunsOf(state.intake), weekStart).map((run) => run.day) } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
+      ...(externalRuns ? { runDays, statedRunDays, toldRunDays: toldRuns.map((run) => run.day), ...(guessedRunDays.length > 0 ? { guessedRunDays } : {}) } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
       ...(lastWeek ? { lastWeekEndedHard: lastWeek.days.find((entry) => entry.day === "Sun")?.layout.some((session) => session.intensity === "hard") === true } : {}),
+      ...(lastWeekLayout ? { lastWeekEndedHeavyLegs: lastWeekLayout.days.Sun.some((session) => (session.modality === "strength" || session.modality === "hyrox") && session.parts !== undefined && hasHeavyLegs(session.parts, catalog)) } : {}),
     });
     return checked.ok ? { ok: true as const, draft: read.draft, checked } : { ok: false as const, code: "refused" as const, reasons: checked.reasons };
   };

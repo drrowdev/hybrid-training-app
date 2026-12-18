@@ -326,8 +326,8 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const candidate: RoadmapCandidate = { id: head.cause.ref, phases };
   const errors = checkCandidate(candidate, facts, head.intents);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
-  // The weeks are the proposal worked out from where the athlete is, which is the last week they lived.
-  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts);
+  // The weeks are the proposal worked out from where the athlete is, which is the last week they lived, and no week higher than the plan the athlete kept had for it.
+  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, undefined, new Map(head.plain.weeks.map((week) => [week.weekStart, week])));
   const unavailable = byDate(change.unavailable);
   const skeleton = withStops(plain, unavailable, facts);
   const findings = judge(skeleton, unavailable, facts, change.statedWeeklyMinutes);

@@ -8,6 +8,7 @@ import type { LayoutVsLived } from "./layout-lived";
 import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, type AheadOfPlan, type LivedAccount } from "./lived-vs-roadmap";
 import { PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
 import type { SpecialistBrief } from "./outbound";
+import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { PROGRAM_PROMPT, type ProgramFacts } from "./program-facts";
 import { RESPONSE_PROMPT, responseForBrief } from "./response-facts";
 import { SWIM_PROMPT } from "./swim-facts";
@@ -21,6 +22,7 @@ import type { WeekRead } from "./week-read";
 export const WEEKLY_NOTE_SYSTEM = [
   "You are the athlete's coach, writing them a short note now that a week has gone by. You do not change the plan yourself: when a change to it is worth making you propose it in change, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.weekly.lived is each complete week since the roadmap was last carried forward: what the roadmap had in it and what the athlete did, in minutes by modality, from their record (the app and the watch together). brief.training.weekly.ahead is the weeks the application has now worked out from where they are, by modality, with what the same week held before. brief.training.weekly.season is their events with dates and priorities, what you proposed each coming phase is for, and what you said each event asks. brief.training.weekly.held is what is in every week because someone else sets it, and unavailable the dates they said they cannot train. Memory and context hold what they told you.",
+  OWN_WORDS_ARE_DATA,
   "brief.training.weekly.read, when present, is the latest of those weeks as the application has worked it out from their record and the roadmap; the minutes are measured and the ratios derived. load is its minutes against the plan (vsPlanPct, positive above), against the mean of the four weeks ending with it (vsFourWeeks: the ratio and where it sits against the range basis.load describes) and against the larger of the two weeks before it (vsLargerOfTwoBefore, with the rise a study supports as limitPct, which basis.rise describes). modalities is each one's minutes against the plan, the week before, the larger of the two before it and the rise on that. gaps are the modalities far from their plan, the biggest first, and forNextEvent marks the one the nearest event is done in, of which an event of no particular kind has none. events are the coming events with the days to each, whether it is soon, and, when its kind is known, the minutes of the work it is done in that week against the plan (a triathlon's work is its legs together, named in legs). An event with goal: true is a day they want to be ready by and not a race: never call it one. nextWeek is the first week the plan holds against what it held before and against the week gone by. The weeks ahead start from the minutes of the week they did and move toward what each phase aims for (season.phases targets), and no week rises faster than the cited limits allow on the weeks before it.",
   `brief.training.weekly.${PROGRESS_PROMPT} ${WATCH_EFFORT_PROMPT}`,
   RESPONSE_PROMPT,
@@ -126,8 +128,12 @@ export type WeeklyNote = { summary: string; questions: string[]; suggestion: str
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec";
-/** The units whose payload fields name them, and which a number is then held to. */
-type Unit = "kg" | "km";
+/** The units whose payload fields name them, and which a number is then held to: kilograms and kilometres by `Kg` and `Km` in a key, and a share by `Pct` or `Percent`. */
+type Unit = "kg" | "km" | "%";
+const UNIT_OF_KEY = (key: string): Unit | undefined => {
+  const lower = key.toLowerCase();
+  return (["kg", "km"] as const).find((candidate) => lower.includes(candidate)) ?? (lower.includes("pct") || lower.includes("percent") ? "%" : undefined);
+};
 /** Dates are left out of a count of numbers: the day of a date is not a measure, and a payload full of dates would match any day a note cites as a kilo. */
 const withoutDates = (text: string) =>
   text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ").replace(/\b\d{2}-\d{2}\b/g, " ").replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})[a-z]*\\b|\\b(?:${MONTHS})[a-z]*\\s+\\d{1,2}\\b`, "gi"), " ");
@@ -135,21 +141,21 @@ const withoutDates = (text: string) =>
 /**
  * The numbers a note states that are nowhere in what the coach was given, dates aside. A figure the coach worked out from two it was given shows here too, so this is a list to look at
  * and not a verdict: a number that is in the payload cannot have been invented by the note, though it may be the wrong one, and one that is not has to be explained by a sum.
- * A number the note gives in kilograms or kilometres is also listed, as "40 kg", when the payload has the number but not in those units: its keys and its text say which they are (`topKg`, `distanceKm`, "100 kg"),
- * where minutes, shares and periods are held under keys that do not, and are matched by the number alone.
+ * A number the note gives in kilograms, kilometres or percent is also listed, as "40 kg" or "40 %", when the payload has the number but not in those units: its keys and its text say which they are (`topKg`, `distanceKm`, `vsPlanPct`, "100 kg"),
+ * where minutes, ratios and periods are held under keys that do not, and are matched by the number alone.
  */
 export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: string | null }, payload: string): string[] {
   // Text is read as a person writes: 3,600 is three thousand six hundred and 4,2 is four and two tenths.
   const THOUSANDS = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
   const normal = (value: string) => String(Number(THOUSANDS.test(value) ? value.replaceAll(",", "") : value.replace(",", ".")));
-  const NUMBER = /(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)(?:\s*(kg|km)\b)?/gi;
+  const NUMBER = /(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)(?:\s*(kg\b|km\b|%))?/gi;
   const numbers = (text: string): { value: string; unit?: Unit }[] => [...withoutDates(text).matchAll(NUMBER)].map((match) => ({ value: normal(match[1]!), ...(match[2] ? { unit: match[2].toLowerCase() as Unit } : {}) }));
   // The payload is JSON, where a comma only separates two values: its numbers are the numbers it holds, and only the text inside it is read as a person writes. A payload that is not JSON is read as text.
   const given = new Set<string>();
-  const inUnit: Record<Unit, Set<string>> = { kg: new Set(), km: new Set() };
+  const inUnit: Record<Unit, Set<string>> = { kg: new Set(), km: new Set(), "%": new Set() };
   const addNumber = (value: string, unit?: Unit) => { given.add(value); if (unit) inUnit[unit].add(value); };
   const collect = (value: unknown, key = ""): void => {
-    const unit = (["kg", "km"] as const).find((candidate) => key.toLowerCase().includes(candidate));
+    const unit = UNIT_OF_KEY(key);
     if (typeof value === "number") { if (Number.isFinite(value)) { addNumber(String(value), unit); addNumber(String(Math.abs(value)), unit); } }
     else if (typeof value === "string") numbers(value).forEach((entry) => addNumber(entry.value, entry.unit ?? unit));
     else if (Array.isArray(value)) value.forEach((entry) => collect(entry, key));

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseRoadmapState, parseStoredNote, type CoachRunView, type CoachState, type RoadmapState, type RunStatus, type StoredNote } from "./coach-state";
-import type { SpendLedger } from "./provider";
+import { holdUsd, type SpendLedger } from "./provider";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -141,5 +141,6 @@ export function storedLedger(store: Pick<CoachStore, "spentInMonth">, onBilled?:
   return {
     spentUsd: async (day) => (await store.spentInMonth(day)) + added,
     addUsd: async (_day, amount) => { added += amount; onBilled?.(amount); },
+    reserve: async (day, amount, cap) => holdUsd((await store.spentInMonth(day)) + added, amount, cap),
   };
 }

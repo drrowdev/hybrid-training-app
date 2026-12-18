@@ -12,6 +12,7 @@ import { CoachProviderError, type CoachResult } from "./provider";
 import { eventIdOf } from "./events";
 import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
+import type { Conversation } from "./conversation";
 import { phasesOf, redrawFacts, sayingsOf } from "./season-state";
 import type { Ask } from "./week-run";
 
@@ -36,7 +37,7 @@ export type Redrawn =
  * every event that is still there, on whatever day it now is, whatever it writes of it now, and is the coach's to say only for an event that is new; nothing is kept for an event that is no longer there. What the
  * coach wrote is read only if it is whole in shape: anything else is an answer that could not be read. Nothing is kept here and nothing changes: the season it draws is the athlete's to accept.
  */
-export async function redrawSeason(input: { raw: Record<string, unknown>; state: CoachState; told: Record<string, unknown>; said: string; ask: Ask }): Promise<Redrawn> {
+export async function redrawSeason(input: { raw: Record<string, unknown>; state: CoachState; told: Record<string, unknown>; said: string; ask: Ask; conversation?: Conversation | null }): Promise<Redrawn> {
   const { raw, state, told, ask } = input;
   // The athlete chose whether the model is sent their training data.
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
@@ -92,7 +93,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses,
-      revising: { current, lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs },
+      revising: { current, lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}) },
     }),
   }, { granted: true, garmin: true });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { coachConfigForApp, coachConfigForReview, reviewIsOn } from "./app-config";
 import { CoachConfigError, coachConfigFromEnv } from "./config";
 
 const base = { COACH_AZURE_BASE_URL: "https://hta-coach-eu.cognitiveservices.azure.com/openai/v1/", COACH_AZURE_API_KEY: "key-value-123" };
@@ -27,6 +28,14 @@ describe("coach configuration", () => {
     expect(chosen).toMatchObject({ deployment: "another-model", price: { inputPerMTok: 3, outputPerMTok: 15 } });
     expect(coachConfigFromEnv({ ...base, COACH_PLAN_PRICE_IN_PER_MTOK: "4" }, "plan").price).toEqual({ inputPerMTok: 4, outputPerMTok: 48 });
     expect(coachConfigFromEnv(base, "plan").price).toEqual({ inputPerMTok: 9.6, outputPerMTok: 48 });
+  });
+
+  it("reads a change to the season at the plan tier, not the routine one that wrote it, at high effort unless the environment says otherwise, within the month's limit", () => {
+    expect(coachConfigForReview(base, 60_000)).toMatchObject({ deployment: "gpt-6-3-astra", reasoningEffort: "high", maxOutputTokens: 8_000, timeoutMs: 60_000, maxRetries: 0, dailyCapUsd: 5 });
+    expect(coachConfigForReview({ ...base, COACH_PLAN_EFFORT: "medium", COACH_MONTHLY_CAP_USD: "9" }, 60_000)).toMatchObject({ reasoningEffort: "medium", dailyCapUsd: 9 });
+    expect(coachConfigForReview(base, 60_000).deployment).not.toBe(coachConfigForApp(base).deployment);
+    expect(reviewIsOn({ COACH_REVIEW: "1" })).toBe(true);
+    expect([{}, { COACH_REVIEW: "0" }, { COACH_REVIEW: "true" }].some(reviewIsOn)).toBe(false);
   });
 
   it("names what is missing or invalid without repeating any value", () => {

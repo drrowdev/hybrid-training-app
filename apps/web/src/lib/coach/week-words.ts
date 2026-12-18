@@ -16,3 +16,6 @@ export function listOf(items: readonly string[]): string {
 }
 
 export const minutesText = (minutes: number): string => `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+
+/** What is said of figures in a sentence of the coach's that nothing the coach was given holds. */
+export const noRecordOf = (figures: readonly string[]): string => `I can't match ${listOf(figures)} to anything in your training.`;

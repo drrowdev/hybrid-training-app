@@ -2,7 +2,7 @@ import { formatSwimDistance, SWIM_COURSE_VERSION, type SwimStroke, type SwimWork
 import { SWIM_EQUIPMENT_LABEL, SWIM_STROKE_LABEL, swimFocusTitle } from "@/lib/swim/presentation";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { MAX_STEPS, readSteps } from "./layout-detail";
-import { COACH_SWIM_WRITER, metresPerMinuteOf } from "./swim-block";
+import { COACH_SWIM_WRITER, intensityOfEfforts, metresPerMinuteOf } from "./swim-block";
 import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
 import { DAYS, type Day, type Intensity } from "./plan-eval";
 import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftSession } from "./week-layout";
@@ -28,13 +28,10 @@ const rowsOf = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(i
 
 const INTENT: Record<string, Intensity> = { easy: "easy", recovery: "easy", moderate: "moderate", hard: "hard" };
 const EFFORT: Record<string, string> = { easy: "easy", steady: "steady", brisk: "brisk", threshold: "threshold", sprint: "sprint" };
-const EFFORT_INTENSITY: Record<string, Intensity> = { easy: "easy", steady: "moderate", brisk: "moderate", threshold: "hard", sprint: "hard" };
-const INTENSITY_ORDER: readonly Intensity[] = ["easy", "moderate", "hard"];
 
-/** What a swim asks, from the efforts of its main set and not from a label: the hardest of them, and moderate when it has none the plan names. A convention with no source, read the same way as a ride's intervals. */
+/** What a swim asks, from the efforts of its main set and not from a label: the hardest of them, and moderate when it has none the plan names. */
 export function intensityOfSwim(workout: SwimWorkout): Intensity {
-  const found = workout.sections.filter((section) => section.kind === "main").flatMap((section) => section.items.map((item) => EFFORT_INTENSITY[item.effort])).filter((value): value is Intensity => value !== undefined);
-  return found.length === 0 ? "moderate" : found.reduce((hardest, value) => (INTENSITY_ORDER.indexOf(value) > INTENSITY_ORDER.indexOf(hardest) ? value : hardest));
+  return intensityOfEfforts(workout.sections.filter((section) => section.kind === "main").flatMap((section) => section.items.map((item) => item.effort)));
 }
 
 const isIssued = (value: unknown): value is SwimWorkout =>
@@ -116,8 +113,8 @@ export function swimPlanWeek(raw: Record<string, unknown>, weekStart: string, to
 
 /**
  * The swims of a swimming plan the coach proposed and the athlete has not accepted yet, in the week, from the module's own preview of it: those on a day that has not gone by. They are what the plan's swims in the week will be once the plan is
- * accepted, which is when the week is, so the layout is made around them as it is around an active plan's. Null when the plan does not reach the week and so the coach lays the swims out itself. The preview holds no hardness of its own and a
- * standalone plan sets every swim to moderate, as it is when written.
+ * accepted, which is when the week is, so the layout is made around them as it is around an active plan's. Null when the plan does not reach the week and so the coach lays the swims out itself. A swim is as hard as the hardest effort of its
+ * main set, kept with the preview when it was made; a plan kept before that was, and its swims are moderate.
  */
 export function proposedSwimWeek(plan: Pick<StoredSwimPlan, "preview" | "sessionMinutes" | "start">, weekStart: string, today: string): SwimPlanWeek {
   const end = addDaysToYmd(weekStart, 6);
@@ -129,7 +126,7 @@ export function proposedSwimWeek(plan: Pick<StoredSwimPlan, "preview" | "session
     const day = DAYS[daysBetweenYmd(weekStart, swim.date)];
     const read = readSteps(swim.lines.slice(0, MAX_STEPS));
     if (!day || !("steps" in read) || !read.steps || read.steps.length === 0) return [];
-    return [{ day, date: swim.date, title: `${swim.title} · ${swim.total}`, minutes: Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, swim.minutes ?? plan.sessionMinutes)), intensity: "moderate", lines: read.steps }];
+    return [{ day, date: swim.date, title: `${swim.title} · ${swim.total}`, minutes: Math.min(MAX_SESSION_MINUTES, Math.max(MIN_SESSION_MINUTES, swim.minutes ?? plan.sessionMinutes)), intensity: swim.intensity ?? "moderate", lines: read.steps }];
   }).sort((a, b) => a.date.localeCompare(b.date));
   return { sessions };
 }

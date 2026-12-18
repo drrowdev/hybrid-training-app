@@ -109,7 +109,7 @@ export const SAVED_TOPIC = "workout-saved";
 
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
 /** What the coach said back to the athlete's words, in its own voice. */
-export type StoredSays = { id: string; statementId: string; recordedAt: string; text: string };
+export type StoredSays = { id: string; statementId: string; recordedAt: string; text: string; /** The numbers in it that are nowhere in what the coach was given. */ unmatched?: string[] };
 /** What the athlete said a little while ago and what the coach asked them and answered after it. */
 export type StoredEarlier = { said: string; at: string; asked: string[]; answered?: string };
 
@@ -172,6 +172,8 @@ export type KeptReply = {
   form?: true;
   /** What the coach answered, when they asked it something. */
   says?: string;
+  /** The numbers in that answer that are nowhere in what the coach was given, as `numbersNotGiven` lists them. */
+  saysUnmatched?: string[];
 } & (
   | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord; redraw?: Redraw; priorRequest?: string; replaces?: string }
   | { reading: "nothing"; lines: PreviewRecord["lines"] }
@@ -382,6 +384,11 @@ export type ReplyStore = {
    * change. Only their words and the coach's questions: what the coach answered, proposed or read of them is not given.
    */
   earlier(now: Date, hours?: number, limit?: number): Promise<StoredEarlier[]>;
+  /**
+   * What the athlete wrote more than `hours` hours before `now` and up to `days` days back that the coach asked about and has not been answered since, the last `limit`, oldest first: a report left incomplete, such as pain with no
+   * place or no weight given to it, is kept in front of the coach until they answer or it is that old, whatever else was said in between. Only their words and the coach's questions, as for `earlier`.
+   */
+  unanswered(now: Date, hours?: number, days?: number, limit?: number): Promise<StoredEarlier[]>;
   proposal(id: string): Promise<StoredProposal | null>;
   /** The latest of the changes to the season the coach proposed in its notes since the day given, oldest first; only those with one of the statuses given, when some are. */
   seasonProposals(since: string, limit: number, only?: readonly ProposalStatus[]): Promise<StoredSeasonProposal[]>;
@@ -457,6 +464,22 @@ export type ReplyStore = {
 
 function fail(what: string): never {
   throw new Error(`The coach's ${what} could not be read or kept.`);
+}
+
+/** How many of the athlete's words, and of what came of them, are read to find those the coach asked about and was not answered: a month of them, which is more than anyone writes to it. */
+const UNANSWERED_READ = 200;
+
+/** What the athlete said since a time, the last `limit` statements, oldest first, each with what the coach asked after it and what they answered. Only their words and the coach's questions. */
+async function spokenSince(store: Pick<ReplyStore, "replies" | "nothings" | "proposals" | "says">, since: string, limit: number): Promise<StoredEarlier[]> {
+  const [said, nothings, proposals, answers] = await Promise.all([store.replies(since, limit, { chatOnly: true }), store.nothings(since, limit), store.proposals(since, limit), store.says(since, limit)]);
+  const asked = new Map<string, string[]>();
+  const add = (statementId: string | null, lines: PreviewRecord["lines"]) => {
+    if (statementId) asked.set(statementId, [...(asked.get(statementId) ?? []), ...lines.filter((line) => line.tone === "ask").map((line) => line.text)]);
+  };
+  for (const entry of nothings) add(entry.statementId, entry.lines);
+  for (const entry of proposals) add(entry.statementId, entry.preview.lines);
+  const answered = new Map(answers.map((entry) => [entry.statementId, entry.text]));
+  return said.map((entry) => ({ said: entry.text, at: entry.recordedAt, asked: asked.get(entry.id) ?? [], ...(answered.has(entry.id) ? { answered: answered.get(entry.id)! } : {}) }));
 }
 
 /**
@@ -542,21 +565,23 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         if (!isRow(row) || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string" || !isRow(row["data"])) return [];
         const statementId = text(row["data"]["statementId"]);
         const said = text(row["data"]["text"]);
-        return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said }] : [];
+        const unmatched = Array.isArray(row["data"]["unmatched"]) ? row["data"]["unmatched"].filter((entry): entry is string => typeof entry === "string") : [];
+        return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said, ...(unmatched.length > 0 ? { unmatched } : {}) }] : [];
       });
     },
 
     async earlier(now, hours = 12, limit = 3) {
       const since = new Date(now.getTime() - hours * 3_600_000).toISOString();
-      const [said, nothings, proposals, answers] = await Promise.all([this.replies(since, limit, { chatOnly: true }), this.nothings(since, limit), this.proposals(since, limit), this.says(since, limit)]);
-      const asked = new Map<string, string[]>();
-      const add = (statementId: string | null, lines: PreviewRecord["lines"]) => {
-        if (statementId) asked.set(statementId, [...(asked.get(statementId) ?? []), ...lines.filter((line) => line.tone === "ask").map((line) => line.text)]);
-      };
-      for (const entry of nothings) add(entry.statementId, entry.lines);
-      for (const entry of proposals) add(entry.statementId, entry.preview.lines);
-      const answered = new Map(answers.map((entry) => [entry.statementId, entry.text]));
-      return said.filter((entry) => Date.parse(entry.recordedAt) <= now.getTime()).map((entry) => ({ said: entry.text, at: entry.recordedAt, asked: asked.get(entry.id) ?? [], ...(answered.has(entry.id) ? { answered: answered.get(entry.id)! } : {}) }));
+      return (await spokenSince(this, since, limit)).filter((entry) => Date.parse(entry.at) <= now.getTime());
+    },
+
+    async unanswered(now, hours = 12, days = 30, limit = 3) {
+      const since = new Date(now.getTime() - days * 86_400_000).toISOString();
+      const recent = now.getTime() - hours * 3_600_000;
+      // What was written long enough ago to be out of `earlier`, that the coach asked about and was not answered: read over the whole of the period and not as its latest few, which a burst of other messages would push it out of.
+      return (await spokenSince(this, since, UNANSWERED_READ))
+        .filter((entry) => Date.parse(entry.at) < recent && entry.asked.length > 0 && entry.answered === undefined)
+        .slice(-limit);
     },
 
     async proposal(id) {
@@ -836,7 +861,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : {}) }, statementId);
       if (said.error) return fail("conversation");
       if (reply.says) {
-        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says });
+        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says, ...(reply.saysUnmatched && reply.saysUnmatched.length > 0 ? { unmatched: reply.saysUnmatched } : {}) });
         if (answered.error) return fail("conversation");
       }
       let proposalId: string | null = null;

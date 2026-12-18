@@ -42,6 +42,9 @@ type Attempt = Omit<FillRunsResult, "repaired"> & { parsed: RunReply | null };
 const failures = (attempt: Attempt) => attempt.findings.filter((finding) => finding.level === "fail").length + attempt.errors.length;
 
 /**
+ * Offline only: the scripts that evaluate the coach call this, and nothing in the application does. The application writes the runs of a week with the rest of it, in the week's layout (`week-layout.ts`), held to
+ * the checks of a layout and to the athlete's own run schedule.
+ *
  * Asks the running specialist to write the run slots of the head coach's plan and judges what it
  * returns. A reply that fails its checks goes back once with the failures, and the better of the two is
  * kept. The head coach's plan is returned unchanged when no reply can be read.

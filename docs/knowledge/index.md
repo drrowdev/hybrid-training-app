@@ -80,6 +80,12 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0114: A run the coach writes is a workout the app can run, and what a session asks is read from what is in it](../adr/0114-a-run-the-coach-writes-is-a-workout-and-hardness-is-read-from-content.md)
 - [ADR 0115: What the Coach remembers is dated when it was said, and a billed reply is counted](../adr/0115-what-the-coach-remembers-is-dated-when-it-was-said-and-a-billed-reply-is-counted.md)
 - [ADR 0116: The Coach is tried on athletes it was not built around, a season at a time](../adr/0116-the-coach-is-tried-on-athletes-it-was-not-built-around.md)
+- [ADR 0117: A week is not planned above what the athlete kept for it](../adr/0117-a-week-is-not-planned-above-what-the-athlete-kept-for-it.md)
+- [ADR 0118: What a layout loads is read from its content, and what the athlete did not say is shown as a guess](../adr/0118-what-a-layout-loads-is-read-from-its-content-and-what-the-athlete-did-not-say-is-shown-as-a-guess.md)
+- [ADR 0119: A report the coach asked about stays in view until it is answered, and the season is drawn knowing what the athlete wrote](../adr/0119-a-report-the-coach-asked-about-stays-in-view-until-it-is-answered.md)
+- [ADR 0120: A figure in an answer is held to the record, calls in one process share the cap, and every prompt says the same of the athlete's words](../adr/0120-a-figure-in-an-answer-is-held-to-the-record-and-every-prompt-says-the-same-of-the-athletes-words.md)
+- [ADR 0121: A change to the season the coach proposes is read by a second model before the athlete is shown it, when it is turned on](../adr/0121-a-change-to-the-season-is-read-by-a-second-model-when-turned-on.md)
+- [ADR 0122: A swim the coach proposed is as hard as the main set it holds](../adr/0122-a-swim-the-coach-proposed-is-as-hard-as-its-main-set.md)
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,

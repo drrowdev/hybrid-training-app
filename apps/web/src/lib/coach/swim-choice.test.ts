@@ -244,6 +244,15 @@ describe("what the card says", () => {
     const [line] = previewLinesOf([{ section: "Drills", title: "4 × 25 m", detail: "Freestyle · Look down and let the buoy support your hips.", effort: "Easy", rest: "Rest 15 sec", guidance: "Look down and let the buoy support your hips while you kick." }]);
     expect(line).toBe("Drills: 4 × 25 m freestyle");
   });
+
+  it("keeps how hard a swim is from the efforts of its main set, and from no other section, and moderate when it has no main set", () => {
+    const step = (section: string, effort: string) => ({ section, title: "4 × 50 m", detail: "Freestyle", effort, rest: "Rest 20 sec" });
+    const hardness = (steps: ReturnType<typeof step>[]) => storedPreviewOf({ course: "c", weeks: [{ startDate: "2027-01-18", workouts: [{ date: "2027-01-19", title: "t", total: "400 m", steps }] }], overlaps: [] }).weeks[0]!.swims[0]!.intensity;
+    expect(hardness([step("Warm-up", "Sprint"), step("Main set", "Easy")])).toBe("easy");
+    expect(hardness([step("Warm-up", "Easy"), step("Main set · Round 1/2", "Steady"), step("Main set · Round 2/2", "Sprint")])).toBe("hard");
+    expect(hardness([step("Main set", "Brisk")])).toBe("moderate");
+    expect(hardness([step("Warm-up", "Sprint")])).toBe("moderate");
+  });
 });
 
 describe("what the coach is given of the swimming plan", () => {

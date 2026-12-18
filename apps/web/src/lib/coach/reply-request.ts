@@ -1,7 +1,7 @@
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { noteWritable } from "./note-start";
-import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
+import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal, coachConfigForReview, reviewIsOn } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachState } from "./coach-state";
 import { storedLedger, type CoachStore } from "./coach-store";
@@ -33,6 +33,7 @@ import type { WeekWriteConfirm, WeekWriter } from "./week-write";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
 import { saveWorkout, type WorkoutWriter } from "./workout-save";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
+import { MIN_REVIEW_MS } from "./revision-review";
 import type { DayLabel } from "@/components/coach/coach-view";
 import type { Ask } from "./week-run";
 import { athleteSkeleton } from "./athlete-skeleton";
@@ -84,11 +85,11 @@ const workoutConfig = (env: ReplyDeps["env"]): AzureConfig => ({ ...coachConfigF
 /** The least of the request that is left for reading a workout: it is a short call, and is not asked for when less is left. */
 const MIN_WORKOUT_MS = 20_000;
 
-/** What the athlete said in the last hours and what the coach asked them after it, each with the day they said it on where they live. When it cannot be read the words are read as they are, with nothing earlier. */
+/** What the athlete said in the last hours and what the coach asked them after it, each with the day they said it on where they live, and what they wrote earlier that the coach asked about and was not answered. When it cannot be read the words are read as they are, with nothing earlier. */
 async function earlierWordsOf(replies: ReplyStore, now: Date, raw: Record<string, unknown>): Promise<EarlierWords[]> {
   const zone = profileTimeZone(raw);
-  const kept = await replies.earlier(now).catch(() => []);
-  return kept.map((entry) => ({ on: localDate(entry.at, zone), said: entry.said, asked: entry.asked, ...(entry.answered ? { answered: entry.answered } : {}) }));
+  const [open, recent] = await Promise.all([replies.unanswered(now).catch(() => []), replies.earlier(now).catch(() => [])]);
+  return [...open, ...recent].map((entry) => ({ on: localDate(entry.at, zone), said: entry.said, asked: entry.asked, ...(entry.answered ? { answered: entry.answered } : {}) }));
 }
 
 /** The questions the coach has put to the athlete for a swimming plan that they have not written since, as one text; none when it has none open or they cannot be read. The next thing they write may be the answer. */
@@ -209,9 +210,16 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     const today = exportDay(exported.payload);
     if (!today || !state.roadmap) return reply(200, "build_failed");
     if (noteWritable(headOf(state.roadmap.roadmap), today)) return reply(200, "stopped", { reason: "week_gone_by" });
+    // The second reader has what the request has left, and is not asked for when too little is.
+    const askReview: Ask | undefined = reviewIsOn(deps.env) ? async (call) => {
+      const left = REQUEST_BUDGET_MS - (Date.now() - started);
+      if (left < MIN_REVIEW_MS) throw new CoachProviderError("timeout", "Too little of the request is left to read the change.");
+      return (deps.ask ?? askCoach)(coachConfigForReview(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
+    } : undefined;
     try {
       const athleteSaid = withProposalFeedback(retrySeason.because.athleteSaid, revision);
-      const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, ...(athleteSaid ? { athleteSaid, previousProposal: retrySeason.candidate.phases } : {}), ask: askRedraw, day: deps.day });
+      const conversation = await conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload));
+      const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, ...(athleteSaid ? { athleteSaid, previousProposal: retrySeason.candidate.phases } : {}), ...(conversation ? { conversation } : {}), ask: askRedraw, ...(askReview ? { review: askReview } : {}), day: deps.day });
       if (rebuilt.status !== "proposed") {
         await deps.replies.keepCost(Math.max(billed, "costUsd" in rebuilt ? rebuilt.costUsd : 0), "season");
         return reply(200, "build_failed");
@@ -256,7 +264,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     await deps.replies.keepCost(costUsd).catch(() => undefined);
     return reply(200, "build_failed");
   }
-  const kept = { text: said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says } : {}) };
+  const kept = { text: said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says, ...(read.saysUnmatched && read.saysUnmatched.length > 0 ? { saysUnmatched: read.saysUnmatched } : {}) } : {}) };
   const reviewGoal = !draft && !options.form && considered.redraw && considered.taken.some((tell) => tell.kind === "add-event" && tell.goal);
 
   // A workout they say they did is read apart from what they changed, once, with what is left of the request. It changes nothing in the plan, and is saved only when they say so.

@@ -15,6 +15,8 @@ import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
 import { stableId, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
+import { reviewRevision } from "./revision-review";
+import type { Conversation } from "./conversation";
 import { CHECK_REASON, scopeLine, stateWith } from "./season-state";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import type { DayLabel } from "@/components/coach/coach-view";
@@ -102,7 +104,7 @@ export function refusedProposal(input: { basis: string; suggestion: string; beca
   };
 }
 
-function previewOf(head: Revision, now: Revision, input: { suggestion: string; tradeoffs: readonly string[]; day: DayLabel }): PreviewRecord {
+function previewOf(head: Revision, now: Revision, input: { suggestion: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[] }): PreviewRecord {
   const ahead = aheadOf(head, now, head.facts.start, undefined, head.facts.start);
   const line = (tone: "ok" | "warn", text: string) => ({ tone, text: withDays(text, input.day) });
   const scope = scopeLine(head, now);
@@ -114,6 +116,7 @@ function previewOf(head: Revision, now: Revision, input: { suggestion: string; t
       ...(scope ? [line("ok", scope)] : []),
       // Without the name of the check.
       ...newFindings(head, now).map((text) => line("warn", text.replace(/^[a-z_]+\/[a-z_]+: /, ""))),
+      ...(input.reviewed ?? []).map((text) => line("warn", text)),
     ],
     blocked: null,
     ahead: ahead.length > 0 ? ahead : null,
@@ -126,7 +129,7 @@ function previewOf(head: Revision, now: Revision, input: { suggestion: string; t
  * changed and why; the application works the weeks out, holds them to the cited bounds and the checks on the weeks, and refuses what does not pass. Nothing is kept here and nothing is changed: the
  * proposal is the athlete's to accept. The roadmap is read as it is after the week's carry-forward, so the weeks previewed are the weeks the athlete would have.
  */
-export async function proposeSeason(input: { raw: Record<string, unknown>; state: CoachState; suggestion: string; athleteSaid?: string; previousProposal?: RoadmapCandidate["phases"]; ask: Ask; day: DayLabel }): Promise<Proposed> {
+export async function proposeSeason(input: { raw: Record<string, unknown>; state: CoachState; suggestion: string; athleteSaid?: string; previousProposal?: RoadmapCandidate["phases"]; ask: Ask; review?: Ask; day: DayLabel; conversation?: Conversation | null }): Promise<Proposed> {
   const { raw, state, suggestion, ask } = input;
   // The athlete chose whether the model is sent their training data, and may have turned it off since the note was asked for.
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
@@ -151,17 +154,23 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   const because: Because = { coachSuggested: suggestion, ...(input.athleteSaid ? { athleteSaid: input.athleteSaid } : {}) };
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
-  const prepared = prepareModelPayload({
+  const consent = { granted: true, garmin: true };
+  // What the coach and the second reader are both sent besides what each is asked: the athlete's record and what they told the coach.
+  const base = {
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: built.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
+  };
+  const lived = parent ? livedAgainstRoadmap(parent, built.history, today) : null;
+  const prepared = prepareModelPayload({
+    ...base,
     brief: roadmapBrief({
       today, facts: head.facts,
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
-      revising: { current: phasesFrom(head.intents, head.facts.start), lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
+      revising: { current: phasesFrom(head.intents, head.facts.start), lived, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
     }),
-  }, { granted: true, garmin: true });
+  }, consent);
 
   let result: CoachResult;
   try {
@@ -191,10 +200,16 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   const now = headOf(revised.roadmap);
   // A change is offered only if it moves a week the athlete is shown: one that moves only weeks beyond them is for the note of those weeks.
   const shown = addDaysToYmd(head.facts.start, NOTE_WEEKS * 7);
-  if (!weekChanges(head.skeleton, now.skeleton, head.facts.start).some((change) => change.weekStart < shown)) return { status: "none", costUsd };
+  const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
+  if (!changes.some((change) => change.weekStart < shown)) return { status: "none", costUsd };
+
+  // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
+  const reviewed = input.review
+    ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: changes.length, reading: { facts: head.facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, coachAccount: candidate.tradeoffs ?? [] } })
+    : undefined;
 
   return {
-    status: "proposed", costUsd,
-    proposal: { basis, suggestion, because, candidate, preview: previewOf(head, now, { suggestion, tradeoffs: candidate.tradeoffs ?? [], day: input.day }) },
+    status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0),
+    proposal: { basis, suggestion, because, candidate, preview: previewOf(head, now, { suggestion, tradeoffs: candidate.tradeoffs ?? [], day: input.day, ...(reviewed && reviewed.lines.length > 0 ? { reviewed: reviewed.lines } : {}) }) },
   };
 }
