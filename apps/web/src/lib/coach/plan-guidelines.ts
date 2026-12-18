@@ -14,7 +14,7 @@ import { DAY_NAME, listOf } from "./week-words";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "falling-lift" | "block-lifts";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -28,6 +28,10 @@ export const LONG_RUN_DAYS = 30;
 /** A lighter week (`lighter-week.ts`) is due after this many weeks in a row without one. */
 export const LIGHTER_DUE_WEEKS = 6;
 export const MAX_HEAVY_LEG_SESSIONS = 2;
+/** A session with at least this many working sets of leg work (squat, hinge, lunge, sled or jump work) is a heavy leg session without a main squat, hinge or Olympic lift in it, such as a station session. A convention with no source. */
+export const HEAVY_LEG_SETS = 10;
+/** The regions of the body a leg set loads as its main one, as the catalog has them. */
+const LEG_REGIONS = new Set(["knee", "adductor_groin", "hamstring_posterior", "foot_ankle_calf"]);
 /** A lift whose sets have been falling is held at the heaviest top set of this many of the weeks it was done in, and not raised past it. */
 export const FALLING_BASELINE_WEEKS = 3;
 
@@ -64,8 +68,13 @@ export const GUIDELINES: readonly Guideline[] = [
   },
   {
     id: "heavy-legs", basis: "practice",
-    rule: `At most ${MAX_HEAVY_LEG_SESSIONS} sessions a week with heavy leg work, which is a main squat, hinge or Olympic lift.`,
-    source: "Wendler, Westside, Viada and HWPO keep it to 2 a week; Tactical Barbell to 1 while maintaining.",
+    rule: `At most ${MAX_HEAVY_LEG_SESSIONS} sessions a week with heavy leg work, which is a main squat, hinge or Olympic lift, or ${HEAVY_LEG_SETS} sets of leg work in a strength or station session.`,
+    source: "Wendler, Westside, Viada and HWPO keep it to 2 a week; Tactical Barbell to 1 while maintaining. Counting sets of leg work as well as the main lifts is a convention with no source, so that a station session is not read as having none.",
+  },
+  {
+    id: "leg-spacing", basis: "convention",
+    rule: "Heavy leg work is not on the day before a hard run, or on the day of one.",
+    source: "No study or published plan reviewed fixes this. It is the Coach's rule for athletes whose runs someone else sets (the day before a run day), kept as a named default, and it is read only where the run is known to be hard: one the layout writes as hard, or a quality run someone else sets.",
   },
   {
     id: "falling-lift", basis: "practice",
@@ -160,7 +169,31 @@ export type GuidelineInput = {
   name?: (slug: string) => string;
   /** What the week owes the events it trains for (`practice.ts`): a sport with fewer sessions than it asks, or fewer hard sessions than it asks, is a departure. `heldQualityDays` are the days of the quality runs someone else sets: such a run, when the layout holds it that day and it is not easy, counts as a hard session. */
   practice?: { sessions: Partial<Record<Modality, number>>; quality: number; heldQualityDays?: readonly Day[] };
+  /** Whether last week's accepted layout ended on a day with heavy leg work, so that a hard run on Monday is the day after it. Absent when there was no such layout. */
+  lastWeekEndedHeavyLegs?: boolean;
 };
+
+/**
+ * Whether a session's parts are heavy leg work: a main squat, hinge or Olympic lift, or at least `HEAVY_LEG_SETS` working sets of movements whose main region is the leg's. Read from the exercises and their sets, and
+ * not from the session's label; it is false for a session with no parts, whose content is not known.
+ */
+export function hasHeavyLegs(parts: readonly CoachPart[], catalog: readonly CatalogMovement[]): boolean {
+  const entry = new Map(catalog.map((movement) => [movement.slug, movement]));
+  const setsOf = (sets: number | string | undefined): number => { const count = typeof sets === "number" ? sets : Number.parseInt(String(sets ?? ""), 10); return Number.isFinite(count) && count > 0 ? count : 1; };
+  let legSets = 0;
+  for (const part of parts) {
+    if (part.kind === "cardio") continue;
+    const works = part.kind === "movement" ? [{ movement: part, count: setsOf(part.sets) }] : part.movements.map((movement) => ({ movement, count: Math.max(1, part.rounds) }));
+    for (const { movement, count } of works) {
+      if (movement.role === "warmup") continue;
+      const found = entry.get(movement.slug);
+      if (!found) continue;
+      if (movement.role === "main" && ["squat", "hinge", "olympic"].includes(found.pattern)) return true;
+      if (found.primaryRegion !== undefined && LEG_REGIONS.has(found.primaryRegion) && found.pattern !== "drill") legSets += count;
+    }
+  }
+  return legSets >= HEAVY_LEG_SETS;
+}
 
 /**
  * The lifts whose sets have been falling (the app's reading of the weekly estimates against the lift's own scatter) and the heaviest top set of each in the last `FALLING_BASELINE_WEEKS` weeks it was done in. Only a lift whose logged weight is
@@ -178,7 +211,7 @@ export function fallingLifts(lifts: readonly Pick<LiftProgress, "slug" | "frame"
  * counted from the record, since the layout holds none of them. A guideline whose measure is not in the record finds nothing, so a layout is not read against a record that does not exist.
  */
 export function guidelineFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
-  return [...restDayFindings(layout, input), ...practiceFindings(layout, input), ...historyFindings(layout, input), ...fallingLiftFindings(layout, input), ...blockLiftFindings(layout, input)];
+  return [...restDayFindings(layout, input), ...practiceFindings(layout, input), ...historyFindings(layout, input), ...legSpacingFindings(layout, input), ...fallingLiftFindings(layout, input), ...blockLiftFindings(layout, input)];
 }
 
 const SPORT_WORD: Partial<Record<Modality, readonly [string, string]>> = { bike: ["ride", "rides"], swim: ["swim", "swims"], run: ["run", "runs"], hyrox: ["station session", "station sessions"] };
@@ -295,12 +328,33 @@ function historyFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
   }
 
   if (input.catalog) {
-    const pattern = new Map(input.catalog.map((entry) => [entry.slug, entry.pattern]));
-    const heavy = (parts: readonly CoachPart[]): boolean => movementsOf(parts).some((movement) => movement.role === "main" && ["squat", "hinge", "olympic"].includes(pattern.get(movement.slug) ?? ""));
-    const days = sessions.filter(({ session }) => session.modality === "strength" && session.parts !== undefined && heavy(session.parts)).map(({ day }) => day);
-    if (days.length > MAX_HEAVY_LEG_SESSIONS) out.push({ id: "heavy-legs", held: false, text: `${days.length} sessions this week have heavy leg work (a main squat, hinge or Olympic lift), on ${listOf([...new Set(days)].map((day) => DAY_NAME[day]))}. I usually keep it to ${MAX_HEAVY_LEG_SESSIONS}.` });
+    const catalog = input.catalog;
+    const days = sessions.filter(({ session }) => (session.modality === "strength" || session.modality === "hyrox") && session.parts !== undefined && hasHeavyLegs(session.parts, catalog)).map(({ day }) => day);
+    if (days.length > MAX_HEAVY_LEG_SESSIONS) out.push({ id: "heavy-legs", held: false, text: `${days.length} sessions this week have heavy leg work (a main squat, hinge or Olympic lift, or ${HEAVY_LEG_SETS} sets of leg work), on ${listOf([...new Set(days)].map((day) => DAY_NAME[day]))}. I usually keep it to ${MAX_HEAVY_LEG_SESSIONS}.` });
   }
   return out;
+}
+
+/** A hard run on a day of the layout: one it writes as hard, or a quality run someone else sets that is not easy. */
+const hardRunOn = (layout: WeekLayout, day: Day, input: GuidelineInput): boolean =>
+  layout.days[day].some((session) => session.modality === "run" && (session.intensity === "hard" || (session.held === true && session.intensity !== "easy" && (input.practice?.heldQualityDays ?? []).includes(day))));
+
+/**
+ * Heavy leg work on the day before a hard run, including on Monday after a Sunday that closed last week with it, and on the day of one, where nothing says which comes first. Read from the exercises of the sessions that have them: a
+ * session with none is not known to be heavy, and a run is read as hard only where the layout says so or the athlete called it a quality run.
+ */
+function legSpacingFindings(layout: WeekLayout, input: GuidelineInput): Finding[] {
+  const catalog = input.catalog;
+  if (!catalog) return [];
+  const heavy = (day: Day): boolean => layout.days[day].some((session) => (session.modality === "strength" || session.modality === "hyrox") && session.parts !== undefined && hasHeavyLegs(session.parts, catalog));
+  const lines: string[] = [];
+  DAYS.forEach((day, index) => {
+    const next = DAYS[index + 1];
+    if (heavy(day) && hardRunOn(layout, day, input)) lines.push(`${DAY_NAME[day]} has heavy leg work and a hard run, and nothing says which comes first.`);
+    if (next !== undefined && heavy(day) && hardRunOn(layout, next, input)) lines.push(`${DAY_NAME[day]}'s heavy leg work is the day before ${DAY_NAME[next]}'s hard run.`);
+  });
+  if (input.lastWeekEndedHeavyLegs === true && hardRunOn(layout, "Mon", input)) lines.push("Sunday's heavy leg work, which closed last week, is the day before Monday's hard run.");
+  return lines.length === 0 ? [] : [{ id: "leg-spacing", held: false, text: `${lines.join(" ")} I usually keep heavy leg work off the day before a hard run and off the day of one.` }];
 }
 
 /** A finding as the athlete is shown it: the sentence and, unless someone else sets the session, the coach's reason for the departure when it gave one. A departure with no reason is shown without one. */

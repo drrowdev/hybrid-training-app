@@ -1025,6 +1025,35 @@ describe("what each session of a layout is", () => {
         expect(ok({ ...lined(week({ Sun: [] })), Sun: [{ ...session("run", 45, "easy"), steps: ["45 min easy"] }] }).layout.days.Sun[0]).toMatchObject({ steps: ["45 min easy"] });
       });
 
+      describe("written as steps, which name no movement", () => {
+        // The week has no other session, so that what is refused or warned of is this one.
+        const empty = week({ Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] });
+        const stepped = (modality: "run" | "bike") => ({ ...empty, Sun: [{ ...session(modality, 45, "easy"), steps: ["45 min easy"] }] });
+        const knee = { label: "knee", regions: ["knee"] };
+
+        it("is refused when everything of its sport that can be written is something the athlete said they cannot do, whatever the steps say", () => {
+          expect(refused(stepped("run"), { avoid: [knee] })).toEqual(["Sun session 1: a run is something the athlete said they cannot do."]);
+          expect(refused(stepped("bike"), { avoid: [knee] })).toEqual(["Sun session 1: a ride is something the athlete said they cannot do."]);
+          // Nothing of it for a day the statement does not hold on, or for a part of the body no movement of the sport loads.
+          expect(ok(stepped("run"), { avoid: [{ ...knee, until: "2027-01-23" }] }).layout.days.Sun[0]).toMatchObject({ steps: ["45 min easy"] });
+          expect(ok(stepped("run"), { avoid: [{ label: "shoulder", regions: ["shoulder_scapular"] }] }).layout.days.Sun[0]).toMatchObject({ steps: ["45 min easy"] });
+        });
+
+        it("is warned of, and not refused, when only some of the movements of its sport are what they said they cannot do", () => {
+          const hills = { label: "hill sprints", slugs: ["hill"] };
+          const result = ok(stepped("run"), { avoid: [hills] });
+          expect(result.warnings.some((line) => /Sunday's "run session" lists no movements, so I can't tell whether it has hill sprints in it/.test(line))).toBe(true);
+          expect(ok(stepped("run"), { avoid: [] }).warnings.some((line) => /lists no movements/.test(line))).toBe(false);
+        });
+
+        it("is warned of for a run someone else sets, which the coach cannot change", () => {
+          const held = drafted({ ...empty, Sun: [{ ...session("run", 45), held: true }] });
+          const result = checkLayout(held, strict({ externalRuns: true, runDays: ["Sun"], avoid: [knee] }));
+          if (!result.ok) throw new Error(result.reasons.join(" "));
+          expect(result.warnings.some((line) => /Sunday's run is set by someone else, and you told me you can't do knee/.test(line))).toBe(true);
+        });
+      });
+
       it("is counted as a hard session when its own intervals are hard, whatever the label, and the athlete is told so", () => {
         const intervals = [{ label: "Warm-up", effort: "easy", seconds: 900 }, { label: "Reps", effort: "hard", seconds: 600 }, { label: "Cool-down", effort: "easy", seconds: 600 }];
         const labelled = (label: string) => ok(runOn([run(35, { intensity: "threshold", intervals })], { minutes: 35, intensity: label }));
@@ -1260,8 +1289,8 @@ describe("what each session of a layout is", () => {
       expect(layoutFits(stored(), noPlanAbsence, {}, WEEK, catalog, listed())).toBe(true);
       expect(layoutFits(stored(), noPlanAbsence, {}, WEEK, catalog, listed(injury()))).toBe(false);
       expect(layoutFits(stored(), noPlanAbsence, {}, WEEK, catalog, listed(injury({ resolved_at: "2027-01-10T00:00:00Z" })))).toBe(true);
-      // The days that have gone by are not held against it.
-      expect(layoutFits(stored(), noPlanAbsence, {}, "2027-01-19", catalog, listed(injury()))).toBe(true);
+      // The days that have gone by are not held against it: only from Sunday on, when the week has no session, does the injury hold, and its runs of Wednesday and Friday are of days that are over.
+      expect(layoutFits(stored(), noPlanAbsence, {}, "2027-01-24", catalog, listed(injury()))).toBe(true);
     });
 
     it("does not need the detail again when it is read for a fit: a layout whose detail was lost still fits", () => {
@@ -1325,6 +1354,7 @@ describe("what the athlete told the coach since a layout was written", () => {
   it("names the days their runs are on as the days they usually run with the days they stated, in week order, once each", () => {
     expect(runDaysOf({ runSchedule: { source: "the club", days: ["Fri", "Wed"], provenance: "reported" } }, ["Wed", "Sun"])).toEqual(["Wed", "Fri", "Sun"]);
     expect(runDaysOf({}, ["Tue"])).toEqual(["Tue"]);
+    expect(runDaysOf({}, ["Tue"], ["Thu", "Tue"])).toEqual(["Tue", "Thu"]);
     expect(runDaysOf({}, [])).toEqual([]);
   });
 });

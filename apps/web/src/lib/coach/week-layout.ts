@@ -22,7 +22,7 @@ import { DAY_NAME, minutesText, SESSION_WORD } from "./week-words";
 import { MODALITIES } from "./progression-eval";
 import { progressForBrief, type ModalityProgress } from "./modality-progress";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
-import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
+import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
 import type { StrengthLoading } from "./strength-loading";
 import type { SwimPlanWeek } from "./swim-plan";
 import type { Trigger } from "./triggers";
@@ -86,7 +86,7 @@ const textOf = (value: unknown, max: number): string | null => (typeof value ===
 export const WEEK_LAYOUT_SYSTEM = [
   "You are the athlete's coach, laying out their coming week day by day: which sessions, on which day, how long and how hard. You do not change the plan or write to the athlete's programs: what you lay out is a proposal, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.week.plan is how big the season makes this week: its kind, its total in minutes and the minutes by modality that the total was split into. The total is the size of the week. The split by modality is where the season started from and is a guide, not a quota and not a verdict on what the athlete can do. days are the seven days with their dates; a day marked over has gone by and takes no session, and firstDay is the first that can. cannot is what they said they cannot train, by day: any is every kind of training. sessionLimits are the longest a session of a kind may be, on the days named or on every day when none are. statedWeeklyMinutes, when present, is the time they said they have in a week. held is what is in every week because someone else sets it. events are their coming events with the days to each; inWeek marks one that falls in this week; one with goal: true is a day they want to be ready by and not a race, so there is no race to taper for or to say anything of. Memory and context hold what they told you, and the limitations in the payload are movements none of your sessions may ask for.",
-  "brief.training.week.runs, when present, says someone else programs the athlete's runs: do not write a run of your own. Put each of those runs on a day in runs.days as a session with held: true, at the minutes and kind given; when its day is not given, leave it out and say so in reasons. held: true is honoured only for such a run, or for a kind that has minutes in held; on any other session it is left off. runs.told, when present, is what the athlete told you of the run on a day of this week, in their words, each with its day: it is theirs, and you do not write it or change it, but you plan around it, by what it says of its length and how hard it is, and a held run whose day has a told run is given the minutes it says when it says them. brief.garmin.runsByDay, when present, is what their runs on each day were over the last weeks as the watch recorded them (kind, whether it was hard, and the workout's name): give a held run the intensity its day's runs have had, and the one the athlete said when the watch has none or the runs have varied. A brick on one of these runs is the ride and then the held run, listed right after it on the same day, with \"brick\": true on the run: the athlete rides and then does that run straight off the bike. Write one only for a day that has a told run, since without it you do not know what you are asking them to do after the ride.",
+  "brief.training.week.runs, when present, says someone else programs the athlete's runs: do not write a run of your own. Put each of those runs on a day in runs.days as a session with held: true, at the minutes and kind given; when its day is not given, leave it out and say so in reasons. runs.guessed, when present, are days in runs.days that only their record suggests: a run is not required there, and you put one there only when their record makes it likely this week. held: true is honoured only for such a run, or for a kind that has minutes in held; on any other session it is left off. runs.told, when present, is what the athlete told you of the run on a day of this week, in their words, each with its day: it is theirs, and you do not write it or change it, but you plan around it, by what it says of its length and how hard it is, and a held run whose day has a told run is given the minutes it says when it says them. brief.garmin.runsByDay, when present, is what their runs on each day were over the last weeks as the watch recorded them (kind, whether it was hard, and the workout's name): give a held run the intensity its day's runs have had, and the one the athlete said when the watch has none or the runs have varied. A brick on one of these runs is the ride and then the held run, listed right after it on the same day, with \"brick\": true on the run: the athlete rides and then does that run straight off the bike. Write one only for a day that has a told run, since without it you do not know what you are asking them to do after the ride.",
   "brief.training.week.externalPrograms, when present, names modalities programmed elsewhere, with any known schedule and volume. Do not write Coach sessions for those modalities. A held placeholder is allowed only when its weekly volume is known and only on a listed day; if its days or volume are unknown, leave it out. The running schedule follows the runs rule above.",
   "brief.training.week.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own. Its sessions are the swims of the week still to come, each on its day with its title, minutes and what is in it, and they are put in the layout as they are given: lay the other sessions out around them, as you would around a swim of that length. When sessions is empty the plan has no swim left in this week, and the week has none. A swim you write is left out.",
   `brief.training.week.${PROGRAM_PROMPT} programDays, when present, is by program the weekdays its week has sessions on, as the app holds it. The layout is your record of the week and writes nothing to those programs: when you put a session on a day other than where a program has it, say so in reasons.`,
@@ -120,7 +120,7 @@ export function retryTask(reasons: readonly string[]): string {
 }
 
 /** What the layout is told of how the athlete's runs are set, when someone else sets them: who, the days and kinds the athlete said or their record shows, and what they told the coach of the runs of this week's days. */
-export type ExternalRuns = { source?: string; days: readonly Day[]; stated: readonly { day: Day; kind: string | null }[]; told?: readonly { day: Day; text: string }[] };
+export type ExternalRuns = { source?: string; days: readonly Day[]; stated: readonly { day: Day; kind: string | null }[]; told?: readonly { day: Day; text: string }[]; /** The days among `days` that only their record suggests: neither said by the athlete nor a run they told of. */ guessed?: readonly Day[] };
 
 export type LayoutBriefInput = {
   /** The plan as it stands: its first week is the week laid out. */
@@ -218,7 +218,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(input.sessionLimits.length > 0 ? { sessionLimits: input.sessionLimits.map((limit) => ({ modality: limit.modality, maxMinutes: limit.maxMinutes, ...(limit.days ? { days: limit.days } : {}) })) } : {}),
         ...(input.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: input.statedWeeklyMinutes } : {}),
         ...(held ? { held } : {}),
-        ...(runs ? { runs: { setElsewhere: true, ...(runs.source ? { by: runs.source } : {}), days: runs.days, ...(runs.stated.some((run) => run.kind) ? { kinds: Object.fromEntries(runs.stated.filter((run) => run.kind).map((run) => [run.day, run.kind])) } : {}), ...(runs.told && runs.told.length > 0 ? { told: runs.told } : {}) } } : {}),
+        ...(runs ? { runs: { setElsewhere: true, ...(runs.source ? { by: runs.source } : {}), days: runs.days, ...(runs.guessed && runs.guessed.length > 0 ? { guessed: runs.guessed } : {}), ...(runs.stated.some((run) => run.kind) ? { kinds: Object.fromEntries(runs.stated.filter((run) => run.kind).map((run) => [run.day, run.kind])) } : {}), ...(runs.told && runs.told.length > 0 ? { told: runs.told } : {}) } } : {}),
         ...(input.externalPrograms && input.externalPrograms.length > 0 ? { externalPrograms: input.externalPrograms.map(({ modality, days, minutesPerWeek, basis }) => ({ modality, ...(days ? { days } : {}), ...(minutesPerWeek !== undefined ? { minutesPerWeek } : {}), volumeBasis: basis })) } : {}),
         ...(input.swimPlan ? { swims: { setBy: "the athlete's swimming plan", sessions: input.swimPlan.sessions.map(({ day, date, title, minutes, lines }) => ({ day, date, title, minutes, lines })) } } : {}),
         events,
@@ -359,12 +359,16 @@ export type LayoutFacts = {
   externalPrograms?: readonly ExternalProgramFact[];
   /** The day the week's spacing is read against: whether last week's accepted layout ended on a hard day, so that a hard Monday after it is back to back. Absent when there was none. */
   lastWeekEndedHard?: boolean;
+  /** Whether last week's accepted layout ended on a day with heavy leg work, so that a hard run on Monday is the day after it. Absent when there was no such layout. */
+  lastWeekEndedHeavyLegs?: boolean;
   /** The days those runs are on, from what the athlete said or their record shows; absent when the day is not checked. */
   runDays?: readonly Day[];
   /** The days of the week the athlete said their runs are on, when someone else sets them: a day that can still be trained and has no such run in the layout is refused, since what they said is not left out. Absent when it is not checked. */
   statedRunDays?: readonly Day[];
-  /** The days the athlete told the coach what their run is: a brick on a run someone else sets, on a day not among them, asks them to do what the coach has not seen, and is warned of. Absent when it is not checked. */
+  /** The days the athlete told the coach what their run is: a run someone else sets that a day of them has and the layout leaves out is refused, and a brick on a run on a day not among them, which asks them to do what the coach has not seen, is warned of. Absent when it is not checked. */
   toldRunDays?: readonly Day[];
+  /** The days among `runDays` that only the athlete's record suggests, which they did not say and told no run for: a run is not required there, and one placed there is warned of as a guess. Absent when none are. */
+  guessedRunDays?: readonly Day[];
   /** What is in every week because someone else sets it, by kind: a session of a kind with minutes here may be placed as held. Absent when nothing is. */
   held?: Partial<Record<Modality, number>>;
   /** The plan week's minutes by modality, which the layout is read against for the warnings; none are given when it is not known. */
@@ -457,7 +461,7 @@ export function foldBricks(sessions: readonly LayoutSession[]): LayoutSession[] 
  * to its minutes. Last: a week more than 10% over the plan's total (the plan's split by modality is a guide, and is not warned of), and, for a week laid out from its start, a longest ride under 80% of the season's. The runs someone else sets are in the plan's minutes and not the
  * layout's, so they are left out of both.
  */
-export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "externalPrograms" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits" | "strengthLoading" | "practice" | "longRide" | "toldRunDays" | "lastWeekEndedHard">>, departures: readonly Departure[] = [], anchored?: ReadonlySet<PartMovement>): string[] {
+export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "externalPrograms" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits" | "strengthLoading" | "practice" | "longRide" | "toldRunDays" | "guessedRunDays" | "lastWeekEndedHard" | "lastWeekEndedHeavyLegs">>, departures: readonly Departure[] = [], anchored?: ReadonlySet<PartMovement>): string[] {
   const said: string[] = [];
   const record: string[] = [];
   const spacing: string[] = [];
@@ -491,6 +495,7 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
     const busy = foldBricks(sessions).length;
     if (busy > BUSY_DAY_SESSIONS) shape.push(`${DAY_NAME[day]} has ${busy} sessions. I usually stop at ${BUSY_DAY_SESSIONS} in a day.`);
     if (facts.toldRunDays !== undefined && !facts.toldRunDays.includes(day) && sessions.some((session) => session.brick === true && session.held === true)) shape.push(`${DAY_NAME[day]}'s ride is followed by a run someone else sets, and you haven't told me what it is.`);
+    if (facts.guessedRunDays?.includes(day) && sessions.some((session) => session.modality === "run" && session.held === true)) shape.push(`${DAY_NAME[day]}'s run is only where your runs usually are. You haven't said there is one this week.`);
     for (const session of sessions) {
       if (session.minutes > LONG_SESSION_MINUTES) shape.push(`${DAY_NAME[day]}'s ${SESSION_WORD[session.modality]} is ${minutesText(session.minutes)}. I usually stop at ${LONG_SESSION_MINUTES} for a single session.`);
       const date = addDaysToYmd(layout.weekStart, index);
@@ -498,6 +503,12 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
         if ((trigger.from !== undefined && trigger.from > date) || (trigger.until !== undefined && trigger.until < date)) continue;
         const words = [session.title, ...(session.note !== undefined ? [session.note] : []), ...(session.steps ?? []), ...partTexts(session.parts ?? [])];
         if (words.some((text) => mentions(text, trigger))) said.push(`${DAY_NAME[day]}'s "${session.title}" may have ${trigger.label} in it, and you told me you can't do that.`);
+      }
+      if (facts.catalog && (session.modality === "run" || session.modality === "bike") && session.parts === undefined) {
+        const active = (facts.avoid ?? []).filter((trigger) => (trigger.from === undefined || trigger.from <= date) && (trigger.until === undefined || trigger.until >= date));
+        const ruled = active.length > 0 ? sportRuledOut(session.modality, facts.catalog, active) : null;
+        if (ruled && ruled.ruledOut > 0 && session.held === true) said.push(`${DAY_NAME[day]}'s ${SESSION_WORD[session.modality]} is set by someone else, and you told me you can't do ${ruled.by}, which it can have in it.`);
+        else if (ruled && ruled.ruledOut > 0 && ruled.ruledOut < ruled.of) said.push(`${DAY_NAME[day]}'s "${session.title}" lists no movements, so I can't tell whether it has ${ruled.by} in it, and you told me you can't do that.`);
       }
     }
   });
@@ -536,7 +547,7 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
   const guidelineNames = new Map((facts.catalog ?? []).map((entry) => [entry.slug, entry.displayName]));
   const findings = guidelineFindings(layout, {
     history: facts.history ?? [], today: facts.today ?? layout.weekStart, ...(facts.catalog ? { catalog: facts.catalog } : {}),
-    ...(facts.fallingLifts ? { fallingLifts: facts.fallingLifts } : {}), ...(facts.blockLifts ? { blockLifts: facts.blockLifts } : {}), ...(facts.practice ? { practice: facts.practice } : {}), name: (slug) => guidelineNames.get(slug) ?? readableSlug(slug),
+    ...(facts.fallingLifts ? { fallingLifts: facts.fallingLifts } : {}), ...(facts.blockLifts ? { blockLifts: facts.blockLifts } : {}), ...(facts.practice ? { practice: facts.practice } : {}), ...(facts.lastWeekEndedHeavyLegs !== undefined ? { lastWeekEndedHeavyLegs: facts.lastWeekEndedHeavyLegs } : {}), name: (slug) => guidelineNames.get(slug) ?? readableSlug(slug),
   });
   for (const finding of findings) record.push(findingLine(finding, departures));
   if (catalog && facts.lastDone) {
@@ -627,6 +638,11 @@ function detailOf(session: DraftSession, kind: Modality, minutes: number, where:
     return { parts: cleaned.parts };
   }
   if (session.parts !== undefined && session.parts.length > 0) reasons.push(`${where}: a ${kind} session has parts, and what to do goes in steps.`);
+  // A run or a ride with no movement named loads what the movements of its sport load: it is refused when the athlete cannot do any of them, and warned of when they cannot do some (`layoutWarnings`).
+  if ((kind === "bike" || kind === "run") && triggers.length > 0) {
+    const ruled = sportRuledOut(kind, catalog, triggers);
+    if (ruled && ruled.ruledOut === ruled.of) reasons.push(`${where}: ${kind === "run" ? "a run" : "a ride"} is something the athlete said they cannot do.`);
+  }
   const steps = session.steps ?? [];
   if (steps.length === 0) {
     if (required) reasons.push(kind === "bike" || kind === "run" ? `${where}: no cardio part or steps.` : `${where}: no steps.`);
@@ -694,12 +710,13 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
     days[day] = built;
   }
   // The runs the athlete said someone else sets are in the week on their days, whatever the layout makes of the rest: the week's spacing and its hard days are read with them, and what they said is not left out.
-  if (facts.externalRuns && facts.statedRunDays) {
-    for (const day of facts.statedRunDays) {
+  if (facts.externalRuns && (facts.statedRunDays || facts.toldRunDays)) {
+    const left = (day: Day) => {
       const date = addDaysToYmd(facts.weekStart, DAYS.indexOf(day));
-      if ((facts.today !== undefined && date < facts.today) || unavailableOn(facts.unavailable, "run", date)) continue;
-      if (!days[day].some((session) => session.modality === "run" && session.held === true)) reasons.push(`${day}: a run someone else sets is on this day, and the week has none on it.`);
-    }
+      return !((facts.today !== undefined && date < facts.today) || unavailableOn(facts.unavailable, "run", date)) && !days[day].some((session) => session.modality === "run" && session.held === true);
+    };
+    for (const day of facts.statedRunDays ?? []) if (left(day)) reasons.push(`${day}: a run someone else sets is on this day, and the week has none on it.`);
+    for (const day of facts.toldRunDays ?? []) if (!(facts.statedRunDays ?? []).includes(day) && left(day)) reasons.push(`${day}: a run the athlete told you of is on this day, and the week has none on it.`);
   }
   if (DAYS.every((day) => days[day].every((session) => session.setBy === "swim_plan")) && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The layout has no sessions and no reason for it.");
   if (facts.explain && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The week is not a plain build week or holds back some of what the season asked for, and the layout says nothing of what kind of week it is and why.");
@@ -718,9 +735,9 @@ export function mergeUnavailable(...lists: (readonly Unavailable[])[]): Unavaila
   });
 }
 
-/** The days the athlete's runs are on when someone else sets them: what they said, and the days their record shows, each once and in the order of the week. */
-export function runDaysOf(intake: Record<string, unknown>, usual: readonly Day[]): Day[] {
-  const days = new Set<Day>([...usual, ...runScheduleFromIntake(intake).map((run) => run.day)]);
+/** The days the athlete's runs are on when someone else sets them: what they said, the days of a run they told of, and the days their record shows, each once and in the order of the week. */
+export function runDaysOf(intake: Record<string, unknown>, usual: readonly Day[], told: readonly Day[] = []): Day[] {
+  const days = new Set<Day>([...usual, ...told, ...runScheduleFromIntake(intake).map((run) => run.day)]);
   return DAYS.filter((day) => days.has(day));
 }
 

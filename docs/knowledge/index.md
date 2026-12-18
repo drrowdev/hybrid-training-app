@@ -81,6 +81,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0115: What the Coach remembers is dated when it was said, and a billed reply is counted](../adr/0115-what-the-coach-remembers-is-dated-when-it-was-said-and-a-billed-reply-is-counted.md)
 - [ADR 0116: The Coach is tried on athletes it was not built around, a season at a time](../adr/0116-the-coach-is-tried-on-athletes-it-was-not-built-around.md)
 - [ADR 0117: A week is not planned above what the athlete kept for it](../adr/0117-a-week-is-not-planned-above-what-the-athlete-kept-for-it.md)
+- [ADR 0118: What a layout loads is read from its content, and what the athlete did not say is shown as a guess](../adr/0118-what-a-layout-loads-is-read-from-its-content-and-what-the-athlete-did-not-say-is-shown-as-a-guess.md)
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,

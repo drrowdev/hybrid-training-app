@@ -36,6 +36,24 @@ export function catalogLines(catalog: readonly CatalogMovement[]): string[] {
 /** Matches the way the app names a cardio machine or surface, so a part can be placed in the builder. */
 export const cardioModality = authoredCardioModality;
 
+/** What a limitation check reads of a catalog movement. */
+export const movementFactsOf = (entry: CatalogMovement): MovementFacts => ({
+  slug: entry.slug, pattern: entry.pattern, ...(entry.primaryRegion ? { primaryRegion: entry.primaryRegion } : {}), ...(entry.secondaryRegions ? { secondaryRegions: entry.secondaryRegions } : {}),
+  ...(entry.primaryMuscles ? { primaryMuscles: entry.primaryMuscles } : {}), ...(entry.secondaryMuscles ? { secondaryMuscles: entry.secondaryMuscles } : {}),
+});
+
+/**
+ * How much of a sport the athlete's limitations rule out, read from the catalog's movements of it, for a run or a ride written without a movement (as steps), whose exposure is otherwise
+ * not read at all: every movement of the sport is one they said they cannot do (`ruledOut` equals `of`), some are, or none. Null when the catalog holds no movement of the sport,
+ * which says nothing of the exposure.
+ */
+export function sportRuledOut(sport: "run" | "bike", catalog: readonly CatalogMovement[], triggers: readonly Trigger[]): { of: number; ruledOut: number; by: string } | null {
+  const movements = catalog.filter((entry) => cardioModality(entry.modality) === sport);
+  if (movements.length === 0) return null;
+  const hits = movements.flatMap((entry) => { const hit = triggeredBy(movementFactsOf(entry), triggers); return hit ? [hit.label] : []; });
+  return { of: movements.length, ruledOut: hits.length, by: hits[0] ?? "" };
+}
+
 export type PartProblem = { code: string; detail: string };
 
 /**
@@ -217,8 +235,7 @@ export function checkSessionPartsOf(
   for (const slug of slugsOf(read.parts)) {
     const entry = bySlug.get(slug);
     if (!entry) continue;
-    const hit = triggeredBy({ slug, pattern: entry.pattern, ...(entry.primaryRegion ? { primaryRegion: entry.primaryRegion } : {}), ...(entry.secondaryRegions ? { secondaryRegions: entry.secondaryRegions } : {}),
-      ...(entry.primaryMuscles ? { primaryMuscles: entry.primaryMuscles } : {}), ...(entry.secondaryMuscles ? { secondaryMuscles: entry.secondaryMuscles } : {}) }, triggers);
+    const hit = triggeredBy(movementFactsOf(entry), triggers);
     if (hit) add("fail", "limitation", `${slug} matches "${hit.label}".`, slug);
   }
   const estimate = estimateMinutes(read.parts, catalog);

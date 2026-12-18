@@ -397,6 +397,30 @@ describe("laying out the coming week on request", () => {
       expect(await weekLayoutRequest(absent.deps)).toEqual({ status: 200, body: { kind: "made" } });
     });
 
+    it("has a run the athlete told of on a day they do not usually run, which the coach is shown among the days and which a layout may not leave out", async () => {
+      const told = { ...elsewhere, toldRuns: [{ date: "2027-01-21", text: "8 km steady", provenance: "reported" }] };
+      const placed = await setup({ intake: told, reply: async () => result(heldRun("Wed", "Fri", "Thu")) });
+      expect(await weekLayoutRequest(placed.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(placed.briefOf().training.week["runs"]).toMatchObject({ days: ["Wed", "Thu", "Fri"], told: [{ day: "Thu", text: "8 km steady" }] });
+      expect(placed.briefOf().training.week["runs"]).not.toHaveProperty("guessed");
+      const left = await setup({ intake: told, reply: async () => result(heldRun("Wed", "Fri")) });
+      expect(await weekLayoutRequest(left.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+    });
+
+    it("tells the coach which of the days only their record suggests, does not require a run there, and tells the athlete when one is placed there", async () => {
+      // The athlete said who sets their runs and not which days; the watch shows Wednesday and Friday.
+      const said = { ...intake, runSchedule: { source: "the club", provenance: "reported" } };
+      const without = await setup({ intake: said, reply: async () => result(answer({ Wed: [{ ...session("run", 45), held: true }], Fri: [] })) });
+      expect(await weekLayoutRequest(without.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(without.briefOf().training.week["runs"]).toMatchObject({ days: ["Wed", "Fri"], guessed: ["Wed", "Fri"] });
+      expect(warningsOf(without.tables).filter((line) => /only where your runs usually are/.test(line))).toEqual(["Wednesday's run is only where your runs usually are. You haven't said there is one this week."]);
+      // What they said is not a guess: with Wednesday said, only Friday could be, and the watch shows no day they did not say.
+      const stated = await setup({ intake: elsewhere, reply: async () => result(heldRun("Wed", "Fri")) });
+      expect(await weekLayoutRequest(stated.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(stated.briefOf().training.week["runs"]).not.toHaveProperty("guessed");
+      expect(warningsOf(stated.tables).some((line) => /only where your runs usually are/.test(line))).toBe(false);
+    });
+
     it("says when a ride is followed by a run someone else sets that the athlete has not told the coach about, and not when they have", async () => {
       const brick = async () => result(answer({ Wed: [session("bike", 60, "easy"), { ...session("run", 45), held: true, brick: true }], Fri: [{ ...session("run", 45), held: true }], Sat: [], Sun: [] }));
       const untold = await setup({ intake: elsewhere, reply: brick });
@@ -1208,6 +1232,23 @@ describe("what last week's layout and the conversation add", () => {
     context.tables["coach_proposals"]!.push({ ...first, id: "late-duplicate", digest: "b".repeat(64), created_at: "2026-12-31T00:00:00.000Z", items });
     await weekLayoutRequest(context.deps);
     expect(context.briefOf().training.week["lastWeek"]).toMatchObject({ week: { strength: { layout: 30, did: expect.any(Number) } } });
+  });
+
+  it("warns of a hard run on Monday when last week's accepted layout ended on heavy leg work, and not when it did not", async () => {
+    const squat = { kind: "movement", slug: "back-squat-high-bar", sets: 4, reps: 5, role: "main", load: "RIR 2" };
+    const sunday = (parts: unknown[]) => ({
+      layout: { weekStart: "2027-01-11", reasons: [], days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [{ modality: "strength", title: "Legs", minutes: 60, intensity: "moderate", parts }] } },
+      basis: "r0:2027-01-11", warnings: [], costUsd: 0,
+    });
+    const warned = async (parts: unknown[]) => {
+      const context = await setup({ reply: async () => result(answer({ Mon: [{ ...session("run", 45), intensity: "hard" }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] })) });
+      const { proposalId } = await context.replies.keepWeek(sunday(parts) as Parameters<typeof context.replies.keepWeek>[0]);
+      await context.replies.decide(proposalId, "approved");
+      expect(await weekLayoutRequest(context.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      return (proposals(context.tables).at(-1)!["items"] as { warnings: string[] }[])[0]!.warnings.some((line) => /Sunday's heavy leg work, which closed last week, is the day before Monday's hard run/.test(line));
+    };
+    expect(await warned([squat])).toBe(true);
+    expect(await warned([{ ...squat, slug: "bench-press-flat" }])).toBe(false);
   });
 
   it("is nothing when the layout for last week was not accepted", async () => {
