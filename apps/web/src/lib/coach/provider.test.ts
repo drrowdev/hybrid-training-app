@@ -135,6 +135,32 @@ describe("coach provider", () => {
     expect(seen).toHaveLength(2);
   });
 
+  it("holds two requests that overlap to the cap together, with the worst case of the one under way in it, and gives the room back when it is done or has failed", async () => {
+    // The first call is still waiting for the model when the second starts: a cap that leaves room for one worst case leaves none for two.
+    const hold: { release: () => void } = { release: () => undefined };
+    const first: Send = () => new Promise<SendResponse>((resolve) => { hold.release = () => resolve(ok()); });
+    const worst = (2000 * 2.4 + 4000 * 12) / 1_000_000;
+    const tight = { ...config, dailyCapUsd: worst * 1.5 };
+    const store = { spentInMonth: async () => 0 };
+    const running = askCoach(tight, callWith(), { send: first, ledger: storedLedger(store) });
+    await Promise.resolve();
+    const second = fakeSend(ok());
+    expect(await code(askCoach(tight, callWith(), { send: second.send, ledger: storedLedger(store) }))).toBe("over_budget");
+    expect(second.seen).toHaveLength(0);
+    hold.release();
+    await running;
+    // What was held is given back with the call: a request that comes after it is read against the month, which the store now holds.
+    const third = fakeSend(ok());
+    await askCoach(tight, callWith(), { send: third.send, ledger: storedLedger(store) });
+    expect(third.seen).toHaveLength(1);
+    // A call that failed gives it back as well.
+    const failed = fakeSend(status(400));
+    expect(await code(askCoach(tight, callWith(), { send: failed.send, ledger: storedLedger(store) }))).toBe("http");
+    const after = fakeSend(ok());
+    await askCoach(tight, callWith(), { send: after.send, ledger: storedLedger(store) });
+    expect(after.seen).toHaveLength(1);
+  });
+
   it("retries a rate limit and a server error but not a client error", async () => {
     const waits: number[] = [];
     const sleep = async (millis: number) => { waits.push(millis); };

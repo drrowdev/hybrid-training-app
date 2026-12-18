@@ -225,4 +225,14 @@ describe("the numbers a note states", () => {
     // Only a unit the payload names is held to: 95 reps is matched by its number, and a number that is nowhere is listed as it always was.
     expect(numbersNotGiven(note("You did 95 reps and 41 kg."), payload)).toEqual(["41"]);
   });
+
+  it("hold a share to a figure that is one, and say so: 40% is not the 40 minutes the payload has", () => {
+    const payload = JSON.stringify({ did: { run: 40 }, load: { vsPlanPct: -12, rise: { limitPct: 10 } } });
+    expect(numbersNotGiven(note("You were 40% over plan."), payload)).toEqual(["40 %"]);
+    expect(numbersNotGiven(note("You were 12% under plan, within a 10% rise."), payload)).toEqual([]);
+    expect(numbersNotGiven(note("You ran 40 minutes."), payload)).toEqual([]);
+    // A share nobody gave is listed as before, and 40% is not the 40 minutes of a payload that holds no share at all.
+    expect(numbersNotGiven(note("You were 33% over plan."), payload)).toEqual(["33"]);
+    expect(numbersNotGiven(note("You were 40% over plan."), JSON.stringify({ did: { run: 40 } }))).toEqual(["40 %"]);
+  });
 });

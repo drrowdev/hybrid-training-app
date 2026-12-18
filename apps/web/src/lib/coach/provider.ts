@@ -5,7 +5,22 @@ import { isPrepared, scrubText, type OutboundManifest, type PreparedPayload } fr
 export type SpendLedger = {
   spentUsd(day: string): Promise<number>;
   addUsd(day: string, amount: number): Promise<void>;
+  /**
+   * Holds `amount`, what a call may cost at most, against `cap` while the call is under way, and gives back what releases it; null when it would not fit. A ledger without it is only read, and a request that starts while
+   * another is under way is then held to the cap without the other's call in it.
+   */
+  reserve?(day: string, amount: number, cap: number): Promise<(() => void) | null>;
 };
+
+/** What the calls under way in this process may still cost at most, which every ledger of the process reads, so that two requests that overlap in it are held to the cap together. */
+let heldUsd = 0;
+/** Takes `amount` against `cap` when `spent` and what is held already leave room for it. It is checked and taken in one step, with no wait between them, so that no other request in the process can slip in between. */
+export function holdUsd(spent: number, amount: number, cap: number): (() => void) | null {
+  if (spent + heldUsd + amount > cap) return null;
+  heldUsd += amount;
+  let released = false;
+  return () => { if (!released) { released = true; heldUsd -= amount; } };
+}
 
 /** Lives only as long as the process; a stored ledger replaces it once there is somewhere to keep one. */
 export function memoryLedger(): SpendLedger {
@@ -13,6 +28,7 @@ export function memoryLedger(): SpendLedger {
   return {
     async spentUsd(day) { return days.get(day) ?? 0; },
     async addUsd(day, amount) { days.set(day, (days.get(day) ?? 0) + amount); },
+    async reserve(day, amount, cap) { return holdUsd(days.get(day) ?? 0, amount, cap); },
   };
 }
 
@@ -140,10 +156,20 @@ export async function askCoach(config: AzureConfig, call: CoachCall, deps: Provi
   const input = `${task}\n\nAthlete context:\n${prepared.body}`;
   const estimatedInput = Math.ceil((Buffer.byteLength(input) + Buffer.byteLength(system)) / BYTES_PER_TOKEN) + (image ? IMAGE_TOKEN_ESTIMATE : 0);
   const worstCase = cost(config, estimatedInput, config.maxOutputTokens);
-  if ((await deps.ledger.spentUsd(call.day)) + worstCase > config.dailyCapUsd) {
-    throw new CoachProviderError("over_budget", "The daily spend cap would be exceeded.");
+  // What a call may cost is held against the cap while it is under way, so that a request that starts at the same time is held to it with this one's worst case in it, and not read against the month as it was before either.
+  const release = deps.ledger.reserve
+    ? await deps.ledger.reserve(call.day, worstCase, config.dailyCapUsd)
+    : (await deps.ledger.spentUsd(call.day)) + worstCase > config.dailyCapUsd ? null : () => undefined;
+  if (!release) throw new CoachProviderError("over_budget", "The daily spend cap would be exceeded.");
+  try {
+    return await sendEstimated({ config, call, deps, system, input, estimatedInput });
+  } finally {
+    release();
   }
+}
 
+async function sendEstimated({ config, call, deps, system, input, estimatedInput }: { config: AzureConfig; call: CoachCall; deps: ProviderDeps; system: string; input: string; estimatedInput: number }): Promise<CoachResult> {
+  const { prepared, image } = call;
   const send = deps.send ?? nodeSend;
   const sleep = deps.sleep ?? ((millis: number) => new Promise<void>((resolve) => setTimeout(resolve, millis)));
   const modelInput = image

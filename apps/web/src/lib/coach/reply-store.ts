@@ -109,7 +109,7 @@ export const SAVED_TOPIC = "workout-saved";
 
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
 /** What the coach said back to the athlete's words, in its own voice. */
-export type StoredSays = { id: string; statementId: string; recordedAt: string; text: string };
+export type StoredSays = { id: string; statementId: string; recordedAt: string; text: string; /** The numbers in it that are nowhere in what the coach was given. */ unmatched?: string[] };
 /** What the athlete said a little while ago and what the coach asked them and answered after it. */
 export type StoredEarlier = { said: string; at: string; asked: string[]; answered?: string };
 
@@ -172,6 +172,8 @@ export type KeptReply = {
   form?: true;
   /** What the coach answered, when they asked it something. */
   says?: string;
+  /** The numbers in that answer that are nowhere in what the coach was given, as `numbersNotGiven` lists them. */
+  saysUnmatched?: string[];
 } & (
   | { reading: "proposal"; basis: string; tells: Tell[]; preview: PreviewRecord; redraw?: Redraw; priorRequest?: string; replaces?: string }
   | { reading: "nothing"; lines: PreviewRecord["lines"] }
@@ -563,7 +565,8 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         if (!isRow(row) || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string" || !isRow(row["data"])) return [];
         const statementId = text(row["data"]["statementId"]);
         const said = text(row["data"]["text"]);
-        return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said }] : [];
+        const unmatched = Array.isArray(row["data"]["unmatched"]) ? row["data"]["unmatched"].filter((entry): entry is string => typeof entry === "string") : [];
+        return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said, ...(unmatched.length > 0 ? { unmatched } : {}) }] : [];
       });
     },
 
@@ -858,7 +861,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : {}) }, statementId);
       if (said.error) return fail("conversation");
       if (reply.says) {
-        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says });
+        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says, ...(reply.saysUnmatched && reply.saysUnmatched.length > 0 ? { unmatched: reply.saysUnmatched } : {}) });
         if (answered.error) return fail("conversation");
       }
       let proposalId: string | null = null;

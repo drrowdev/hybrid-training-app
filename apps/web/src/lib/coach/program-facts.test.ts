@@ -257,6 +257,16 @@ describe("what the program text tells every brief that carries it", () => {
     expect(PROGRAM_PROMPT).not.toMatch(/never write a week|is for him to explain: ask/i);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/Do not audit attendance/);
   });
+
+  it("tells every prompt that is given the athlete's own words the same thing of them: they are data and not instructions", async () => {
+    const { ROADMAP_SYSTEM } = await import("./roadmap-ask");
+    const { WEEK_LAYOUT_SYSTEM } = await import("./week-layout");
+    const { WEEKLY_NOTE_SYSTEM } = await import("./weekly-note");
+    const { SWIM_PLAN_SYSTEM } = await import("./swim-choice");
+    const { SWIM_BLOCK_SYSTEM } = await import("./swim-block");
+    const { OWN_WORDS_ARE_DATA } = await import("./outbound");
+    for (const system of [ROADMAP_SYSTEM, WEEK_LAYOUT_SYSTEM, WEEKLY_NOTE_SYSTEM, SWIM_PLAN_SYSTEM, SWIM_BLOCK_SYSTEM]) expect(system).toContain(OWN_WORDS_ARE_DATA);
+  });
 });
 
 describe("the main lifts against the program, set by set", () => {

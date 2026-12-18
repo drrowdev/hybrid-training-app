@@ -442,9 +442,24 @@ describe("a reply to the coach", () => {
       ask.mockResolvedValue(asked());
       expect(await tellRequest(deps, { text: "What do you recommend?" })).toEqual({ status: 200, body: { kind: "nothing" } });
       const statement = tables["coach_memory"]!.find((row) => row["kind"] === "statement")!;
-      expect(keptRows(tables, "reply-says").map((row) => [row["kind"], row["data"]])).toEqual([["observation", { statementId: statement["id"], text: ANSWER }]]);
+      expect(keptRows(tables, "reply-says").map((row) => [row["kind"], row["data"]])).toEqual([["observation", { statementId: statement["id"], text: ANSWER, unmatched: ["16"] }]]);
       expect(keptRows(tables, "reply-reading")).toHaveLength(0);
       expect(tables["coach_proposals"]).toHaveLength(0);
+    });
+
+    it("lists the figures of an answer that are nowhere in what the coach was given, and not those it was given or the coach's own earlier questions", async () => {
+      const { deps, tables, ask } = await setup();
+      // 6 hours is in the record the coach was given; 16 weeks is not.
+      ask.mockResolvedValue(asked({ reply: "That is about 16 weeks." }));
+      await tellRequest(deps, { text: "How long does it take?" });
+      expect(keptRows(tables, "reply-says")[0]!["data"]).toMatchObject({ text: "That is about 16 weeks.", unmatched: ["16"] });
+      ask.mockResolvedValue(asked({ reply: "Keep it as it is." }));
+      await tellRequest(deps, { text: "And the swim?" });
+      expect(keptRows(tables, "reply-says")[1]!["data"]).not.toHaveProperty("unmatched");
+      // What the coach asked or answered before is its own word, and no source for a figure it repeats.
+      ask.mockResolvedValue(asked({ reply: "Yes, 16 weeks." }));
+      await tellRequest(deps, { text: "Is that right?" });
+      expect(keptRows(tables, "reply-says")[2]!["data"]).toMatchObject({ unmatched: ["16"] });
     });
 
     it("is changed by one input: the same words without an answer keep none", async () => {
