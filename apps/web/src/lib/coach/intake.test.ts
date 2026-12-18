@@ -106,6 +106,27 @@ describe("intake to memory", () => {
     expect(status({ avoid: [avoid({})], restrictions: { ...said, reportedOn: "2026-12-12" } })).toEqual([{ restricted: false, reportedOn: "2026-12-12" }]);
   });
 
+  it("dates each standing statement with the day the athlete said it, and with today only when the record has no usable day", () => {
+    const told = (on?: string) => ({ provenance: "reported", ...(on ? { reportedOn: on } : {}) });
+    const record = {
+      limitations: [{ area: "left knee", status: "ongoing", ...told("2026-09-03") }, { area: "right hip", status: "ongoing", ...told("2027-01-01") }, { area: "neck", status: "ongoing", ...told() }],
+      goals: { main: "x", constraints: [{ text: "mornings only", ...told("2026-10-12") }] },
+      avoid: [{ label: "sled work", patterns: ["sled"], ...told("2026-10-20") }],
+      unavailable: [{ modality: "run", from: "2026-12-26", until: "2026-12-30", ...told("2026-11-30") }],
+      sameDayTraining: { swimWithHybridWorkout: "allowed", athleteStatement: "fine", ...told("2026-08-01") },
+    };
+    const dated = intakeToLedger(record, "2026-12-20").map((entry) => [entry.topic, JSON.stringify(entry.data), entry.recordedAt] as const);
+    const when = (topic: string, needle: string) => dated.find(([name, data]) => name === topic && data.includes(needle))?.[2];
+    expect(when("limitation", "left knee")).toBe("2026-09-03");
+    expect(when("limitation", "right hip")).toBe("2026-12-20");
+    expect(when("limitation", "neck")).toBe("2026-12-20");
+    expect(when("preference", "mornings only")).toBe("2026-10-12");
+    expect(when("preference", "sled work")).toBe("2026-10-20");
+    expect(when("preference", "dropped and not made up")).toBe("2026-11-30");
+    expect(when("schedule", "allowed")).toBe("2026-08-01");
+    expect(when("goal", "x")).toBe("2026-12-20");
+  });
+
   it("DC-K4 keeps the findings out of the request even when the athlete has consented to health data", () => {
     const { body } = prepareModelPayload({ today: "2026-11-22", context, memory: intakeToLedger(intake, "2026-11-22"), limitations: [] }, { granted: true });
     expect(body).not.toMatch(/SECRET|tendinopathy|imaging/);
