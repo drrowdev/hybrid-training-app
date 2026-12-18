@@ -5,9 +5,17 @@ import { addDaysToYmd } from "../dates";
 import { limitOn, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { Conversation } from "./conversation";
 import { OWN_WORDS_ARE_DATA, type SpecialistBrief } from "./outbound";
-import { DAYS } from "./plan-eval";
+import { DAYS, type Intensity } from "./plan-eval";
 import type { RecentSwims } from "./swim-facts";
 import type { CompleteSwimFacts } from "./swim-choice";
+
+/** What a swim asks, from the efforts the plan names for its main set and not from a label: the hardest of them, and moderate when it names none. A convention with no source, read the same way as a ride's intervals. */
+const EFFORT_INTENSITY: Record<string, Intensity> = { easy: "easy", steady: "moderate", brisk: "moderate", threshold: "hard", sprint: "hard" };
+const INTENSITY_ORDER: readonly Intensity[] = ["easy", "moderate", "hard"];
+export function intensityOfEfforts(efforts: readonly string[]): Intensity {
+  const found = efforts.map((effort) => EFFORT_INTENSITY[effort.toLowerCase()]).filter((value): value is Intensity => value !== undefined);
+  return found.length === 0 ? "moderate" : found.reduce((hardest, value) => (INTENSITY_ORDER.indexOf(value) > INTENSITY_ORDER.indexOf(hardest) ? value : hardest));
+}
 
 /** What a swimming plan that the coach wrote says it was written by, in the stored plan: the swims are the coach's own, as the athlete is shown them. */
 export const COACH_SWIM_WRITER = SWIM_COURSE_VERSION;

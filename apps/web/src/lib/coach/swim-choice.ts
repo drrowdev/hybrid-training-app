@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import type { SwimCourse } from "@hta/domain";
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { limitOn, type SessionLimit, type Unavailable } from "./limits";
-import { DAYS, type Day } from "./plan-eval";
+import { DAYS, type Day, type Intensity } from "./plan-eval";
 import { OWN_WORDS_ARE_DATA, type SpecialistBrief } from "./outbound";
 import type { Conversation } from "./conversation";
 import type { UsualDays } from "./layout-lived";
 import type { RecentSwims } from "./swim-facts";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "./swim-questions";
-import { BLOCK_WEEKS, MAX_BLOCK_SWIMS, type BlockNotes } from "./swim-block";
+import { BLOCK_WEEKS, intensityOfEfforts, MAX_BLOCK_SWIMS, type BlockNotes } from "./swim-block";
 import { verifiedFacts, type ClaimedFacts, type StatedFacts, type SwimEquipment, type SwimExperience, type SwimStroke } from "./swim-stated";
 import type { ProfileFacts } from "./swim-profile-facts";
 
@@ -319,8 +319,8 @@ export function setupFactsOf(facts: CompleteSwimFacts, label: (metres: number) =
 
 /* ─────────── what the module's preview is kept as ─────────── */
 
-/** A swim of the plan as it is kept for the card: its day, what it is, how far, one line to a section of it, and about how long it takes at the athlete's recent pace when their record says it. */
-export type StoredSwim = { date: string; title: string; total: string; lines: string[]; minutes?: number };
+/** A swim of the plan as it is kept for the card: its day, what it is, how far, one line to a section of it, and about how long it takes at the athlete's recent pace when their record says it, and how hard its main set is. */
+export type StoredSwim = { date: string; title: string; total: string; lines: string[]; minutes?: number; intensity?: Intensity };
 export type StoredSwimPreview = { course: string; weeks: { startDate: string; swims: StoredSwim[] }[]; sameDay: { date: string; title: string }[] };
 
 type PreviewStep = { section: string; title: string; detail: string; effort: string; rest: string; guidance?: string };
@@ -374,7 +374,7 @@ export function storedPreviewOf(preview: PreviewLike, minutes: ReadonlyMap<strin
       startDate: week.startDate,
       swims: week.workouts.map((swim) => {
         const about = minutes.get(swim.date);
-        return { date: swim.date, title: swim.title.replace(COURSE_LABEL, ""), total: swim.total, lines: previewLinesOf(swim.steps), ...(typeof about === "number" ? { minutes: about } : {}) };
+        return { date: swim.date, title: swim.title.replace(COURSE_LABEL, ""), total: swim.total, lines: previewLinesOf(swim.steps), intensity: intensityOfEfforts(swim.steps.filter((step) => /^main/i.test(step.section)).map((step) => step.effort)), ...(typeof about === "number" ? { minutes: about } : {}) };
       }),
     })),
     sameDay: preview.overlaps.map((entry) => ({ date: entry.date, title: entry.title })),

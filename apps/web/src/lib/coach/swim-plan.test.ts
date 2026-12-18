@@ -31,6 +31,13 @@ describe("the swims of a swimming plan that was proposed and not yet accepted, i
     expect(await proposed("2027-03-01", "2027-02-28")).toBeNull();
   });
 
+  it("are as hard as the main set of each, kept with the preview, and moderate for a plan kept without it", async () => {
+    const plan = await storedSwimPlan();
+    plan.preview.weeks[0]!.swims[0]!.intensity = "hard";
+    delete plan.preview.weeks[0]!.swims[1]!.intensity;
+    expect(proposedSwimWeek(plan, WEEK, "2027-01-17")!.sessions.map((swim) => swim.intensity)).toEqual(["hard", "moderate"]);
+  });
+
   it("are the plan's own minutes, within what a session may be, and a swim's own where the coach put them to it", async () => {
     const short = await storedSwimPlan({ sessionMinutes: 5 });
     const long = await storedSwimPlan({ sessionMinutes: 600 });
