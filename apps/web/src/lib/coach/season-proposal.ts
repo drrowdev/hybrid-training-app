@@ -15,6 +15,7 @@ import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
 import { stableId, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
+import type { Conversation } from "./conversation";
 import { CHECK_REASON, scopeLine, stateWith } from "./season-state";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import type { DayLabel } from "@/components/coach/coach-view";
@@ -126,7 +127,7 @@ function previewOf(head: Revision, now: Revision, input: { suggestion: string; t
  * changed and why; the application works the weeks out, holds them to the cited bounds and the checks on the weeks, and refuses what does not pass. Nothing is kept here and nothing is changed: the
  * proposal is the athlete's to accept. The roadmap is read as it is after the week's carry-forward, so the weeks previewed are the weeks the athlete would have.
  */
-export async function proposeSeason(input: { raw: Record<string, unknown>; state: CoachState; suggestion: string; athleteSaid?: string; previousProposal?: RoadmapCandidate["phases"]; ask: Ask; day: DayLabel }): Promise<Proposed> {
+export async function proposeSeason(input: { raw: Record<string, unknown>; state: CoachState; suggestion: string; athleteSaid?: string; previousProposal?: RoadmapCandidate["phases"]; ask: Ask; day: DayLabel; conversation?: Conversation | null }): Promise<Proposed> {
   const { raw, state, suggestion, ask } = input;
   // The athlete chose whether the model is sent their training data, and may have turned it off since the note was asked for.
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
@@ -159,7 +160,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
-      revising: { current: phasesFrom(head.intents, head.facts.start), lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
+      revising: { current: phasesFrom(head.intents, head.facts.start), lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
     }),
   }, { granted: true, garmin: true });
 

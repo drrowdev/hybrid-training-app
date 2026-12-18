@@ -84,11 +84,11 @@ const workoutConfig = (env: ReplyDeps["env"]): AzureConfig => ({ ...coachConfigF
 /** The least of the request that is left for reading a workout: it is a short call, and is not asked for when less is left. */
 const MIN_WORKOUT_MS = 20_000;
 
-/** What the athlete said in the last hours and what the coach asked them after it, each with the day they said it on where they live. When it cannot be read the words are read as they are, with nothing earlier. */
+/** What the athlete said in the last hours and what the coach asked them after it, each with the day they said it on where they live, and what they wrote earlier that the coach asked about and was not answered. When it cannot be read the words are read as they are, with nothing earlier. */
 async function earlierWordsOf(replies: ReplyStore, now: Date, raw: Record<string, unknown>): Promise<EarlierWords[]> {
   const zone = profileTimeZone(raw);
-  const kept = await replies.earlier(now).catch(() => []);
-  return kept.map((entry) => ({ on: localDate(entry.at, zone), said: entry.said, asked: entry.asked, ...(entry.answered ? { answered: entry.answered } : {}) }));
+  const [open, recent] = await Promise.all([replies.unanswered(now).catch(() => []), replies.earlier(now).catch(() => [])]);
+  return [...open, ...recent].map((entry) => ({ on: localDate(entry.at, zone), said: entry.said, asked: entry.asked, ...(entry.answered ? { answered: entry.answered } : {}) }));
 }
 
 /** The questions the coach has put to the athlete for a swimming plan that they have not written since, as one text; none when it has none open or they cannot be read. The next thing they write may be the answer. */
@@ -211,7 +211,8 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     if (noteWritable(headOf(state.roadmap.roadmap), today)) return reply(200, "stopped", { reason: "week_gone_by" });
     try {
       const athleteSaid = withProposalFeedback(retrySeason.because.athleteSaid, revision);
-      const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, ...(athleteSaid ? { athleteSaid, previousProposal: retrySeason.candidate.phases } : {}), ask: askRedraw, day: deps.day });
+      const conversation = await conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload));
+      const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, ...(athleteSaid ? { athleteSaid, previousProposal: retrySeason.candidate.phases } : {}), ...(conversation ? { conversation } : {}), ask: askRedraw, day: deps.day });
       if (rebuilt.status !== "proposed") {
         await deps.replies.keepCost(Math.max(billed, "costUsd" in rebuilt ? rebuilt.costUsd : 0), "season");
         return reply(200, "build_failed");

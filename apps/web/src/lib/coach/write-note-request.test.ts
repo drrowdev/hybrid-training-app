@@ -395,6 +395,17 @@ describe("a change the coach proposes in its note", () => {
     expect(JSON.stringify((row!["items"] as { preview: unknown }[])[0]!.preview)).toMatch(/d:\d\d-\d\d/);
   });
 
+  it("is given what the athlete wrote, as the note is, so that the change to the season is made knowing it", async () => {
+    const { deps, calls, replies } = await setup();
+    await replies.keep({ text: "ZZ my left knee has been sore since the long run", noteId: null, questionId: null, quote: null, costUsd: 0, reading: "nothing", lines: [] });
+    expect(await writeNoteRequest(deps)).toEqual({ status: 200, body: { kind: "written", proposal: "made" } });
+    const season = JSON.parse(calls.find((call) => call.system === ROADMAP_SYSTEM)!.body) as { brief: { training: { roadmap: { revising: { conversation: { theyWrote: { text: string }[] } } } } } };
+    expect(season.brief.training.roadmap.revising.conversation.theyWrote.map((entry) => entry.text)).toEqual(["ZZ my left knee has been sore since the long run"]);
+    const quiet = await setup();
+    await writeNoteRequest(quiet.deps);
+    expect(quiet.calls.find((call) => call.system === ROADMAP_SYSTEM)!.body).not.toContain('"conversation"');
+  });
+
   it("proposes nothing when the note proposes no change, or when there is nowhere to keep one", async () => {
     const quiet = await setup(null);
     expect(await writeNoteRequest(quiet.deps)).toEqual({ status: 200, body: { kind: "written" } });

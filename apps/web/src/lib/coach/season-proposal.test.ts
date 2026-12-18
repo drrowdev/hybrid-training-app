@@ -154,6 +154,18 @@ describe("a change to the season the coach proposes", () => {
     expect(again).toMatchObject({ committed: true, duplicate: false });
   });
 
+  it("is given what the athlete wrote since the coach's last notes, in their words, when there is some", async () => {
+    const state = await carried();
+    const conversation = { yourEarlierNotes: [], theyWrote: [{ on: "2027-01-20", text: "My right shoulder has been sore since Monday" }] };
+    const bodyOf = (ask: ReturnType<typeof askWith>) => JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: { roadmap: { revising: Record<string, unknown> } } } };
+    const given = askWith(reply(state));
+    await proposeSeason({ raw, state, suggestion: CHANGE, ask: given, day: dayLabel, conversation });
+    expect(bodyOf(given).brief.training.roadmap.revising["conversation"]).toEqual(conversation);
+    const none = askWith(reply(state));
+    await proposeSeason({ raw, state, suggestion: CHANGE, ask: none, day: dayLabel });
+    expect(bodyOf(none).brief.training.roadmap.revising).not.toHaveProperty("conversation");
+  });
+
   it("is asked for as a change of the season with the coach's own words as the reason, with nothing of the athlete's sleep, heart rate or stress", async () => {
     const state = await carried();
     const ask = askWith(reply(state));

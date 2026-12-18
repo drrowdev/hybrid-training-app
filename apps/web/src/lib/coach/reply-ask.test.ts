@@ -147,6 +147,21 @@ describe("a list of exercises the athlete tells the coach", () => {
     expect(costs(tables)).toEqual([0.05]);
   });
 
+  it("is given what they wrote days ago that the coach asked about and was not answered, however much was said in between", async () => {
+    const { deps, tables, next, briefs } = await setup();
+    const ask = "Where is it, and how bad?";
+    next.interpreter = reading({ unclear: [ask] });
+    expect(await tellRequest(deps, { text: "my knee hurts" })).toEqual({ status: 200, body: { kind: "nothing" } });
+    // Five days pass, and other things are said, none of them an answer.
+    tables["coach_memory"]!.forEach((row) => { row["recorded_at"] = "2026-11-26T06:00:00.000Z"; });
+    next.interpreter = reading({ changes: [{ kind: "note", text: "Away on Saturday" }] });
+    expect((await tellRequest(deps, { text: "I'm away on Saturday" })).body.kind).toBe("previewed");
+    next.interpreter = reading({ unclear: [] });
+    await tellRequest(deps, { text: "thanks" });
+    await tellRequest(deps, { text: "and another thing" });
+    expect(briefs("interpreter").at(-1)).toMatchObject({ earlier: expect.arrayContaining([{ on: "2026-11-26", said: "my knee hurts", coachAsked: [ask] }]) });
+  });
+
   it("is read as it always was when what was said before cannot be read", async () => {
     const { deps, replies, next, briefs } = await setup();
     vi.spyOn(replies, "earlier").mockRejectedValue(new Error("boom"));
@@ -241,6 +256,40 @@ describe("what the athlete said a little while ago, and what the coach asked aft
   it("is nothing when nothing was said in the window", async () => {
     const { client } = fakeClient();
     expect(await replyStore(client, client, A).earlier(NOW)).toEqual([]);
+    expect(await replyStore(client, client, A).unanswered(NOW)).toEqual([]);
+  });
+
+  describe("what they wrote days ago that the coach asked about and was not answered", () => {
+    const ago = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString();
+
+    it("stays in front of the coach however much else was said since, until it is answered or is a month old, and is not what `earlier` already gives", async () => {
+      const { client, tables } = fakeClient();
+      const store = replyStore(client, client, A);
+      const asked = [{ tone: "ask" as const, text: "Where is it, and how bad?" }];
+      await said(store, tables, ago(40), "too old", asked);
+      await said(store, tables, ago(9), "my knee hurts", asked);
+      await said(store, tables, ago(8), "asked and answered", asked);
+      await said(store, tables, ago(7), "said and not asked about");
+      // Fifty messages later, which is more than the three `earlier` reads and more than a day's worth of them.
+      for (let index = 0; index < 50; index++) await said(store, tables, ago(5 - index * 0.05), `later ${index}`);
+      await said(store, tables, "2026-12-01T05:00:00.000Z", "within the hours", asked);
+      // They answered the second one, as the reading of what they wrote since keeps it.
+      const second = tables["coach_memory"]!.find((row) => row["data"] !== undefined && (row["data"] as { text?: string }).text === "asked and answered")!;
+      tables["coach_memory"]!.push({ id: "says-1", user_id: A, kind: "observation", topic: "reply-says", source: "app", recorded_at: ago(8), data: { statementId: second["id"], text: "Left knee, mild." } });
+      expect((await store.unanswered(NOW)).map((entry) => entry.said)).toEqual(["my knee hurts"]);
+      expect((await store.unanswered(NOW)).map((entry) => entry.asked)).toEqual([["Where is it, and how bad?"]]);
+      expect((await store.earlier(NOW)).map((entry) => entry.said)).not.toContain("my knee hurts");
+      // The month is how far back it reads, and what is read is the days, not the few last statements.
+      expect((await store.unanswered(NOW, 12, 45)).map((entry) => entry.said)).toEqual(["too old", "my knee hurts"]);
+      expect((await store.unanswered(NOW, 12, 45, 1)).map((entry) => entry.said)).toEqual(["my knee hurts"]);
+    });
+
+    it("is what this athlete said and nothing of anyone else's", async () => {
+      const { client, tables } = fakeClient();
+      const asked = [{ tone: "ask" as const, text: "Where?" }];
+      await said(replyStore(client, client, "user-b"), tables, ago(3), "theirs", asked);
+      expect(await replyStore(client, client, A).unanswered(NOW)).toEqual([]);
+    });
   });
 
   it("is what they wrote to the coach and not the lines a form on the page leaves, which they did not write", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CoachRunView, StoredNote } from "./coach-state";
-import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, withoutCoachsWords } from "./conversation";
+import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, WORDS_CHARS, withoutCoachsWords } from "./conversation";
 import { numbersNotGiven } from "./weekly-note";
 import type { StoredReply } from "./reply-store";
 
@@ -35,6 +35,16 @@ describe("the conversation a note carries on from", () => {
   });
   it("is nothing when there is no earlier note and nothing written", () => {
     expect(conversationOf([], [])).toBeNull();
+  });
+
+  it("gives a report of an injury in the athlete's own words whole, and cuts only what is longer than a report needs", () => {
+    const report = `My left knee has hurt since the long run. ${"It is worse on stairs and when I get up after sitting. ".repeat(14)}`;
+    expect(report.length).toBeGreaterThan(400);
+    expect(report.length).toBeLessThan(WORDS_CHARS);
+    const given = conversationOf([], [reply("a", "2027-01-25T09:00:00Z", report), reply("b", "2027-01-26T09:00:00Z", "x".repeat(WORDS_CHARS + 50))])!;
+    expect(given.theyWrote[0]!.text).toBe(report);
+    expect(given.theyWrote[1]!.text).toHaveLength(WORDS_CHARS);
+    expect(given.theyWrote[1]!.text.endsWith("…")).toBe(true);
   });
 
   it("gives the last notes oldest first, with what each asked and suggested and the change it proposed, and not what it said", () => {
@@ -94,8 +104,8 @@ describe("the conversation a note carries on from", () => {
     const given = conversationOf([], many)!;
     expect(given.theyWrote).toHaveLength(ATHLETE_WORDS);
     expect(given.theyWrote.at(-1)!.text).toBe(`Word ${ATHLETE_WORDS + 4}`);
-    const long = conversationOf([], [reply("x", "2027-01-26T09:00:00Z", "w".repeat(900))])!;
-    expect(long.theyWrote[0]!.text.length).toBeLessThanOrEqual(400);
+    const long = conversationOf([], [reply("x", "2027-01-26T09:00:00Z", "w".repeat(WORDS_CHARS + 500))])!;
+    expect(long.theyWrote[0]!.text.length).toBeLessThanOrEqual(WORDS_CHARS);
   });
 
   it("dates what they wrote from the oldest note it is given, and has no date when there is none", () => {

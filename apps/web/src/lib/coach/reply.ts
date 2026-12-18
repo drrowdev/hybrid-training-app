@@ -14,6 +14,7 @@ import { prepareModelPayload } from "./outbound";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CoachProviderError } from "./provider";
 import { replyContextOf, replyRecordAtExport, type ReplyHistory } from "./reply-context";
+import type { Conversation } from "./conversation";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
@@ -355,7 +356,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const tells = checked.tells;
   const unclear = [...read.unclear, ...checked.unclear];
   const review = input.reviewGoals && tells.some((tell) => tell.kind === "add-event" && tell.goal);
-  return propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+  return propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(input.history?.conversation ? { conversation: input.history.conversation } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
 }
 
 /**
@@ -374,7 +375,7 @@ export async function readChanges(input: { raw: Row; state: CoachState; tells: r
 }
 
 /** What the changes come to, with the season drawn again by the coach when they need it and it can be. */
-async function propose(input: { raw: Row; state: CoachState; tells: readonly Tell[]; today: string; said: string; unclear: string[]; did: boolean; costUsd: number; says?: string; askRedraw?: Ask }): Promise<ReplyRead> {
+async function propose(input: { raw: Row; state: CoachState; tells: readonly Tell[]; today: string; said: string; unclear: string[]; did: boolean; costUsd: number; says?: string; askRedraw?: Ask; conversation?: Conversation }): Promise<ReplyRead> {
   const { raw, state, tells, today } = input;
   const roadmap = state.roadmap!;
   const says = input.says ? { says: input.says } : {};
@@ -384,7 +385,7 @@ async function propose(input: { raw: Row; state: CoachState; tells: readonly Tel
   // Whatever goes wrong in drawing the season again leaves the reading as it was: blocked, and with what the calls cost counted.
   let costUsd = input.costUsd;
   try {
-    const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw });
+    const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, ...(input.conversation ? { conversation: input.conversation } : {}) });
     if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
     if (redrawn.status === "redrawn") {
       const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });
