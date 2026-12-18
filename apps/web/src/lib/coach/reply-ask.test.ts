@@ -242,4 +242,20 @@ describe("what the athlete said a little while ago, and what the coach asked aft
     const { client } = fakeClient();
     expect(await replyStore(client, client, A).earlier(NOW)).toEqual([]);
   });
+
+  it("is what they wrote to the coach and not the lines a form on the page leaves, which they did not write", async () => {
+    const { client, tables } = fakeClient();
+    const store = replyStore(client, client, A);
+    await said(store, tables, "2026-12-01T04:00:00.000Z", "my knee is sore");
+    const form = await store.keep({ ...nothing, text: "No strength 12-07", lines: [], form: true });
+    tables["coach_memory"]!.find((row) => row["id"] === form.statementId)!["recorded_at"] = "2026-12-01T05:00:00.000Z";
+    await said(store, tables, "2026-12-01T05:30:00.000Z", "back on Monday");
+    expect((await store.earlier(NOW)).map((entry) => entry.said)).toEqual(["my knee is sore", "back on Monday"]);
+    // Three form lines do not push what they wrote out of the three it reads.
+    for (const [at, line] of [["2026-12-01T06:00:00.000Z", "a"], ["2026-12-01T06:10:00.000Z", "b"], ["2026-12-01T06:20:00.000Z", "c"]] as const) {
+      const kept = await store.keep({ ...nothing, text: `Form ${line}`, lines: [], form: true });
+      tables["coach_memory"]!.find((row) => row["id"] === kept.statementId)!["recorded_at"] = at;
+    }
+    expect((await store.earlier(NOW)).map((entry) => entry.said)).toEqual(["my knee is sore", "back on Monday"]);
+  });
 });

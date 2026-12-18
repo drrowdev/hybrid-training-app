@@ -10,7 +10,7 @@ import { aheadOf, basisOf } from "./reply";
 import { intake, roadmap } from "./reply-fixtures";
 import { parseSeasonProposal, replyStore } from "./reply-store";
 import { weekChanges } from "./revision-reader";
-import { CHECK_REASON, PROPOSAL_TASK_ADDENDUM, proposeSeason, refusalText, refusedProposal, reviseFromProposal, stateWith, type SeasonProposal } from "./season-proposal";
+import { CHECK_REASON, DOSES_STAY, PROPOSAL_TASK_ADDENDUM, proposeSeason, refusalText, refusedProposal, reviseFromProposal, stateWith, type SeasonProposal } from "./season-proposal";
 import { syntheticExport } from "./synthetic-athlete";
 import { undoRequest } from "./undo-request";
 import { writeWeekNote, type Ask } from "./week-run";
@@ -160,6 +160,7 @@ describe("a change to the season the coach proposes", () => {
     await proposeSeason({ raw, state, suggestion: CHANGE, ask, day: dayLabel });
     const call = ask.mock.calls[0]![0];
     expect(call.task).toContain(PROPOSAL_TASK_ADDENDUM);
+    expect(call.task).toContain(DOSES_STAY);
     expect(call.prepared.body).toContain(`"coachSuggested":"${CHANGE}"`);
     expect(call.prepared.body).toContain('"revising"');
     expect(call.prepared.body).not.toMatch(/sleep|hrv|restingHeartRate|restingHr|stress/i);

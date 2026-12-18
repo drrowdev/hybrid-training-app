@@ -178,9 +178,11 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   const layouts = deps.proposing ? await acceptedLayouts(deps.proposing.replies) : [];
   const efforts = deps.proposing ? await ratedEfforts(deps.proposing.replies, today) : [];
 
-  const ledger = storedLedger(deps.store);
+  // What the calls of this request are billed is counted as it is billed, so that a reply that was paid for and then not used (empty or cut short) still has its cost.
+  let billed = 0;
+  const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
   const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger });
-  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, answered, ...(conversation ? { conversation } : {}), ...(layouts.length > 0 ? { layouts } : {}), ...(efforts.length > 0 ? { efforts } : {}), ...(record ? { record } : {}), ...(deps.now ? { now: deps.now } : {}) });
+  const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, billed: () => billed, answered, ...(conversation ? { conversation } : {}), ...(layouts.length > 0 ? { layouts } : {}), ...(efforts.length > 0 ? { efforts } : {}), ...(record ? { record } : {}), ...(deps.now ? { now: deps.now } : {}) });
   const body = describeOutcome(outcome);
   if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
     const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, left: REQUEST_BUDGET_MS - (Date.now() - started) });

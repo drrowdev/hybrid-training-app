@@ -548,7 +548,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
 
     async earlier(now, hours = 12, limit = 3) {
       const since = new Date(now.getTime() - hours * 3_600_000).toISOString();
-      const [said, nothings, proposals, answers] = await Promise.all([this.replies(since, limit), this.nothings(since, limit), this.proposals(since, limit), this.says(since, limit)]);
+      const [said, nothings, proposals, answers] = await Promise.all([this.replies(since, limit, { chatOnly: true }), this.nothings(since, limit), this.proposals(since, limit), this.says(since, limit)]);
       const asked = new Map<string, string[]>();
       const add = (statementId: string | null, lines: PreviewRecord["lines"]) => {
         if (statementId) asked.set(statementId, [...(asked.get(statementId) ?? []), ...lines.filter((line) => line.tone === "ask").map((line) => line.text)]);

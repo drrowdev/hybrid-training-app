@@ -44,6 +44,9 @@ export type Proposed =
 export { CHECK_REASON, scopeLine, stateWith };
 export { PROPOSAL_TASK_ADDENDUM };
 
+/** What this call alone is told of the doses: the proposal keeps the ones already given, so writing them again is not asked for. */
+export const DOSES_STAY = "What each event asks stays as it is in earlierDoses: leave doses out of this reply.";
+
 /**
  * The season with the proposal in it as its next revision, worked out against the season as it stands and not against the day: what is previewed and what is applied are the same working, so
  * the athlete keeps what they were shown. It passes the same gate as any revision: the cited bounds and the checks on the weeks, or it is refused with their reasons.
@@ -163,7 +166,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   let result: CoachResult;
   try {
     const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Keep its intent where it still fits, give the latest athlete feedback precedence, and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
-    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM}${feedback}`, prepared, day: today });
+    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}`, prepared, day: today });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
