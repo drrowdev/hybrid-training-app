@@ -13,9 +13,9 @@ export type Conversation = {
   theyWrote: { on: string; text: string }[];
 };
 
-/** How many earlier notes, and how many of the athlete's words, the next note is given, and how much of each. */
+/** How many earlier notes, and how many of the athlete's words, the next note is given, and how much of each. The words are a count and run out before the notes' time does: a burst of messages pushes the week's earlier ones out, so the count is high enough for a note, written once a week, to see the weeks it reads. */
 export const EARLIER_NOTES = 3;
-export const ATHLETE_WORDS = 12;
+export const ATHLETE_WORDS = 60;
 const ANSWERS_PER_QUESTION = 2;
 const WORDS_CHARS = 400;
 
