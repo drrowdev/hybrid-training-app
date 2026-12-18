@@ -17,7 +17,7 @@ not meet this corrected requirement and is not approved for release.
 
 ## 1. Purpose of this document
 
-Hand-off brief for a new AI assistant (or future self) starting a fresh codebase. The goal is a **public-ready, multi-user training app** that implements an **adaptive hybrid programming engine** built on the principles in `hybrid-training-research-v1.md`, the engineering spec in `hybrid-training-research-v2.md`, and the literature-grounded translation rules in `hybrid-training-research-new.md`. The engine reasons in v2's vocabulary — buckets, regions, archetypes, ceilings — and treats hybrid training (strength + endurance) as a first-class concern, not an afterthought.
+Hand-off brief for a new AI assistant (or future self) starting a fresh codebase. The goal is a **training app for one user, the owner** (amended 2026-12-17: it was a public-ready, multi-user app, and there is no public launch) that implements an **adaptive hybrid programming engine** built on the principles in `hybrid-training-research-v1.md`, the engineering spec in `hybrid-training-research-v2.md`, and the literature-grounded translation rules in `hybrid-training-research-new.md`. The engine reasons in v2's vocabulary — buckets, regions, archetypes, ceilings — and treats hybrid training (strength + endurance) as a first-class concern, not an afterthought.
 
 The engine is **methodology-pure**: it has no concept of any specific external program. Users pick an archetype (Strength Anchor, Hypertrophy Anchor, Endurance Anchor, Concurrent Hybrid, Maintenance / Recovery, etc.) parameterized by their inputs. Marketing copy may compare archetypes to well-known programs ("if you've run X-style programming, you'll recognize our Strength Anchor"), but no external program names appear in the catalog, the data model, or the engine. This avoids trademark exposure and prevents the engine from being shaped by any one methodology's quirks.
 
@@ -413,7 +413,7 @@ These need answers before / during Phase 0. Ask the project owner before assumin
 5. **Domain name?** Choose early — affects email sender domain.
 6. **Methodology naming?** The engine is methodology-pure (see §1). Confirm: zero external program names in the catalog, data model, or engine. Marketing comparisons only.
 7. **Native iOS day one or web-first?** Recommend web-first, Capacitor wrap in Phase 2.
-8. **Public launch criteria?** Define before Phase 3. (e.g., "100 users using it weekly for 4 weeks" or "personal use is rock solid for 3 months").
+8. **Public launch criteria?** Closed 2026-12-17: there is no public launch; the owner is the only user. (It read: define before Phase 3, e.g. "100 users using it weekly for 4 weeks" or "personal use is rock solid for 3 months".)
 
 ---
 
