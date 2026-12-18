@@ -5,7 +5,7 @@ import { stanceCeiling } from "./focus-skeleton";
 import type { Day } from "./plan-eval";
 import { recentAsRead, type Interruption } from "./interruption";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { RAIL_RISE, type RisePolicy } from "./rise";
+import type { RisePolicy } from "./rise";
 import { baselineFrom, heldToRamp, mondayOf, phasesOf, longRideRoom, weeksBetween, withCommitments, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
 
 export const BASES = ["stated", "measured", "derived", "assumed", "unknown"] as const;
@@ -258,12 +258,12 @@ export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDo
   return { doses: kept, dropped };
 }
 /**
- * The weeks a candidate comes to for an athlete: each phase's weeks step from where the athlete is towards its targets, never faster than the
- * athlete's recent weeks allow, never over the time they have, never under what is held, never past their longest ride. What the proposal asked
+ * The weeks a candidate comes to for an athlete: each phase's weeks step from where the athlete is towards its targets, never over the time they have, never under what is held, never past their longest ride, and never faster than
+ * `rise` allows when a policy is given (the application gives none: a rise is warned of and not held, see `RISE_WARNS_ONLY`). What the proposal asked
  * for and what the week became are both kept. Pure and deterministic; assumes `checkCandidate` passes. `accepted` is the weeks the athlete was shown and kept for the
  * same dates: a week is never put above what it was, whatever they have done since, since doing more than the plan is no approval to plan more.
  */
-export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise: RisePolicy = RAIL_RISE, accepted?: ReadonlyMap<string, SkeletonWeek>): { skeleton: Skeleton; reconciled: Reconciliation[] } {
+export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise?: RisePolicy, accepted?: ReadonlyMap<string, SkeletonWeek>): { skeleton: Skeleton; reconciled: Reconciliation[] } {
   const races = racedDates(facts.events);
   const raced = racedEvents(facts.events).map((event) => event.date);
   const lastRace = races.at(-1)!;
@@ -310,12 +310,12 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         if (kept !== undefined && proposed[key] > kept) { note(key, proposed[key], kept, "accepted plan"); proposed[key] = kept; }
         if (held[key] > proposed[key]) { note(key, proposed[key], held[key], "held"); proposed[key] = held[key]; }
       }
-      // A step is taken from the last two weeks of the plan, as the audit reads it, and from the athlete's own weeks only for the first.
-      const ramped = { ...heldToRamp(proposed, sequence, weeks.length > 0 ? weeks.slice(-2).map((week) => week.minutes) : sequence.slice(-2), rise) };
+      // A step is taken from the last two weeks of the plan, as the audit reads it, and from the athlete's own weeks only for the first. A week is held to a rise only when a policy is given: the application's roadmap is not, and a rise is warned of.
+      const ramped = rise ? { ...heldToRamp(proposed, sequence, weeks.length > 0 ? weeks.slice(-2).map((week) => week.minutes) : sequence.slice(-2), rise) } : { ...proposed };
       for (const key of MODALITIES) note(key, proposed[key], ramped[key], "ramp");
       const minutes = { ...ramped };
       for (const key of heldKeys) minutes[key] = Math.max(minutes[key], held[key]);
-      // The week is no bigger than the ramp allowed or than the time they have; what is not held gives way, what the phase protects last.
+      // The week is no bigger than the time they have; what is not held gives way, what the phase protects last.
       const fitted = fitTo(minutes, held, phase.protect ?? [], Math.min(cap, total(ramped)));
       for (const key of MODALITIES) minutes[key] = fitted[key];
       for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], held[key])) note(key, Math.max(ramped[key], held[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");

@@ -4,7 +4,7 @@ import type { TrainingEvent } from "./events";
 import type { CoachPlan } from "./plan-eval";
 import { evaluateProgression, MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { buildSkeleton, heldToRamp, type Skeleton } from "./progression-skeleton";
-import { CONVENTIONAL_RISE, RAIL_RISE, RISE_EVIDENCE } from "./rise";
+import { CONVENTIONAL_RISE, RAIL_RISE, RISE_EVIDENCE, RISE_WARNS_ONLY } from "./rise";
 import { reconcileCandidate, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { skeletonFindings } from "./skeleton-contract";
 
@@ -89,13 +89,21 @@ describe("how fast a week may rise", () => {
       expect(warned[0]!.detail).toContain("a convention with no source");
     });
 
-    it("fails a rise of 45% for running whoever is judging it, without calling its failing a convention", () => {
+    it("fails a rise of 45% for running by default and under the highest rise a source supports, without calling its failing a convention", () => {
       const skeleton = jumped(1.45);
       for (const riseFail of [undefined, RISE_EVIDENCE.rail]) {
         const failed = rampFindings(skeleton, riseFail).filter((finding) => finding.level === "fail" && finding.code === "run_ramp");
         expect(failed, String(riseFail)).toHaveLength(1);
         expect(failed[0]!.detail).not.toContain("convention");
       }
+    });
+
+    it("only warns of a rise of 45% for running when a rise never fails, as the roadmap is judged, and calls the guideline a convention", () => {
+      const findings = rampFindings(jumped(1.45), RISE_WARNS_ONLY);
+      expect(findings.filter((finding) => finding.level === "fail")).toEqual([]);
+      const warned = findings.filter((finding) => finding.code === "run_ramp");
+      expect(warned.map((finding) => finding.level)).toEqual(["warn"]);
+      expect(warned[0]!.detail).toContain("a convention with no source");
     });
   });
 

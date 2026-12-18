@@ -5,7 +5,7 @@ import type { Skeleton } from "./progression-skeleton";
 import { withAbsences } from "./absences";
 import { checkCandidate, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { skeletonFindings, type ContractFinding } from "./skeleton-contract";
-import { RAIL_RISE } from "./rise";
+import { RISE_WARNS_ONLY } from "./rise";
 import { taperFindings } from "./taper";
 import { SPORT } from "./focus";
 import { recentAsRead } from "./interruption";
@@ -103,19 +103,19 @@ const driftFrom = (first: Skeleton, now: Skeleton): ModalityMinutes => {
 /** The weeks the athlete lived as a plan is held to them: a stretch they did not train is the week they return from, not a run of nothing that every step would be a share of. */
 const read = (facts: RoadmapFacts): ModalityMinutes[] => recentAsRead(facts.recent, facts.returning);
 
-/** The skeleton with what the athlete cannot do worked in, the weeks after a stop held to the same bound as the weeks of the proposal are when they are first worked out. */
-export const withStops = (plain: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts): Skeleton => withAbsences(plain, unavailable, read(facts), facts.held ?? {}, RAIL_RISE);
+/** The skeleton with what the athlete cannot do worked in: the weeks the dates fall in have it taken out, and the weeks after climb back from where the athlete was. A week is not held to a rise: it is warned of. */
+export const withStops = (plain: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts): Skeleton => withAbsences(plain, unavailable, read(facts), facts.held ?? {});
 
 /** What the first week is read against for a plan carried on from weeks gone by: the larger of the last two weeks, as the ramp checks read it. */
 const startFrom = (facts: RoadmapFacts): number | undefined => (facts.level ? Math.max(0, ...read(facts).slice(-2).map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0))) : undefined);
 
 /** The skeleton's own findings, and for each event of priority A a warning when the taper before it is shallower than the evidence supports. The coach's roadmap is judged against it; the season code builds on its own is not. */
-/** What the code-built season fails for and a roadmap only warns of: how much to taper is the athlete's call, and a hard block is for safety (DC-K4). */
+/** What the code-built season fails for and a roadmap only warns of: how much to taper is the athlete's call, and a hard block is for safety (DC-K4). How fast a week rises is the athlete's call too: every ramp finding is a warning (`RISE_WARNS_ONLY`). */
 const THE_ATHLETES_CALL: readonly string[] = ["no_taper", "race_week_not_reduced"];
 
 const judge = (skeleton: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts, statedWeeklyMinutes: number | undefined): ContractFinding[] => {
   const from = startFrom(facts);
-  const own = skeletonFindings(skeleton, facts.events, read(facts), facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}), riseFail: RAIL_RISE.fail, ...(facts.held ? { held: facts.held } : {}) });
+  const own = skeletonFindings(skeleton, facts.events, read(facts), facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}), riseFail: RISE_WARNS_ONLY, ...(facts.held ? { held: facts.held } : {}) });
   return [...own.map((finding): ContractFinding => (finding.source === "audit" && finding.level === "fail" && THE_ATHLETES_CALL.includes(finding.code) ? { ...finding, level: "warn" } : finding)), ...taperFindings(skeleton, facts.events).map((finding): ContractFinding => ({ level: "warn", source: "taper", ...finding }))];
 };
 

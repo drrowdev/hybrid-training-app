@@ -86,6 +86,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
 - [ADR 0120: A figure in an answer is held to the record, calls in one process share the cap, and every prompt says the same of the athlete's words](../adr/0120-a-figure-in-an-answer-is-held-to-the-record-and-every-prompt-says-the-same-of-the-athletes-words.md)
 - [ADR 0121: A change to the season the coach proposes is read by a second model before the athlete is shown it, when it is turned on](../adr/0121-a-change-to-the-season-is-read-by-a-second-model-when-turned-on.md)
 - [ADR 0122: A swim the coach proposed is as hard as the main set it holds](../adr/0122-a-swim-the-coach-proposed-is-as-hard-as-its-main-set.md)
+- [ADR 0123: How fast a week rises is warned of and never cut or refused](../adr/0123-how-fast-a-week-rises-is-warned-of-and-never-cut-or-refused.md)
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,

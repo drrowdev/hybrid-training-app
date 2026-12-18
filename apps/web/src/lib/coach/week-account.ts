@@ -78,7 +78,7 @@ export function weekAccountOf(head: Pick<Revision, "skeleton" | "intents" | "rec
 
 /** What a limit that cut a week is, for the coach to put in its own words. */
 const LIMIT_FACT: Partial<Record<Because, string>> = {
-  ramp: `a week may be at most ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% above the larger of the last two weeks`,
+  ramp: `a week was held to at most ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% above the larger of the last two weeks`,
   held: "what someone else sets is kept first",
   easier: "an easier week is no bigger than the week before it",
   "weekly time": "the weekly time they said they have",

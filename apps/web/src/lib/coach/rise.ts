@@ -43,8 +43,14 @@ export type RisePolicy = {
 /** What the planner has always held a week to. A convention with no source: nothing found supports 10% for running or 15% for the rest. */
 export const CONVENTIONAL_RISE: RisePolicy = { hold: { run: 1.09, other: 1.15, total: 1.15, chronic: 1.25 }, basis: "assumed" };
 
-/** What a roadmap's weeks are held to: the highest rise a source supports. Anything lower is the coach's to propose, from the athlete's history and what the event asks. */
+/** What a roadmap's weeks were held to until 2026-12-18: the highest rise a source supports. The application no longer holds a week to it (`RISE_WARNS_ONLY`); it stays for a caller that asks for a policy to hold weeks to. */
 export const RAIL_RISE: RisePolicy & { fail: number } = { hold: { run: RISE_EVIDENCE.rail, other: RISE_EVIDENCE.rail, total: RISE_EVIDENCE.rail, chronic: RISE_EVIDENCE.acuteChronic.ratio, chronicCoupled: true }, fail: RISE_EVIDENCE.rail, basis: "cited" };
+
+/**
+ * A roadmap's weeks are never cut or refused for how fast they rise: a rise is warned of as a convention with no source and the athlete decides (owner decision, 2026-12-18, DC-K4). As `riseFail` it turns every ramp finding into a
+ * warning. The one study of rises is of novice runners and says nothing of the athlete's mixed training; what a rise costs is for the athlete to weigh with what the coach says of it.
+ */
+export const RISE_WARNS_ONLY = Infinity;
 
 /** The rise a week is warned at: the conventional numbers, shown as a convention. */
 export const RISE_WARN_NOTE = "a convention with no source";

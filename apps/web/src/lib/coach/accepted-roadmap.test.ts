@@ -15,7 +15,7 @@ import { parseCandidateReply, ROADMAP_SYSTEM, roadmapBrief, withRoadmapPlan } fr
 import { SKELETON_RULES } from "./coach-prompts";
 import { checkSkeleton, withSkeleton } from "./skeleton-plan";
 import { describeAccount, describeRevision, seasonAccount } from "./season-account";
-import { CONVENTIONAL_RISE, RAIL_RISE } from "./rise";
+import { CONVENTIONAL_RISE, RAIL_RISE, RISE_EVIDENCE, RISE_WARNS_ONLY } from "./rise";
 import { TAPER_EVIDENCE, taperDepth, taperFindings } from "./taper";
 import { checkCandidate, fitTo, hasSwimProgression, longestSwimByWeek, readDoses, reconcileCandidate, type EventDose, type PhaseIntent, type Reconciliation, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { planFromSkeleton, skeletonFindings } from "./skeleton-contract";
@@ -71,9 +71,9 @@ const accepted = (value: ReturnType<typeof acceptCandidate>) => {
   if (!value.accepted) throw new Error(`refused: ${value.reasons.join("; ")}`);
   return value;
 };
-/** A skeleton judged as the roadmap is: weeks may rise to the highest rise a source supports before they fail. */
+/** A skeleton judged as the roadmap is: a week may rise as far as the coach asks, and a rise is warned of and never fails. */
 const judged = (skeleton: Parameters<typeof skeletonFindings>[0], events: TrainingEvent[] = EVENTS, history: typeof RECENT = RECENT, options: Parameters<typeof skeletonFindings>[4] = {}) =>
-  skeletonFindings(skeleton, events, history, FACTS.start, { ...options, riseFail: RAIL_RISE.fail });
+  skeletonFindings(skeleton, events, history, FACTS.start, { ...options, riseFail: RISE_WARNS_ONLY });
 /** The phases a revision comes to when the coach writes only its changes; changes that are not whole phases fail the test that wrote them. */
 const written = (current: PhaseIntent[], changes: PhaseIntent[]): PhaseIntent[] => {
   const result = overwritePhases(current, changes);
@@ -113,32 +113,33 @@ describe("a roadmap the coach proposes and code accepts", () => {
     expect(reconciled.map((entry) => entry.because)).toEqual(expect.arrayContaining(["weekly time"]));
   });
 
-  it("does not let a proposal climb faster than the highest rise a source supports, however high it asks", () => {
+  it("does not cut or refuse a proposal for climbing fast, however high it asks, and warns of every rise past the guideline for the athlete to weigh", () => {
     const eager = candidate();
     eager.phases = eager.phases.map((entry) => (entry.role === "build" ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, value! * 4])) } : entry));
     const { roadmap } = accepted(acceptCandidate(eager, context()));
-    const { skeleton, reconciled } = headOf(roadmap);
-    expect(judged(skeleton).filter((finding) => finding.level === "fail" && finding.source === "progression" && /ramp/.test(finding.code))).toEqual([]);
-    skeleton.weeks.slice(2).forEach((week, index) => {
-      const reference = Math.max(skeleton.weeks[index]!.total, skeleton.weeks[index + 1]!.total);
-      expect(week.total, week.weekStart).toBeLessThanOrEqual(Math.max(reference * RAIL_RISE.hold.total, reference + 30));
-    });
-    expect(reconciled.filter((entry) => entry.because === "ramp").length).toBeGreaterThan(0);
+    const { skeleton, reconciled, warnings } = headOf(roadmap);
+    expect(reconciled.filter((entry) => entry.because === "ramp")).toEqual([]);
+    expect(judged(skeleton).filter((finding) => finding.level === "fail" && /ramp/.test(finding.code))).toEqual([]);
+    // A week does rise past the highest rise any source supports, and it is warned of.
+    const rises = skeleton.weeks.slice(2).filter((week, index) => week.total > Math.max(skeleton.weeks[index]!.total, skeleton.weeks[index + 1]!.total) * RISE_EVIDENCE.rail + 30);
+    expect(rises.length).toBeGreaterThan(0);
+    for (const week of rises) expect(warnings.some((warning) => warning.includes(week.weekStart) && /_ramp/.test(warning)), week.weekStart).toBe(true);
   });
 
   it.each([["hyrox", 34], ["hyrox", 33], ["swim", 38], ["bike", 39], ["strength", 33]] as const)(
-    "holds the first week to a rise the checks allow from the minutes the athlete did, when %s was %i and not on a five",
+    "takes a first week that rises past the guideline on the minutes the athlete did, and warns of it, when %s was %i and not on a five",
     (modality, last) => {
       const recent = RECENT.map((week, index) => (index >= RECENT.length - 2 ? { ...week, [modality]: last } : week));
       const facts: RoadmapFacts = { ...FACTS, recent };
       const eager = candidate();
       eager.phases = eager.phases.map((entry, index) => (index === 0 ? { ...entry, targets: { ...entry.targets, [modality]: entry.targets[modality]! * 4 } } : entry));
-      const { roadmap } = accepted(acceptCandidate(eager, context({}, facts)));
-      expect(judged(headOf(roadmap).skeleton, EVENTS, recent).filter((finding) => finding.level === "fail" && /ramp/.test(finding.code))).toEqual([]);
+      const head = headOf(accepted(acceptCandidate(eager, context({}, facts))).roadmap);
+      expect(judged(head.skeleton, EVENTS, recent).filter((finding) => finding.level === "fail" && /ramp/.test(finding.code))).toEqual([]);
+      expect(head.warnings.some((warning) => /_ramp/.test(warning) && warning.includes(head.skeleton.weeks[0]!.weekStart))).toBe(true);
     },
   );
 
-  it("takes a rise the old convention cut when it is within what a source supports, and says the convention is one: the same proposal, held to the convention, is cut more", () => {
+  it("takes a rise the old convention cut, and says the convention is one: the same proposal, held to the convention, is cut", () => {
     const steep = candidate();
     steep.phases = steep.phases.map((entry) => (entry.role === "build" ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, Math.round(value! * 1.6)])) } : entry));
     const { skeleton: railed, reconciled } = headOf(accepted(acceptCandidate(steep, context())).roadmap);
@@ -196,15 +197,14 @@ describe("what the season reaches against what the coach asked and what the even
     expect(riding({ ...FACTS, maxLongRideMinutes: 40 }).longRide).toMatchObject({ asked: 200, reaches: 40, because: "session limit" });
   });
 
-  it("says where a modality peaks below the peak asked, and why: how fast a week can build, or the time there is", () => {
+  it("says where a modality peaks below the peak asked, and why: the time there is; how fast a week builds is never the reason", () => {
     const eager = candidate();
     eager.phases = eager.phases.map((entry) => (entry.role === "build" ? { ...entry, targets: Object.fromEntries(Object.entries(entry.targets).map(([key, value]) => [key, value! * 4])) } : entry));
     const fast = riding(FACTS, eager).weeks;
-    expect(fast.find((entry) => entry.modality === "bike")).toMatchObject({ because: "ramp" });
+    expect(fast.find((entry) => entry.modality === "bike")).toMatchObject({ because: "weekly time" });
+    expect(fast.map((entry) => entry.because)).not.toContain("ramp");
     expect(riding({ ...FACTS, maxWeeklyMinutes: 300 }).weeks.map((entry) => entry.because)).toContain("weekly time");
     for (const entry of fast) expect(entry.asked - entry.reaches).toBeGreaterThanOrEqual(10);
-    // Cut twice, first by how fast it can build and then by the time, it is the larger cut that is named.
-    expect(riding({ ...FACTS, maxWeeklyMinutes: 300 }, eager).weeks.find((entry) => entry.modality === "bike")).toMatchObject({ because: "ramp" });
   });
 
   it("names what cut the week that was meant to be the peak, not a smaller cut nearer the plan's own peak", () => {
@@ -385,18 +385,13 @@ describe("a weekly time nobody gave is not a ceiling", () => {
   const peak = (facts: RoadmapFacts) => Math.max(...headOf(accepted(acceptCandidate(heavy(), context({}, facts))).roadmap).skeleton.weeks.map((week) => week.total));
   const open = Object.fromEntries(Object.entries(FACTS).filter(([key]) => key !== "maxWeeklyMinutes")) as RoadmapFacts;
 
-  it("holds a season to the time the athlete gave and to nothing else but the steps a week can climb: the same proposal reaches further with none given", () => {
+  it("holds a season to the time the athlete gave and to nothing else but the phases' own targets: the same proposal reaches further with none given", () => {
     expect(peak(FACTS)).toBeLessThanOrEqual(480);
     expect(peak(open)).toBeGreaterThan(480);
     expect(peak({ ...FACTS, maxWeeklyMinutes: 600 })).toBeLessThanOrEqual(600);
     expect(peak({ ...FACTS, maxWeeklyMinutes: 600 })).toBeGreaterThan(peak(FACTS));
-    // The steps still hold: no week climbs faster than the weeks before it allow, with or without a limit.
-    const weeks = headOf(accepted(acceptCandidate(heavy(), context({}, open))).roadmap).skeleton.weeks;
+    // A rise never fails it, with or without a limit.
     expect(judged(headOf(accepted(acceptCandidate(heavy(), context({}, open))).roadmap).skeleton).filter((finding) => finding.level === "fail")).toEqual([]);
-    weeks.slice(1).forEach((week, index) => {
-      const reference = Math.max(weeks[index]!.total, weeks[index - 1]?.total ?? 0);
-      expect(week.total, week.weekStart).toBeLessThanOrEqual(Math.max(reference * 1.3, reference + 30));
-    });
   });
 
   it("plans by minutes: what the watch scored each activity does not change a week of the plan the application builds", () => {
@@ -663,7 +658,7 @@ describe("a candidate for an athlete it was not written for", () => {
     const taken = accepted(acceptCandidate(plan, { at: "2027-01-10", facts, baseline: buildSkeleton({ start, events, recent, maxWeeklyMinutes: 330 }), statedWeeklyMinutes: 330 }));
     const { skeleton } = headOf(taken.roadmap);
     expect(Math.max(...skeleton.weeks.map((week) => week.total))).toBeLessThanOrEqual(330);
-    expect(skeletonFindings(skeleton, events, recent, start, { statedWeeklyMinutes: 330, riseFail: RAIL_RISE.fail }).filter((finding) => finding.level === "fail")).toEqual([]);
+    expect(skeletonFindings(skeleton, events, recent, start, { statedWeeklyMinutes: 330, riseFail: RISE_WARNS_ONLY }).filter((finding) => finding.level === "fail")).toEqual([]);
     expect(checkCandidate({ ...plan, phases: plan.phases.slice(0, -1) }, facts).join(" ")).toMatch(/The plan ends/);
   });
 });
@@ -1213,7 +1208,10 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     const level = head.facts.level!;
     const levelTotal = MODALITIES.reduce((sum, key) => sum + (level[key] ?? 0), 0);
     expect(levelTotal).toBeGreaterThan(0);
-    expect(head.skeleton.weeks[0]!.total).toBeLessThanOrEqual(Math.round(levelTotal * RAIL_RISE.fail) + 5);
+    // The first week is the plan's own step and is not held to a rise on the week they return from: a rise past the guideline is warned of.
+    const step = head.skeleton.weeks[0]!;
+    expect(step.total).toBeGreaterThan(Math.round(levelTotal * RISE_EVIDENCE.rail) + 5);
+    expect(head.warnings.some((warning) => /_ramp/.test(warning) && warning.includes(step.weekStart))).toBe(true);
   });
 
   it("goes on committing a roadmap a patch of its facts changes after the weeks off, from the same weeks", () => {
@@ -1258,16 +1256,16 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
 
 describe("a stop in the middle of a roadmap", () => {
   type Written = { candidate: RoadmapCandidate; facts: RoadmapFacts };
-  /** The weeks of a candidate with the athlete unable to do one kind of training for a stretch, over every start and a few lengths, and how many of those are refused for a rise past the bound. */
-  const refused = ({ candidate: written, facts }: Written, held: boolean): number => {
+  /** The weeks of a candidate with the athlete unable to do one kind of training for a stretch, over every start and a few lengths, and how many of those fail the checks when a rise fails from `riseFail`. */
+  const refused = ({ candidate: written, facts }: Written, riseFail: number): number => {
     const plain = reconcileCandidate(written, facts).skeleton;
     let failing = 0;
     for (const modality of ["bike", "strength", "swim"] as const) {
       for (let from = 0; from < 14; from++) {
         for (const length of [3, 5, 7]) {
           const unavailable = [{ modality, from: addDaysISO(facts.start, from * 7), until: addDaysISO(facts.start, from * 7 + length * 7 - 1) }];
-          const skeleton = held ? withStops(plain, unavailable, facts) : withAbsences(plain, unavailable, facts.recent, facts.held ?? {});
-          if (skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, riseFail: RAIL_RISE.fail, held: facts.held ?? {} }).some((finding) => finding.level === "fail")) failing++;
+          const skeleton = withStops(plain, unavailable, facts);
+          if (skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, riseFail, held: facts.held ?? {} }).some((finding) => finding.level === "fail")) failing++;
         }
       }
     }
@@ -1289,12 +1287,12 @@ describe("a stop in the middle of a roadmap", () => {
     return { candidate: { id: "held-out-stop", phases }, facts: { start, events: [{ date: "2027-06-12", kind: "ride", priority: "A", name: "100 km", minutes: 330 }], recent: Array.from({ length: 12 }, () => ({ strength: 60, run: 30, bike: 30 })) } };
   };
 
-  it("holds the weeks after it to the highest rise a source supports, whatever the stop and wherever it falls, as the weeks before it are", () => {
+  it("refuses no stop for a rise after it, whatever the stop and wherever it falls: the weeks after it are warned of and not held", () => {
     const main: Written = { candidate: candidate(), facts: FACTS };
-    // Left as the season code climbs back, some of these stops give a week past the bound; held to it, none does.
-    expect(refused(main, false)).toBeGreaterThan(0);
-    expect(refused(main, true)).toBe(0);
-    expect(refused(heldOut(), true)).toBe(0);
+    // Under the old bound some of these stops would give a week that fails; a rise only warns now.
+    expect(refused(main, RAIL_RISE.fail)).toBeGreaterThan(0);
+    expect(refused(main, RISE_WARNS_ONLY)).toBe(0);
+    expect(refused(heldOut(), RISE_WARNS_ONLY)).toBe(0);
   });
 
   it("follows a told stop in a kept roadmap instead of refusing it for a rise months after it", () => {
