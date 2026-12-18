@@ -326,7 +326,7 @@ behaviour held: an answered question was not asked again in 12 of 12; the work t
 athlete answered the knee question three days earlier, the note said what they had said in 3 of 3 and asked again in 1. A statement that
 answers a question of the coach's (a shoulder that "settles" given as the reason for swimming) is asked about as well. The kept wording
 took 47 runs, about $2.4, and about 110 runs with the baselines and the first wording, about $5.5; they are kept on the machine that ran
-them. Not verified: a statement older than the last three notes or the last twelve of the athlete's words, which the note is no longer given.
+them. Not verified: a statement older than the last three notes or the last twelve of the athlete's words, which the note is no longer given (amended 2026-12-17: the last sixty of what they wrote in the chat, not counting the lines a change made with a form leaves, since twelve held a median of three days of the owner's writing).
 
 ## A change the coach proposes
 

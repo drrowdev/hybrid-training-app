@@ -3,6 +3,7 @@ import { headOf, patchRoadmap, phasesFrom } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
 import type { CoachRunView, CoachState } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
+import { ATHLETE_WORDS } from "./conversation";
 import { fakeClient } from "./fake-client";
 import { intake, raw, roadmap } from "./reply-fixtures";
 import { replyStore } from "./reply-store";
@@ -202,6 +203,11 @@ describe("what the browser is told of a run", () => {
 
 describe("what a note is given of the conversation so far", () => {
   const result = (text: string) => ({ text, inputTokens: 1, outputTokens: 1, costUsd: 0.05, requestId: null, manifest: {} as never });
+  /** The words kept in the order they were kept, a second apart after the first note: rows written in the same millisecond have no order of their own. */
+  const inOrder = (fake: ReturnType<typeof fakeClient>) => {
+    const start = Date.now() + 60_000;
+    fake.tables["coach_memory"]!.filter((row) => row["topic"] === "reply").forEach((row, index) => { row["recorded_at"] = new Date(start + index * 1000).toISOString(); });
+  };
   const first = { summary: "FIRST SUMMARY about the knee.", questions: ["How is the knee?"], suggestion: "Cut the week to 190 minutes.", change: null };
   const second = { summary: "Second.", questions: [], suggestion: null, change: null };
 
@@ -244,6 +250,36 @@ describe("what a note is given of the conversation so far", () => {
     await next();
     expect(bodies[1]).toContain("ZZ after the note");
     expect(bodies[1]).not.toContain("ZZ long before the note");
+  });
+
+  it("is given what they wrote in the chat and not the lines a change made with a form leaves, which take no place among the words however many there are", async () => {
+    const { bodies, keep, next, replies, fake } = await twoNotes();
+    await keep("ZZ my knee has been sore since Monday");
+    // More form lines than the words it is given, written after the remark: if they counted, the remark would be pushed out.
+    for (let index = 0; index < ATHLETE_WORDS + 5; index++) {
+      await replies.keep({ text: `ZZFORM line ${index}`, noteId: null, questionId: null, quote: null, costUsd: 0, reading: "nothing", lines: [], form: true });
+    }
+    inOrder(fake);
+    await next();
+    expect(bodies[1]).toContain("ZZ my knee has been sore since Monday");
+    expect(bodies[1]).not.toContain("ZZFORM");
+  });
+
+  it("is given a remark from early in a busy stretch of writing, and drops the oldest words only once there are more than it is given", async () => {
+    const written = async (since: number) => {
+      const { bodies, keep, next, fake } = await twoNotes();
+      await keep("ZZ first remark");
+      for (let index = 0; index < since; index++) await keep(`ZZ later ${index}`);
+      inOrder(fake);
+      await next();
+      return bodies[1]!;
+    };
+    // Forty messages since the remark is a stretch of busy writing, more than a week of it.
+    expect(await written(40)).toContain("ZZ first remark");
+    // Varying only how many follow it: past what the note is given the oldest is the one that goes.
+    const over = await written(ATHLETE_WORDS + 3);
+    expect(over).not.toContain("ZZ first remark");
+    expect(over).toContain(`ZZ later ${ATHLETE_WORDS + 2}`);
   });
 
   it("dates what was written on the day it fell on in the athlete's timezone, and in UTC when the zone cannot be read", async () => {

@@ -7,7 +7,7 @@ import { storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
 import { EFFORT_WEEKS, exportDay } from "./effort-facts";
 import { syncTry, watchRecordEnds, type WatchRecord } from "./garmin-health";
-import { conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
+import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
 import { completeWeeks } from "./lived-vs-roadmap";
 import { roadmapForNote } from "./note-start";
 import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
@@ -82,13 +82,14 @@ async function acceptedLayouts(replies: ReplyStore): Promise<KeptLayout[]> {
   return replies.weekProposals("1970-01-01T00:00:00Z", LAYOUT_READ, ["approved"]).catch(() => []);
 }
 
-/** How far back the athlete's words are read for a first note, which has no earlier note to date them from, and how many are read. */
+/** How far back the athlete's words are read for a first note, which has no earlier note to date them from, and how many are read: twice what is shown, so that the words that answer a question, which are not shown here, do not use up the room. */
 const WORDS_DAYS = 60;
-const WORDS_READ = 60;
+const WORDS_READ = ATHLETE_WORDS * 2;
 
 /**
  * What the coach said in its last notes and what the athlete answered and wrote since, so that the next note carries on from them. It is told only to a coach that is given the athlete's own conversation; if it cannot be
- * read the note is written without it, as it was before, and says so in the log.
+ * read the note is written without it, as it was before, and says so in the log. What the athlete wrote in the chat is what is read: a change they made with a form in the Coach view is not their words, its result is held as a fact,
+ * and the page does not show it, so it does not take a place among the words the coach is given.
  */
 export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined): Promise<Conversation | null> {
   try {
@@ -97,7 +98,7 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     // What the athlete put back is not carried into the next note: the plan is as it was before they said it, and a workout they removed was not done as saved. A message that came to two things, a change to the plan and a workout, is
     // left out only when everything that was applied from it was put back.
     const [said, putBack, proposed, logged] = await Promise.all([
-      replies.replies(since, WORDS_READ),
+      replies.replies(since, WORDS_READ, { chatOnly: true }),
       replies.undone(since, WORDS_READ).catch(() => { console.warn(JSON.stringify({ event: "coach_undone_unread" })); return []; }),
       replies.proposals(since, WORDS_READ).catch(() => []),
       replies.logProposals(since, WORDS_READ).catch(() => []),
