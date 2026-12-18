@@ -1,5 +1,6 @@
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
+import { noteWritable } from "./note-start";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachState } from "./coach-state";
@@ -207,7 +208,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   if (retrySeason) {
     const today = exportDay(exported.payload);
     if (!today || !state.roadmap) return reply(200, "build_failed");
-    if (addDaysToYmd(headOf(state.roadmap.roadmap).facts.start, 6) <= today) return reply(200, "stopped", { reason: "week_gone_by" });
+    if (noteWritable(headOf(state.roadmap.roadmap), today)) return reply(200, "stopped", { reason: "week_gone_by" });
     try {
       const athleteSaid = withProposalFeedback(retrySeason.because.athleteSaid, revision);
       const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, ...(athleteSaid ? { athleteSaid, previousProposal: retrySeason.candidate.phases } : {}), ask: askRedraw, day: deps.day });

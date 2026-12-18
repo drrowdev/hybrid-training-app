@@ -1088,3 +1088,7 @@ integration suite. The runner is tested on the synthetic athlete with a canned m
 stand-in for the client; every mutant tried was caught. On the owner's record the routine tier wrote the week of 24 November
 in 26 seconds for $0.05 (the plan tier took about $0.30), with every number in the note in what the coach was given, the
 Zercher gap and the swim pace read as before, and no weight written.
+
+## Amendment 2026-12-18
+
+A season with no event left has no weeks to carry forward, so its week's note is not written (`season_over`, nothing is asked of the model) and the rule that holds a change to the events until that note is written does not apply to it. An event the athlete tells then is worked out from the week the weeks ahead start and the season is drawn for it as for any change of events. Weeks the athlete did not train are read as a return week and not as nothing (ADR 0095, amendment of this date); the coach is told them as `weekly.interruption` and `roadmap.interruption`.

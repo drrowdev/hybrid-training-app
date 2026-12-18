@@ -126,6 +126,15 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it("stops, and does not ask the model, once the last event is over: there are no weeks to carry the season forward to", async () => {
+    const ask = asking();
+    // The 300 km ride is on Saturday 4 September: the Sunday after it, and any day since, the weeks ahead have no event in them.
+    for (const day of ["2027-09-05", "2027-09-12", "2028-02-06"]) expect(await week(day, ask), day).toEqual({ status: "stopped", reason: "season_over", detail: [] });
+    expect(ask).not.toHaveBeenCalled();
+    // Until then there is an event ahead, and the note is carried forward or refused as it always was.
+    expect(await week("2027-09-03", asking())).not.toMatchObject({ reason: "season_over" });
+  });
+
   it("keeps nothing when the model fails, so that the next try carries the same week forward again, and names the failure and not what was sent", async () => {
     const result = await week(SECOND, vi.fn<Ask>(async () => { throw new CoachProviderError("timeout", "The model did not answer in time."); }));
     expect(result).toEqual({ status: "failed", reason: "model", code: "timeout", costUsd: 0 });

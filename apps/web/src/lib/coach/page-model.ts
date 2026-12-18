@@ -7,7 +7,7 @@ import { eventName } from "./events";
 import { isExternallyProgrammed, noteKey, notesFromIntake } from "./intake";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import { recordEndsOf } from "./note-record";
-import { roadmapForNote } from "./note-start";
+import { roadmapForNote, seasonOver } from "./note-start";
 import type { FusedSource } from "./load-fusion";
 import { overviewOf, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
@@ -359,7 +359,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const head = input.state.roadmap ? headOf(input.state.roadmap.roadmap) : null;
   const weekEnds = head ? addDaysToYmd(head.facts.start, 6) : null;
   const weekBasis = head ? weekBasisOf(head) : null;
-  const overdue = enabled && weekEnds !== null && weekEnds < input.today && !(newest && newest.note.asOf >= weekEnds);
+  const overdue = enabled && weekEnds !== null && weekEnds < input.today && !(head && seasonOver(head, input.today)) && !(newest && newest.note.asOf >= weekEnds);
   const failed = latest && latest.status === "failed" && (!newest || Date.parse(latest.createdAt) > Date.parse(newest.createdAt)) ? latest : null;
 
   // The thread is made of groups, each with when it happened, and shows the newest first: what was said and what came of it stay together in the order they came.

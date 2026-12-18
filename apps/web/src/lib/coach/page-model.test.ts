@@ -216,6 +216,9 @@ describe("the coach page", () => {
     expect(overdue({ spentUsd: 5 })).toBe(false);
     expect(overdue({ state: { roadmap: roadmap(), shared: false } })).toBe(false);
     expect(overdue({ state: { roadmap: null, shared: true } })).toBe(false);
+    // Nor when the last event is over: no note can carry the season forward then.
+    expect(overdue({ today: "2027-04-18" })).toBe(false);
+    expect(overdue({ today: "2027-04-12" })).toBe(true);
   });
 
   it("says when Garmin has not synced since an earlier day, beside whatever else the thread says, and not when it has or when nothing is known", () => {

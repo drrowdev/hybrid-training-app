@@ -8,6 +8,7 @@ import { skeletonFindings, type ContractFinding } from "./skeleton-contract";
 import { RAIL_RISE } from "./rise";
 import { taperFindings } from "./taper";
 import { SPORT } from "./focus";
+import { recentAsRead } from "./interruption";
 
 /**
  * One accepted version of the plan's macro and meso structure. A revision is never changed: a change to the plan is a new revision that names its
@@ -99,11 +100,14 @@ const driftFrom = (first: Skeleton, now: Skeleton): ModalityMinutes => {
   return out;
 };
 
+/** The weeks the athlete lived as a plan is held to them: a stretch they did not train is the week they return from, not a run of nothing that every step would be a share of. */
+const read = (facts: RoadmapFacts): ModalityMinutes[] => recentAsRead(facts.recent, facts.returning);
+
 /** The skeleton with what the athlete cannot do worked in, the weeks after a stop held to the same bound as the weeks of the proposal are when they are first worked out. */
-export const withStops = (plain: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts): Skeleton => withAbsences(plain, unavailable, facts.recent, facts.held ?? {}, RAIL_RISE);
+export const withStops = (plain: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts): Skeleton => withAbsences(plain, unavailable, read(facts), facts.held ?? {}, RAIL_RISE);
 
 /** What the first week is read against for a plan carried on from weeks gone by: the larger of the last two weeks, as the ramp checks read it. */
-const startFrom = (facts: RoadmapFacts): number | undefined => (facts.level ? Math.max(0, ...facts.recent.slice(-2).map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0))) : undefined);
+const startFrom = (facts: RoadmapFacts): number | undefined => (facts.level ? Math.max(0, ...read(facts).slice(-2).map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0))) : undefined);
 
 /** The skeleton's own findings, and for each event of priority A a warning when the taper before it is shallower than the evidence supports. The coach's roadmap is judged against it; the season code builds on its own is not. */
 /** What the code-built season fails for and a roadmap only warns of: how much to taper is the athlete's call, and a hard block is for safety (DC-K4). */
@@ -111,7 +115,7 @@ const THE_ATHLETES_CALL: readonly string[] = ["no_taper", "race_week_not_reduced
 
 const judge = (skeleton: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts, statedWeeklyMinutes: number | undefined): ContractFinding[] => {
   const from = startFrom(facts);
-  const own = skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}), riseFail: RAIL_RISE.fail, ...(facts.held ? { held: facts.held } : {}) });
+  const own = skeletonFindings(skeleton, facts.events, read(facts), facts.start, { unavailable, ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}), ...(from !== undefined && from > 0 ? { startFromMinutes: from } : {}), riseFail: RAIL_RISE.fail, ...(facts.held ? { held: facts.held } : {}) });
   return [...own.map((finding): ContractFinding => (finding.source === "audit" && finding.level === "fail" && THE_ATHLETES_CALL.includes(finding.code) ? { ...finding, level: "warn" } : finding)), ...taperFindings(skeleton, facts.events).map((finding): ContractFinding => ({ level: "warn", source: "taper", ...finding }))];
 };
 
@@ -145,7 +149,7 @@ export function startFromCandidateOrBaseline(candidate: RoadmapCandidate | undef
   const taken = candidate ? acceptCandidate(candidate, context) : undefined;
   if (taken?.accepted) return { roadmap: taken.roadmap, refused: [] };
   const unavailable = [...(context.unavailable ?? [])];
-  const skeleton = withAbsences(context.baseline, unavailable, context.facts.recent, context.facts.held);
+  const skeleton = withAbsences(context.baseline, unavailable, read(context.facts), context.facts.held);
   const refused = taken ? taken.reasons : [];
   const first: Revision = {
     id: "r1", parent: null, at: context.at, cause: { kind: "baseline", ref: "baseline" }, facts: context.facts, ...(context.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: context.statedWeeklyMinutes } : {}),
@@ -231,7 +235,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
     })
     : head.facts.events;
   const facts: RoadmapFacts = {
-    start: head.facts.start, events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.level ? { level: head.facts.level } : {}), ...(head.facts.focus ? { focus: head.facts.focus } : {}), ...(head.facts.focusUntil ? { focusUntil: head.facts.focusUntil } : {}),
+    start: head.facts.start, events, recent: head.facts.recent, held: change.facts.held ?? {}, ...(head.facts.returning ? { returning: head.facts.returning } : {}), ...(head.facts.level ? { level: head.facts.level } : {}), ...(head.facts.focus ? { focus: head.facts.focus } : {}), ...(head.facts.focusUntil ? { focusUntil: head.facts.focusUntil } : {}),
     ...(change.facts.maxWeeklyMinutes !== undefined ? { maxWeeklyMinutes: change.facts.maxWeeklyMinutes } : {}),
     ...(change.facts.maxLongRideMinutes !== undefined ? { maxLongRideMinutes: change.facts.maxLongRideMinutes } : {}), ...(change.facts.longRideShare !== undefined ? { longRideShare: change.facts.longRideShare } : {}),
     ...(change.facts.classes !== undefined ? { classes: change.facts.classes } : {}),
@@ -249,7 +253,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
     if (head.intents.length > 0) ({ skeleton: plain, reconciled } = reconcileCandidate({ id: head.cause.ref, phases: head.intents }, facts));
     else if (change.baseline) { plain = change.baseline; reconciled = []; } else return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to work out again"] };
   }
-  const skeleton = head.intents.length > 0 ? withStops(plain, unavailable, facts) : withAbsences(plain, unavailable, facts.recent, facts.held);
+  const skeleton = head.intents.length > 0 ? withStops(plain, unavailable, facts) : withAbsences(plain, unavailable, read(facts), facts.held);
   const findings = judge(skeleton, unavailable, facts, change.statedWeeklyMinutes);
   const failing = findings.filter((finding) => finding.level === "fail");
   if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };
@@ -266,7 +270,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
  * and a revision made at a later start are worked out the same way, so that a revision that changes nothing gives the weeks the rebase gives.
  */
 const carriedFacts = (facts: RoadmapFacts): RoadmapFacts => {
-  const last = facts.recent.at(-1);
+  const last = read(facts).at(-1);
   return { ...facts, events: facts.events.filter((event) => event.date >= facts.start), ...(last ? { level: last } : {}) };
 };
 
