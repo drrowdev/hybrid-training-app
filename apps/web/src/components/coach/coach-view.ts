@@ -1087,6 +1087,7 @@ export function outcomeOf(status: number, body: unknown, resumes: string): NoteO
         case "not_shared": return { refresh: true, notice: null };
         case "no_roadmap": return warn("There's no season to write from yet.");
         case "carry_forward": return warn("The season needs to be redrawn first.");
+        case "season_over": return warn("There's no event ahead to plan towards.");
         case "data_not_fresh": return warn("Couldn't update from Garmin. Try again later.");
         default: return warn(failureText(null, resumes));
       }

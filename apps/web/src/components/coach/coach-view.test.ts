@@ -290,6 +290,7 @@ describe("what the page does with the answer to a request for a note", () => {
     expect(out(200, { kind: "failed", code: "timeout" })).toEqual(warn("That took too long. Try again."));
     expect(out(200, { kind: "failed" })).toEqual(warn("Couldn't write the note. Try again."));
     expect(out(200, { kind: "stopped", reason: "carry_forward" })).toEqual(warn("The season needs to be redrawn first."));
+    expect(out(200, { kind: "stopped", reason: "season_over" })).toEqual(warn("There's no event ahead to plan towards."));
     expect(out(200, { kind: "stopped", reason: "no_roadmap" })).toEqual(warn("There's no season to write from yet."));
     expect(out(200, { kind: "stopped", reason: "data_not_fresh", code: "rate_limited" })).toEqual(warn("Couldn't update from Garmin. Try again later."));
     expect(out(200, { kind: "failed", code: "state_changed" })).toEqual(warn("The plan changed while the note was being written. Try again."));

@@ -1353,9 +1353,13 @@ describe("accepting the coach's layout of a week", () => {
       const fine = await laidOutWith(rows);
       expect(await applyRequest(fine.deps, { proposalId: fine.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
     }
-    // A list that cannot be read holds nothing against the layout.
+    // A list that cannot be read is not an empty one: nothing is written and nothing is decided, so that accepting again tries again.
     const unread = await laidOutWith([injury()]);
-    expect(await applyRequest({ ...unread.deps, readExport: async () => ({ ok: false as const }) }, { proposalId: unread.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
+    for (const readExport of [async () => ({ ok: false as const }), async () => { throw new Error("down"); }]) {
+      expect(await applyRequest({ ...unread.deps, readExport }, { proposalId: unread.proposalId })).toEqual({ status: 503, body: { kind: "failed", code: "injuries_unread" } });
+    }
+    expect((await unread.replies.weekProposal(unread.proposalId))?.status).toBe("pending");
+    expect(await applyRequest({ ...unread.deps, readExport: async () => ({ ok: true as const, payload: { limitations: [] } }) }, { proposalId: unread.proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
   });
 
   it("is not stale for the plan's reason when the plan moved and the athlete's words changed as well: the plan's is the one said", async () => {

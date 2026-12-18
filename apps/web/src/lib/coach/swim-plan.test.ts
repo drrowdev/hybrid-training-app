@@ -104,6 +104,20 @@ describe("the swims of the athlete's swimming plan in a week", () => {
     expect(week({ ...all, swim_workouts: [{ ...tuesday!, definition: { ...tuesday!.definition, intent: "unknown" } }] })!.sessions[0]!.intensity).toBe("moderate");
   });
 
+  it("are as hard as the efforts of their main set when the plan gave the day no intent, and are not made harder than the plan said they are", () => {
+    const all = rows({ start: WEEK, weekdays: [2] });
+    const [tuesday] = all.swim_workouts;
+    const issued = tuesday!.definition.issued as unknown as { sections: { kind: string; items: Record<string, unknown>[] }[] };
+    const withEffort = (effort: string, intent?: string) => ({
+      ...all,
+      swim_workouts: [{ ...tuesday!, definition: { ...tuesday!.definition, intent: intent ?? "unknown", issued: { ...issued, sections: issued.sections.map((section) => (section.kind === "main" ? { ...section, items: section.items.map((item) => ({ ...item, effort })) } : section)) } } }],
+    });
+    const hardness = (effort: string, intent?: string) => week(withEffort(effort, intent))!.sessions[0]!.intensity;
+    expect([hardness("easy"), hardness("steady"), hardness("brisk"), hardness("threshold"), hardness("sprint")]).toEqual(["easy", "moderate", "moderate", "hard", "hard"]);
+    // What the plan said of the day is its own word and is kept.
+    expect(hardness("threshold", "easy")).toBe("easy");
+  });
+
   it("are none when no active plan covers the week, so that the coach lays the swims out itself: varying only the plan", () => {
     expect(week({})).toBeNull();
     expect(week(rows({ start: WEEK, status: "paused" }))).toBeNull();

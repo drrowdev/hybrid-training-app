@@ -1,5 +1,6 @@
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
+import { noteWritable } from "./note-start";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachState } from "./coach-state";
@@ -207,7 +208,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   if (retrySeason) {
     const today = exportDay(exported.payload);
     if (!today || !state.roadmap) return reply(200, "build_failed");
-    if (addDaysToYmd(headOf(state.roadmap.roadmap).facts.start, 6) <= today) return reply(200, "stopped", { reason: "week_gone_by" });
+    if (noteWritable(headOf(state.roadmap.roadmap), today)) return reply(200, "stopped", { reason: "week_gone_by" });
     try {
       const athleteSaid = withProposalFeedback(retrySeason.because.athleteSaid, revision);
       const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, ...(athleteSaid ? { athleteSaid, previousProposal: retrySeason.candidate.phases } : {}), ask: askRedraw, day: deps.day });
@@ -566,8 +567,13 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   // The days before today are not held against it: they were the coming days when it was laid out. What the athlete has stated since is: when it no longer fits, it is final as stale and the page says so in its own line.
   const from = deps.today ?? proposal.weekStart;
   if (deps.weeks && hasUnscheduledSwim(proposal.layout, from)) return stale();
-  // The injuries on their list are stated too, and not in what they told the coach: a list that cannot be read holds nothing against the layout, and what is written to the plan is held to the list again.
-  const injuries = deps.readExport ? await deps.readExport().then((read) => (read.ok ? avoidFromInjuries(activeInjuriesOf(read.payload)) : []), () => []) : [];
+  // The injuries on their list are stated too, and not in what they told the coach, and what is written to the plan is held to the list again. A list that cannot be read is not an empty one: nothing is written, and accepting again tries again.
+  let injuries: ReturnType<typeof avoidFromInjuries> = [];
+  if (deps.readExport) {
+    const read = await deps.readExport().catch(() => null);
+    if (!read?.ok) return reply(503, "failed", { code: "injuries_unread" });
+    injuries = avoidFromInjuries(activeInjuriesOf(read.payload));
+  }
   if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog(), injuries)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
   // The week's swims are the swimming plan's it was laid out around, which is accepted with the week and first, so that the swims the week holds are there: a plan that is gone, or stale, leaves the week laid out around swims that will not be. One
   // that was accepted by an earlier try of this week is accepted already.

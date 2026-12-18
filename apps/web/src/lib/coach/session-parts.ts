@@ -38,6 +38,17 @@ export const cardioModality = authoredCardioModality;
 
 export type PartProblem = { code: string; detail: string };
 
+/**
+ * What a cardio part asks, from its own intervals and intensity and not from what was said of the session: hard when its intensity is threshold, VO2 or alactic or any interval is hard, easy when every interval is
+ * easy or recovery, and otherwise moderate. Null when the parts hold no cardio. Pure; a convention with no source, the same one a ride's "hard" is read by in the week's spacing.
+ */
+export function intensityOfCardioParts(parts: readonly CoachPart[]): "easy" | "moderate" | "hard" | null {
+  const cardio = parts.filter((part): part is Extract<CoachPart, { kind: "cardio" }> => part.kind === "cardio");
+  if (cardio.length === 0) return null;
+  if (cardio.some((part) => part.intensity === "threshold" || part.intensity === "vo2" || part.intensity === "alactic" || part.intervals.some((interval) => interval.effort === "hard"))) return "hard";
+  return cardio.every((part) => part.intervals.every((interval) => interval.effort === "easy" || interval.effort === "recovery")) ? "easy" : "moderate";
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const KINDS = ["movement", "circuit", "cardio"];
 

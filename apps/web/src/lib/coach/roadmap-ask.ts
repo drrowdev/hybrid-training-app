@@ -11,6 +11,7 @@ import { RECOVERY_MAX_SHARE } from "./plan-audit";
 import { DELOAD_MAX_SHARE, MODALITIES } from "./progression-eval";
 import { baselineFrom, mondayOf, RIDE_LONG_OF_WEEK, weeksBetween } from "./progression-skeleton";
 import { RISE_EVIDENCE } from "./rise";
+import { interruptionForBrief, recentAsRead } from "./interruption";
 import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
@@ -35,7 +36,7 @@ export const ROADMAP_SYSTEM = [
   "roadmap.focus, when present, is what the athlete said they want of a sport across the season (stated): build is for the sport's typical week to rise across the phases as far as their time and the weekly steps allow, maintain is for it to stay where it is now, and pause is for it to go down to what is held and stay there. Plan the phases from it, and say in tradeoffs where a sport they asked to build cannot rise and why. When a maintain or a pause has an until, it holds up to and including that day: from the week after it the sport is yours to decide again, so plan how it comes back, in steps the weeks allow. The application holds a paused sport to what is held and a maintained one to where it is now for the days it covers, and tells the athlete when a sport they asked to build does not rise. A sport that is not in roadmap.focus is yours to decide from their events and record.",
   "doses: for each event with priority A or B, say what it asks of this athlete in the modality it is done in (an event done in more than one, which its legs list, gets a dose for each), as a minimum (the least it is reasonable to arrive prepared with) and a recommended level, each as longestSessionMinutes (the longest single session), peakWeekMinutes (the busiest week before the event) and sessionsPerWeek (in that week), whichever of these apply, with basis and a sentence or two of why in plain words for the athlete. An event that has a course in roadmap.events carries its lengths and where each comes from, or says it is not known, in which case you do not assume one; how long it takes this athlete is unknown unless expectedMinutes is given. Give no verdict on whether the athlete can do the event. The application measures the weeks against your doses and tells the athlete where they fall short; the weeks are not worked out from them, so set the phases by what you judge this athlete can fit and not to make the doses come out.",
   "An event with buildTo in roadmap.events is one the athlete has chosen to be built towards your minimum or your recommended dose for it: set the weeks before it so that they reach that level as far as the athlete's time and what they have told you allow, and say in the tradeoffs where they cannot and why. roadmap.earlierDoses are the doses you gave before: keep each unless the athlete's record or words have changed, and when you change one say why in it.",
-  "roadmap.history is what they have done in each modality over the last year, week by week, and their best week and best four weeks in a row in their whole record (measured). roadmap.recentWeeksMinutes says where they are now; history says what they have done before and let go, which is not the same as never having done it. Read each modality's recent weeks against its history, and say in the objectives and assumptions what you took from it.",
+  "roadmap.history is what they have done in each modality over the last year, week by week, and their best week and best four weeks in a row in their whole record (measured). roadmap.recentWeeksMinutes says where they are now; history says what they have done before and let go, which is not the same as never having done it. Read each modality's recent weeks against its history, and say in the objectives and assumptions what you took from it. roadmap.interruption, when present, says the weeks just gone were a stretch they did not train: the weeks of it, the week before it (measured) and the week the weeks ahead start from (assumed); say in the assumptions where you start and why.",
   `roadmap.${PROGRESS_PROMPT} ${WATCH_EFFORT_PROMPT}`,
   `roadmap.${PROGRAM_PROMPT}`,
   SWIM_PROMPT,
@@ -82,7 +83,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
   const { facts } = input;
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
   const last = [...facts.events].filter((event) => event.priority !== "C").sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-  const baseline = baselineFrom(facts.recent);
+  const baseline = baselineFrom(recentAsRead(facts.recent, facts.returning));
   return {
     kind: "roadmap",
     training: {
@@ -95,6 +96,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
           ...(event.minutes !== undefined ? { expectedMinutes: event.minutes, expectedMinutesFrom: event.minutesBasis ?? "assumed" } : {}),
         })),
         recentWeeksMinutes: { basis: "measured", weeks: facts.recent.map((week) => Object.fromEntries(MODALITIES.map((key) => [key, week[key] ?? 0]))), typicalWeekMinutes: baseline.total },
+        ...(facts.returning ? { interruption: interruptionForBrief(facts.returning) } : {}),
         weeklyTime: { ...(input.weeklyTime.stated ? { limitMinutes: input.weeklyTime.minutes, basis: "stated" } : { limit: "none set" }), ...(input.weeklyTime.bestFourWeeksInARowMinutes !== undefined ? { bestFourWeeksInARowMinutes: input.weeklyTime.bestFourWeeksInARowMinutes, bestFourWeeksInARowBasis: "measured" } : {}) },
         ...(facts.held && Object.values(facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: { minutesPerWeek: facts.held } } : {}),
         ...(facts.externalPrograms && facts.externalPrograms.length > 0 ? { externalPrograms: facts.externalPrograms.map(({ modality, days, minutesPerWeek, basis }) => ({ modality, ...(days ? { days } : {}), ...(minutesPerWeek !== undefined ? { minutesPerWeek } : {}), volumeBasis: basis })) } : {}),

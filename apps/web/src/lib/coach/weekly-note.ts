@@ -3,6 +3,7 @@ import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
 import type { SyncTry } from "./garmin-health";
 import { EFFORT_RATINGS_PROMPT, type EffortRatings } from "./effort-ratings";
+import { interruptionForBrief } from "./interruption";
 import type { LayoutVsLived } from "./layout-lived";
 import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, type AheadOfPlan, type LivedAccount } from "./lived-vs-roadmap";
 import { PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
@@ -27,6 +28,7 @@ export const WEEKLY_NOTE_SYSTEM = [
   "brief.training.weekly.aheadOfPlan, when present, is measured: in each of the last weeks complete weeks, all building weeks, the athlete's minutes in each modality listed were above the plan's, with the plan's minutes and theirs as means a week; rule says how the application decides it, and that it is a convention. A modality whose efficiency has fallen is not listed. More than the plan is what they took on and is no evidence that they are ahead: how they responded is in efficiency and the lifts. The application does not raise the weeks ahead for it: they only fall to what the athlete can do, so what they do above the plan earns nothing until you propose it. Say it in the summary in one clause, as what they did against the plan, with no verdict on how they are. Unless the weeks ahead hold less of that modality for a reason the plan states (an easier week, a taper, an event, a limit they gave, a day they cannot train), put in change a proposal to raise the weeks ahead for it towards what they now do, naming the modality and saying that it rests on the minutes they have taken on and, when efficiency is rising or within noise, on that: the athlete decides, and the application holds the rise to the cited limits. When answeredChanges shows they declined such a change and what they did since is no new reason, leave it.",
   "How they responded decides what the plan does with what they did. When the plan was met or exceeded and a modality's efficiency is falling, or its lifts are, say the figures in one clause and ask one question about what else changed in those weeks, such as heat, illness, travel, a heavy week elsewhere or how they feel; propose easing that modality only when what they told you or did since argues for it, and raise nothing in it. When efficiency is rising beyond noise and the plan was met, the weeks stay as they are: a better response is a reason to keep going, not to add. A week they did less than the plan with efficiency rising is kept and not made up. With no reading, or one within noise, the minutes are all there is to go on, and you say so when you propose anything from them.",
   `brief.training.weekly.${PROGRAM_PROMPT}`,
+  "brief.training.weekly.interruption, when present, says the weeks just gone were weeks they did not train, the week before them (measured) and the week the weeks ahead start from (assumed): say so in a clause, and do not read the weeks they did not train as a verdict.",
   SWIM_PROMPT,
   "What the record shows beyond minutes, in the lifts, the program, the watch's effort and the swims, goes in the note only if it clearly moved and there are words left after the rest; leave out what did not move, a pace with nothing to compare it to, what the watch cannot say and a figure that is the same as before. Advice about a training max or a test goes in suggestion, which is not applied, and only when you have no load to hold.",
   "The record says what happened and never why. Do not infer illness, tiredness, motivation or recovery from minutes. Ask only to resolve an uncertainty whose answer could change a specific current or upcoming planning decision: the work, its dose, timing, feasibility or safety. Before including a question, identify that decision and check that the record and conversation do not already answer it. A gap, even one marked forNextEvent, is a clue, not an instruction to ask. Do not audit attendance, ask about every underfilled modality, chase minor minute differences or question work the athlete excluded from planning. A one-off missed session with no remaining consequence needs no explanation. Prioritize consequential repeated patterns and information needed to plan the next sessions. Ask zero questions when nothing material is missing; never fill a quota. brief.training.weekly.runs, when present, identifies externally programmed runs and those already described in told. Ask for a particular upcoming run only if its unknown content affects a ride or brick you need to place around it, naming the day and date. Do not ask for a whole calendar or information already available.",
@@ -93,6 +95,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         lived: livedForBrief(lived),
         ...(input.ahead ? { aheadOfPlan: { weeks: input.ahead.weeks, since: input.ahead.since, modalities: input.ahead.modalities, basis: "measured", rule: `each week above the plan by at least ${Math.round(AHEAD_SHARE * 100)}% and ${AHEAD_MIN_MINUTES} minutes, in ${AHEAD_WEEKS} building weeks in a row: a convention with no source` } } : {}),
         ...(input.read ? { read: input.read } : {}),
+        ...(head.facts.returning ? { interruption: interruptionForBrief(head.facts.returning) } : {}),
         ...(input.layout ? { layout: input.layout } : {}),
         ...(input.answered && input.answered.length > 0 ? { answeredChanges: input.answered } : {}),
         ...(input.conversation ? { conversation: input.conversation } : {}),
@@ -123,6 +126,8 @@ export type WeeklyNote = { summary: string; questions: string[]; suggestion: str
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec";
+/** The units whose payload fields name them, and which a number is then held to. */
+type Unit = "kg" | "km";
 /** Dates are left out of a count of numbers: the day of a date is not a measure, and a payload full of dates would match any day a note cites as a kilo. */
 const withoutDates = (text: string) =>
   text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ").replace(/\b\d{2}-\d{2}\b/g, " ").replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})[a-z]*\\b|\\b(?:${MONTHS})[a-z]*\\s+\\d{1,2}\\b`, "gi"), " ");
@@ -130,21 +135,29 @@ const withoutDates = (text: string) =>
 /**
  * The numbers a note states that are nowhere in what the coach was given, dates aside. A figure the coach worked out from two it was given shows here too, so this is a list to look at
  * and not a verdict: a number that is in the payload cannot have been invented by the note, though it may be the wrong one, and one that is not has to be explained by a sum.
+ * A number the note gives in kilograms or kilometres is also listed, as "40 kg", when the payload has the number but not in those units: its keys and its text say which they are (`topKg`, `distanceKm`, "100 kg"),
+ * where minutes, shares and periods are held under keys that do not, and are matched by the number alone.
  */
 export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: string | null }, payload: string): string[] {
   // Text is read as a person writes: 3,600 is three thousand six hundred and 4,2 is four and two tenths.
   const THOUSANDS = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
-  const numbers = (text: string) => withoutDates(text).match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?/g)?.map((value) => String(Number(THOUSANDS.test(value) ? value.replaceAll(",", "") : value.replace(",", ".")))) ?? [];
+  const normal = (value: string) => String(Number(THOUSANDS.test(value) ? value.replaceAll(",", "") : value.replace(",", ".")));
+  const NUMBER = /(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)(?:\s*(kg|km)\b)?/gi;
+  const numbers = (text: string): { value: string; unit?: Unit }[] => [...withoutDates(text).matchAll(NUMBER)].map((match) => ({ value: normal(match[1]!), ...(match[2] ? { unit: match[2].toLowerCase() as Unit } : {}) }));
   // The payload is JSON, where a comma only separates two values: its numbers are the numbers it holds, and only the text inside it is read as a person writes. A payload that is not JSON is read as text.
   const given = new Set<string>();
-  const collect = (value: unknown): void => {
-    if (typeof value === "number") { if (Number.isFinite(value)) { given.add(String(value)); given.add(String(Math.abs(value))); } }
-    else if (typeof value === "string") numbers(value).forEach((entry) => given.add(entry));
-    else if (Array.isArray(value)) value.forEach(collect);
-    else if (isRow(value)) Object.values(value).forEach(collect);
+  const inUnit: Record<Unit, Set<string>> = { kg: new Set(), km: new Set() };
+  const addNumber = (value: string, unit?: Unit) => { given.add(value); if (unit) inUnit[unit].add(value); };
+  const collect = (value: unknown, key = ""): void => {
+    const unit = (["kg", "km"] as const).find((candidate) => key.toLowerCase().includes(candidate));
+    if (typeof value === "number") { if (Number.isFinite(value)) { addNumber(String(value), unit); addNumber(String(Math.abs(value)), unit); } }
+    else if (typeof value === "string") numbers(value).forEach((entry) => addNumber(entry.value, entry.unit ?? unit));
+    else if (Array.isArray(value)) value.forEach((entry) => collect(entry, key));
+    else if (isRow(value)) Object.entries(value).forEach(([name, entry]) => collect(entry, name));
   };
-  try { collect(JSON.parse(payload)); } catch { numbers(payload).forEach((entry) => given.add(entry)); }
-  return [...new Set([note.summary, ...note.questions, note.suggestion ?? "", note.change ?? ""].flatMap(numbers).filter((value) => !given.has(value)))];
+  try { collect(JSON.parse(payload)); } catch { numbers(payload).forEach((entry) => addNumber(entry.value, entry.unit)); }
+  const stated = [note.summary, ...note.questions, note.suggestion ?? "", note.change ?? ""].flatMap(numbers);
+  return [...new Set(stated.flatMap(({ value, unit }) => (!given.has(value) ? [value] : unit && !inUnit[unit].has(value) ? [`${value} ${unit}`] : [])))];
 }
 
 /** The note as written; one that is not what was asked for is reported and not repaired. */

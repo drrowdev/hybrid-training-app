@@ -3,6 +3,7 @@ import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { AheadWeekInput } from "@/components/coach/coach-view";
 import { headOf, patchRoadmap, reviseRoadmap, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
+import { noteWritable, seasonOver, weekAheadStart } from "./note-start";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
@@ -182,12 +183,6 @@ export function aheadOf(head: Revision, now: Revision, first: string, last: stri
 }
 
 /**
- * A note can be written of the season once its first week is over, and until then the season is as current as it gets: a reply is worked out against its own weeks, from where it starts.
- * Once a week of it has gone by, the week's note carries the season forward first, and a reply is not worked out against a season that is behind.
- */
-const noteWritable = (head: Revision, today: string): boolean => addDaysToYmd(head.facts.start, 6) <= today;
-
-/**
  * What it comes to for the season when the athlete has told the coach these things: each one is checked in code and taken or refused with a reason, the plan is worked out again from what
  * is taken, and the roadmap gets its next revision or says why it cannot. A change to the events is not one the weeks can be worked out for: the coach draws the season again, and with that
  * (`redraw`) it gets its next revision, held to the same checks, and without it the reading says it still needs one. Pure: nothing is kept. Reading and applying are the same working, so that what is
@@ -224,7 +219,9 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const blocked = (reason: string, warnings: string[] = []): Considered => ({ basis, taken, refused, effect: "blocked", blocked: reason, warnings, told, revised: null, ahead: [], ...undrawn() });
   // A season that is a week behind is carried forward by the week's note, not by a reply: what a reply changes is then what the athlete told the coach and nothing else.
   if (noteWritable(head, today)) return blocked(WEEK_GONE_BY);
-  const options = { asOf: today, externalRuns, start: head.facts.start };
+  // A season that is over has no weeks to carry forward: what is told is worked out from the weeks ahead, which start where a note would start them.
+  const over = seasonOver(head, today);
+  const options = { asOf: today, externalRuns, start: over ? weekAheadStart(today) : head.facts.start };
   // Who sets their runs is part of what they told: a tell that gives or takes it away changes how the weeks are worked out.
   const externalRunsAfter = isExternallyProgrammed(told, "run");
   const before = skeletonOf(raw, intake, options);
@@ -236,10 +233,11 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
     throw error;
   }
   if (!before || !after) return blocked(NOT_ENOUGH_TRAINING);
-  const warnings = [...warningsOf(compareSkeletons(before.skeleton, after.skeleton)), ...stillSwimming(taken, raw)];
+  if (after.ended) return blocked(NO_EVENT);
+  const warnings = [...(before.ended ? [] : warningsOf(compareSkeletons(before.skeleton, after.skeleton))), ...stillSwimming(taken, raw)];
   const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn(), effects };
 
-  const change = roadmapChangeOf(after, head.id, today, { externalRuns: externalRunsAfter, facts: (facts) => toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
+  const change = roadmapChangeOf(after, head.id, today, { externalRuns: externalRunsAfter, facts: (facts) => toldFacts(head.facts, roadmapFactsOf(before.ended ? after : before, { externalRuns }), facts) });
   const patched = patchRoadmap(roadmap.roadmap, change);
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;

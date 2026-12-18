@@ -7,6 +7,7 @@ import { AS_OF, hyroxRedraw, intake, intakeOf, moveHyrox, raw, roadmap, unusable
 import { readDoses, type EventDose } from "./roadmap-candidate";
 import { PROPOSAL_TASK_ADDENDUM } from "./roadmap-ask";
 import { redrawSeason } from "./season-redraw";
+import { DOSES_STAY } from "./season-proposal";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
 import type { Ask } from "./week-run";
@@ -35,6 +36,8 @@ describe("drawing the season again for events that changed", () => {
     const call = ask.mock.calls[0]![0];
     expect(call.task).toContain("from 2027-01-18 to 2027-06-06");
     expect(call.task).toContain(PROPOSAL_TASK_ADDENDUM);
+    // A redraw keeps the doses it writes, so it is not told to leave them out.
+    expect(call.task).not.toContain(DOSES_STAY);
     // What the athlete reads of the change names a week only within the next six, and says what a later stretch is for.
     expect(PROPOSAL_TASK_ADDENDUM).toMatch(/Name a week, or give a figure for one, only within the next six weeks from today; for anything later say what that stretch is for and nothing of a particular week in it/);
     const sent = sentTo(ask);

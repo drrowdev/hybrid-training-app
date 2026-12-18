@@ -11,6 +11,7 @@ import { MODALITIES } from "./progression-eval";
 import type { ModalityProgress } from "./modality-progress";
 import { addDaysToYmd } from "../dates";
 import { seedCatalog } from "./seed-catalog";
+import { weekToRows } from "./coach-program";
 import { activeInjuriesOf, avoidFromInjuries } from "./injuries";
 import { weekLayout, weekLayoutFixture } from "@/app/dev/coach-preview/fixtures";
 
@@ -328,6 +329,36 @@ describe("what a layout is warned of", () => {
     expect(warned(days(55))).toEqual([]);
     expect(warned(days(56))).toHaveLength(1);
     shows(warned(days(56))[0], 331, 300);
+  });
+
+  describe("of the season's longest ride in the week", () => {
+    const rides = (minutes: number) => week({ Sat: [], Sun: [session("bike", minutes, "easy")] });
+    const long = (days: Record<string, unknown[]>, over: Partial<LayoutFacts> = {}) => warned(days, { planned: { ...planned, bike: 130 }, longRide: 120, ...over }).filter((line) => /ride/.test(line));
+
+    it("says when it is under four fifths of the season's, with both figures, and nothing at or over", () => {
+      expect(long(rides(96))).toEqual([]);
+      expect(long(rides(120))).toEqual([]);
+      const short = long(rides(95));
+      expect(short).toHaveLength(1);
+      shows(short[0], 95, 120);
+      // A week with no ride at all is said so.
+      const none = long(week());
+      expect(none).toHaveLength(1);
+      shows(none[0], "no ride", 120);
+    });
+
+    it("is read against the season's figure and not a fixed one, and says nothing when the season has no long ride in the week", () => {
+      expect(long(rides(95), { longRide: 100 })).toEqual([]);
+      expect(long(rides(95), { longRide: 150 })).toHaveLength(1);
+      expect(long(week(), { longRide: undefined })).toEqual([]);
+    });
+
+    it("is not said of a week that has begun, which may have had its ride, or of rides someone else sets", () => {
+      const begun = week({ Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [session("bike", 60, "easy")] });
+      expect(long(begun, { today: "2027-01-21" })).toEqual([]);
+      expect(long(begun)).toHaveLength(1);
+      expect(long(week(), { externalPrograms: [{ modality: "bike", days: ["Sun"], minutesPerWeek: 120, basis: "stated" }] })).toEqual([]);
+    });
   });
   it("says it again from the middle of the week, against what is left of the plan's total and not the whole of it", () => {
     const ahead = week({ Mon: [], Tue: [], Wed: [], Thu: [session("strength", 65)], Fri: [session("run", 45, "hard")], Sat: [session("swim", 40, "easy")] });
@@ -658,6 +689,24 @@ describe("what the coach is given of the week", () => {
     expect(midweek.firstDay).toBe("Wed");
   });
 
+  it("tells the coach the longest ride the season has in the week and what its phase is for and keeps, only when the season has them", () => {
+    const phase = head.intents.find((entry) => entry.from <= WEEK && WEEK <= entry.until)!;
+    const plain = trainingOf(weekLayoutBrief(input));
+    expect(plain.plan).not.toHaveProperty("longRideMinutes");
+    expect(plain.season).toEqual({ phase: phase.role, aim: phase.objective });
+    const planned = {
+      ...head,
+      skeleton: { ...head.skeleton, weeks: head.skeleton.weeks.map((entry, index) => (index <= 1 ? { ...entry, longRide: 95 + index * 10 } : entry)) },
+      intents: head.intents.map((entry) => (entry.id === phase.id ? { ...entry, protect: ["strength" as const] } : entry)),
+    };
+    const week = trainingOf(weekLayoutBrief({ ...input, head: planned }));
+    expect(week.plan).toMatchObject({ longRideMinutes: 95 });
+    expect(week.season).toEqual({ phase: phase.role, aim: phase.objective, protects: ["strength"] });
+    expect((week.ahead as { longRideMinutes?: number }[])[0]).toMatchObject({ longRideMinutes: 105 });
+    // A season with no phase for the week, as one built by code has none, has nothing of its aim to say.
+    expect(trainingOf(weekLayoutBrief({ ...input, head: { ...head, intents: [] } }))).not.toHaveProperty("season");
+  });
+
   it("says by day what the athlete cannot train, what a session may take and the time they have, and only when there is something to say", () => {
     const plain = trainingOf(weekLayoutBrief(input));
     for (const key of ["cannot", "sessionLimits", "statedWeeklyMinutes", "held", "runs", "program", "programDays", "soFar", "lastWeek", "conversation"]) expect(plain, key).not.toHaveProperty(key);
@@ -804,14 +853,14 @@ describe("what the coach is given of the week", () => {
 
   it("asks for what each session is: exercises for strength and HYROX, one cardio part for a ride, lines of what to do for the rest, none for one someone else sets, and loads from the record in kilograms and never a percentage", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A strength or HYROX session has parts, at most 14 and at most 30 movements in its circuits/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A ride has one part and nothing else: a cardio part on a catalog movement whose modality is cycling/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A swim, a mobility session and a run of yours have steps: 1 to 8 short lines/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A ride or a run of yours has one part and nothing else: a cardio part on a catalog movement whose modality is cycling for a ride and running for a run/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/A swim and a mobility session have steps: 1 to 8 short lines/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A held session has neither parts nor steps/);
     expect(WEEK_LAYOUT_SYSTEM).toContain(PARTS_RULE_WITH_SPECIALISTS[1]);
     expect(WEEK_LAYOUT_SYSTEM).toContain(PARTS_RULE_WITH_SPECIALISTS[2]);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/slugs from the catalog field/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/Work a load in kilograms out from lastDone, rounded to 2\.5 kg, and give RIR for bodyweight, light or unlogged movements; never a percentage\. A movement with no entry in lastDone, or no lastDone at all, has no load in kilograms/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/"parts": \[part\] \(a strength or HYROX session, or a ride, that is not held\), "steps": \[string\] \(a swim, a mobility session or a run that is not held\)/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/"parts": \[part\] \(a strength or HYROX session, a ride or a run, that is not held\), "steps": \[string\] \(a swim or a mobility session that is not held\)/);
   });
 });
 
@@ -874,13 +923,13 @@ describe("what each session of a layout is", () => {
       expect(checked(parts("cooldown")).ok).toBe(false);
     });
 
-    it("refuses a strength or HYROX session with no exercises, and a swim, mobility session or run with no steps, and a ride with neither a cardio part nor steps, naming the day and the session", () => {
+    it("refuses a strength or HYROX session with no exercises, a swim or mobility session with no steps, and a ride or a run with neither a cardio part nor steps, naming the day and the session", () => {
       expect(refused({ ...lined(), Mon: [session("strength", 60)] })).toEqual(["Mon session 1: no exercises."]);
       expect(refused({ ...lined(), Mon: [{ ...session("hyrox", 60), parts: [] }] })).toEqual(["Mon session 1: no exercises."]);
-      for (const kind of ["swim", "mobility", "run"]) {
+      for (const kind of ["swim", "mobility"]) {
         expect(refused({ ...lined(), Sun: [session(kind, 40, "easy")] }), kind).toEqual(["Sun session 1: no steps."]);
       }
-      expect(refused({ ...lined(), Sun: [session("bike", 40, "easy")] })).toEqual(["Sun session 1: no cardio part or steps."]);
+      for (const kind of ["bike", "run"]) expect(refused({ ...lined(), Sun: [session(kind, 40, "easy")] }), kind).toEqual(["Sun session 1: no cardio part or steps."]);
       expect(checked({ ...lined(), Sun: [{ ...session("mobility", 20, "easy"), steps: ["only one"] }] }).ok).toBe(true);
     });
 
@@ -917,11 +966,11 @@ describe("what each session of a layout is", () => {
         expect(refused(rideOn([{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [] }]))).toEqual(["Sat session 1: part 1 is not in the form asked for: intervals is not a list of 1 to 20."]);
       });
 
-      it("is read as it was when it is written as steps, and a swim or a run is still held to steps", () => {
+      it("is read as it was when it is written as steps, and a swim is still held to steps", () => {
         const result = ok({ ...lined(week({ Sat: [] })), Sat: [{ ...session("bike", 90, "easy"), steps: ["90 min easy"] }] });
         expect(result.layout.days.Sat[0]).toMatchObject({ steps: ["90 min easy"] });
         expect(result.layout.days.Sat[0]).not.toHaveProperty("parts");
-        expect(refused({ ...lined(), Sun: [{ ...session("run", 40, "easy"), steps: ["40 min easy"], parts: [ride(40, { slug: "run-easy-z2" })] }] })).toEqual(["Sun session 1: a run session has parts, and what to do goes in steps."]);
+        expect(refused({ ...lined(), Sun: [{ ...session("swim", 40, "easy"), steps: ["40 min easy"], parts: [ride(40, { slug: "swim-easy" })] }] })).toEqual(["Sun session 1: a swim session has parts, and what to do goes in steps."]);
       });
 
       it("holds to what the athlete said they cannot do, on the day it holds for (DC-K4)", () => {
@@ -938,7 +987,7 @@ describe("what each session of a layout is", () => {
       expect(refused({ ...lined(), Sun: [{ ...session("swim", 40, "easy"), steps: ["a", "b"], parts: [bench()] }] })).toEqual(["Sun session 1: a swim session has parts, and what to do goes in steps."]);
     });
 
-    it("keeps no detail on a session someone else sets, whatever the coach wrote for it, and holds a run of the coach's to steps when it is not honoured as held", () => {
+    it("keeps no detail on a session someone else sets, whatever the coach wrote for it, and holds a run of the coach's to a cardio part or steps when it is not honoured as held", () => {
       const runs = (day: string) => ({ ...lined(week({ Wed: [], Fri: [] })), [day]: [{ ...session("run", 45), held: true, steps: ["not seen", "by the coach"] }] });
       const external = { externalRuns: true, runDays: ["Wed", "Fri"] as const };
       expect(ok(runs("Wed"), external).layout.days.Wed).toEqual([{ modality: "run", title: "run session", minutes: 45, intensity: "moderate", held: true }]);
@@ -946,7 +995,62 @@ describe("what each session of a layout is", () => {
       expect(ok(runs("Wed")).layout.days.Wed[0]).toEqual({ modality: "run", title: "run session", minutes: 45, intensity: "moderate", steps: ["not seen", "by the coach"] });
       const withoutSteps = { ...lined(week({ Wed: [], Fri: [] })), Wed: [{ ...session("run", 45), held: true }] };
       expect(ok(withoutSteps, external).layout.days.Wed[0]).toMatchObject({ held: true });
-      expect(refused(withoutSteps)).toEqual(["Wed session 1: no steps."]);
+      expect(refused(withoutSteps)).toEqual(["Wed session 1: no cardio part or steps."]);
+    });
+
+    describe("a run of the coach's", () => {
+      const run = (minutes: number, over: Record<string, unknown> = {}) => ({ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: minutes * 60 }], ...over });
+      const runOn = (parts: unknown[], over: Record<string, unknown> = {}) => ({ ...lined(week({ Sun: [] })), Sun: [{ ...session("run", 45, "easy"), parts, ...over }] });
+
+      it("is one cardio part on a running movement, like a ride, so that the app can run it", () => {
+        const result = ok(runOn([run(45)]));
+        expect(result.layout.days.Sun[0]).toMatchObject({ modality: "run", parts: [{ kind: "cardio", slug: "run-easy-z2" }] });
+        expect(result.layout.days.Sun[0]).not.toHaveProperty("steps");
+        // Written to the program, it is a workout and is not left out for having no parts.
+        const written = weekToRows(result.layout, { today: "2027-01-18", catalog: seedCatalog(), weekIndex: 0 });
+        expect(written.rows.map((row) => row.title)).toContain("run session");
+        expect(written.skipped.filter((entry) => entry.modality === "run" && entry.date === "2027-01-24")).toEqual([]);
+      });
+
+      it("is refused when it is more than one part, a movement that is not running, or has steps as well, and says what a run is", () => {
+        const what = ["Sun session 1: a run is one cardio part on a running movement."];
+        expect(refused(runOn([run(20), run(25)]))).toEqual(what);
+        expect(refused(runOn([run(45, { slug: "bike-outdoor-easy" })]))).toEqual(what);
+        expect(refused(runOn([bench()]))).toEqual(what);
+        expect(refused(runOn([run(45)], { steps: ["45 min easy"] }))).toEqual(["Sun session 1: a run has its detail in one part, and no steps."]);
+      });
+
+      it("is held to what the athlete cannot do on its day, as a ride is, and one written as steps is read as it was", () => {
+        expect(refused(runOn([run(45)]), { unavailable: [{ from: "2027-01-24", until: "2027-01-24", modality: "run" }] })).toEqual(["Sun session 1: a run session on a day the athlete said they cannot do it."]);
+        expect(ok({ ...lined(week({ Sun: [] })), Sun: [{ ...session("run", 45, "easy"), steps: ["45 min easy"] }] }).layout.days.Sun[0]).toMatchObject({ steps: ["45 min easy"] });
+      });
+
+      it("is counted as a hard session when its own intervals are hard, whatever the label, and the athlete is told so", () => {
+        const intervals = [{ label: "Warm-up", effort: "easy", seconds: 900 }, { label: "Reps", effort: "hard", seconds: 600 }, { label: "Cool-down", effort: "easy", seconds: 600 }];
+        const labelled = (label: string) => ok(runOn([run(35, { intensity: "threshold", intervals })], { minutes: 35, intensity: label }));
+        for (const label of ["easy", "moderate"]) {
+          const result = labelled(label);
+          expect(result.layout.days.Sun[0]!.intensity, label).toBe("hard");
+          expect(result.warnings.some((line) => /Sunday's run has hard work in its intervals/.test(line)), label).toBe(true);
+        }
+        // A label that is already hard is said nothing of, and an easy run is not lifted.
+        expect(labelled("hard").warnings.some((line) => /hard work in its intervals/.test(line))).toBe(false);
+        const easy = ok(runOn([run(45)]));
+        expect(easy.layout.days.Sun[0]!.intensity).toBe("easy");
+        expect(easy.warnings.some((line) => /hard work/.test(line))).toBe(false);
+        // The spacing is read with what the run is: it is a hard day beside a hard Saturday.
+        const beside = ok({ ...lined(week({ Sun: [], Sat: [session("strength", 60, "hard")] })), Sun: [{ ...session("run", 35, "easy"), parts: [run(35, { intensity: "vo2", intervals })] }] });
+        expect(beside.warnings.some((line) => /Saturday and Sunday are both hard days/.test(line))).toBe(true);
+      });
+    });
+
+    it("counts a hard Monday after the hard Sunday that closed last week as back to back, and not one after an easy Sunday or with nothing known of last week", () => {
+      const monday = lined(week({ Mon: [session("strength", 60, "hard")] }));
+      const said = (over: Partial<LayoutFacts>) => ok(monday, over).warnings.some((line) => /hard Sunday that closed last week/.test(line));
+      expect(said({ lastWeekEndedHard: true })).toBe(true);
+      expect(said({ lastWeekEndedHard: false })).toBe(false);
+      expect(said({})).toBe(false);
+      expect(ok(lined(week({ Mon: [session("strength", 60)] })), { lastWeekEndedHard: true }).warnings.some((line) => /closed last week/.test(line))).toBe(false);
     });
 
     it("refuses an exercise that is not in the catalog, one that cannot be built, a percentage, and a part that is not in the form asked for", () => {

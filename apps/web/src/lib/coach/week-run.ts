@@ -36,7 +36,7 @@ export type WeekNoteResult =
   /** There is no week gone by that the roadmap has not already been carried forward for, and no complete week of the plan yet to write of. */
   | { status: "nothing_new" }
   /** Nothing was asked of the model: the athlete has not chosen to share, there is no roadmap, or this week cannot be carried forward as it stands. */
-  | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "carry_forward"; detail: string[] }
+  | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "season_over" | "carry_forward"; detail: string[] }
   /** The model was asked and no note came of it; nothing is kept, so that the same week is carried forward again by the next try. */
   | { status: "failed"; reason: "model" | "not_read"; code: string; costUsd: number };
 
@@ -67,6 +67,8 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const externalRuns = isExternallyProgrammed(state.intake, "run");
   const start = weekAheadStart(today);
   const athlete = athleteSkeleton(raw, state.intake, { asOf: today, start, externalRuns });
+  // No event is left to plan towards: there are no weeks to carry the season forward to, and the next event is for the athlete to tell.
+  if (athlete.ended) return { status: "stopped", reason: "season_over", detail: [] };
   const roadmap = roadmapForNote(state.roadmap.roadmap, today);
   const head = headOf(roadmap);
   const whole = livedAgainstRoadmap(head, athlete.history, today);
@@ -77,7 +79,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const account = covered === null ? whole : withoutWeeksAfter(whole, covered);
   // What they have done above the plan, week after week, which the weeks ahead do not follow of themselves: the coach is told, and may propose raising them. A modality whose response has fallen is not offered: more is not ahead.
   const falling = fallingModalities(athlete.progress);
-  const aboveThePlan = aheadOfPlan(head, athlete.history, covered ?? today, falling);
+  const aboveThePlan = aheadOfPlan(roadmap, athlete.history, covered ?? today, falling);
   // What the weeks ahead start from: the weeks the record covers. The week after the last of them, which it does not, is not read as a week in which they trained little.
   const basis = covered === null ? athlete :   athleteSkeleton(raw, state.intake, { asOf: covered, start, externalRuns });
     const patched = patchRoadmap(roadmap,  roadmapChangeOf(basis, head.id, today, { externalRuns }));

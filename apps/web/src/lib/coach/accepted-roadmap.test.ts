@@ -1171,6 +1171,47 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(rebase(original, { ...facts, start: "2026-12-23" })).toMatchObject({ committed: false, reason: "needs-candidate" });
   });
 
+  it("returns from weeks the athlete did not train and does not cut the season to nothing, however long they were off", () => {
+    const original = first();
+    const typical = (head: ReturnType<typeof headOf>) => head.skeleton.weeks[0]!.total;
+    const firstWeeks: number[] = [];
+    // The two weeks lived as planned stand for the weeks the athlete trained; every week after them is a week of nothing.
+    for (const off of [2, 3, 4, 8, 12]) {
+      const facts = after(original, 2 + off, (index) => (index < 2 ? 1 : 0));
+      const head = headOf(taken(rebase(original, facts)));
+      expect(head.skeleton.weeks.every((week) => week.total > 0), `${off} weeks off`).toBe(true);
+      expect(head.skeleton.weeks[1]!.total, `${off} weeks off`).toBeGreaterThanOrEqual(typical(head));
+      expect(head.facts.recent.slice(-off).every((week) => MODALITIES.every((key) => week[key] === 0)), `${off} weeks off`).toBe(true);
+      firstWeeks.push(typical(head));
+    }
+    // The longer they were off, the lower the week they return from; and a week of the plan is never above what the plan asked.
+    expect(firstWeeks[0]!).toBeGreaterThan(firstWeeks[2]!);
+    expect(firstWeeks[2]!).toBeGreaterThan(firstWeeks[4]!);
+  });
+
+  it("is the weeks the athlete lived that the roadmap and the coach read as they were, and the weeks ahead start from the week they return from", () => {
+    const original = first();
+    const facts = after(original, 7, (index) => (index < 4 ? 1 : 0));
+    const head = headOf(taken(rebase(original, facts)));
+    const lived = facts.recent.slice(-3);
+    expect(head.facts.recent).toEqual(facts.recent);
+    expect(lived.every((week) => MODALITIES.every((key) => week[key] === 0))).toBe(true);
+    const level = head.facts.level!;
+    const levelTotal = MODALITIES.reduce((sum, key) => sum + (level[key] ?? 0), 0);
+    expect(levelTotal).toBeGreaterThan(0);
+    expect(head.skeleton.weeks[0]!.total).toBeLessThanOrEqual(Math.round(levelTotal * RAIL_RISE.fail) + 5);
+  });
+
+  it("goes on committing a roadmap a patch of its facts changes after the weeks off, from the same weeks", () => {
+    const original = first();
+    const facts = after(original, 7, (index) => (index < 4 ? 1 : 0));
+    const carried = taken(rebase(original, facts));
+    const head = headOf(carried);
+    const patched = patchRoadmap(carried, { id: "time", base: head.id, at: facts.start, facts: head.facts, unavailable: [], statedWeeklyMinutes: 3000 });
+    if (!patched.committed) throw new Error(`${patched.reason}: ${patched.detail.join("; ")}`);
+    expect(headOf(patched.roadmap).skeleton.weeks.map((week) => week.total)).toEqual(head.skeleton.weeks.map((week) => week.total));
+  });
+
   it("holds for an athlete it was not written for: six weeks into a plan for a 100 km ride, lived as planned and lived light", () => {
     const start = "2027-01-18";
     const events: TrainingEvent[] = [{ date: "2027-06-12", kind: "ride", priority: "A", name: "100 km", minutes: 330 }];
@@ -1188,13 +1229,14 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     phases.push(phase("taper", week(19), addDaysISO(week(19), 6), { strength: 40, run: 20, bike: 50 }, 70));
     phases.push(phase("taper", week(20), "2027-06-12", { strength: 25, run: 12, bike: 15 }, 30));
     const original = accepted(acceptCandidate({ id: "held-out", phases }, { at: "2027-01-10", facts: factsAt, baseline: buildSkeleton({ start, events, recent, maxWeeklyMinutes: 330 }), statedWeeklyMinutes: 330 })).roadmap;
-    for (const lived of [() => 1, (index: number) => (index === 4 || index === 5 ? 0.4 : 1)]) {
+    for (const lived of [() => 1, (index: number) => (index === 4 || index === 5 ? 0.4 : 1), (index: number) => (index >= 3 ? 0 : 1)]) {
       const done = headOf(original).skeleton.weeks.slice(0, 6).map((entry, index) => Object.fromEntries(MODALITIES.map((key) => [key, Math.round((entry.minutes[key] * lived(index)) / 5) * 5])) as Record<(typeof MODALITIES)[number], number>);
       const next = patchRoadmap(original, { id: "six", base: "r1", at: week(6), facts: { ...factsAt, start: week(6), recent: [...recent, ...done] }, unavailable: [], statedWeeklyMinutes: 330 });
       if (!next.committed) throw new Error(`${next.reason}: ${next.detail.join("; ")}`);
       const head = headOf(next.roadmap);
       expect(head.skeleton.weeks[0]!.weekStart).toBe(week(6));
       expect(Math.max(...head.skeleton.weeks.map((entry) => entry.total))).toBeLessThanOrEqual(330);
+      expect(head.skeleton.weeks.every((entry) => entry.total > 0)).toBe(true);
       expect(head.skeleton.phases.at(-1)!.endDate).toBe("2027-06-12");
     }
   });

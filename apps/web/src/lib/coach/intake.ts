@@ -180,8 +180,13 @@ export const DERIVED_STATEMENT = /^the athlete (can|cannot) /i;
  */
 export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   let ledger: MemoryLedger = [];
-  const add = (topic: string, data: unknown) => {
-    const entry: MemoryEntry = { id: `intake-${ledger.length + 1}`, kind: "statement", topic, source: "athlete", recordedAt: today, standing: true, data };
+  // A fact is recorded on the day the athlete said it when the record has that day, and not on the day it is read: an old report of pain is not one made today.
+  const said = (row: Row | undefined): string | undefined => {
+    const on = row?.["reportedOn"];
+    return typeof on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(on) && on <= today ? on : undefined;
+  };
+  const add = (topic: string, data: unknown, on?: string) => {
+    const entry: MemoryEntry = { id: `intake-${ledger.length + 1}`, kind: "statement", topic, source: "athlete", recordedAt: on ?? today, standing: true, data };
     ledger = appendMemory(ledger, entry);
   };
   const athlete = (intake["athlete"] ?? {}) as Row;
@@ -189,10 +194,10 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
     const birthYear = typeof athlete["birthYear"] === "number" ? athlete["birthYear"] : null;
     const year = Number(today.slice(0, 4));
     // Only an age leaves, never the birth year; without the birthday it is one of two ages, so it is given as both.
-    add("athlete", { ...pick(athlete, ["sex", "heightCm", "trainingYears", "trainingBackground"]), ...(birthYear !== null ? { age: `${year - birthYear - 1} to ${year - birthYear}` } : {}) });
+    add("athlete", { ...pick(athlete, ["sex", "heightCm", "trainingYears", "trainingBackground"]), ...(birthYear !== null ? { age: `${year - birthYear - 1} to ${year - birthYear}` } : {}) }, said(athlete));
   }
   for (const limitation of (intake["limitations"] as Row[] | undefined ?? []).filter(reported)) {
-    add("limitation", { ...pick(limitation, ["status", "aggravators", "tolerated", "mustKeep"]), area: region(limitation["area"]) });
+    add("limitation", { ...pick(limitation, ["status", "aggravators", "tolerated", "mustKeep"]), area: region(limitation["area"]) }, said(limitation));
   }
   // The athlete's own report of whether anything restricts them now, with its date: it is what confirms the limitations are none. It stops confirming once they say they cannot do something that still holds, which they said after it.
   const restrictions = (intake["restrictions"] ?? {}) as Row;
@@ -203,11 +208,14 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   const goals = (intake["goals"] ?? {}) as Row;
   add("goal", pick(goals, ["main", "alsoWants"]));
   for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) add("race", pick(event, ["name", "date", "target", "kind", "priority", "distanceKm", "expectedHours"]));
-  for (const note of notesFromIntake(intake)) add("preference", { text: note.text });
+  for (const note of notesFromIntake(intake)) add("preference", { text: note.text }, said(note));
   for (const limit of sessionLimitsFromIntake(intake, today)) add("preference", { text: `the athlete can fit in ${describeLimit(limit)}` });
-  for (const absence of unavailableFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${describeAbsence(absence)}; the training that falls in it is dropped and not made up` });
-  for (const avoided of avoidFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${avoided.label}${describeWindow(avoided)}; none of it is prescribed` });
-  for (const focus of focusFromIntake(intake)) add("preference", { text: `${describeFocus(focus)}, as told on ${focus.on}` });
+  const rowsOf = (key: string): Row[] => (Array.isArray(intake[key]) ? (intake[key] as unknown[]).filter((entry): entry is Row => typeof entry === "object" && entry !== null && !Array.isArray(entry)) : []);
+  const absenceDays = new Map(rowsOf("unavailable").map((row) => [`${row["modality"] ?? ""}|${row["from"]}|${row["until"]}`, said(row)]));
+  for (const absence of unavailableFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${describeAbsence(absence)}; the training that falls in it is dropped and not made up` }, absenceDays.get(`${absence.modality ?? ""}|${absence.from}|${absence.until}`));
+  const avoidDays = new Map(rowsOf("avoid").map((row) => [row["label"], said(row)]));
+  for (const avoided of avoidFromIntake(intake, today)) add("preference", { text: `the athlete cannot do ${avoided.label}${describeWindow(avoided)}; none of it is prescribed` }, avoidDays.get(avoided.label));
+  for (const focus of focusFromIntake(intake)) add("preference", { text: `${describeFocus(focus)}, as told on ${focus.on}` }, said({ reportedOn: focus.on }));
   for (const program of externalProgramsFromIntake(intake)) {
     add("program_ownership", {
       modality: SPORT[program.modality],
@@ -232,6 +240,6 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   add("swim", swim);
 
   const same = (intake["sameDayTraining"] ?? {}) as Row;
-  if (reported(same)) add("schedule", pick(same, ["swimWithHybridWorkout", "allowsTwoADays", "athleteStatement", "reportedOn"]));
+  if (reported(same)) add("schedule", pick(same, ["swimWithHybridWorkout", "allowsTwoADays", "athleteStatement", "reportedOn"]), said(same));
   return ledger;
 }

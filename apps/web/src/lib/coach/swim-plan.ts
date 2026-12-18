@@ -28,6 +28,14 @@ const rowsOf = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(i
 
 const INTENT: Record<string, Intensity> = { easy: "easy", recovery: "easy", moderate: "moderate", hard: "hard" };
 const EFFORT: Record<string, string> = { easy: "easy", steady: "steady", brisk: "brisk", threshold: "threshold", sprint: "sprint" };
+const EFFORT_INTENSITY: Record<string, Intensity> = { easy: "easy", steady: "moderate", brisk: "moderate", threshold: "hard", sprint: "hard" };
+const INTENSITY_ORDER: readonly Intensity[] = ["easy", "moderate", "hard"];
+
+/** What a swim asks, from the efforts of its main set and not from a label: the hardest of them, and moderate when it has none the plan names. A convention with no source, read the same way as a ride's intervals. */
+export function intensityOfSwim(workout: SwimWorkout): Intensity {
+  const found = workout.sections.filter((section) => section.kind === "main").flatMap((section) => section.items.map((item) => EFFORT_INTENSITY[item.effort])).filter((value): value is Intensity => value !== undefined);
+  return found.length === 0 ? "moderate" : found.reduce((hardest, value) => (INTENSITY_ORDER.indexOf(value) > INTENSITY_ORDER.indexOf(hardest) ? value : hardest));
+}
 
 const isIssued = (value: unknown): value is SwimWorkout =>
   isRow(value) && value["kind"] === "swim_workout" && Array.isArray(value["sections"]) && isRow(value["snapshot"]) && isRow(value["snapshot"]["course"]) && isRow(value["budget"]);
@@ -75,7 +83,7 @@ function swimOf(row: Row, weekStart: string, metresPerMinute: number | null): Pl
   const total = formatSwimDistance(workout.totalLengths, workout.snapshot.course);
   return {
     day, date, title: `${source || swimFocusTitle(workout.focus)} · ${total}`, minutes: minutesOf(workout, metresPerMinute),
-    intensity: INTENT[String(definition["intent"])] ?? "moderate", lines,
+    intensity: INTENT[String(definition["intent"])] ?? intensityOfSwim(workout), lines,
   };
 }
 

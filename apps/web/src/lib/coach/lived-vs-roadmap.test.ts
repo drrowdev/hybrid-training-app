@@ -1,5 +1,7 @@
+import { addDaysISO } from "@hta/domain";
 import { describe, expect, it } from "vitest";
 import type { LoadWeek } from "./load-fusion";
+import type { AcceptedRoadmap } from "./accepted-roadmap";
 import { aheadOfPlan, describeLived, livedAgainstRoadmap } from "./lived-vs-roadmap";
 import type { ModalityMinutes } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
@@ -10,6 +12,8 @@ const week = (weekStart: string, minutes: Partial<ModalityMinutes>, kind = "buil
   return { weekStart, kind, race: false, phase: 0, minutes: full, total: Object.values(full).reduce((sum, value) => sum + value, 0), effort: 0 };
 };
 const roadmap = (weeks: ReturnType<typeof week>[], start = weeks[0]!.weekStart) => ({ facts: { start }, skeleton: { weeks } as unknown as Skeleton }) as Parameters<typeof livedAgainstRoadmap>[0];
+/** A roadmap with the one revision that held `weeks`, made the day it began. */
+const lineage = (weeks: ReturnType<typeof week>[], start = weeks[0]!.weekStart) => ({ revisions: [{ at: start, facts: { start }, skeleton: { weeks } }] }) as unknown as AcceptedRoadmap;
 const loaded = (weekStart: string, byModality: LoadWeek["byModality"]): LoadWeek => ({ weekStart, sessions: 3, minutes: Object.values(byModality).reduce((sum, value) => sum + (value ?? 0), 0), byModality });
 
 describe("what the athlete has done above the plan, week after week", () => {
@@ -18,13 +22,13 @@ describe("what the athlete has done above the plan, week after week", () => {
   const above = { run: 85, bike: 130, strength: 90 };
 
   it("is the modalities above the plan in each of the last three complete weeks, with the plan's minutes a week and theirs as means, and not the one that was at the plan", () => {
-    const found = aheadOfPlan(roadmap(plan), done(above, above, above, above), "2026-11-29");
+    const found = aheadOfPlan(lineage(plan), done(above, above, above, above), "2026-11-29");
     expect(found).toEqual({ weeks: 3, since: "2026-11-09", modalities: [{ modality: "run", planned: 60, did: 85 }, { modality: "bike", planned: 100, did: 130 }] });
   });
 
   it("is changed by one input: a week at the plan, or short of the minutes or of the share, in one modality takes it out", () => {
     const record = (bike: number[]) => done(...bike.map((minutes) => ({ bike: minutes })));
-    const bikes = (...minutes: number[]) => aheadOfPlan(roadmap(plan), record([0, ...minutes]), "2026-11-29")?.modalities.map((entry) => entry.modality) ?? [];
+    const bikes = (...minutes: number[]) => aheadOfPlan(lineage(plan), record([0, ...minutes]), "2026-11-29")?.modalities.map((entry) => entry.modality) ?? [];
     expect(bikes(130, 130, 130)).toEqual(["bike"]);
     expect(bikes(130, 100, 130)).toEqual([]);
     // 15% of 100 minutes is 15, and the least above the plan is 20 minutes: that is what holds a small modality back.
@@ -32,30 +36,48 @@ describe("what the athlete has done above the plan, week after week", () => {
     expect(bikes(120, 130, 130)).toEqual(["bike"]);
     // Where the plan is large it is the share that holds: 15% of 300 minutes is 45.
     const large = ["2026-11-09", "2026-11-16", "2026-11-23"].map((start) => week(start, { swim: 300 }));
-    const swims = (minutes: number) => aheadOfPlan(roadmap(large), [0, 1, 2, 3].map((index) => loaded(["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23"][index]!, { swim: index === 0 ? 0 : minutes })), "2026-11-29");
+    const swims = (minutes: number) => aheadOfPlan(lineage(large), [0, 1, 2, 3].map((index) => loaded(["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23"][index]!, { swim: index === 0 ? 0 : minutes })), "2026-11-29");
     expect(swims(344)).toBeNull();
     expect(swims(345)).toMatchObject({ modalities: [{ modality: "swim", planned: 300, did: 345 }] });
     // A small modality is not ahead by a few minutes.
     const small = [week("2026-11-09", { run: 10 }), week("2026-11-16", { run: 10 }), week("2026-11-23", { run: 10 })];
-    expect(aheadOfPlan(roadmap(small), done({}, { run: 13 }, { run: 13 }, { run: 13 }), "2026-11-29")).toBeNull();
+    expect(aheadOfPlan(lineage(small), done({}, { run: 13 }, { run: 13 }, { run: 13 }), "2026-11-29")).toBeNull();
   });
 
   it("is nothing when the weeks are not enough, one is not over, an easier week breaks the run, or the record has no week", () => {
-    expect(aheadOfPlan(roadmap(plan.slice(0, 2)), done(above, above), "2026-11-29")).toBeNull();
-    expect(aheadOfPlan(roadmap(plan.slice(0, 3)), done(above, above, above), "2026-11-21")).toBeNull();
+    expect(aheadOfPlan(lineage(plan.slice(0, 2)), done(above, above), "2026-11-29")).toBeNull();
+    expect(aheadOfPlan(lineage(plan.slice(0, 3)), done(above, above, above), "2026-11-21")).toBeNull();
     const eased = [plan[0]!, plan[1]!, week("2026-11-16", { run: 60, bike: 100, strength: 90 }, "deload"), plan[3]!];
-    expect(aheadOfPlan(roadmap(eased), done(above, above, above, above), "2026-11-29")).toBeNull();
-    expect(aheadOfPlan(roadmap(plan), [], "2026-11-29")).toBeNull();
+    expect(aheadOfPlan(lineage(eased), done(above, above, above, above), "2026-11-29")).toBeNull();
+    expect(aheadOfPlan(lineage(plan), [], "2026-11-29")).toBeNull();
   });
 
   it("does not count a modality the plan did not hold, whatever they did", () => {
     const withoutBike = plan.map((entry) => week(entry.weekStart, { run: 60, strength: 90 }));
-    expect(aheadOfPlan(roadmap(withoutBike), done(above, above, above, above), "2026-11-29")?.modalities.map((entry) => entry.modality)).toEqual(["run"]);
+    expect(aheadOfPlan(lineage(withoutBike), done(above, above, above, above), "2026-11-29")?.modalities.map((entry) => entry.modality)).toEqual(["run"]);
+  });
+
+  it("is read against what the roadmap held for each week when it was lived, across the weekly reviews that carried it forward from week to week", () => {
+    // Each review keeps only the weeks from the one just gone: no revision holds three complete weeks, as the one at the head after a review never does.
+    const starts = ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23"];
+    const reviewed = {
+      revisions: starts.map((start, index) => ({ at: addDaysISO(start, -1), facts: { start }, skeleton: { weeks: plan.slice(index) } })),
+    } as unknown as AcceptedRoadmap;
+    const head = { revisions: reviewed.revisions.slice(-1) } as unknown as AcceptedRoadmap;
+    const record = done(above, above, above, above);
+    expect(aheadOfPlan(head, record, "2026-11-29")).toBeNull();
+    expect(aheadOfPlan(reviewed, record, "2026-11-29")).toMatchObject({ weeks: 3, since: "2026-11-09", modalities: [{ modality: "run" }, { modality: "bike" }] });
+    // A revision made after a week was lived is not what the athlete was shown then, and does not hold that week to another plan.
+    const late = { revisions: [...lineage(plan).revisions, { at: "2026-12-05", facts: { start: "2026-11-02" }, skeleton: { weeks: plan.map((entry) => week(entry.weekStart, { run: 200, bike: 200, strength: 200 })) } }] } as unknown as AcceptedRoadmap;
+    expect(aheadOfPlan(late, record, "2026-11-29")).toMatchObject({ weeks: 3, modalities: [{ modality: "run", planned: 60 }, { modality: "bike", planned: 100 }] });
+    // Weeks the roadmap did not hold are not weeks of the plan.
+    expect(aheadOfPlan({ revisions: reviewed.revisions.slice(1) } as unknown as AcceptedRoadmap, record, "2026-11-29")).toMatchObject({ since: "2026-11-09" });
+    expect(aheadOfPlan({ revisions: reviewed.revisions.slice(2) } as unknown as AcceptedRoadmap, record, "2026-11-29")).toBeNull();
   });
 
   it("leaves out a modality whose response has fallen, with nothing else changed: more than the plan is not ahead of it (ADR 0104)", () => {
     const record = done(above, above, above, above);
-    const names = (except: ReadonlySet<keyof ModalityMinutes>) => aheadOfPlan(roadmap(plan), record, "2026-11-29", except)?.modalities.map((entry) => entry.modality) ?? [];
+    const names = (except: ReadonlySet<keyof ModalityMinutes>) => aheadOfPlan(lineage(plan), record, "2026-11-29", except)?.modalities.map((entry) => entry.modality) ?? [];
     expect(names(new Set())).toEqual(["run", "bike"]);
     expect(names(new Set(["run"]))).toEqual(["bike"]);
     expect(names(new Set(["bike"]))).toEqual(["run"]);

@@ -1,5 +1,5 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { eventsFromIntake, maxWeeklyMinutesFromIntake, type TrainingEvent } from "./events";
+import { eventsFromIntake, maxWeeklyMinutesFromIntake, plannedEvents, type TrainingEvent } from "./events";
 import { externalRunMinutes, withStatedRunDays } from "./external-runs";
 import { garminSummaryFromExport } from "./garmin-summary";
 import { commitmentsFromIntake, externalProgramsFromIntake, runDaysFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
@@ -21,6 +21,7 @@ import { modalityProgressFromExport, type ModalityProgress } from "./modality-pr
 import { programFactsFromExport, type ProgramFacts } from "./program-facts";
 import { poolToPlanFor, recentSwimsFromExport } from "./swim-facts";
 import { demonstratedPeaks, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
+import { recentAsRead, withInterruptions, type Interruption } from "./interruption";
 
 type Row = Record<string, unknown>;
 
@@ -28,7 +29,11 @@ export type AthleteSkeleton = {
   skeleton: Skeleton;
   events: TrainingEvent[];
   start: string;
+  /** No event they plan for is on or after `start`: there are no weeks ahead to plan, and `skeleton` is the week of the last one. */
+  ended: boolean;
   recent: ModalityMinutes[];
+  /** The stretch of weeks they did not train that ends `recent`, when there is one. */
+  returning: Interruption | null;
   history: LoadWeek[];
   garminSummary: ReturnType<typeof garminSummaryFromExport>;
   /** How each main lift is moving and how hard the watch found the running and riding weeks: what the record shows beyond minutes. */
@@ -72,9 +77,12 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const start = options.start ?? addDaysToYmd(mondayOfYmd(options.asOf), 7);
   const history = fusedWeeklyLoad(raw, 110, rules);
   const recent = recentWeeksByModality(history.slice(-12), options.asOf);
+  // A stretch of weeks they did not train is the week they return from, wherever the record ends: the plan is read from it and `recent` stays what they did.
+  const { trailing: returning } = withInterruptions(recentWeeksByModality(history, options.asOf));
+  const readable = recentAsRead(recent, returning ?? undefined);
   const garminSummary = garminSummaryFromExport(raw, rules);
   const runner = withStatedRunDays(runnerProfileFromExport(raw, options.asOf), runDaysFromIntake(intake));
-  const baseline = baselineFrom(recent);
+  const baseline = baselineFrom(readable);
   const externalPrograms = externalProgramsFromIntake(intake).map((program) => {
     const measured = program.modality === "run" && options.externalRuns ? externalRunMinutes(runner) : baseline[program.modality];
     const minutesPerWeek = program.minutesPerWeek ?? (measured > 0 ? measured : undefined);
@@ -107,16 +115,19 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const sessionLimits = sessionLimitsFromIntake(intake, options.asOf);
   const maxLongRideMinutes = longRideCap(sessionLimits);
   const unavailable = unavailableFromIntake(intake, options.start !== undefined && options.start < options.asOf ? options.start : options.asOf);
+  // Once the last event they plan for is over there are no weeks ahead to plan: the skeleton is then that event's own week, and `ended` says it is not a plan for the weeks after.
+  const last = plannedEvents(events).at(-1);
+  const ended = last !== undefined && last.date < start;
   const planned = buildSkeleton({
-    start, events, recent, demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
+    start: ended ? mondayOfYmd(last.date) : start, events, recent: readable, demonstrated: demonstratedPeaks(history, options.asOf), commitments, held,
     ...(maxWeeklyMinutes ? { maxWeeklyMinutes } : {}), ...(maxLongRideMinutes !== null ? { maxLongRideMinutes } : {}), ...(longRideShare.basis === "measured" ? { longRideShare: longRideShare.share } : {}),
   });
   // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were. What they said they want of a sport then holds the weeks it covers.
   const focus = focusFactsOf(intake);
   const focusUntil = focusUntilOf(intake);
-  const skeleton = withFocus(withAbsences(planned, unavailable, recent, held), { focus, focusUntil }, held);
+  const skeleton = withFocus(withAbsences(planned, unavailable, readable, held), { focus, focusUntil }, held);
   return {
-    skeleton, events, start, recent, history, garminSummary, progress: modalityProgressFromExport(raw, rules), program: programFactsFromExport(raw), runner, commitments, held, externalPrograms, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
+    skeleton, events, start, ended, recent, returning, history, garminSummary, progress: modalityProgressFromExport(raw, rules), program: programFactsFromExport(raw), runner, commitments, held, externalPrograms, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare, focus, focusUntil, swimming,
   };
@@ -133,7 +144,7 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
   const run = options.externalRuns ? built.commitments.run ?? 0 : 0;
   const classes = Math.max(built.held.mobility ?? 0, ...built.recent.slice(-4).map((week) => week.mobility ?? 0));
   return {
-    start: built.start, events: built.events, recent: built.recent, held: { ...built.held, ...(run > 0 ? { run } : {}) }, classes,
+    start: built.start, events: built.events, recent: built.recent, ...(built.returning ? { returning: built.returning } : {}), held: { ...built.held, ...(run > 0 ? { run } : {}) }, classes,
     ...(built.externalPrograms.length > 0 ? { externalPrograms: built.externalPrograms } : {}),
     // Only a time the athlete gave is a limit. What their own best weeks show is for the coach to read, not a ceiling for the plan.
     ...(built.availability.stated ? { maxWeeklyMinutes: built.availability.weeklyMinutes } : {}), ...(limit !== null ? { maxLongRideMinutes: limit } : {}),
@@ -151,6 +162,6 @@ export function roadmapFactsOf(built: AthleteSkeleton, options: { externalRuns?:
 export function roadmapChangeOf(built: AthleteSkeleton, base: string, at: string, options: { externalRuns?: boolean; facts?: (facts: RoadmapFacts) => RoadmapFacts } = {}): RoadmapChange {
   const facts = options.facts ? options.facts(roadmapFactsOf(built, options)) : roadmapFactsOf(built, options);
   const stated = built.availability.stated ? built.availability.weeklyMinutes : undefined;
-  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null, ...(event.triathlon ? [event.triathlon] : []), ...(event.goal ? ["goal"] : []), ...(event.from ? [`from ${event.from}`] : [])]), facts.held, facts.externalPrograms ?? [], facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, facts.swimming ?? null, stated ?? null, built.unavailable, ...(facts.focus ? [facts.focus] : []), ...(facts.focusUntil ? [facts.focusUntil] : [])])}`;
+  const id = `told-${stableId([base, facts.start, facts.events.filter((event) => event.priority !== "C").map((event) => [event.date, event.kind, event.priority, event.buildTo ?? null, ...(event.triathlon ? [event.triathlon] : []), ...(event.goal ? ["goal"] : []), ...(event.from ? [`from ${event.from}`] : [])]), facts.held, facts.externalPrograms ?? [], facts.maxWeeklyMinutes, facts.maxLongRideMinutes ?? null, facts.longRideShare ?? null, facts.swimming ?? null, stated ?? null, built.unavailable, ...(facts.focus ? [facts.focus] : []), ...(facts.focusUntil ? [facts.focusUntil] : []), ...(facts.returning ? [facts.returning] : [])])}`;
   return { id, base, at, facts, unavailable: built.unavailable, ...(stated !== undefined ? { statedWeeklyMinutes: stated } : {}), baseline: built.skeleton };
 }

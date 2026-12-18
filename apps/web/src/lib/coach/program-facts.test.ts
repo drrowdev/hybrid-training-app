@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { liftProgressFromExport } from "./lift-progress";
-import { programFactsFromExport } from "./program-facts";
+import { PROGRAM_PROMPT, programFactsFromExport } from "./program-facts";
 
 type Shape = { type: "Build" | "Deload" | "Test"; sets: string; reps: string; pct: number; after?: string; stepKg?: number };
 const build = (pct: number): Shape => ({ type: "Build", sets: "3", reps: "5", pct });
@@ -243,6 +243,19 @@ describe("the Test week against what his sets show", () => {
     const max = { testLifts: [bench], maxes: [{ id: "m-bench", slug: "bench", kg: 100 }] };
     expect(programFactsFromExport(programExport({ ...max, exportedAt: "2026-10-21T10:00:00Z" }))[0]!.test).toMatchObject({ state: "ahead", week: 2 });
     expect(programFactsFromExport(programExport({ ...max, exportedAt: "2026-11-09T10:00:00Z" }))[0]!.test).toBeNull();
+  });
+});
+
+describe("what the program text tells every brief that carries it", () => {
+  it("does not forbid writing a week to the prompts that ask for one, nor ask about every unlogged lift where the note forbids auditing attendance", async () => {
+    const { ROADMAP_SYSTEM } = await import("./roadmap-ask");
+    const { WEEK_LAYOUT_SYSTEM } = await import("./week-layout");
+    const { WEEKLY_NOTE_SYSTEM } = await import("./weekly-note");
+    for (const system of [ROADMAP_SYSTEM, WEEK_LAYOUT_SYSTEM, WEEKLY_NOTE_SYSTEM]) {
+      expect(system).toContain(PROGRAM_PROMPT);
+    }
+    expect(PROGRAM_PROMPT).not.toMatch(/never write a week|is for him to explain: ask/i);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/Do not audit attendance/);
   });
 });
 

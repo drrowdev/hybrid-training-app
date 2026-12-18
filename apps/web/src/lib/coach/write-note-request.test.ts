@@ -3,6 +3,7 @@ import { headOf, patchRoadmap, phasesFrom } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
 import type { CoachRunView, CoachState } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
+import { CoachProviderError } from "./provider";
 import { ATHLETE_WORDS } from "./conversation";
 import { fakeClient } from "./fake-client";
 import { intake, raw, roadmap } from "./reply-fixtures";
@@ -458,6 +459,21 @@ describe("a change the coach proposes in its note", () => {
     expect(await writeNoteRequest({ ...deps, store: turnsOff })).toEqual({ status: 200, body: { kind: "written", proposal: "none" } });
     expect(calls).toHaveLength(1);
     expect(tables["coach_proposals"]).toHaveLength(0);
+  });
+
+  it("records what a reply that was billed and then not used cost, so that the month's spend holds it, and records nothing for a call that was never billed", async () => {
+    const { deps, tables, store } = await setup();
+    const billedThenCut = (amount: number): NonNullable<NoteRequestDeps["ask"]> => async (_config, _call, providerDeps) => {
+      if (amount > 0) await providerDeps.ledger.addUsd("2027-01-24", amount);
+      throw new CoachProviderError("bad_response", "The reply was empty or cut short.");
+    };
+    expect(await writeNoteRequest({ ...deps, ask: billedThenCut(0.12) })).toEqual({ status: 200, body: { kind: "failed", code: "bad_response" } });
+    expect(tables["coach_runs"]![0]).toMatchObject({ status: "failed", cost_usd: 0.12 });
+    expect(await store.spentInMonth("2027-01-24")).toBeCloseTo(0.12, 4);
+    // The same failure with nothing billed is recorded as it always was.
+    const fresh = await setup();
+    expect(await writeNoteRequest({ ...fresh.deps, ask: billedThenCut(0) })).toEqual({ status: 200, body: { kind: "failed", code: "bad_response" } });
+    expect(fresh.tables["coach_runs"]![0]).toMatchObject({ status: "failed", cost_usd: 0 });
   });
 
   it("does not keep the note over a change the athlete made while it was being written, and asks for no proposal", async () => {

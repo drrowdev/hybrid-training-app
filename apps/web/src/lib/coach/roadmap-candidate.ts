@@ -3,6 +3,7 @@ import { eventIdOf, racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
 import type { Day } from "./plan-eval";
+import { recentAsRead, type Interruption } from "./interruption";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { RAIL_RISE, type RisePolicy } from "./rise";
 import { baselineFrom, heldToRamp, mondayOf, phasesOf, longRideRoom, weeksBetween, withCommitments, type Skeleton, type SkeletonKind, type SkeletonWeek } from "./progression-skeleton";
@@ -92,6 +93,8 @@ export type RoadmapFacts = {
   focusUntil?: FocusUntil;
   /** Swim-distance context uses total workout distance, not continuous distance. */
   swimming?: { recentLongestSessionMetres?: number; goalLongestSessionMetres?: number; poolMetres?: number };
+  /** The stretch of weeks they did not train that ends `recent`, when there is one: the weeks the plan returns from are read from it. `recent` stays what they did. */
+  returning?: Interruption;
   /** The minutes a week of the athlete's own classes and walks that a plan may hold: what they told, or the most of the last four weeks of their record that was one, and none when they have none. A plan programs none of its own, so it never holds more; a plan from before this was kept has no limit. */
   classes?: number;
 };
@@ -270,8 +273,9 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   const external = new Set((facts.externalPrograms ?? []).map((program) => program.modality));
   const cap = facts.maxWeeklyMinutes ?? Infinity;
   const limit = facts.maxLongRideMinutes ?? Infinity;
-  const baseline = baselineFrom(facts.recent);
-  const sequence: ModalityMinutes[] = facts.recent.map(settled);
+  const recent = recentAsRead(facts.recent, facts.returning);
+  const baseline = baselineFrom(recent);
+  const sequence: ModalityMinutes[] = recent.map(settled);
   const reconciled: Reconciliation[] = [];
   const weeks: SkeletonWeek[] = [];
   // The athlete's typical week with what is held in it, as big as their weeks show and only mixed differently.

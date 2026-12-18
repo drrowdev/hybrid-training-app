@@ -23,8 +23,9 @@ export type RunOutcome =
  * Writes this week's note for one athlete from their export, and keeps it. The day is claimed first, so that two requests do not both ask the model, and a claim that comes to nothing is
  * given up. The note and the roadmap it was written with are kept together, so a week is never carried forward without its note. The export must have been read with the athlete's own client.
  */
-export async function runWeekNote(input: { store: CoachStore; raw: Record<string, unknown>; ask: Ask; now?: Date; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: WatchRecord; efforts?: readonly StoredEffort[] }): Promise<RunOutcome> {
+export async function runWeekNote(input: { store: CoachStore; raw: Record<string, unknown>; ask: Ask; now?: Date; answered?: readonly AnsweredChange[]; conversation?: Conversation | null; layouts?: readonly KeptLayout[]; record?: WatchRecord; efforts?: readonly StoredEffort[]; /** What the calls of this run have been billed so far, which a run that failed after being billed is recorded with. */ billed?: () => number }): Promise<RunOutcome> {
   const { store, raw, ask } = input;
+  const billed = () => input.billed?.() ?? 0;
   const state = await store.state();
   if (!state) return { kind: "stopped", reason: "no_state", detail: [] };
   const day = exportDay(raw);
@@ -37,8 +38,8 @@ export async function runWeekNote(input: { store: CoachStore; raw: Record<string
   try {
     result = await writeWeekNote({ raw, state, ask, ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.layouts ? { layouts: input.layouts } : {}), ...(input.record ? { record: input.record } : {}), ...(input.efforts ? { efforts: input.efforts } : {}) });
   } catch {
-    await store.fail(claim.id, "error", 0);
-    return { kind: "failed", code: "error", costUsd: 0 };
+    await store.fail(claim.id, "error", billed());
+    return { kind: "failed", code: "error", costUsd: billed() };
   }
 
   switch (result.status) {
@@ -48,9 +49,12 @@ export async function runWeekNote(input: { store: CoachStore; raw: Record<string
     case "stopped":
       await store.release(claim.id);
       return { kind: "stopped", reason: result.reason, detail: result.detail };
-    case "failed":
-      await store.fail(claim.id, result.code, result.costUsd);
-      return { kind: "failed", code: result.code, costUsd: result.costUsd };
+    case "failed": {
+      // A reply that was billed and then not used (empty, or cut short) cost what it cost.
+      const costUsd = Math.max(result.costUsd, billed());
+      await store.fail(claim.id, result.code, costUsd);
+      return { kind: "failed", code: result.code, costUsd };
+    }
     case "done":
       try {
         // The week was carried forward from the state read above, and the model took a while: keeping it over a change made since would undo that change.

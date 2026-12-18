@@ -271,12 +271,14 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     if (!("draft" in read)) return { ok: false as const, code: "not_read" as const, reasons: read.errors };
     const checked = checkLayout(withSwimPlan(read.draft, swimmingForLayout), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
+      ...(week.longRide !== undefined ? { longRide: week.longRide } : {}),
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
       ...(strengthLoading ? { strengthLoading } : {}),
       ...(explain ? { explain: true } : {}),
       ...(underWay ? { blockLifts: underWay.lifts } : {}),
       ...(practice ? { practice: { sessions: practice.sessions, quality: practice.quality, heldQualityDays } } : {}),
-      ...(externalRuns ? { runDays } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
+      ...(externalRuns ? { runDays, statedRunDays: runScheduleFromIntake(state.intake).map((run) => run.day), toldRunDays: toldRunsInWeek(toldRunsOf(state.intake), weekStart).map((run) => run.day) } : {}), ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
+      ...(lastWeek ? { lastWeekEndedHard: lastWeek.days.find((entry) => entry.day === "Sun")?.layout.some((session) => session.intensity === "hard") === true } : {}),
     });
     return checked.ok ? { ok: true as const, draft: read.draft, checked } : { ok: false as const, code: "refused" as const, reasons: checked.reasons };
   };
