@@ -19,7 +19,8 @@ The three research papers (`hybrid-training-research-{v1,v2,new}.md`) are **raw 
 - **Engine code respects DC-*:** every constraint in `docs/knowledge/hybrid-training-design-constraints.md` that touches the engine has at least one Vitest test in `packages/domain` or `packages/engine` that fails if the constraint is violated. Cite the DC-* identifier in the test description.
 - **Schema discipline (plan §6.8):** before adding a top-level column, answer (a) what removes it? (b) is it observable from outside the engine? If both no, put it in a `definition`/`metadata` JSONB blob. ADR required for any new top-level column.
 - **Single home for derived state (plan §6.9):** every derived value has one canonical function in `packages/domain` or `packages/engine`. UI imports; never re-derives.
-- **RLS on every user-data table:** every table with `user_id` has a `USING (auth.uid() = user_id)` policy. Verified by the multi-user e2e test in `apps/web`.
+- **One user:** the owner is the only user. Do not design, plan or build for a second user (per-user consent, onboarding, sharing, multi-user sync or cron). RLS and auth stay as they are: the Supabase anon key is public, so RLS is what keeps the owner's data private.
+- **RLS on every user-data table:** every table with `user_id` has a `USING (auth.uid() = user_id)` policy. Verified by the multi-user e2e test in `apps/web`, which stays although the app has one user.
 - **Methodology purity (plan §1, owner-confirmed):** zero external program names in catalog, data model, or engine.
 - **Override-and-warn, never silent overrule (DC-K4):** when a user overrides a principle-derived default, the engine records the override and shows a warning. Hard blocks reserved for safety (tendon refractory, active-limitation gates, RLS/auth violations).
 - **Coach policy:** do not hardcode athlete facts, availability, event demands or coaching decisions in code, prompts or validators. Use sourced, dated data or a named, replaceable default, and show an unknown as unknown. Every hard block cites its DC-* and has a rejection test. A coaching-policy change adds a behaviour test that varies one relevant input, and a held-out case it was not tuned against; agreement with the planner's own audit is not acceptance evidence. The app does not pull, store or read sleep, HRV, resting heart rate or stress (migration 0173, DC-P4): recovery is the athlete's call and reaches the coach only in what they tell it; a number with no source is labelled a guess and never described as evidence; a limit that cuts a week in code is a cited bound (`rise.ts`), and a written convention only warns and says so.
@@ -112,7 +113,7 @@ Log meaningful decisions, migrations, acceptance evidence and handoffs, not ever
 
 (Per plan §10 signal-quality criteria.)
 
-- Anything affecting multi-tenancy or RLS — RLS bugs are catastrophic; don't guess.
+- Anything affecting RLS or auth — RLS bugs are catastrophic; don't guess.
 - Scope creep (the answer is almost always "defer to backlog").
 - Library choices that meaningfully affect hosting cost.
 - Any user-data migration (always pause, write the down-migration too).

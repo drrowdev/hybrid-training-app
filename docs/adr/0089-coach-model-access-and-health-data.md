@@ -141,6 +141,16 @@ on `gpt-6-2-sol`, as ADR 0096 says, and every real-model check of the coach so f
 made with it. The owner chose to leave the application on Sol. The `gpt-6-3-astra`
 deployment is not used by it, and nothing of the coach has been checked with 6.3.
 
+Amendment, 17 December 2026: the owner is the application's only user. The module that was
+to record an athlete's agreement and withdrawal in the ledger (`consent.ts`: the grant and
+withdraw functions for health and Garmin consent, `healthMemoryIds` and `recordModelCall`)
+was never called by the application and is removed. Each request keeps the cost of its own
+calls (the `model-call` entries), and the health and Garmin tiers are sent as the owner's own
+choice, which the code applies as `granted: true`. The two consent topics stay in the list of
+internal topics, so an entry under either is never sent to the model. The consequence below
+that asks for a settings surface to grant and withdraw consent is not needed for one user.
+Opening the coach to anyone else is a new ADR, with the assessment named under Consequences.
+
 ## Consequences
 
 - Granting and withdrawing health consent, and recording each call's manifest,
