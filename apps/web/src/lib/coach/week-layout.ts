@@ -11,7 +11,8 @@ import type { LayoutVsLived, ProgramDays, UsualDays, UsualSessions } from "./lay
 import { cleanParts, loadKg, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, movementsOf, PART_NOTE_CHARS, partTexts, readableSlug, readSteps, slugsOfParts, STEP_CHARS } from "./layout-detail";
 import { LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
 import { avoidFromIntake, limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
-import { OWN_WORDS_ARE_DATA, type SpecialistBrief } from "./outbound";
+import type { SpecialistBrief } from "./outbound";
+import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { auditPlan, DOUBLE_MIN_MINUTES } from "./plan-audit";
 import { DAYS, type CoachPlan, type Day, type Intensity, type Modality, type PlanSession } from "./plan-eval";
 import { findingLine, guidelineFindings, guidelineLines, isGuidelineId, MAX_DEPARTURE_CHARS, type Departure, type GuidelineInput, type HistorySession, type RecentFacts } from "./plan-guidelines";

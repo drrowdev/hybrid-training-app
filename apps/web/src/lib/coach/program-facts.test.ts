@@ -264,7 +264,7 @@ describe("what the program text tells every brief that carries it", () => {
     const { WEEKLY_NOTE_SYSTEM } = await import("./weekly-note");
     const { SWIM_PLAN_SYSTEM } = await import("./swim-choice");
     const { SWIM_BLOCK_SYSTEM } = await import("./swim-block");
-    const { OWN_WORDS_ARE_DATA } = await import("./outbound");
+    const { OWN_WORDS_ARE_DATA } = await import("./own-words");
     for (const system of [ROADMAP_SYSTEM, WEEK_LAYOUT_SYSTEM, WEEKLY_NOTE_SYSTEM, SWIM_PLAN_SYSTEM, SWIM_BLOCK_SYSTEM]) expect(system).toContain(OWN_WORDS_ARE_DATA);
   });
 });
