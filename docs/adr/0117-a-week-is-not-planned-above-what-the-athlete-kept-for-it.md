@@ -1,0 +1,25 @@
+# ADR 0117: A week is not planned above what the athlete kept for it
+
+Date: 2026-12-18
+Status: Built and tested offline (focused unit tests, the five-athlete season suite, full Coach suite). The real model is not involved. No migration.
+
+## Why
+
+The GPT-6.3 Astra audit found that the weekly carry-forward could raise the weeks ahead without a proposal the athlete accepted, although the weekly note tells the coach that it does not (ADR 0103: "the application does not raise the weeks ahead for it"). The carry-forward works the proposal out again from the week the athlete last lived, so an athlete who did more than the plan started higher, and the weeks that followed were stepped from there towards the phase's targets. The doc of `rebaseRoadmap` said they climb "no higher than it was going to be"; that held for an athlete who did less and not for one who did more.
+
+The five-athlete season suite (ADR 0116) shows it: on `main`, in every one of the five seasons some week was planned above what the Sunday before had for it, for an athlete who did exactly the plan as much as for one who did more.
+
+## Decision
+
+- **The weeks the athlete kept are a ceiling.** The carry-forward gives the reconciliation the weeks of the revision it carries on from, before absences are taken out of them (`plain`), and no modality of a week, nor its longest ride, is put above what that revision had for the same week. A week the athlete did less in still falls, and climbs back by the cited rise; a week they did more in earns nothing.
+- **A proposal they accept is what raises.** Revising the season from a proposal (`reviseRoadmap`) does not take the ceiling: what they accept becomes the plan to be kept, and the next carry-forward is held to it. A change they tell the coach (time they have, a longest ride) is worked out from the facts as before, since the athlete has said it.
+- **The cut is said.** A week held to what was kept is recorded as a cut "accepted plan", and the season and week accounts say so in the same plain words as any other cut.
+
+## Evidence
+
+`accepted-roadmap.test.ts` (an athlete who did 60% more than the plan for four weeks: no modality of any week is above what the kept plan had, the cut is recorded, and a proposal that raises the targets does raise a week). `scenarios.test.ts` (no week of any of the five athletes is planned above what the Sunday before had for it; where an athlete told an absence only the plan before absences is held to it, since an absence moves the weeks after it). Both fail against the previous code.
+
+## Limits
+
+- The ceiling is per modality and per week, from the plan the athlete kept. It is not a statement that the athlete cannot do more, and the weekly note still tells the coach what they did above the plan so that it can propose raising it.
+- An athlete who is held below what they now do for weeks gets the proposal only if the coach makes it; the real model is not yet shown to do so.

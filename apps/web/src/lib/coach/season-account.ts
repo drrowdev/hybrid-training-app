@@ -43,6 +43,7 @@ const BECAUSE: Record<Cause, string> = {
   "riding share": "a long ride can only be part of the week's riding.",
   easier: "an easier week stays lighter than the one before it.",
   "your focus": "it is kept to what you asked of it.",
+  "accepted plan": "it is kept to the week you accepted.",
 };
 const DOSE_BASIS = { stated: "as you said", measured: "from your record", derived: "worked out from your record", assumed: "assumed", unknown: "with no basis given" } as const;
 const MEASURE_LABEL = (modality: keyof ModalityMinutes): Record<keyof DoseLevel, string> => ({ longestSessionMinutes: modality === "bike" ? "Longest ride" : "Longest session", peakWeekMinutes: "Busiest week", sessionsPerWeek: "Sessions in the busiest week" });

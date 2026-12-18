@@ -1011,6 +1011,20 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     expect(next.skeleton.weeks.map((week) => week.total)).toEqual(head.skeleton.weeks.map((week) => week.total));
   });
 
+  it("does not plan a week above what the athlete kept for it, however much more than the plan they have done", () => {
+    const original = first();
+    const more = (index: number) => (index >= 3 ? 1.6 : 1);
+    const head = headOf(taken(rebase(original, after(original, 7, more))));
+    const was = new Map(headOf(original).plain.weeks.map((week) => [week.weekStart, week]));
+    for (const week of head.plain.weeks) for (const key of MODALITIES) expect(week.minutes[key], `${key} in ${week.weekStart}`).toBeLessThanOrEqual(was.get(week.weekStart)!.minutes[key]);
+    expect(head.reconciled.some((entry) => entry.because === "accepted plan")).toBe(true);
+    // What is accepted afterwards, by a proposal that raises them, is the plan to be kept.
+    const phases = phasesFrom(headOf(original).intents, after(original, 7, more).start).map((phase) => ({ ...phase, targets: Object.fromEntries(Object.entries(phase.targets).map(([key, value]) => [key, Math.round(value! * 1.3)])) }));
+    const raised = reviseRoadmap(original, { id: "more", base: "r1", at: after(original, 7, more).start, facts: after(original, 7, more), unavailable: [], candidate: { id: "more", phases } });
+    if (!raised.committed) throw new Error(raised.detail.join("; "));
+    expect(headOf(raised.roadmap).skeleton.weeks.some((week) => week.total > was.get(week.weekStart)!.total)).toBe(true);
+  });
+
   it("climbs back from where the athlete was after weeks lived light, and never above what the plan was going to ask", () => {
     const original = first();
     const light = (index: number) => (index >= 5 && index <= 6 ? 0.5 : 1);

@@ -101,7 +101,7 @@ export type RoadmapFacts = {
 
 /** What code did to a proposed week and why: the proposal is never silently changed. */
 /** `of` says the entry is the week's longest ride rather than its minutes. */
-export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; of?: "long ride"; because: "ramp" | "weekly time" | "held" | "session limit" | "riding share" | "easier" | "your focus" };
+export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; of?: "long ride"; because: "ramp" | "weekly time" | "held" | "session limit" | "riding share" | "easier" | "your focus" | "accepted plan" };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
@@ -260,9 +260,10 @@ export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDo
 /**
  * The weeks a candidate comes to for an athlete: each phase's weeks step from where the athlete is towards its targets, never faster than the
  * athlete's recent weeks allow, never over the time they have, never under what is held, never past their longest ride. What the proposal asked
- * for and what the week became are both kept. Pure and deterministic; assumes `checkCandidate` passes.
+ * for and what the week became are both kept. Pure and deterministic; assumes `checkCandidate` passes. `accepted` is the weeks the athlete was shown and kept for the
+ * same dates: a week is never put above what it was, whatever they have done since, since doing more than the plan is no approval to plan more.
  */
-export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise: RisePolicy = RAIL_RISE): { skeleton: Skeleton; reconciled: Reconciliation[] } {
+export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise: RisePolicy = RAIL_RISE, accepted?: ReadonlyMap<string, SkeletonWeek>): { skeleton: Skeleton; reconciled: Reconciliation[] } {
   const races = racedDates(facts.events);
   const raced = racedEvents(facts.events).map((event) => event.date);
   const lastRace = races.at(-1)!;
@@ -305,6 +306,8 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         if (easier) note(key, stepped, proposed[key], "easier");
         const ceiling = ceilingOf(key, weekStart);
         if (ceiling !== undefined && proposed[key] > ceiling) { note(key, proposed[key], ceiling, "your focus"); proposed[key] = ceiling; }
+        const kept = accepted?.get(weekStart)?.minutes[key];
+        if (kept !== undefined && proposed[key] > kept) { note(key, proposed[key], kept, "accepted plan"); proposed[key] = kept; }
         if (held[key] > proposed[key]) { note(key, proposed[key], held[key], "held"); proposed[key] = held[key]; }
       }
       // A step is taken from the last two weeks of the plan, as the audit reads it, and from the athlete's own weeks only for the first.
@@ -320,8 +323,9 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       if (phase.longRide !== undefined && minutes.bike > 0 && !external.has("bike")) {
         const start = previousLong ?? longRideRoom(minutes.bike, facts.longRideShare);
         const wanted = round5(start + ((phase.longRide - start) * (step + 1)) / inPhase.length);
-        longRide = Math.max(0, Math.min(wanted, limit, longRideRoom(minutes.bike, facts.longRideShare)));
-        if (longRide < wanted - 9) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride", because: wanted > limit ? "session limit" : "riding share" });
+        const keptRide = accepted?.get(weekStart)?.longRide;
+        longRide = Math.max(0, Math.min(wanted, limit, longRideRoom(minutes.bike, facts.longRideShare), keptRide ?? Infinity));
+        if (longRide < wanted - 9) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride", because: keptRide !== undefined && longRide === keptRide && keptRide < Math.min(limit, longRideRoom(minutes.bike, facts.longRideShare)) ? "accepted plan" : wanted > limit ? "session limit" : "riding share" });
         previousLong = longRide;
       }
       const race = raced.some((date) => date >= weekStart && date <= addDaysISO(weekStart, 6));
