@@ -76,6 +76,7 @@ The maintained-by-AI layer. These pages are rewritten as new sources arrive; the
   resting heart rate and sleep, and a versioned roadmap with a decision log. Built
   and run offline on a fictional athlete; nothing here has run on real data.
 - [ADR 0112: Swim milestones run with the season, workouts come in blocks](../adr/0112-swim-milestones-run-with-the-season.md)
+- [ADR 0113: What the coach is given and what it writes are held to the athlete's record](../adr/0113-what-the-coach-is-given-and-writes-is-held-to-the-record.md)
 
 - [ADR 0087: Independent program ownership](../adr/0087-independent-program-ownership.md)
   records the owner-corrected four program slots, no-backfill legacy transition,

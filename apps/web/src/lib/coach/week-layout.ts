@@ -359,6 +359,10 @@ export type LayoutFacts = {
   externalPrograms?: readonly ExternalProgramFact[];
   /** The days those runs are on, from what the athlete said or their record shows; absent when the day is not checked. */
   runDays?: readonly Day[];
+  /** The days of the week the athlete said their runs are on, when someone else sets them: a day that can still be trained and has no such run in the layout is refused, since what they said is not left out. Absent when it is not checked. */
+  statedRunDays?: readonly Day[];
+  /** The days the athlete told the coach what their run is: a brick on a run someone else sets, on a day not among them, asks them to do what the coach has not seen, and is warned of. Absent when it is not checked. */
+  toldRunDays?: readonly Day[];
   /** What is in every week because someone else sets it, by kind: a session of a kind with minutes here may be placed as held. Absent when nothing is. */
   held?: Partial<Record<Modality, number>>;
   /** The plan week's minutes by modality, which the layout is read against for the warnings; none are given when it is not known. */
@@ -451,7 +455,7 @@ export function foldBricks(sessions: readonly LayoutSession[]): LayoutSession[] 
  * to its minutes. Last: a week more than 10% over the plan's total (the plan's split by modality is a guide, and is not warned of), and, for a week laid out from its start, a longest ride under 80% of the season's. The runs someone else sets are in the plan's minutes and not the
  * layout's, so they are left out of both.
  */
-export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "externalPrograms" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits" | "strengthLoading" | "practice" | "longRide">>, departures: readonly Departure[] = [], anchored?: ReadonlySet<PartMovement>): string[] {
+export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "planned" | "externalRuns" | "externalPrograms" | "avoid" | "statedWeeklyMinutes" | "catalog" | "lastDone" | "history" | "fallingLifts" | "blockLifts"> & Partial<Pick<LayoutFacts, "weekStart" | "today" | "unavailable" | "sessionLimits" | "strengthLoading" | "practice" | "longRide" | "toldRunDays">>, departures: readonly Departure[] = [], anchored?: ReadonlySet<PartMovement>): string[] {
   const said: string[] = [];
   const record: string[] = [];
   const spacing: string[] = [];
@@ -484,6 +488,7 @@ export function layoutWarnings(layout: WeekLayout, facts: Pick<LayoutFacts, "pla
     const sessions = layout.days[day];
     const busy = foldBricks(sessions).length;
     if (busy > BUSY_DAY_SESSIONS) shape.push(`${DAY_NAME[day]} has ${busy} sessions. I usually stop at ${BUSY_DAY_SESSIONS} in a day.`);
+    if (facts.toldRunDays !== undefined && !facts.toldRunDays.includes(day) && sessions.some((session) => session.brick === true && session.held === true)) shape.push(`${DAY_NAME[day]}'s ride is followed by a run someone else sets, and you haven't told me what it is.`);
     for (const session of sessions) {
       if (session.minutes > LONG_SESSION_MINUTES) shape.push(`${DAY_NAME[day]}'s ${SESSION_WORD[session.modality]} is ${minutesText(session.minutes)}. I usually stop at ${LONG_SESSION_MINUTES} for a single session.`);
       const date = addDaysToYmd(layout.weekStart, index);
@@ -678,6 +683,14 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
       if (intensityOk && minutesOk) built.push({ modality: kind, title: session.title, minutes: minutes as number, intensity: intensity as Intensity, ...(session.note ? { note: session.note } : {}), ...(held ? { held: true as const } : {}), ...(brick ? { brick: true as const } : {}), ...(planSwim ? { setBy: "swim_plan" as const } : {}), ...detail });
     });
     days[day] = built;
+  }
+  // The runs the athlete said someone else sets are in the week on their days, whatever the layout makes of the rest: the week's spacing and its hard days are read with them, and what they said is not left out.
+  if (facts.externalRuns && facts.statedRunDays) {
+    for (const day of facts.statedRunDays) {
+      const date = addDaysToYmd(facts.weekStart, DAYS.indexOf(day));
+      if ((facts.today !== undefined && date < facts.today) || unavailableOn(facts.unavailable, "run", date)) continue;
+      if (!days[day].some((session) => session.modality === "run" && session.held === true)) reasons.push(`${day}: a run someone else sets is on this day, and the week has none on it.`);
+    }
   }
   if (DAYS.every((day) => days[day].every((session) => session.setBy === "swim_plan")) && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The layout has no sessions and no reason for it.");
   if (facts.explain && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The week is not a plain build week or holds back some of what the season asked for, and the layout says nothing of what kind of week it is and why.");

@@ -188,7 +188,7 @@ describe("what the coach is shown of the record beyond minutes", () => {
 describe("the numbers a note states", () => {
   const note = (summary: string, extra: { questions?: string[]; suggestion?: string | null } = {}) => ({ summary, questions: extra.questions ?? [], suggestion: extra.suggestion ?? null });
   it("are listed when they are nowhere in what the coach was given, and not when they are, however they are written", () => {
-    const payload = JSON.stringify({ did: { strength: 197 }, scatter: 4.2, ride: "41 min", weekStart: "2026-11-16" });
+    const payload = JSON.stringify({ did: { strength: 197 }, scatterKg: 4.2, ride: "41 min", weekStart: "2026-11-16" });
     expect(numbersNotGiven(note("You did 197 minutes of lifting, 4.2 kg is your usual swing and the ride was 41 minutes on 16 Nov."), payload)).toEqual([]);
     expect(numbersNotGiven(note("You did 197 minutes, 40% more than planned."), payload)).toEqual(["40"]);
     expect(numbersNotGiven(note("Fine.", { questions: ["Was 250 minutes too much?"], suggestion: "Try 5,5 kg more" }), payload).sort()).toEqual(["250", "5.5"].sort());
@@ -209,9 +209,20 @@ describe("the numbers a note states", () => {
   });
 
   it("do not match on the day of a date: 24 kg is not given because the payload has the 24th of a month", () => {
-    const payload = JSON.stringify({ weekStart: "2026-11-24", other: "11-24", scatter: 4.2 });
+    const payload = JSON.stringify({ weekStart: "2026-11-24", other: "11-24", scatterKg: 4.2 });
     expect(numbersNotGiven(note("You lifted 24 kg."), payload)).toEqual(["24"]);
     expect(numbersNotGiven(note("On 24 Nov and November 24 and 2026-11-24 the scatter was 4.2 kg."), payload)).toEqual([]);
     expect(numbersNotGiven(note("The 3rd Dec and 1st Jan."), payload)).toEqual([]);
+  });
+
+  it("hold a number in kilograms or kilometres to a figure in those units, and say which unit it was not found in: 40 kg is not the 40 minutes the payload has", () => {
+    const payload = JSON.stringify({ did: { run: 40 }, lifts: [{ lift: "bench-press-flat", topKg: 95, note: "100 kg for 3" }], ride: { distanceKm: 62 } });
+    expect(numbersNotGiven(note("You ran 40 minutes."), payload)).toEqual([]);
+    expect(numbersNotGiven(note("You ran 40 kg."), payload)).toEqual(["40 kg"]);
+    expect(numbersNotGiven(note("Bench at 95 kg, after 100 kg."), payload)).toEqual([]);
+    expect(numbersNotGiven(note("A ride of 40 km."), payload)).toEqual(["40 km"]);
+    expect(numbersNotGiven(note("A ride of 62 km, and 62 minutes."), payload)).toEqual([]);
+    // Only a unit the payload names is held to: 95 reps is matched by its number, and a number that is nowhere is listed as it always was.
+    expect(numbersNotGiven(note("You did 95 reps and 41 kg."), payload)).toEqual(["41"]);
   });
 });

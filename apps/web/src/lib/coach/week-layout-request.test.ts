@@ -310,8 +310,8 @@ describe("laying out the coming week on request", () => {
       expect(await weekLayoutRequest(alone.deps)).toEqual({ status: 200, body: { kind: "made" } });
       shows(hardOf(alone.tables), "1 hard session", "at least 2");
       const moved = await setup({ intake: elsewhere, reply: async () => result(answer({ Wed: [], Fri: [{ ...session("run", 45), held: true }], Tue: [session("swim", 40, "easy")] })) });
-      await weekLayoutRequest(moved.deps);
-      shows(hardOf(moved.tables), "no hard session", "at least 2");
+      // A run of theirs that is not on its day is not a week the athlete can be given: it is refused, and not counted as a week with no hard session.
+      expect(await weekLayoutRequest(moved.deps)).toEqual({ status: 200, body: { kind: "refused" } });
     });
 
     it("reads whether the runs someone else sets were hard from what the watch recorded of them: a quality day stands as a hard session unless its runs clearly were not", async () => {
@@ -374,17 +374,37 @@ describe("laying out the coming week on request", () => {
 
   describe("a session placed as held", () => {
     const elsewhere = { ...intake, runSchedule: { source: "the club", days: ["Wed", "Fri"], provenance: "reported" } };
-    const heldRun = (day: string) => answer({ Wed: [], Fri: [], [day]: [{ ...session("run", 45), held: true }] });
+    const warningsOf = (tables: Record<string, Record<string, unknown>[]>) => (proposals(tables)[0]!["items"] as { warnings: string[] }[])[0]!.warnings;
+    const heldRun = (...days: string[]) => answer({ Wed: [], Fri: [], ...Object.fromEntries(days.map((day) => [day, [{ ...session("run", 45), held: true }]])) });
 
     it("is a run of theirs only on a day they run: the days are the ones the athlete said, and the brief gives the coach the same days", async () => {
-      const wednesday = await setup({ intake: elsewhere, reply: async () => result(heldRun("Wed")) });
-      expect(await weekLayoutRequest(wednesday.deps)).toEqual({ status: 200, body: { kind: "made" } });
-      expect(wednesday.briefOf().training.week["runs"]).toMatchObject({ days: ["Wed", "Fri"] });
+      const both = await setup({ intake: elsewhere, reply: async () => result(heldRun("Wed", "Fri")) });
+      expect(await weekLayoutRequest(both.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(both.briefOf().training.week["runs"]).toMatchObject({ days: ["Wed", "Fri"] });
       // Varying the day only: the same held run on a day they do not run is a run the coach wrote, and is refused and paid for: the coach is asked once more, gives the same answer, and both calls are paid.
-      const thursday = await setup({ intake: elsewhere, reply: async () => result(heldRun("Thu")) });
+      const thursday = await setup({ intake: elsewhere, reply: async () => result(heldRun("Wed", "Fri", "Thu")) });
       expect(await weekLayoutRequest(thursday.deps)).toEqual({ status: 200, body: { kind: "refused" } });
       expect(proposals(thursday.tables)).toHaveLength(0);
       expect(spent(thursday.tables)).toEqual([{ costUsd: 0.16, for: "week" }]);
+    });
+
+    it("has each run the athlete said someone else sets on its day: a layout that leaves one out is refused, and one that is out of the week's reach, on a day gone by or a day they cannot train, is not", async () => {
+      const left = await setup({ intake: elsewhere, reply: async () => result(heldRun("Wed")) });
+      expect(await weekLayoutRequest(left.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+      expect(proposals(left.tables)).toHaveLength(0);
+      const cannot = { ...elsewhere, unavailable: [{ from: "2027-01-22", until: "2027-01-22", provenance: "reported" }] };
+      const absent = await setup({ intake: cannot, reply: async () => result(heldRun("Wed")) });
+      expect(await weekLayoutRequest(absent.deps)).toEqual({ status: 200, body: { kind: "made" } });
+    });
+
+    it("says when a ride is followed by a run someone else sets that the athlete has not told the coach about, and not when they have", async () => {
+      const brick = async () => result(answer({ Wed: [session("bike", 60, "easy"), { ...session("run", 45), held: true, brick: true }], Fri: [{ ...session("run", 45), held: true }], Sat: [], Sun: [] }));
+      const untold = await setup({ intake: elsewhere, reply: brick });
+      expect(await weekLayoutRequest(untold.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(warningsOf(untold.tables).some((line) => /followed by a run someone else sets/.test(line))).toBe(true);
+      const told = await setup({ intake: { ...elsewhere, toldRuns: [{ date: "2027-01-20", text: "8 km steady", provenance: "reported" }] }, reply: brick });
+      expect(await weekLayoutRequest(told.deps)).toEqual({ status: 200, body: { kind: "made" } });
+      expect(warningsOf(told.tables).some((line) => /followed by a run someone else sets/.test(line))).toBe(false);
     });
 
     it("is not honoured on a run when nobody else sets the runs, nor on a kind that nothing is held for: it is kept as a session without the flag", async () => {

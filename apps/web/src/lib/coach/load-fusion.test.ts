@@ -111,6 +111,38 @@ describe("a cardio session logged after the fact and the watch's activity of it"
     expect(total(told({ sport: "cycling" }))).toMatchObject({ sessions: 2, minutes: 42, byModality: { bike: 22, run: 20 } });
   });
 
+  it("counts a lift and a watch run that started within half an hour of it as two sessions when the lift was over before the run began, and as one recorded under the wrong sport when they went on together", () => {
+    const lift = (minutes: number, extra: Record<string, unknown> = {}) => exportOf({
+      sessions: [session("s1", "2026-11-19T18:00:00Z", minutes)],
+      set_logs: [{ session_id: "s1" }],
+      ...extra,
+    });
+    for (const sport of ["running", "cycling", "lap_swimming", "walking"]) {
+      const raw = lift(20, { garmin_activities: [watch("2026-11-19T18:25:00Z", sport, 40)] });
+      expect(total(raw), sport).toMatchObject({ sessions: 2, minutes: 60 });
+      expect(Object.keys(total(raw).byModality).sort(), sport).toHaveLength(2);
+      // Varying only the length of the lift: one that was still going on when the run began is the run's session.
+      expect(total(lift(45, { garmin_activities: [watch("2026-11-19T18:05:00Z", sport, 40)] })), sport).toMatchObject({ sessions: 1, minutes: 40 });
+    }
+    // A lift whose length is not known could have been going on, as it always was.
+    const unknown = exportOf({ sessions: [{ ...session("s1", "2026-11-19T18:00:00Z", 0), duration_min: null }], set_logs: [{ session_id: "s1" }], garmin_activities: [watch("2026-11-19T18:25:00Z", "running", 40)] });
+    expect(total(unknown)).toMatchObject({ sessions: 1 });
+    // The watch's strength activity, one it could not name and a HYROX one at the same time are the lift.
+    for (const sport of ["strength_training", "fitness_equipment_x", "hyrox"]) expect(total(lift(20, { garmin_activities: [watch("2026-11-19T18:25:00Z", sport, 50)] })), sport).toMatchObject({ sessions: 1, minutes: 50 });
+  });
+
+  it("counts a cardio session of one sport and a watch activity of another as two sessions when one was over before the other began, and as one when they went on together", () => {
+    const run = (sport: string, at: string) => exportOf({
+      sessions: [session("s1", "2026-11-19T18:00:00Z", 20)],
+      cardio_logs: [cardio("s1", "run", 20)],
+      garmin_activities: [watch(at, sport, 30)],
+    });
+    expect(total(run("cycling", "2026-11-19T18:25:00Z"))).toMatchObject({ sessions: 2, minutes: 50 });
+    expect(total(run("cycling", "2026-11-19T18:05:00Z"))).toMatchObject({ sessions: 1, minutes: 30 });
+    expect(total(run("running", "2026-11-19T18:25:00Z"))).toMatchObject({ sessions: 1, minutes: 30 });
+    expect(total(run("fitness_equipment_x", "2026-11-19T18:25:00Z"))).toMatchObject({ sessions: 1 });
+  });
+
   it("counts an app session with no watch activity under the one sport it holds, and as other when it holds two or none", () => {
     const only = (modalities: string[]) => exportOf({
       sessions: [session("s1", "2026-11-19T20:00:00Z", 60)],
