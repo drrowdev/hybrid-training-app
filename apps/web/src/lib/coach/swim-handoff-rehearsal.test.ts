@@ -39,7 +39,9 @@ const equipment = "I have fins and a pull buoy.";
 const level = "I'm a regular swimmer.";
 const words = { ...intake, goals: { ...intake["goals"] as Record<string, unknown>, constraints: [SWIM_WORDS, strokes, equipment, level].map((text) => ({ text, provenance: "reported" })) } };
 
-const endurance = (modality: "swim" | "run") => ({ modality, title: `Fixture ${modality}`, minutes: 40, intensity: "easy", steps: ["10 min easy", "30 min steady"] });
+const endurance = (modality: "swim" | "run") => ({ modality, title: `Fixture ${modality}`, minutes: 40, intensity: "easy", ...(modality === "run"
+  ? { parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Steady", effort: "easy", seconds: 2400 }] }] }
+  : { steps: ["10 min easy", "30 min steady"] }) });
 const strength = {
   modality: "strength", title: "Fixture strength", minutes: 30, intensity: "moderate",
   parts: ["bench-press-flat", "pull-up-overhand", "lateral-raise-db"].map((slug, index) => ({ kind: "movement", slug, role: index === 0 ? "main" : "accessory", sets: 4, reps: "8", load: "RIR 2", restSeconds: 120 })),
@@ -116,7 +118,7 @@ async function rehearsal(input: { askAboutSwimming?: boolean; swimAvailable?: bo
     programRows.push(...rows);
     return { status: "written", added: rows.map(({ date, title }) => ({ date, title })), notAdded: notAddedOf(skipped) };
   });
-  const accept = (proposalId: string) => applyRequest({ ...deps, today, weeks: { write }, swims: swimWriter(client, USER, actions, () => today) }, { proposalId });
+  const accept = (proposalId: string) => applyRequest({ ...deps, today, weeks: { write, preflight: async () => ({ status: "ready" }) }, swims: swimWriter(client, USER, actions, () => today) }, { proposalId });
   const keptWeek = async (date: string) => {
     const own = (await replies.weekProposals(EARLIEST, 50)).filter((entry) => entry.weekStart === date);
     expect(own).toHaveLength(1);
@@ -188,7 +190,7 @@ describe("synthetic Coach rehearsal at the end of an accepted swim block", () =>
     expect(await run.keptWeek(BOUNDARY)).toMatchObject({ status: "approved" });
     expect(run.tables["swim_plans"]!.map((plan) => plan["status"])).toEqual(["finished", "active"]);
     expect(run.tables["swim_workouts"]!.filter((workout) => workout["plan_id"] === "synthetic-replacement")).toHaveLength(6);
-    expect(run.programRows.map((entry) => [entry.date, entry.title])).toEqual([[LAST_WEEK, strength.title], [BOUNDARY, strength.title]]);
+    expect(run.programRows.map((entry) => [entry.date, entry.title])).toEqual([[LAST_WEEK, strength.title], [addDaysToYmd(LAST_WEEK, 2), "Fixture run"], [BOUNDARY, strength.title], [addDaysToYmd(BOUNDARY, 2), "Fixture run"]]);
     expect((await run.accept(next.id)).body).toMatchObject({ kind: "decided", status: "approved" });
     expect(run.importCourse).toHaveBeenCalledTimes(1);
     expect(run.write).toHaveBeenCalledTimes(2);
@@ -216,7 +218,7 @@ describe("synthetic Coach rehearsal at the end of an accepted swim block", () =>
     expect(await run.replies.swimProposal(swimId)).toMatchObject({ status: "approved" });
     expect(run.tables["swim_plans"]!.map((plan) => plan["status"])).toEqual(["finished", "active"]);
     expect(run.tables["swim_workouts"]!.filter((workout) => workout["plan_id"] === "synthetic-replacement")).toHaveLength(6);
-    expect(run.programRows.filter((row) => row.date >= BOUNDARY)).toEqual([expect.objectContaining({ date: BOUNDARY, title: strength.title })]);
+    expect(run.programRows.filter((row) => row.date >= BOUNDARY)).toEqual([expect.objectContaining({ date: BOUNDARY, title: strength.title }), expect.objectContaining({ date: addDaysToYmd(BOUNDARY, 2), title: "Fixture run" })]);
     expect((await run.accept(scheduled.id)).body.kind).toBe("decided");
     expect(run.importCourse).toHaveBeenCalledTimes(1);
     expect(run.write).toHaveBeenCalledTimes(2);

@@ -439,17 +439,24 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     if (tell.runs.length < 1 || tell.runs.length > TOLD_RUNS_MAX) throw new TellError(`Runs are told between 1 and ${TOLD_RUNS_MAX} at a time.`);
     const [first, last] = [addDays(today, -TOLD_RUN_DAYS_BACK), addDays(today, TOLD_RUN_DAYS_AHEAD)];
     // A day told twice in one telling is the last of them, as a day told again later is.
-    const told = new Map<string, string>();
+    const previous = toldRunsOf(next);
+    const moved = new Set<string>();
+    const told = new Map<string, ToldRun>();
     for (const run of tell.runs) {
       const text = run.text.trim();
       if (!isCalendarDay(run.date)) throw new TellError(`${run.date} is not a day, as YYYY-MM-DD.`);
       if (run.date < first || run.date > last) throw new TellError(`A run can be told for ${first} to ${last}, and ${run.date} is not in them.`);
       if (text === "" || text.length > TOLD_RUN_TEXT_MAX) throw new TellError(`The run on ${run.date} is told in 1 to ${TOLD_RUN_TEXT_MAX} characters.`);
-      told.set(run.date, text);
+      if (run.movedFrom !== undefined) {
+        if (!isCalendarDay(run.movedFrom) || run.movedFrom < first || run.movedFrom > last || run.movedFrom === run.date || moved.has(run.movedFrom)) throw new TellError("Give the previous date of each moved run once.");
+        moved.add(run.movedFrom);
+      }
+      const movedFrom = previous.find((entry) => entry.date === (run.movedFrom ?? run.date))?.movedFrom ?? run.movedFrom;
+      told.set(run.date, { date: run.date, text, ...(movedFrom && movedFrom !== run.date ? { movedFrom } : {}) });
     }
     const oldest = addDays(today, -TOLD_RUN_KEEP_DAYS);
-    next["toldRuns"] = [...toldRunsOf(next).filter((run) => run.date >= oldest && !told.has(run.date)), ...[...told].map(([date, text]) => ({ date, text }))]
-      .sort((a, b) => a.date.localeCompare(b.date)).map((run) => ({ date: run.date, text: run.text, provenance: "reported" }));
+    next["toldRuns"] = [...previous.filter((run) => run.date >= oldest && !told.has(run.date) && !moved.has(run.date)), ...told.values()]
+      .sort((a, b) => a.date.localeCompare(b.date)).map((run) => ({ ...run, provenance: "reported" }));
   } else if (tell.kind === "run-schedule") {
     if (tell.days.length < 1) throw new TellError("Say which days you run. To take them away, remove them.");
     const listed = tell.days.map((entry) => entry.day);

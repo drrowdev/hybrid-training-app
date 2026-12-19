@@ -94,7 +94,7 @@ function sessionRow(session: PlanSession, parts: readonly CoachPart[], at: Place
 }
 
 /** A session of an accepted week the program does not carry, and why. */
-export type WeekSkip = { date: string; title: string; modality: Modality; reason: "swim" | "no_parts" | "past" | "external" | "cannot_build" };
+export type WeekSkip = { date: string; title: string; modality: Modality; reason: "swim" | "no_parts" | "past" | "external" | "cannot_build" | "preserved" };
 
 /**
  * A session the athlete already did on a day of the week that has gone by, as the program records it: a run, ride or row, which the watch's activity of that day marks done once it is written, and a strength or HYROX

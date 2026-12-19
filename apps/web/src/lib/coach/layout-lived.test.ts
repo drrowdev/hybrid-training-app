@@ -4,6 +4,8 @@ import { fusedSessions, fusedSessionsWithSources, fusedWeeklyLoad } from "./load
 import { acceptedVsLived, layoutVsLived, livedSoFar, programDaysFromExport, remainingPlan, USUAL_WEEKS, usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import { datedWeeksByModality } from "./skeleton-plan";
 import { syntheticExport } from "./synthetic-athlete";
+import { weekToRows } from "./coach-program";
+import { seedCatalog } from "./seed-catalog";
 import type { LayoutSession, WeekLayout } from "./week-layout";
 
 // The synthetic athlete lifts on Monday and Thursday, swims on Tuesday and Saturday, runs on Wednesday and Friday and rests on Sunday, with one lighter week without the Thursday lift and the Saturday swim (30 November).
@@ -17,6 +19,18 @@ const layoutOf = (weekStart: string, days: Partial<Record<string, LayoutSession[
   weekStart, reasons, days: { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [], ...days } as WeekLayout["days"],
 });
 const accepted = layoutOf(LAST, { Mon: [sess("strength", 60)], Tue: [sess("swim", 40)], Wed: [sess("run", 45)], Thu: [sess("strength", 55)], Fri: [sess("run", 50)], Sat: [sess("swim", 40)], Sun: [sess("run", 30, "Easy run")] });
+
+it("reviews a rescheduled ride and a skipped swim separately from the accepted days and the lived record", () => {
+  const layout = layoutOf(LAST, { Mon: [{ ...sess("bike", 30), parts: [{ kind: "cardio", slug: "bike-outdoor-easy", intensity: "z2", intervals: [{ label: "Ride", effort: "easy", seconds: 1800 }] }] }] });
+  const { rows } = weekToRows(layout, { proposalId: "p1", weekIndex: 0, today: LAST, catalog: seedCatalog() });
+  const exported = { profile: { timezone: "America/Los_Angeles" }, training_blocks: [{ id: "block", started_on: LAST }],
+    planned_sessions: [{ ...rows[0], block_id: "block", planned_at: "2027-01-14T01:00:00Z" }],
+    swim_workouts: [{ scheduled_date: "2027-01-14", status: "skipped" }] };
+  const review = acceptedVsLived([{ id: "p1", status: "approved", weekStart: LAST, layout, scheduling: "partial" }], LAST, [], AS_OF, exported);
+  expect(review?.days[0]).toMatchObject({ day: "Mon", layout: [{ modality: "bike" }], did: {} });
+  expect(review?.scheduling).toBe("partial");
+  expect(review?.calendar).toEqual([{ date: "2027-01-13", modality: "bike", minutes: 30, fromLayout: true, status: "scheduled" }, { date: "2027-01-14", modality: "swim", status: "skipped" }]);
+});
 
 describe("the athlete's sessions, one each", () => {
   it("add up, week by week, to the weekly load the plan is read against", () => {

@@ -1,11 +1,12 @@
 import { formatSwimDistance, SWIM_COURSE_VERSION, type SwimStroke, type SwimWorkout } from "@hta/domain";
 import { SWIM_EQUIPMENT_LABEL, SWIM_STROKE_LABEL, swimFocusTitle } from "@/lib/swim/presentation";
+import { swimLimitationConflicts, swimWorkoutSafetyExposure } from "@/lib/swim/safety";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { MAX_STEPS, readSteps } from "./layout-detail";
-import { COACH_SWIM_WRITER, intensityOfEfforts, metresPerMinuteOf } from "./swim-block";
+import { COACH_SWIM_WRITER, intensityOfEfforts, metresPerMinuteOf, swimLimitations } from "./swim-block";
 import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
 import { DAYS, type Day, type Intensity } from "./plan-eval";
-import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftSession } from "./week-layout";
+import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftSession, type WeekLayout } from "./week-layout";
 import type { StoredSwimPlan, StoredSwimProposal } from "./reply-store";
 
 /** A swim the athlete's swimming plan has on a day of the week: the swimming module wrote it, and the coach places the rest of the week around it. */
@@ -36,6 +37,25 @@ export function intensityOfSwim(workout: SwimWorkout): Intensity {
 
 const isIssued = (value: unknown): value is SwimWorkout =>
   isRow(value) && value["kind"] === "swim_workout" && Array.isArray(value["sections"]) && isRow(value["snapshot"]) && isRow(value["snapshot"]["course"]) && isRow(value["budget"]);
+
+/** DC-SW9: the course preview checks new swims; an already active plan needs the same check against today's limitations. */
+export function activeSwimsFit(raw: Row, weekStart: string, today: string, layout?: WeekLayout): boolean {
+  const active = new Set(rowsOf(raw["swim_plans"]).filter((plan) => plan["status"] === "active").map((plan) => plan["id"]));
+  const limits = swimLimitations(raw);
+  const dates: string[] = [];
+  for (const row of rowsOf(raw["swim_workouts"])) {
+    const date = row["scheduled_date"];
+    if (!active.has(row["plan_id"]) || typeof date !== "string" || date < today || date < weekStart || date > addDaysToYmd(weekStart, 6)) continue;
+    if (row["status"] !== "scheduled" && row["status"] !== "started") continue;
+    const definition = row["definition"];
+    if (!isRow(definition) || !isIssued(definition["issued"])) return false;
+    if (swimLimitationConflicts(limits, swimWorkoutSafetyExposure(definition["issued"])).regions.length) return false;
+    dates.push(date);
+  }
+  if (!layout) return true;
+  const held = DAYS.flatMap((day, index) => layout.days[day].filter((session) => session.setBy === "swim_plan").map(() => addDaysToYmd(weekStart, index))).filter((date) => date >= today);
+  return dates.sort().join() === held.join();
+}
 
 /** The minutes the swimming plan gives the swim: the time the athlete set for it, else what the plan estimates, else the least it takes (the stated rest and the turnarounds). An imported course has no time budget, whatever an older import kept in it: the coach's own swims are given the time they take at the pace of the athlete's recent swims when their record has one. */
 function minutesOf(workout: SwimWorkout, metresPerMinute: number | null): number {

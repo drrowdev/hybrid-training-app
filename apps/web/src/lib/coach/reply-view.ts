@@ -110,7 +110,7 @@ export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
     const tri = tell.eventKind === "triathlon" || tell.triathlon ? triathlonOf({ triDistance: tell.triathlon?.distance, swimM: tell.triathlon?.swimM, bikeKm: tell.triathlon?.bikeKm, runKm: tell.triathlon?.runKm }, tell.name) : undefined;
     return [tellLine(tell, dayLabel), ...(tri ? [`${TRI_LABEL[tri.distance]}: ${courseText(tri)}`] : [])];
   }
-  return tell.kind === "runs" ? tell.runs.map((run) => `Run ${day(run.date)}: ${run.text}`) : [tellLine(tell, dayLabel)];
+  return tell.kind === "runs" ? tell.runs.map((run) => `Run ${run.movedFrom ? `${day(run.movedFrom)} → ` : ""}${day(run.date)}: ${run.text}`) : [tellLine(tell, dayLabel)];
 }
 
 /** The one week that changes most of the weeks ahead, as a label and its minutes before and after: of the next block, since a week beyond it is not given in minutes. */

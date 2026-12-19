@@ -28,8 +28,10 @@ import { injuryWritesOf } from "./injury-writes";
 import type { InjuryWriter } from "./injury-writer";
 import { swimFactsWritesOf } from "./swim-facts-tell";
 import type { SwimFactsWriter } from "./swim-facts-writer";
-import { hasUnscheduledSwim, layoutFits, weekBasisOf } from "./week-layout";
-import type { WeekWriteConfirm, WeekWriter } from "./week-write";
+import { hasUnscheduledSwim, layoutFits, statedFactsOf, weekBasisOf } from "./week-layout";
+import { unavailableOn } from "./limits";
+import { activeSwimsFit } from "./swim-plan";
+import type { WeekPreflight, WeekWriteConfirm, WeekWriter } from "./week-write";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
 import { saveWorkout, type WorkoutWriter } from "./workout-save";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
@@ -588,24 +590,47 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
     const read = await deps.readExport().catch(() => null);
     if (!read?.ok) return reply(503, "failed", { code: "injuries_unread" });
     injuries = avoidFromInjuries(activeInjuriesOf(read.payload));
+    if (!proposal.swimProposalId && !activeSwimsFit(read.payload, proposal.weekStart, from, proposal.layout)) return stale();
   }
   if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog(), injuries)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
-  // The week's swims are the swimming plan's it was laid out around, which is accepted with the week and first, so that the swims the week holds are there: a plan that is gone, or stale, leaves the week laid out around swims that will not be. One
-  // that was accepted by an earlier try of this week is accepted already.
+  const args = { proposalId: proposal.id, layout: proposal.layout, today: from, rules: watchRulesFromIntake(state.intake), ...(confirm ? { confirm } : {}) };
+  let reviewed: string | undefined;
+  let linked = false;
+  const interrupted = async (result: Exclude<WeekPreflight, { status: "ready" }>) => {
+    if (result.status === "review") {
+      const { revision, replaces, replacesBlockId, overlaps } = result;
+      return reply(200, "review", { revision, replaces, replacesBlockId, overlaps });
+    }
+    await deps.replies.keepWeekWrite(proposal.id, linked ? "partial" : result.status === "off" ? "off" : "not_scheduled");
+    return result.status === "off" ? reply(503, "not_set_up") : reply(503, "failed", { code: "not_written" });
+  };
+  // Both programs share a schedule revision, but have separate commits. Resolve replacement and overlap before importing a swim, then recheck the calendar at commit.
   if (proposal.swimProposalId) {
     const swim = await deps.replies.swimProposal(proposal.swimProposalId);
     if (!swim || (swim.status !== "pending" && swim.status !== "approved")) return stale();
     if (swim.status === "pending") {
+      if (!deps.weeks?.preflight || !deps.swims) return interrupted({ status: "off" });
+      const ready = await deps.weeks.preflight(args);
+      if (ready.status !== "ready") return interrupted(ready);
+      reviewed = ready.reviewed;
       const accepted = await applySwim(deps, swim);
       if (accepted.body.kind === "stale") return stale();
       if (accepted.body.kind !== "applied") return accepted;
+      await deps.replies.keepWeekWrite(proposal.id, "partial");
     }
+    linked = true;
   }
-  const written = deps.weeks ? await deps.weeks.write({ proposalId: proposal.id, layout: proposal.layout, today: from, rules: watchRulesFromIntake(state.intake), ...(confirm ? { confirm } : {}) }) : null;
-  if (written?.status === "review") {
-    return reply(200, "review", { revision: written.revision, replaces: written.replaces, replacesBlockId: written.replacesBlockId, overlaps: written.overlaps });
+  const written = deps.weeks ? await deps.weeks.write({ ...args, ...(reviewed ? { reviewed } : {}) }) : null;
+  if (written && written.status !== "written") return interrupted(written);
+  if (written) {
+    const any = linked || (written.added?.length ?? 0) > 0;
+    const scheduling = written.added === null ? "replayed" : !any ? "not_scheduled" : written.notAdded.length ? "partial" : "scheduled";
+    if (scheduling !== "replayed" || !proposal.written) {
+      await deps.replies.keepWeekWrite(proposal.id, scheduling, { added: written.added, notAdded: written.notAdded });
+    }
+  } else {
+    await deps.replies.keepWeekWrite(proposal.id, linked ? "partial" : "accepted");
   }
-  if (written?.status === "failed") return reply(503, "failed", { code: "not_written" });
   if (await deps.replies.decide(proposal.id, "approved")) {
     // What was added to the plan can be taken back out of it, so the page offers to, unless nothing was added.
     const added = written?.status === "written" && (written.added === null || written.added.length > 0);
@@ -627,6 +652,8 @@ async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
   if (isExternallyProgrammed(state.intake, "swim") || !state.roadmap || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
   if (proposal.plan.generator !== COACH_SWIM_WRITER) return stale();
+  const { unavailable } = statedFactsOf(headOf(state.roadmap.roadmap), state.intake, deps.today ?? proposal.plan.start);
+  if (proposal.plan.preview.weeks.some((week) => week.swims.some((swim) => unavailableOn(unavailable, "swim", swim.date)))) return stale();
   if (deps.today && proposal.plan.start < deps.today) return stale();
   if (deps.today && proposal.plan.replaces && proposal.plan.replaces.poolM === undefined && proposal.plan.replaces.endedOn >= deps.today) {
     return reply(200, "blocked", { reason: "Accept the new plan after your current swim plan ends." });

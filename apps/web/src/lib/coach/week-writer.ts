@@ -5,7 +5,7 @@ import { z } from "zod";
 import { assertCatalogMovementAllowed, deriveLimitationsContext } from "../planner/limitations-context";
 import { CATALOG_SELECT, toCatalogMovement, type DbMovement } from "../planner/picker-catalog";
 import { commitTrainingSchedule, loadTrainingSchedule, scheduleRequestId, type ScheduleReview } from "../schedule/storage";
-import { daysBetweenYmd, mondayOfYmd } from "../dates";
+import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { COACH_PROGRAM_ID } from "./coach-program";
 import { slugsOfParts } from "./layout-detail";
 import { DAYS } from "./plan-eval";
@@ -14,7 +14,7 @@ import { recordedOf } from "./recorded-facts";
 import { sharedSeedCatalog } from "./seed-catalog";
 import type { CatalogMovement } from "./session-parts";
 import { linkPlanned } from "./watch-match-writer";
-import { daysPerWeekOf, notAddedOf, planWeekRemoval, planWeekWrite, type StoredWeekRow, type WeekRemover, type WeekWriter, type WeekWritten } from "./week-write";
+import { daysPerWeekOf, notAddedOf, planWeekRemoval, planWeekWrite, type StoredWeekRow, type WeekRemover, type WeekWriter, type WeekWritten, type WeekWriteOutcome, type WeekPreflight } from "./week-write";
 
 const NAME = "Coach plan";
 const INSTANCE = { version: 2, source: "coach-weeks" };
@@ -42,19 +42,19 @@ const catalogRow = z.object({ id: z.string(), slug: z.string(), display_name: z.
 /**
  * Writes an accepted week into the athlete's own program, the coach's, with the athlete's own client and the app's own schedule commit, so that row-level security scopes every write, the schedule is checked for what
  * it already holds, and a request made twice is made once. The first week accepted starts the program, replacing a program of the same kind only when the athlete has said so; later weeks are added to it. Anything that
- * stops it from being written at all, such as an account the independent programs do not cover, leaves the week accepted and writes nothing.
+ * stops it from being written at all, such as an account the independent programs do not cover, leaves the week open for retry.
  */
 export function weekWriter(own: SupabaseClient, userId: string): WeekWriter & WeekRemover {
-  return {
-    async write({ proposalId, layout, today, confirm, rules, now }) {
+  async function run({ proposalId, layout, today, confirm, rules, now, reviewed }: Parameters<WeekWriter["write"]>[0], preflight: boolean): Promise<WeekWriteOutcome | WeekPreflight> {
       try {
         const requestId = scheduleRequestId({ kind: "coach-week", proposalId });
         const done = await own.from("engine_override_events").select("id").eq("id", requestId).eq("user_id", userId).maybeSingle();
         if (done.error) throw new Error("replay", { cause: done.error });
-        if (done.data) return { status: "written", added: null, notAdded: [] };
+        if (done.data) return preflight ? { status: "ready" } : { status: "written", added: null, notAdded: [] };
 
         const ready = await own.rpc("independent_programs_ready");
-        if (ready.error || ready.data !== true) return { status: "off" };
+        if (ready.error) throw new Error("readiness", { cause: ready.error });
+        if (ready.data !== true) return { status: "off" };
         const blocksResult = await own.from("training_blocks").select("id,notes,started_on,weeks,program_id,program_kind").eq("user_id", userId).eq("status", "active").is("deleted_at", null);
         if (blocksResult.error) throw new Error("blocks", { cause: blocksResult.error });
         const blocks = z.array(blockRow).parse(blocksResult.data);
@@ -96,23 +96,33 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter & We
         const cardioSlug = (kind: (typeof CARDIO_KINDS)[number]): string | undefined => { const slug = defaults.get(kind); return slug && catalog.some((entry) => entry.slug === slug) ? slug : undefined; };
 
         const decision = planWeekWrite({ layout, block: coach ? { id: coach.id, startedOn: coach.started_on, weeks: coach.weeks } : null, existing, today, catalog, proposalId, recorded, cardioSlug });
-        if (decision.status !== "plan") return { status: "written", added: [], notAdded: notAddedOf(decision.skipped) };
+        const skipped = decision.status === "plan" ? decision.plan.skipped : decision.skipped;
+        if (decision.status === "before_start" || (preflight && skipped.some((entry) => entry.date >= today && entry.reason === "cannot_build"))) return { status: "failed" };
+        if (decision.status !== "plan") return preflight ? { status: "ready" } : { status: "written", added: [], notAdded: notAddedOf(decision.skipped) };
         const { plan } = decision;
 
         // A day that has gone holds a row for the session that was done on it, so that session is what that row overlaps: only the days still to come are put to the athlete.
         const advice = trainingScheduleAdvice(snapshot.entries, plan.insertions.map((row) => row.date),
           target ? { source: "primary", programId: target.id, retainExistingOverlaps: coach !== null } : undefined);
         const ahead = advice.overlaps.filter((entry) => entry.date >= today);
+        // A linked import changes the revision. Carry confirmation across only the expected swim changes, never a different replacement or another overlap.
+        const linked = DAYS.flatMap((day, index) => layout.days[day].filter((session) => session.setBy === "swim_plan")
+          .map((session) => ({ date: addDaysToYmd(layout.weekStart, index), title: session.title })))
+          .filter((swim) => plan.insertions.some((row) => row.date === swim.date));
+        const others = ahead.filter((entry) => entry.source !== "swim" || !linked.some((swim) => swim.date === entry.date));
+        const overlaps = preflight ? [...others, ...linked] : ahead;
         const replaces = target && !coach ? target : null;
-        const needsReview = replaces !== null || ahead.length > 0;
-        const confirmed = confirm?.revision === snapshot.revision && (!replaces || confirm?.replaceBlockId === replaces.id) && (ahead.length === 0 || confirm?.acceptOverlap === true);
+        const scope = JSON.stringify({ replaces: replaces?.id, others, linked });
+        const needsReview = replaces !== null || overlaps.length > 0;
+        const confirmed = (confirm?.revision === snapshot.revision || reviewed === scope) && (!replaces || confirm?.replaceBlockId === replaces.id) && (overlaps.length === 0 || confirm?.acceptOverlap === true);
         if (needsReview && !confirmed) {
           return {
             status: "review", revision: snapshot.revision, replaces: replaces ? replaces.notes ?? "Current program" : null, replacesBlockId: replaces?.id ?? null,
-            overlaps: ahead.map((entry) => ({ date: entry.date, title: entry.title })),
+            overlaps: overlaps.map((entry) => ({ date: entry.date, title: entry.title })),
           };
         }
 
+        if (preflight) return { status: "ready", reviewed: scope };
         const review: ScheduleReview = { revision: snapshot.revision, requestId, acceptOverlap: confirm?.acceptOverlap === true || (advice.overlaps.length > 0 && ahead.length === 0), ...(replaces ? { replaceBlockId: replaces.id } : {}) };
         const inserted = plan.insertions.map(({ ref: _ref, date: _date, linkSessionId: _link, ...row }) => row);
         const metadata = { weeks: plan.weeks, days_per_week: daysPerWeekOf(plan.trainingDays), day_index_overrides: { days: plan.trainingDays, twoADay: plan.twoADay }, cardio_source: "internal", notes: NAME };
@@ -140,6 +150,15 @@ export function weekWriter(own: SupabaseClient, userId: string): WeekWriter & We
         console.error(JSON.stringify({ event: "coach_week_write_failed", step: error instanceof Error ? error.message : "unknown", code: typeof cause.code === "string" ? cause.code : null, detail: typeof cause.message === "string" ? cause.message.slice(0, 200) : null }));
         return { status: "failed" };
       }
+  }
+  return {
+    async preflight(args) {
+      const result = await run(args, true);
+      return result.status === "written" ? { status: "failed" } : result;
+    },
+    async write(args) {
+      const result = await run(args, false);
+      return result.status === "ready" ? { status: "failed" } : result;
     },
 
     /**
