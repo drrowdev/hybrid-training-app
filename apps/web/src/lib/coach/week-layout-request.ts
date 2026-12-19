@@ -132,7 +132,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   for (const entry of unfit) await deps.replies.decide(entry.id, "stale").catch(() => false);
   const live = kept.filter((entry) => !unfit.includes(entry));
   // A layout still open for a plan that has since moved is no layout for this one, and a declined one is asked for again by the button and not by a schedule. The week's layout is the one the athlete accepted.
-  const standing = (deps.again === true ? undefined : acceptedLayoutOf(live, weekStart))
+  const accepted = acceptedLayoutOf(live, weekStart);
+  const again = deps.again === true || (!!accepted && !layoutFits(accepted.layout, head, state.intake, today, catalog, injuryTriggers));
+  const standing = (again ? undefined : accepted)
     ?? live.filter((entry) => entry.weekStart === weekStart && entry.status === "pending" && entry.basis === basis).at(-1)
     ?? (deps.scheduled === true ? live.filter((entry) => entry.weekStart === weekStart && entry.status === "rejected").at(-1) : undefined);
   if (standing) return { status: 200, body: { kind: "already", status: standing.status } };
@@ -339,7 +341,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const warnings = swimsMissing && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
       ? [...checked.warnings, "Swims aren't scheduled."] : checked.warnings;
     const stored = await deps.replies.keepWeek({
-      layout: checked.layout, basis, warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
+      layout: checked.layout, basis, warnings, unmatched, detail: true, costUsd, ...(again ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
       ...(swimProposalId ? { swimProposalId } : {}),
       ...(account ? { why: keptWhyOf(account) } : {}),
       lastDone: lastDoneFor(lastDone, layoutSlugs(checked.layout), LAST_DONE_KEPT),

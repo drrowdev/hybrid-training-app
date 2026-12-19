@@ -5,6 +5,8 @@ import type { CoachResult } from "./provider";
 import { AS_OF, intake, raw, roadmap } from "./reply-fixtures";
 import { tellRequest, type ReplyDeps } from "./reply-request";
 import { replyStore } from "./reply-store";
+import { reportRef } from "./follow-up";
+import { conversationFor } from "./write-note-request";
 import { NO_REPS } from "./reply-text";
 import type { Tell } from "./tell";
 import { WORKOUT_LOG_SYSTEM } from "./workout-log";
@@ -184,6 +186,40 @@ describe("a list of exercises the athlete tells the coach", () => {
 describe("what the athlete said a little while ago, and what the coach asked after it", () => {
   const nothing = { noteId: null, questionId: null, quote: null, costUsd: 0, reading: "nothing" as const };
 
+  it("keeps a held-out symptom through pagination and clarification until the athlete explicitly resolves that report", async () => {
+    const { store, replies, deps, next, briefs, tables } = await setup();
+    const text = "My fingers go numb when riding. What should I do?";
+    next.interpreter = reading({ symptom: true, reply: "Stop if it happens again.", unclear: ["Which fingers?"] });
+    await tellRequest(deps, { text });
+    const original = tables["coach_memory"]![0]!;
+    original["recorded_at"] = "2026-06-01T23:30:00.000Z";
+    const ref = reportRef(String(original["id"]));
+    for (let i = 0; i < 125; i++) await replies.keep({ ...nothing, text: `unrelated ${i}`, lines: [] });
+    const memory = () => conversationFor(store, replies, "Europe/Helsinki");
+    expect((await memory())?.openReports).toEqual([{ ref, on: "2026-06-02", text, symptom: true, status: "open", coachAsked: ["Which fingers?"], clarifications: [] }]);
+    next.interpreter = reading({ updates: [{ ref, status: "clarified", quote: "Both little fingers" }] });
+    await tellRequest(deps, { text: "Both little fingers" });
+    expect(briefs("interpreter").at(-1)).toMatchObject({ pastConversation: { openReports: [{ ref, text }] } });
+    expect((await memory())?.openReports).toMatchObject([{ ref, text, status: "clarified", coachAsked: [], clarifications: [{ text: "Both little fingers" }] }]);
+    next.interpreter = reading({ updates: [{ ref, status: "resolved", quote: "gone" }] });
+    await tellRequest(deps, { text: "What is planned for Monday?" });
+    expect((await memory())?.openReports).toHaveLength(1);
+    await tellRequest(deps, { text: "The numbness is gone" });
+    expect((await memory())?.openReports).toBeUndefined();
+    expect((await replies.replies("1970-01-01", 1))[0]?.followUp?.updates).toEqual([{ ref, status: "resolved", quote: "gone" }]);
+  });
+
+  it("distinguishes a rejected request from an instruction in both chat and planning", async () => {
+    const { deps, next, replies, store } = await setup();
+    next.interpreter = reading({ changes: [{ kind: "weekly-hours", hours: 9 }] });
+    const text = "Set a nine hour week";
+    await tellRequest(deps, { text });
+    const [proposal] = await replies.proposals("1970-01-01", 1);
+    await replies.decide(proposal!.id, "rejected");
+    expect(await replies.earlier(NOW)).toEqual([]);
+    expect(await conversationFor(store, replies, undefined)).toMatchObject({ theyWrote: [], rejectedProposals: [{ request: text }] });
+  });
+
   /** Keeps words and puts them at the time given: the store stamps what it keeps with the clock of the database. */
   async function said(store: ReturnType<typeof replyStore>, tables: Tables, at: string, text: string, lines: { tone: "ok" | "ask" | "warn"; text: string }[] = []) {
     const { statementId } = await store.keep({ ...nothing, text, lines });
@@ -267,15 +303,14 @@ describe("what the athlete said a little while ago, and what the coach asked aft
       const store = replyStore(client, client, A);
       const asked = [{ tone: "ask" as const, text: "Where is it, and how bad?" }];
       await said(store, tables, ago(40), "too old", asked);
-      await said(store, tables, ago(9), "my knee hurts", asked);
-      await said(store, tables, ago(8), "asked and answered", asked);
+      const knee = await said(store, tables, ago(9), "my knee hurts", asked);
+      const second = await said(store, tables, ago(8), "asked and answered", asked);
       await said(store, tables, ago(7), "said and not asked about");
       // Fifty messages later, which is more than the three `earlier` reads and more than a day's worth of them.
       for (let index = 0; index < 50; index++) await said(store, tables, ago(5 - index * 0.05), `later ${index}`);
       await said(store, tables, "2026-12-01T05:00:00.000Z", "within the hours", asked);
-      // They answered the second one, as the reading of what they wrote since keeps it.
-      const second = tables["coach_memory"]!.find((row) => row["data"] !== undefined && (row["data"] as { text?: string }).text === "asked and answered")!;
-      tables["coach_memory"]!.push({ id: "says-1", user_id: A, kind: "observation", topic: "reply-says", source: "app", recorded_at: ago(8), data: { statementId: second["id"], text: "Left knee, mild." } });
+      tables["coach_memory"]!.push({ id: "says-1", user_id: A, kind: "observation", topic: "reply-says", source: "app", recorded_at: ago(9), data: { statementId: knee, text: "Avoid painful movements." } });
+      await store.keep({ ...nothing, text: "Left ankle, mild.", lines: [], followUp: { updates: [{ ref: reportRef(second), status: "clarified", quote: "Left ankle, mild." }] } });
       expect((await store.unanswered(NOW)).map((entry) => entry.said)).toEqual(["my knee hurts"]);
       expect((await store.unanswered(NOW)).map((entry) => entry.asked)).toEqual([["Where is it, and how bad?"]]);
       expect((await store.earlier(NOW)).map((entry) => entry.said)).not.toContain("my knee hurts");

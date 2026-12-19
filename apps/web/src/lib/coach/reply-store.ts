@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { followUpOf, reportRef, type FollowUp } from "./follow-up";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Because } from "./accepted-roadmap";
 import { blockOf, type Block } from "./block";
@@ -96,7 +97,7 @@ export type StoredSwimPlan = {
 export type StoredSwimProposal = { id: string; createdAt: string; status: ProposalStatus; basis: string; ask: string[]; plan: StoredSwimPlan | null };
 
 export type NoteAnswer = { questionId: string; text: string };
-export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; answers?: NoteAnswer[]; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
+export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; answers?: NoteAnswer[]; followUp?: FollowUp; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
 export type StoredProposal = {
   id: string; statementId: string | null; createdAt: string; status: ProposalStatus; basis: string; tells: Tell[]; preview: PreviewRecord;
   priorRequest?: string;
@@ -162,6 +163,7 @@ export type StoredUndone = { proposalId: string; statementId: string | null; ses
 
 /** What a reply is kept as: the words, and either what they come to or why they come to nothing. `words`: only the words, for a reply that is kept with a workout. */
 export type KeptReply = {
+  followUp?: FollowUp;
   text: string;
   noteId: string | null;
   questionId: string | null;
@@ -187,7 +189,7 @@ function statementOf(row: unknown): StoredReply | null {
   const kept = row["data"];
   const said = text(kept["text"]);
   const answers = Array.isArray(kept["answers"]) ? kept["answers"].flatMap((answer): NoteAnswer[] => isRow(answer) && typeof answer["questionId"] === "string" && typeof answer["text"] === "string" ? [{ questionId: answer["questionId"], text: answer["text"] }] : []) : [];
-  return said ? { id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]), ...(answers.length ? { answers } : {}), ...(kept["form"] === true ? { form: true as const } : {}) } : null;
+  return said ? { id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]), ...(answers.length ? { answers } : {}), ...(kept["followUp"] ? { followUp: followUpOf(kept["followUp"], said) } : {}), ...(kept["form"] === true ? { form: true as const } : {}) } : null;
 }
 
 function lineOf(value: unknown): PreviewRecord["lines"][number] | null {
@@ -211,6 +213,7 @@ function previewOf(value: unknown): PreviewRecord | null {
   const build = value["build"];
   const phases = Array.isArray(value["phases"]) ? value["phases"].flatMap((phase) => isRow(phase) && typeof phase["label"] === "string" && typeof phase["objective"] === "string" ? [{ label: phase["label"], objective: phase["objective"] }] : []) : [];
   return { title: value["title"], lines: linesOf(value["lines"]), blocked: text(value["blocked"]), ahead: ahead.length > 0 ? ahead : null, fact,
+    ...(value["healthOnly"] === true ? { healthOnly: true } : {}),
     ...(isRow(build) && (build["weeklyHours"] === null || typeof build["weeklyHours"] === "number") ? { build: { weeklyHours: build["weeklyHours"], ...(typeof build["weeks"] === "number" ? { weeks: build["weeks"] } : {}) } } : {}),
     ...(phases.length > 0 ? { phases } : {}),
   };
@@ -370,7 +373,7 @@ const UNIQUE_VIOLATION = "23505";
 
 export type ReplyStore = {
   /** The latest of what the athlete wrote since the day given, oldest first. */
-  replies(since: string, limit: number, options?: { before?: Pick<StoredReply, "recordedAt" | "id">; chatOnly?: true }): Promise<StoredReply[]>;
+  replies(since: string, limit: number, options?: { before?: Pick<StoredReply, "recordedAt" | "id">; chatOnly?: true; followUpsOnly?: true }): Promise<StoredReply[]>;
   statement(id: string): Promise<StoredReply | null>;
   answered(noteId: string): Promise<string[]>;
   /** The latest of the changes the coach was ready to make from what they wrote since then, oldest first. */
@@ -381,7 +384,7 @@ export type ReplyStore = {
   says(since: string, limit: number, statementIds?: readonly string[]): Promise<StoredSays[]>;
   /**
    * What the athlete said in the last `hours` hours up to `now`, the last `limit` statements, oldest first, each with what the coach asked after it: the questions among the lines kept of what came of it, whether it came to nothing or to a
-   * change. Only their words and the coach's questions: what the coach answered, proposed or read of them is not given.
+   * change. The coach's own answer, when present, is separate from the athlete's words.
    */
   earlier(now: Date, hours?: number, limit?: number): Promise<StoredEarlier[]>;
   /**
@@ -469,7 +472,7 @@ function fail(what: string): never {
 /** How many of the athlete's words, and of what came of them, are read to find those the coach asked about and was not answered: a month of them, which is more than anyone writes to it. */
 const UNANSWERED_READ = 200;
 
-/** What the athlete said since a time, the last `limit` statements, oldest first, each with what the coach asked after it and what they answered. Only their words and the coach's questions. */
+/** Only an explicit link from an athlete statement settles a question, never a coach response. */
 async function spokenSince(store: Pick<ReplyStore, "replies" | "nothings" | "proposals" | "says">, since: string, limit: number): Promise<StoredEarlier[]> {
   const [said, nothings, proposals, answers] = await Promise.all([store.replies(since, limit, { chatOnly: true }), store.nothings(since, limit), store.proposals(since, limit), store.says(since, limit)]);
   const asked = new Map<string, string[]>();
@@ -478,8 +481,13 @@ async function spokenSince(store: Pick<ReplyStore, "replies" | "nothings" | "pro
   };
   for (const entry of nothings) add(entry.statementId, entry.lines);
   for (const entry of proposals) add(entry.statementId, entry.preview.lines);
-  const answered = new Map(answers.map((entry) => [entry.statementId, entry.text]));
-  return said.map((entry) => ({ said: entry.text, at: entry.recordedAt, asked: asked.get(entry.id) ?? [], ...(answered.has(entry.id) ? { answered: answered.get(entry.id)! } : {}) }));
+  const coachAnswered = new Map(answers.map((entry) => [entry.statementId, entry.text]));
+  const answered = new Set(said.flatMap((entry) => entry.followUp?.updates?.map((update) => update.ref) ?? []));
+  const rejected = new Set(proposals.filter((entry) => entry.status === "rejected").map((entry) => entry.statementId));
+  return said.filter((entry) => !rejected.has(entry.id)).map((entry) => ({
+    said: entry.text, at: entry.recordedAt, asked: answered.has(reportRef(entry.id)) ? [] : entry.followUp?.asked ?? asked.get(entry.id) ?? [],
+    ...(coachAnswered.has(entry.id) ? { answered: coachAnswered.get(entry.id)! } : {}),
+  }));
 }
 
 /**
@@ -508,6 +516,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const query = own.from("coach_memory").select("id, recorded_at, data")
         .eq("user_id", userId).eq("kind", "statement").eq("topic", REPLY_TOPIC).gte("recorded_at", since);
       if (options?.chatOnly) query.is("data->>form", null);
+      if (options?.followUpsOnly) query.not("data->followUp", "is", null);
       const before = options?.before;
       if (before) query.or(`recorded_at.lt.${before.recordedAt},and(recorded_at.eq.${before.recordedAt},id.lt.${before.id})`);
       const { data, error } = await query.order("recorded_at", { ascending: false }).order("id", { ascending: false }).limit(limit);
@@ -580,7 +589,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const recent = now.getTime() - hours * 3_600_000;
       // What was written long enough ago to be out of `earlier`, that the coach asked about and was not answered: read over the whole of the period and not as its latest few, which a burst of other messages would push it out of.
       return (await spokenSince(this, since, UNANSWERED_READ))
-        .filter((entry) => Date.parse(entry.at) < recent && entry.asked.length > 0 && entry.answered === undefined)
+        .filter((entry) => Date.parse(entry.at) < recent && entry.asked.length > 0)
         .slice(-limit);
     },
 
@@ -858,7 +867,10 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       // A season drawn again is as large as a season proposal can be, and a long one is refused here before anything is written, and not by the database.
       const items = reply.reading === "proposal" ? [{ statementId, tells: reply.tells, preview: reply.preview, ...(reply.redraw ? { redraw: reply.redraw } : {}), ...(reply.priorRequest ? { priorRequest: reply.priorRequest } : {}), ...(reply.replaces ? { replaces: reply.replaces } : {}) }] : null;
       if (items && JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
-      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : {}) }, statementId);
+      const lines = reply.reading === "proposal" ? reply.preview.lines : reply.reading === "nothing" ? reply.lines : [];
+      const asked = lines.filter((line) => line.tone === "ask").map((line) => line.text);
+      const followUp = { ...reply.followUp, ...(asked.length ? { asked } : {}) };
+      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : Object.keys(followUp).length ? { followUp } : {}) }, statementId);
       if (said.error) return fail("conversation");
       if (reply.says) {
         const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says, ...(reply.saysUnmatched && reply.saysUnmatched.length > 0 ? { unmatched: reply.saysUnmatched } : {}) });

@@ -475,8 +475,14 @@ describe("reading what the athlete wrote", () => {
     expect(await read(ask, { state: state({ shared: false }) })).toEqual({ status: "stopped", reason: "not_shared" });
     expect(await read(ask, { state: state({ roadmap: null }) })).toEqual({ status: "stopped", reason: "no_roadmap" });
     expect(await read(ask, { raw: {} })).toEqual({ status: "stopped", reason: "no_date" });
-    expect(await read(ask, { raw: { exported_at: raw["exported_at"] } })).toEqual({ status: "stopped", reason: "no_history" });
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("reads questions and facts without recent training, while a season change still needs it", async () => {
+    const empty = { raw: { exported_at: raw["exported_at"] } };
+    expect(await read(asking(reading([])), empty)).toMatchObject({ status: "read", considered: { effect: "none" } });
+    expect(await read(asking(reading([note])), empty)).toMatchObject({ status: "read", considered: { effect: "intake" } });
+    expect(await read(asking(reading([trip])), empty)).toMatchObject({ status: "read", considered: { blocked: NOT_ENOUGH_TRAINING } });
   });
 
   it("names a failure of the model by its code and not by what was sent, and counts a reply it could not read", async () => {

@@ -802,6 +802,13 @@ describe("a layout already made for the week", () => {
       return (await context.replies.keepWeek({ layout: withThursday, basis: `${head}:${WEEK}`, warnings: [], detail: true, costUsd: 0 })).proposalId;
     };
 
+    it("rechecks the remaining accepted week and proposes a replacement without revoking approval", async () => {
+      const context = await setup({ intake: thursday, reply: async () => result(answer({ Thu: [] })) });
+      await context.replies.decide(await keepOpen(context), "approved");
+      expect(await weekLayoutRequest(context.deps)).toMatchObject({ body: { kind: "made" } });
+      expect((await context.replies.weekProposals("1970-01-01", 10)).map((entry) => entry.status)).toEqual(["approved", "pending"]);
+    });
+
     it("is found stale, and the week is laid out again; one that still fits is the one that stands", async () => {
       const context = await setup({ intake: thursday, reply: async () => result(answer({ Thu: [] })) });
       const open = await keepOpen(context);

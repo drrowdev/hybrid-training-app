@@ -8,7 +8,7 @@ import { injuryIdFor } from "./injury-writes";
 import { injuryWriter } from "./injury-writer";
 import type { CoachResult } from "./provider";
 import { applyReply, basisOf, consider, readReply } from "./reply";
-import { intake, raw, roadmap } from "./reply-fixtures";
+import { intake, moveHyrox, raw, roadmap } from "./reply-fixtures";
 import { applyRequest, tellRequest, type ReplyDeps } from "./reply-request";
 import { replyStore } from "./reply-store";
 import { syntheticExport } from "./synthetic-athlete";
@@ -194,12 +194,39 @@ describe("what a reading of them comes to (DC-K4: the athlete's word is taken, i
     expect(consider({ raw: behind, intake, roadmap, tells: [knee], today: "2027-01-24" }).told).toEqual(intake);
   });
 
-  it("retains mixed record and plan tells when a weekly note blocks the plan change", async () => {
+  it("takes the injury and explicit restriction even when a weekly note blocks the season change", async () => {
     const trip = { kind: "unavailable", modality: "strength", from: "2027-01-26", until: "2027-01-27" };
     const ask = (changes: unknown[]): Ask => vi.fn<Ask>(async () => answer(reading(changes)));
     const read = (changes: unknown[]) => readReply({ raw: behind, state, said: "words", answering: null, ask: ask(changes) });
     expect(await read([knee])).toMatchObject({ status: "read", considered: { effect: "intake" } });
-    expect(await read([knee, trip])).toMatchObject({ status: "read", considered: { effect: "blocked", taken: [expect.objectContaining({ kind: "injury" }), trip], revised: null } });
+    expect(await read([knee, trip])).toMatchObject({ status: "read", considered: { effect: "intake", taken: [expect.objectContaining({ kind: "injury" }), trip], revised: null } });
+  });
+
+  it.each([behind, { exported_at: raw["exported_at"] }])("accepts and undoes a mixed health update without rewriting the season (DC-V1)", async (data) => {
+    const stop = { kind: "unavailable", modality: "run", from: "2027-01-24", until: "2027-02-01" };
+    const { deps, tables, store, replies } = await setup({ export: data, reply: [knee, stop] });
+    const before = await store.state();
+    const proposalId = idOf(await tellRequest(deps, { text: "Moderate left knee strain, no running from Jan 24 through Feb 1." }));
+    expect(tables["limitations"]).toEqual([]);
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    expect(tables["limitations"]).toHaveLength(1);
+    expect((await store.state())?.intake.unavailable).toMatchObject([{ modality: "run", until: stop.until }]);
+    expect((await store.state())?.roadmap).toEqual(before?.roadmap);
+    expect((await undoRequest({ store, replies, removeSession: async () => true, injuries: deps.injuries! }, { proposalId })).body.kind).toBe("undone");
+    expect(tables["limitations"]).toEqual([]);
+    expect((await store.state())?.intake).toEqual(before?.intake);
+  });
+
+  it("keeps an explicit restriction even when an unrelated event redraw fails", async () => {
+    const stop = { kind: "unavailable", modality: "run", from: "2027-01-18", until: "2027-02-01" };
+    const { deps, ask, store, replies } = await setup({ reply: [knee, stop, ...moveHyrox] });
+    const proposalId = idOf(await tellRequest(deps, { text: "Moderate knee strain. No running through Feb 1. Move the race." }));
+    expect(ask).toHaveBeenCalledTimes(2);
+    const proposal = await replies.proposal(proposalId);
+    expect(proposal?.tells.map((tell) => tell.kind)).toEqual(["injury", "unavailable"]);
+    expect(proposal?.preview.lines.some((line) => line.tone === "warn")).toBe(true);
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    expect((await store.state())?.intake).toMatchObject({ goals: intake["goals"], unavailable: [{ modality: "run" }] });
   });
 
   it("works out again from the list as it is, so an injury they put on it meanwhile is not put on twice", () => {

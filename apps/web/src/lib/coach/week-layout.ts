@@ -779,9 +779,11 @@ export function hasUnscheduledSwim(layout: WeekLayout, from: string): boolean {
  * With the catalog, what they said they cannot do holds for the parts of its sessions too, from the day given at the earliest.
  */
 export function layoutFits(layout: WeekLayout, head: Parameters<typeof statedFactsOf>[0], intake: Record<string, unknown>, from: string, catalog?: readonly CatalogMovement[], injuries: readonly Trigger[] = []): boolean {
-  const held: (Trigger & { from?: string; until?: string })[] = [...avoidFromIntake(intake, from), ...injuries];
-  const avoid = held.map((trigger) => ({ ...trigger, from: trigger.from !== undefined && trigger.from > from ? trigger.from : from }));
-  return checkLayout(layout, { weekStart: layout.weekStart, ...statedFactsOf(head, intake, from), ...(catalog ? { catalog, avoid } : {}) }).ok;
+  const days = { ...layout.days };
+  for (const [index, day] of DAYS.entries()) if (addDaysToYmd(layout.weekStart, index) < from) days[day] = [];
+  if (from > layout.weekStart && DAYS.every((day) => days[day].every((session) => session.setBy === "swim_plan"))) return true;
+  const avoid = [...avoidFromIntake(intake, from), ...injuries];
+  return checkLayout({ ...layout, days }, { weekStart: layout.weekStart, ...statedFactsOf(head, intake, from), ...(catalog ? { catalog, avoid } : {}) }).ok;
 }
 
 /** Where a swim the swimming plan sets in a kept layout meets what the athlete has stated since (`planSwimConflicts`), for the days from `from`: the layout does not go stale for it, since it would be made again with the same swim, so it is said. */

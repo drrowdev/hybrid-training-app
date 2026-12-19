@@ -234,14 +234,19 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   // Whatever goes wrong in the reading, what the model was billed is kept: a reply paid for and then lost to an error has a cost and no result.
   let read: Awaited<ReturnType<typeof readReply>>;
   try {
-    const history = !formChanges && state.roadmap ? await Promise.all([
-      deps.replies.weekProposals("1970-01-01T00:00:00Z", 20, ["approved"]).catch(() => {
+    const history = state.roadmap ? await Promise.all([
+      formChanges ? null : deps.replies.weekProposals("1970-01-01T00:00:00Z", 20, ["approved"]).catch(() => {
         console.warn(JSON.stringify({ event: "coach_reply_layouts_unread" }));
         return null;
       }),
-      conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload)),
+      conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload), formChanges ? undefined : { interpreting: true }),
     ]).then(([layouts, conversation]) => ({ layouts, conversation })) : undefined;
-    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said: withProposalFeedback(priorRequest, said) ?? said, askRedraw, reviewGoals: retry !== null }) : await readReply({ raw: exported.payload, state, said, answering: grouped.length ? groupedQuestions.join("\n") : quote, ...(open ? { open } : {}), earlier, ...(history ? { history } : {}), ask, askRedraw, reviewGoals: true, ...(retry && revision ? { revising: { request: priorRequest ?? null, changes: retry.tells } } : {}) });
+    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said: withProposalFeedback(priorRequest, said) ?? said, askRedraw, reviewGoals: retry !== null, conversation: history?.conversation }) : await readReply({
+      raw: exported.payload, state, said, answering: grouped.length ? groupedQuestions.join("\n") : quote,
+      ...(grouped.length ? { athleteWords: grouped.map((answer) => answer.text).join("\n") } : {}),
+      ...(open ? { open } : {}), earlier, ...(history ? { history } : {}), ask, askRedraw, reviewGoals: true,
+      ...(retry && revision ? { revising: { request: priorRequest ?? null, changes: retry.tells } } : {}),
+    });
   } catch {
     await deps.replies.keepCost(billed).catch(() => undefined);
     return reply(200, "failed", { code: "error" });
@@ -264,7 +269,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     await deps.replies.keepCost(costUsd).catch(() => undefined);
     return reply(200, "build_failed");
   }
-  const kept = { text: said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says, ...(read.saysUnmatched && read.saysUnmatched.length > 0 ? { saysUnmatched: read.saysUnmatched } : {}) } : {}) };
+  const kept = { text: said, ...answers, quote, costUsd, ...(read.followUp ? { followUp: read.followUp } : {}), ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says, ...(read.saysUnmatched && read.saysUnmatched.length > 0 ? { saysUnmatched: read.saysUnmatched } : {}) } : {}) };
   const reviewGoal = !draft && !options.form && considered.redraw && considered.taken.some((tell) => tell.kind === "add-event" && tell.goal);
 
   // A workout they say they did is read apart from what they changed, once, with what is left of the request. It changes nothing in the plan, and is saved only when they say so.
@@ -444,7 +449,7 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   const exported = await deps.readExport();
   if (!exported.ok) return reply(503, "failed", { code: "export" });
 
-  const applied = applyReply({ raw: exported.payload, state, tells: proposal.tells, basis: proposal.basis, ...(proposal.redraw ? { redraw: proposal.redraw } : {}) });
+  const applied = applyReply({ raw: exported.payload, state, tells: proposal.tells, basis: proposal.basis, healthOnly: proposal.preview.healthOnly, ...(proposal.redraw ? { redraw: proposal.redraw } : {}) });
   if (applied.status === "blocked") return reply(200, "blocked", { reason: applied.reason });
   const stale = async () => { await deps.replies.decide(id, "stale"); return reply(200, "stale"); };
   if (applied.status === "stale" || !state.updatedAt) return stale();

@@ -623,6 +623,8 @@ describe("the coach's layout of the week", () => {
     // Varying one input: the same layout is open when it fits, and an accepted one is still shown as accepted.
     expect(week(page([laid()], { weekFits: () => true }))?.week.status).toBe("open");
     expect(week(page([laid({ status: "approved" })], unfit))?.week.status).toBe("accepted");
+    expect(week(page([laid({ status: "approved", warnings: [] })], unfit))?.week.warnings).toHaveLength(1);
+    expect(week(page([laid({ status: "approved", warnings: [] })], { ...unfit, today: "2027-01-25" }))?.week.warnings).toEqual([]);
     // A layout for a plan that has moved is the plan's line, and not the athlete's.
     const moved = page([laid({ basis: "r2:2027-01-18" })], unfit);
     expect(moved.thread.some((item) => item.kind === "notice" && item.text === STALE_WEEK)).toBe(true);

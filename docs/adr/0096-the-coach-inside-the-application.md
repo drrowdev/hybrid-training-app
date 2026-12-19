@@ -1094,3 +1094,9 @@ Zercher gap and the swim pace read as before, and no weight written.
 ## Amendment 2026-12-18
 
 A season with no event left has no weeks to carry forward, so its week's note is not written (`season_over`, nothing is asked of the model) and the rule that holds a change to the events until that note is written does not apply to it. An event the athlete tells then is worked out from the week the weeks ahead start and the season is drawn for it as for any change of events. Weeks the athlete did not train are read as a return week and not as nothing (ADR 0095, amendment of this date); the coach is told them as `weekly.interruption` and `roadmap.interruption`.
+
+## Amendment 2026-12-19 — Health reports and replies
+
+An app-authored `reply-says` never answers the coach's own question. New chat statements keep follow-up metadata alongside the original words. The interpreter links a clarification or explicit resolution to a report reference and quotes the current athlete message. Code checks the reference and quote; the meaning is the interpreter's judgment. A clarification alone does not resolve a symptom. The conversation reads these statements separately from recent chat, including on form redraws and goal confirmation. Reports are not active limitations; those still require approval. Earlier untagged messages are not retroactively classified.
+
+Chat reads training evidence without first building a season. When an overdue note or failed redraw blocks a mixed health change, the preview offers the valid record changes and restrictions, identifies omitted changes and leaves the season alone. Acceptance rechecks that same subset and retains undo. A conflicting accepted week warns and can be replaced by a new proposal; no accepted sessions are automatically deleted.
