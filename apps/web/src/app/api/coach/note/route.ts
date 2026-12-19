@@ -19,6 +19,7 @@ export const maxDuration = 180;
  * coach reads; the run is kept with the server's, which is the only client that may write the coach's tables, and every call of it is for this athlete.
  */
 export async function POST() {
+  const deadline = Date.now() + (maxDuration - 10) * 1000;
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401 });
 
@@ -27,6 +28,7 @@ export async function POST() {
   const admin = createAdmin();
   const labels = coachLabels(profile ?? null);
   const result = await writeNoteRequest({
+    deadline,
     store: coachStore(admin, user.id),
     freshen: () => syncOwnerGarmin({ env: process.env, userId: user.id, client: garminClientFor(process.env), store: garminStore(admin, user.id) }),
     readExport: async () => {

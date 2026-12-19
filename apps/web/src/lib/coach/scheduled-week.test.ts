@@ -61,12 +61,20 @@ describe("laying out the week on a schedule", () => {
   });
 
   it("asks nothing when the plan has no week that has not begun, and that is not a failure", async () => {
-    for (const asOf of ["2027-01-18", "2027-01-21", "2027-01-25"]) {
+    for (const asOf of ["2027-01-18", "2027-01-21", "2027-06-07"]) {
       const { run, ask, fake, owner } = await setup({ export: syntheticExport({ asOf }) });
       expect(await run(), asOf).toEqual({ ok: true, status: "nothing_new" });
       expect(ask).not.toHaveBeenCalled();
       expect(fake.tables["coach_proposals"]).toHaveLength(0);
       expect(owner.signOut).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("reports a blocked layout on Sunday and after a missed note instead of losing the week silently", async () => {
+    for (const asOf of ["2027-01-24", "2027-01-25"]) {
+      const { run, ask } = await setup({ export: syntheticExport({ asOf }) });
+      expect(await run()).toEqual({ ok: false, status: "failed", code: "note_due" });
+      expect(ask).not.toHaveBeenCalled();
     }
   });
 

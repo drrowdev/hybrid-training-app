@@ -14,6 +14,7 @@ import { coachLabels } from "@/lib/coach/labels";
 import { failureDetail, ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { replyStore } from "@/lib/coach/reply-store";
 import { runScheduledNote } from "@/lib/coach/scheduled-note";
+import { recordSchedule } from "@/lib/coach/scheduled-outcome";
 import { buildPersonalExport } from "@/lib/export/personal-export";
 import { garminClientFor } from "@/lib/garmin/relay";
 import { syncOwnerGarmin } from "@/lib/garmin/owner-sync";
@@ -29,6 +30,7 @@ export const maxDuration = 180;
 const AUTH = { autoRefreshToken: false, persistSession: false };
 
 export async function GET(req: Request): Promise<Response> {
+  const deadline = Date.now() + (maxDuration - 10) * 1000;
   const expected = process.env.CRON_SECRET;
   if (!expected || req.headers.get("authorization") !== `Bearer ${expected}`) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
@@ -40,6 +42,7 @@ export async function GET(req: Request): Promise<Response> {
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
   const admin = createAdmin();
   const result = await runScheduledNote({
+    deadline,
     userId,
     session: {
       admin: admin.auth.admin,
@@ -68,5 +71,6 @@ export async function GET(req: Request): Promise<Response> {
     },
   });
   console.info(JSON.stringify({ event: "coach_note", ...result }));
+  await recordSchedule(admin, userId, "note", result);
   return NextResponse.json(result, { status: result.ok ? 200 : 500, headers: { "Cache-Control": "no-store" } });
 }

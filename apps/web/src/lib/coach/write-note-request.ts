@@ -3,7 +3,7 @@ import { headOf } from "./accepted-roadmap";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal, coachConfigForReview, reviewIsOn } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachStore } from "./coach-store";
-import { storedLedger } from "./coach-store";
+import { billingReplies, storedLedger } from "./coach-store";
 import { runWeekNote, type RunOutcome } from "./coach-run";
 import { EFFORT_WEEKS, exportDay } from "./effort-facts";
 import { syncTry, watchRecordEnds, type WatchRecord } from "./garmin-health";
@@ -11,7 +11,7 @@ import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, type C
 import { openReportsOf, reportRef } from "./follow-up";
 import { completeWeeks } from "./lived-vs-roadmap";
 import { roadmapForNote } from "./note-start";
-import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
+import { askUntil, CoachProviderError, type AzureConfig, type ProviderDeps } from "./provider";
 import { MIN_REVIEW_MS } from "./revision-review";
 import type { ReplyStore, StoredEffort, StoredReply } from "./reply-store";
 import { proposeSeason } from "./season-proposal";
@@ -23,6 +23,7 @@ import type { DayLabel } from "@/components/coach/coach-view";
 export type NoteRequest = { status: number; body: { kind: string; [key: string]: unknown } };
 
 export type NoteRequestDeps = {
+  deadline?: number;
   store: CoachStore;
   /** The athlete's own export, read with their own client. */
   readExport: () => Promise<{ ok: true; payload: Record<string, unknown> } | { ok: false }>;
@@ -163,7 +164,7 @@ export function describeOutcome(outcome: RunOutcome): NoteRequest["body"] {
  * so before anything is read. The routes are thin: who the athlete is, and the clients, are theirs to give.
  */
 export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteRequest> {
-  const started = Date.now();
+  const deadline = deps.deadline ?? Date.now() + REQUEST_BUDGET_MS;
   const state = await deps.store.state();
   if (!state) return { status: 404, body: { kind: "no_coach" } };
   if (!state.shared) return { status: 200, body: { kind: "stopped", reason: "not_shared" } };
@@ -201,11 +202,12 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   // What the calls of this request are billed is counted as it is billed, so that a reply that was paid for and then not used (empty or cut short) still has its cost.
   let billed = 0;
   const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
-  const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger });
+  const ask: Ask = (call) => askUntil(deadline, deps.ask)(config, call, { ledger });
   const outcome = await runWeekNote({ store: deps.store, raw: exported.payload, ask, billed: () => billed, answered, ...(conversation ? { conversation } : {}), ...(layouts.length > 0 ? { layouts } : {}), ...(efforts.length > 0 ? { efforts } : {}), ...(record ? { record } : {}), ...(deps.now ? { now: deps.now } : {}) });
+  if (outcome.kind === "written" || outcome.kind === "failed") ledger.persisted(outcome.costUsd);
   const body = describeOutcome(outcome);
   if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
-    const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, left: REQUEST_BUDGET_MS - (Date.now() - started), conversation });
+    const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, deadline, conversation });
     return { status: 200, body: { ...body, proposal } };
   }
   // Nothing new is that no week of the plan is over yet: the day its first week ends is the day a note can be written of it.
@@ -221,25 +223,24 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
  * a call that fails, a refusal of how the coach wrote the phases, or a change that moves no week leaves the change in the note as advice, as the page shows it; a change a check of the weeks refused is kept to be shown
  * with its reason; and what the call cost is counted whatever came of it.
  */
-async function proposeAfterNote(input: { deps: NoteRequestDeps; raw: Record<string, unknown>; noteId: string; suggestion: string; left: number; conversation: Conversation | null }): Promise<ProposalOutcome> {
-  const { deps, noteId } = input;
-  const { replies, day } = deps.proposing!;
-  if (input.left < MIN_PROPOSAL_MS) return "skipped";
-  const begun = Date.now();
+async function proposeAfterNote(input: { deps: NoteRequestDeps; raw: Record<string, unknown>; noteId: string; suggestion: string; deadline: number; conversation: Conversation | null }): Promise<ProposalOutcome> {
+  const { deps, noteId, deadline } = input;
+  const { day } = deps.proposing!;
+  if (deadline - Date.now() < MIN_PROPOSAL_MS) return "skipped";
   let billed = 0;
+  const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
+  const replies = billingReplies(deps.proposing!.replies, ledger);
   try {
     const state = await deps.store.state();
     if (!state) return "failed";
-    const config = coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, input.left));
-    // What the call costs is counted as it is billed, so that one that was paid for and then refused still has its cost.
-    const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
+    const config = coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, deadline - Date.now()));
     // The second reader has what the request has left, and is not asked for when too little is.
     const review: Ask | undefined = reviewIsOn(deps.env) ? async (call) => {
-      const left = input.left - (Date.now() - begun);
+      const left = deadline - Date.now();
       if (left < MIN_REVIEW_MS) throw new CoachProviderError("timeout", "Too little of the request is left to read the change.");
-      return (deps.ask ?? askCoach)(coachConfigForReview(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
+      return askUntil(deadline, deps.ask)(coachConfigForReview(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
     } : undefined;
-    const proposed = await proposeSeason({ raw: input.raw, state, suggestion: input.suggestion, day, ...(input.conversation ? { conversation: input.conversation } : {}), ask: (call) => (deps.ask ?? askCoach)(config, call, { ledger }), ...(review ? { review } : {}) });
+    const proposed = await proposeSeason({ raw: input.raw, state, suggestion: input.suggestion, day, ...(input.conversation ? { conversation: input.conversation } : {}), ask: (call) => askUntil(deadline, deps.ask)(config, call, { ledger }), ...(review ? { review } : {}) });
     if (proposed.status === "stopped") return "none";
     const costUsd = Math.max(proposed.costUsd, billed);
     // A change a check of the weeks refused is kept to be shown with its reason; one the coach wrote badly is only paid for.
@@ -247,10 +248,10 @@ async function proposeAfterNote(input: { deps: NoteRequestDeps; raw: Record<stri
       await replies.keepSeason({ noteId, proposal: proposed.proposal!, costUsd });
       return proposed.status === "proposed" ? "made" : "refused";
     }
-    await replies.keepCost(costUsd, "season").catch(() => undefined);
+    await replies.keepCost(costUsd, "season").catch(() => console.error("Coach cost not saved"));
     return proposed.status;
   } catch {
-    await replies.keepCost(billed, "season").catch(() => undefined);
+    await replies.keepCost(billed, "season").catch(() => console.error("Coach cost not saved"));
     return "failed";
   }
 }

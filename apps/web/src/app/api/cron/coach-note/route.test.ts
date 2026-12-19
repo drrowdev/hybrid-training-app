@@ -13,7 +13,8 @@ const createGarminClient = vi.fn((options: { apiKey: string }) => ({ marker: "ga
 const garminStore = vi.fn<(client: unknown, userId: string) => unknown>(() => ({ marker: "garmin store" }));
 const verifyOtp = vi.fn();
 const createSupabaseClient = vi.fn(() => ({ auth: { verifyOtp } }));
-const admin = { auth: { admin: { marker: "admin" } } };
+const insert = vi.fn(async () => ({ error: null }));
+const admin = { auth: { admin: { marker: "admin" } }, from: () => ({ insert }) };
 
 vi.mock("@/lib/supabase/server", () => ({ createAdmin: () => admin }));
 vi.mock("@/lib/coach/coach-store", () => ({ coachStore }));
@@ -75,6 +76,7 @@ describe("GET /api/cron/coach-note", () => {
     vi.stubEnv("GARMIN_PERSONAL_USER_ID", USER);
     runScheduledNote.mockResolvedValue({ ok: false, status: "no_session", code: "no_link", detail: "over_email_send_rate_limit" });
     expect(await call()).toEqual({ status: 500, body: { ok: false, status: "no_session", code: "no_link", detail: "over_email_send_rate_limit" } });
+    expect(insert).toHaveBeenLastCalledWith(expect.objectContaining({ user_id: USER, topic: "scheduled-note", data: { ok: false, status: "no_session", code: "no_link" } }));
   });
 
   it("returns a week that is as it should be as a success, whatever it wrote", async () => {

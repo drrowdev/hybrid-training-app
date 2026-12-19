@@ -12,6 +12,7 @@ import { fusedSessionsWithSources } from "@/lib/coach/load-fusion";
 import { watchRulesFromIntake } from "@/lib/coach/intake";
 import { RECORD_WEEKS } from "@/lib/coach/overview-model";
 import { coachPageOf, firstOfNextMonth } from "@/lib/coach/page-model";
+import { scheduledFailure } from "@/lib/coach/scheduled-outcome";
 import { readRecord } from "@/lib/coach/record-reader";
 import { seasonPageOf } from "@/lib/coach/season-page";
 import { basisOf } from "@/lib/coach/reply";
@@ -46,7 +47,10 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
   const { data: profile } = await supabase.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
   const today = todayYmd(profile?.timezone ?? "UTC");
   const store = coachStore(supabase, user.id);
-  const [state, notes, latest, spentUsd, { seen, dismissed }] = await Promise.all([store.state(), store.notes(8), store.latest(), store.spentInMonth(today), readCoachCookies()]);
+  const [state, notes, latest, spentUsd, { seen, dismissed }, noteFailure, weekFailure] = await Promise.all([
+    store.state(), store.notes(8), store.latest(), store.spentInMonth(today), readCoachCookies(),
+    scheduledFailure(supabase, user.id, "note"), scheduledFailure(supabase, user.id, "week"),
+  ]);
 
   const since = "1970-01-01T00:00:00.000Z";
   const replies = replyStore(supabase, supabase, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -128,6 +132,7 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
       })()
     : undefined;
   const model = coachPageOf({
+    noteFailure, weekFailure,
     state: { roadmap: state?.roadmap ?? null, shared: state?.shared ?? false, ...(state ? { intake: state.intake } : {}) },
     notes,
     latest,

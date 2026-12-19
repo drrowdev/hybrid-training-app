@@ -19,6 +19,17 @@ const state = (over: Partial<CoachState> = {}): CoachState => ({ intake: {}, roa
 const storeOf = (kept: CoachState | null) => ({ state: vi.fn(async () => kept) }) as unknown as CoachStore;
 
 describe("writing a note on request", () => {
+  it("keeps a retryable failure without calling the model when setup used the route budget", async () => {
+    const { client } = fakeClient();
+    const store = coachStore(client, "user-a");
+    await store.saveState({ intake, roadmap, shared: true });
+    const ask = vi.fn();
+    const readExport = async () => ({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) });
+    expect((await writeNoteRequest({ store, readExport, env, ask, deadline: Date.now() - 1 })).body).toEqual({ kind: "failed", code: "timeout" });
+    expect(ask).not.toHaveBeenCalled();
+    expect(await store.latest()).toMatchObject({ status: "failed", error: "timeout", costUsd: 0 });
+  });
+
   it("says there is no coach, and reads and asks nothing, when the athlete has none", async () => {
     const readExport = vi.fn();
     const ask = vi.fn();

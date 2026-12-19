@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseRoadmapState, parseStoredNote, type CoachRunView, type CoachState, type RoadmapState, type RunStatus, type StoredNote } from "./coach-state";
 import { holdUsd, type SpendLedger } from "./provider";
+import type { ReplyStore } from "./reply-store";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -91,10 +92,10 @@ export function coachStore(client: SupabaseClient, userId: string): CoachStore {
     },
 
     async fail(id, code, costUsd) {
-      const { error } = await client.from("coach_runs")
+      const { error, data } = await client.from("coach_runs")
         .update({ status: "failed", error: errorCode(code), cost_usd: round4(costUsd), finished_at: new Date().toISOString() })
-        .eq("id", id).eq("user_id", userId).eq("status", "running");
-      if (error) fail("run");
+        .eq("id", id).eq("user_id", userId).eq("status", "running").select("id").maybeSingle();
+      if (error || (!data && costUsd > 0)) fail("run");
     },
 
     async release(id) {
@@ -131,16 +132,67 @@ export function coachStore(client: SupabaseClient, userId: string): CoachStore {
   };
 }
 
-/**
- * The spend ledger the provider counts against, kept in the stored runs so that a cap holds across restarts. The cap is a month's, and the provider asks for the spend of a day:
- * the month that day falls in is what it is given. A run records its own cost when it ends, so adding to the ledger is not a write of its own; it is counted by the ledger it was added to, so that a second call
- * in the same request is held to the cap with the first one's cost in it, and `onBilled` is told what each call cost for a request that keeps it as its own.
- */
-export function storedLedger(store: Pick<CoachStore, "spentInMonth">, onBilled?: (amount: number) => void): SpendLedger {
-  let added = 0;
+// Route bundles can load separate copies of this module in the same runtime.
+type Month = { held: number; pending: number; generation: number };
+const runtime = globalThis as typeof globalThis & { coachSpend?: Map<string, Month> };
+const months = runtime.coachSpend ??= new Map<string, Month>();
+function monthOf(day: string): Month {
+  const key = day.slice(0, 7);
+  let month = months.get(key);
+  if (!month) months.set(key, month = { held: 0, pending: 0, generation: 0 });
+  return month;
+}
+
+type StoredLedger = SpendLedger & { persisted(amount: number): void };
+
+/** Billed calls stay visible to other requests until the enclosing write succeeds. A failed write leaves the charge counted locally. */
+export function storedLedger(store: Pick<CoachStore, "spentInMonth">, onBilled?: (amount: number) => void): StoredLedger {
+  const outstanding = new Map<Month, number>();
+  async function read<T>(day: string, decide: (month: Month, spent: number) => T): Promise<T> {
+    const month = monthOf(day);
+    for (;;) {
+      const generation = month.generation;
+      const stored = await store.spentInMonth(day);
+      // A write acknowledged during the read may be absent from its snapshot. Check and reserve in the same turn.
+      if (generation === month.generation) return decide(month, stored + month.pending);
+    }
+  }
   return {
-    spentUsd: async (day) => (await store.spentInMonth(day)) + added,
-    addUsd: async (_day, amount) => { added += amount; onBilled?.(amount); },
-    reserve: async (day, amount, cap) => holdUsd((await store.spentInMonth(day)) + added, amount, cap),
+    spentUsd: (day) => read(day, (_, spent) => spent),
+    async addUsd(day, amount) {
+      const month = monthOf(day);
+      month.pending += amount;
+      outstanding.set(month, (outstanding.get(month) ?? 0) + amount);
+      onBilled?.(amount);
+    },
+    persisted(amount) {
+      for (const [month, owed] of outstanding) {
+        if (amount <= 0) break;
+        const paid = Math.min(amount, owed);
+        month.pending = Math.max(0, month.pending - paid);
+        month.generation++;
+        outstanding.set(month, owed - paid);
+        amount -= paid;
+      }
+    },
+    reserve: (day, amount, cap) => read(day, (month, spent) => holdUsd(spent, amount, cap, month)),
+  };
+}
+
+/** One reply can split the bill across a statement and a workout. Acknowledge each successful write separately. */
+export function billingReplies(store: ReplyStore, ledger: StoredLedger): ReplyStore {
+  const kept = async <T>(amount: number, write: Promise<T>) => {
+    const result = await write;
+    ledger.persisted(amount);
+    return result;
+  };
+  return {
+    ...store,
+    keep: (value) => kept(value.costUsd, store.keep(value)),
+    keepWeek: (value) => kept(value.costUsd, store.keepWeek(value)),
+    keepSwim: (value) => kept(value.costUsd, store.keepSwim(value)),
+    keepSeason: (value) => kept(value.costUsd, store.keepSeason(value)),
+    keepLog: (value) => kept(value.costUsd, store.keepLog(value)),
+    keepCost: (amount, purpose) => kept(amount, store.keepCost(amount, purpose)),
   };
 }

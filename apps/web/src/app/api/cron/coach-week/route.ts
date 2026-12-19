@@ -13,6 +13,7 @@ import { coachStore } from "@/lib/coach/coach-store";
 import { failureDetail, ownerIdFromEnv } from "@/lib/coach/owner-session";
 import { replyStore } from "@/lib/coach/reply-store";
 import { runScheduledWeek } from "@/lib/coach/scheduled-week";
+import { recordSchedule } from "@/lib/coach/scheduled-outcome";
 import { courseSwimPreview, swimPreviewer } from "@/lib/coach/swim-writer";
 import { buildPersonalExport } from "@/lib/export/personal-export";
 import { garminClientFor } from "@/lib/garmin/relay";
@@ -32,6 +33,7 @@ export const maxDuration = 300;
 const AUTH = { autoRefreshToken: false, persistSession: false };
 
 export async function GET(req: Request): Promise<Response> {
+  const deadline = Date.now() + (maxDuration - 10) * 1000;
   const expected = process.env.CRON_SECRET;
   if (!expected || req.headers.get("authorization") !== `Bearer ${expected}`) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
@@ -43,6 +45,7 @@ export async function GET(req: Request): Promise<Response> {
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
   const admin = createAdmin();
   const result = await runScheduledWeek({
+    deadline,
     userId,
     session: {
       admin: admin.auth.admin,
@@ -81,5 +84,6 @@ export async function GET(req: Request): Promise<Response> {
     },
   });
   console.info(JSON.stringify({ event: "coach_week", ...result }));
+  await recordSchedule(admin, userId, "week", result);
   return NextResponse.json(result, { status: result.ok ? 200 : 500, headers: { "Cache-Control": "no-store" } });
 }

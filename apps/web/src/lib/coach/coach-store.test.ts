@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { APP_CALL_TIMEOUT_MS, DEFAULT_MONTHLY_CAP_USD, coachConfigForApp, monthlyCapUsd } from "./app-config";
 import type { RoadmapState, StoredNote } from "./coach-state";
-import { coachStore, STALE_RUN_MS, storedLedger } from "./coach-store";
+import { billingReplies, coachStore, STALE_RUN_MS, storedLedger } from "./coach-store";
+import { replyStore } from "./reply-store";
 import { fakeClient } from "./fake-client";
 
 const A = "user-a";
@@ -10,6 +11,25 @@ const roadmap = (revisions: number): RoadmapState => ({ roadmap: { revisions: Ar
 const note = (): StoredNote => ({ asOf: "2026-12-07", roadmap: { from: "r1", to: "r2" }, lived: ["a"], ahead: [], summary: "s", questions: [], suggestion: null, numbersNotGiven: [] });
 
 describe("what the coach keeps for an athlete", () => {
+  it("retains only the unpaid part across a partial write, an error and a successful retry", async () => {
+    const { client, failing } = fakeClient();
+    const store = coachStore(client, A);
+    const day = "2026-12-01";
+    const ledger = storedLedger(store);
+    const other = storedLedger(store);
+    const replies = billingReplies(replyStore(client, client, A), ledger);
+    await ledger.addUsd(day, 0.25);
+    await ledger.addUsd(day, 0.5);
+    await replies.keepCost(0.25);
+    failing.add("coach_memory");
+    await expect(replies.keepCost(0.5)).rejects.toThrow();
+    failing.clear();
+    expect(await other.spentUsd(day)).toBe(0.75);
+    expect(await other.spentUsd("2027-01-01")).toBe(0);
+    await replies.keepCost(0.5);
+    expect(await other.spentUsd(day)).toBe(0.75);
+    expect(await store.spentInMonth(day)).toBe(0.75);
+  });
   it("has no state until it is given some, and reads the roadmap back only when it is one", async () => {
     const { client, tables } = fakeClient();
     const store = coachStore(client, A);
@@ -100,7 +120,7 @@ describe("what the coach keeps for an athlete", () => {
     if (!third.claimed) throw new Error("expected a claim");
     tables["coach_runs"]!.find((row) => row["id"] === third.id)!["status"] = "done";
     await store.release(third.id);
-    await store.fail(third.id, "late", 9);
+    await expect(store.fail(third.id, "late", 9)).rejects.toThrow();
     expect(tables["coach_runs"]!.map((row) => [row["status"], row["cost_usd"]])).toEqual([["failed", 0.4], ["done", 0]]);
   });
 
@@ -119,8 +139,28 @@ describe("what the coach keeps for an athlete", () => {
     await own.addUsd("2026-12-15", 0.25);
     expect(await own.spentUsd("2026-12-15")).toBe(1.5);
     expect(billed).toEqual([0.5, 0.25]);
-    expect(await storedLedger(coachStore(client, A)).spentUsd("2026-12-15")).toBe(0.75);
+    expect(await storedLedger(coachStore(client, A)).spentUsd("2026-12-15")).toBe(1.5);
     expect(await coachStore(client, A).spentInMonth("2026-12-15")).toBe(0.75);
+    own.persisted(0.75);
+  });
+
+  it("rechecks an overlapping spend read if the pending bill reached storage during the read", async () => {
+    const day = "2027-03-31";
+    let stored = 4.6;
+    const first = storedLedger({ spentInMonth: async () => stored });
+    const other = storedLedger({ spentInMonth: async () => stored });
+    const release = await first.reserve!(day, 0.35, 5);
+    await first.addUsd(day, 0.25);
+    release!();
+    expect(await other.reserve!(day, 0.3, 5)).toBeNull();
+    const pending = other.reserve!(day, 0.3, 5);
+    stored += 0.25;
+    first.persisted(0.25);
+    expect(await pending).toBeNull();
+    expect(await other.spentUsd(day)).toBeCloseTo(4.85);
+    const fits = await other.reserve!(day, 0.14, 5);
+    expect(fits).toBeTypeOf("function");
+    fits!();
   });
 
   it("reads the latest run, and none for an athlete who has had none", async () => {

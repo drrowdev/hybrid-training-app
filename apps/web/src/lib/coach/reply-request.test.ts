@@ -51,6 +51,15 @@ const shown = (body: unknown) => JSON.stringify(body);
 const idOf = (result: { body: unknown }): string => (result.body as { proposalId: string }).proposalId;
 
 describe("a reply to the coach", () => {
+  it("caps the interpreter itself at the time left after route setup", async () => {
+    const { deps, ask } = await setup();
+    const deadline = Date.now() + 25_000;
+    await tellRequest({ ...deps, deadline }, { text: "I'll be away next week." });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ask.mock.calls[0]![0].timeoutMs).toBeLessThanOrEqual(25_000);
+    expect(ask.mock.calls[0]![2].deadline).toBe(deadline);
+  });
+
   it("reads a whole check-in once, saves each answer against its owned question, and does not change planning state for a past explanation", async () => {
     const { deps, ask, replies, tables } = await setup();
     const before = JSON.stringify(tables["coach_state"]);

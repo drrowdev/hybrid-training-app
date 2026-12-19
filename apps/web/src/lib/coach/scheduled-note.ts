@@ -9,6 +9,7 @@ import { writeNoteRequest, type NoteRequestDeps } from "./write-note-request";
 export type ScheduledNote = { ok: boolean; status: string; code?: string; detail?: string; sessionEnded?: false; proposal?: string };
 
 export type ScheduledNoteDeps = {
+  deadline?: number;
   userId: string;
   /** What opens the athlete's session; see `openOwnerSession`. */
   session: OwnerSessionDeps;
@@ -25,7 +26,7 @@ export type ScheduledNoteDeps = {
   now?: Date;
 };
 
-/** Outcomes that are the week working as it should: a note, a week not over yet, or a note already written. A stop is fine only when the athlete has not chosen to share. */
+/** Outcomes that need no further action. */
 const FINE = new Set(["written", "nothing_new", "already"]);
 
 /**
@@ -33,10 +34,11 @@ const FINE = new Set(["written", "nothing_new", "already"]);
  * Nothing is asked of the model unless a week of the plan is over, and a day has one note, so a run after the athlete has written it themselves finds it done.
  */
 export async function runScheduledNote(deps: ScheduledNoteDeps): Promise<ScheduledNote> {
+  const deadline = deps.deadline ?? Date.now() + 170_000;
   const opened = await openOwnerSession(deps.userId, deps.session);
   if (!opened.ok) return { ok: false, status: "no_session", code: opened.reason, ...(opened.detail ? { detail: opened.detail } : {}) };
   const { session } = opened;
-  const outcome = await note(deps, session);
+  const outcome = await note({ ...deps, deadline }, session);
   // A session left open is a failure to be seen, with what the run did still reported.
   return (await session.end()) ? outcome : { ...outcome, ok: false, sessionEnded: false };
 }
@@ -44,6 +46,7 @@ export async function runScheduledNote(deps: ScheduledNoteDeps): Promise<Schedul
 async function note(deps: ScheduledNoteDeps, session: OwnerSession): Promise<ScheduledNote> {
   try {
     const result = await writeNoteRequest({
+      ...(deps.deadline !== undefined ? { deadline: deps.deadline } : {}),
       store: deps.store,
       readExport: () => deps.readExport(session),
       env: deps.env,
@@ -53,7 +56,7 @@ async function note(deps: ScheduledNoteDeps, session: OwnerSession): Promise<Sch
       ...(deps.now ? { now: deps.now } : {}),
     });
     const kind = result.body.kind;
-    if (kind === "stopped") return { ok: result.body["reason"] === "not_shared", status: "stopped", code: String(result.body["reason"]), ...(typeof result.body["code"] === "string" ? { detail: result.body["code"] } : {}) };
+    if (kind === "stopped") return { ok: result.body["reason"] === "not_shared" || result.body["reason"] === "season_over", status: "stopped", code: String(result.body["reason"]), ...(typeof result.body["code"] === "string" ? { detail: result.body["code"] } : {}) };
     if (kind === "failed") return { ok: false, status: "failed", ...(typeof result.body["code"] === "string" ? { code: result.body["code"] } : {}) };
     const proposal = typeof result.body["proposal"] === "string" ? result.body["proposal"] : undefined;
     return { ok: FINE.has(kind), status: kind, ...(proposal ? { proposal } : {}) };

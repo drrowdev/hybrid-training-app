@@ -21,6 +21,10 @@ The GPT-6.3 Astra audit's recommendations on claims and operations, the part not
 
 ## Evidence
 
+**2026-12-19 amendment.** In the app the hold is per month. A billed call replaces its estimate with the actual charge in shared memory until the request saves that charge with a run, reply or proposal. Partial writes acknowledge only their part. A spend read that crosses an acknowledgement is repeated. A failed write leaves the charge counted in this runtime, not across restarts or instances.
+
+Each app route gives its calls one deadline, ten seconds before the route ends, including provider retries and any follow-up calls. The scheduled swim also has its own shorter limit. The Sunday jobs record status and a code in `coach_memory` actions, without the service detail or training data. If the note is still due, the layout job reports that dependency instead of an idle week. The conversation offers the note first, then the missing week. A concluded season needs no layout and is not a cron error.
+
 `modality-progress.test.ts` (a note that says 40 % when 40 is a figure in minutes and not a share is listed), `reply-request.test.ts` (a chat answer with a figure the record does not hold is kept with it; one whose figures are given keeps none; a figure the coach repeats from its own earlier question is still unmatched) and `page-model.test.ts` (the notice follows the answer, and there is none when nothing is unmatched), `provider.test.ts` (two requests that overlap, each within the cap alone and together over it: the second is refused; what a call held is given back when it is done or has failed), `program-facts.test.ts` (each of the five prompts holds the shared sentence).
 
 ## Limits
