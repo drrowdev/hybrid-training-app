@@ -40,7 +40,7 @@ describe("bringing the plan back to the week in progress", () => {
     const payload = syntheticExport({ asOf: TODAY });
     const { store, state } = await stateOf();
     const carried = await carriedToThisWeek({ store, state, raw: payload, today: TODAY, readExport: read(payload) });
-    if (!carried || carried === "changed") throw new Error("Not carried");
+    if (!carried || typeof carried === "string") throw new Error("Not carried");
     expect(carried.updatedAt).toBe((await store.state())?.updatedAt);
     const head = headOf(carried!.roadmap!.roadmap);
     expect(head.facts.start).toBe("2027-01-25");
@@ -60,7 +60,7 @@ describe("bringing the plan back to the week in progress", () => {
     const { store, state } = await stateOf();
     const freshen = vi.fn(async () => ({ ok: false as const, code: "unavailable" }));
     const carried = await carriedToThisWeek({ store, state, raw: stored, today: TODAY, readExport: read(stored), freshen });
-    if (carried === "changed") throw new Error("Unexpected conflict");
+    if (typeof carried === "string") throw new Error("Unexpected carry failure");
     expect(freshen).toHaveBeenCalledTimes(1);
     const note = await writeWeekNote({ raw: stored, state, ask, record: { endsOn: "2027-01-23" } });
     if (note.status !== "done") throw new Error(`no note: ${note.status}`);
@@ -68,7 +68,7 @@ describe("bringing the plan back to the week in progress", () => {
     // Taken as a whole record the same data is a record of a quiet week, and the plan is not the same.
     const plain = await stateOf();
     const whole = await carriedToThisWeek({ store: plain.store, state: plain.state, raw: stored, today: TODAY, readExport: read(stored) });
-    if (whole === "changed") throw new Error("Unexpected conflict");
+    if (typeof whole === "string") throw new Error("Unexpected carry failure");
     expect(weeksOf(whole!)).not.toEqual(weeksOf(carried!));
   });
 
@@ -79,7 +79,7 @@ describe("bringing the plan back to the week in progress", () => {
     const { store, state } = await stateOf();
     const reread = read(after);
     const carried = await carriedToThisWeek({ store, state, raw: before, today: TODAY, readExport: reread, freshen: async () => ({ ok: true }) });
-    if (carried === "changed") throw new Error("Unexpected conflict");
+    if (typeof carried === "string") throw new Error("Unexpected carry failure");
     expect(reread).toHaveBeenCalledTimes(1);
     const noted = async (payload: Row) => {
       const note = await writeWeekNote({ raw: payload, state, ask });
@@ -109,12 +109,12 @@ describe("bringing the plan back to the week in progress", () => {
     expect((await store.state())!.roadmap).toEqual(state.roadmap);
   });
 
-  it("does nothing, and keeps nothing, when the plan cannot be kept: the request goes on with the plan as it is", async () => {
+  it("stops instead of falling back to an unguarded write when the guarded RPC is unavailable", async () => {
     const payload = syntheticExport({ asOf: TODAY });
     const { store, state } = await stateOf();
     const before = JSON.stringify((await store.state())!.roadmap);
-    const broken = { ...store, saveState: async () => { throw new Error("down"); } } as unknown as typeof store;
-    expect(await carriedToThisWeek({ store: broken, state, raw: payload, today: TODAY, readExport: read(payload) })).toBeNull();
+    const broken = { ...store, saveState: async () => { throw new Error("down"); } };
+    expect(await carriedToThisWeek({ store: broken, state, raw: payload, today: TODAY, readExport: read(payload) })).toBe("failed");
     expect(JSON.stringify((await store.state())!.roadmap)).toBe(before);
   });
 });

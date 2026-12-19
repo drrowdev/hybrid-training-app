@@ -15,17 +15,38 @@ REVOKE ALL ON FUNCTION public.coach_stamp_state() FROM PUBLIC, anon, authenticat
 CREATE TRIGGER coach_stamp_state BEFORE UPDATE ON public.coach_state
   FOR EACH ROW EXECUTE FUNCTION public.coach_stamp_state();
 
--- Retire the unguarded entry point. A request from an old server must fail
--- rather than overwrite a newer state. Restore its exact definition on rollback.
-DROP FUNCTION public.coach_finish_note(uuid, uuid, jsonb, numeric, jsonb);
+-- The unchanged 0175 function and old direct writers understand unsplit
+-- plans only. Fence the actual UPDATE, including a stale writer that waited
+-- on the first split. Sharing remains independent. This function-local flag
+-- distinguishes writer versions, not roles; table permissions still apply.
+CREATE FUNCTION public.coach_fence_legacy() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  IF OLD.revision_archive <> '[]' AND current_setting('hta.coach_versioned', true) IS DISTINCT FROM 'on' THEN
+    RAISE EXCEPTION 'Archived Coach history requires a versioned write.' USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION public.coach_fence_legacy() FROM PUBLIC, anon, authenticated;
+CREATE TRIGGER coach_fence_legacy BEFORE UPDATE OF intake, roadmap, revision_archive ON public.coach_state
+  FOR EACH ROW EXECUTE FUNCTION public.coach_fence_legacy();
+
+CREATE FUNCTION public.coach_replace_plan(
+  p_user uuid, p_expected timestamptz, p_intake jsonb, p_roadmap jsonb, p_archive jsonb
+) RETURNS timestamptz LANGUAGE sql SET search_path = pg_catalog SET hta.coach_versioned = 'on' AS $$
+  UPDATE public.coach_state SET intake = coalesce(p_intake, intake), roadmap = p_roadmap, revision_archive = p_archive
+    WHERE user_id = p_user AND updated_at = p_expected RETURNING updated_at;
+$$;
+REVOKE ALL ON FUNCTION public.coach_replace_plan(uuid, timestamptz, jsonb, jsonb, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.coach_replace_plan(uuid, timestamptz, jsonb, jsonb, jsonb) TO service_role;
+
 CREATE FUNCTION public.coach_finish_note(
   p_run uuid, p_user uuid, p_output jsonb, p_cost numeric, p_roadmap jsonb,
   p_archive jsonb, p_expected timestamptz
 ) RETURNS boolean LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
-  UPDATE public.coach_state SET roadmap = p_roadmap, revision_archive = p_archive
-    WHERE user_id = p_user AND updated_at = p_expected;
-  IF NOT FOUND THEN RETURN false; END IF;
+  IF public.coach_replace_plan(p_user, p_expected, NULL, p_roadmap, p_archive) IS NULL THEN RETURN false; END IF;
   UPDATE public.coach_runs
     SET status = 'done', output = p_output, cost_usd = p_cost, error = NULL, finished_at = now()
     WHERE id = p_run AND user_id = p_user AND status = 'running';
@@ -43,7 +64,7 @@ GRANT EXECUTE ON FUNCTION public.coach_finish_note(uuid, uuid, jsonb, numeric, j
 CREATE FUNCTION public.coach_keep_change(
   p_user uuid, p_expected timestamptz, p_intake jsonb, p_roadmap jsonb,
   p_archive jsonb, p_proposal uuid, p_undo boolean, p_statement uuid
-) RETURNS boolean LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+) RETURNS boolean LANGUAGE plpgsql SET search_path = pg_catalog SET hta.coach_versioned = 'on' AS $$
 BEGIN
   PERFORM 1 FROM public.coach_state WHERE user_id = p_user AND updated_at = p_expected FOR UPDATE;
   IF NOT FOUND THEN RETURN false; END IF;

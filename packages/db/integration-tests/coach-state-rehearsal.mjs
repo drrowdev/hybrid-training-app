@@ -20,6 +20,8 @@ const service = (query) => db.begin(async (tx) => {
 });
 const finish = (version, cost = 1) => service((tx) => tx`SELECT coach_finish_note(${run}, ${user}, '{}', ${cost}, ${tx.json(active)}, ${tx.json(prefix)}, ${version}::text::timestamptz) AS ok`);
 const change = (version, undo = false, intake = {}) => service((tx) => tx`SELECT coach_keep_change(${user}, ${version}::text::timestamptz, ${tx.json(intake)}, null, null, ${proposal}, ${undo}, null) AS ok`);
+const replace = (version, archive) => service((tx) => tx`SELECT coach_replace_plan(${user}, ${version}::text::timestamptz, NULL, ${tx.json(active)}, ${tx.json(archive)})::text AS version`);
+const legacy = (id) => service((tx) => tx`SELECT coach_finish_note(${id}, ${user}, '{}', 0, '{"legacy":true}')`);
 const rollback = () => db.begin((tx) => tx.unsafe(sql("rollbacks/0178_coach_state_transactions.down")));
 try {
   await db.begin(async (tx) => {
@@ -40,10 +42,14 @@ try {
   });
   const grants = await db`SELECT proname, has_function_privilege('authenticated', oid, 'EXECUTE') AS athlete,
     has_function_privilege('anon', oid, 'EXECUTE') AS anon, has_function_privilege('service_role', oid, 'EXECUTE') AS server
-    FROM pg_proc WHERE proname IN ('coach_finish_note','coach_keep_change')`;
-  assert.equal(grants.length, 2);
+    FROM pg_proc WHERE proname IN ('coach_finish_note','coach_keep_change','coach_replace_plan')`;
+  assert.equal(grants.length, 4);
   for (const grant of grants) assert(grant.server && !grant.athlete && !grant.anon);
 
+  const oldRun = randomUUID();
+  await db`INSERT INTO coach_runs(id, user_id, kind, for_day) VALUES (${oldRun}, ${user}, 'week_note', '2026-11-30')`;
+  await legacy(oldRun);
+  assert.deepEqual((await state()).roadmap, { legacy: true });
   const before = await state();
   // Hold an intervening edit open until the other connection is actually waiting on it.
   let waiting;
@@ -60,11 +66,17 @@ try {
   assert.equal((await change(before.version))[0].ok, false);
   const edited = await state();
   assert.deepEqual(edited.intake, { other: true });
-  assert.equal((await db`SELECT status FROM coach_runs`)[0].status, "running");
+  assert.equal((await db`SELECT status FROM coach_runs WHERE id = ${run}`)[0].status, "running");
   await assert.rejects(finish(edited.version, -1), { code: "23514" });
   assert.deepEqual(await state(), edited);
   assert((await finish(edited.version))[0].ok);
   const noted = await state();
+  const lateRun = randomUUID();
+  await db`INSERT INTO coach_runs(id, user_id, kind, for_day) VALUES (${lateRun}, ${user}, 'week_note', '2026-12-02')`;
+  await assert.rejects(legacy(lateRun), { code: "55000" });
+  assert.equal((await db`SELECT status FROM coach_runs WHERE id = ${lateRun}`)[0].status, "running");
+  await assert.rejects(service((tx) => tx`UPDATE coach_state SET intake = '{}', roadmap = '{}' WHERE user_id = ${user}`), { code: "55000" });
+  assert.deepEqual(await state(), noted);
   await assert.rejects(change(noted.version, false, []), { code: "23514" });
   assert.equal((await db`SELECT status FROM coach_proposals`)[0].status, "pending");
   const results = await Promise.all([change(noted.version), change(noted.version)]);
@@ -90,15 +102,20 @@ try {
     assert.equal((await tx`SELECT * FROM coach_state`).length, 0);
     throw erased;
   }), (error) => error === erased);
-  await db`UPDATE coach_state SET revision_archive = jsonb_build_array(repeat('x',4194305))`;
+  await service((tx) => tx`UPDATE coach_state SET shared = true WHERE user_id = ${user}`);
+  assert.equal((await replace(noted.version, []))[0].version, null);
+  const [large] = await replace((await state()).version, ["x".repeat(4194305)]);
+  assert.equal(large.version, (await state()).version);
   await assert.rejects(rollback(), /Cannot restore 0175/);
   assert.equal((await state()).revision_archive[0].length, 4194305);
-  await db`UPDATE coach_state SET revision_archive = ${db.json(prefix)}`;
+  await replace(large.version, prefix);
   await rollback();
   const restored = (await db`SELECT roadmap FROM coach_state`)[0].roadmap;
   assert.deepEqual(restored, { ...active, roadmap: { revisions: [...prefix, ...active.roadmap.revisions] } });
   assert.equal((await db`SELECT pronargs FROM pg_proc WHERE proname = 'coach_finish_note'`)[0].pronargs, 5);
-  console.log("Coach state: concurrent writes, rollback, history, owner access and erasure passed.");
+  await legacy(lateRun);
+  assert.deepEqual((await db`SELECT roadmap FROM coach_state WHERE user_id = ${user}`)[0].roadmap, { legacy: true });
+  console.log("Coach state: legacy compatibility, concurrent writes, rollback, history, owner access and erasure passed.");
 } finally {
   await db.end();
 }

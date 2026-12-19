@@ -17,8 +17,9 @@ timestamp string back; converting through a JavaScript Date loses precision.
   the plan. An error rolls back both writes. These are service-only invoker
   functions. The optional signed undo recipe still follows acceptance; a
   missing or oversized recipe means there is no undo to offer.
-- Bringing the plan back to this week and replacing an import use conditional
-  updates. A first import inserts rather than replacing a concurrent creation.
+- Bringing the plan back to this week and replacing an import use
+  `coach_replace_plan` with the version read. A first import inserts rather
+  than replacing a concurrent creation.
   Sharing changes only the setting. A lost carry stops the request.
 
 Injuries and swim facts remain writes with the athlete's client and existing
@@ -52,20 +53,28 @@ section or data sent to the model. The personal download did not include
 
 ## Rollout and reversal
 
-Do not apply without owner approval. Drain Coach requests, including
-scheduled runs, and stop imports. Apply 0178 in one transaction, refresh
-the API schema cache and switch to the matching server before resuming.
-Existing rows need no backfill. Mixed writers are unsupported: an older
-reader sees only the head after compaction, and the old five-argument note
-RPC is deliberately retired rather than allowed to overwrite a later edit.
-The new server reads unsplit rows but requires 0178 for guarded writes.
+Do not apply without owner approval. Apply 0178 in one transaction and
+refresh the API schema cache. Existing rows need no backfill. The original
+five-argument `coach_finish_note` stays in place for unsplit rows. Drain
+old requests, including scheduled runs and imports, before switching on
+new writers: old readers see only the head once a plan has been split.
+
+The first write with a nonempty archive fences subsequent legacy plan
+and intake updates on that row, including an old note that was already
+running. The trigger checks the locked row. Only the versioned functions
+set `hta.coach_versioned` for their duration; it identifies the writer
+protocol, not the caller's privileges. A rejected legacy finish rolls back
+the note too. Sharing can still change. A server released before 0178 can
+read unsplit rows but stops guarded changes when the archive column is
+absent. Missing RPCs never cause a fallback to the older protocol.
 
 To reverse, drain writers again and run the down migration as one
 transaction before switching back. It locks the table and checks every
 reconstructed roadmap against the original constraint. If any will not
 fit, it refuses before changing anything: keep 0178 and its matching
 server. Do not truncate or discard evidence for a downgrade. Otherwise it
-joins each prefix to its head and restores the old RPC and schema.
+joins each prefix to its head and removes the new functions and column,
+leaving the original RPC unchanged.
 
 `packages/db/integration-tests/coach-state-rehearsal.mjs` exercises this
 on a fresh disposable loopback PostgreSQL cluster with synthetic rows.

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { MigrationConfig, MigrationMeta } from "drizzle-orm/migrator";
 import type postgres from "postgres";
 import { migrateCanonical } from "../scripts/migration-runner.ts";
-import { projectMigrationError } from "../scripts/migrate-evidence.ts";
+import { MAX_MIGRATIONS, projectMigrationError } from "../scripts/migrate-evidence.ts";
 import { rehearseStandaloneSwimOutcomes } from "./swim-standalone-outcomes-rehearsal.ts";
 
 const up = readFileSync(new URL("../drizzle/0157_standalone_swim_import_outcomes.sql", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -127,7 +127,7 @@ export async function rehearseSwimOutcomeCompatibility(
   assert.equal((await sql`SELECT current_database() AS name`)[0]!.name, sql.options.database);
   assert.equal((await sql`SELECT current_user AS actor`)[0]!.actor, "postgres");
   assert.equal((await sql`SELECT count(*)::int AS n FROM auth.users`)[0]!.n, 0);
-  assert.equal(migrations.length, 178);
+  assert.equal(migrations.length, MAX_MIGRATIONS);
   const fresh = sql.options.database === "swim_migration_runner_fresh";
   const before = await ledger(sql);
   assert.equal(before.length, fresh ? migrations.length : 157);

@@ -441,6 +441,7 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
 
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
+  if (state.storagePending) return reply(503, "failed", { code: "not_kept" });
   const exported = await deps.readExport();
   if (!exported.ok) return reply(503, "failed", { code: "export" });
 
@@ -655,6 +656,7 @@ async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
+  if (state.storagePending) return reply(503, "failed", { code: "not_kept" });
   const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
   if (!state.roadmap || !state.updatedAt || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
   // Once the first week of the season is over the next note carries it forward from what was lived, and weeks that are lived are not for a change to rewrite.

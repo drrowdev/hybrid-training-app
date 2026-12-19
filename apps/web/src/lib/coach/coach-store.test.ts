@@ -15,7 +15,7 @@ describe("what the coach keeps for an athlete", () => {
     const store = coachStore(client, A);
     const legacy = roadmap(3);
     Object.assign(legacy.roadmap.revisions[0]!, { warnings: ["earlier"], facts: { evidence: [1, 2] } });
-    tables["coach_state"]!.push({ user_id: A, roadmap: legacy, updated_at: "original" });
+    tables["coach_state"]!.push({ user_id: A, roadmap: legacy, updated_at: "original", revision_archive: [] });
     expect((await store.state())?.roadmap).toEqual(legacy);
     for (const count of [4, 5, 3]) {
       const current = (await store.state())!;
@@ -26,6 +26,21 @@ describe("what the coach keeps for an athlete", () => {
       expect((await store.state())?.roadmap).toEqual(next);
     }
     expect((await store.state())?.roadmap).toEqual(legacy);
+  });
+
+  it("reads pre-0178 state, and never retries a missing RPC with the legacy signature or a direct update", async () => {
+    const { client, tables, failing } = fakeClient();
+    const store = coachStore(client, A);
+    const old = { user_id: A, roadmap: roadmap(3), updated_at: "original", shared: true };
+    tables["coach_state"]!.push({ ...old });
+    expect(await store.state()).toMatchObject({ storagePending: true, roadmap: old.roadmap, shared: true });
+    const claim = await store.claim("2026-12-07");
+    if (!claim.claimed) throw new Error("expected a claim");
+    failing.add("rpc");
+    await expect(store.finish(claim.id, note(), 1, roadmap(4), old.updated_at)).rejects.toThrow();
+    await expect(store.saveState({ roadmap: roadmap(4) }, old.updated_at)).rejects.toThrow();
+    expect(tables["coach_state"]).toEqual([old]);
+    expect(tables["coach_runs"]![0]).toMatchObject({ status: "running" });
   });
 
   it("rejects a stale finish inside the RPC, leaving both the claim and the winning plan alone", async () => {

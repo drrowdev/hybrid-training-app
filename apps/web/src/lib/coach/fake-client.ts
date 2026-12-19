@@ -61,7 +61,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
       }
       else if (op === "upsert") {
         const existing = rows.find((row) => row[upsertKey] === payload[upsertKey]);
-        if (existing) Object.assign(existing, payload, { updated_at: stamp() }); else rows.push({ intake: {}, roadmap: null, shared: false, ...payload, updated_at: stamp() });
+        if (existing) Object.assign(existing, payload, { updated_at: stamp() }); else rows.push({ intake: {}, roadmap: null, revision_archive: [], shared: false, ...payload, updated_at: stamp() });
         out = [];
       } else if (op === "delete") { out = matching(); for (const row of out) rows.splice(rows.indexOf(row), 1); }
       else {
@@ -111,8 +111,12 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
     rpc: async (name: string, args: Row) => {
       if (failing.has("rpc")) return { data: null, error: { message: "boom" } };
       const state = tables["coach_state"]!.find((row) => row["user_id"] === args["p_user"]);
-      if (!state || !args["p_expected"] || state["updated_at"] !== args["p_expected"]) return { data: false, error: null };
+      if (!state || !args["p_expected"] || state["updated_at"] !== args["p_expected"]) return { data: name === "coach_replace_plan" ? null : false, error: null };
       const plan = args["p_roadmap"] ? { roadmap: args["p_roadmap"], revision_archive: args["p_archive"] } : {};
+      if (name === "coach_replace_plan") {
+        Object.assign(state, plan, { intake: args["p_intake"] ?? state["intake"], updated_at: stamp() });
+        return { data: state["updated_at"], error: null };
+      }
       if (name === "coach_keep_change") {
         const proposal = tables["coach_proposals"]!.find((row) => row["user_id"] === args["p_user"] && row["id"] === args["p_proposal"]);
         if (!proposal || proposal["status"] !== (args["p_undo"] ? "approved" : "pending")) return { data: false, error: null };

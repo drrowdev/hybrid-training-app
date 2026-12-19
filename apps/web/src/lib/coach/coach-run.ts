@@ -28,6 +28,7 @@ export async function runWeekNote(input: { store: CoachStore; raw: Record<string
   const billed = () => input.billed?.() ?? 0;
   const state = await store.state();
   if (!state) return { kind: "stopped", reason: "no_state", detail: [] };
+  if (state.storagePending) return { kind: "failed", code: "not_kept", costUsd: 0 };
   const expected = state.updatedAt;
   const day = exportDay(raw);
   if (!day) return { kind: "stopped", reason: "no_date", detail: [] };

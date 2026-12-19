@@ -26,9 +26,10 @@ export async function carriedToThisWeek(input: {
   readExport: NoteRequestDeps["readExport"];
   freshen?: NoteRequestDeps["freshen"];
   timezone?: string;
-}): Promise<CoachState | null | "changed"> {
+}): Promise<CoachState | null | "changed" | "failed"> {
   const { state, today } = input;
   if (!state.roadmap || !planIsPastThisWeek(state, today)) return null;
+  if (state.storagePending) return "failed";
   let raw = input.raw;
   let endsOn: string | null = null;
   if (input.freshen) {
@@ -56,6 +57,6 @@ export async function carriedToThisWeek(input: {
     return updatedAt ? { ...state, roadmap: next, updatedAt } : "changed";
   } catch (error) {
     if (error instanceof CoachStateChanged) return "changed";
-    return null;
+    return "failed";
   }
 }

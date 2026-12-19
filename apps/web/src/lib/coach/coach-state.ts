@@ -12,7 +12,7 @@ export type RoadmapState = { roadmap: AcceptedRoadmap; assumptions: string[]; tr
 
 /** What the coach works from: what the athlete has told it, the roadmap it keeps, and whether the athlete has chosen to share their training data with the model provider. */
 /** `updatedAt` is when it was last changed, as the database gave it: a change is kept only if it is still what it was read at. */
-export type CoachState = { intake: Row; roadmap: RoadmapState | null; shared: boolean; updatedAt?: string };
+export type CoachState = { intake: Row; roadmap: RoadmapState | null; shared: boolean; updatedAt?: string; storagePending?: true };
 
 /**
  * A roadmap read back from the database, or null when what is stored is not one: a row that is not a roadmap with at least one revision is treated as having no roadmap and

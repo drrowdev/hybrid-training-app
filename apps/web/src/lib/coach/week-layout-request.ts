@@ -93,6 +93,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   if (deps.scheduled !== true) {
     const carried = await carriedToThisWeek({ store: deps.store, state, raw: exported.payload, today, readExport: deps.readExport, ...(deps.freshen ? { freshen: deps.freshen } : {}), ...(deps.timezone ? { timezone: deps.timezone } : {}) });
     if (carried === "changed") return { status: 200, body: { kind: "failed", code: "state_changed" } };
+    if (carried === "failed") return { status: 503, body: { kind: "failed", code: "not_kept" } };
     if (carried) state = carried;
     if (!state.roadmap) return { status: 200, body: { kind: "stopped", reason: "no_roadmap" } };
   }
