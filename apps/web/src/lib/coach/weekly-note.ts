@@ -44,13 +44,15 @@ export const WEEKLY_NOTE_SYSTEM = [
 
 const LAYOUT_PROMPT = "brief.training.weekly.layout is the day-by-day layout you proposed and they accepted, with what their record shows they did: it is what was proposed, and what they did differently is not blamed. On each day they did something, sessions lists each session on its own with its kind and minutes, the exercises and sets of a strength or HYROX session (reps, kg or seconds, and n consecutive sets the same) and the distance, time moving and average heart rate of a cardio session, when their record has them; that is all that is known of those sessions.";
 
-/** Select definitions from the outbound brief, after sharing rules have been applied. */
-export function weeklyNoteTask(brief: SpecialistBrief | undefined): string {
+export const WEEKLY_NOTE_TASK = "Write the athlete's note for the week that has gone by.";
+
+/** Only static definitions go into instructions. The shared brief selects them but stays in the payload. */
+export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const weekly = isRow(brief?.training) && isRow(brief.training.weekly) ? brief.training.weekly : {};
   const garmin = isRow(brief?.garmin) && isRow(brief.garmin.progress) ? brief.garmin.progress : {};
   const health = isRow(brief?.health) && isRow(brief.health.progress) ? brief.health.progress : {};
-  return [
-    "Write the athlete's note for the week that has gone by.",
+  const system = [
+    WEEKLY_NOTE_SYSTEM,
     weekly.layout && LAYOUT_PROMPT,
     weekly.progress && `brief.training.weekly.${PROGRESS_PROMPT}`,
     health.watchEffort && WATCH_EFFORT_PROMPT,
@@ -59,6 +61,7 @@ export function weeklyNoteTask(brief: SpecialistBrief | undefined): string {
     weekly.program && `brief.training.weekly.${PROGRAM_PROMPT}`,
     garmin.swim && SWIM_PROMPT,
   ].filter(Boolean).join("\n");
+  return { system, task: WEEKLY_NOTE_TASK };
 }
 
 /** A change the coach proposed in an earlier note, and whether the athlete accepted or declined it. */

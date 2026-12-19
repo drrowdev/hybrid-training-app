@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { assembleCoachContext } from "./context";
 import { storedLedger } from "./coach-store";
 import { prepareModelPayload, type ModelInput } from "./outbound";
+import { weeklyNotePrompt } from "./weekly-note";
 import {
   askCoach, askUntil, CoachProviderError, MAX_IMAGE_BASE64_CHARS, MAX_TASK_CHARS, memoryLedger, type AzureConfig, type CoachCall, type ProviderErrorCode, type Send, type SendResponse,
 } from "./provider";
@@ -55,6 +56,28 @@ const code = async (promise: Promise<unknown>): Promise<ProviderErrorCode> => (a
 const noSleep = async () => {};
 
 describe("coach provider", () => {
+  it("sends a fully populated weekly note with static definitions in instructions and athlete text only in the payload", async () => {
+    const brief = {
+      kind: "weekly-note",
+      training: { weekly: { layout: {}, progress: {}, effortRatings: {}, program: [{ name: "PRIVATE PROGRAM" }] } },
+      garmin: { progress: { swim: {}, bestEfforts: [] } },
+      health: { progress: { watchEffort: [], efficiency: [] } },
+    };
+    const prepared = prepareModelPayload({ ...input, brief }, { granted: true, garmin: true });
+    const prompt = weeklyNotePrompt(prepared.payload.brief);
+    const { send, seen } = fakeSend(ok());
+    await askCoach(config, { ...prompt, prepared, day: input.today }, { send, ledger: memoryLedger() });
+    expect(prompt.task).toBe(weeklyNotePrompt(undefined).task);
+    expect(prompt.task.length).toBeLessThanOrEqual(MAX_TASK_CHARS);
+    const body = seen[0]!.body;
+    expect(body["input"]).toBe(`${prompt.task}\n\nAthlete context:\n${prepared.body}`);
+    expect(body["input"]).toContain("PRIVATE PROGRAM");
+    expect(body["instructions"]).not.toContain("PRIVATE PROGRAM");
+    for (const field of ["weekly.layout", "weekly.progress", "watchEffort", "efficiency", "bestEfforts", "weekly.effortRatings", "weekly.program", "progress.swim"]) {
+      expect(body["instructions"]).toContain(field);
+    }
+  });
+
   it("sends the prepared body with nothing stored and the configured effort, and reports usage and cost", async () => {
     const { send, seen } = fakeSend(ok());
     const call = callWith();

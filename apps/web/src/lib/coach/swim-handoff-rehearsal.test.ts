@@ -26,7 +26,7 @@ import { COACH_WEEKS, jsonbReordered, SWIM_WORDS } from "./swim-proposal-fixture
 import { courseSwimActions, swimPreviewer, swimWriter } from "./swim-writer";
 import { layoutFits, WEEK_LAYOUT_SYSTEM } from "./week-layout";
 import { weekLayoutRequest, type WeekRequestDeps } from "./week-layout-request";
-import { WEEKLY_NOTE_SYSTEM } from "./weekly-note";
+import { WEEKLY_NOTE_SYSTEM, weeklyNotePrompt } from "./weekly-note";
 import { notAddedOf, type WeekWriter } from "./week-write";
 
 const USER = "user-a";
@@ -76,11 +76,13 @@ async function rehearsal(input: { askAboutSwimming?: boolean; swimAvailable?: bo
     garmin_activities: [...watch, ...swum.filter((activity) => activity.started_at.slice(0, 10) <= today)],
   } });
   const ask = vi.fn<NonNullable<WeekRequestDeps["ask"]>>(async (_config, call) => {
-    if (!repliesBySystem.has(call.system)) throw new Error("Unscripted request in the synthetic rehearsal");
+    const brief = call.prepared.payload.brief;
+    const key = brief?.kind === "weekly-note" && call.system === weeklyNotePrompt(brief).system ? WEEKLY_NOTE_SYSTEM : call.system;
+    if (!repliesBySystem.has(key)) throw new Error("Unscripted request in the synthetic rehearsal");
     const response = call.system === SWIM_PLAN_SYSTEM && input.askAboutSwimming ? { ask: ["Which days can you get to the pool?"] }
       : call.system === WEEK_LAYOUT_SYSTEM && today === addDaysToYmd(BOUNDARY, 1)
         ? { days: { ...layoutDays, Mon: [], Thu: [strength] }, reasons: [] }
-        : repliesBySystem.get(call.system);
+        : repliesBySystem.get(key);
     return { text: JSON.stringify(response), inputTokens: 0, outputTokens: 0, costUsd: 0, requestId: null, manifest: call.prepared.manifest } satisfies CoachResult;
   });
   const deps = { store, replies, readExport, env: ENV, ask };

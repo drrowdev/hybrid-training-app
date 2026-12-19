@@ -250,10 +250,10 @@ describe("what the program text tells every brief that carries it", () => {
   it("does not forbid writing a week to the prompts that ask for one, nor ask about every unlogged lift where the note forbids auditing attendance", async () => {
     const { ROADMAP_SYSTEM } = await import("./roadmap-ask");
     const { WEEK_LAYOUT_SYSTEM } = await import("./week-layout");
-    const { WEEKLY_NOTE_SYSTEM, weeklyNoteTask } = await import("./weekly-note");
-    const task = weeklyNoteTask({ kind: "weekly-note", training: { weekly: { program: [{}] } } });
+    const { WEEKLY_NOTE_SYSTEM, weeklyNotePrompt } = await import("./weekly-note");
+    const note = weeklyNotePrompt({ kind: "weekly-note", training: { weekly: { program: [{}] } } });
     expect(WEEKLY_NOTE_SYSTEM).not.toContain(PROGRAM_PROMPT);
-    for (const system of [ROADMAP_SYSTEM, WEEK_LAYOUT_SYSTEM, task]) {
+    for (const system of [ROADMAP_SYSTEM, WEEK_LAYOUT_SYSTEM, note.system]) {
       expect(system).toContain(PROGRAM_PROMPT);
     }
     expect(PROGRAM_PROMPT).not.toMatch(/never write a week|is for him to explain: ask/i);
