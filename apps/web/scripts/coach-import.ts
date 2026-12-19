@@ -31,7 +31,8 @@ async function main(): Promise<void> {
   console.log(`target ${new URL(url).host}: ${existing ? `a coach exists${existing.roadmap ? " with a roadmap" : ""}${Object.keys(existing.intake).length > 0 ? " and intake" : ""}, sharing ${existing.shared ? "on" : "off"}` : "no coach yet"}`);
   if (action === "refuse") throw new Error("That coach already holds a roadmap or intake. Add --replace to replace both.");
   if (!args.includes("--write")) return console.log(`dry run: would ${action} the coach's intake and roadmap (add --write)`);
-  await store.saveState({ intake: read.intake, roadmap: read.roadmap });
+  if (existing && !existing.updatedAt) throw new Error("Missing Coach version.");
+  await store.saveState({ intake: read.intake, roadmap: read.roadmap }, existing?.updatedAt ?? null);
   console.log(`${action === "create" ? "created" : "replaced"}: the coach is not shared until it is turned on in Settings`);
 }
 

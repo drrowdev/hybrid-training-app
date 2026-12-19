@@ -2,7 +2,7 @@ import { addDaysToYmd } from "../dates";
 import { headOf, patchRoadmap } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
 import type { CoachState } from "./coach-state";
-import type { CoachStore } from "./coach-store";
+import { CoachStateChanged, type CoachStore } from "./coach-store";
 import { watchRecordEnds } from "./garmin-health";
 import { isExternallyProgrammed } from "./intake";
 import { roadmapForNote, weekAheadStart } from "./note-start";
@@ -16,7 +16,7 @@ export const planIsPastThisWeek = (state: CoachState, today: string): boolean =>
 /**
  * Brings a plan that was moved past the week in progress back to that week, as the week's note does, without the note: the revision that moved it is taken back and the plan is carried forward from the week in progress again, from the same
  * data and with the same rule as the note's, and kept. A week of the plan is not over, so no verdict is given on it and nothing is asked of the model. The data is brought up to date first, and when Garmin cannot be reached the plan is carried from the last week the
- * watch's record covers, as the note does. Returns the plan the request goes on with, or nothing when there is nothing to bring back or it could not be done, and the request goes on with the plan as it is.
+ * watch's record covers, as the note does. A lost version check stops the request rather than planning with stale state. Null means to continue with the existing plan.
  */
 export async function carriedToThisWeek(input: {
   store: CoachStore;
@@ -26,7 +26,7 @@ export async function carriedToThisWeek(input: {
   readExport: NoteRequestDeps["readExport"];
   freshen?: NoteRequestDeps["freshen"];
   timezone?: string;
-}): Promise<CoachState | null> {
+}): Promise<CoachState | null | "changed"> {
   const { state, today } = input;
   if (!state.roadmap || !planIsPastThisWeek(state, today)) return null;
   let raw = input.raw;
@@ -51,9 +51,11 @@ export async function carriedToThisWeek(input: {
     const patched = patchRoadmap(roadmap, roadmapChangeOf(basis, head.id, today, { externalRuns }));
     if (!patched.committed) return null;
     const next = { ...state.roadmap, roadmap: patched.roadmap };
-    await input.store.saveState({ roadmap: next });
-    return { ...state, roadmap: next };
-  } catch {
+    if (!state.updatedAt) return "changed";
+    const updatedAt = await input.store.saveState({ roadmap: next }, state.updatedAt);
+    return updatedAt ? { ...state, roadmap: next, updatedAt } : "changed";
+  } catch (error) {
+    if (error instanceof CoachStateChanged) return "changed";
     return null;
   }
 }

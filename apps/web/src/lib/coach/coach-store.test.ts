@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { APP_CALL_TIMEOUT_MS, DEFAULT_MONTHLY_CAP_USD, coachConfigForApp, monthlyCapUsd } from "./app-config";
 import type { RoadmapState, StoredNote } from "./coach-state";
-import { coachStore, STALE_RUN_MS, storedLedger } from "./coach-store";
+import { CoachStateChanged, coachStore, STALE_RUN_MS, storedLedger } from "./coach-store";
 import { fakeClient } from "./fake-client";
 
 const A = "user-a";
@@ -10,6 +10,37 @@ const roadmap = (revisions: number): RoadmapState => ({ roadmap: { revisions: Ar
 const note = (): StoredNote => ({ asOf: "2026-12-07", roadmap: { from: "r1", to: "r2" }, lived: ["a"], ahead: [], summary: "s", questions: [], suggestion: null, numbersNotGiven: [] });
 
 describe("what the coach keeps for an athlete", () => {
+  it("round trips a legacy chain, repeated extensions and a rewind without duplicating the prefix", async () => {
+    const { client, tables } = fakeClient();
+    const store = coachStore(client, A);
+    const legacy = roadmap(3);
+    Object.assign(legacy.roadmap.revisions[0]!, { warnings: ["earlier"], facts: { evidence: [1, 2] } });
+    tables["coach_state"]!.push({ user_id: A, roadmap: legacy, updated_at: "original" });
+    expect((await store.state())?.roadmap).toEqual(legacy);
+    for (const count of [4, 5, 3]) {
+      const current = (await store.state())!;
+      const next = roadmap(count);
+      next.roadmap.revisions[0] = current.roadmap!.roadmap.revisions[0]!;
+      await store.saveState({ roadmap: next }, current.updatedAt!);
+      expect(tables["coach_state"]![0]).toMatchObject({ roadmap: { roadmap: { revisions: [{ id: `r${count}` }] } }, revision_archive: next.roadmap.revisions.slice(0, -1) });
+      expect((await store.state())?.roadmap).toEqual(next);
+    }
+    expect((await store.state())?.roadmap).toEqual(legacy);
+  });
+
+  it("rejects a stale finish inside the RPC, leaving both the claim and the winning plan alone", async () => {
+    const { client, tables } = fakeClient();
+    const store = coachStore(client, A);
+    await store.saveState({ roadmap: roadmap(2) });
+    const expected = (await store.state())!.updatedAt!;
+    const claim = await store.claim("2026-12-07");
+    if (!claim.claimed) throw new Error("expected a claim");
+    await store.saveState({ roadmap: roadmap(4) }, expected);
+    await expect(store.finish(claim.id, note(), 1, roadmap(3), expected)).rejects.toBeInstanceOf(CoachStateChanged);
+    expect((await store.state())?.roadmap).toEqual(roadmap(4));
+    expect(tables["coach_runs"]![0]).toMatchObject({ status: "running", output: null });
+  });
+
   it("has no state until it is given some, and reads the roadmap back only when it is one", async () => {
     const { client, tables } = fakeClient();
     const store = coachStore(client, A);
@@ -77,7 +108,7 @@ describe("what the coach keeps for an athlete", () => {
     await store.saveState({ intake: {}, roadmap: roadmap(1) });
     const claim = await store.claim("2026-12-07");
     if (!claim.claimed) throw new Error("expected a claim");
-    await store.finish(claim.id, note(), 0.123456, roadmap(2));
+    await store.finish(claim.id, note(), 0.123456, roadmap(2), (await store.state())!.updatedAt!);
     expect(tables["coach_runs"]![0]).toMatchObject({ status: "done", cost_usd: 0.1235 });
     expect((await store.state())?.roadmap?.roadmap.revisions).toHaveLength(2);
     expect(await store.latest()).toMatchObject({ forDay: "2026-12-07", status: "done", costUsd: 0.1235, note: { summary: "s" }, error: null });
@@ -159,7 +190,7 @@ describe("what the coach keeps for an athlete", () => {
     const claim = await store.claim("2026-12-07");
     if (!claim.claimed) throw new Error("expected a claim");
     failing.add("rpc");
-    await expect(store.finish(claim.id, note(), 1, roadmap(1))).rejects.toThrow("The coach's note could not be read or kept.");
+    await expect(store.finish(claim.id, note(), 1, roadmap(1), "t1")).rejects.toThrow("The coach's note could not be read or kept.");
     failing.clear(); failing.add("coach_runs");
     await expect(store.claim("2026-12-08")).rejects.toThrow("The coach's run could not be read or kept.");
     await expect(store.spentInMonth("2026-12-08")).rejects.toThrow("The coach's spend could not be read or kept.");

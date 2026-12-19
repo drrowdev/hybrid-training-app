@@ -125,6 +125,17 @@ describe("telling the coach of an injury, and of where they swim", () => {
     expect(tables["coach_proposals"]![0]).toMatchObject({ status: "pending" });
   });
 
+  it("does not compensate away the winning tab's injury when both applied the same proposal", async () => {
+    const { deps, tables, replies } = await setup();
+    const proposalId = idOf(await tellRequest(deps, { text: "I hurt my left knee, moderate" }));
+    const racing = { ...deps, replies: { ...replies, keepTold: async () => {
+      await replies.decide(proposalId, "approved");
+      return false;
+    } } };
+    expect((await applyRequest(racing, { proposalId })).body.kind).toBe("stale");
+    expect(tables["limitations"]).toHaveLength(1);
+  });
+
   it("is applied again, and put there once, when the first try could not write to the list", async () => {
     const { deps, tables, failing } = await setup();
     const proposalId = idOf(await tellRequest(deps, { text: "I hurt my left knee, moderate" }));

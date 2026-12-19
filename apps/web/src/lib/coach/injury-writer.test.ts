@@ -18,7 +18,7 @@ describe("writing what the athlete told the coach to their injuries list", () =>
   it("puts an injury on the list as the list's own form would, with the event that says it started", async () => {
     const { writer, tables } = setup();
     const written = await writer.write([created("p1")]);
-    expect(written).toEqual({ status: "written", undo: { created: [{ id: injuryIdFor("p1", 0), sig: expect.any(String) }], severity: [], resolved: [] } });
+    expect(written).toEqual({ status: "written", undo: { created: [{ id: injuryIdFor("p1", 0), sig: expect.any(String) }], severity: [], resolved: [], versions: { [injuryIdFor("p1", 0)]: expect.any(String) } } });
     expect(tables["limitations"]).toEqual([expect.objectContaining({
       id: injuryIdFor("p1", 0), user_id: USER, kind: "Knee strain", severity: "moderate", region: "knee", affected_muscles: ["quads"], affected_movement_ids: [], allowed_movement_ids: [], affected_side: "left", notes: "football",
     })]);
@@ -56,7 +56,7 @@ describe("writing what the athlete told the coach to their injuries list", () =>
   it("changes the severity of an injury, and resolves one with the event that says so", async () => {
     const { writer, tables } = setup([{ id: ID, user_id: USER, severity: "moderate", resolved_at: null }]);
     const written = await writer.write([{ op: "severity", id: ID, severity: "mild", was: "moderate" }, { op: "resolve", id: ID }]);
-    expect(written).toEqual({ status: "written", undo: { created: [], severity: [{ id: ID, was: "moderate", now: "mild" }], resolved: [ID] } });
+    expect(written).toEqual({ status: "written", undo: { created: [], severity: [{ id: ID, was: "moderate", now: "mild" }], resolved: [ID], versions: { [ID]: expect.any(String) } } });
     expect(tables["limitations"]![0]).toMatchObject({ severity: "mild", resolved_at: expect.any(String) });
     expect(tables["limitation_events"]).toEqual([expect.objectContaining({ limitation_id: ID, kind: "resolved" })]);
   });
@@ -81,6 +81,16 @@ describe("writing what the athlete told the coach to their injuries list", () =>
 });
 
 describe("taking back what was put on the list", () => {
+  it("does not reopen an injury the athlete reopened and resolved again", async () => {
+    const { writer, client, tables } = setup([{ id: ID, user_id: USER, severity: "moderate", resolved_at: null }]);
+    const result = await writer.write([{ op: "resolve", id: ID }]);
+    if (result.status !== "written") throw new Error("not resolved");
+    await client.from("limitations").update({ resolved_at: null }).eq("id", ID);
+    await client.from("limitations").update({ resolved_at: "later" }).eq("id", ID);
+    expect(await writer.undo(result.undo)).toEqual({ status: "changed" });
+    expect(tables["limitations"]![0]!["resolved_at"]).toBe("later");
+  });
+
   it("takes an injury it added off the list, and puts a severity and a resolved injury back as they were", async () => {
     const { writer, tables } = setup([{ id: ID, user_id: USER, severity: "moderate", resolved_at: null }]);
     const { undo } = (await writer.write([created("p1"), { op: "severity", id: ID, severity: "mild", was: "moderate" }, { op: "resolve", id: ID }])) as { undo: Parameters<typeof writer.undo>[0] };

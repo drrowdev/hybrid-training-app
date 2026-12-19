@@ -1,5 +1,5 @@
 import type { CoachRunView, StoredNote } from "./coach-state";
-import type { CoachStore } from "./coach-store";
+import { CoachStateChanged, type CoachStore } from "./coach-store";
 import type { Conversation } from "./conversation";
 import { exportDay } from "./effort-facts";
 import type { WatchRecord } from "./garmin-health";
@@ -28,6 +28,7 @@ export async function runWeekNote(input: { store: CoachStore; raw: Record<string
   const billed = () => input.billed?.() ?? 0;
   const state = await store.state();
   if (!state) return { kind: "stopped", reason: "no_state", detail: [] };
+  const expected = state.updatedAt;
   const day = exportDay(raw);
   if (!day) return { kind: "stopped", reason: "no_date", detail: [] };
 
@@ -57,13 +58,13 @@ export async function runWeekNote(input: { store: CoachStore; raw: Record<string
     }
     case "done":
       try {
-        // The week was carried forward from the state read above, and the model took a while: keeping it over a change made since would undo that change.
-        if ((await store.state())?.updatedAt !== state.updatedAt) {
+        if (!expected) throw new CoachStateChanged("Missing Coach version.");
+        await store.finish(claim.id, result.note, result.costUsd, result.roadmap, expected);
+      } catch (error) {
+        if (error instanceof CoachStateChanged) {
           await store.fail(claim.id, "state_changed", result.costUsd);
           return { kind: "failed", code: "state_changed", costUsd: result.costUsd };
         }
-        await store.finish(claim.id, result.note, result.costUsd, result.roadmap);
-      } catch {
         // What was asked cost what it cost, kept or not; the roadmap was not kept, so the next try carries the same week forward again.
         await store.fail(claim.id, "not_kept", result.costUsd);
         return { kind: "failed", code: "not_kept", costUsd: result.costUsd };

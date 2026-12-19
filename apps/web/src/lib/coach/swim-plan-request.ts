@@ -97,6 +97,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   // A plan an earlier note moved past the week in progress is brought back to it before the swims are planned, so that the plan's first week is the week in progress.
   if (!deps.scheduled) {
     const carried = await carriedToThisWeek({ store: deps.store, state, raw: exported.payload, today, readExport: deps.readExport, ...(deps.freshen ? { freshen: deps.freshen } : {}), ...(deps.timezone ? { timezone: deps.timezone } : {}) });
+    if (carried === "changed") return { status: 200, body: { kind: "failed", code: "state_changed" } };
     if (carried) state = carried;
   }
   if (!state.roadmap) return { status: 200, body: { kind: "stopped", reason: "no_roadmap" } };

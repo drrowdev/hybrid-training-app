@@ -575,12 +575,13 @@ describe("accepting a change the coach proposed", () => {
     expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
   });
 
-  it("is applied even when it cannot be marked as decided afterwards", async () => {
+  it("commits the approval alongside the revised season without a separate decision call", async () => {
     const { keep, deps, store } = await kept();
     const { proposalId } = await keep();
     const undecided = { ...deps, replies: { ...deps.replies, decide: async () => { throw new Error("database is down"); } } };
     expect(await applyRequest(undecided, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     expect(headOf((await store.state())!.roadmap!.roadmap).because).toEqual({ coachSuggested: CHANGE });
+    expect((await deps.replies.seasonProposal(proposalId))?.status).toBe("approved");
   });
 
   it("is put back to the season as it was, with what was said of it, while nothing has changed since, and is not once something has", async () => {

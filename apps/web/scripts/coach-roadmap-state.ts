@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { RoadmapState } from "../src/lib/coach/coach-state";
 
-/** The accepted roadmap as the scripts keep it between runs, next to the other local files under .cache; the application keeps the same thing in `coach_state.roadmap`. */
+/** The accepted roadmap between runs under .cache, in the same logical form coachStore reads from the state and its archive. */
 export type { RoadmapState };
 
 export const roadmapStatePath = (): string => join(process.env["COACH_RUN_DIR"] ?? join(process.cwd(), ".cache", "coach-run"), "roadmap-state.json");

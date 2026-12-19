@@ -21,6 +21,9 @@ function valueAt(row: Row, column: string): unknown {
 export function fakeClient(extra: Record<string, Row[]> = {}) {
   const tables: Record<string, Row[]> = { coach_state: [], coach_runs: [], coach_memory: [], coach_proposals: [], ...extra };
   let counter = 0;
+  let version = 0;
+  const stamp = () => new Date(Date.UTC(2026, 11, 1) + ++version).toISOString();
+  for (const row of [...tables["profiles"] ?? [], ...tables["limitations"] ?? []]) row["updated_at"] ??= stamp();
   const failing = new Set<string>();
   const builder = (table: string) => {
     let op: "select" | "insert" | "update" | "upsert" | "delete" = "select";
@@ -48,17 +51,17 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
           : table === "coach_proposals" ? { status: "pending", created_at: at, decided_at: null }
           : table === "coach_memory" ? { recorded_at: at, standing: false, data: {} }
           : { created_at: at };
-        const row = { id: `run-${counter}`, ...defaults, ...payload };
+        const row = { id: `run-${counter}`, ...defaults, ...payload, updated_at: stamp() };
         rows.push(row); out = [row];
       } else if (op === "update") {
         out = matching();
         // A decided proposal is final, as the migration's trigger makes it.
         if (table === "coach_proposals" && out.some((row) => row["status"] !== "pending")) return { data: null, error: { message: "A decided proposal cannot change.", code: "55000" } };
-        for (const row of out) Object.assign(row, payload);
+        for (const row of out) Object.assign(row, payload, { updated_at: stamp() });
       }
       else if (op === "upsert") {
         const existing = rows.find((row) => row[upsertKey] === payload[upsertKey]);
-        if (existing) Object.assign(existing, payload); else rows.push({ intake: {}, roadmap: null, shared: false, ...payload });
+        if (existing) Object.assign(existing, payload, { updated_at: stamp() }); else rows.push({ intake: {}, roadmap: null, shared: false, ...payload, updated_at: stamp() });
         out = [];
       } else if (op === "delete") { out = matching(); for (const row of out) rows.splice(rows.indexOf(row), 1); }
       else {
@@ -107,13 +110,26 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
     from: (table: string) => builder(table),
     rpc: async (name: string, args: Row) => {
       if (failing.has("rpc")) return { data: null, error: { message: "boom" } };
+      const state = tables["coach_state"]!.find((row) => row["user_id"] === args["p_user"]);
+      if (!state || !args["p_expected"] || state["updated_at"] !== args["p_expected"]) return { data: false, error: null };
+      const plan = args["p_roadmap"] ? { roadmap: args["p_roadmap"], revision_archive: args["p_archive"] } : {};
+      if (name === "coach_keep_change") {
+        const proposal = tables["coach_proposals"]!.find((row) => row["user_id"] === args["p_user"] && row["id"] === args["p_proposal"]);
+        if (!proposal || proposal["status"] !== (args["p_undo"] ? "approved" : "pending")) return { data: false, error: null };
+        if (args["p_undo"]) {
+          if (tables["coach_memory"]!.some((row) => row["user_id"] === args["p_user"] && row["topic"] === "coach-undone" && valueAt(row, "data->>proposalId") === args["p_proposal"])) return { data: false, error: null };
+          if (failing.has("coach_memory")) return { data: null, error: { message: "boom" } };
+          await builder("coach_memory").insert({ user_id: args["p_user"], kind: "observation", source: "app", topic: "coach-undone", data: { proposalId: args["p_proposal"], statementId: args["p_statement"], sessionId: null } }).single();
+        } else Object.assign(proposal, { status: "approved", decided_at: stamp() });
+        Object.assign(state, plan, { intake: args["p_intake"], updated_at: stamp() });
+        return { data: true, error: null };
+      }
       if (name !== "coach_finish_note") return { data: null, error: { message: "no such function" } };
       const run = tables["coach_runs"]!.find((row) => row["id"] === args["p_run"] && row["user_id"] === args["p_user"] && row["status"] === "running");
-      const state = tables["coach_state"]!.find((row) => row["user_id"] === args["p_user"]);
-      if (!run || !state) return { data: null, error: { message: "not running" } };
+      if (!run) return { data: null, error: { message: "not running" } };
       Object.assign(run, { status: "done", output: args["p_output"], cost_usd: args["p_cost"], finished_at: "now" });
-      state["roadmap"] = args["p_roadmap"];
-      return { data: null, error: null };
+      Object.assign(state, plan, { updated_at: stamp() });
+      return { data: true, error: null };
     },
   };
   return { client: client as unknown as SupabaseClient, tables, failing };

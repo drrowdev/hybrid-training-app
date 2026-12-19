@@ -517,23 +517,26 @@ const coachSeed = {
   coach_runs: (userId) => coachRun(userId, "2026-11-30"),
 };
 let coachRunId = null;
+let coachVersion = null;
 
 await test("the service role writes the coach's state and runs, and finishes a note with its roadmap in one call", async () => {
   for (const table of COACH_TABLES) {
     const { data, error } = await admin.from(table).insert(coachSeed[table](userA2.id)).select().single();
     assert.equal(error, null, `${table} insert failed: ${error?.message}`);
     if (table === "coach_runs") coachRunId = data.id;
+    if (table === "coach_state") coachVersion = data.updated_at;
   }
   const finished = await admin.rpc("coach_finish_note", {
-    p_run: coachRunId, p_user: userA2.id, p_output: { summary: "ok" }, p_cost: 0.29, p_roadmap: { revisions: [1] },
+    p_run: coachRunId, p_user: userA2.id, p_output: { summary: "ok" }, p_cost: 0.29, p_roadmap: { revisions: [1] }, p_expected: coachVersion, p_archive: [],
   });
   assert.equal(finished.error, null, `finish failed: ${finished.error?.message}`);
   const { data: run } = await admin.from("coach_runs").select("status, cost_usd").eq("id", coachRunId).single();
   assert.equal(run.status, "done");
   assert.equal(Number(run.cost_usd), 0.29);
-  const { data: state } = await admin.from("coach_state").select("roadmap").eq("user_id", userA2.id).single();
+  const { data: state } = await admin.from("coach_state").select("roadmap, updated_at").eq("user_id", userA2.id).single();
   assert.deepEqual(state.roadmap, { revisions: [1] });
-  const again = await admin.rpc("coach_finish_note", { p_run: coachRunId, p_user: userA2.id, p_output: { summary: "x" }, p_cost: 0, p_roadmap: { revisions: [9] } });
+  coachVersion = state.updated_at;
+  const again = await admin.rpc("coach_finish_note", { p_run: coachRunId, p_user: userA2.id, p_output: { summary: "x" }, p_cost: 0, p_roadmap: { revisions: [9] }, p_expected: coachVersion, p_archive: [] });
   assert.notEqual(again.error, null, "a finished run was finished again");
 });
 
@@ -558,7 +561,7 @@ await test("no signed-in user can write the coach's rows or call the finish func
   assert.ok(stateEdit.error !== null && runEdit.error !== null, "an update was accepted");
   const { data } = await admin.from("coach_runs").select("cost_usd").eq("id", coachRunId).single();
   assert.equal(Number(data.cost_usd), 0.29);
-  const call = await clientA2.rpc("coach_finish_note", { p_run: coachRunId, p_user: userA2.id, p_output: {}, p_cost: 0, p_roadmap: {} });
+  const call = await clientA2.rpc("coach_finish_note", { p_run: coachRunId, p_user: userA2.id, p_output: {}, p_cost: 0, p_roadmap: {}, p_expected: coachVersion, p_archive: [] });
   assert.notEqual(call.error, null, "A called coach_finish_note");
 });
 
