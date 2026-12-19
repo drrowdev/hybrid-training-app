@@ -92,6 +92,20 @@ const positionSchema = z.union([
   }).strict(),
 ]);
 const phaseSchema = z.enum(["config", "dependencies", "client", "migrate"]);
+/** Only expose the normal runner's bounded error code and file position, never its output. */
+export function normalMigrationPosition(stderr: string) {
+  const records = stderr.split(/\r?\n/).filter((line) => line.startsWith('{"scope":"db-migrate",'));
+  if (records.length !== 1) return null;
+  let raw: unknown;
+  try { raw = JSON.parse(records[0]!); } catch { return null; }
+  const entry = z.object({
+    scope: z.literal("db-migrate"), status: z.literal("failed"),
+    diagnostic: z.object({ error: errorSchema, position: positionSchema }),
+  }).safeParse(raw);
+  if (!entry.success) return null;
+  const { error, position } = entry.data.diagnostic;
+  return { sqlstate: error.sqlstate, driverCode: error.driverCode, classification: error.classification, position };
+}
 const terminalSchema = z.object({
   event: z.literal("terminal"), status: z.enum(["success", "failure"]), phase: phaseSchema,
   error: errorSchema.nullable(), position: positionSchema,

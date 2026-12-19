@@ -329,6 +329,15 @@ describe("migration diagnostics (DC-SW8; synthetic logs only)", () => {
     expect(decodeMigrationDiagnostic(`${line}t`)).toBe("unavailable");
   });
 
+  it("reports a normal migration failure without exposing stderr or accepting ambiguous records", () => {
+    const position = { status: "matched", migrationIndex: 178, statementIndex: 0 };
+    const error = { classification: "PostgresError", sqlstate: "42601", driverCode: null, severity: "ERROR", scid: null, projection: "complete" };
+    const record = JSON.stringify({ scope: "db-migrate", status: "failed", diagnostic: { error, position }, private: "synthetic-private-detail" });
+    expect(decodeMigrationDiagnostic(`noise\n${record}\n`)).toEqual({ classification: "PostgresError", sqlstate: "42601", driverCode: null, position });
+    expect(decodeMigrationDiagnostic(`${record}\n${record}`)).toBe("unavailable");
+    expect(decodeMigrationDiagnostic(record.replace("42601", "synthetic-private-detail"))).toBe("unavailable");
+  });
+
   it("decodes Node's nested driver cause despite literal-only SQL echoes", () => {
     class PostgresError extends Error {}
     class DrizzleQueryError extends Error {}
