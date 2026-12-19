@@ -36,7 +36,7 @@ export type SeasonAccount = {
 
 const LABEL: Record<keyof ModalityMinutes, string> = { strength: "Strength", run: "Running", hyrox: "HYROX", swim: "Swimming", mobility: "Classes", bike: "Cycling" };
 const BECAUSE: Record<Cause, string> = {
-  ramp: `a week can rise at most ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% on the weeks before it.`,
+  ramp: `the week was held to at most ${Math.round((RISE_EVIDENCE.rail - 1) * 100)}% on the weeks before it.`,
   "weekly time": "there is not that much time in a week.",
   held: "what is fixed in the week already takes the room.",
   "session limit": "it is longer than the longest ride that fits.",

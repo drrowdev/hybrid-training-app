@@ -78,8 +78,8 @@ describe("a week's account", () => {
 
   it("tells the coach where the week has less than the season asked for, in the limits' own facts and not the application's words, and nothing when it has what was asked", () => {
     expect(changesOf(weekAccountOf(BASE, "2026-12-07")!)).toEqual([
-      { modality: "strength", asked: 130, inPlan: 50, because: ["a week may be at most 30% above the larger of the last two weeks", "what someone else sets is kept first"] },
-      { modality: "bike", asked: 70, inPlan: 60, because: ["a week may be at most 30% above the larger of the last two weeks"] },
+      { modality: "strength", asked: 130, inPlan: 50, because: ["a week was held to at most 30% above the larger of the last two weeks", "what someone else sets is kept first"] },
+      { modality: "bike", asked: 70, inPlan: 60, because: ["a week was held to at most 30% above the larger of the last two weeks"] },
     ]);
     expect(changesOf(weekAccountOf(BASE, "2026-12-14")!)).toEqual([{ modality: "strength", asked: 75, inPlan: 50, because: ["an easier week is no bigger than the week before it"] }]);
     expect(changesOf(weekAccountOf({ ...BASE, reconciled: [] }, "2026-12-07")!)).toEqual([]);
