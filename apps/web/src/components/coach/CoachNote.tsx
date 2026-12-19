@@ -4,7 +4,7 @@ import { useMemo, useRef, useState, type CSSProperties, type ReactElement, type 
 import type { NoteAnswer } from "@/lib/coach/reply-store";
 import { MAX_REPLY_CHARS } from "@/lib/coach/reply-limits";
 import { AheadBars, LastWeekBars } from "./CoachFigures";
-import { IconBulb, IconCheck } from "./CoachIcons";
+import { IconBulb, IconCheck, IconWarn } from "./CoachIcons";
 import { useInView, useReducedMotion } from "./coach-motion";
 import { aheadCaption, splitWords, wordDelayMs, type NoteView } from "./coach-view";
 import styles from "./CoachThread.module.css";
@@ -90,6 +90,13 @@ export function CoachNote({ note, revealing, onSkip, onAnswers, onDismissSuggest
         <Figure active={settled} delay={0.1} caption={aheadCaption(note.ahead.weeks.length)} sub="minutes · dashed = before">
           {(shown) => <AheadBars view={note.ahead!} active={shown} />}
         </Figure>
+      )}
+      {note.warnings && note.warnings.length > 0 && (
+        <ul className={styles.lines}>
+          {note.warnings.map((warning, i) => (
+            <li key={i} className={styles.line} data-tone="warn"><IconWarn /><span>{warning}</span></li>
+          ))}
+        </ul>
       )}
       {note.questions.length > 0 && (
         <Figure active={settled} delay={0.1} caption="Questions" sub={note.questions.length}>

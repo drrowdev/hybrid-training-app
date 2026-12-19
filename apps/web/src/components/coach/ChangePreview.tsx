@@ -7,6 +7,7 @@ import { useInView, useReducedMotion } from "./coach-motion";
 import { changeCaption, outlineCaption, type PreviewView } from "./coach-view";
 import { UndoButton } from "./UndoButton";
 import { MAX_REPLY_CHARS } from "@/lib/coach/reply-limits";
+import { WEEKLY_HOURS_RANGE } from "@/lib/coach/tell";
 import styles from "./CoachThread.module.css";
 
 /** A change the coach would make: what it understood, what it still needs to know, the weeks before and after, and the choice to apply it. Without `onAnswer`, a question it needs answered has no button. */
@@ -115,7 +116,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
             try { await onBuild(hours.trim() === "" ? null : Number(hours), weeks === "" ? undefined : Number(weeks)); }
             finally { setPending(false); }
           }}>
-            <label>Weekly limit (hours) <input type="number" min={3} max={40} step="any" value={hours} onChange={(event) => setHours(event.target.value)} placeholder="No limit set" disabled={pending} /></label>
+            <label>Weekly limit (hours) <input type="number" min={WEEKLY_HOURS_RANGE.min} max={WEEKLY_HOURS_RANGE.max} step="any" value={hours} onChange={(event) => setHours(event.target.value)} placeholder="No limit set" disabled={pending} /></label>
             {preview.build.weeks !== undefined && <label>First block (weeks) <input type="number" min={1} max={52} value={weeks} onChange={(event) => setWeeks(event.target.value)} required disabled={pending} /></label>}
             <div className={styles.actions}>
               <button type="submit" className={`cp-btn primary ${styles.apply}`} disabled={pending || !onBuild}>{pending ? "Building…" : "Build the plan"}</button>

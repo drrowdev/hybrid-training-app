@@ -54,6 +54,13 @@ describe("weekly training trends", () => {
 });
 
 describe("CoachNote", () => {
+  it("shows the rise warnings separately from the coach's summary", () => {
+    const warnings = ["Feb 1: running 160 min, 60% above the previous level.", "Feb 8: cycling 190 min, 35% above the previous level."];
+    const html = note({ warnings });
+    expect(count(html, 'data-tone="warn"')).toBe(2);
+    for (const warning of warnings) expect(html).toContain(warning);
+  });
+
   it("draws a bar for each modality that had minutes and for each week ahead", () => {
     const html = note();
     expect(count(html, 'data-testid="coach-last-row"')).toBe(6);

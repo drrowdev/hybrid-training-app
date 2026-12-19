@@ -95,6 +95,7 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
     eyebrow: `Week of ${labels.day(weekOf(note))}`,
     planUpdated: ahead.some((week) => week.was !== null && Math.round(week.was) !== Math.round(week.total)),
     paragraphs: paragraphsOf(note.summary),
+    ...(note.warnings?.length ? { warnings: note.warnings.map((warning) => withDays(warning, labels.day)) } : {}),
     last: note.last ? lastWeekView(note.last.rows.filter((row) => isModality(row.modality)).map((row) => ({ modality: row.modality as Modality, did: row.did, planned: row.planned }))) : null,
     ahead: aheadView(ahead, labels.day),
     questions: note.questions.map((text, i) => ({ id: `q${i}`, text, answered: answered.has(`q${i}`) })),

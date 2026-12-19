@@ -125,7 +125,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   // What they cannot do on some dates is out of the weeks it falls in, and the weeks after climb back from where they were. What they said they want of a sport then holds the weeks it covers.
   const focus = focusFactsOf(intake);
   const focusUntil = focusUntilOf(intake);
-  const skeleton = withFocus(withAbsences(planned, unavailable, readable, held), { focus, focusUntil }, held);
+  const skeleton = withFocus(withAbsences(planned, unavailable), { focus, focusUntil }, held);
   return {
     skeleton, events, start, ended, recent, returning, history, garminSummary, progress: modalityProgressFromExport(raw, rules), program: programFactsFromExport(raw), runner, commitments, held, externalPrograms, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },

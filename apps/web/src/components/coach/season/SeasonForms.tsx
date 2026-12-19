@@ -146,7 +146,7 @@ export function HoursForm({ current, submit, onCancel }: FormProps & { current: 
     <Frame label="Weekly time" valid={valid} busy={busy} onCancel={onCancel} onSubmit={() => send([{ kind: "weekly-hours", hours: value }])}>
       <label className={styles.field}>
         <span>Hours a week</span>
-        <input type="number" inputMode="decimal" min={WEEKLY_HOURS_RANGE.min} max={WEEKLY_HOURS_RANGE.max} step={0.5} value={hours} onChange={(event) => setHours(event.target.value)} />
+        <input type="number" inputMode="decimal" min={WEEKLY_HOURS_RANGE.min} max={WEEKLY_HOURS_RANGE.max} step="any" value={hours} onChange={(event) => setHours(event.target.value)} />
       </label>
       {current !== null && <button type="button" className={`cp-btn ghost ${styles.inline}`} disabled={busy} onClick={() => send([{ kind: "clear-weekly-hours" }])}>No limit</button>}
     </Frame>

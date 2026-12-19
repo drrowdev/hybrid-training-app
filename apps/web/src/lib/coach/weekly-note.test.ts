@@ -92,6 +92,9 @@ describe("the weekly note", () => {
   });
 
   it("tells the coach what a verdict rests on, and asks only for decision-relevant missing information rather than gaps", () => {
+    const instructions = `${WEEKLY_NOTE_SYSTEM} ${WEEKLY_NOTE_TASK}`;
+    expect(instructions).not.toMatch(/no week rises faster|holds (?:the rise|them) to the cited limits|rise a study supports/i);
+    expect(instructions).toMatch(/warns of fast rises/i);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never call a week safe or unsafe/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never say that the athlete can or cannot do the event/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/A gap, even one marked forNextEvent, is a clue, not an instruction to ask/);
@@ -110,7 +113,7 @@ describe("the weekly note", () => {
     expect(weeklyNoteBrief({ before, head, lived, ahead }).training).toMatchObject({ weekly: { aheadOfPlan: { weeks: 3, since: "2026-11-09", modalities: ahead.modalities, basis: "measured", rule: expect.stringContaining("15%") } } });
     expect(weeklyNoteBrief({ before, head, lived, ahead: null }).training).not.toHaveProperty("weekly.aheadOfPlan");
     expect(weeklyNoteBrief({ before, head, lived }).training).not.toHaveProperty("weekly.aheadOfPlan");
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/The application does not raise the weeks ahead for it: they only fall to what the athlete can do/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/they stay at or below the accepted weeks/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/Unless the weeks ahead hold less of that modality for a reason the plan states/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/no verdict on how they are/);
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, ahead }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);

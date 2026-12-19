@@ -294,16 +294,13 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
     const from = { ...level };
     const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).filter(([key]) => !external.has(key as keyof ModalityMinutes)).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
     target.mobility = Math.min(target.mobility, classRoom);
-    const easier = phase.role === "deload" || phase.role === "taper" || phase.role === "recovery";
     inPhase.forEach((weekStart, step) => {
       const note = (key: keyof ModalityMinutes, wanted: number, used: number, because: Reconciliation["because"]) => { if (Math.abs(wanted - used) >= 10) reconciled.push({ weekStart, modality: key, proposed: wanted, used, because }); };
       // Each week of a phase is a step of the way from where the athlete was to where the phase ends, up or down.
       const proposed = zero();
       for (const key of MODALITIES) {
         const stepped = round5(from[key] + ((target[key] - from[key]) * (step + 1)) / inPhase.length);
-        // An easier week is lighter than the week it eases from, in every modality, whatever was proposed for it.
-        proposed[key] = easier ? Math.min(stepped, level[key]) : stepped;
-        if (easier) note(key, stepped, proposed[key], "easier");
+        proposed[key] = stepped;
         const ceiling = ceilingOf(key, weekStart);
         if (ceiling !== undefined && proposed[key] > ceiling) { note(key, proposed[key], ceiling, "your focus"); proposed[key] = ceiling; }
         const kept = accepted?.get(weekStart)?.minutes[key];

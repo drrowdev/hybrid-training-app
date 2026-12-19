@@ -3,11 +3,13 @@ import { headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
 import { MODALITIES } from "./progression-eval";
 import { noteWritable, seasonOver, weekAheadStart } from "./note-start";
-import { consider, NO_EVENT, readReply, REDRAW_FAILED } from "./reply";
+import { applyReply, consider, NO_EVENT, readReply, REDRAW_FAILED } from "./reply";
+import { previewRecordOf } from "./reply-view";
+import { writeWeekNote, type Ask } from "./week-run";
+import { noteViewOf } from "./page-model";
 import type { CoachState } from "./coach-state";
 import type { CoachResult } from "./provider";
-import type { Ask } from "./week-run";
-import { AS_OF, intake, intakeOf, raw, roadmap } from "./reply-fixtures";
+import { AS_OF, intake, intakeOf, raw, roadmap, roadmapFor } from "./reply-fixtures";
 import { WEEK_GONE_BY } from "./reply-text";
 import { hasSwimProgression, type PhaseIntent } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
@@ -46,7 +48,7 @@ describe("what the coach does once the last event is over", () => {
     expect(considered.blocked).not.toBe(WEEK_GONE_BY);
   });
 
-  it("makes the season from the week the weeks ahead start to the new event when the coach draws it, with nothing of the weeks since the old one", () => {
+  it("uses the current baseline and future events from the model request through preview and acceptance", async () => {
     const built = athleteSkeleton(after, applyTold(), { asOf: AFTER });
     const facts = roadmapFactsOf(built);
     const swim = facts.swimming?.goalLongestSessionMetres ?? facts.swimming?.recentLongestSessionMetres ?? 0;
@@ -58,13 +60,73 @@ describe("what the coach does once the last event is over", () => {
         ...(hasSwimProgression(facts) ? { longestSwimMetres: swim } : {}),
       };
     });
-    const considered = consider({ raw: after, intake, roadmap, tells: [next], today: AFTER, redraw: { candidate: { id: "n", phases, assumptions: [], tradeoffs: [] }, because: { athleteSaid: "A ride in September." } } });
+    const state = { intake, roadmap: structuredClone(roadmap), shared: true };
+    const old = headOf(state.roadmap.roadmap);
+    old.facts.recent = [{ run: 5 }];
+    old.facts.level = { run: 5 };
+    const answer = (data: unknown): CoachResult => ({ text: JSON.stringify(data), inputTokens: 100, outputTokens: 20, costUsd: 0.01, requestId: null, manifest: {} as CoachResult["manifest"] });
+    const result = await readReply({
+      raw: after, state, said: "A ride in September.", answering: null,
+      ask: async () => answer({ changes: [next], unclear: [] }),
+      askRedraw: async ({ task, prepared }) => {
+        const sent = JSON.parse(prepared.body).brief.training.roadmap;
+        expect(task).toContain(`from ${weekAheadStart(AFTER)} to 2027-09-04`);
+        expect(sent.events.map((event: { date: string }) => event.date)).toEqual(["2027-09-04"]);
+        expect(sent.revising.current).toEqual([]);
+        expect(sent.recentWeeksMinutes.weeks.at(-1)).toMatchObject(facts.recent.at(-1)!);
+        phases[0]!.targets.run = 360;
+        return answer({ id: "n", phases, assumptions: [], tradeoffs: [] });
+      },
+    });
+    if (result.status !== "read" || !result.redraw) throw new Error(JSON.stringify(result));
+    const { considered } = result;
     expect(considered).toMatchObject({ effect: "revision", blocked: null });
     const now = headOf(considered.revised!.roadmap);
     expect(now.facts.start).toBe(weekAheadStart(AFTER));
     expect(now.skeleton.weeks[0]!.weekStart).toBe(weekAheadStart(AFTER));
     expect(now.skeleton.weeks.at(-1)!.weekStart).toBe("2027-08-30");
     expect(now.facts.events.map((event) => event.date)).toEqual(["2027-09-04"]);
+    expect(now.facts.recent).toEqual(facts.recent);
+    expect(now.facts.level).toBeUndefined();
+    const preview = previewRecordOf(considered, [], (date) => date);
+    expect(preview.lines.some((line) => line.tone === "warn" && line.text.includes("running") && line.text.includes("%"))).toBe(true);
+    const applied = applyReply({ raw: after, state, tells: considered.taken, basis: considered.basis, redraw: result.redraw });
+    if (applied.status !== "ready") throw new Error(applied.status);
+    expect(headOf(applied.considered.revised!.roadmap)).toEqual(now);
+    const review = await writeWeekNote({
+      raw: syntheticExport({ asOf: "2027-07-11" }), state: { intake: applied.considered.told, roadmap: applied.considered.revised, shared: true },
+      ask: async () => answer({ summary: "Review.", questions: [], suggestion: null }),
+    });
+    if (review.status !== "done") throw new Error(review.status);
+    const view = noteViewOf({ note: review.note, id: "final", status: "done", forDay: review.note.asOf, createdAt: review.note.asOf, costUsd: 0, error: null }, { day: (date) => date.slice(5), weekday: (date) => date }, null);
+    expect(view.warnings?.some((line) => line.includes("running") && line.includes("%"))).toBe(true);
+    expect(view.warnings?.join(" ")).not.toMatch(/2027-|_ramp/);
+  });
+
+  it("closes a seven-month swim season and accepts a new goal midweek without carrying its old phases over", async () => {
+    const goals = intakeOf([{ name: "Lake swim", date: "2027-08-21", kind: "swim", provenance: "reported" }]);
+    const original = { intake: goals, roadmap: roadmapFor(goals), shared: true };
+    const respond = (value: unknown): Ask => async ({ prepared }) => ({ text: JSON.stringify(value), inputTokens: 1, outputTokens: 1, costUsd: 0, requestId: null, manifest: prepared.manifest });
+    const closed = await writeWeekNote({ state: original, raw: syntheticExport({ asOf: "2027-08-22" }), ask: respond({ summary: "Review.", questions: [], suggestion: null }) });
+    if (closed.status !== "done") throw new Error(closed.status);
+    const state = { ...original, roadmap: closed.roadmap };
+    const record = syntheticExport({ asOf: "2027-08-25" });
+    const date = "2027-10-10";
+    const result = await readReply({
+      state, raw: record, said: "I have a run on October 10.", answering: null,
+      ask: respond({ changes: [{ kind: "add-event", name: "Autumn run", eventKind: "run", date }], unclear: [] }),
+      askRedraw: async (call) => {
+        const request = JSON.parse(call.prepared.body).brief.training.roadmap;
+        expect(request).toMatchObject({ start: "2027-08-23", events: [{ date }], revising: { current: [] } });
+        return respond({ id: "new", phases: [{ id: "base", from: request.start, until: date, role: "build", basis: "assumed", objective: "Prepare for the run.", targets: { run: 120 }, longestSwimMetres: 1000 }] })(call);
+      },
+    });
+    if (result.status !== "read" || !result.redraw) throw new Error(JSON.stringify(result));
+    const applied = applyReply({ state, raw: record, basis: result.considered.basis, tells: result.considered.taken, redraw: result.redraw });
+    if (applied.status !== "ready") throw new Error(applied.status);
+    const kept = applied.considered.revised!.roadmap;
+    expect(kept.reviewedFinalHead).toBeUndefined();
+    expect(headOf(kept).intents.map((phase) => phase.id)).toEqual(["base"]);
   });
 
   it("says there is no event to plan towards when what is told leaves none, and does not fail", () => {

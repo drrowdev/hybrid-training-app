@@ -7,7 +7,7 @@ import { fakeClient } from "./fake-client";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { applyRequest, tellRequest, type ReplyDeps } from "./reply-request";
 import { aheadOf, basisOf } from "./reply";
-import { intake, roadmap } from "./reply-fixtures";
+import { intake, intakeOf, roadmap, roadmapFor } from "./reply-fixtures";
 import { parseSeasonProposal, replyStore } from "./reply-store";
 import { weekChanges, REVISION_READER_SYSTEM } from "./revision-reader";
 import { CHECK_REASON, DOSES_STAY, PROPOSAL_TASK_ADDENDUM, proposeSeason, refusalText, refusedProposal, reviseFromProposal, stateWith, type SeasonProposal } from "./season-proposal";
@@ -50,7 +50,8 @@ describe("a change a check of the weeks refused", () => {
   });
 
   it("reads the findings the checks really make as a check's reason, so that a refusal by one is shown", () => {
-    const findings = roadmap.roadmap.revisions.flatMap((revision) => revision.warnings).filter((warning) => !warning.startsWith("dose left out"));
+    const findings = [roadmap, roadmapFor(intakeOf([{ name: "Century", date: "2027-08-21", kind: "ride", distanceKm: 160, provenance: "reported" }]))]
+      .flatMap((state) => headOf(state.roadmap).warnings).filter((warning) => !warning.startsWith("dose left out"));
     expect(findings.length).toBeGreaterThan(3);
     for (const finding of findings) expect(finding, finding).toMatch(CHECK_REASON);
   });
@@ -99,23 +100,24 @@ describe("a change to the season the coach proposes", () => {
     expect(proposal.candidate.phases.slice(1)).toEqual(phasesFrom(head.intents, head.facts.start).slice(1));
   });
 
-  it("shows the checks' findings the change brings to the weeks shown, with no name of a check, no more than four, and none the season already had", async () => {
+  it("shows new rises even beyond the displayed weeks and labels them without check names", async () => {
     const state = await carried();
     const proposed = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
     if (proposed.status !== "proposed") throw new Error("not proposed");
     const head = headOf(state.roadmap!.roadmap);
     const warns = proposed.proposal.preview.lines.filter((line) => line.tone === "warn");
     expect(warns.length).toBeGreaterThan(0);
-    expect(warns.length).toBeLessThanOrEqual(4);
     for (const { text } of warns) {
       expect(text).not.toMatch(/^[a-z_]+\/[a-z_]+:/);
-      // Days are in the athlete's format, and each finding is about a week that is shown.
-      const days = [...text.matchAll(/d:(\d\d-\d\d)/g)].map((match) => `2027-${match[1]}`);
-      expect(days.length === 0 || days.some((day) => day >= head.facts.start && day < "2027-02-22"), text).toBe(true);
+      expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     }
     // The ones the season already had are not the change's.
     const revised = reviseFromProposal(state.roadmap!, proposed.proposal, "2027-01-24");
     if (!revised.committed) throw new Error("refused");
+    for (const finding of headOf(revised.roadmap).warnings.filter((line) => line.includes("_ramp:") && !head.warnings.includes(line))) {
+      const day = finding.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+      if (day) expect(warns.some(({ text }) => text.includes(dayLabel(day)))).toBe(true);
+    }
     const seeded = structuredClone(state);
     headOf(seeded.roadmap!.roadmap).warnings = headOf(revised.roadmap).warnings;
     const again = await proposeSeason({ raw, state: seeded, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
@@ -238,7 +240,7 @@ describe("a change to the season the coach proposes", () => {
     expect(quiet.proposal.preview.lines.filter((line) => line.tone === "warn")).toEqual([]);
   });
 
-  it("is nothing when the change moves only weeks beyond the ones the athlete is shown", async () => {
+  it("offers a distant change and previews the affected phase, not the unchanged weeks", async () => {
     const state = await carried();
     const head = headOf(state.roadmap!.roadmap);
     const last = phasesFrom(head.intents, head.facts.start).at(-1)!;
@@ -247,7 +249,30 @@ describe("a change to the season the coach proposes", () => {
     const revised = reviseFromProposal(state.roadmap!, { candidate: { id: "c", phases: [...phasesFrom(head.intents, head.facts.start).slice(0, -1), JSON.parse(later).phases[0]] }, because: {} }, "2027-01-24");
     if (!revised.committed) throw new Error("refused");
     expect(weekChanges(head.skeleton, headOf(revised.roadmap).skeleton, head.facts.start).length).toBeGreaterThan(0);
-    expect(await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(later), day: dayLabel })).toEqual({ status: "none", costUsd: 0.1 });
+    const offered = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(later), day: dayLabel });
+    if (offered.status !== "proposed") throw new Error(offered.status);
+    expect(offered.proposal.preview.lines.some(({ text }) => text.includes(dayLabel(last.from)) && text.includes("cycling"))).toBe(true);
+    expect(offered.proposal.preview.ahead?.[0]).toMatchObject({ weekStart: last.from, outline: true });
+  });
+
+  it.each([
+    [{ objective: "Practise open water." }, "Practise open water."],
+    [{ protect: ["bike"] }, "cycling"],
+    [{ longestSwimMetres: 2350 }, "2350"],
+  ] as const)("previews and applies a direction-only change in a seven-month season: %j", async (edit, shown) => {
+    const goals = intakeOf([{ name: "Lake swim", date: "2027-08-21", kind: "swim", provenance: "reported" }]);
+    const state = { intake: goals, roadmap: roadmapFor(goals), shared: true };
+    const head = headOf(state.roadmap.roadmap);
+    const last = head.intents.at(-1)!;
+    const ask = askWith(JSON.stringify({ id: "c", phases: [{ ...last, ...edit }] }));
+    const result = await proposeSeason({ raw, state, suggestion: CHANGE, ask, day: dayLabel });
+    if (result.status !== "proposed") throw new Error(JSON.stringify(result));
+    expect(result.proposal.preview.lines.some(({ text }) => text.includes(dayLabel(last.from)) && text.includes(shown))).toBe(true);
+    expect(result.proposal.preview.ahead).toBeNull();
+    const revised = reviseFromProposal(state.roadmap, result.proposal, SUNDAY);
+    if (!revised.committed) throw new Error(revised.reason);
+    expect(headOf(revised.roadmap).intents.at(-1)).toMatchObject(edit);
+    expect(headOf(revised.roadmap).skeleton.weeks).toEqual(head.skeleton.weeks);
   });
 
   it("sends nothing of the athlete's sleep, heart rate variability, resting heart rate or stress, whatever their export holds", async () => {

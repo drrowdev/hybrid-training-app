@@ -15,6 +15,7 @@ import { swimPlanWeek } from "./swim-plan";
 import { scheduledTrainingOf } from "./training-summary";
 import { acceptedLayoutOf } from "./week-layout";
 import { weekAccountOf } from "./week-account";
+import { seasonOver } from "./note-start";
 
 type Row = Record<string, unknown>;
 
@@ -40,6 +41,7 @@ export function replyContextOf(
   rules: readonly WatchRule[], history?: ReplyHistory,
 ) {
   const head = headOf(roadmap);
+  const ended = seasonOver(head, today);
   const current = mondayOfYmd(today);
   const next = addDaysToYmd(current, 7);
   const layouts = history?.layouts;
@@ -58,10 +60,10 @@ export function replyContextOf(
       return [{ date: source.day, modality, exercises, ...(typeof sessionRpe === "number" && sessionRpe >= 0 && sessionRpe <= 10 ? { sessionRpe } : {}) }];
     }).slice(0, 20);
   const progress = athlete.progress && progressForBrief(athlete.progress);
-  const block = layouts && activeBlock(layouts, current, head.skeleton.weeks);
+  const block = !ended && layouts && activeBlock(layouts, current, head.skeleton.weeks);
   const weeks = [current, next].map((weekStart) => {
     const accepted = layouts && acceptedLayoutOf(layouts, weekStart);
-    const account = weekAccountOf(head, weekStart);
+    const account = ended ? null : weekAccountOf(head, weekStart);
     return {
       weekStart,
       objective: account?.objective ?? null,
@@ -83,15 +85,16 @@ export function replyContextOf(
       strengthAndHyrox,
       ...(progress?.training ? { liftProgress: progress.training } : {}),
       programs: athlete.program.filter((program) => program.state !== "finished").slice(0, 8),
-      plannedWeeks: head.skeleton.weeks.filter((week) => week.weekStart === current || week.weekStart === next)
+      plannedWeeks: head.skeleton.weeks.filter((week) => !ended && (week.weekStart === current || week.weekStart === next))
         .map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes })),
       plan: {
         layoutHistoryAvailable: layouts != null,
         weeks,
         calendar: scheduledTrainingOf(raw, current, addDaysToYmd(next, 6)),
         block: block ? underWayOf(block, current) : null,
-        phases: head.intents.map(({ role, from, until, objective, targets, longRide, longestSwimMetres }) => ({ role, from, until, objective, targets, longRide, longestSwimMetres })),
-        roadmap: head.skeleton.weeks.map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes })),
+        ...(ended ? { previousSeason: { events: head.facts.events.map(({ date, name, kind }) => ({ date, name, kind })) } } : {}),
+        phases: ended ? [] : head.intents.map(({ role, from, until, objective, targets, longRide, longestSwimMetres }) => ({ role, from, until, objective, targets, longRide, longestSwimMetres })),
+        roadmap: ended ? [] : head.skeleton.weeks.map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes })),
         recentAcceptedDecisions: roadmap.revisions.filter((revision) => revision.because).slice(-5)
           .map(({ at, because }) => ({ on: at.slice(0, 10), ...because })),
       },

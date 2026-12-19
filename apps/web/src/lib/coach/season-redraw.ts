@@ -13,7 +13,7 @@ import { eventIdOf } from "./events";
 import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
 import type { Conversation } from "./conversation";
-import { phasesOf, redrawFacts, sayingsOf } from "./season-state";
+import { phasesOf, seasonContext, sayingsOf } from "./season-state";
 import type { Ask } from "./week-run";
 
 /** The season the coach drew again for events that changed, and why it was asked: what a reply that moves, adds or removes an event is worked out with. Nothing changes until the athlete accepts it. */
@@ -47,22 +47,21 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   const head = headOf(state.roadmap.roadmap);
 
   const externalRuns = isExternallyProgrammed(told, "run");
+  const season = seasonContext(head, today);
   let built: ReturnType<typeof athleteSkeleton>;
   try {
-    built = athleteSkeleton(raw, told, { asOf: today, externalRuns, start: head.facts.start });
+    built = athleteSkeleton(raw, told, { asOf: today, externalRuns, start: season.start });
   } catch (error) {
     if (error instanceof Error && /some recent training/.test(error.message)) return { status: "stopped", reason: "no_history" };
     if (error instanceof Error && /no reported event|needs a race/.test(error.message)) return { status: "stopped", reason: "no_event" };
     throw error;
   }
-  // The facts the revision is held to are these, so the coach is asked against what the season will be checked against: the weeks the season was worked out from stay, as they do when a reply changes only what the
-  // athlete can change, so that what is shown is what is applied on another day.
-  const facts = redrawFacts(roadmapFactsOf(built, { externalRuns }), head.facts);
+  const facts = season.facts(roadmapFactsOf(built, { externalRuns }));
   const racing = facts.events.filter((event) => event.priority !== "C");
   const lastEvent = racing.map((event) => event.date).sort().at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
   // A dose follows its event, found by id and not by day: an event that moved keeps what the coach said it asks, on its new day, and one that is gone keeps none. A dose kept before ids is for the event that was on its day in the season as it stood.
-  const earlierDoses = (head.doses ?? []).flatMap((dose): EventDose[] => {
+  const earlierDoses = (season.fresh ? [] : head.doses ?? []).flatMap((dose): EventDose[] => {
     const was = head.facts.events.find((event) => event.date === dose.event);
     const id = dose.eventId ?? (was ? eventIdOf(was) : undefined);
     const event = id !== undefined ? racing.find((entry) => eventIdOf(entry) === id) : racing.find((entry) => entry.date === dose.event);
@@ -70,8 +69,8 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   });
 
   const because: Because = { athleteSaid: input.said };
-  const parent = state.roadmap.roadmap.revisions.find((revision) => revision.id === head.parent);
-  const current = phasesFrom(head.intents, head.facts.start).map((phase) => {
+  const parent = season.fresh ? head : state.roadmap.roadmap.revisions.find((revision) => revision.id === head.parent);
+  const current = (season.fresh ? [] : phasesFrom(head.intents, season.start)).map((phase) => {
     const targets = Object.fromEntries(Object.entries(phase.targets).filter(([modality]) => !facts.externalPrograms?.some((program) => program.modality === modality)));
     const protect = phase.protect?.filter((modality) => !facts.externalPrograms?.some((program) => program.modality === modality));
     const { longRide: _longRide, ...withoutLongRide } = phase;
@@ -99,7 +98,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
 
   let result: CoachResult;
   try {
-    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM}`, prepared, day: today });
+    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}`, prepared, day: today });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }

@@ -109,7 +109,9 @@ describe("what the athlete cannot do on certain dates", () => {
     expect(() => tell(INTAKE, { ...away("swim"), until: "2020-01-01", from: "2020-01-01" })).toThrow("has passed");
     expect(() => tell(INTAKE, { ...away("swim"), from: "7 December" })).toThrow("YYYY-MM-DD");
     expect(() => tell(INTAKE, { ...away("swim"), modality: "rowing" as never })).toThrow("one of");
-    expect(() => tell(INTAKE, { kind: "unavailable", from: "2026-12-01", until: "2027-02-01" })).toThrow("For longer, say what you can do");
+    const limited = tell(INTAKE, { kind: "unavailable", from: "2026-12-01", until: "2027-02-01" }, { kind: "weekly-hours", hours: 1.25 });
+    expect(unavailableFromIntake(limited, TODAY)).toEqual([{ from: "2026-12-01", until: "2027-02-01" }]);
+    expect(limited).toMatchObject({ availability: { maxWeeklyMinutes: 75 } });
     expect(() => tell(INTAKE, { kind: "unavailable", modality: "swim", from: "2026-12-01", until: "2027-07-01" })).toThrow("at most");
     expect(() => tell(INTAKE, { kind: "clear-unavailable", modality: "swim", from: "2026-12-07", until: "2026-12-20" })).toThrow("nothing you said");
     expect(unavailableFromIntake(tell(INTAKE, away("swim")), TODAY)).toHaveLength(1);
