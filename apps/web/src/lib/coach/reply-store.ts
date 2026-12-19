@@ -18,7 +18,9 @@ import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 import { isSealed, readUndoPlan, sealOf, type UndoPlan } from "./undo";
 import type { SwimForm, SwimNotes, SwimSetupFact, StoredSwimPreview } from "./swim-choice";
-import { acceptedLayoutOf, layoutOf, type WeekLayout } from "./week-layout";
+import { acceptedLayoutOf, layoutOf, type WeekLayout, type WeekScheduling } from "./week-layout";
+import type { WeekWritten } from "./week-write";
+import { MODALITIES } from "./progression-eval";
 import { readStoredLog, type WorkoutLog } from "./workout-log";
 import { workoutHashOf } from "./workout-hash";
 
@@ -45,6 +47,8 @@ const MAX_SEASON_BYTES = 60_000;
 
 /** The coach's layout of a week as it is kept: the layout, what the conventions said of it, and the plan it was made against. */
 export type StoredWeekProposal = {
+  scheduling?: WeekScheduling;
+  written?: WeekWritten;
   id: string; createdAt: string; status: ProposalStatus;
   /** The plan's head and the week it was laid out for: the layout holds only while the plan's first week is still this one, on this revision. */
   basis: string;
@@ -106,6 +110,7 @@ export type StoredProposal = {
 };
 /** What the coach kept of saving a workout, as what the app recorded. */
 export const SAVED_TOPIC = "workout-saved";
+const WEEK_WRITE_TOPIC = "week-scheduling";
 
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
 /** What the coach said back to the athlete's words, in its own voice. */
@@ -414,6 +419,7 @@ export type ReplyStore = {
   keepLog(kept: { log: WorkoutLog; unmatched: readonly string[]; incomplete: readonly string[]; warnings: readonly string[]; statementId: string | null; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** Keeps what came of saving a workout: the session it is and the watch activity it was taken to be. */
   keepSaved(saved: StoredSaved): Promise<void>;
+  keepWeekWrite(proposalId: string, scheduling: WeekScheduling, written?: WeekWritten): Promise<void>;
   /** What came of saving workouts since the day given, newest first. */
   saved(since: string, limit: number): Promise<StoredSaved[]>;
   /** What came of saving the workout of this proposal, or null when it was not saved. */
@@ -489,6 +495,29 @@ async function spokenSince(store: Pick<ReplyStore, "replies" | "nothings" | "pro
 export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: string, sealKey?: string): ReplyStore {
   const entry = (kind: "statement" | "observation" | "action", topic: string, data: Row, id?: string) =>
     own.from("coach_memory").insert({ ...(id ? { id } : {}), user_id: userId, kind, topic, source: kind === "statement" ? "athlete" : "app", data });
+
+  async function withScheduling(proposals: StoredWeekProposal[]): Promise<StoredWeekProposal[]> {
+    if (!proposals.length) return proposals;
+    const { data, error } = await own.from("coach_memory").select("data").eq("user_id", userId).eq("kind", "observation")
+      .eq("topic", WEEK_WRITE_TOPIC).in("data->>proposalId", proposals.map((proposal) => proposal.id)).order("recorded_at", { ascending: false });
+    if (error) return fail("conversation");
+    for (const proposal of proposals) {
+      const receipt: unknown = data?.find((row) => row.data?.proposalId === proposal.id)?.data;
+      if (!isRow(receipt)) continue;
+      const result = receipt["scheduling"];
+      if (result === "accepted" || result === "scheduled" || result === "partial" || result === "off" || result === "not_scheduled" || result === "replayed") proposal.scheduling = result;
+      if (!Array.isArray(receipt["notAdded"])) continue;
+      const added = Array.isArray(receipt["added"]) ? receipt["added"].flatMap((row) =>
+        isRow(row) && typeof row["date"] === "string" && typeof row["title"] === "string" ? [{ date: row["date"], title: row["title"] }] : []) : null;
+      const notAdded = receipt["notAdded"].flatMap((row) => {
+        if (!isRow(row) || typeof row["count"] !== "number") return [];
+        const modality = MODALITIES.find((kind) => kind === row["modality"]);
+        return modality ? [{ modality, count: row["count"] }] : [];
+      });
+      proposal.written = { added, notAdded };
+    }
+    return proposals;
+  }
 
   /** The plan a ledger row holds and the proposal it is for, when the server sealed it: a row the athlete wrote with their own client is not one. */
   const sealedPlanOf = (data: Row): { proposalId: string; plan: UndoPlan } | null => {
@@ -621,14 +650,14 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const week = own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("items->0->>kind", "week").gte("created_at", since);
       const { data, error } = await (only ? week.in("status", [...only]) : week).order("created_at", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
-      return putBackOf(this, [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseWeekProposal(row); return proposal ? [proposal] : []; }), only);
+      return withScheduling(await putBackOf(this, [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseWeekProposal(row); return proposal ? [proposal] : []; }), only));
     },
 
     async weekProposal(id) {
       const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
       if (error) return fail("conversation");
       const proposal = data ? parseWeekProposal(data) : null;
-      return proposal ? (await putBackOf(this, [proposal]))[0]! : null;
+      return proposal ? (await withScheduling(await putBackOf(this, [proposal])))[0]! : null;
     },
 
     async swimProposals(since, limit, only) {
@@ -729,6 +758,11 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       }
       await keepCost(costUsd);
       return { proposalId: String(made.data["id"]) };
+    },
+
+    async keepWeekWrite(proposalId, scheduling, written) {
+      const made = await entry("observation", WEEK_WRITE_TOPIC, { proposalId, scheduling, ...written });
+      if (made.error) return fail("conversation");
     },
 
     async keepSaved(saved) {

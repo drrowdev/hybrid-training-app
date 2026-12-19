@@ -38,7 +38,7 @@ export const TELL_SYSTEM = [
   "- unavailable: modality (strength, run, hyrox, swim, mobility or bike; leave it out when they can do no training at all), from and until (YYYY-MM-DD, both days included): dates on which they cannot do that kind of training, for a class that is cancelled, a pool that is closed, a trip, an illness. A class they attend is the kind of training brief.training.state.commitments says it is. What falls in those dates is dropped, not moved. For a period with no end given, put the missing end under unclear.",
   "- clear-unavailable: modality, from and until as in unavailable, when they can do it again.",
   "- class: name, weekday, from and to, copied as they are for a class in brief.training.state.classes (never for one that is not there), with ignored true, only when they say the class does not count in their training, to leave it out or ignore it, or that the coach should not plan around or count it.",
-  "- runs: runs, a list of {date, text} (date as YYYY-MM-DD): the runs someone else or an app sets for them, as they listed them for days to come, by weekday or by date. Give ONE runs change for the whole list, with each run's date worked out from today and the day they named, and its text in their own words, short, with no figure in it that they did not give. Leave out a run whose date you cannot work out and say so under unclear, and a day for which they said nothing of the run beyond that there is one. A run they already did is did and not runs, and a plan of their own or a feeling about a run is neither.",
+  "- runs: runs, a list of {date, text, movedFrom?} (dates as YYYY-MM-DD): the runs someone else or an app sets for them. Only when they explicitly move a run, give its old date in movedFrom and its new date in date. Give ONE runs change for the whole list, with each run's date worked out from today and the day they named, and its text in their own words, short, with no figure in it that they did not give. Leave out a run whose date you cannot work out and say so under unclear, and a day for which they said nothing of the run beyond that there is one. A run they already did is did and not runs, and a plan of their own or a feeling about a run is neither.",
   "- external-program: modality (strength, run, hyrox, swim, mobility or bike), and only when given source (who or what sets it), days (Mon, Tue, Wed, Thu, Fri, Sat, Sun) or minutesPerWeek (a whole number): a modality the athlete says is programmed elsewhere. This means the Coach must not plan sessions for it. No provider or schedule details are required; do not infer them. Give one change per modality. clear-external-program: modality, when they want the Coach to plan it again.",
   "- pool: lengthM, the length of the pool they swim in, in metres, to one decimal at most (25 for a 25 m pool, 33.3 for a 33 1/3 m pool), and from (YYYY-MM-DD) only when they gave the day they start swimming in it. brief.training.state.swimPool is the pool the coach holds. A pool in yards is not one the coach can write swims for: leave it out and say so under unclear.",
   '- swim-session-goal: metres, and from (an exact quote from what they said) when they gave a target for the total distance of their longest complete swim workout. This is the distance across the whole workout, not how far they swim without stopping, and it is a target to reach, not a maximum; later workouts may go farther. brief.training.state.longestSwimSessionMetres is the goal already held. clear-swim-session-goal has no fields when they no longer want a distance goal.',
@@ -182,12 +182,14 @@ export function readChange(row: Row, today?: string): Tell | string {
     case "clear-avoid": { const label = text(row["label"]); return label ? { kind, label } : "what to allow again needs a name"; }
     case "runs": {
       if (!Array.isArray(row["runs"]) || row["runs"].length === 0) return "runs need a list of the days and what each run is";
-      const runs: { date: string; text: string }[] = [];
+      const runs: { date: string; text: string; movedFrom?: string }[] = [];
       for (const entry of row["runs"]) {
         const date = isRow(entry) ? text(entry["date"]) : undefined;
         const body = isRow(entry) ? text(entry["text"]) : undefined;
         if (!date || !body) return "a run needs its day and what it is";
-        runs.push({ date, text: body });
+        const movedFrom = isRow(entry) ? text(entry["movedFrom"]) : undefined;
+        if (isRow(entry) && entry["movedFrom"] != null && !movedFrom) return "a moved run needs its previous date";
+        runs.push({ date, text: body, ...(movedFrom ? { movedFrom } : {}) });
       }
       return { kind, runs };
     }

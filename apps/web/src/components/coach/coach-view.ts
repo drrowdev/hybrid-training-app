@@ -530,7 +530,7 @@ function doneViewOf(session: DoneSession, name?: MovementName): DoneSessionView 
 
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. `today` is the athlete's own day, which says how far an event is. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView; why?: KeptWhy; today?: string }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView; why?: KeptWhy; today?: string; written?: WeekWrittenView }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => {
@@ -559,6 +559,7 @@ export function weekLayoutView(
     unmatched: [...extra.unmatched],
     status,
     ...(extra.block ? { block: blockView(extra.block, layout.weekStart, day, name) } : {}),
+    ...(extra.written && status === "accepted" ? { written: extra.written } : {}),
     ...(extra.undoable && status === "accepted" ? { undoable: true as const } : {}),
     ...(extra.swim ? { swim: extra.swim } : {}),
   };

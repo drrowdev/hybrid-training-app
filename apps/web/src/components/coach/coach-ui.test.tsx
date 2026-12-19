@@ -606,7 +606,7 @@ describe("WeekLayoutCard", () => {
       expect(html).toContain("RIR 2");
       expect(html).toContain("Stations · 5 rounds");
       expect(count(html, 'data-testid="coach-layout-circuit"')).toBe(1);
-      expect(count(html, 'data-testid="coach-layout-cardio"')).toBe(2);
+      expect(count(html, 'data-testid="coach-layout-cardio"')).toBe(3);
       expect(html).toContain("Rowing erg · Threshold · 6 rounds");
       expect(html).toContain("500 m");
       // A ride is one cardio part with its warm-up, work and cool-down as intervals.

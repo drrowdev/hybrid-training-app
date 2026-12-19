@@ -1193,12 +1193,13 @@ describe("accepting the coach's layout of a week", () => {
     return { ...context, proposalId, head, deps: { ...context.deps, today: over.today ?? "2027-01-17" } };
   }
 
-  it("marks it approved, and writes nothing else: the plan, what the athlete told the coach and the programs are as they were, and no model is asked", async () => {
+  it("records acceptance without a calendar writer separately from scheduling", async () => {
     const { deps, tables, proposalId, ask, readExport } = await laidOut();
-    const before = JSON.stringify([tables["coach_state"], tables["coach_runs"], tables["coach_memory"]]);
+    const before = JSON.stringify([tables["coach_state"], tables["coach_runs"]]);
     expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
     expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
-    expect(JSON.stringify([tables["coach_state"], tables["coach_runs"], tables["coach_memory"]])).toBe(before);
+    expect(JSON.stringify([tables["coach_state"], tables["coach_runs"]])).toBe(before);
+    expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ scheduling: "accepted" });
     expect(Object.keys(tables).sort()).toEqual(["coach_memory", "coach_proposals", "coach_runs", "coach_state"]);
     expect(ask).not.toHaveBeenCalled();
     // The export is read once, for the injuries on their list that the layout is held against.
@@ -1225,6 +1226,7 @@ describe("accepting the coach's layout of a week", () => {
       expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { added: written.added, notAdded: written.notAdded }, undoable: true } });
       expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17", rules: [] });
       expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ scheduling: "partial", written: { added: written.added, notAdded: written.notAdded } });
     });
 
     it("offers to take the week back out of the plan when something is in it, including a week written on an earlier request, and not when nothing was added", async () => {
@@ -1271,10 +1273,11 @@ describe("accepting the coach's layout of a week", () => {
       expect(write).toHaveBeenCalledTimes(2);
     });
 
-    it("is accepted and writes nothing when the account cannot take a program of the coach's", async () => {
+    it("records a disabled writer without approving a week it could not add", async () => {
       const { deps, proposalId, tables } = await writing({ status: "off" });
-      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
-      expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 503, body: { kind: "not_set_up" } });
+      expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ scheduling: "off" });
     });
 
     it("is not written when it is stale, declined or already decided: the writer is not asked", async () => {
@@ -1418,7 +1421,8 @@ describe("accepting the coach's layout of a week", () => {
       let weekCalls = 0;
       const writeSwim = vi.fn<SwimWriter["write"]>(async () => (typeof swim === "function" ? swim(swimCalls++) : swim));
       const writeWeek = vi.fn<WeekWriter["write"]>(async () => (typeof week === "function" ? week(weekCalls++) : week));
-      const deps = { ...context.deps, today: "2027-01-17", swims: { write: writeSwim }, weeks: { write: writeWeek } };
+      const preflight = vi.fn<NonNullable<WeekWriter["preflight"]>>(async () => ({ status: "ready" }));
+      const deps = { ...context.deps, today: "2027-01-17", swims: { write: writeSwim }, weeks: { write: writeWeek, preflight } };
       const statusOf = async (id: string) => (await context.replies.swimProposal(id))?.status ?? (await context.replies.weekProposal(id))?.status;
       return { ...context, deps, proposalId, swimId, writeSwim, writeWeek, statusOf };
     };
@@ -1467,15 +1471,28 @@ describe("accepting the coach's layout of a week", () => {
       }
     });
 
-    it("writes the week when the plan was accepted already, and does not write the plan again: a week that asked to confirm and is confirmed", async () => {
+    it("leaves both programs untouched until confirmation, then writes each once", async () => {
       const review = { status: "review" as const, revision: "a".repeat(32), replaces: null, replacesBlockId: null, overlaps: [{ date: "2027-01-19", title: "Easy swim" }] };
-      const { deps, proposalId, swimId, writeSwim, writeWeek, statusOf } = await linking({ status: "written", swims: 6 }, (call) => (call === 0 ? review : written));
+      const { deps, proposalId, swimId, writeSwim, writeWeek, statusOf } = await linking();
+      deps.weeks.preflight.mockResolvedValueOnce(review);
       expect((await applyRequest(deps, { proposalId })).body.kind).toBe("review");
-      expect([await statusOf(swimId), await statusOf(proposalId)]).toEqual(["approved", "pending"]);
+      expect([await statusOf(swimId), await statusOf(proposalId)]).toEqual(["pending", "pending"]);
+      expect(writeSwim).not.toHaveBeenCalled();
+      expect(writeWeek).not.toHaveBeenCalled();
       expect((await applyRequest(deps, { proposalId, confirm: { acceptOverlap: true, revision: review.revision } })).body.kind).toBe("applied");
       expect(writeSwim).toHaveBeenCalledTimes(1);
-      expect(writeWeek).toHaveBeenCalledTimes(2);
+      expect(writeWeek).toHaveBeenCalledTimes(1);
       expect(await statusOf(proposalId)).toBe("approved");
+    });
+
+    it("recovers a partial write without importing the swimming plan twice", async () => {
+      const { deps, proposalId, swimId, writeSwim, statusOf } = await linking(undefined, (call) => call ? written : { status: "failed" });
+      expect((await applyRequest(deps, { proposalId })).body.kind).toBe("failed");
+      expect(await statusOf(swimId)).toBe("approved");
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ status: "pending", scheduling: "partial" });
+      expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+      expect(writeSwim).toHaveBeenCalledTimes(1);
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ status: "approved", scheduling: "scheduled" });
     });
 
     it("writes nothing of the week, and accepts neither, when the plan could not be written: it says swimming is not set up or that it could not be written", async () => {

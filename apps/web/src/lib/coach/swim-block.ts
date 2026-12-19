@@ -1,6 +1,8 @@
 import { SWIM_COURSE_VERSION, formatSwimDistance, parsePoolLengthInput, type PoolCourse, type SwimCourse, type SwimCourseWorkout } from "@hta/domain";
 import { compileSwimCourseWorkout } from "@hta/engine";
 import { swimCourseWorkoutSchema } from "@/lib/swim/course-file";
+import { deriveLimitationsContext, type LimitationsContext } from "@/lib/planner/limitations-context";
+import { swimLimitationConflicts, swimWorkoutSafetyExposure } from "@/lib/swim/safety";
 import { addDaysToYmd } from "../dates";
 import { limitOn, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { Conversation } from "./conversation";
@@ -176,6 +178,7 @@ export type BlockNotes = {
 };
 export type BlockSwim = { date: string; metres: number; minutes: number | null };
 export type BlockCheckInput = {
+  limitations?: LimitationsContext;
   start: string;
   weeks: number;
   /** The weekdays they swim on, 0 Sunday to 6 Saturday. */
@@ -191,6 +194,14 @@ export type BlockCheckInput = {
   longestSwimTargets?: readonly (number | null)[];
 };
 export type BlockCheck = { ok: true; course: SwimCourse; swims: BlockSwim[]; reasons: string[]; notes: BlockNotes } | { ok: false; reasons: string[] };
+
+export function swimLimitations(raw: Record<string, unknown>): LimitationsContext {
+  const rows = Array.isArray(raw["limitations"]) ? raw["limitations"].filter(isRow) : [];
+  return deriveLimitationsContext(rows.filter((row) => row["resolved_at"] == null).map((row) => ({
+    region: typeof row["region"] === "string" ? row["region"] : null, resolved_at: null, kind: null,
+    affected_muscles: Array.isArray(row["affected_muscles"]) ? row["affected_muscles"].filter((muscle): muscle is string => typeof muscle === "string") : [],
+  })));
+}
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 /** The weekdays in the order a week from Monday meets them. */
@@ -233,7 +244,6 @@ export function checkSwimBlock(draft: BlockDraft, input: BlockCheckInput): Block
   const equipment: readonly string[] = input.facts.equipment.value;
   const swims: BlockSwim[] = [];
   const longestByWeek = draft.weeks.map(() => 0);
-  const dates: string[] = [];
   const signatures: string[] = [];
   draft.weeks.forEach((week, w) => {
     week.workouts.forEach((workout, s) => {
@@ -245,11 +255,14 @@ export function checkSwimBlock(draft: BlockDraft, input: BlockCheckInput): Block
       }
       const compiled = compileSwimCourseWorkout(workout, course, { knownStrokes: input.facts.strokes.value, equipment: input.facts.equipment.value });
       if (!compiled.ok) { reasons.push(`${where}: ${compiled.error.message}`); return; }
+      if (input.limitations && swimLimitationConflicts(input.limitations, swimWorkoutSafetyExposure(compiled.value.workout)).regions.length) {
+        reasons.push(`${where}: the strokes or equipment load a region with an active limitation (DC-SW9).`);
+      }
       signatures.push(signature(workout));
       const slot = days[s];
       if (slot === undefined) return;
       const date = addDaysToYmd(input.start, w * 7 + ((slot + 6) % 7));
-      dates.push(date);
+      if (unavailableOn(input.unavailable, "swim", date)) reasons.push(`${where}: the athlete cannot swim on ${date}.`);
       const minutes = input.metresPerMinute ? Math.round(compiled.value.distanceMetres / input.metresPerMinute) : null;
       const limit = limitOn(input.sessionLimits, "swim", DAYS[(slot + 6) % 7]!);
       if (limit !== null && minutes !== null && minutes > limit) reasons.push(`${where}: about ${minutes} min at their recent pace, and the athlete can fit in ${limit}.`);
@@ -277,7 +290,7 @@ export function checkSwimBlock(draft: BlockDraft, input: BlockCheckInput): Block
   return {
     ok: true, course: block, swims, reasons: draft.reasons,
     notes: {
-      absentDates: dates.filter((date) => unavailableOn(input.unavailable, "swim", date)),
+      absentDates: [],
       firstWeek: input.recentWeekMetres !== null && input.recentWeekMetres > 0 && firstWeekMetres > input.recentWeekMetres * FIRST_WEEK_SAYS ? { metres: firstWeekMetres, recentMetres: input.recentWeekMetres } : null,
       roadmapSwimTargetShortfalls,
       repeats,

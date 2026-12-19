@@ -769,11 +769,11 @@ describe("setting up a swimming plan on request", () => {
       expect(await swimPlanRequest(within.deps)).toEqual({ status: 200, body: { kind: "made" } });
     });
 
-    it("says the swims on the days they are away and does not refuse them: varying only the absence", async () => {
+    it("DC-K4: does not offer a block that schedules a swim during an absence", async () => {
       const away = { ...said(...KNOWN), unavailable: [{ from: "2027-01-26", until: "2027-01-26", provenance: "reported" }] };
       const absent = await setup({ intake: away });
-      expect(await swimPlanRequest(absent.deps)).toEqual({ status: 200, body: { kind: "made" } });
-      expect(itemOf(absent.tables).plan!.notes.absentDates).toEqual(["2027-01-26"]);
+      expect(await swimPlanRequest(absent.deps)).toEqual({ status: 200, body: { kind: "refused" } });
+      expect(absent.tables["coach_proposals"]).toHaveLength(0);
       expect(absent.swimOf()["cannot"]).toEqual([{ from: "2027-01-26", until: "2027-01-26" }]);
       const present = await setup();
       await swimPlanRequest(present.deps);

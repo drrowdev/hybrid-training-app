@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { fakeClient } from "./fake-client";
+import { weekWriter } from "./week-writer";
 import { weekToRows, type RecordedSession } from "./coach-program";
 import { seedCatalog } from "./seed-catalog";
 import type { CoachPart } from "./session-parts";
@@ -28,6 +30,41 @@ const planOf = (decision: ReturnType<typeof planWeekWrite>) => {
   if (decision.status !== "plan") throw new Error(`not a plan: ${decision.status}`);
   return decision.plan;
 };
+
+it("preflights replacement and a linked swim overlap before either write, and rechecks unrelated changes", async () => {
+  const user = "owner";
+  const id = "387f7ad7-1e90-4aa0-8113-029354154bee";
+  const { client } = fakeClient({
+    engine_override_events: [], limitations: [],
+    training_blocks: [{ user_id: user, status: "active", id, program_kind: "hybrid", notes: "Current", started_on: FIRST, weeks: 4, program_id: "other" }],
+    movements: [{ user_id: null, id: "press", slug: "leg-press-45", display_name: "Press", pattern: "squat", metadata: null }],
+  });
+  const snapshot = { revision: "a".repeat(32), entries: [] as import("@hta/domain").TrainingCommitment[] };
+  const commit = vi.fn();
+  Object.assign(client, { rpc: async (name: string, args: unknown) => {
+    if (name === "independent_programs_ready") return { data: true, error: null };
+    if (name === "training_schedule_snapshot") return { data: snapshot, error: null };
+    if (name !== "independent_program_schedule_commit") throw new Error(name);
+    commit(args);
+    return { data: {}, error: null };
+  } });
+  const writer = weekWriter(client, user);
+  const args = { proposalId: "week", today: FIRST, layout: week({ Mon: [made("Press", other), { modality: "swim", title: "Pool", minutes: 30, intensity: "easy", held: true, setBy: "swim_plan" }] }) };
+  expect(await writer.preflight!(args)).toMatchObject({ status: "review", replacesBlockId: id, overlaps: [{ date: FIRST, title: "Pool" }] });
+  const confirm = { replaceBlockId: id, acceptOverlap: true, revision: snapshot.revision };
+  const ready = await writer.preflight!({ ...args, confirm });
+  if (ready.status !== "ready") throw new Error(ready.status);
+  expect(commit).not.toHaveBeenCalled();
+  snapshot.revision = "b".repeat(32);
+  snapshot.entries.push({ date: FIRST, title: "Pool", id: "swim", source: "swim", state: "scheduled", programId: "pool" },
+    { date: FIRST, title: "Extra", id: "run", source: "session", state: "scheduled", programId: null });
+  const confirmed = { ...args, confirm, reviewed: ready.reviewed };
+  expect(await writer.write(confirmed)).toMatchObject({ status: "review" });
+  expect(commit).not.toHaveBeenCalled();
+  snapshot.entries.pop();
+  expect(await writer.write(confirmed)).toMatchObject({ status: "written", added: [{ date: FIRST, title: "Press" }] });
+  expect(commit).toHaveBeenCalledWith(expect.objectContaining({ p_expected_revision: snapshot.revision, p_accept_overlap: true }));
+});
 
 describe("what accepting a week does to the coach's program", () => {
   it("starts the program with the first week accepted, on that week's Monday", () => {
@@ -67,6 +104,7 @@ describe("what accepting a week does to the coach's program", () => {
       // Monday is today and untouched, so it follows the layout; Wednesday was started and stays; Friday is not in the layout any more.
       expect(plan.deletions.map((row) => row.id)).toEqual(["row-0-0", "row-0-2"]);
       expect(plan.insertions.map((row) => row.title)).toEqual(["Full body", "Added"]);
+      expect(notAddedOf(plan.skipped)).toEqual([{ modality: "strength", count: 1 }]);
       expect(plan.kept).toBe(1);
       // The training days are those the program has once the week is in it: Friday's session is gone with its row.
       expect(plan.trainingDays).toEqual([0, 2, 5]);
