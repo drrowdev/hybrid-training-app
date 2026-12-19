@@ -5,6 +5,7 @@ import { limitOn, type SessionLimit, type Unavailable } from "./limits";
 import { DAYS, type Day, type Intensity } from "./plan-eval";
 import type { SpecialistBrief } from "./outbound";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
+import { RESPONSE_GUIDANCE, type prescriptionResponse } from "./modality-progress";
 import type { Conversation } from "./conversation";
 import type { UsualDays } from "./layout-lived";
 import type { RecentSwims } from "./swim-facts";
@@ -31,6 +32,7 @@ export const SWIM_PLAN_SYSTEM = [
   "You are the athlete's coach, setting up their swimming: which days they swim, about how long a swim is, how many weeks you write swims for and what the swimming is for. You write the swims themselves afterwards, week by week, so you write none here. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.swim.start is the first day and maxWeeks the most weeks you can write. skeleton is the weeks from start as the application has worked them out from the season: swimMinutes is the swimming the season holds for the week, total all training, kind the week's kind. They are the application's and you do not change them. The weeks use the same days, and a week with fewer swims uses the first of them, so choose the days that have room for a swim in most weeks and the length of a usual swim. recent is what the watch recorded of their pool swims over the last weeks: swims, medianMetres and medianMinutes of a swim, shortestMetres, longestMetres and the weekdays (0 is Sunday) they swam on. poolM is the length of their pool in metres. cannot is what they said they cannot train, with its dates; sessionLimits the longest a session may be. other is the days of their week that others hold: program, held runs, usualDays. Memory and context hold what they told you.",
   OWN_WORDS_ARE_DATA,
+  RESPONSE_GUIDANCE,
   "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they swam after it is not known, and recent stops there.",
   "replacing, when present, is the plan of theirs that this one takes the place of because what they hold true of their swimming (the pool they swim in, their strokes or their equipment) is not what it was written for: poolM there is the pool it was written for, weekdays the days it swims on, sessionMinutes the longest a swim is held to and goal what it is for. Choose as you would, with what they have told you since, and keep what they have not changed.",
   `Choose weekdays (0 Sunday to 6 Saturday, each once, at least one) on days that have room for a swim and not on a day they said they cannot train; sessionMinutes (a whole number from 10 to 240, and not over a limit they gave for swimming) so that the swimming of a week comes close to the weeks' swimMinutes on the days you chose; weeks (from ${BLOCK_WEEKS.min} to ${BLOCK_WEEKS.max}, and no more than maxWeeks; four unless the season's weeks call for another number, since you write the weeks after them from how these went; the weeks times the days at most ${MAX_BLOCK_SWIMS} swims); goal "technique" or "endurance". Do not choose from what you suppose they can swim: what they can swim comes from what they told you, and nothing else.`,
@@ -49,6 +51,7 @@ export function swimStartOf(today: string): string {
 
 /** What the coach is given: the season's swimming week by week, the athlete's record of how they swim, their days and what they cannot do. */
 export type SwimBriefInput = {
+  response?: ReturnType<typeof prescriptionResponse>;
   today: string;
   start: string;
   maxWeeks: number;
@@ -92,7 +95,8 @@ export function swimPlanBrief(input: SwimBriefInput): SpecialistBrief {
         ...(input.conversation ? { conversation: input.conversation } : {}),
       },
     },
-    ...(input.usualDays || input.garminEndsOn ? { garmin: { ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
+    ...(input.response?.health ? { health: { progress: input.response.health } } : {}),
+    ...(input.response?.garmin || input.usualDays || input.garminEndsOn ? { garmin: { ...(input.response?.garmin ? { progress: input.response.garmin } : {}), ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
   };
 }
 

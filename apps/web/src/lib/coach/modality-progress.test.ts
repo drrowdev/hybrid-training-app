@@ -6,7 +6,7 @@ import { prepareModelPayload } from "./outbound";
 import type { RoadmapFacts } from "./roadmap-candidate";
 import { roadmapBrief, ROADMAP_SYSTEM } from "./roadmap-ask";
 import { SWIM_PROMPT } from "./swim-facts";
-import { numbersNotGiven, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief } from "./weekly-note";
+import { numbersNotGiven, weeklyNoteBrief, weeklyNotePrompt } from "./weekly-note";
 
 // A Tuesday: the week of Monday 2026-11-23 has begun and is not a week yet.
 const EXPORTED_AT = "2026-11-24T10:00:00Z";
@@ -129,8 +129,6 @@ describe("what the coach is shown of the record beyond minutes", () => {
   it("is what the roadmap and the weekly note are told of, and shown, and the watch's effort goes only with the Garmin and health consents", () => {
     expect(ROADMAP_SYSTEM).toContain(PROGRESS_PROMPT);
     expect(ROADMAP_SYSTEM).toContain(WATCH_EFFORT_PROMPT);
-    expect(WEEKLY_NOTE_SYSTEM).toContain(PROGRESS_PROMPT);
-    expect(WEEKLY_NOTE_SYSTEM).toContain(WATCH_EFFORT_PROMPT);
     const progress = modalityProgressFromExport(raw)!;
     const context = assembleCoachContext({
       today: "2026-11-24", limitations: { read: "ok", active: 0 }, goals: { priorityEvents: 1, seasons: 1, unstructuredNotes: false },
@@ -149,10 +147,10 @@ describe("what the coach is shown of the record beyond minutes", () => {
 
   it("sends the swims with the Garmin consent alone: they are the watch's metres and time and not a heart-rate figure, and are told to the roadmap and the weekly note", () => {
     expect(ROADMAP_SYSTEM).toContain(SWIM_PROMPT);
-    expect(WEEKLY_NOTE_SYSTEM).toContain(SWIM_PROMPT);
     const withSwim = { ...raw, garmin_activities: [...raw.garmin_activities, { started_at: "2026-11-10T07:00:00Z", sport: "lap_swimming", duration_s: 2400, distance_m: 1000, summary: { movingDuration: 1500, poolLength: 2500 } }] };
     const progress = modalityProgressFromExport(withSwim)!;
     const shown = progressForBrief(progress);
+    expect(weeklyNotePrompt({ kind: "weekly-note", garmin: { progress: shown.garmin } }).system).toContain(SWIM_PROMPT);
     expect(shown.garmin).toMatchObject({ basis: "measured", swim: { pace: { poolLengthM: 25, recent: 150 } } });
     expect(JSON.stringify(shown.training)).not.toContain("pacePer100m");
     expect(JSON.stringify(shown.health)).not.toContain("pacePer100m");
@@ -180,6 +178,11 @@ describe("what the coach is shown of the record beyond minutes", () => {
     expect(Object.keys(none.training.weekly)).not.toContain("progress");
     expect(none.health).toBeUndefined();
     const some = brief(modalityProgressFromExport(raw));
+    const { system } = weeklyNotePrompt({ kind: "weekly-note", ...some });
+    expect(system).toContain(PROGRESS_PROMPT);
+    expect(system).toContain(WATCH_EFFORT_PROMPT);
+    expect(system).not.toContain(SWIM_PROMPT);
+    expect(weeklyNotePrompt({ kind: "weekly-note", training: some.training }).system).not.toContain(WATCH_EFFORT_PROMPT);
     expect(Object.keys(some.training.weekly)).toContain("progress");
     expect(some.health).toHaveProperty("progress");
   });
@@ -206,6 +209,32 @@ describe("the numbers a note states", () => {
     const below = JSON.stringify({ vsPlanPct: -79 });
     expect(numbersNotGiven(note("You were 79% under plan."), below)).toEqual([]);
     expect(numbersNotGiven(note("You were 80% under plan."), below)).toEqual(["80"]);
+  });
+
+  it("checks direction against the signed percentage, not just the magnitude", () => {
+    const below = JSON.stringify({ vsPlanPct: -40 });
+    const above = JSON.stringify({ vsPlanPct: 40 });
+    for (const claim of ["Your volume went up 40%.", "40% over plan", "+40%", "A 40% rise"]) {
+      expect(numbersNotGiven(note(claim), below)).toEqual(["40"]);
+      expect(numbersNotGiven(note(claim), above)).toEqual([]);
+    }
+    for (const claim of ["Volume fell by 40%.", "40% under plan", "40 percent less", "A drop of 40%"]) {
+      expect(numbersNotGiven(note(claim), below)).toEqual([]);
+      expect(numbersNotGiven(note(claim), above)).toEqual(["40"]);
+    }
+    expect(numbersNotGiven(note("-40% and −40%"), below)).toEqual([]);
+    expect(numbersNotGiven(note("Down 40% over two weeks (-40% over that period)."), below)).toEqual([]);
+    expect(numbersNotGiven(note("-40%"), above)).toEqual(["-40"]);
+    expect(numbersNotGiven(note("-40% above plan"), below)).toEqual(["-40"]);
+    expect(numbersNotGiven(note("Up 40%"), JSON.stringify({ minutes: 40, vsPlanPct: -40 }))).toEqual(["40 %"]);
+  });
+
+  it("keeps signed athlete text, decimal commas and unrelated ranges distinct", () => {
+    const given = JSON.stringify({ reported: "Efficiency decreased by 6,25%.", changeKg: -2.5, reps: [8, 12] });
+    expect(numbersNotGiven(note("Down 6.25%; −2,5 kg; 8-12 reps."), given)).toEqual([]);
+    expect(numbersNotGiven(note("Up 6.25%", { questions: ["+2.5 kg?"] }), given)).toEqual(["6.25", "2.5"]);
+    expect(numbersNotGiven(note("It fell to 17%."), "17%")).toEqual([]);
+    expect(numbersNotGiven(note("17% above plan"), "17% below plan")).toEqual(["17"]);
   });
 
   it("do not match on the day of a date: 24 kg is not given because the payload has the 24th of a month", () => {

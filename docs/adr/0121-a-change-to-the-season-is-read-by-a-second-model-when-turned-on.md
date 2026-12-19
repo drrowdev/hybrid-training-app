@@ -11,6 +11,8 @@ A reader of that kind already existed, offline (`revision-reader.ts`, run by `co
 
 ## Decision
 
+**Amendment 2026-12-19 (supersedes the original reporting rules below).** The optional reader gets the writer's roadmap brief, including conversation, ratings and response, plus the measured changes and the writer's account. Athlete words are data. Findings ask the athlete to check a change rather than declaring they gave no reason. All findings are considered; figures unsupported by the computed changes are withheld. A failed, unreadable or incomplete review produces a warning without changing the candidate or blocking acceptance. Still off by default; tested with scripted calls only.
+
 - **The offline reader is the production reader.** A change the coach proposes to the season after a note, or again when the athlete edits it, is read by `REVISION_READER_SYSTEM`, with the same brief and parser as offline, after the checks of the weeks have accepted it and before it is kept. Nothing new is written for the reader to say.
 - **It is shown and nothing more (DC-K4).** What no word of the athlete's and nothing they did argues for (a line that names the weeks and the change and ends "nothing you said or did argues for it.") and what the coach's account says that the weeks do not show are added to the proposal's warnings, three lines at most. The proposal stays as the checks accepted it and the athlete accepts or declines it. A reader that fails, cannot be read, or lists no change for weeks that differ (it has checked nothing) leaves the proposal as it was.
 - **A figure the reader states that nothing it was given holds is said so beside it,** with the sentence the chat answers use (`noRecordOf`): the reader's lines are claims too.

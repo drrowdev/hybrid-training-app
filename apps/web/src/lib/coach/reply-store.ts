@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
+import { followUpOf, reportRef, type FollowUp } from "./follow-up";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Because } from "./accepted-roadmap";
 import { blockOf, type Block } from "./block";
 import { readKeptWhy, type KeptWhy } from "./week-account";
-import { MODEL_CALL_TOPIC } from "./coach-store";
+import { MODEL_CALL_TOPIC, roadmapColumns } from "./coach-store";
 import type { RoadmapState } from "./coach-state";
 import { readDoneBefore, type DoneBefore } from "./done-before";
 import type { EffortModality } from "./effort-facts";
-import { EFFORT_RATED_TOPIC } from "./outbound";
+import { storedEfforts } from "./effort-ratings";
+import { EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
 import { lastDoneOf, type LastDoneMap } from "./last-done";
 import type { PreviewRecord } from "./reply-view";
 import type { EventDose, RoadmapCandidate } from "./roadmap-candidate";
@@ -18,7 +20,9 @@ import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 import { isSealed, readUndoPlan, sealOf, type UndoPlan } from "./undo";
 import type { SwimForm, SwimNotes, SwimSetupFact, StoredSwimPreview } from "./swim-choice";
-import { acceptedLayoutOf, layoutOf, type WeekLayout } from "./week-layout";
+import { acceptedLayoutOf, layoutOf, type WeekLayout, type WeekScheduling } from "./week-layout";
+import type { WeekWritten } from "./week-write";
+import { MODALITIES } from "./progression-eval";
 import { readStoredLog, type WorkoutLog } from "./workout-log";
 import { workoutHashOf } from "./workout-hash";
 
@@ -45,6 +49,8 @@ const MAX_SEASON_BYTES = 60_000;
 
 /** The coach's layout of a week as it is kept: the layout, what the conventions said of it, and the plan it was made against. */
 export type StoredWeekProposal = {
+  scheduling?: WeekScheduling;
+  written?: WeekWritten;
   id: string; createdAt: string; status: ProposalStatus;
   /** The plan's head and the week it was laid out for: the layout holds only while the plan's first week is still this one, on this revision. */
   basis: string;
@@ -96,7 +102,7 @@ export type StoredSwimPlan = {
 export type StoredSwimProposal = { id: string; createdAt: string; status: ProposalStatus; basis: string; ask: string[]; plan: StoredSwimPlan | null };
 
 export type NoteAnswer = { questionId: string; text: string };
-export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; answers?: NoteAnswer[]; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
+export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; answers?: NoteAnswer[]; followUp?: FollowUp; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
 export type StoredProposal = {
   id: string; statementId: string | null; createdAt: string; status: ProposalStatus; basis: string; tells: Tell[]; preview: PreviewRecord;
   priorRequest?: string;
@@ -105,7 +111,8 @@ export type StoredProposal = {
   redraw?: Redraw;
 };
 /** What the coach kept of saving a workout, as what the app recorded. */
-export const SAVED_TOPIC = "workout-saved";
+export { SAVED_TOPIC };
+const WEEK_WRITE_TOPIC = "week-scheduling";
 
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
 /** What the coach said back to the athlete's words, in its own voice. */
@@ -134,7 +141,7 @@ export type SavedWatch = { modality: string; startedAt: string; minutes: number 
 export type StoredSaved = { proposalId: string; sessionId: string; watch: SavedWatch | null };
 
 /** What the coach keeps of a watch swim the athlete recorded as a swim of the plan, or put aside. */
-export const SWIM_RECORDED_TOPIC = "swim-recorded";
+export { SWIM_RECORDED_TOPIC };
 export const SWIM_DECLINED_TOPIC = "swim-declined";
 /** How far back the swims that are settled are read: a swim is offered for no longer than that, and more besides. */
 export const SWIM_MARK_DAYS = 45;
@@ -162,6 +169,7 @@ export type StoredUndone = { proposalId: string; statementId: string | null; ses
 
 /** What a reply is kept as: the words, and either what they come to or why they come to nothing. `words`: only the words, for a reply that is kept with a workout. */
 export type KeptReply = {
+  followUp?: FollowUp;
   text: string;
   noteId: string | null;
   questionId: string | null;
@@ -187,7 +195,7 @@ function statementOf(row: unknown): StoredReply | null {
   const kept = row["data"];
   const said = text(kept["text"]);
   const answers = Array.isArray(kept["answers"]) ? kept["answers"].flatMap((answer): NoteAnswer[] => isRow(answer) && typeof answer["questionId"] === "string" && typeof answer["text"] === "string" ? [{ questionId: answer["questionId"], text: answer["text"] }] : []) : [];
-  return said ? { id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]), ...(answers.length ? { answers } : {}), ...(kept["form"] === true ? { form: true as const } : {}) } : null;
+  return said ? { id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]), ...(answers.length ? { answers } : {}), ...(kept["followUp"] ? { followUp: followUpOf(kept["followUp"], said) } : {}), ...(kept["form"] === true ? { form: true as const } : {}) } : null;
 }
 
 function lineOf(value: unknown): PreviewRecord["lines"][number] | null {
@@ -211,6 +219,7 @@ function previewOf(value: unknown): PreviewRecord | null {
   const build = value["build"];
   const phases = Array.isArray(value["phases"]) ? value["phases"].flatMap((phase) => isRow(phase) && typeof phase["label"] === "string" && typeof phase["objective"] === "string" ? [{ label: phase["label"], objective: phase["objective"] }] : []) : [];
   return { title: value["title"], lines: linesOf(value["lines"]), blocked: text(value["blocked"]), ahead: ahead.length > 0 ? ahead : null, fact,
+    ...(value["healthOnly"] === true ? { healthOnly: true } : {}),
     ...(isRow(build) && (build["weeklyHours"] === null || typeof build["weeklyHours"] === "number") ? { build: { weeklyHours: build["weeklyHours"], ...(typeof build["weeks"] === "number" ? { weeks: build["weeks"] } : {}) } } : {}),
     ...(phases.length > 0 ? { phases } : {}),
   };
@@ -370,7 +379,7 @@ const UNIQUE_VIOLATION = "23505";
 
 export type ReplyStore = {
   /** The latest of what the athlete wrote since the day given, oldest first. */
-  replies(since: string, limit: number, options?: { before?: Pick<StoredReply, "recordedAt" | "id">; chatOnly?: true }): Promise<StoredReply[]>;
+  replies(since: string, limit: number, options?: { before?: Pick<StoredReply, "recordedAt" | "id">; chatOnly?: true; followUpsOnly?: true }): Promise<StoredReply[]>;
   statement(id: string): Promise<StoredReply | null>;
   answered(noteId: string): Promise<string[]>;
   /** The latest of the changes the coach was ready to make from what they wrote since then, oldest first. */
@@ -381,7 +390,7 @@ export type ReplyStore = {
   says(since: string, limit: number, statementIds?: readonly string[]): Promise<StoredSays[]>;
   /**
    * What the athlete said in the last `hours` hours up to `now`, the last `limit` statements, oldest first, each with what the coach asked after it: the questions among the lines kept of what came of it, whether it came to nothing or to a
-   * change. Only their words and the coach's questions: what the coach answered, proposed or read of them is not given.
+   * change. The coach's own answer, when present, is separate from the athlete's words.
    */
   earlier(now: Date, hours?: number, limit?: number): Promise<StoredEarlier[]>;
   /**
@@ -414,6 +423,7 @@ export type ReplyStore = {
   keepLog(kept: { log: WorkoutLog; unmatched: readonly string[]; incomplete: readonly string[]; warnings: readonly string[]; statementId: string | null; costUsd: number }): Promise<{ proposalId: string; already?: true; status?: ProposalStatus }>;
   /** Keeps what came of saving a workout: the session it is and the watch activity it was taken to be. */
   keepSaved(saved: StoredSaved): Promise<void>;
+  keepWeekWrite(proposalId: string, scheduling: WeekScheduling, written?: WeekWritten): Promise<void>;
   /** What came of saving workouts since the day given, newest first. */
   saved(since: string, limit: number): Promise<StoredSaved[]>;
   /** What came of saving the workout of this proposal, or null when it was not saved. */
@@ -459,7 +469,7 @@ export type ReplyStore = {
   /** Decides a proposal that is still open; false when it was decided already. */
   decide(id: string, status: "approved" | "rejected" | "stale" | "superseded"): Promise<boolean>;
   /** Keeps what the athlete told the coach, and the season with it, together: only if the state is still as it was read. */
-  keepTold(change: { intake: Row; roadmap: RoadmapState | null; expectedUpdatedAt: string }): Promise<boolean>;
+  keepTold(change: { proposalId: string; intake: Row; roadmap: RoadmapState | null; expectedUpdatedAt: string; undo?: { statementId: string | null } }): Promise<boolean>;
 };
 
 function fail(what: string): never {
@@ -469,7 +479,7 @@ function fail(what: string): never {
 /** How many of the athlete's words, and of what came of them, are read to find those the coach asked about and was not answered: a month of them, which is more than anyone writes to it. */
 const UNANSWERED_READ = 200;
 
-/** What the athlete said since a time, the last `limit` statements, oldest first, each with what the coach asked after it and what they answered. Only their words and the coach's questions. */
+/** Only an explicit link from an athlete statement settles a question, never a coach response. */
 async function spokenSince(store: Pick<ReplyStore, "replies" | "nothings" | "proposals" | "says">, since: string, limit: number): Promise<StoredEarlier[]> {
   const [said, nothings, proposals, answers] = await Promise.all([store.replies(since, limit, { chatOnly: true }), store.nothings(since, limit), store.proposals(since, limit), store.says(since, limit)]);
   const asked = new Map<string, string[]>();
@@ -478,17 +488,44 @@ async function spokenSince(store: Pick<ReplyStore, "replies" | "nothings" | "pro
   };
   for (const entry of nothings) add(entry.statementId, entry.lines);
   for (const entry of proposals) add(entry.statementId, entry.preview.lines);
-  const answered = new Map(answers.map((entry) => [entry.statementId, entry.text]));
-  return said.map((entry) => ({ said: entry.text, at: entry.recordedAt, asked: asked.get(entry.id) ?? [], ...(answered.has(entry.id) ? { answered: answered.get(entry.id)! } : {}) }));
+  const coachAnswered = new Map(answers.map((entry) => [entry.statementId, entry.text]));
+  const answered = new Set(said.flatMap((entry) => entry.followUp?.updates?.map((update) => update.ref) ?? []));
+  const rejected = new Set(proposals.filter((entry) => entry.status === "rejected").map((entry) => entry.statementId));
+  return said.filter((entry) => !rejected.has(entry.id)).map((entry) => ({
+    said: entry.text, at: entry.recordedAt, asked: answered.has(reportRef(entry.id)) ? [] : entry.followUp?.asked ?? asked.get(entry.id) ?? [],
+    ...(coachAnswered.has(entry.id) ? { answered: coachAnswered.get(entry.id)! } : {}),
+  }));
 }
 
 /**
- * What the coach keeps of the conversation: the athlete's words and what the coach made of them, in the athlete's own ledger and proposals (ADR 0088), written with the athlete's own client. The
- * one thing the athlete's client may not write is the state itself, which is the server's, and which is changed only if it is still as it was read.
+ * The athlete's client writes the conversation (ADR 0088). A change to the server's state commits its approval or undo marker in the same transaction (ADR 0124).
  */
 export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: string, sealKey?: string): ReplyStore {
   const entry = (kind: "statement" | "observation" | "action", topic: string, data: Row, id?: string) =>
     own.from("coach_memory").insert({ ...(id ? { id } : {}), user_id: userId, kind, topic, source: kind === "statement" ? "athlete" : "app", data });
+
+  async function withScheduling(proposals: StoredWeekProposal[]): Promise<StoredWeekProposal[]> {
+    if (!proposals.length) return proposals;
+    const { data, error } = await own.from("coach_memory").select("data").eq("user_id", userId).eq("kind", "observation")
+      .eq("topic", WEEK_WRITE_TOPIC).in("data->>proposalId", proposals.map((proposal) => proposal.id)).order("recorded_at", { ascending: false });
+    if (error) return fail("conversation");
+    for (const proposal of proposals) {
+      const receipt: unknown = data?.find((row) => row.data?.proposalId === proposal.id)?.data;
+      if (!isRow(receipt)) continue;
+      const result = receipt["scheduling"];
+      if (result === "accepted" || result === "scheduled" || result === "partial" || result === "off" || result === "not_scheduled" || result === "replayed") proposal.scheduling = result;
+      if (!Array.isArray(receipt["notAdded"])) continue;
+      const added = Array.isArray(receipt["added"]) ? receipt["added"].flatMap((row) =>
+        isRow(row) && typeof row["date"] === "string" && typeof row["title"] === "string" ? [{ date: row["date"], title: row["title"] }] : []) : null;
+      const notAdded = receipt["notAdded"].flatMap((row) => {
+        if (!isRow(row) || typeof row["count"] !== "number") return [];
+        const modality = MODALITIES.find((kind) => kind === row["modality"]);
+        return modality ? [{ modality, count: row["count"] }] : [];
+      });
+      proposal.written = { added, notAdded };
+    }
+    return proposals;
+  }
 
   /** The plan a ledger row holds and the proposal it is for, when the server sealed it: a row the athlete wrote with their own client is not one. */
   const sealedPlanOf = (data: Row): { proposalId: string; plan: UndoPlan } | null => {
@@ -508,6 +545,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const query = own.from("coach_memory").select("id, recorded_at, data")
         .eq("user_id", userId).eq("kind", "statement").eq("topic", REPLY_TOPIC).gte("recorded_at", since);
       if (options?.chatOnly) query.is("data->>form", null);
+      if (options?.followUpsOnly) query.not("data->followUp", "is", null);
       const before = options?.before;
       if (before) query.or(`recorded_at.lt.${before.recordedAt},and(recorded_at.eq.${before.recordedAt},id.lt.${before.id})`);
       const { data, error } = await query.order("recorded_at", { ascending: false }).order("id", { ascending: false }).limit(limit);
@@ -580,7 +618,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const recent = now.getTime() - hours * 3_600_000;
       // What was written long enough ago to be out of `earlier`, that the coach asked about and was not answered: read over the whole of the period and not as its latest few, which a burst of other messages would push it out of.
       return (await spokenSince(this, since, UNANSWERED_READ))
-        .filter((entry) => Date.parse(entry.at) < recent && entry.asked.length > 0 && entry.answered === undefined)
+        .filter((entry) => Date.parse(entry.at) < recent && entry.asked.length > 0)
         .slice(-limit);
     },
 
@@ -621,14 +659,14 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const week = own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("items->0->>kind", "week").gte("created_at", since);
       const { data, error } = await (only ? week.in("status", [...only]) : week).order("created_at", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
-      return putBackOf(this, [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseWeekProposal(row); return proposal ? [proposal] : []; }), only);
+      return withScheduling(await putBackOf(this, [...(data ?? [])].reverse().flatMap((row) => { const proposal = parseWeekProposal(row); return proposal ? [proposal] : []; }), only));
     },
 
     async weekProposal(id) {
       const { data, error } = await own.from("coach_proposals").select("id, basis, status, items, created_at").eq("user_id", userId).eq("id", id).maybeSingle();
       if (error) return fail("conversation");
       const proposal = data ? parseWeekProposal(data) : null;
-      return proposal ? (await putBackOf(this, [proposal]))[0]! : null;
+      return proposal ? (await withScheduling(await putBackOf(this, [proposal])))[0]! : null;
     },
 
     async swimProposals(since, limit, only) {
@@ -729,6 +767,11 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       }
       await keepCost(costUsd);
       return { proposalId: String(made.data["id"]) };
+    },
+
+    async keepWeekWrite(proposalId, scheduling, written) {
+      const made = await entry("observation", WEEK_WRITE_TOPIC, { proposalId, scheduling, ...written });
+      if (made.error) return fail("conversation");
     },
 
     async keepSaved(saved) {
@@ -833,14 +876,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
         .eq("user_id", userId).eq("kind", "observation").eq("topic", EFFORT_RATED_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
-      // A row that is damaged is left out: a rating is a whole number from 1 to 10, and what the athlete put aside has none.
-      return (data ?? []).flatMap((row): StoredEffort[] => {
-        if (!isRow(row) || !isRow(row["data"]) || typeof row["recorded_at"] !== "string") return [];
-        const { activityId, rpe, date, modality, minutes } = row["data"];
-        if (typeof activityId !== "string" || typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
-        if (!(rpe === null || (typeof rpe === "number" && Number.isInteger(rpe) && rpe >= 1 && rpe <= 10)) || (modality !== "run" && modality !== "bike")) return [];
-        return typeof minutes === "number" && Number.isFinite(minutes) && minutes >= 0 ? [{ activityId, rpe, date, modality, minutes, recordedAt: row["recorded_at"] }] : [];
-      });
+      return storedEfforts(data ?? []);
     },
 
     async undone(since, limit) {
@@ -858,7 +894,10 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       // A season drawn again is as large as a season proposal can be, and a long one is refused here before anything is written, and not by the database.
       const items = reply.reading === "proposal" ? [{ statementId, tells: reply.tells, preview: reply.preview, ...(reply.redraw ? { redraw: reply.redraw } : {}), ...(reply.priorRequest ? { priorRequest: reply.priorRequest } : {}), ...(reply.replaces ? { replaces: reply.replaces } : {}) }] : null;
       if (items && JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
-      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : {}) }, statementId);
+      const lines = reply.reading === "proposal" ? reply.preview.lines : reply.reading === "nothing" ? reply.lines : [];
+      const asked = lines.filter((line) => line.tone === "ask").map((line) => line.text);
+      const followUp = { ...reply.followUp, ...(asked.length ? { asked } : {}) };
+      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : Object.keys(followUp).length ? { followUp } : {}) }, statementId);
       if (said.error) return fail("conversation");
       if (reply.says) {
         const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says, ...(reply.saysUnmatched && reply.saysUnmatched.length > 0 ? { unmatched: reply.saysUnmatched } : {}) });
@@ -888,11 +927,14 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
     },
 
     async keepTold(change) {
-      const { data, error } = await admin.from("coach_state")
-        .update({ intake: change.intake, ...(change.roadmap ? { roadmap: change.roadmap } : {}), updated_at: new Date().toISOString() })
-        .eq("user_id", userId).eq("updated_at", change.expectedUpdatedAt).select("user_id");
-      if (error) return fail("state");
-      return (data ?? []).length === 1;
+      const columns = change.roadmap && roadmapColumns(change.roadmap);
+      const { data, error } = await admin.rpc("coach_keep_change", {
+        p_user: userId, p_expected: change.expectedUpdatedAt, p_intake: change.intake,
+        p_roadmap: columns?.roadmap ?? null, p_archive: columns?.revision_archive ?? null,
+        p_proposal: change.proposalId, p_undo: !!change.undo, p_statement: change.undo?.statementId ?? null,
+      });
+      if (error || typeof data !== "boolean") return fail("state");
+      return data;
     },
   };
 }

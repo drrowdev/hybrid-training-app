@@ -4,12 +4,12 @@ import { noteWritable } from "./note-start";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal, coachConfigForReview, reviewIsOn } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachState } from "./coach-state";
-import { storedLedger, type CoachStore } from "./coach-store";
+import { billingReplies, storedLedger, type CoachStore } from "./coach-store";
 import type { EarlierWords } from "./earlier";
 import { localDate, profileTimeZone, exportDay } from "./effort-facts";
 import { isRunId } from "./ids";
 import { isExternallyProgrammed, runScheduleFromIntake, watchRulesFromIntake } from "./intake";
-import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
+import { askUntil, CoachProviderError, type AzureConfig, type ProviderDeps } from "./provider";
 import { applyReply, basisOf, MAX_REPLY_CHARS, NOT_HELD, readChanges, readReply, withProposalFeedback, type Considered } from "./reply";
 import type { ReplyStore, StoredLogProposal, StoredSeasonProposal, StoredSwimProposal, StoredWeekProposal } from "./reply-store";
 import { NO_MATCH, NO_MINUTES, NO_REPS, NO_WORKOUT } from "./reply-text";
@@ -28,8 +28,10 @@ import { injuryWritesOf } from "./injury-writes";
 import type { InjuryWriter } from "./injury-writer";
 import { swimFactsWritesOf } from "./swim-facts-tell";
 import type { SwimFactsWriter } from "./swim-facts-writer";
-import { hasUnscheduledSwim, layoutFits, weekBasisOf } from "./week-layout";
-import type { WeekWriteConfirm, WeekWriter } from "./week-write";
+import { hasUnscheduledSwim, layoutFits, statedFactsOf, weekBasisOf } from "./week-layout";
+import { unavailableOn } from "./limits";
+import { activeSwimsFit } from "./swim-plan";
+import type { WeekPreflight, WeekWriteConfirm, WeekWriter } from "./week-write";
 import { readWorkoutLog, type LogRead } from "./workout-log-request";
 import { saveWorkout, type WorkoutWriter } from "./workout-save";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
@@ -44,6 +46,7 @@ import { PHASE_LABEL, trainingTime } from "@/components/coach/coach-view";
 export type ReplyRequest = { status: number; body: { kind: string; [key: string]: unknown } };
 
 export type ReplyDeps = {
+  deadline?: number;
   /** The coach's state and spend, read for the athlete the request is for. */
   store: CoachStore;
   replies: ReplyStore;
@@ -114,7 +117,7 @@ export type SeenReading = { lines?: PreviewRecord["lines"]; preview?: PreviewRec
  * `form` marks the words as made with a form in the Coach view, which shows what came of them; `seen` is given what the reading came to, for the one who asked.
  */
 export async function tellRequest(deps: ReplyDeps, body: unknown, options: { form?: boolean; seen?: SeenReading } = {}): Promise<ReplyRequest> {
-  const started = Date.now();
+  const deadline = deps.deadline ?? Date.now() + REQUEST_BUDGET_MS;
   const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const batch = input["answers"];
   if (batch !== undefined && (!Array.isArray(batch) || batch.length === 0 || !isRunId(input["noteId"]) || input["questionId"] !== undefined || input["buildId"] !== undefined || input["retryId"] !== undefined || input["tells"] !== undefined)) return reply(400, "invalid");
@@ -198,13 +201,14 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
 
   // What the model costs is counted as it is billed, and not from what comes back: a reply that was paid for and then refused has a cost and no result.
   let billed = 0;
-  const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
-  const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger });
+  const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
+  const billing = billingReplies(deps.replies, ledger);
+  const ask: Ask = (call) => askUntil(deadline, deps.ask)(config, call, { ledger });
   // Drawing the season again is the long call, as a change the coach proposes in a note is: it has the time the request has left, is asked once, and is not asked for when too little is left.
   const askRedraw: Ask = async (call) => {
-    const left = REQUEST_BUDGET_MS - (Date.now() - started);
+    const left = deadline - Date.now();
     if (left < MIN_PROPOSAL_MS) throw new CoachProviderError("timeout", "Too little of the request is left to draw the season again.");
-    return (deps.ask ?? askCoach)(coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
+    return askUntil(deadline, deps.ask)(coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
   };
   if (retrySeason) {
     const today = exportDay(exported.payload);
@@ -212,48 +216,53 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     if (noteWritable(headOf(state.roadmap.roadmap), today)) return reply(200, "stopped", { reason: "week_gone_by" });
     // The second reader has what the request has left, and is not asked for when too little is.
     const askReview: Ask | undefined = reviewIsOn(deps.env) ? async (call) => {
-      const left = REQUEST_BUDGET_MS - (Date.now() - started);
+      const left = deadline - Date.now();
       if (left < MIN_REVIEW_MS) throw new CoachProviderError("timeout", "Too little of the request is left to read the change.");
-      return (deps.ask ?? askCoach)(coachConfigForReview(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
+      return askUntil(deadline, deps.ask)(coachConfigForReview(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
     } : undefined;
     try {
       const athleteSaid = withProposalFeedback(retrySeason.because.athleteSaid, revision);
       const conversation = await conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload));
       const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, ...(athleteSaid ? { athleteSaid, previousProposal: retrySeason.candidate.phases } : {}), ...(conversation ? { conversation } : {}), ask: askRedraw, ...(askReview ? { review: askReview } : {}), day: deps.day });
       if (rebuilt.status !== "proposed") {
-        await deps.replies.keepCost(Math.max(billed, "costUsd" in rebuilt ? rebuilt.costUsd : 0), "season");
+        await billing.keepCost(Math.max(billed, "costUsd" in rebuilt ? rebuilt.costUsd : 0), "season");
         return reply(200, "build_failed");
       }
-      const made = await deps.replies.keepSeason({ noteId: retrySeason.noteId, proposal: rebuilt.proposal, costUsd: Math.max(billed, rebuilt.costUsd), ...(retrySeason.status === "stale" ? { replaces: retrySeason.id } : {}) });
+      const made = await billing.keepSeason({ noteId: retrySeason.noteId, proposal: rebuilt.proposal, costUsd: Math.max(billed, rebuilt.costUsd), ...(retrySeason.status === "stale" ? { replaces: retrySeason.id } : {}) });
       return reply(200, "previewed", { proposalId: made.proposalId });
     } catch {
-      await deps.replies.keepCost(billed).catch(() => undefined);
+      await billing.keepCost(billed).catch(() => console.error("Coach cost not saved"));
       return reply(503, "failed", { code: "not_kept" });
     }
   }
   // Whatever goes wrong in the reading, what the model was billed is kept: a reply paid for and then lost to an error has a cost and no result.
   let read: Awaited<ReturnType<typeof readReply>>;
   try {
-    const history = !formChanges && state.roadmap ? await Promise.all([
-      deps.replies.weekProposals("1970-01-01T00:00:00Z", 20, ["approved"]).catch(() => {
+    const history = state.roadmap ? await Promise.all([
+      formChanges ? null : deps.replies.weekProposals("1970-01-01T00:00:00Z", 20, ["approved"]).catch(() => {
         console.warn(JSON.stringify({ event: "coach_reply_layouts_unread" }));
         return null;
       }),
-      conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload)),
+      conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload), formChanges ? undefined : { interpreting: true }),
     ]).then(([layouts, conversation]) => ({ layouts, conversation })) : undefined;
-    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said: withProposalFeedback(priorRequest, said) ?? said, askRedraw, reviewGoals: retry !== null }) : await readReply({ raw: exported.payload, state, said, answering: grouped.length ? groupedQuestions.join("\n") : quote, ...(open ? { open } : {}), earlier, ...(history ? { history } : {}), ask, askRedraw, reviewGoals: true, ...(retry && revision ? { revising: { request: priorRequest ?? null, changes: retry.tells } } : {}) });
+    read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said: withProposalFeedback(priorRequest, said) ?? said, askRedraw, reviewGoals: retry !== null, conversation: history?.conversation }) : await readReply({
+      raw: exported.payload, state, said, answering: grouped.length ? groupedQuestions.join("\n") : quote,
+      ...(grouped.length ? { athleteWords: grouped.map((answer) => answer.text).join("\n") } : {}),
+      ...(open ? { open } : {}), earlier, ...(history ? { history } : {}), ask, askRedraw, reviewGoals: true,
+      ...(retry && revision ? { revising: { request: priorRequest ?? null, changes: retry.tells } } : {}),
+    });
   } catch {
-    await deps.replies.keepCost(billed).catch(() => undefined);
+    await billing.keepCost(billed).catch(() => console.error("Coach cost not saved"));
     return reply(200, "failed", { code: "error" });
   }
   if (read.status === "stopped") {
     // A reply stopped after the model read it was still paid for.
     const spent = Math.max(read.costUsd ?? 0, billed);
-    if (spent > 0) await deps.replies.keepCost(spent).catch(() => undefined);
+    if (spent > 0) await billing.keepCost(spent).catch(() => console.error("Coach cost not saved"));
     return reply(200, "stopped", { reason: read.reason });
   }
   if (read.status === "failed") {
-    await deps.replies.keepCost(Math.max(read.costUsd, billed)).catch(() => undefined);
+    await billing.keepCost(Math.max(read.costUsd, billed)).catch(() => console.error("Coach cost not saved"));
     return reply(200, "failed", { code: read.code });
   }
 
@@ -261,19 +270,19 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   // The second call is counted even when nothing came of it, so that what was billed is what is kept.
   const costUsd = Math.max(read.costUsd, billed);
   if (draft && (!read.redraw || considered.refused.length > 0)) {
-    await deps.replies.keepCost(costUsd).catch(() => undefined);
+    await billing.keepCost(costUsd).catch(() => console.error("Coach cost not saved"));
     return reply(200, "build_failed");
   }
-  const kept = { text: said, ...answers, quote, costUsd, ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says, ...(read.saysUnmatched && read.saysUnmatched.length > 0 ? { saysUnmatched: read.saysUnmatched } : {}) } : {}) };
+  const kept = { text: said, ...answers, quote, costUsd, ...(read.followUp ? { followUp: read.followUp } : {}), ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says, ...(read.saysUnmatched && read.saysUnmatched.length > 0 ? { saysUnmatched: read.saysUnmatched } : {}) } : {}) };
   const reviewGoal = !draft && !options.form && considered.redraw && considered.taken.some((tell) => tell.kind === "add-event" && tell.goal);
 
   // A workout they say they did is read apart from what they changed, once, with what is left of the request. It changes nothing in the plan, and is saved only when they say so.
   let workout: LogRead | null = null;
   let workoutCost = 0;
   if (read.did) {
-    const left = REQUEST_BUDGET_MS - (Date.now() - started);
+    const left = deadline - Date.now();
     const before = billed;
-    const askWorkout: Ask = (call) => (deps.ask ?? askCoach)({ ...workoutConfig(deps.env), timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, left) }, call, { ledger });
+    const askWorkout: Ask = (call) => askUntil(deadline, deps.ask)({ ...workoutConfig(deps.env), timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, left) }, call, { ledger });
     try {
       workout = left < MIN_WORKOUT_MS ? { status: "failed", code: "timeout", costUsd: 0 } : await readWorkoutLog({ raw: exported.payload, said, earlier, ask: askWorkout });
     } catch {
@@ -299,7 +308,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   const keepCards = async (statementId: string) => {
     let first: Awaited<ReturnType<ReplyStore["keepLog"]>> | undefined;
     for (const [index, one] of cards.entries()) {
-      const made = await deps.replies.keepLog({ log: one.log, unmatched: one.unmatched, incomplete: one.incomplete, warnings: one.warnings, statementId, costUsd: index === 0 ? workoutCost : 0 });
+      const made = await billing.keepLog({ log: one.log, unmatched: one.unmatched, incomplete: one.incomplete, warnings: one.warnings, statementId, costUsd: index === 0 ? workoutCost : 0 });
       if (index === 0) { first = made; owed -= workoutCost; }
     }
     return first!;
@@ -308,20 +317,20 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     const replacesPlanWithSettings = (source?.preview.build || source?.preview.phases || source?.preview.ahead) && considered.effect === "intake" && !reviewGoal;
     if (revision && (considered.effect === "none" || (considered.effect === "blocked" && !reviewGoal) || replacesPlanWithSettings || considered.refused.length > 0 || unclear.length > 0)) {
       const lines = beside.filter((line) => line.tone !== "ok");
-      await deps.replies.keep({ ...kept, reading: "nothing", lines: lines.length ? lines : [{ tone: "warn", text: "No updated proposal was made." }] });
+      await billing.keep({ ...kept, costUsd: owed, reading: "nothing", lines: lines.length ? lines : [{ tone: "warn", text: "No updated proposal was made." }] });
       return reply(200, "nothing");
     }
     if (onlyWorkout) {
       if (!workout || workout.status === "failed") {
-        await deps.replies.keepCost(owed).catch(() => undefined);
+        await billing.keepCost(owed).catch(() => console.error("Coach cost not saved"));
         return reply(200, "failed", { code: workout?.status === "failed" ? workout.code : "error" });
       }
       if (!checked) {
-        await deps.replies.keep({ ...kept, costUsd: owed, reading: "nothing", lines: [...beside, ...noWorkout] });
+        await billing.keep({ ...kept, costUsd: owed, reading: "nothing", lines: [...beside, ...noWorkout] });
         return reply(200, "nothing");
       }
       // Changes the season could not take go with the workout as the line that says so, kept with the words.
-      const { statementId } = await deps.replies.keep(beside.length > 0 ? { ...kept, reading: "nothing", lines: beside } : { ...kept, reading: "words" });
+      const { statementId } = await billing.keep(beside.length > 0 ? { ...kept, reading: "nothing", lines: beside } : { ...kept, reading: "words" });
       owed -= costUsd;
       const made = await keepCards(statementId);
       return reply(200, "log", made.already ? { already: true, status: made.status } : {});
@@ -336,8 +345,8 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       if (options.seen) options.seen.lines = lines;
       // Words that only asked something are answered and nothing more: the line that says nothing changes is not a reply to them.
       ({ statementId } = lines.length === 0 && (read.says || quote || grouped.length > 0)
-        ? await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "words" })
-        : await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "nothing", lines }));
+        ? await billing.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "words" })
+        : await billing.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "nothing", lines }));
     } else {
       const preview: PreviewRecord = previewRecordOf(considered, unclear, deps.day);
       if (reviewGoal && (unclear.length > 0 || considered.refused.length > 0)) {
@@ -371,7 +380,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         preview.fact = null;
       }
       if (options.seen) options.seen.preview = preview;
-      ({ statementId, proposalId } = await deps.replies.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "proposal", basis: considered.basis, tells: considered.taken, preview: { ...preview, lines: [...preview.lines, ...noWorkout] }, ...(read.redraw ? { redraw: read.redraw } : {}), ...(priorRequest ? { priorRequest } : {}), ...(source?.status === "stale" ? { replaces: source.id } : {}) }));
+      ({ statementId, proposalId } = await billing.keep({ ...kept, costUsd: costUsd + withWorkout, reading: "proposal", basis: considered.basis, tells: considered.taken, preview: { ...preview, lines: [...preview.lines, ...noWorkout] }, ...(read.redraw ? { redraw: read.redraw } : {}), ...(priorRequest ? { priorRequest } : {}), ...(source?.status === "stale" ? { replaces: source.id } : {}) }));
     }
     owed -= costUsd + withWorkout;
     if (source?.status === "pending" && proposalId) await deps.replies.decide(source.id, "superseded").catch(() => false);
@@ -380,7 +389,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     if (proposalId && !options.form && !revision && keptAtOnce(considered)) await applyRequest(deps, { proposalId }).catch(() => undefined);
     return proposalId ? reply(200, "previewed", { proposalId }) : reply(200, "nothing");
   } catch {
-    await deps.replies.keepCost(owed).catch(() => undefined);
+    await billing.keepCost(owed).catch(() => console.error("Coach cost not saved"));
     return reply(503, "failed", { code: "not_kept" });
   }
 }
@@ -441,10 +450,11 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
 
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
+  if (state.storagePending) return reply(503, "failed", { code: "not_kept" });
   const exported = await deps.readExport();
   if (!exported.ok) return reply(503, "failed", { code: "export" });
 
-  const applied = applyReply({ raw: exported.payload, state, tells: proposal.tells, basis: proposal.basis, ...(proposal.redraw ? { redraw: proposal.redraw } : {}) });
+  const applied = applyReply({ raw: exported.payload, state, tells: proposal.tells, basis: proposal.basis, healthOnly: proposal.preview.healthOnly, ...(proposal.redraw ? { redraw: proposal.redraw } : {}) });
   if (applied.status === "blocked") return reply(200, "blocked", { reason: applied.reason });
   const stale = async () => { await deps.replies.decide(id, "stale"); return reply(200, "stale"); };
   if (applied.status === "stale" || !state.updatedAt) return stale();
@@ -462,24 +472,36 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   // What they told the coach of how they swim goes in their profile, where Settings and the swimming setup read it: a pool, once the day they gave has come, and the strokes, equipment, level and distance. Written once however many times this is applied.
   const steps = swimFactsWritesOf(proposal.tells, exportDay(exported.payload) ?? deps.today ?? "");
   let swimFacts: SwimFactsUndo | undefined;
+  const compensate = async () => {
+    // Another application of this very proposal may have won using the same
+    // deterministic injury id. Its writes are no longer ours to take back.
+    if (!limitations && !swimFacts) return true;
+    if ((await deps.replies.proposal(id))?.status === "approved") return true;
+    const injury = limitations && await deps.injuries?.undo(limitations);
+    const profile = swimFacts && await deps.swimFacts?.undo(swimFacts);
+    return (!limitations || injury?.status === "undone") && (!swimFacts || profile?.status === "undone");
+  };
   if (steps.length > 0 && (deps.swimFacts || proposal.tells.some((tell) => tell.kind === "swim-facts"))) {
     const written = deps.swimFacts ? await deps.swimFacts.write(steps) : null;
     if (written?.status !== "written") {
-      if (limitations && deps.injuries) await deps.injuries.undo(limitations).catch(() => undefined);
+      await compensate();
       return reply(503, "failed", { code: "not_kept" });
     }
     swimFacts = written.undo ?? undefined;
   }
-  const kept = await deps.replies.keepTold({ intake: considered.told, roadmap: considered.revised, expectedUpdatedAt: state.updatedAt });
+  let kept: boolean;
+  try {
+    kept = await deps.replies.keepTold({ proposalId: id, intake: considered.told, roadmap: considered.revised, expectedUpdatedAt: state.updatedAt });
+  } catch {
+    await compensate();
+    return reply(503, "failed", { code: "not_kept" });
+  }
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab, and the page shows an open proposal against a changed plan as stale on its own.
   if (!kept) {
-    if (limitations && deps.injuries) await deps.injuries.undo(limitations).catch(() => undefined);
-    if (swimFacts && deps.swimFacts) await deps.swimFacts.undo(swimFacts).catch(() => undefined);
+    if (!(await compensate())) return reply(503, "failed", { code: "not_kept" });
     return reply(200, "stale");
   }
   const undoable = await keepUndoOf(deps.replies, id, proposal.statementId, state, { intake: considered.told, roadmap: considered.revised ?? state.roadmap }, limitations, swimFacts);
-  // What they told the coach of how they swim is kept by now: that it could not be marked as decided does not undo it.
-  await deps.replies.decide(id, "approved").catch(() => false);
   return reply(200, "applied", { undoable, ...(swimFacts ? { swimFacts: true } : {}) });
 }
 
@@ -581,24 +603,47 @@ async function applyWeek(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
     const read = await deps.readExport().catch(() => null);
     if (!read?.ok) return reply(503, "failed", { code: "injuries_unread" });
     injuries = avoidFromInjuries(activeInjuriesOf(read.payload));
+    if (!proposal.swimProposalId && !activeSwimsFit(read.payload, proposal.weekStart, from, proposal.layout)) return stale();
   }
   if (!layoutFits(proposal.layout, head, state.intake, from, sharedSeedCatalog(), injuries)) { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale", { reason: "stated" }); }
-  // The week's swims are the swimming plan's it was laid out around, which is accepted with the week and first, so that the swims the week holds are there: a plan that is gone, or stale, leaves the week laid out around swims that will not be. One
-  // that was accepted by an earlier try of this week is accepted already.
+  const args = { proposalId: proposal.id, layout: proposal.layout, today: from, rules: watchRulesFromIntake(state.intake), ...(confirm ? { confirm } : {}) };
+  let reviewed: string | undefined;
+  let linked = false;
+  const interrupted = async (result: Exclude<WeekPreflight, { status: "ready" }>) => {
+    if (result.status === "review") {
+      const { revision, replaces, replacesBlockId, overlaps } = result;
+      return reply(200, "review", { revision, replaces, replacesBlockId, overlaps });
+    }
+    await deps.replies.keepWeekWrite(proposal.id, linked ? "partial" : result.status === "off" ? "off" : "not_scheduled");
+    return result.status === "off" ? reply(503, "not_set_up") : reply(503, "failed", { code: "not_written" });
+  };
+  // Both programs share a schedule revision, but have separate commits. Resolve replacement and overlap before importing a swim, then recheck the calendar at commit.
   if (proposal.swimProposalId) {
     const swim = await deps.replies.swimProposal(proposal.swimProposalId);
     if (!swim || (swim.status !== "pending" && swim.status !== "approved")) return stale();
     if (swim.status === "pending") {
+      if (!deps.weeks?.preflight || !deps.swims) return interrupted({ status: "off" });
+      const ready = await deps.weeks.preflight(args);
+      if (ready.status !== "ready") return interrupted(ready);
+      reviewed = ready.reviewed;
       const accepted = await applySwim(deps, swim);
       if (accepted.body.kind === "stale") return stale();
       if (accepted.body.kind !== "applied") return accepted;
+      await deps.replies.keepWeekWrite(proposal.id, "partial");
     }
+    linked = true;
   }
-  const written = deps.weeks ? await deps.weeks.write({ proposalId: proposal.id, layout: proposal.layout, today: from, rules: watchRulesFromIntake(state.intake), ...(confirm ? { confirm } : {}) }) : null;
-  if (written?.status === "review") {
-    return reply(200, "review", { revision: written.revision, replaces: written.replaces, replacesBlockId: written.replacesBlockId, overlaps: written.overlaps });
+  const written = deps.weeks ? await deps.weeks.write({ ...args, ...(reviewed ? { reviewed } : {}) }) : null;
+  if (written && written.status !== "written") return interrupted(written);
+  if (written) {
+    const any = linked || (written.added?.length ?? 0) > 0;
+    const scheduling = written.added === null ? "replayed" : !any ? "not_scheduled" : written.notAdded.length ? "partial" : "scheduled";
+    if (scheduling !== "replayed" || !proposal.written) {
+      await deps.replies.keepWeekWrite(proposal.id, scheduling, { added: written.added, notAdded: written.notAdded });
+    }
+  } else {
+    await deps.replies.keepWeekWrite(proposal.id, linked ? "partial" : "accepted");
   }
-  if (written?.status === "failed") return reply(503, "failed", { code: "not_written" });
   if (await deps.replies.decide(proposal.id, "approved")) {
     // What was added to the plan can be taken back out of it, so the page offers to, unless nothing was added.
     const added = written?.status === "written" && (written.added === null || written.added.length > 0);
@@ -620,6 +665,8 @@ async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
   const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
   if (isExternallyProgrammed(state.intake, "swim") || !state.roadmap || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
   if (proposal.plan.generator !== COACH_SWIM_WRITER) return stale();
+  const { unavailable } = statedFactsOf(headOf(state.roadmap.roadmap), state.intake, deps.today ?? proposal.plan.start);
+  if (proposal.plan.preview.weeks.some((week) => week.swims.some((swim) => unavailableOn(unavailable, "swim", swim.date)))) return stale();
   if (deps.today && proposal.plan.start < deps.today) return stale();
   if (deps.today && proposal.plan.replaces && proposal.plan.replaces.poolM === undefined && proposal.plan.replaces.endedOn >= deps.today) {
     return reply(200, "blocked", { reason: "Accept the new plan after your current swim plan ends." });
@@ -643,6 +690,7 @@ async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
+  if (state.storagePending) return reply(503, "failed", { code: "not_kept" });
   const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
   if (!state.roadmap || !state.updatedAt || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
   // Once the first week of the season is over the next note carries it forward from what was lived, and weeks that are lived are not for a change to rewrite.
@@ -652,10 +700,9 @@ async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?
   const revised = reviseFromProposal(state.roadmap, proposal, proposal.createdAt.slice(0, 10));
   if (!revised.committed) return revised.reason === "stale" ? stale() : reply(200, "blocked", { reason: NOT_HELD });
   const next = stateWith(state.roadmap, revised.roadmap, proposal.candidate);
-  const kept = await deps.replies.keepTold({ intake: state.intake, roadmap: next, expectedUpdatedAt: state.updatedAt });
+  const kept = await deps.replies.keepTold({ proposalId: proposal.id, intake: state.intake, roadmap: next, expectedUpdatedAt: state.updatedAt });
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab.
   if (!kept) return reply(200, "stale");
   const undoable = await keepUndoOf(deps.replies, proposal.id, null, state, { intake: state.intake, roadmap: next });
-  await deps.replies.decide(proposal.id, "approved").catch(() => false);
   return reply(200, "applied", { undoable });
 }

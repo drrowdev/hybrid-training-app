@@ -44,6 +44,8 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 function initial(scenario: Scenario): State {
   const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, canPlan: false, planAgain: false, canPlanSwim: false, planning: false };
   switch (scenario) {
+    case "missed-note": return { ...base, hasNew: true, items: [{ kind: "notice", id: "scheduled-note", tone: "warn", text: "The weekly note couldn’t be written.", retryJob: "note" }, ...readyItems(false)] };
+    case "missed-week": return { ...base, canPlan: true, items: [{ kind: "notice", id: "scheduled-week", tone: "warn", text: "The weekly workouts couldn’t be planned.", retryJob: "week" }, ...readyItems(false)] };
     case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
     case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
     case "off": return { ...base, items: [...earlier(), { kind: "off", id: "off-0" }], enabled: false, canPlanSwim: false, status: { tone: "off", text: "Coach is off" } };
@@ -120,7 +122,7 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
       writing: false,
       hasNew: false,
       status: OK,
-      items: [...s.items.filter((item) => item.id !== typing), { kind: "divider", id: divider, label: "Tue 24 Nov" }, { kind: "note", id: note, note: noteView(), reveal: true, unread: false }],
+      items: [...s.items.filter((item) => item.id !== typing && item.id !== "scheduled-note"), { kind: "divider", id: divider, label: "Tue 24 Nov" }, { kind: "note", id: note, note: noteView(), reveal: true, unread: false }],
     })));
   };
 
@@ -181,7 +183,7 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
     const typing = id("typing");
     const week = id("week");
     setState((s) => ({ ...s, planning: true, items: [...s.items, { kind: "typing", id: typing }] }));
-    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, canPlanSwim: false, items: [...s.items.filter((item) => item.id !== typing && !(s.planAgain && item.kind === "week")), { kind: "week", id: week, week: weekLayoutFixture("open", false, withSwimPlan) }] })));
+    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, canPlanSwim: false, items: [...s.items.filter((item) => item.id !== typing && item.id !== "scheduled-week" && !(s.planAgain && item.kind === "week")), { kind: "week", id: week, week: weekLayoutFixture("open", false, withSwimPlan) }] })));
   };
 
   // With swimming in the week and no swimming plan, the plan is made with the week and is shown in its card.

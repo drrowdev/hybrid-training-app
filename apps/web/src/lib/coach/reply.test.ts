@@ -157,7 +157,7 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
     const bare = { exported_at: raw["exported_at"] };
     expect(consider({ raw: bare, intake, roadmap, tells: [trip], today: AS_OF })).toMatchObject({ effect: "blocked", blocked: NOT_ENOUGH_TRAINING, revised: null });
     expect(consider({ raw: bare, intake, roadmap, tells: [note], today: AS_OF })).toMatchObject({ effect: "intake", revised: null });
-    expect(consider({ raw: bare, intake, roadmap, tells: [{ kind: "weekly-hours", hours: 2 }], today: AS_OF }).effect).toBe("none");
+    expect(consider({ raw: bare, intake, roadmap, tells: [{ kind: "weekly-hours", hours: 41 }], today: AS_OF }).effect).toBe("none");
   });
 
   it("waits for the weekly review to change the season, but can remember a note straight away", () => {
@@ -195,14 +195,14 @@ describe("what a reply comes to for the season (DC-K4: the athlete's word moves 
   });
 
   it("takes what the code accepts and refuses the rest with the reason, so that one bad change does not sink the others", () => {
-    const considered = consider({ raw, intake, roadmap, tells: [{ kind: "weekly-hours", hours: 2 }, note], today: AS_OF });
+    const considered = consider({ raw, intake, roadmap, tells: [{ kind: "weekly-hours", hours: 41 }, note], today: AS_OF });
     expect(considered.taken).toEqual([note]);
-    expect(considered.refused).toEqual([{ tell: { kind: "weekly-hours", hours: 2 }, reason: "Hours a week are between 3 and 40." }]);
+    expect(considered.refused).toEqual([{ tell: { kind: "weekly-hours", hours: 41 }, reason: expect.any(String) }]);
     expect(considered.effect).toBe("intake");
   });
 
   it("is nothing when every change is refused", () => {
-    const considered = consider({ raw, intake, roadmap, tells: [{ kind: "weekly-hours", hours: 2 }, { kind: "clear-avoid", label: "burpees" }], today: AS_OF });
+    const considered = consider({ raw, intake, roadmap, tells: [{ kind: "weekly-hours", hours: 41 }, { kind: "clear-avoid", label: "burpees" }], today: AS_OF });
     expect(considered).toMatchObject({ effect: "none", taken: [], revised: null });
     expect(considered.refused).toHaveLength(2);
   });
@@ -475,8 +475,14 @@ describe("reading what the athlete wrote", () => {
     expect(await read(ask, { state: state({ shared: false }) })).toEqual({ status: "stopped", reason: "not_shared" });
     expect(await read(ask, { state: state({ roadmap: null }) })).toEqual({ status: "stopped", reason: "no_roadmap" });
     expect(await read(ask, { raw: {} })).toEqual({ status: "stopped", reason: "no_date" });
-    expect(await read(ask, { raw: { exported_at: raw["exported_at"] } })).toEqual({ status: "stopped", reason: "no_history" });
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("reads questions and facts without recent training, while a season change still needs it", async () => {
+    const empty = { raw: { exported_at: raw["exported_at"] } };
+    expect(await read(asking(reading([])), empty)).toMatchObject({ status: "read", considered: { effect: "none" } });
+    expect(await read(asking(reading([note])), empty)).toMatchObject({ status: "read", considered: { effect: "intake" } });
+    expect(await read(asking(reading([trip])), empty)).toMatchObject({ status: "read", considered: { blocked: NOT_ENOUGH_TRAINING } });
   });
 
   it("names a failure of the model by its code and not by what was sent, and counts a reply it could not read", async () => {

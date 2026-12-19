@@ -2,10 +2,28 @@ import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { activityIdOf, watchRpeOf } from "./effort-ask";
 import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS, exportDay, localDate, profileTimeZone, type EffortModality } from "./effort-facts";
 import { classifyActivity, type WatchRule } from "./garmin-modality";
+import { EFFORT_RATED_TOPIC } from "./observation-topics";
 import type { StoredEffort } from "./reply-store";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export function storedEfforts(rows: readonly unknown[]): StoredEffort[] {
+  return rows.flatMap((row): StoredEffort[] => {
+    if (!isRow(row) || !isRow(row["data"]) || typeof row["recorded_at"] !== "string") return [];
+    const { activityId, rpe, date, modality, minutes } = row["data"];
+    if (typeof activityId !== "string" || typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    if (!(rpe === null || (typeof rpe === "number" && Number.isInteger(rpe) && rpe >= 1 && rpe <= 10)) || (modality !== "run" && modality !== "bike")) return [];
+    return typeof minutes === "number" && Number.isFinite(minutes) && minutes >= 0 ? [{ activityId, rpe, date, modality, minutes, recordedAt: row["recorded_at"] }] : [];
+  });
+}
+
+export function ratingsFromExport(raw: Row, rules?: readonly WatchRule[]): EffortRatings | null {
+  const marks = Array.isArray(raw["coach_memory"]) ? raw["coach_memory"].filter((row: unknown) =>
+    isRow(row) && row["kind"] === "observation" && row["topic"] === EFFORT_RATED_TOPIC &&
+    Date.parse(String(row["recorded_at"])) <= Date.parse(String(raw["exported_at"]))) : [];
+  return effortRatingsOf(raw, storedEfforts(marks), rules);
+}
 
 /**
  * Conventions with no source, said as such to the coach: how many rated sessions in each window make a comparison, and how much higher a median has to be to be called higher. Ratings are whole numbers on a scale with no

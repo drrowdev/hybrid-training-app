@@ -4,7 +4,7 @@ import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
-import { storedLedger } from "./coach-store";
+import { billingReplies, storedLedger } from "./coach-store";
 import { withoutCoachsWords } from "./conversation";
 import { exportDay } from "./effort-facts";
 import { watchRecordEnds } from "./garmin-health";
@@ -12,13 +12,14 @@ import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, isExternallyProgrammed, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { usualTrainingDays, programDaysFromExport } from "./layout-lived";
 import { fusedSessionsWithSources } from "./load-fusion";
+import { prescriptionResponse } from "./modality-progress";
 import { prepareModelPayload } from "./outbound";
-import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type SpendLedger } from "./provider";
+import { askUntil, CoachProviderError, type AzureConfig, type CoachResult } from "./provider";
 import { basisOf } from "./reply";
 import { longestSwimByWeek } from "./roadmap-candidate";
 import type { ReplyStore, StoredSwimPlan } from "./reply-store";
 import { swimAskAnswered } from "./swim-ask";
-import { BLOCK_REPEATS_SAYS, checkSwimBlock, COACH_SWIM_WRITER, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimBlockRetryTask, SWIM_BLOCK_SYSTEM, SWIM_BLOCK_TASK, type BlockCheck } from "./swim-block";
+import { BLOCK_REPEATS_SAYS, checkSwimBlock, COACH_SWIM_WRITER, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimBlockRetryTask, swimLimitations, SWIM_BLOCK_SYSTEM, SWIM_BLOCK_TASK, type BlockCheck } from "./swim-block";
 import { currentSwimDraft } from "./swim-plan";
 import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, withProfileFacts, type SwimForm } from "./swim-choice";
 import { planMovedOf, planPoolM, planShapeOf, poolLabel, poolToPlanFor, recentSwimsFromExport, swimFromExport, YARD_POOL_M } from "./swim-facts";
@@ -37,6 +38,7 @@ export type SwimPreviewed =
   | { ok: false; reason: "off" | "guidance" | "invalid" | "failed" };
 
 export type SwimPlanDeps = {
+  deadline?: number;
   store: CoachStore;
   /** Where the proposal is kept, written with the athlete's own client. */
   replies: ReplyStore;
@@ -75,7 +77,7 @@ type Replacing = { id: string; endedOn: string; poolM?: number; shape?: ReturnTy
  * once for the swims, with the time the request has left, and what the calls cost is counted whatever comes of them.
  */
 export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> {
-  const started = Date.now();
+  const deadline = Math.min(deps.deadline ?? Infinity, Date.now() + (deps.scheduled ? SCHEDULED_SWIM_BUDGET_MS : REQUEST_BUDGET_MS));
   let state = await deps.store.state();
   if (!state) return { status: 404, body: { kind: "no_coach" } };
   if (!state.shared) return { status: 200, body: { kind: "stopped", reason: "not_shared" } };
@@ -97,6 +99,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   // A plan an earlier note moved past the week in progress is brought back to it before the swims are planned, so that the plan's first week is the week in progress.
   if (!deps.scheduled) {
     const carried = await carriedToThisWeek({ store: deps.store, state, raw: exported.payload, today, readExport: deps.readExport, ...(deps.freshen ? { freshen: deps.freshen } : {}), ...(deps.timezone ? { timezone: deps.timezone } : {}) });
+    if (carried === "changed") return { status: 200, body: { kind: "failed", code: "state_changed" } };
+    if (carried === "failed") return { status: 503, body: { kind: "failed", code: "not_kept" } };
     if (carried) state = carried;
   }
   if (!state.roadmap) return { status: 200, body: { kind: "stopped", reason: "no_roadmap" } };
@@ -159,7 +163,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   if (replacing?.poolM !== undefined && movedOf(pool, raw) === null) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
   // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is said before anything is asked.
   if (Math.abs(poolM - YARD_POOL_M) < 0.15 || poolCourseOf(poolM) === null) return { status: 200, body: { kind: "stopped", reason: "yard_pool" } };
-  const remaining = () => (deps.scheduled ? SCHEDULED_SWIM_BUDGET_MS : REQUEST_BUDGET_MS) - (Date.now() - started);
+  const remaining = () => deadline - Date.now();
   const left = remaining();
   if (left < MIN_PROPOSAL_MS) return { status: 200, body: { kind: "failed", code: "no_time" } };
 
@@ -192,10 +196,12 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const held = runDays.map((day) => ({ day, kind: `run set by ${runSource}${runKinds.get(day) ? `: ${runKinds.get(day)}` : ""}` }));
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const swimProfile = swimProfileOfExport(raw);
+  const response = prescriptionResponse(athlete.progress);
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: swimPlanBrief({
+      response,
       today, start, maxWeeks, skeleton, recent, poolM, unavailable: athlete.unavailable, sessionLimits: athlete.sessionLimits,
       ...(externalRuns ? { held } : {}),
       program: programDaysFromExport(raw, start), usualDays: usualTrainingDays(sessions, start), conversation, asked: askedBefore(kept), known: swimFactsBrief(swimProfile),
@@ -207,8 +213,9 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
 
   let billed = 0;
   let answered = 0;
-  const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
-  const asked = (call: Parameters<Ask>[0], timeLeft: number): Promise<CoachResult> => (deps.ask ?? askCoach)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, call, { ledger });
+  const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
+  const billing = billingReplies(deps.replies, ledger);
+  const asked = (call: Parameters<Ask>[0], timeLeft: number): Promise<CoachResult> => askUntil(deadline, deps.ask)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, call, { ledger });
   // What the calls cost is counted as it is billed, and not from what comes back: an answer that was paid for and then refused has a cost and no result.
   const spent = (): number => Math.max(answered, billed);
   try {
@@ -216,13 +223,13 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     try {
       result = await asked({ system: SWIM_PLAN_SYSTEM, task: SWIM_PLAN_TASK, prepared, day: today }, left);
     } catch (error) {
-      await deps.replies.keepCost(billed, "swim").catch(() => undefined);
+      await billing.keepCost(billed, "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: error instanceof CoachProviderError ? error.code : "error" } };
     }
     answered += result.costUsd;
     const read = parseSwimReply(result.text);
     if ("errors" in read) {
-      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: "not_read" } };
     }
     // The plan was read before the model was asked, and the athlete may have changed it, or turned sharing off, since: what is made for a state that is not theirs now is paid for and not kept.
@@ -232,10 +239,10 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     };
     const keepQuestions = async (questions: readonly string[]): Promise<NoteRequest> => {
       if (!(await stillTheirs())) {
-        await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+        await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
         return { status: 200, body: { kind: "failed", code: "state_changed" } };
       }
-      const stored = await deps.replies.keepSwim({ basis, ask: questions, costUsd: spent() });
+      const stored = await billing.keepSwim({ basis, ask: questions, costUsd: spent() });
       return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "asked" } };
     };
     if ("ask" in read) return await keepQuestions(read.ask);
@@ -243,7 +250,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const checked = checkSwimDraft(read.draft, { maxWeeks, poolM, sessionLimits: athlete.sessionLimits, texts, answers });
     if (!checked.ok) {
       console.error(JSON.stringify({ event: "coach_swim_refused", reasons: checked.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
-      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "refused" } };
     }
     // The swimming module needs how far they swim without stopping, their strokes, their equipment and their level, and none has a default: each they have not said is asked for, all in one go.
@@ -253,17 +260,17 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const facts = complete.facts;
     // The module makes no pool plan from less than one length without stopping: that is said, and is not retried as a plan that could not be made.
     if (facts.comfortableMetres.value < poolM) {
-      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "stopped", reason: "too_short" } };
     }
     // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is stopped before anything is asked (`yard_pool`, above).
     // The swims themselves: written from the facts the athlete has now said, held to them and to the pool by the swimming module's own compile, and asked once more with what was wrong when the first answer cannot be used, or when the weeks repeat.
     if (remaining() < MIN_BLOCK_MS) {
-      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: "no_time" } };
     }
     if (!(await stillTheirs())) {
-      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: "state_changed" } };
     }
     const choice = checked.choice;
@@ -275,6 +282,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
       identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
       brief: swimBlockBrief({
+        response,
         today, start, weeks: choice.weeks, days: dayNamesOf(choice.weekdays), poolM, goal: choice.goal,
         facts: { comfortableMetres: facts.comfortableMetres.value, level: facts.experience.value, strokes: facts.strokes.value, equipment: facts.equipment.value },
         season: skeleton.map((week) => ({ weekStart: week.weekStart, kind: week.kind, swimMinutes: week.swimMinutes, aboutMetres: metresPerMinute ? Math.round((week.swimMinutes * metresPerMinute) / 50) * 50 : null, longestSwimMetres: week.longestSwimMetres })),
@@ -287,14 +295,14 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const judge = (text: string): { ok: true; checked: Extract<BlockCheck, { ok: true }> } | { ok: false; reasons: string[] } => {
       const swims = parseSwimBlock(text);
       if ("errors" in swims) return { ok: false, reasons: swims.errors };
-      const checkedBlock = checkSwimBlock(swims.draft, { start, weeks: choice.weeks, weekdays: choice.weekdays, poolM, facts, sessionLimits: athlete.sessionLimits, unavailable: athlete.unavailable, metresPerMinute, recentWeekMetres, longestSwimTargets: skeleton.slice(0, choice.weeks).map((week) => week.longestSwimMetres) });
+      const checkedBlock = checkSwimBlock(swims.draft, { start, weeks: choice.weeks, weekdays: choice.weekdays, poolM, facts, limitations: swimLimitations(raw), sessionLimits: athlete.sessionLimits, unavailable: athlete.unavailable, metresPerMinute, recentWeekMetres, longestSwimTargets: skeleton.slice(0, choice.weeks).map((week) => week.longestSwimMetres) });
       return checkedBlock.ok ? { ok: true, checked: checkedBlock } : { ok: false, reasons: checkedBlock.reasons };
     };
     let swimsAnswer: CoachResult;
     try {
       swimsAnswer = await asked({ system: SWIM_BLOCK_SYSTEM, task: SWIM_BLOCK_TASK, prepared: block, day: today }, remaining());
     } catch (error) {
-      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: error instanceof CoachProviderError ? error.code : "error" } };
     }
     answered += swimsAnswer.costUsd;
@@ -317,7 +325,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       }
     }
     if (!judged.ok) {
-      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "refused" } };
     }
     const written = judged.checked;
@@ -326,13 +334,13 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const previewed = await deps.previewSwim(form);
     if (!previewed.ok) {
       console.error(JSON.stringify({ event: "coach_swim_not_previewed", reason: previewed.reason }));
-      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       if (previewed.reason === "off") return { status: 200, body: { kind: "stopped", reason: "not_available" } };
       return previewed.reason === "guidance" ? { status: 200, body: { kind: "stopped", reason: "too_short" } } : { status: 200, body: { kind: "refused" } };
     }
     const preview = storedPreviewOf(previewed.preview, new Map(written.swims.map((swim) => [swim.date, swim.minutes])));
     if (!(await stillTheirs())) {
-      await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+      await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: "state_changed" } };
     }
     // Figures in the reasons that are in neither what the coach was given nor the plan itself, for the athlete to look at.
@@ -348,10 +356,10 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       smaller: smallerThanRecent(preview, recent?.medianMetres ?? null), unmatched, generator: COACH_SWIM_WRITER,
       ...(replacing ? { replaces: { endedOn: replacing.endedOn, ...(replacing.poolM !== undefined ? { poolM: replacing.poolM } : {}) } } : {}),
     };
-    const stored = await deps.replies.keepSwim({ basis, plan, costUsd: spent() });
+    const stored = await billing.keepSwim({ basis, plan, costUsd: spent() });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };
   } catch {
-    await deps.replies.keepCost(spent(), "swim").catch(() => undefined);
+    await billing.keepCost(spent(), "swim").catch(() => console.error("Coach cost not saved"));
     return { status: 200, body: { kind: "failed", code: "error" } };
   }
 }

@@ -51,6 +51,15 @@ const shown = (body: unknown) => JSON.stringify(body);
 const idOf = (result: { body: unknown }): string => (result.body as { proposalId: string }).proposalId;
 
 describe("a reply to the coach", () => {
+  it("caps the interpreter itself at the time left after route setup", async () => {
+    const { deps, ask } = await setup();
+    const deadline = Date.now() + 25_000;
+    await tellRequest({ ...deps, deadline }, { text: "I'll be away next week." });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ask.mock.calls[0]![0].timeoutMs).toBeLessThanOrEqual(25_000);
+    expect(ask.mock.calls[0]![2].deadline).toBe(deadline);
+  });
+
   it("reads a whole check-in once, saves each answer against its owned question, and does not change planning state for a past explanation", async () => {
     const { deps, ask, replies, tables } = await setup();
     const before = JSON.stringify(tables["coach_state"]);
@@ -145,9 +154,11 @@ describe("a reply to the coach", () => {
     expect(JSON.parse(ask.mock.calls.at(-1)![1].prepared.body).brief.training).toMatchObject({ said: revision, revising: { request, changes: draft!.tells } });
     expect(await replies.proposal(idOf(updated))).toMatchObject({ status: "pending", priorRequest: request, preview: { build: { weeks: 16, weeklyHours: 9 } }, tells: [draft!.tells[0], { kind: "weekly-hours", hours: 9 }] });
     expect((await replies.proposal(retryId))?.status).toBe("superseded");
+    await replies.keep({ text: "My elbow still aches", followUp: { symptom: true }, reading: "words", noteId: null, questionId: null, quote: null, costUsd: 0 });
     ask.mockResolvedValueOnce(answer("not a plan"));
     expect((await tellRequest(deps, { buildId: idOf(updated), weeklyHours: 9, weeks: 16 })).body.kind).toBe("build_failed");
     const building = JSON.parse(ask.mock.calls.at(-1)![1].prepared.body).brief.training.roadmap.revising;
+    expect(building.conversation.openReports).toMatchObject([{ text: "My elbow still aches" }]);
     expect(building.athleteSaid).toContain(request);
     expect(building.athleteSaid).toContain(revision);
     expect((await replies.proposal(idOf(updated)))?.status).toBe("pending");
@@ -281,12 +292,12 @@ describe("a reply to the coach", () => {
 
   it("is kept as what came to nothing, with the reason, when nothing in it changes the plan", async () => {
     const { deps, tables, ask } = await setup();
-    ask.mockResolvedValue(answer(reading([{ kind: "weekly-hours", hours: 2 }], ["When do you leave?"])));
+    ask.mockResolvedValue(answer(reading([{ kind: "weekly-hours", hours: 41 }], ["When do you leave?"])));
     const result = await tellRequest(deps, { text: SAID });
     expect(result.body).toEqual({ kind: "nothing" });
     expect(tables["coach_proposals"]).toHaveLength(0);
     const observation = tables["coach_memory"]!.find((row) => row["kind"] === "observation")!;
-    expect(observation["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 2 hours a week: Hours a week are between 3 and 40." }, { tone: "ask", text: "When do you leave?" }] });
+    expect(observation["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 41 hours a week: Weekly time must be between 1 minute and 40 hours." }, { tone: "ask", text: "When do you leave?" }] });
   });
 
   it("is kept as words, with nothing to say of them, when the reading holds neither a change nor a question", async () => {
@@ -821,11 +832,13 @@ describe("applying a change the athlete was shown", () => {
     expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
   });
 
-  it("is applied even when it cannot be marked as decided afterwards", async () => {
+  it("keeps nothing when another tab rejects the proposal after the read", async () => {
     const { deps, replies, proposalId, store } = await proposed();
-    const undecided = { ...replies, decide: async () => { throw new Error("database is down"); } };
-    expect(await applyRequest({ ...deps, replies: undecided }, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
-    expect(JSON.stringify((await store.state())!.intake)).toContain(trip.from);
+    const before = await store.state();
+    const readExport = async () => { await replies.decide(proposalId, "rejected"); return deps.readExport(); };
+    expect(await applyRequest({ ...deps, readExport }, { proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(await store.state()).toEqual(before);
+    expect(await replies.undoFor(proposalId)).toBeNull();
   });
 
   it("is stale, and keeps nothing, when the state cannot say when it was last changed", async () => {
@@ -886,7 +899,8 @@ describe("a change made with a form on the season page", () => {
   });
 
   it("draws the season again for an event it moves, asking the coach for that and nothing to read it, with what they did as the reason", async () => {
-    const { deps, tables, ask } = await setup();
+    const { deps, tables, ask, replies } = await setup();
+    await replies.keep({ text: "My wrist hurts", followUp: { symptom: true }, reading: "words", noteId: null, questionId: null, quote: null, costUsd: 0 });
     ask.mockImplementation(async (_config, call, providerDeps) => {
       await providerDeps.ledger.addUsd(call.day, 0.1);
       return answer(hyroxRedraw(), 0.1);
@@ -895,6 +909,7 @@ describe("a change made with a form on the season page", () => {
     expect(result.body).toEqual({ kind: "previewed", proposalId: tables["coach_proposals"]![0]!["id"] });
     expect(ask).toHaveBeenCalledTimes(1);
     expect(ask.mock.calls[0]![1].system).toBe(ROADMAP_SYSTEM);
+    expect(JSON.parse(ask.mock.calls[0]![1].prepared.body).brief.training.roadmap.revising.conversation.openReports).toMatchObject([{ text: "My wrist hurts" }]);
     const item = itemOf(tables);
     expect(item.redraw).toMatchObject({ because: { athleteSaid: "Remove the event on d:04-16; Add HYROX Open on d:04-23" } });
     expect(item.preview.lines.map((line) => line.text)).toContain("Add HYROX Open on d:04-23");
@@ -903,11 +918,11 @@ describe("a change made with a form on the season page", () => {
 
   it("is held to the same checks as words: what the code refuses is shown as refused, and nothing is kept to apply", async () => {
     const { deps, tables, ask } = await setup();
-    const result = await tellRequest(deps, { tells: [{ kind: "weekly-hours", hours: 2 }] });
+    const result = await tellRequest(deps, { tells: [{ kind: "weekly-hours", hours: 41 }] });
     expect(result.body).toEqual({ kind: "nothing" });
     expect(ask).not.toHaveBeenCalled();
     expect(tables["coach_proposals"]).toHaveLength(0);
-    expect(tables["coach_memory"]!.find((row) => row["kind"] === "observation")!["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 2 hours a week: Hours a week are between 3 and 40." }] });
+    expect(tables["coach_memory"]!.find((row) => row["kind"] === "observation")!["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 41 hours a week: Weekly time must be between 1 minute and 40 hours." }] });
   });
 
   it("changes what they told about themselves with no model asked, and is applied like any change", async () => {
@@ -982,8 +997,8 @@ describe("a change made with a form on the season page", () => {
     it("says why a change was not taken, and leaves nothing open to be applied later", async () => {
       const { deps, tables, store } = await setup();
       const kept = JSON.stringify(tables["coach_state"]);
-      const refused = await changeRequest(deps, { tells: [{ kind: "weekly-hours", hours: 2 }] });
-      expect(refused.body).toEqual({ kind: "refused", lines: [{ tone: "warn", text: "At most 2 hours a week: Hours a week are between 3 and 40." }] });
+      const refused = await changeRequest(deps, { tells: [{ kind: "weekly-hours", hours: 41 }] });
+      expect(refused.body).toEqual({ kind: "refused", lines: [{ tone: "warn", text: "At most 41 hours a week: Weekly time must be between 1 minute and 40 hours." }] });
       // A season that is a week behind is carried forward by the week's note: what moves the plan waits for it.
       const later = { ...deps, readExport: async () => ({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) }) };
       expect((await changeRequest(later, { tells: [{ kind: "weekly-hours", hours: 6 }] })).body).toEqual({ kind: "stopped", reason: "week_gone_by" });
@@ -1031,7 +1046,8 @@ describe("a reply that moves an event", () => {
     expect(shown(result.body)).not.toContain(REASON);
     const item = itemOf(tables);
     expect(item.preview).toMatchObject({ title: "Plan change", blocked: null });
-    expect(item.preview.lines.map((line) => line.text)).toEqual(["Remove the event on d:04-16", "Add HYROX Open on d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect(item.preview.lines.filter((line) => line.tone === "ok").map((line) => line.text)).toEqual(["Remove the event on d:04-16", "Add HYROX Open on d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect(item.preview.lines).toContainEqual({ tone: "warn", text: expect.stringMatching(/d:05-03: running .*19%/) });
     expect(item.preview.ahead!.length).toBeGreaterThan(0);
     expect(item.redraw).toMatchObject({ because: { athleteSaid: MOVED } });
     expect(item.redraw!.candidate.phases.map((phase) => phase.id)).toContain("n2");
@@ -1070,7 +1086,7 @@ describe("a reply that moves an event", () => {
       return { ...context, proposalId: idOf(await tellRequest(context.deps, { text: MOVED })) };
     };
     const { deps, tables, store, proposalId } = await inPlace();
-    expect(itemOf(tables).preview.lines.map((line) => line.text)).toEqual(["Move HYROX Open from d:04-16 to d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect(itemOf(tables).preview.lines.filter((line) => line.tone === "ok").map((line) => line.text)).toEqual(["Move HYROX Open from d:04-16 to d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
     expect((tables["coach_proposals"]![0]!["items"] as { tells: Tell[] }[])[0]!.tells).toEqual([{ kind: "change-event", date: "2027-04-16", to: "2027-04-23", label: "HYROX Open" }]);
     expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     const after = (await store.state())!;
@@ -1193,12 +1209,13 @@ describe("accepting the coach's layout of a week", () => {
     return { ...context, proposalId, head, deps: { ...context.deps, today: over.today ?? "2027-01-17" } };
   }
 
-  it("marks it approved, and writes nothing else: the plan, what the athlete told the coach and the programs are as they were, and no model is asked", async () => {
+  it("records acceptance without a calendar writer separately from scheduling", async () => {
     const { deps, tables, proposalId, ask, readExport } = await laidOut();
-    const before = JSON.stringify([tables["coach_state"], tables["coach_runs"], tables["coach_memory"]]);
+    const before = JSON.stringify([tables["coach_state"], tables["coach_runs"]]);
     expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
     expect(tables["coach_proposals"]![0]).toMatchObject({ status: "approved", decided_at: expect.any(String) });
-    expect(JSON.stringify([tables["coach_state"], tables["coach_runs"], tables["coach_memory"]])).toBe(before);
+    expect(JSON.stringify([tables["coach_state"], tables["coach_runs"]])).toBe(before);
+    expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ scheduling: "accepted" });
     expect(Object.keys(tables).sort()).toEqual(["coach_memory", "coach_proposals", "coach_runs", "coach_state"]);
     expect(ask).not.toHaveBeenCalled();
     // The export is read once, for the injuries on their list that the layout is held against.
@@ -1225,6 +1242,7 @@ describe("accepting the coach's layout of a week", () => {
       expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", written: { added: written.added, notAdded: written.notAdded }, undoable: true } });
       expect(write).toHaveBeenCalledWith({ proposalId, layout, today: "2027-01-17", rules: [] });
       expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ scheduling: "partial", written: { added: written.added, notAdded: written.notAdded } });
     });
 
     it("offers to take the week back out of the plan when something is in it, including a week written on an earlier request, and not when nothing was added", async () => {
@@ -1271,10 +1289,11 @@ describe("accepting the coach's layout of a week", () => {
       expect(write).toHaveBeenCalledTimes(2);
     });
 
-    it("is accepted and writes nothing when the account cannot take a program of the coach's", async () => {
+    it("records a disabled writer without approving a week it could not add", async () => {
       const { deps, proposalId, tables } = await writing({ status: "off" });
-      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied" } });
-      expect(tables["coach_proposals"]![0]!["status"]).toBe("approved");
+      expect(await applyRequest(deps, { proposalId })).toEqual({ status: 503, body: { kind: "not_set_up" } });
+      expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ scheduling: "off" });
     });
 
     it("is not written when it is stale, declined or already decided: the writer is not asked", async () => {
@@ -1418,7 +1437,8 @@ describe("accepting the coach's layout of a week", () => {
       let weekCalls = 0;
       const writeSwim = vi.fn<SwimWriter["write"]>(async () => (typeof swim === "function" ? swim(swimCalls++) : swim));
       const writeWeek = vi.fn<WeekWriter["write"]>(async () => (typeof week === "function" ? week(weekCalls++) : week));
-      const deps = { ...context.deps, today: "2027-01-17", swims: { write: writeSwim }, weeks: { write: writeWeek } };
+      const preflight = vi.fn<NonNullable<WeekWriter["preflight"]>>(async () => ({ status: "ready" }));
+      const deps = { ...context.deps, today: "2027-01-17", swims: { write: writeSwim }, weeks: { write: writeWeek, preflight } };
       const statusOf = async (id: string) => (await context.replies.swimProposal(id))?.status ?? (await context.replies.weekProposal(id))?.status;
       return { ...context, deps, proposalId, swimId, writeSwim, writeWeek, statusOf };
     };
@@ -1467,15 +1487,28 @@ describe("accepting the coach's layout of a week", () => {
       }
     });
 
-    it("writes the week when the plan was accepted already, and does not write the plan again: a week that asked to confirm and is confirmed", async () => {
+    it("leaves both programs untouched until confirmation, then writes each once", async () => {
       const review = { status: "review" as const, revision: "a".repeat(32), replaces: null, replacesBlockId: null, overlaps: [{ date: "2027-01-19", title: "Easy swim" }] };
-      const { deps, proposalId, swimId, writeSwim, writeWeek, statusOf } = await linking({ status: "written", swims: 6 }, (call) => (call === 0 ? review : written));
+      const { deps, proposalId, swimId, writeSwim, writeWeek, statusOf } = await linking();
+      deps.weeks.preflight.mockResolvedValueOnce(review);
       expect((await applyRequest(deps, { proposalId })).body.kind).toBe("review");
-      expect([await statusOf(swimId), await statusOf(proposalId)]).toEqual(["approved", "pending"]);
+      expect([await statusOf(swimId), await statusOf(proposalId)]).toEqual(["pending", "pending"]);
+      expect(writeSwim).not.toHaveBeenCalled();
+      expect(writeWeek).not.toHaveBeenCalled();
       expect((await applyRequest(deps, { proposalId, confirm: { acceptOverlap: true, revision: review.revision } })).body.kind).toBe("applied");
       expect(writeSwim).toHaveBeenCalledTimes(1);
-      expect(writeWeek).toHaveBeenCalledTimes(2);
+      expect(writeWeek).toHaveBeenCalledTimes(1);
       expect(await statusOf(proposalId)).toBe("approved");
+    });
+
+    it("recovers a partial write without importing the swimming plan twice", async () => {
+      const { deps, proposalId, swimId, writeSwim, statusOf } = await linking(undefined, (call) => call ? written : { status: "failed" });
+      expect((await applyRequest(deps, { proposalId })).body.kind).toBe("failed");
+      expect(await statusOf(swimId)).toBe("approved");
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ status: "pending", scheduling: "partial" });
+      expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+      expect(writeSwim).toHaveBeenCalledTimes(1);
+      expect(await deps.replies.weekProposal(proposalId)).toMatchObject({ status: "approved", scheduling: "scheduled" });
     });
 
     it("writes nothing of the week, and accepts neither, when the plan could not be written: it says swimming is not set up or that it could not be written", async () => {
@@ -1762,7 +1795,7 @@ describe("a workout the athlete tells the coach", () => {
   });
 
   it("is a card, with what was refused of the rest beside the words, when the words hold a change that cannot be taken and a workout", async () => {
-    const { deps, tables } = await telling({ said: interpreted([{ kind: "weekly-hours", hours: 2 }]) });
+    const { deps, tables } = await telling({ said: interpreted([{ kind: "weekly-hours", hours: 41 }]) });
     expect(await tellRequest(deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
     expect(logRows(tables)).toHaveLength(1);
     expect(tables["coach_proposals"]).toHaveLength(1);

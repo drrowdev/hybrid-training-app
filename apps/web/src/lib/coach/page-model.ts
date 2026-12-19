@@ -8,6 +8,7 @@ import { isExternallyProgrammed, noteKey, notesFromIntake } from "./intake";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import { recordEndsOf } from "./note-record";
 import { roadmapForNote, seasonOver } from "./note-start";
+import type { ScheduledFailure } from "./scheduled-outcome";
 import type { FusedSource } from "./load-fusion";
 import { overviewOf, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
@@ -95,6 +96,7 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
     eyebrow: `Week of ${labels.day(weekOf(note))}`,
     planUpdated: ahead.some((week) => week.was !== null && Math.round(week.was) !== Math.round(week.total)),
     paragraphs: paragraphsOf(note.summary),
+    ...(note.warnings?.length ? { warnings: note.warnings.map((warning) => withDays(warning, labels.day)) } : {}),
     last: note.last ? lastWeekView(note.last.rows.filter((row) => isModality(row.modality)).map((row) => ({ modality: row.modality as Modality, did: row.did, planned: row.planned }))) : null,
     ahead: aheadView(ahead, labels.day),
     questions: note.questions.map((text, i) => ({ id: `q${i}`, text, answered: answered.has(`q${i}`) })),
@@ -106,6 +108,8 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
 export const firstOfNextMonth = (day: string): string => new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 1)).toISOString().slice(0, 10);
 
 export type CoachPageInput = {
+  noteFailure?: ScheduledFailure | null;
+  weekFailure?: ScheduledFailure | null;
   state: { roadmap: RoadmapState | null; shared: boolean; /** What the athlete has told the coach: the Coach view reads their runs, classes and events from it. */ intake?: Record<string, unknown> };
   /** Finished notes, newest first. */
   notes: readonly (CoachRunView & { note: StoredNote })[];
@@ -205,6 +209,9 @@ export const LAYOUT_NO_LONGER_FITS = "This week no longer fits what you told me.
  */
 function weekItem(proposal: StoredWeekProposal, basis: string | null, today: string, fits: (layout: WeekLayout) => boolean, labels: CoachLabels, context: { name?: MovementName; toldRuns: readonly ToldRun[]; conflicts: (layout: WeekLayout) => string[]; undoable?: ReadonlySet<string>; swim?: SwimPlanView; needsSwimReplan: boolean }): ThreadItem | null {
   const warnings = [...proposal.warnings, ...context.conflicts(proposal.layout).filter((line) => !proposal.warnings.includes(line))];
+  if (proposal.status === "approved" && addDaysToYmd(proposal.weekStart, 6) >= today && !fits(proposal.layout)) {
+    warnings.unshift("This week conflicts with your current restrictions. Review the remaining sessions before training.");
+  }
   const shown = (status: "open" | "accepted" | "dismissed"): ThreadItem => ({ kind: "week", id: proposal.id, week: weekLayoutView(proposal.layout, { ...proposal, warnings, toldRuns: context.toldRuns, undoable: context.undoable?.has(proposal.id) === true, today, ...(context.swim ? { swim: context.swim } : {}) }, status, labels.day, context.name) });
   const line = (text: string): ThreadItem => ({ kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text });
   if (proposal.status === "superseded") return null;
@@ -429,7 +436,14 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   if (enabled && input.swimProgression) groups.push({ at: NOW, items: [{ kind: "swim-progression", id: `swim-progression-${input.swimProgression.planId}-${input.swimProgression.week}`, progression: swimProgressionView(input.swimProgression, labels.day) }] });
   // The runs and rides of the last days that have no effort. One card whatever it holds, so that it stays in place while the athlete rates what is in it.
   if (enabled && input.efforts && input.efforts.length > 0) groups.push({ at: NOW, items: [{ kind: "effort", id: "effort", effort: effortView(input.efforts, labels.day) }] });
-  if (failed) groups.push({ at: NOW, items: [{ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) }] });
+  const currentFailure = (failure?: ScheduledFailure | null) => failure && enabled && head && !seasonOver(head, input.today)
+    && input.now.getTime() - Date.parse(failure.at) < 7 * 86_400_000 ? failure : null;
+  const missedWeek = currentFailure(input.weekFailure);
+  const missedNote = currentFailure(input.noteFailure);
+  const needsNote = weekEnds && weekEnds <= input.today && (!newest || newest.note.asOf < weekEnds)
+    && (missedNote || missedWeek?.code === "note_due");
+  if (needsNote && !writing) groups.push({ at: NOW, items: [{ kind: "notice", id: "scheduled-note", tone: "warn", text: missedNote?.code === "over_budget" ? failureText("over_budget", resumes) : "The weekly note couldn’t be written.", retryJob: "note" }] });
+  else if (failed) groups.push({ at: NOW, items: [{ kind: "notice", id: `failed-${failed.id}`, tone: "warn", text: failureText(failed.error, resumes) }] });
   else if (limitReached && enabled) groups.push({ at: NOW, items: [{ kind: "notice", id: "limit", tone: "warn", text: failureText("over_budget", resumes) }] });
   else if (overdue && !writing) groups.push({ at: NOW, items: [{ kind: "notice", id: "overdue", tone: "plain", text: NOTE_OVERDUE }] });
   const garmin = input.garmin ? garminNotice(input.garmin, input.today, labels.day, labels.time) : null;
@@ -451,6 +465,11 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const roadmap = input.state.roadmap?.roadmap;
   const planWeekLabel = canPlan && roadmap && roadmapForNote(roadmap, input.today) === roadmap ? labels.day(head.facts.start) : undefined;
   const planAgain = canPlan && ofHead.some((entry) => entry.status === "approved");
+  if (missedWeek && !needsNote && canPlan && !ofHead.some((entry) => Date.parse(entry.createdAt) >= Date.parse(missedWeek.at))) {
+    const text = missedWeek.code === "over_budget" ? `Monthly limit reached. Planning resumes ${resumes}.`
+      : missedWeek.code === "note_due" ? "The week still needs a plan." : "The weekly workouts couldn’t be planned.";
+    groups.push({ at: NOW, items: [{ kind: "notice", id: "scheduled-week", tone: "warn", text, retryJob: "week" }] });
+  }
   // The swims written again are the week's, shown in its card and accepted with it: the offer is made where the week can be laid out.
   if (canPlan && canPlanSwim && swimMoved) groups.push({ at: NOW, items: [{ kind: "swim-offer", id: SWIM_OFFER_ID, offer: swimOfferOf(swimMoved) }] });
   const thread = newestFirst(groups);

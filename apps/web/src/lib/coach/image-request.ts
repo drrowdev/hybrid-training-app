@@ -3,13 +3,14 @@ import { coachConfigForApp } from "./app-config";
 import { storedLedger, type CoachStore } from "./coach-store";
 import { CoachConfigError } from "./config";
 import { MAX_IMAGE_BYTES, readImage, sniffImage } from "./image-read";
-import { askCoach, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
+import { askUntil, type AzureConfig, type ProviderDeps } from "./provider";
 import type { ReplyStore } from "./reply-store";
 import type { Ask } from "./week-run";
 
 export type ImageRequest = { status: number; body: { kind: string; [key: string]: unknown } };
 
 export type ImageDeps = {
+  deadline?: number;
   /** The coach's state and spend for the athlete the request is for. Nothing else of theirs is read. */
   store: Pick<CoachStore, "state" | "spentInMonth">;
   replies: Pick<ReplyStore, "keepCost">;
@@ -47,6 +48,7 @@ function dayOf(deps: ImageDeps): string {
  * only thing kept is what the model cost, and the browser is told what was read. The image is held to the types and the size the app takes before anything else, and the model is asked only for an athlete who has chosen to share.
  */
 export async function imageRequest(deps: ImageDeps, upload: { bytes: Uint8Array } | null): Promise<ImageRequest> {
+  const deadline = deps.deadline ?? Date.now() + 110_000;
   const bytes = upload?.bytes ?? new Uint8Array();
   if (bytes.length > MAX_IMAGE_BYTES) {
     logImageRefused("too_large", bytes.length);
@@ -70,11 +72,11 @@ export async function imageRequest(deps: ImageDeps, upload: { bytes: Uint8Array 
 
   // What the model costs is counted as it is billed, and not from what comes back: a reading that was paid for and then refused has a cost and no result.
   let billed = 0;
-  const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
-  const ask: Ask = (call) => (deps.ask ?? askCoach)(config, call, { ledger });
+  const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
+  const ask: Ask = (call) => askUntil(deadline, deps.ask)(config, call, { ledger });
   const read = await readImage({ bytes, today: dayOf(deps), ask });
   const spent = Math.max(read.costUsd, billed);
-  if (spent > 0) await deps.replies.keepCost(spent).catch(() => undefined);
+  if (spent > 0) await deps.replies.keepCost(spent).then(() => ledger.persisted(spent), () => console.error("Coach image cost not saved"));
 
   switch (read.status) {
     case "read": return reply(200, "read", { text: read.text });

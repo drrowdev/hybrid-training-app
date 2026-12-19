@@ -22,6 +22,7 @@ export const maxDuration = 180;
  * is kept with it; only the coach's state and spend are the server's, and every call of the server's client is for this athlete. Nothing the athlete sees of their swimming is written.
  */
 export async function POST() {
+  const deadline = Date.now() + (maxDuration - 10) * 1000;
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401 });
   // A plan is written when it is accepted, and only where writing is switched on (as for the weeks): it is not asked for where it could not be accepted.
@@ -31,6 +32,7 @@ export async function POST() {
   const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
   const admin = createAdmin();
   const result = await swimPlanRequest({
+    deadline,
     store: coachStore(admin, user.id),
     replies: replyStore(own, admin, user.id),
     freshen: () => syncOwnerGarmin({ env: process.env, userId: user.id, client: garminClientFor(process.env), store: garminStore(admin, user.id) }),

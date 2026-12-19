@@ -171,7 +171,7 @@ describe("a season for an athlete the coach was not built around, Sunday after S
   it.each(Object.keys(SCENARIOS))("%s: every review is written, and the season is over on the first Sunday with no event ahead", async (name) => {
     const scenario = SCENARIOS[name]!;
     const reviews = await seasonOf(name);
-    for (const review of reviews) expect(review.outcome, `${name} ${review.day}`).toBe(review.day >= seasonOverOn(scenario) ? "stopped: season_over" : "done");
+    for (const review of reviews) expect(review.outcome, `${name} ${review.day}`).toBe(review.day > seasonOverOn(scenario) ? "nothing_new: " : "done");
     expect(reviews.at(-1)!.day > seasonOverOn(scenario)).toBe(true);
   });
 
@@ -198,12 +198,10 @@ describe("a season for an athlete the coach was not built around, Sunday after S
   });
 
   it.each(Object.keys(SCENARIOS))("%s: no week is planned above what the Sunday before had for it, since doing more than the plan is no approval to plan more", async (name) => {
-    // A told absence moves the weeks after it, so what is held to is the plan before absences are taken out of it, and the weeks as shown only where there is none.
-    const absences = SCENARIOS[name]!.told?.["unavailable"] !== undefined;
     const reviews = planned(await seasonOf(name));
     reviews.forEach((review, index) => {
       if (index === 0) return;
-      for (const kind of absences ? (["plain"] as const) : (["plain", "weeks"] as const)) {
+      for (const kind of ["plain", "weeks"] as const) {
         const before = new Map(reviews[index - 1]![kind].map((week) => [week.weekStart, week.total]));
         for (const week of review[kind]) if (before.has(week.weekStart)) expect(week.total, `${name} ${review.day} ${kind} ${week.weekStart}`).toBeLessThanOrEqual(before.get(week.weekStart)! + 5);
       }

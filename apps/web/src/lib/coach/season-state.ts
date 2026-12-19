@@ -4,6 +4,9 @@ import type { RoadmapState } from "./coach-state";
 import { weekChanges } from "./revision-reader";
 import type { PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { isCalendarDay } from "./tell";
+import { seasonOver, weekAheadStart } from "./note-start";
+import { SPORT } from "./focus";
+import { MODALITIES } from "./progression-eval";
 
 /** How many of what the coach said it changed, and what it assumed, the season keeps: the latest, so that what it said before is still in front of it without the list growing for ever. */
 const KEPT_SAYINGS = 30;
@@ -25,10 +28,29 @@ export function scopeLine(head: Revision, now: Revision): string | null {
 /** What a check of the weeks says begins with its name, as `progression/acute: `; what is said of phases that are not whole does not, and is addressed to the coach. */
 export const CHECK_REASON = /^[a-z_]+\/[a-z_]+: /;
 
-/**
- * The facts a season drawn again is held to: the events and limits as the athlete has them now, and the weeks the season was worked out from, with where the athlete started from when it carries on from weeks
- * gone by. What the athlete did lately is not read again from the day's export, which differs by a week between one day and the next, so that the weeks shown are the weeks applied.
- */
+export const isRiseWarning = (finding: string): boolean => /\/(?:[a-z_]+_ramp|acute_chronic|load_jump_from_baseline): /.test(finding);
+
+/** All new rise warnings before acceptance; on review repeat those in the weeks being shown. */
+export function riseWarnings(now: Revision, options: { before?: Revision; until?: string }): string[] {
+  return now.warnings.flatMap((finding) => {
+    if (!isRiseWarning(finding) || options.before?.warnings.includes(finding)) return [];
+    const day = finding.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+    if (options.until && (day ? day >= options.until : !finding.startsWith("audit/load_jump_from_baseline:"))) return [];
+    if (day && finding.startsWith("audit/week_ramp:") && now.warnings.some((line) => line.startsWith(`progression/total_ramp: ${day}:`))) return [];
+    let text = finding.replace(CHECK_REASON, "");
+    for (const key of MODALITIES) text = text.replace(`: ${key} `, `: ${SPORT[key]} `);
+    return [text];
+  });
+}
+
+/** A redraw keeps an active season's baseline. A successor starts with current training and future events. */
+export function seasonContext(head: Revision, today: string) {
+  const fresh = seasonOver(head, today);
+  const start = fresh ? weekAheadStart(today) : head.facts.start;
+  const events = (rows: RoadmapFacts["events"]) => fresh ? rows.filter((event) => event.date >= today && event.date >= start) : rows;
+  return { fresh, start, events, facts: (now: RoadmapFacts): RoadmapFacts => fresh ? { ...now, start, events: events(now.events) } : redrawFacts(now, head.facts) };
+}
+
 export const redrawFacts = (now: RoadmapFacts, head: RoadmapFacts): RoadmapFacts => ({
   ...now,
   // The weeks the season was worked out from, with no more classes in them than the athlete has now.

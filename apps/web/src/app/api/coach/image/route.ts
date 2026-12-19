@@ -41,6 +41,7 @@ async function bodyWithin(request: Request, limit: number): Promise<{ bytes: Uin
  * in their plan is changed: what they send is sent as any message to the coach is. The browser is told what happened, and the text when there is one.
  */
 export async function POST(request: Request) {
+  const deadline = Date.now() + (maxDuration - 10) * 1000;
   const { data: { user } } = await getAuthUser();
   if (!user) return respond({ kind: "signed_out" }, 401);
 
@@ -68,6 +69,7 @@ export async function POST(request: Request) {
   const admin = createAdmin();
   const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
   const result = await imageRequest({
+    deadline,
     store: coachStore(admin, user.id),
     replies: replyStore(own, admin, user.id),
     env: process.env,

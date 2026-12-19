@@ -3,29 +3,32 @@ import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { AheadWeekInput } from "@/components/coach/coach-view";
 import { headOf, patchRoadmap, reviseRoadmap, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
-import { noteWritable, seasonOver, weekAheadStart } from "./note-start";
+import { noteWritable } from "./note-start";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
-import { eventsFromIntake, type TrainingEvent } from "./events";
+import { eventsFromIntake, maxWeeklyMinutesFromIntake, type TrainingEvent } from "./events";
+import { avoidFromIntake, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
+import { ridingFromExport } from "./riding";
 import { contextInputFromExport } from "./export-input";
 import { commitmentsFromIntake, externalProgramsFromIntake, intakeToLedger, isExternallyProgrammed, notesFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { CoachProviderError } from "./provider";
 import { replyContextOf, replyRecordAtExport, type ReplyHistory } from "./reply-context";
-import type { Conversation } from "./conversation";
+import { withoutCoachsWords, type Conversation } from "./conversation";
+import { followUpOf, type FollowUp } from "./follow-up";
 import { numbersNotGiven } from "./weekly-note";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
 import { redrawSeason, type Redraw } from "./season-redraw";
-import { CHECK_REASON, redrawFacts, scopeLine, stateWith } from "./season-state";
+import { CHECK_REASON, riseWarnings, seasonContext, scopeLine, stateWith } from "./season-state";
 import { seedCatalog } from "./seed-catalog";
 import { catalogLines, type CatalogMovement } from "./session-parts";
 import { applyTell, compareSkeletons, isRecordTell, TellError, warningsOf, type Tell } from "./tell";
 import { parseTells, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
-import { activeInjuriesOf, injuryName, injuryReach, injuryRef, type ActiveInjury } from "./injuries";
+import { activeInjuriesOf, avoidFromInjuries, injuryName, injuryReach, injuryRef, isInjuryTell, type ActiveInjury } from "./injuries";
 import { statedPoolOf } from "./swim-facts";
 import { swimFactsBrief, swimProfileOfExport } from "./swim-profile-facts";
 import { verifySwimFacts } from "./swim-facts-tell";
@@ -99,6 +102,7 @@ function canonical(value: unknown): string {
 export const basisOf = (headId: string, intake: Row): string => `${headId}:${createHash("sha256").update(canonical(intake)).digest("hex").slice(0, 32)}`;
 
 export type Considered = {
+  healthOnly?: true;
   basis: string;
   taken: Tell[];
   refused: { tell: Tell; reason: string }[];
@@ -184,13 +188,15 @@ export function aheadOf(head: Revision, now: Revision, first: string, last: stri
   ];
 }
 
+const restriction = (tell: Tell) => tell.kind === "unavailable" || tell.kind === "avoid" || tell.kind === "session-limit" || (tell.kind === "focus" && tell.stance === "pause");
+
 /**
  * What it comes to for the season when the athlete has told the coach these things: each one is checked in code and taken or refused with a reason, the plan is worked out again from what
  * is taken, and the roadmap gets its next revision or says why it cannot. A change to the events is not one the weeks can be worked out for: the coach draws the season again, and with that
  * (`redraw`) it gets its next revision, held to the same checks, and without it the reading says it still needs one. Pure: nothing is kept. Reading and applying are the same working, so that what is
  * applied is what was shown.
  */
-export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; tells: readonly Tell[]; today: string; redraw?: Redraw }): Considered {
+export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; tells: readonly Tell[]; today: string; redraw?: Redraw; healthOnly?: boolean }): Considered {
   const { raw, intake, roadmap, today } = input;
   const externalRuns = isExternallyProgrammed(intake, "run");
   const head = headOf(roadmap.roadmap);
@@ -216,14 +222,17 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   if (taken.length === 0) return none(taken, refused);
 
   const effects = taken.flatMap((tell) => (tell.kind === "injury" ? (reachLine(injuryReach({ region: tell.region, muscles: tell.muscles }, movementCatalog())) ?? []) : []));
+  if (input.healthOnly && taken.every((tell) => isRecordTell(tell) || restriction(tell))) {
+    return { basis, taken, refused, effect: "intake", blocked: null, warnings: ["The season hasn't been updated. Review the remaining sessions."], told, revised: null, ahead: [], ...undrawn(), effects, healthOnly: true };
+  }
   // Record-only changes do not redraw the season and can be saved even if the weekly review is overdue.
   if (taken.every(isRecordTell)) return { basis, taken, refused, effect: "intake", blocked: null, warnings: [], told, revised: null, ahead: [], ...undrawn(), effects };
   const blocked = (reason: string, warnings: string[] = []): Considered => ({ basis, taken, refused, effect: "blocked", blocked: reason, warnings, told, revised: null, ahead: [], ...undrawn() });
   // A season that is a week behind is carried forward by the week's note, not by a reply: what a reply changes is then what the athlete told the coach and nothing else.
   if (noteWritable(head, today)) return blocked(WEEK_GONE_BY);
   // A season that is over has no weeks to carry forward: what is told is worked out from the weeks ahead, which start where a note would start them.
-  const over = seasonOver(head, today);
-  const options = { asOf: today, externalRuns, start: over ? weekAheadStart(today) : head.facts.start };
+  const season = seasonContext(head, today);
+  const options = { asOf: today, externalRuns, start: season.start };
   // Who sets their runs is part of what they told: a tell that gives or takes it away changes how the weeks are worked out.
   const externalRunsAfter = isExternallyProgrammed(told, "run");
   const before = skeletonOf(raw, intake, options);
@@ -239,14 +248,14 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const warnings = [...(before.ended ? [] : warningsOf(compareSkeletons(before.skeleton, after.skeleton))), ...stillSwimming(taken, raw)];
   const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn(), effects };
 
-  const change = roadmapChangeOf(after, head.id, today, { externalRuns: externalRunsAfter, facts: (facts) => toldFacts(head.facts, roadmapFactsOf(before.ended ? after : before, { externalRuns }), facts) });
+  const change = roadmapChangeOf(after, head.id, today, { externalRuns: externalRunsAfter, facts: (facts) => season.fresh ? season.facts(facts) : toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
   const patched = patchRoadmap(roadmap.roadmap, change);
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
     const now = headOf(patched.roadmap);
     // A revision that moves no week, such as an event's new name, has no weeks to show.
     const moved = weekChanges(head.skeleton, now.skeleton, after.start);
-    return { ...intakeOnly, effect: "revision", revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
+    return { ...intakeOnly, effect: "revision", warnings: [...warnings, ...riseWarnings(now, { before: head })], revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
   }
   if (patched.reason === "unchanged") return intakeOnly;
   if (patched.reason !== "needs-candidate") return blocked(NOT_HELD, warnings);
@@ -257,7 +266,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // the season was worked out from stay as they were. A season that cannot be worked out at all, as a stored one that was damaged cannot, is one that could not be redrawn.
   let drawn: ReturnType<typeof reviseRoadmap>;
   try {
-    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: redrawFacts(change.facts, head.facts), id: `${change.id}-${stableId(redraw.candidate.phases)}`, candidate: redraw.candidate, because: redraw.because });
+    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: season.facts(change.facts), id: `${change.id}-${stableId(redraw.candidate.phases)}`, candidate: redraw.candidate, because: redraw.because });
   } catch {
     return blocked(REDRAW_FAILED, warnings);
   }
@@ -269,7 +278,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
   const shown = moved[0]?.weekStart ?? after.start;
   return {
-    ...intakeOnly, effect: "revision", warnings: [...warningsOf(compareSkeletons(head.skeleton, now.skeleton)), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
+    ...intakeOnly, effect: "revision", warnings: [...(season.fresh ? [] : warningsOf(compareSkeletons(head.skeleton, now.skeleton))), ...riseWarnings(now, { before: head }), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
     reasons: redraw.candidate.tradeoffs ?? [], scope: scopeLine(head, now), digest: weeksDigest(now, shown),
   };
 }
@@ -283,7 +292,7 @@ export type ReplyRead =
    * `costUsd` is what the reading and, when the events changed, the redrawing of the season cost. `redraw` is the season as the coach drew it, when the reading holds it to be applied. `held` is why the changes
    * the words hold were not taken, when a workout they did is all that goes on: the season is a week behind, which a workout does not touch.
    */
-  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw; /** What the coach answers when they asked it something. */ says?: string; /** The numbers in that answer that are nowhere in what the coach was given. */ saysUnmatched?: string[] };
+  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; followUp?: FollowUp; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw; /** What the coach answers when they asked it something. */ says?: string; /** The numbers in that answer that are nowhere in what the coach was given. */ saysUnmatched?: string[] };
 
 /** The most of what the athlete writes that is read in one reply. */
 export { MAX_REPLY_CHARS } from "./reply-limits";
@@ -300,29 +309,29 @@ export function withProposalFeedback(prior: string | null | undefined, latest: s
  * Once a week of the season is over its note carries the season forward first, and a change is not worked out until then: the words are still read, since a workout they did changes nothing in the season.
  * Blocked changes retain their tells so the request can be saved and reviewed after the note.
  */
-export async function readReply(input: { raw: Row; state: CoachState; said: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; history?: ReplyHistory; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean; revising?: { request: string | null; changes: readonly Tell[] } }): Promise<ReplyRead> {
+export async function readReply(input: { raw: Row; state: CoachState; said: string; athleteWords?: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; history?: ReplyHistory; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean; revising?: { request: string | null; changes: readonly Tell[] } }): Promise<ReplyRead> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
   const today = exportDay(raw);
   if (!today) return { status: "stopped", reason: "no_date" };
 
-  const externalRuns = isExternallyProgrammed(state.intake, "run");
   const record = replyRecordAtExport(raw);
-  const before = skeletonOf(record, state.intake, { asOf: today, externalRuns });
-  if (!before) return { status: "stopped", reason: "no_history" };
+  const rideKmh = ridingFromExport(record, today).longRidePaceKmh;
+  const season = seasonContext(headOf(state.roadmap.roadmap), today);
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const swimSessionGoal = swimSessionGoalFromIntake(state.intake);
   const watchRules = watchRulesFromIntake(state.intake);
-  const evidence = replyContextOf(record, today, state.roadmap.roadmap, before, watchRules, input.history);
+  const evidence = replyContextOf(record, today, state.roadmap.roadmap, watchRules, input.history);
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: [], catalog: catalogLines(movementCatalog()),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: tellBrief(input.said, today, {
-      events: before.events, sessionLimits: before.sessionLimits, avoid: before.avoid, unavailable: before.unavailable,
+      events: season.events(eventsFromIntake(state.intake, rideKmh === null ? {} : { rideKmh })), sessionLimits: sessionLimitsFromIntake(state.intake, today),
+      avoid: [...avoidFromIntake(state.intake, today), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable: unavailableFromIntake(state.intake, today),
       notes: notesFromIntake(state.intake).map((note) => note.text),
-      commitments: commitmentsFromIntake(state.intake), classes: watchRules.flatMap((rule) => rule.classes), externalPrograms: externalProgramsFromIntake(state.intake), weeklyMinutes: before.availability.stated ? before.availability.weeklyMinutes : undefined,
+      commitments: commitmentsFromIntake(state.intake), classes: watchRules.flatMap((rule) => rule.classes), externalPrograms: externalProgramsFromIntake(state.intake), weeklyMinutes: maxWeeklyMinutesFromIntake(state.intake),
       ...(statedPoolOf(raw, state.intake) ? { pool: statedPoolOf(raw, state.intake)! } : {}),
       ...(swimSessionGoal ? { swimSessionGoalMetres: swimSessionGoal.metres } : {}),
       swim: swimFactsBrief(swimProfileOfExport(raw)), focus: focusFromIntake(state.intake), injuries: activeInjuriesOf(raw),
@@ -359,13 +368,16 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const review = input.reviewGoals && tells.some((tell) => tell.kind === "add-event" && tell.goal);
   // What the coach answers is held to what it was given, as a note is: its figures that are in none of it are listed for the athlete, and the coach's own earlier questions and answers are not a source.
   const saysUnmatched = read.says ? numbersNotGiven({ summary: read.says, questions: [], suggestion: null }, withoutCoachsQuestions(prepared.body)) : [];
-  return propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(saysUnmatched.length > 0 ? { saysUnmatched } : {}), ...(input.history?.conversation ? { conversation: input.history.conversation } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+  const followUp = followUpOf(read, input.athleteWords ?? input.said, input.history?.conversation?.openReports ?? []);
+  if (tells.some((tell) => tell.kind === "injury" || tell.kind === "injury-change")) followUp.symptom = true;
+  const result = await propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(saysUnmatched.length > 0 ? { saysUnmatched } : {}), ...(input.history?.conversation ? { conversation: input.history.conversation } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}), ...(followUp.symptom ? { symptom: true } : {}) });
+  return result.status === "read" && Object.keys(followUp).length ? { ...result, followUp } : result;
 }
 
 /** The payload of a reading without the coach's own earlier words: the questions it asked and what it answered, which are no more a source of a figure than the athlete's record is of what the coach said. */
 function withoutCoachsQuestions(body: string): string {
   try {
-    const payload = JSON.parse(body) as { brief?: { training?: { answering?: unknown; open?: unknown; earlier?: { coachAsked?: unknown; coachAnswered?: unknown }[] } } };
+    const payload = JSON.parse(withoutCoachsWords(body)) as { brief?: { training?: { answering?: unknown; open?: unknown; earlier?: { coachAsked?: unknown; coachAnswered?: unknown }[] } } };
     const training = payload.brief?.training;
     if (!training) return body;
     delete training.answering;
@@ -381,38 +393,57 @@ function withoutCoachsQuestions(body: string): string {
  * What changes the athlete made with a form come to, with no model reading them: the changes are given, each is checked in code as any is, and the season is drawn again by the coach when they are to its events.
  * `said` is what the athlete is shown of what they did, and the coach is given it as the reason for the change.
  */
-export async function readChanges(input: { raw: Row; state: CoachState; tells: readonly Tell[]; said: string; askRedraw?: Ask; reviewGoals?: boolean }): Promise<ReplyRead> {
+export async function readChanges(input: { raw: Row; state: CoachState; tells: readonly Tell[]; said: string; askRedraw?: Ask; reviewGoals?: boolean; conversation?: Conversation | null }): Promise<ReplyRead> {
   const { raw, state } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
   const today = exportDay(raw);
   if (!today) return { status: "stopped", reason: "no_date" };
-  if (noteWritable(headOf(state.roadmap.roadmap), today) && input.tells.some((tell) => !isRecordTell(tell))) return { status: "stopped", reason: "week_gone_by" };
+  if (noteWritable(headOf(state.roadmap.roadmap), today) && !input.tells.some(isInjuryTell) && input.tells.some((tell) => !isRecordTell(tell))) return { status: "stopped", reason: "week_gone_by" };
   const review = input.reviewGoals && input.tells.some((tell) => tell.kind === "add-event" && tell.goal);
-  return propose({ raw, state, tells: input.tells, today, said: input.said, unclear: [], did: false, costUsd: 0, ...(!review && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
+  return propose({ raw, state, tells: input.tells, today, said: input.said, unclear: [], did: false, costUsd: 0, ...(input.conversation ? { conversation: input.conversation } : {}), ...(!review && input.askRedraw ? { askRedraw: input.askRedraw } : {}) });
 }
 
 /** What the changes come to, with the season drawn again by the coach when they need it and it can be. */
-async function propose(input: { raw: Row; state: CoachState; tells: readonly Tell[]; today: string; said: string; unclear: string[]; did: boolean; costUsd: number; says?: string; saysUnmatched?: string[]; askRedraw?: Ask; conversation?: Conversation }): Promise<ReplyRead> {
+async function propose(input: { raw: Row; state: CoachState; tells: readonly Tell[]; today: string; said: string; unclear: string[]; did: boolean; costUsd: number; says?: string; saysUnmatched?: string[]; askRedraw?: Ask; conversation?: Conversation; symptom?: true }): Promise<ReplyRead> {
   const { raw, state, tells, today } = input;
   const roadmap = state.roadmap!;
   const says = input.says ? { says: input.says, ...(input.saysUnmatched ? { saysUnmatched: input.saysUnmatched } : {}) } : {};
-  const considered = consider({ raw, intake: state.intake, roadmap, tells, today });
-  if (!considered.redraw || !input.askRedraw) return { status: "read", considered, unclear: input.unclear, costUsd: input.costUsd, did: input.did, ...says };
-
-  // Whatever goes wrong in drawing the season again leaves the reading as it was: blocked, and with what the calls cost counted.
   let costUsd = input.costUsd;
+  const health = input.symptom || tells.some(isInjuryTell);
+  const record = tells.filter((tell) => isRecordTell(tell) || restriction(tell));
+  const canSeparate = health && record.some((tell) => restriction(tell) || isInjuryTell(tell));
+  const healthOnly = (reason: string): Considered => {
+    const saved = consider({ raw, intake: state.intake, roadmap, tells: record, today, healthOnly: true });
+    for (const tell of tells) if (!record.includes(tell)) saved.refused.push({ tell, reason });
+    return saved;
+  };
+  const finish = (result: Considered): ReplyRead => ({
+    status: "read", considered: canSeparate && result.effect === "blocked" ? healthOnly(result.blocked ?? REDRAW_FAILED) : result,
+    unclear: input.unclear, costUsd, did: input.did, ...says,
+  });
+  let considered: Considered;
+  try {
+    considered = consider({ raw, intake: state.intake, roadmap, tells, today });
+  } catch (error) {
+    if (!canSeparate) throw error;
+    console.warn(JSON.stringify({ event: "coach_health_rebuild_failed" }));
+    return finish(healthOnly(REDRAW_FAILED));
+  }
+  if (!considered.redraw || !input.askRedraw) return finish(considered);
+
   try {
     const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, ...(input.conversation ? { conversation: input.conversation } : {}) });
     if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
     if (redrawn.status === "redrawn") {
       const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });
-      return { status: "read", considered: drawn, unclear: input.unclear, costUsd, did: input.did, ...says, ...(drawn.effect === "revision" && drawn.digest ? { redraw: { ...redrawn.redraw, digest: drawn.digest } } : {}) };
+      if (drawn.effect === "revision" && drawn.digest) return { status: "read", considered: drawn, unclear: input.unclear, costUsd, did: input.did, ...says, redraw: { ...redrawn.redraw, digest: drawn.digest } };
+      return finish(drawn);
     }
   } catch {
     // The reading stands as it is.
   }
-  return { status: "read", considered, unclear: input.unclear, costUsd, did: input.did, ...says };
+  return finish(considered);
 }
 
 export type ReplyApply =
@@ -425,11 +456,11 @@ export type ReplyApply =
  * Works out again, from the state as it is now, what a kept reading comes to: it is applied only if it comes to what the athlete was shown. `redraw` is the season as the coach drew it for the events, when
  * the reading held one, and it is applied only if its weeks are still the weeks that were shown.
  */
-export function applyReply(input: { raw: Row; state: CoachState; tells: readonly Tell[]; basis: string; redraw?: Redraw }): ReplyApply {
+export function applyReply(input: { raw: Row; state: CoachState; tells: readonly Tell[]; basis: string; redraw?: Redraw; healthOnly?: boolean }): ReplyApply {
   const { raw, state } = input;
   const today = exportDay(raw);
   if (!state.roadmap || !today) return { status: "stale" };
-  const considered = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: input.tells, today, ...(input.redraw ? { redraw: input.redraw } : {}) });
+  const considered = consider({ raw, intake: state.intake, roadmap: state.roadmap, tells: input.tells, today, healthOnly: input.healthOnly, ...(input.redraw ? { redraw: input.redraw } : {}) });
   if (considered.basis !== input.basis || considered.refused.length > 0 || considered.taken.length !== input.tells.length) return { status: "stale" };
   if (considered.effect === "blocked") return { status: "blocked", reason: considered.blocked ?? NOT_HELD };
   if (considered.effect === "none") return { status: "stale" };

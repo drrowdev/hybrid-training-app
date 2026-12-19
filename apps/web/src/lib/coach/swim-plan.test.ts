@@ -2,13 +2,20 @@ import { describe, expect, it } from "vitest";
 import { planPrivateSwimCourse } from "@/lib/swim/course-planning";
 import { SWIM_PLAN_ID, swimPlanRows } from "./swim-plan-fixtures";
 import { fixtureCourse, storedSwimPlan } from "./swim-proposal-fixtures";
-import { proposedSwimWeek, swimPlanWeek, withSwimPlan } from "./swim-plan";
+import { activeSwimsFit, proposedSwimWeek, swimPlanWeek, withSwimPlan } from "./swim-plan";
 import { SWIM_COURSE_VERSION } from "@hta/domain";
 import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout } from "./week-layout";
 
 const WEEK = "2027-01-18";
 const rows = (over: Parameters<typeof swimPlanRows>[0] = { start: WEEK }) => swimPlanRows(over);
 const week = (export_: Record<string, unknown>, today = "2027-01-17") => swimPlanWeek(export_, WEEK, today);
+
+it("DC-SW9: an active plan is checked again against current limitations, not against historical swims", () => {
+  const raw = { ...rows(), limitations: [{ region: "shoulder_scapular", resolved_at: null }] };
+  expect(activeSwimsFit(raw, WEEK, WEEK)).toBe(false);
+  expect(activeSwimsFit(raw, WEEK, "2027-01-23")).toBe(true);
+  expect(activeSwimsFit({ ...raw, limitations: [] }, WEEK, WEEK)).toBe(true);
+});
 
 describe("the swims of a swimming plan that was proposed and not yet accepted, in a week", () => {
   const proposed = (week_: string, today: string, over: Parameters<typeof storedSwimPlan>[1] = {}) => storedSwimPlan({}, over).then((plan) => proposedSwimWeek(plan, week_, today));

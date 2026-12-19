@@ -1,7 +1,10 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { exportDay, localDate, profileTimeZone } from "./effort-facts";
+import { watchRecordEnds } from "./garmin-health";
 import { classifyActivity, isLeftOut, type GarminModality, SAME_ACTIVITY_DURATION_RATIO, SAME_SESSION_MINUTES, type WatchRule } from "./garmin-modality";
-import { sessionsInCoachSummary } from "./training-summary";
+import { fromStrava } from "./training-summary";
+import { SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
+import { watchSessionIdOf } from "./workout-id";
 
 type Row = Record<string, unknown>;
 const rowsOf = (value: unknown): Row[] => (Array.isArray(value) ? value.filter((item): item is Row => typeof item === "object" && item !== null) : []);
@@ -9,6 +12,8 @@ const text = (row: Row, key: string) => (typeof row[key] === "string" ? (row[key
 const num = (row: Row, key: string) => (typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : null);
 
 export type LoadWeek = {
+  /** Calendar padding and a failed sync are not observed weeks off. */
+  unavailable?: true;
   weekStart: string; sessions: number; minutes: number; byModality: Partial<Record<GarminModality, number>>;
 };
 
@@ -27,6 +32,13 @@ export type WatchLinks = { sessions: ReadonlySet<string>; activities: ReadonlySe
 /** How a session is named in {@link WatchLinks}: its id. */
 const sessionKey = (session: Row, index: number): string => text(session, "id") ?? `#${index}`;
 
+function historicalSessions(raw: Row): Row[] {
+  const until = Date.parse(text(raw, "exported_at") ?? "");
+  const excluded = new Set(rowsOf(raw["cardio_logs"]).filter(fromStrava).map((row) => text(row, "session_id")));
+  return rowsOf(raw["sessions"]).filter((row) => row["deleted_at"] == null && Date.parse(text(row, "completed_at") ?? "") <= until &&
+    !fromStrava(row) && !excluded.has(text(row, "id")) && Date.parse(text(row, "performed_at") ?? "") <= until);
+}
+
 /** A session of the app that is cardio of one watch sport and nothing else: the sport, and the seconds of it. */
 export type CardioOnlySession = { key: string; id: string; performedAt: string; sport: GarminModality; seconds: number };
 
@@ -44,7 +56,7 @@ export function cardioOnlySessions(raw: Record<string, unknown>): CardioOnlySess
     cardio.set(id, entry);
   }
   const out: CardioOnlySession[] = [];
-  sessionsInCoachSummary(raw).forEach((session, index) => {
+  historicalSessions(raw).forEach((session, index) => {
     const id = text(session, "id");
     const performedAt = text(session, "performed_at");
     const entry = id ? cardio.get(id) : undefined;
@@ -73,7 +85,7 @@ export function couldBeSameSession(app: GarminModality | null, watch: GarminModa
 const OVERLAP_SAME_SESSION = 0.5;
 
 /**
- * The one place an app session and a watch activity are taken to be the same session. First, an app session that starts within {@link SAME_SESSION_MINUTES} of a watch activity's start and could be it
+ * Explicit saved links are reserved first. Of the rest, an app session that starts within {@link SAME_SESSION_MINUTES} of a watch activity's start and could be it
  * ({@link couldBeSameSession}), or is not told apart by its sport and was going on for half of the shorter of the two at the same time: a lift the watch recorded under the wrong sport is the lift, and a run that
  * began after the lift ended is a run. Second, an app session of cardio only
  * whose time is only when it was logged (a workout the coach saved before the watch synced, or one logged after) and the one watch activity of the same sport on the same day that is not linked yet and whose length is within
@@ -82,8 +94,9 @@ const OVERLAP_SAME_SESSION = 0.5;
 export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchRule[]): WatchLinks {
   const timeZone = profileTimeZone(raw);
   const window = SAME_SESSION_MINUTES * 60_000;
-  const activities = rowsOf(raw["garmin_activities"]).filter((activity) => text(activity, "started_at") !== null && num(activity, "duration_s") !== null);
-  const sessions = sessionsInCoachSummary(raw);
+  const until = Date.parse(text(raw, "exported_at") ?? "");
+  const activities = rowsOf(raw["garmin_activities"]).filter((activity) => Date.parse(text(activity, "started_at") ?? "") <= until && (num(activity, "duration_s") ?? 0) > 0);
+  const sessions = historicalSessions(raw);
   const startsOf = sessions.map((session) => Date.parse(text(session, "performed_at") ?? ""));
   const linkedSessions = new Set<string>();
   const linkedActivities = new Set<Row>();
@@ -93,7 +106,8 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
   const watchStarts = activities.map((activity) => Date.parse(text(activity, "started_at")!));
   const watchKinds = activities.map((activity) => classifyActivity(text(activity, "sport") ?? "", text(activity, "started_at")!, rules, timeZone));
   const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
-  const cardioSport = new Map(cardioOnlySessions(raw).map((cardio) => [cardio.id, cardio.sport] as const));
+  const solo = cardioOnlySessions(raw);
+  const cardioSport = new Map(solo.map((cardio) => [cardio.id, cardio.sport] as const));
   const appKinds = sessions.map((session): GarminModality | null => {
     const id = text(session, "id");
     return id && hasSets.has(id) ? "strength" : (id ? cardioSport.get(id) : undefined) ?? null;
@@ -108,39 +122,63 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
     return both >= OVERLAP_SAME_SESSION * Math.min(own, theirs);
   };
   const near = (session: number, activity: number) => Math.abs(watchStarts[activity]! - startsOf[session]!) <= window && (couldBeSameSession(appKinds[session]!, watchKinds[activity]!) || together(session, activity));
-  sessions.forEach((session, index) => {
-    if (activities.some((_, at) => near(index, at))) linkedSessions.add(sessionKey(session, index));
-  });
-  activities.forEach((activity, index) => {
-    let closest = -1;
-    startsOf.forEach((start, at) => {
-      const apart = Math.abs(start - watchStarts[index]!);
-      if (near(at, index) && (closest < 0 || apart < Math.abs(startsOf[closest]! - watchStarts[index]!))) closest = at;
-    });
-    if (closest < 0) return;
+  const pair = (key: string, activity: Row) => {
+    const session = sessionByKey.get(key);
+    if (!session || linkedSessions.has(key) || linkedActivities.has(activity)) return;
+    linkedSessions.add(key);
     linkedActivities.add(activity);
-    sessionOf.set(activity, sessions[closest]!);
+    sessionOf.set(activity, session);
+  };
+  // Saved links take precedence even if another workout started closer.
+  const byId = new Map(activities.map((activity) => [String(activity["garmin_activity_id"]), activity]));
+  for (const mark of rowsOf(raw["coach_memory"])) {
+    if (mark["kind"] !== "observation" || !mark["data"] || typeof mark["data"] !== "object") continue;
+    const data = mark["data"] as Row;
+    const key = text(data, "sessionId");
+    if (!key) continue;
+    if (mark["topic"] === SWIM_RECORDED_TOPIC) {
+      const activity = byId.get(String(data["activityId"] ?? ""));
+      if (activity) pair(key, activity);
+    } else if (mark["topic"] === SAVED_TOPIC && data["watch"] && typeof data["watch"] === "object") {
+      const watch = data["watch"] as Row;
+      const at = Date.parse(text(watch, "startedAt") ?? "");
+      const activity = activities.find((_, i) => watchStarts[i] === at && watchKinds[i] === watch["modality"]);
+      if (activity) pair(key, activity);
+    }
+  }
+  const candidates: { key: string; activity: Row; apart: number; sameSport: boolean; durationGap: number }[] = [];
+  const byDay = new Map<string, Row[]>();
+  activities.forEach((activity, index) => {
+    const id = Number(activity["garmin_activity_id"]);
+    if (Number.isSafeInteger(id) && id > 0) pair(watchSessionIdOf(id), activity);
+    const day = localDate(text(activity, "started_at")!, timeZone);
+    const bucket = byDay.get(day) ?? [];
+    bucket.push(activity);
+    byDay.set(day, bucket);
+    startsOf.forEach((start, at) => {
+      if (!near(at, index)) return;
+      const minutes = num(sessions[at]!, "duration_min");
+      const durationGap = minutes === null ? Infinity : Math.abs(minutes * 60 - num(activity, "duration_s")!);
+      candidates.push({ key: sessionKey(sessions[at]!, at), activity, apart: Math.abs(start - watchStarts[index]!), sameSport: appKinds[at] === watchKinds[index], durationGap });
+    });
   });
+  candidates.sort((a, b) => Number(b.sameSport) - Number(a.sameSport) || a.apart - b.apart || a.durationGap - b.durationGap || a.key.localeCompare(b.key));
+  for (const { key, activity } of candidates) pair(key, activity);
 
   const pairs: { key: string; activity: Row; ratio: number }[] = [];
-  for (const { key, performedAt, sport, seconds: ownSeconds } of cardioOnlySessions(raw)) {
+  for (const { key, performedAt, sport, seconds: ownSeconds } of solo) {
+    if (linkedSessions.has(key)) continue;
     const day = localDate(performedAt, timeZone);
-    for (const activity of activities) {
+    for (const activity of byDay.get(day) ?? []) {
       const startedAt = text(activity, "started_at")!;
       const seconds = num(activity, "duration_s")!;
-      if (seconds <= 0 || classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone) !== sport || localDate(startedAt, timeZone) !== day) continue;
+      if (linkedActivities.has(activity) || classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone) !== sport) continue;
       const ratio = Math.max(seconds, ownSeconds) / Math.min(seconds, ownSeconds);
       if (ratio <= SAME_ACTIVITY_DURATION_RATIO) pairs.push({ key, activity, ratio });
     }
   }
   pairs.sort((a, b) => a.ratio - b.ratio);
-  for (const { key, activity } of pairs) {
-    if (linkedSessions.has(key) || linkedActivities.has(activity)) continue;
-    linkedSessions.add(key);
-    linkedActivities.add(activity);
-    const session = sessionByKey.get(key);
-    if (session) sessionOf.set(activity, session);
-  }
+  for (const { key, activity } of pairs) pair(key, activity);
   return { sessions: linkedSessions, activities: linkedActivities, sessionOf };
 }
 
@@ -161,10 +199,11 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
   const timeZone = profileTimeZone(raw);
   const out: FusedSource[] = [];
   const links = watchLinks(raw, rules);
+  const until = Date.parse(text(raw, "exported_at") ?? "");
   for (const activity of rowsOf(raw["garmin_activities"])) {
     const startedAt = text(activity, "started_at");
     const seconds = num(activity, "duration_s");
-    if (!startedAt || seconds === null) continue;
+    if (!startedAt || !(Date.parse(startedAt) <= until) || seconds === null || seconds <= 0) continue;
     const session = links.sessionOf.get(activity);
     out.push({ date: startedAt.slice(0, 10), day: localDate(startedAt, timeZone), modality: classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone), minutes: seconds / 60, activity, ...(session ? { session } : {}) });
   }
@@ -172,13 +211,14 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
   const linked = links.sessions;
   const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
   // A session of theirs with no watch activity that holds cardio of one sport and nothing else is that sport; a session with sets is strength; any other is not a kind the watch records.
-  const cardioSport = new Map(cardioOnlySessions(raw).map((cardio) => [cardio.id, cardio.sport] as const));
-  sessionsInCoachSummary(raw).forEach((session, index) => {
+  const cardioSport = new Map(cardioOnlySessions(raw).map((cardio) => [cardio.id, cardio] as const));
+  historicalSessions(raw).forEach((session, index) => {
     const performedAt = text(session, "performed_at");
     if (!performedAt || linked.has(sessionKey(session, index))) return;
     const id = text(session, "id");
-    const modality: GarminModality = hasSets.has(id) ? "strength" : (id ? cardioSport.get(id) : undefined) ?? "other";
-    out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality, minutes: num(session, "duration_min") ?? 0, session });
+    const cardio = id ? cardioSport.get(id) : undefined;
+    const modality: GarminModality = hasSets.has(id) ? "strength" : cardio?.sport ?? "other";
+    out.push({ date: performedAt.slice(0, 10), day: localDate(performedAt, timeZone), modality, minutes: num(session, "duration_min") ?? (cardio?.seconds ?? 0) / 60, session });
   });
   return out;
 }
@@ -194,7 +234,9 @@ export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?
     const weekStart = addDaysToYmd(from, index * 7);
     table.set(weekStart, { weekStart, sessions: 0, minutes: 0, byModality: {} });
   }
+  let first: string | undefined;
   for (const { day, modality, minutes, activity } of fusedSessionsWithSources(raw, rules)) {
+    if (day <= asOf && minutes > 0 && (!first || day < first)) first = day;
     const week = table.get(mondayOfYmd(day));
     if (!week || day > asOf || minutes <= 0) continue;
     if (activity && isLeftOut(text(activity, "sport") ?? "", text(activity, "started_at") ?? "", rules, timeZone)) continue;
@@ -202,13 +244,19 @@ export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?
     week.minutes += minutes;
     week.byModality[modality] = (week.byModality[modality] ?? 0) + minutes;
   }
-  return [...table.values()].map((week) => ({ ...week, minutes: Math.round(week.minutes) }));
+  const sync = rowsOf(raw["garmin_sync_state"])[0];
+  const endsOn = sync?.["last_status"] && sync["last_status"] !== "ok" ? watchRecordEnds(raw, timeZone) : null;
+  return [...table.values()].map((week) => {
+    const end = addDaysToYmd(week.weekStart, 6);
+    const unavailable = !first || end < first || (endsOn && end >= endsOn && week.sessions === 0);
+    return { ...week, minutes: Math.round(week.minutes), ...(unavailable ? { unavailable: true as const } : {}) };
+  });
 }
 
 /** The mean of the last `count` complete weeks, or null without that many weeks of history. */
 export function baselineWeekMinutes(load: readonly LoadWeek[], asOf: string, count = 3): number | null {
   const complete = load.filter((week) => addDaysToYmd(week.weekStart, 6) <= asOf);
   const recent = complete.slice(-count);
-  if (recent.length < count || recent.every((week) => week.sessions === 0)) return null;
+  if (recent.length < count || recent.some((week) => week.unavailable) || recent.every((week) => week.sessions === 0)) return null;
   return Math.round(recent.reduce((sum, week) => sum + week.minutes, 0) / count);
 }

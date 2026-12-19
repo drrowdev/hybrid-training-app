@@ -99,12 +99,14 @@ describe("putting back what the athlete applied", () => {
     expect(tables["coach_memory"]!.filter((row) => row["topic"] === "coach-undone")).toEqual([]);
   });
 
-  it("is put back all the same when it cannot be marked as undone, and the next ask finds it changed", async () => {
-    const { undoDeps, replies, store, proposalId, before } = await applied();
-    const lost = { ...undoDeps, replies: { ...replies, keepUndone: async () => { throw new Error("database is down"); } } };
-    expect(await undoRequest(lost, { proposalId })).toEqual({ status: 200, body: { kind: "undone" } });
-    expect((await store.state())!.intake).toEqual(before.intake);
-    expect(await undoRequest(undoDeps, { proposalId })).toEqual({ status: 200, body: { kind: "changed" } });
+  it("does not restore state without its undo marker and can retry", async () => {
+    const { undoDeps, store, proposalId, failing } = await applied();
+    const current = await store.state();
+    failing.add("rpc");
+    expect(await undoRequest(undoDeps, { proposalId })).toMatchObject({ status: 503 });
+    expect(await store.state()).toEqual(current);
+    failing.clear();
+    expect(await undoRequest(undoDeps, { proposalId })).toEqual({ status: 200, body: { kind: "undone" } });
   });
 
   it("is applied without a way back when how to put it back could not be kept, and says so", async () => {

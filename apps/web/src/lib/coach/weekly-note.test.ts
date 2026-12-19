@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Revision } from "./accepted-roadmap";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import type { ModalityMinutes } from "./progression-eval";
-import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "./weekly-note";
+import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief, weeklyNotePrompt } from "./weekly-note";
 import type { WeekRead } from "./week-read";
 
 const mins = (values: Partial<ModalityMinutes>): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0, ...values });
@@ -60,10 +60,12 @@ describe("the weekly note", () => {
     expect(weeklyNoteBrief({ before, head, lived, layout }).training).toMatchObject({ weekly: { layout } });
     expect(brief()).not.toHaveProperty("layout");
     expect(weeklyNoteBrief({ before, head, lived, layout: null }).training).not.toHaveProperty("weekly.layout");
-    expect(WEEKLY_NOTE_TASK).toMatch(/what was proposed/);
-    expect(WEEKLY_NOTE_TASK).toMatch(/is not blamed/);
-    expect(WEEKLY_NOTE_TASK).toMatch(/sessions lists each session on its own with its kind and minutes, the exercises and sets of a strength or HYROX session/);
-    expect(WEEKLY_NOTE_TASK).toMatch(/the distance, time moving and average heart rate of a cardio session/);
+    const { system } = weeklyNotePrompt(weeklyNoteBrief({ before, head, lived, layout }));
+    expect(weeklyNotePrompt(weeklyNoteBrief({ before, head, lived })).system).not.toContain("weekly.layout");
+    expect(system).toMatch(/what was proposed/);
+    expect(system).toMatch(/is not blamed/);
+    expect(system).toMatch(/sessions lists each session on its own with its kind and minutes, the exercises and sets of a strength or HYROX session/);
+    expect(system).toMatch(/the distance, time moving and average heart rate of a cardio session/);
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, layout }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
   });
 
@@ -92,6 +94,10 @@ describe("the weekly note", () => {
   });
 
   it("tells the coach what a verdict rests on, and asks only for decision-relevant missing information rather than gaps", () => {
+    const prompt = weeklyNotePrompt(weeklyNoteBrief({ before, head, lived }));
+    const instructions = `${prompt.system} ${prompt.task}`;
+    expect(instructions).not.toMatch(/no week rises faster|holds (?:the rise|them) to the cited limits|rise a study supports/i);
+    expect(instructions).toMatch(/warns of fast rises/i);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never call a week safe or unsafe/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never say that the athlete can or cannot do the event/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/A gap, even one marked forNextEvent, is a clue, not an instruction to ask/);
@@ -110,7 +116,7 @@ describe("the weekly note", () => {
     expect(weeklyNoteBrief({ before, head, lived, ahead }).training).toMatchObject({ weekly: { aheadOfPlan: { weeks: 3, since: "2026-11-09", modalities: ahead.modalities, basis: "measured", rule: expect.stringContaining("15%") } } });
     expect(weeklyNoteBrief({ before, head, lived, ahead: null }).training).not.toHaveProperty("weekly.aheadOfPlan");
     expect(weeklyNoteBrief({ before, head, lived }).training).not.toHaveProperty("weekly.aheadOfPlan");
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/The application does not raise the weeks ahead for it: they only fall to what the athlete can do/);
+    expect(WEEKLY_NOTE_SYSTEM).toMatch(/they stay at or below the accepted weeks/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/Unless the weeks ahead hold less of that modality for a reason the plan states/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/no verdict on how they are/);
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, ahead }))).not.toMatch(/sleep|hrv|resting|stress|readiness/i);
@@ -131,7 +137,7 @@ describe("the weekly note", () => {
     // The record's end and the best efforts share the watch's tier.
     expect(weeklyNoteBrief({ before, head, lived, progress, recordEnds: "2026-12-03" }).garmin).toMatchObject({ endsOn: "2026-12-03", progress: { bestEfforts: response.bestEfforts } });
     // What the coach is told: how it responded decides what the plan does with what they did, and more than the plan is not evidence of being ahead.
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.health\.progress\.efficiency/);
+    expect(weeklyNotePrompt(shown).system).toMatch(/brief\.health\.progress\.efficiency/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/More than the plan is what they took on and is no evidence that they are ahead/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/A modality whose efficiency has fallen is not listed/);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/ask one question about what else changed in those weeks/);
@@ -161,18 +167,21 @@ describe("the weekly note", () => {
     expect(JSON.stringify(other)).not.toEqual(JSON.stringify(shown));
     expect(JSON.stringify(weeklyNoteBrief({ before, head, lived, efforts: { ...moved, sessions: efforts.sessions } }))).toEqual(JSON.stringify(shown));
     // What the coach is told: the ratings are the athlete's own and are compared within a modality; higher beside falling efficiency is a question and not a verdict.
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/brief\.training\.weekly\.effortRatings, when present, is stated by the athlete/);
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/source \(watch, the rating they gave on their watch, or tapped, in the app\)/);
-    expect(WEEKLY_NOTE_SYSTEM).toMatch(/is the strain to ask about: say the two figures in one clause, ask one question about what changed, never say how they are/);
+    const { system } = weeklyNotePrompt(shown);
+    expect(system).toMatch(/brief\.training\.weekly\.effortRatings, when present, is stated by the athlete/);
+    expect(system).toMatch(/source \(watch, the rating they gave on their watch, or tapped, in the app\)/);
+    expect(system).toMatch(/is the strain to ask about: say the two figures in one clause, ask one question about what changed, never say how they are/);
+    expect(weeklyNotePrompt(weeklyNoteBrief({ before, head, lived })).system).not.toContain("effortRatings");
   });
 
   it("names in the instructions every part of the brief it tells the coach to read", () => {
     const efforts = { sessions: [{ date: "2027-01-12", modality: "run" as const, minutes: 48, rpe: 8, source: "tapped" as const }], byModality: [{ modality: "run" as const, recent: { sessions: 1, median: 8 }, before: { sessions: 0, median: null } }] };
     const everything = (weeklyNoteBrief({ before, head: { ...head, unavailable: [{ modality: "bike", from: "2026-12-01", until: "2026-12-14" }] }, lived, efforts, ahead: { weeks: 3, since: "2026-11-09", modalities: [{ modality: "bike", planned: 100, did: 130 }] }, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] }).training as { weekly: Record<string, unknown> }).weekly;
-    for (const key of Object.keys(everything).filter((name) => name !== "today")) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);
+    const { system: instructions } = weeklyNotePrompt({ kind: "weekly-note", training: { weekly: everything } });
+    for (const key of Object.keys(everything).filter((name) => name !== "today")) expect(instructions, key).toContain(key);
     // The figures of the ratings are named too.
-    for (const key of Object.keys(everything["effortRatings"] as Record<string, unknown>)) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);
-    for (const key of ["date", "modality", "minutes", "rpe", "source", "recent", "before", "median"]) expect(WEEKLY_NOTE_SYSTEM, key).toContain(key);
+    for (const key of Object.keys(everything["effortRatings"] as Record<string, unknown>)) expect(instructions, key).toContain(key);
+    for (const key of ["date", "modality", "minutes", "rpe", "source", "recent", "before", "median"]) expect(instructions, key).toContain(key);
   });
 
   it("reads a note as written and reports one that is not, without repairing it", () => {

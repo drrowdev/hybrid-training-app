@@ -204,13 +204,14 @@ describe("keeping what the athlete told the coach", () => {
     const coach = coachStore(fake.client, A);
     await coach.saveState({ intake: { v: 1 }, roadmap, shared: true });
     const read = (await coach.state())!;
+    fake.tables["coach_proposals"]!.push({ user_id: A, id: "p", status: "pending" });
     return { ...fake, coach, read, store: replyStore(fake.client, fake.client, A) };
   }
 
   it("keeps the intake and the season together when the state is still as it was read", async () => {
     const { store, read, coach } = await stateOf();
     const next = { roadmap: { revisions: [{ id: "r5" }, { id: "r6" }] }, assumptions: [], tradeoffs: [] } as unknown as RoadmapState;
-    expect(await store.keepTold({ intake: { v: 2 }, roadmap: next, expectedUpdatedAt: read.updatedAt! })).toBe(true);
+    expect(await store.keepTold({ proposalId: "p", intake: { v: 2 }, roadmap: next, expectedUpdatedAt: read.updatedAt! })).toBe(true);
     const after = await coach.state();
     expect(after).toMatchObject({ intake: { v: 2 }, shared: true });
     expect(after?.roadmap?.roadmap.revisions).toHaveLength(2);
@@ -218,7 +219,7 @@ describe("keeping what the athlete told the coach", () => {
 
   it("keeps only the intake, and leaves the season as it was, when the season does not change", async () => {
     const { store, read, coach } = await stateOf();
-    expect(await store.keepTold({ intake: { v: 3 }, roadmap: null, expectedUpdatedAt: read.updatedAt! })).toBe(true);
+    expect(await store.keepTold({ proposalId: "p", intake: { v: 3 }, roadmap: null, expectedUpdatedAt: read.updatedAt! })).toBe(true);
     const after = await coach.state();
     expect(after?.intake).toEqual({ v: 3 });
     expect(after?.roadmap?.roadmap.revisions).toHaveLength(1);
@@ -227,7 +228,7 @@ describe("keeping what the athlete told the coach", () => {
   it("keeps nothing when the state has changed since it was read, as when a week was carried forward in the meantime", async () => {
     const { store, read, tables } = await stateOf();
     tables["coach_state"]![0]!["updated_at"] = "2099-01-01T00:00:00.000Z";
-    expect(await store.keepTold({ intake: { v: 9 }, roadmap: null, expectedUpdatedAt: read.updatedAt! })).toBe(false);
+    expect(await store.keepTold({ proposalId: "p", intake: { v: 9 }, roadmap: null, expectedUpdatedAt: read.updatedAt! })).toBe(false);
     expect(tables["coach_state"]![0]!["intake"]).toEqual({ v: 1 });
   });
 
@@ -235,7 +236,7 @@ describe("keeping what the athlete told the coach", () => {
     const { client, tables, read } = await stateOf();
     await coachStore(client, B).saveState({ intake: { b: 1 } });
     tables["coach_state"]![1]!["updated_at"] = read.updatedAt;
-    expect(await replyStore(client, client, A).keepTold({ intake: { v: 5 }, roadmap: null, expectedUpdatedAt: read.updatedAt! })).toBe(true);
+    expect(await replyStore(client, client, A).keepTold({ proposalId: "p", intake: { v: 5 }, roadmap: null, expectedUpdatedAt: read.updatedAt! })).toBe(true);
     expect(tables["coach_state"]!.map((row) => JSON.stringify(row["intake"]))).toEqual(['{"v":5}', '{"b":1}']);
   });
 });

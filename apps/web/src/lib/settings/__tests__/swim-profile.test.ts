@@ -95,14 +95,14 @@ function client(options: { start?: SwimProfile | null; column?: boolean; failWri
   const column = options.column !== false;
   const api: ProfileClient = {
     from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => (column ? { data: { swim_profile: state.profile }, error: null } : { data: null, error: { code: "42703", message: "column profiles.swim_profile does not exist" } }) }) }),
-      update: (row) => ({ eq: async () => {
-        if (!column) return { error: { code: "42703", message: "column profiles.swim_profile does not exist" } };
-        if (options.failWrites) return { error: { message: "network" } };
+      select: () => ({ eq: () => ({ maybeSingle: async () => (column ? { data: { swim_profile: state.profile, updated_at: String(state.writes.length) }, error: null } : { data: null, error: { code: "42703", message: "column profiles.swim_profile does not exist" } }) }) }),
+      update: (row) => ({ eq: () => ({ eq: (_, version) => ({ select: async () => {
+        if (options.failWrites) return { data: null, error: { message: "network" } };
+        if (version !== String(state.writes.length)) return { data: [], error: null };
         state.writes.push(row);
         state.profile = (row["swim_profile"] as SwimProfile | null) ?? null;
-        return { error: null };
-      } }),
+        return { data: [{ id: "u" }], error: null };
+      } }) }) }),
     }),
   };
   return { api, state };
@@ -120,6 +120,16 @@ describe("keeping what the athlete holds true of their swimming", () => {
     expect(first).toMatchObject({ ok: true, changed: true, before: FULL });
     expect(state.writes).toHaveLength(1);
     expect(await writeSwimFacts(api, "u", { equipment: ["fins"] }, "2026-12-09")).toMatchObject({ ok: true, changed: false });
+    expect(state.writes).toHaveLength(1);
+  });
+
+  it("does not overwrite the winner when two profile changes read the same version", async () => {
+    const { api, state } = client({ start: FULL });
+    const results = await Promise.all([
+      writeSwimFacts(api, "u", { equipment: ["fins"] }, "2026-12-08"),
+      writeSwimFacts(api, "u", { comfortableMetres: 800 }, "2026-12-08"),
+    ]);
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
     expect(state.writes).toHaveLength(1);
   });
 

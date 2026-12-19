@@ -36,7 +36,7 @@ export type GarminActivityView = {
   /** The name of the workout it was made from, when it was made from one. */
   workout?: string;
 };
-export type GarminWeek = { weekStart: string; sessions: number; minutes: Record<GarminModality, number> };
+export type GarminWeek = { weekStart: string; unavailable?: true; sessions: number; minutes: Record<GarminModality, number> };
 export type GarminSummary = {
   asOf: string;
   /** Newest first, the last four weeks. */
@@ -130,7 +130,7 @@ export function garminSummaryFromExport(raw: Record<string, unknown>, rules?: re
   return {
     asOf,
     activities: recent,
-    weeks: load.map((week) => ({ weekStart: week.weekStart, sessions: week.sessions, minutes: { ...emptyMinutes(), ...Object.fromEntries(Object.entries(week.byModality).map(([key, value]) => [key, Math.round(value as number)])) } })),
+    weeks: load.map((week) => ({ weekStart: week.weekStart, ...(week.unavailable ? { unavailable: true as const } : {}), sessions: week.sessions, minutes: { ...emptyMinutes(), ...Object.fromEntries(Object.entries(week.byModality).map(([key, value]) => [key, Math.round(value as number)])) } })),
     baselineWeeklyMinutes: baselineWeekMinutes(load, asOf),
   };
 }

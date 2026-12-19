@@ -11,18 +11,19 @@ import { contextInputFromExport } from "./export-input";
 import { roadmapForNote, weekAheadStart } from "./note-start";
 import { intakeToLedger, isExternallyProgrammed, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { acceptedVsLived } from "./layout-lived";
-import { aheadOfPlan, describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
+import { aheadOfPlan, completeWeeks, describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
 import { fallingModalities } from "./modality-progress";
-import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief, type AnsweredChange } from "./weekly-note";
+import { numbersNotGiven, parseWeeklyNote, weeklyNoteBrief, weeklyNotePrompt, type AnsweredChange } from "./weekly-note";
 import { runDaysOf, type KeptLayout } from "./week-layout";
 import type { WatchRecord } from "./garmin-health";
 import { unseenWeekLine } from "./note-record";
 import { toldRunsOf } from "./told-runs";
 import { weekRead } from "./week-read";
+import { riseWarnings } from "./season-state";
 
 /** How many of the weeks ahead the note shows. */
 export const NOTE_WEEKS = 4;
@@ -67,26 +68,31 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const externalRuns = isExternallyProgrammed(state.intake, "run");
   const start = weekAheadStart(today);
   const athlete = athleteSkeleton(raw, state.intake, { asOf: today, start, externalRuns });
-  // No event is left to plan towards: there are no weeks to carry the season forward to, and the next event is for the athlete to tell.
-  if (athlete.ended) return { status: "stopped", reason: "season_over", detail: [] };
   const roadmap = roadmapForNote(state.roadmap.roadmap, today);
   const head = headOf(roadmap);
+  const closing = athlete.ended;
+  if (closing && roadmap.reviewedFinalHead === head.id) return { status: "nothing_new" };
   const whole = livedAgainstRoadmap(head, athlete.history, today);
   // No complete week of the plan has gone by: carrying the roadmap forward now would only drop the week the plan holds for them to start with, and there is nothing to say of it.
-  if (whole.weeks.length === 0) return { status: "nothing_new" };
+  const elapsed = completeWeeks(head, today);
+  if (elapsed.length === 0) return { status: "nothing_new" };
   // The record is whole up to the day before the day its last sync stored, which may have been part-way through that day; a week is shown only if the record covers all of it.
   const covered = input.record ? addDaysToYmd(input.record.endsOn, -1) : null;
   const account = covered === null ? whole : withoutWeeksAfter(whole, covered);
   // What they have done above the plan, week after week, which the weeks ahead do not follow of themselves: the coach is told, and may propose raising them. A modality whose response has fallen is not offered: more is not ahead.
   const falling = fallingModalities(athlete.progress);
-  const aboveThePlan = aheadOfPlan(roadmap, athlete.history, covered ?? today, falling);
+  const aboveThePlan = !closing && aheadOfPlan(roadmap, athlete.history, covered ?? today, falling);
   // What the weeks ahead start from: the weeks the record covers. The week after the last of them, which it does not, is not read as a week in which they trained little.
-  const basis = covered === null ? athlete :   athleteSkeleton(raw, state.intake, { asOf: covered, start, externalRuns });
-    const patched = patchRoadmap(roadmap,  roadmapChangeOf(basis, head.id, today, { externalRuns }));
+  const basis = covered === null || closing ? athlete : athleteSkeleton(raw, state.intake, { asOf: covered, start, externalRuns });
+  const patched = closing
+    ? { committed: true as const, roadmap: { ...roadmap, reviewedFinalHead: head.id } }
+    : patchRoadmap(roadmap, roadmapChangeOf(basis, head.id, today, { externalRuns }));
   if (!patched.committed) {
     return patched.reason === "unchanged" ? { status: "nothing_new" } : { status: "stopped", reason: "carry_forward", detail: [patched.reason, ...patched.detail] };
   }
-  const now = headOf(patched.roadmap);
+  // The closing note reads the final weeks as history, never as a fresh prescription.
+  const now = closing ? { ...head, intents: [], skeleton: { ...head.skeleton, weeks: [] } } : headOf(patched.roadmap);
+  const warnings = closing ? [] : riseWarnings(now, { until: addDaysToYmd(start, NOTE_WEEKS * 7) });
 
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
@@ -96,7 +102,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   // How their runs are set, when someone else sets them, and what they told of the runs of the next two weeks: what the coach needs to ask for a run it would plan a brick around.
   const stated = runScheduleFromIntake(state.intake);
   // The efforts the athlete rated, from their taps and their watch, as the coach reads them.
-  const efforts = effortRatingsOf(raw, input.efforts ?? [], watchRulesFromIntake(state.intake));
+  const efforts = input.efforts?.length ? effortRatingsOf(raw, input.efforts, watchRulesFromIntake(state.intake)) : athlete.progress?.ratings;
   const runs = externalRuns
     ? {
       ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}),
@@ -112,7 +118,9 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
 
   let result: CoachResult;
   try {
-    result = await ask({ system: WEEKLY_NOTE_SYSTEM, task: WEEKLY_NOTE_TASK, prepared, day: today });
+    const prompt = weeklyNotePrompt(prepared.payload.brief);
+    const task = closing ? `${prompt.task} This is the final review. Summarize what they did against the season that ended. There are no weeks ahead. Do not propose a successor or a change; return change and suggestion as null.` : prompt.task;
+    result = await ask({ system: prompt.system, task, prepared, day: today });
   } catch (error) {
     return { status: "failed", reason: "model", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
@@ -127,13 +135,16 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   });
   const lastWeek = account.weeks.at(-1);
   // A week the record does not cover is said so, in place of what they did in it.
-  const unseen = whole.weeks.filter((week) => !account.weeks.some((seen) => seen.weekStart === week.weekStart)).map((week) => unseenWeekLine(week.weekStart, input.record!.endsOn));
+  const unseen = elapsed.filter((week) => !account.weeks.some((seen) => seen.weekStart === week.weekStart)).map((week) =>
+    input.record && addDaysToYmd(week.weekStart, 6) >= input.record.endsOn
+      ? unseenWeekLine(week.weekStart, input.record.endsOn)
+      : `Week of ${week.weekStart}: training history unavailable.`);
   const note: StoredNote = {
     asOf: today, roadmap: { from: head.id, to: now.id }, lived: [...(account.weeks.length > 0 ? describeLived(account) : []), ...unseen],
     ...(input.record ? { recordEnds: input.record.endsOn } : {}),
     ...(lastWeek ? { last: { weekStart: lastWeek.weekStart, rows: MODALITIES.map((modality) => ({ modality, did: lastWeek.lived[modality], planned: lastWeek.planned[modality] })) } } : {}),
-    ahead,
-    summary: read.note.summary, questions: read.note.questions, suggestion: read.note.suggestion, ...(read.note.change ? { change: read.note.change } : {}),
+    ahead, ...(warnings.length ? { warnings } : {}),
+    summary: read.note.summary, questions: read.note.questions, suggestion: closing ? null : read.note.suggestion, ...(!closing && read.note.change ? { change: read.note.change } : {}),
     numbersNotGiven: numbersNotGiven(read.note, withoutCoachsWords(prepared.body)),
   };
   return { status: "done", note, roadmap: { ...state.roadmap, roadmap: patched.roadmap }, costUsd: result.costUsd };

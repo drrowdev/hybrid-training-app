@@ -286,6 +286,7 @@ export type NoteView = {
   /** The coach changed the plan in this note. */
   planUpdated: boolean;
   paragraphs: string[];
+  warnings?: string[];
   last: LastWeekView | null;
   ahead: AheadView | null;
   questions: { id: string; text: string; answered: boolean }[];
@@ -530,7 +531,7 @@ function doneViewOf(session: DoneSession, name?: MovementName): DoneSessionView 
 
 /** The coach's layout of a week as the card draws it: the seven days in order with their sessions and what each is, the reasons the coach gave (the layout keeps three at most, and all of them are shown), and what the conventions said. `today` is the athlete's own day, which says how far an event is. */
 export function weekLayoutView(
-  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView; why?: KeptWhy; today?: string }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
+  layout: WeekLayout, extra: { warnings: readonly string[]; unmatched: readonly string[]; lastDone?: LastDoneMap; toldRuns?: readonly ToldRun[]; done?: DoneBefore; block?: Block; undoable?: boolean; swim?: SwimPlanView; why?: KeptWhy; today?: string; written?: WeekWrittenView }, status: WeekLayoutView["status"], day: DayLabel, name?: MovementName,
 ): WeekLayoutView {
   const context = { ...(name ? { name } : {}), ...(extra.lastDone ? { lastDone: extra.lastDone } : {}), day };
   const days = WEEK_DAYS.map((entry, index): LayoutDayView => {
@@ -559,6 +560,7 @@ export function weekLayoutView(
     unmatched: [...extra.unmatched],
     status,
     ...(extra.block ? { block: blockView(extra.block, layout.weekStart, day, name) } : {}),
+    ...(extra.written && status === "accepted" ? { written: extra.written } : {}),
     ...(extra.undoable && status === "accepted" ? { undoable: true as const } : {}),
     ...(extra.swim ? { swim: extra.swim } : {}),
   };
@@ -691,7 +693,7 @@ export type ThreadItem =
   | { kind: "swim-progression"; id: string; progression: SwimProgressionView }
   | { kind: "effort"; id: string; effort: EffortView }
   | { kind: "log"; id: string; log: WorkoutLogView }
-  | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string; /** The coach's own words in answer to the athlete: shown with the coach beside them. */ coach?: true }
+  | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string; retryJob?: "note" | "week"; /** The coach's own words in answer to the athlete: shown with the coach beside them. */ coach?: true }
   | { kind: "off"; id: string };
 
 /* ─────────── the swimming plan the coach proposes ─────────── */
@@ -1155,7 +1157,7 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
     case "previewed":
     case "nothing": return { sent: true, notice: null };
     case "build_stale": return warn("This proposal can't be updated. Open the latest proposal.");
-    case "build_hours": return warn("Enter 3 to 40 hours, or leave the limit blank.");
+    case "build_hours": return warn("Enter a weekly limit between 1 minute and 40 hours, or leave it blank.");
     case "build_failed": return warn("Couldn't build the plan. Try again.");
     case "log": return { sent: true, notice: answer["already"] === true ? { tone: "plain", text: answer["status"] === "approved" ? "That workout is already saved." : "That workout is already above." } : null };
     case "stopped":

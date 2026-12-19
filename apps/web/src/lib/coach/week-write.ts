@@ -4,6 +4,7 @@ import { planForwardOnlyRewrite } from "../platform/forward-rewrite";
 import { prescriptionCarriesUserState } from "../sessions/prescription-mutations";
 import { weekToRows, type CoachProgramRow, type RecordedSession, type WeekSkip } from "./coach-program";
 import type { WatchRule } from "./garmin-modality";
+import { MODALITIES } from "./progression-eval";
 import type { Modality } from "./plan-eval";
 import type { CatalogMovement } from "./session-parts";
 import type { WeekLayout } from "./week-layout";
@@ -85,6 +86,12 @@ export function planWeekWrite(input: {
     newSessions: rows.map((row) => ({ weekIndex: row.week_index, dayIndex: row.day_index, slot: row.slot, role: row.role, programRef: row.ref })),
   });
   const insertions = [...rewrite.insertIndices.map((index) => rows[index]!), ...goneRows];
+  for (const row of rows) {
+    if (insertions.includes(row)) continue;
+    const modality = MODALITIES.find((kind) => kind === row.prescription.meta?.coachSession?.modality);
+    if (!modality) throw new Error("Missing coach session modality");
+    skipped.push({ date: row.date, title: row.title, modality, reason: "preserved" });
+  }
   const deletions = mine.filter((row) => rewrite.deleteIds.includes(row.id));
   if (insertions.length === 0 && deletions.length === 0) return { status: "nothing", skipped };
   const left = input.existing.filter((row) => !rewrite.deleteIds.includes(row.id));
@@ -157,7 +164,7 @@ export type WeekWritten = {
 };
 
 export type WeekWriteOutcome =
-  /** The writer is off, or the account cannot take a coach program: the week is accepted and nothing is written. */
+  /** The account cannot take a coach program. Leave the proposal open. */
   | { status: "off" }
   /** The athlete's confirmation is needed first: a program to replace, or sessions already planned on the days. */
   | { status: "review"; revision: string; replaces: string | null; replacesBlockId: string | null; overlaps: { date: string; title: string }[] }
@@ -178,8 +185,11 @@ export type WeekRemoveOutcome =
   | { status: "failed" };
 
 /** Writes an accepted week into the athlete's plan, with the athlete's own client. A week is written once, by the proposal it was accepted from. */
+type WeekWriteArgs = { proposalId: string; layout: WeekLayout; today: string; confirm?: WeekWriteConfirm; rules?: readonly WatchRule[]; now?: Date };
+export type WeekPreflight = Exclude<WeekWriteOutcome, { status: "written" }> | { status: "ready"; reviewed?: string };
 export type WeekWriter = {
-  write(args: { proposalId: string; layout: WeekLayout; today: string; confirm?: WeekWriteConfirm; rules?: readonly WatchRule[]; now?: Date }): Promise<WeekWriteOutcome>;
+  preflight?(args: WeekWriteArgs): Promise<WeekPreflight>;
+  write(args: WeekWriteArgs & { reviewed?: string }): Promise<WeekWriteOutcome>;
 };
 /** Takes an accepted week back out of the athlete's plan, with the athlete's own client. */
 export type WeekRemover = {

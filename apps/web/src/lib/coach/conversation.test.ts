@@ -23,6 +23,15 @@ describe("the figures a note states that the record did not give", () => {
     expect(withoutCoachsWords("{\"a\":1}")).toBe("{\"a\":1}");
     expect(withoutCoachsWords("not json")).toBe("not json");
   });
+
+  it("does not treat a number suggested in a symptom question as an athlete measurement", () => {
+    const conversation = { openReports: [{ coachAsked: ["After 45 minutes?"], clarifications: [{ text: "After 12 minutes" }] }] };
+    for (const training of [{ pastConversation: conversation }, { week: { conversation } }]) {
+      const kept = withoutCoachsWords(JSON.stringify({ brief: { training } }));
+      expect(kept).not.toContain("45");
+      expect(kept).toContain("12");
+    }
+  });
 });
 
 describe("the conversation a note carries on from", () => {

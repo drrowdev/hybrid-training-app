@@ -1,8 +1,11 @@
 import type { CoachRunView, StoredNote } from "./coach-state";
 import type { StoredReply } from "./reply-store";
+import type { OpenReport } from "./follow-up";
 
 /** What the coach said and asked before, and what the athlete answered and wrote since, as the next note is given it. */
 export type Conversation = {
+  openReports?: OpenReport[];
+  rejectedProposals?: { on: string; request: string }[];
   yourEarlierNotes: {
     writtenOn: string;
     asked: { question: string; theyAnswered: { on: string; text: string }[] }[];
@@ -50,14 +53,20 @@ export function conversationOf(notes: readonly (CoachRunView & { note: StoredNot
  */
 export function withoutCoachsWords(body: string): string {
   try {
-    const payload = JSON.parse(body) as { brief?: { training?: Record<string, { conversation?: { yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] } } | undefined> } };
-    // The note's brief holds it under `weekly` and the week's layout under `week`.
-    const earlier = payload.brief?.training?.["weekly"]?.conversation?.yourEarlierNotes ?? payload.brief?.training?.["week"]?.conversation?.yourEarlierNotes;
-    if (!Array.isArray(earlier)) return body;
-    for (const note of earlier) {
-      delete note.suggested;
-      delete note.proposed;
-      for (const asked of note.asked ?? []) delete asked.question;
+    type Given = { openReports?: { coachAsked?: unknown; ref?: string }[]; yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] };
+    const payload = JSON.parse(body) as { brief?: { training?: Record<string, Given & { conversation?: Given }> } };
+    const training = payload.brief?.training;
+    const conversations = [training?.pastConversation, ...Object.values(training ?? {}).map((part) => part?.conversation)];
+    for (const conversation of conversations) {
+      for (const report of conversation?.openReports ?? []) {
+        delete report.coachAsked;
+        delete report.ref;
+      }
+      for (const note of conversation?.yourEarlierNotes ?? []) {
+        delete note.suggested;
+        delete note.proposed;
+        for (const asked of note.asked ?? []) delete asked.question;
+      }
     }
     return JSON.stringify(payload);
   } catch {

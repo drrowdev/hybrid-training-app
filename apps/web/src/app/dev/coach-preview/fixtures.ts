@@ -15,7 +15,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 
 /** Sample data for the coach page: a made-up athlete, so every state of the page can be seen without a database. */
 
-export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "garmin", "week", "week-runs", "week-swim", "week-swim-replace", "week-block", "week-why", "week-accepted", "week-review", "swim", "swim-ask", "swim-offer", "swim-offer-kit", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "effort", "effort-one", "log", "log-saved", "answer", "answer-near", "fitness-plan", "stale-plan", "remembered-note", "removed-note", "check-in-error", "plan", "plan-swim", "settings", "today"] as const;
+export const SCENARIOS = ["ready", "arriving", "thinking", "reply", "blocked", "off", "nothing", "limit", "missed-note", "missed-week", "garmin", "week", "week-runs", "week-swim", "week-swim-replace", "week-block", "week-why", "week-accepted", "week-review", "swim", "swim-ask", "swim-offer", "swim-offer-kit", "swim-accepted", "swim-result", "swim-effort", "swim-progress", "swim-hold", "effort", "effort-one", "log", "log-saved", "answer", "answer-near", "fitness-plan", "stale-plan", "remembered-note", "removed-note", "check-in-error", "plan", "plan-swim", "settings", "today"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export const TODAY = "2026-11-24";
@@ -234,7 +234,7 @@ export const weekLayout = (held = false, swimPlan = false): WeekLayout => ({
     ],
     Wed: [{
       modality: "run", title: held ? "Run" : "Steady run", minutes: 45, intensity: "moderate",
-      ...(held ? { held: true as const } : { steps: ["10 min easy", "25 min steady, conversational", "10 min easy"] }),
+      ...(held ? { held: true as const } : { parts: [{ kind: "cardio", slug: "run-easy-z2", intensity: "z2", intervals: [{ label: "Warm-up", effort: "easy", seconds: 600 }, { label: "Conversational pace", effort: "steady", seconds: 1500 }, { label: "Cool-down", effort: "easy", seconds: 600 }] }] }),
     }],
     Thu: [{
       modality: "strength", title: "Lower body strength", minutes: 60, intensity: "hard",
@@ -276,7 +276,7 @@ export const weekLastDone: LastDoneMap = {
 const MOVEMENT_NAMES: Record<string, string> = {
   "bench-press-flat": "Bench press", "bench-press-incline": "Incline bench press", "pull-up-overhand": "Pull-up", "lateral-raise-db": "Dumbbell lateral raise", "face-pull": "Face pull",
   "back-squat-high-bar": "High-bar back squat", "hip-thrust-bb": "Barbell hip thrust", "walking-lunge-db": "Dumbbell walking lunge", "calf-raise-standing": "Standing calf raise",
-  "sled-push-heavy": "Heavy sled push", "farmer-carry-db": "Dumbbell farmer carry", "row-erg": "Rowing erg", "bike-outdoor-easy": "Outdoor Bike \u2014 Easy",
+  "sled-push-heavy": "Heavy sled push", "farmer-carry-db": "Dumbbell farmer carry", "row-erg": "Rowing erg", "bike-outdoor-easy": "Outdoor Bike \u2014 Easy", "run-easy-z2": "Easy run",
 };
 
 /** What the athlete told of the two runs someone else sets in the week of 30 November. */
@@ -324,10 +324,10 @@ export const weekReviewFixture = (): NonNullable<WeekLayoutView["review"]> => {
   const [, tuesday] = weekLayoutFixture().days;
   return { revision: "a".repeat(32), replaces: "Hybrid block", replacesBlockId: "0b1f5a76-5d4e-4a3b-8f33-2f0c1c1d5a10", overlaps: [{ date: tuesday!.date, title: "Easy swim" }] };
 };
-/** What accepting the week added to the schedule: its strength and HYROX sessions and its ride, and not the run, the swim and the mobility session, which have no exercises to run. */
+/** What accepting the week added to the schedule. */
 export const weekWrittenFixture = (): NonNullable<WeekLayoutView["written"]> => ({
-  added: [{ date: "2026-11-30", title: "Upper body strength" }, { date: "2026-12-03", title: "Lower body strength" }, { date: "2026-12-05", title: "HYROX stations" }, { date: "2026-12-06", title: "Long ride" }],
-  notAdded: [{ modality: "run", count: 1 }, { modality: "swim", count: 1 }, { modality: "mobility", count: 1 }],
+  added: [{ date: "2026-11-30", title: "Upper body strength" }, { date: "2026-12-02", title: "Steady run" }, { date: "2026-12-03", title: "Lower body strength" }, { date: "2026-12-05", title: "HYROX stations" }, { date: "2026-12-06", title: "Long ride" }],
+  notAdded: [{ modality: "swim", count: 1 }, { modality: "mobility", count: 1 }],
 });
 
 const LOG_NAMES: Record<string, string> = { ...MOVEMENT_NAMES };

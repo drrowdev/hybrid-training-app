@@ -17,6 +17,7 @@ export const maxDuration = 180;
  * the server's to read and, when a change is applied, to write.
  */
 export async function POST(request: Request) {
+  const deadline = Date.now() + (maxDuration - 10) * 1000;
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401 });
 
@@ -24,6 +25,7 @@ export async function POST(request: Request) {
   const admin = createAdmin();
   const { data: profile } = await own.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
   const result = await tellRequest({
+    deadline,
     store: coachStore(admin, user.id),
     replies: replyStore(own, admin, user.id, process.env.SUPABASE_SERVICE_ROLE_KEY),
     readExport: async () => {

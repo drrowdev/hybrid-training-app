@@ -17,7 +17,9 @@ import { stableId, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
 import { reviewRevision } from "./revision-review";
 import type { Conversation } from "./conversation";
-import { CHECK_REASON, scopeLine, stateWith } from "./season-state";
+import { CHECK_REASON, isRiseWarning, riseWarnings, scopeLine, stateWith } from "./season-state";
+import { SPORT } from "./focus";
+import { MODALITIES } from "./progression-eval";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import type { DayLabel } from "@/components/coach/coach-view";
 
@@ -36,7 +38,7 @@ export type SeasonProposal = {
 
 export type Proposed =
   | { status: "proposed"; proposal: SeasonProposal; costUsd: number }
-  /** The coach was asked and left the season as it is, or its change moves no week. */
+  /** The coach changed neither the weeks nor the direction of any phase. */
   | { status: "none"; costUsd: number }
   /** The coach proposed a change that is not allowed, with the reasons. When a check of the weeks refused it the athlete is shown that, with the reason and nothing to apply; when what the coach wrote was not whole phases they are shown nothing, as it is not about their plan. */
   | { status: "refused"; reasons: string[]; proposal?: SeasonProposal; costUsd: number }
@@ -62,13 +64,10 @@ export function reviseFromProposal(state: RoadmapState, proposal: Pick<SeasonPro
   });
 }
 
-/** The most findings of the checks a proposal shows: the ones that bear on the weeks it shows, and no more. */
+/** Additional findings beside the rise warnings. */
 const MAX_FINDINGS = 4;
 
-/**
- * What the checks found of the weeks as proposed that the season did not already have, for the weeks the athlete is shown. Working the weeks out again moves the ones after them too, and a change that
- * reaches a week months away is for the note of that week to say when it comes; a finding with no date is about the season as a whole and is shown.
- */
+/** Show new rises throughout the season, plus other findings about the immediate weeks. */
 function newFindings(head: Revision, now: Revision): string[] {
   const from = head.facts.start;
   const until = addDaysToYmd(from, NOTE_WEEKS * 7);
@@ -77,7 +76,27 @@ function newFindings(head: Revision, now: Revision): string[] {
     return !days || days.some((day) => day >= from && day < until);
   };
   // A dose left out is not a finding about the weeks; the doses a proposal carries are only those for events still to come, so none is.
-  return now.warnings.filter((warning) => !head.warnings.includes(warning) && !warning.startsWith("dose left out") && shown(warning)).slice(0, MAX_FINDINGS);
+  const other = now.warnings.filter((warning) => !isRiseWarning(warning) && !head.warnings.includes(warning) && !warning.startsWith("dose left out") && shown(warning));
+  return [...riseWarnings(now, { before: head }), ...other.slice(0, MAX_FINDINGS)];
+}
+
+/** Show the direction of a phase even when its weeks are still provisional or the minutes do not change. */
+function phaseChanges(head: Revision, now: Revision): string[] {
+  const previous = phasesFrom(head.intents, head.facts.start);
+  return now.intents.flatMap((phase) => {
+    const old = previous.find((entry) => entry.from === phase.from && entry.until === phase.until);
+    const changes: string[] = [];
+    if (old?.objective.trim() !== phase.objective.trim() || old?.role !== phase.role) changes.push(phase.objective.trim());
+    if (old?.longestSwimMetres !== phase.longestSwimMetres) changes.push(phase.longestSwimMetres === undefined ? "No swim distance set." : `Longest swim: ${phase.longestSwimMetres} m.`);
+    const priority = (keys: typeof phase.protect) => MODALITIES.filter((key) => keys?.includes(key)).map((key) => SPORT[key]).join(", ");
+    if (priority(old?.protect) !== priority(phase.protect)) changes.push(`Priority: ${priority(phase.protect) || "none"}.`);
+    for (const key of MODALITIES) {
+      const target = phase.targets[key];
+      if (old?.targets[key] !== target) changes.push(`${SPORT[key]}: ${target === undefined ? "no target" : `${target} min`}.`);
+    }
+    if (old?.longRide !== phase.longRide) changes.push(phase.longRide === undefined ? "No long ride target." : `Long ride: ${phase.longRide} min.`);
+    return changes.length ? [`${phase.from} to ${phase.until} — ${changes.join(" ")}`] : [];
+  });
 }
 
 /** The most of the checks' reasons a change that cannot be applied says, and the most of each. */
@@ -104,8 +123,8 @@ export function refusedProposal(input: { basis: string; suggestion: string; beca
   };
 }
 
-function previewOf(head: Revision, now: Revision, input: { suggestion: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[] }): PreviewRecord {
-  const ahead = aheadOf(head, now, head.facts.start, undefined, head.facts.start);
+function previewOf(head: Revision, now: Revision, input: { suggestion: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; direction: string[]; first: string | undefined }): PreviewRecord {
+  const ahead = input.first ? aheadOf(head, now, input.first, addDaysToYmd(input.first, (NOTE_WEEKS - 1) * 7), head.facts.start) : [];
   const line = (tone: "ok" | "warn", text: string) => ({ tone, text: withDays(text, input.day) });
   const scope = scopeLine(head, now);
   return {
@@ -114,6 +133,7 @@ function previewOf(head: Revision, now: Revision, input: { suggestion: string; t
       line("ok", input.suggestion),
       ...input.tradeoffs.map((text) => line("ok", text)),
       ...(scope ? [line("ok", scope)] : []),
+      ...input.direction.map((text) => line("ok", text)),
       // Without the name of the check.
       ...newFindings(head, now).map((text) => line("warn", text.replace(/^[a-z_]+\/[a-z_]+: /, ""))),
       ...(input.reviewed ?? []).map((text) => line("warn", text)),
@@ -126,7 +146,7 @@ function previewOf(head: Revision, now: Revision, input: { suggestion: string; t
 
 /**
  * Asks the coach to change the season it proposed, for the reason it gave the athlete in its note, and works out what the change comes to. The coach writes only the phases it changes and says what it
- * changed and why; the application works the weeks out, holds them to the cited bounds and the checks on the weeks, and refuses what does not pass. Nothing is kept here and nothing is changed: the
+ * changed and why; the application checks the weeks and warns of fast rises. Nothing is kept here and nothing is changed: the
  * proposal is the athlete's to accept. The roadmap is read as it is after the week's carry-forward, so the weeks previewed are the weeks the athlete would have.
  */
 export async function proposeSeason(input: { raw: Record<string, unknown>; state: CoachState; suggestion: string; athleteSaid?: string; previousProposal?: RoadmapCandidate["phases"]; ask: Ask; review?: Ask; day: DayLabel; conversation?: Conversation | null }): Promise<Proposed> {
@@ -161,16 +181,14 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
   };
   const lived = parent ? livedAgainstRoadmap(parent, built.history, today) : null;
-  const prepared = prepareModelPayload({
-    ...base,
-    brief: roadmapBrief({
-      today, facts: head.facts,
-      weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
-      sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
-      history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
-      revising: { current: phasesFrom(head.intents, head.facts.start), lived, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
-    }),
-  }, consent);
+  const evidence = roadmapBrief({
+    today, facts: head.facts,
+    weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
+    sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
+    history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
+    revising: { current: phasesFrom(head.intents, head.facts.start), lived, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
+  });
+  const prepared = prepareModelPayload({ ...base, brief: evidence }, consent);
 
   let result: CoachResult;
   try {
@@ -198,18 +216,17 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
     return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal } : {}) };
   }
   const now = headOf(revised.roadmap);
-  // A change is offered only if it moves a week the athlete is shown: one that moves only weeks beyond them is for the note of those weeks.
-  const shown = addDaysToYmd(head.facts.start, NOTE_WEEKS * 7);
   const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
-  if (!changes.some((change) => change.weekStart < shown)) return { status: "none", costUsd };
+  const direction = phaseChanges(head, now);
+  if (!changes.length && !direction.length) return { status: "none", costUsd };
 
   // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
   const reviewed = input.review
-    ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: changes.length, reading: { facts: head.facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, coachAccount: candidate.tradeoffs ?? [] } })
+    ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: changes.length, reading: { evidence, facts: head.facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
     : undefined;
 
   return {
     status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0),
-    proposal: { basis, suggestion, because, candidate, preview: previewOf(head, now, { suggestion, tradeoffs: candidate.tradeoffs ?? [], day: input.day, ...(reviewed && reviewed.lines.length > 0 ? { reviewed: reviewed.lines } : {}) }) },
+    proposal: { basis, suggestion, because, candidate, preview: previewOf(head, now, { suggestion, direction, first: changes[0]?.weekStart, tradeoffs: candidate.tradeoffs ?? [], day: input.day, ...(reviewed && reviewed.lines.length > 0 ? { reviewed: reviewed.lines } : {}) }) },
   };
 }

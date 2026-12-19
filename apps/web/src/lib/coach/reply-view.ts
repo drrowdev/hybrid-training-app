@@ -9,6 +9,7 @@ import { kitWords, levelWords, strokesWords } from "./swim-profile-facts";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
 export type PreviewRecord = {
+  healthOnly?: true;
   title: string;
   lines: PreviewView["lines"];
   blocked: string | null;
@@ -109,7 +110,7 @@ export function tellLines(tell: Tell, dayLabel: DayLabel): string[] {
     const tri = tell.eventKind === "triathlon" || tell.triathlon ? triathlonOf({ triDistance: tell.triathlon?.distance, swimM: tell.triathlon?.swimM, bikeKm: tell.triathlon?.bikeKm, runKm: tell.triathlon?.runKm }, tell.name) : undefined;
     return [tellLine(tell, dayLabel), ...(tri ? [`${TRI_LABEL[tri.distance]}: ${courseText(tri)}`] : [])];
   }
-  return tell.kind === "runs" ? tell.runs.map((run) => `Run ${day(run.date)}: ${run.text}`) : [tellLine(tell, dayLabel)];
+  return tell.kind === "runs" ? tell.runs.map((run) => `Run ${run.movedFrom ? `${day(run.movedFrom)} → ` : ""}${day(run.date)}: ${run.text}`) : [tellLine(tell, dayLabel)];
 }
 
 /** The one week that changes most of the weeks ahead, as a label and its minutes before and after: of the next block, since a week beyond it is not given in minutes. */
@@ -133,7 +134,7 @@ export function readingLines(considered: Considered, unclear: readonly string[],
     ...(considered.scope ? [{ tone: "ok" as const, text: dated(considered.scope) }] : []),
     ...considered.refused.map(({ tell, reason }) => ({ tone: "warn" as const, text: `${tellLine(tell, day)}: ${dated(reason)}` })),
     ...unclear.map((text) => ({ tone: "ask" as const, text: dated(text) })),
-    ...considered.warnings.map((text) => ({ tone: "warn" as const, text })),
+    ...considered.warnings.map((text) => ({ tone: "warn" as const, text: dated(text) })),
   ];
 }
 
@@ -146,7 +147,8 @@ export function previewRecordOf(considered: Considered, unclear: readonly string
   const onlyInjuries = considered.taken.length > 0 && considered.taken.every(isInjuryTell);
   const onlyHealth = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "no-restrictions");
   return {
-    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlySwimming ? "Swimming" : onlyInjuries ? "Injury" : onlyHealth ? "Health" : "Plan change",
+    ...(considered.healthOnly ? { healthOnly: true } : {}),
+    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlySwimming ? "Swimming" : onlyInjuries ? "Injury" : onlyHealth || considered.healthOnly ? "Health" : "Plan change",
     lines: readingLines(considered, unclear, day),
     blocked: considered.blocked,
     ahead: considered.ahead.length > 0 ? considered.ahead : null,

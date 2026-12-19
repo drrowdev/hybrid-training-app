@@ -19,6 +19,28 @@ const state = (over: Partial<CoachState> = {}): CoachState => ({ intake: {}, roa
 const storeOf = (kept: CoachState | null) => ({ state: vi.fn(async () => kept) }) as unknown as CoachStore;
 
 describe("writing a note on request", () => {
+  it("keeps a retryable failure without calling the model when setup used the route budget", async () => {
+    const { client } = fakeClient();
+    const store = coachStore(client, "user-a");
+    await store.saveState({ intake, roadmap, shared: true });
+    const ask = vi.fn();
+    const readExport = async () => ({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) });
+    expect((await writeNoteRequest({ store, readExport, env, ask, deadline: Date.now() - 1 })).body).toEqual({ kind: "failed", code: "timeout" });
+    expect(ask).not.toHaveBeenCalled();
+    expect(await store.latest()).toMatchObject({ status: "failed", error: "timeout", costUsd: 0 });
+  });
+
+  it("does not sync or ask again after the closing note is kept", async () => {
+    const store = coachStore(fakeClient().client, "user-a");
+    await store.saveState({ intake, roadmap, shared: true });
+    const readExport = vi.fn(async () => ({ ok: true as const, payload: syntheticExport({ asOf: "2027-06-06" }) }));
+    const ask = vi.fn<NonNullable<NoteRequestDeps["ask"]>>(async (_config, call) => ({ text: JSON.stringify({ summary: "Review.", questions: [], suggestion: null, change: "Start over." }), costUsd: 0, inputTokens: 1, outputTokens: 1, requestId: null, manifest: call.prepared.manifest }));
+    const deps = { store, readExport, env, ask };
+    expect((await writeNoteRequest(deps)).body).toMatchObject({ kind: "written" });
+    expect((await writeNoteRequest(deps)).body).toEqual({ kind: "nothing_new" });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(readExport).toHaveBeenCalledTimes(1);
+  });
   it("says there is no coach, and reads and asks nothing, when the athlete has none", async () => {
     const readExport = vi.fn();
     const ask = vi.fn();
@@ -417,7 +439,7 @@ describe("a change the coach proposes in its note", () => {
     expect(on.calls[2]!.config).toMatchObject({ deployment: "gpt-6-3-astra", maxOutputTokens: 8_000, maxRetries: 0 });
     expect(on.calls[2]!.config.timeoutMs).toBeLessThanOrEqual(120_000);
     const [row] = on.tables["coach_proposals"]!;
-    expect(JSON.stringify((row!["items"] as { preview: unknown }[])[0]!.preview)).toContain("nothing you said or did argues for it");
+    expect((row!["items"] as { preview: { lines: unknown[] } }[])[0]!.preview.lines).toContainEqual({ tone: "warn", text: expect.stringContaining("strength is cut by half") });
     for (const flag of [undefined, "0", "true", ""]) {
       const off = await setup();
       await writeNoteRequest({ ...off.deps, env: { ...env, ...(flag !== undefined ? { COACH_REVIEW: flag } : {}) } });

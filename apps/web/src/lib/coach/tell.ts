@@ -148,7 +148,7 @@ export const isCalendarDay = (value: string): boolean => {
   const at = Date.parse(`${value}T00:00:00Z`);
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === value;
 };
-export const WEEKLY_HOURS_RANGE = { min: 3, max: 40 } as const;
+export const WEEKLY_HOURS_RANGE = { min: 1 / 60, max: 40 } as const;
 export const EVENT_NAME_MAX = 80;
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
@@ -187,8 +187,6 @@ const withEventId = (event: Row): Row => {
 export const MAX_ABSENCE_DAYS = 180;
 /** The longest a stance is held to an end date: a convention with no source. After it the sport is the coach's to decide again, and a longer wish is said again when it nears. */
 export const MAX_STANCE_DAYS = 366;
-/** A stop of all training longer than this is the four weeks the plan reads a week against, and changes where it starts from: what the athlete can do now is what to say. */
-export const MAX_TOTAL_STOP_DAYS = 28;
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const MODALITY_LIST: readonly Modality[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
 
@@ -319,7 +317,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       return tell.level === "none" ? rest : { ...rest, buildTo: tell.level, buildToOn: today };
     });
   } else if (tell.kind === "weekly-hours") {
-    if (!Number.isFinite(tell.hours) || tell.hours < WEEKLY_HOURS_RANGE.min || tell.hours > WEEKLY_HOURS_RANGE.max) throw new TellError(`Hours a week are between ${WEEKLY_HOURS_RANGE.min} and ${WEEKLY_HOURS_RANGE.max}.`);
+    if (!Number.isFinite(tell.hours) || tell.hours < WEEKLY_HOURS_RANGE.min || tell.hours > WEEKLY_HOURS_RANGE.max) throw new TellError(`Weekly time must be between 1 minute and ${WEEKLY_HOURS_RANGE.max} hours.`);
     next["availability"] = { ...(isRow(next["availability"]) ? next["availability"] : {}), maxWeeklyMinutes: Math.round(tell.hours * 60), ...stamp };
   } else if (tell.kind === "clear-weekly-hours") {
     const availability = isRow(next["availability"]) ? next["availability"] : {};
@@ -358,7 +356,6 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     } else {
       if (tell.until < today) throw new TellError(`${tell.until} has passed.`);
       if (addDays(tell.from, MAX_ABSENCE_DAYS) < tell.until) throw new TellError(`An absence is at most ${MAX_ABSENCE_DAYS} days.`);
-      if (tell.modality === undefined && addDays(tell.from, MAX_TOTAL_STOP_DAYS) < tell.until) throw new TellError(`A stop of all training is at most ${MAX_TOTAL_STOP_DAYS} days. For longer, say what you can do.`);
       next["unavailable"] = [...held.filter((entry) => !overlaps(entry)), { ...(tell.modality !== undefined ? { modality: tell.modality } : {}), from: tell.from, until: tell.until, ...stamp }];
     }
   } else if (tell.kind === "session-limit" || tell.kind === "clear-limit") {
@@ -442,17 +439,24 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     if (tell.runs.length < 1 || tell.runs.length > TOLD_RUNS_MAX) throw new TellError(`Runs are told between 1 and ${TOLD_RUNS_MAX} at a time.`);
     const [first, last] = [addDays(today, -TOLD_RUN_DAYS_BACK), addDays(today, TOLD_RUN_DAYS_AHEAD)];
     // A day told twice in one telling is the last of them, as a day told again later is.
-    const told = new Map<string, string>();
+    const previous = toldRunsOf(next);
+    const moved = new Set<string>();
+    const told = new Map<string, ToldRun>();
     for (const run of tell.runs) {
       const text = run.text.trim();
       if (!isCalendarDay(run.date)) throw new TellError(`${run.date} is not a day, as YYYY-MM-DD.`);
       if (run.date < first || run.date > last) throw new TellError(`A run can be told for ${first} to ${last}, and ${run.date} is not in them.`);
       if (text === "" || text.length > TOLD_RUN_TEXT_MAX) throw new TellError(`The run on ${run.date} is told in 1 to ${TOLD_RUN_TEXT_MAX} characters.`);
-      told.set(run.date, text);
+      if (run.movedFrom !== undefined) {
+        if (!isCalendarDay(run.movedFrom) || run.movedFrom < first || run.movedFrom > last || run.movedFrom === run.date || moved.has(run.movedFrom)) throw new TellError("Give the previous date of each moved run once.");
+        moved.add(run.movedFrom);
+      }
+      const movedFrom = previous.find((entry) => entry.date === (run.movedFrom ?? run.date))?.movedFrom ?? run.movedFrom;
+      told.set(run.date, { date: run.date, text, ...(movedFrom && movedFrom !== run.date ? { movedFrom } : {}) });
     }
     const oldest = addDays(today, -TOLD_RUN_KEEP_DAYS);
-    next["toldRuns"] = [...toldRunsOf(next).filter((run) => run.date >= oldest && !told.has(run.date)), ...[...told].map(([date, text]) => ({ date, text }))]
-      .sort((a, b) => a.date.localeCompare(b.date)).map((run) => ({ date: run.date, text: run.text, provenance: "reported" }));
+    next["toldRuns"] = [...previous.filter((run) => run.date >= oldest && !told.has(run.date) && !moved.has(run.date)), ...told.values()]
+      .sort((a, b) => a.date.localeCompare(b.date)).map((run) => ({ ...run, provenance: "reported" }));
   } else if (tell.kind === "run-schedule") {
     if (tell.days.length < 1) throw new TellError("Say which days you run. To take them away, remove them.");
     const listed = tell.days.map((entry) => entry.day);

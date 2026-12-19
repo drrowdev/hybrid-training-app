@@ -1,7 +1,7 @@
 import { addDaysISO } from "@hta/domain";
 import { describe, expect, it } from "vitest";
 import { withAbsences } from "./absences";
-import { acceptCandidate, headOf, overwritePhases, patchRoadmap, phasesFrom, reviseRoadmap, startFromCandidateOrBaseline, withStops, type AcceptContext, type AcceptedRoadmap, type RoadmapChange } from "./accepted-roadmap";
+import { acceptCandidate, headOf, overwritePhases, patchRoadmap, phasesFrom, reviseRoadmap, startFromCandidateOrBaseline, type AcceptContext, type AcceptedRoadmap, type RoadmapChange } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
 import type { TrainingEvent } from "./events";
 import { syntheticExport } from "./synthetic-athlete";
@@ -223,9 +223,9 @@ describe("what the season reaches against what the coach asked and what the even
     for (const week of whole.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(week.minutes.bike);
     expect(usual.longRideShare).toBeUndefined();
     expect(whole.longRideShare).toBe(1);
-    const away = withAbsences(whole, [{ modality: "swim", from: "2027-05-17", until: "2027-05-30" }], FACTS.recent, FACTS.held);
+    const away = withAbsences(whole, [{ modality: "swim", from: "2027-05-17", until: "2027-05-30" }]);
     expect(away.longRideShare).toBe(1);
-    const half = withAbsences(whole, [{ modality: "bike", from: "2027-06-07", until: "2027-06-10" }], FACTS.recent, FACTS.held);
+    const half = withAbsences(whole, [{ modality: "bike", from: "2027-06-07", until: "2027-06-10" }]);
     for (const week of half.weeks) expect(week.longRide ?? 0).toBeLessThanOrEqual(week.minutes.bike);
   });
   it("claims nothing was asked of a plan code built itself, and gives the length of the event with where the figure comes from", () => {
@@ -471,10 +471,10 @@ describe("a candidate that is not a plan is refused whole, and what it says of i
     expect(warned({ id: "no-taper", phases }, { at: "2027-01-10", facts, baseline: buildSkeleton({ start, events, recent, maxWeeklyMinutes: 330 }), statedWeeklyMinutes: 330 })).toMatch(/audit\/race_week_not_reduced/);
   });
 
-  it("holds an easier week to no more than the week before it, says so, and so a taper proposed as heavy as the building is no taper, and warned of", () => {
+  it("DC-K4: warns of a heavy taper without cutting a sport just for its phase label", () => {
     const heavy = candidate();
     heavy.phases = heavy.phases.map((entry) => (entry.role === "taper" ? { ...entry, targets: { strength: 999, run: 999, hyrox: 999, swim: 999, bike: 999 } } : entry));
-    expect(reconcileCandidate(heavy, FACTS).reconciled.filter((entry) => entry.because === "easier").length).toBeGreaterThan(0);
+    expect(reconcileCandidate(heavy, FACTS).reconciled.filter((entry) => entry.because === "easier")).toEqual([]);
     expect(accepted(acceptCandidate(heavy, context())).warnings.join(" ")).toMatch(/audit\/no_taper/);
   });
   it("falls back to the skeleton code builds, and keeps why the candidate was refused", () => {
@@ -1255,6 +1255,35 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
 });
 
 describe("a stop in the middle of a roadmap", () => {
+  it("DC-K4: an unrelated absence neither hides a rise nor changes any running week", () => {
+    const facts: RoadmapFacts = { start: "2027-01-18", events: [{ date: "2027-02-07", kind: "run", priority: "B" }], recent: Array.from({ length: 12 }, () => ({ run: 100 })) };
+    const plan = { id: "running", phases: [phase("build", facts.start, "2027-02-07", { run: 280 })] };
+    const unavailable = [{ modality: "swim" as const, from: facts.start, until: facts.start }];
+    const original = accepted(acceptCandidate(plan, context({ unavailable }, facts))).roadmap;
+    const head = headOf(original);
+    expect(head.skeleton.weeks.map((week) => week.minutes.run)).toEqual([160, 220, 280]);
+    expect(head.warnings.some((line) => line.includes("run_ramp") && line.includes(facts.start))).toBe(true);
+    // A legacy return could have been lower than its undated plan. Do not restore it silently.
+    const legacy = structuredClone(original);
+    const second = headOf(legacy).skeleton.weeks[1]!;
+    second.minutes = { ...second.minutes, run: 110 };
+    second.total = second.effort = 110;
+    expect(headOf(legacy).plain.weeks[1]!.minutes.run).toBe(220);
+    const next = patchRoadmap(legacy, { base: head.id, id: "next", at: "2027-01-25", facts: { ...facts, start: "2027-01-25", recent: [...facts.recent, { run: 160 }] }, unavailable: [] });
+    if (!next.committed) throw new Error(next.reason);
+    expect(headOf(next.roadmap).skeleton.weeks[0]!.minutes.run).toBe(110);
+  });
+
+  it("keeps the accepted deload after a missed week and deducts partial stops only once", () => {
+    const facts: RoadmapFacts = { start: "2027-01-18", events: [{ date: "2027-02-14", kind: "run", priority: "B" }], recent: Array.from({ length: 12 }, () => ({ run: 150 })) };
+    const plan = { id: "ease", phases: [phase("build", facts.start, "2027-01-24", { run: 150 }), phase("deload", "2027-01-25", "2027-01-31", { run: 110 }), phase("build", "2027-02-01", "2027-02-14", { run: 160 })] };
+    for (const unavailable of [[], [{ from: "2027-02-01", until: "2027-02-02" }]]) {
+      const original = accepted(acceptCandidate(plan, context({ unavailable }, facts))).roadmap;
+      const next = patchRoadmap(original, { base: "r1", id: "return", at: "2027-01-25", facts: { ...facts, start: "2027-01-25", recent: [...facts.recent, { run: 0 }] }, unavailable });
+      if (!next.committed) throw new Error(next.reason);
+      expect(headOf(next.roadmap).skeleton.weeks.map((week) => week.minutes.run)).toEqual([110, unavailable.length ? 95 : 135, 160]);
+    }
+  });
   type Written = { candidate: RoadmapCandidate; facts: RoadmapFacts };
   /** The weeks of a candidate with the athlete unable to do one kind of training for a stretch, over every start and a few lengths, and how many of those fail the checks when a rise fails from `riseFail`. */
   const refused = ({ candidate: written, facts }: Written, riseFail: number): number => {
@@ -1264,8 +1293,12 @@ describe("a stop in the middle of a roadmap", () => {
       for (let from = 0; from < 14; from++) {
         for (const length of [3, 5, 7]) {
           const unavailable = [{ modality, from: addDaysISO(facts.start, from * 7), until: addDaysISO(facts.start, from * 7 + length * 7 - 1) }];
-          const skeleton = withStops(plain, unavailable, facts);
-          if (skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, riseFail, held: facts.held ?? {} }).some((finding) => finding.level === "fail")) failing++;
+          const skeleton = withAbsences(plain, unavailable);
+          if (riseFail === RISE_WARNS_ONLY) {
+            const result = acceptCandidate(written, { at: facts.start, baseline: plain, facts, unavailable });
+            if (!result.accepted) throw new Error(result.reasons.join("; "));
+            expect(headOf(result.roadmap).skeleton.weeks).toEqual(skeleton.weeks);
+          } else if (skeletonFindings(skeleton, facts.events, facts.recent, facts.start, { unavailable, riseFail, held: facts.held ?? {} }).some((finding) => finding.level === "fail")) failing++;
         }
       }
     }

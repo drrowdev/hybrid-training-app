@@ -126,11 +126,17 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(ask).not.toHaveBeenCalled();
   });
 
-  it("stops, and does not ask the model, once the last event is over: there are no weeks to carry the season forward to", async () => {
-    const ask = asking();
-    // The 300 km ride is on Saturday 4 September: the Sunday after it, and any day since, the weeks ahead have no event in them.
-    for (const day of ["2027-09-05", "2027-09-12", "2028-02-06"]) expect(await week(day, ask), day).toEqual({ status: "stopped", reason: "season_over", detail: [] });
-    expect(ask).not.toHaveBeenCalled();
+  it("reviews the last event once without inventing a successor or offering another plan", async () => {
+    const ask = asking(note({ change: "Build again.", suggestion: "Plan a race." }));
+    const before = state();
+    const result = await week("2027-09-05", ask, before);
+    if (result.status !== "done") throw new Error(result.status);
+    expect(result.note).toMatchObject({ ahead: [], suggestion: null, last: { weekStart: "2027-08-30" } });
+    expect(result.note.change).toBeUndefined();
+    expect(result.roadmap.roadmap.revisions).toEqual(before.roadmap!.roadmap.revisions);
+    expect(JSON.parse(ask.mock.calls[0]![0].prepared.body).brief.training.weekly).toMatchObject({ ahead: [], read: { nextWeek: null }, season: { phases: [] } });
+    for (const day of ["2027-09-12", "2028-02-06"]) expect(await week(day, ask, { ...before, roadmap: result.roadmap })).toEqual({ status: "nothing_new" });
+    expect(ask).toHaveBeenCalledTimes(1);
     // Until then there is an event ahead, and the note is carried forward or refused as it always was.
     expect(await week("2027-09-03", asking())).not.toMatchObject({ reason: "season_over" });
   });
@@ -199,6 +205,7 @@ describe("the weekly note: the week is carried forward by the application and th
     const ask = asking();
     await writeWeekNote({ raw, state: state(), ask, efforts: [tapped("5", 9, "2027-01-08"), tapped("6", null, "2027-01-10")] });
     const weekly = (JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: Record<string, unknown> } } }).brief.training.weekly;
+    expect(ask.mock.calls[0]![0].system).toContain("weekly.effortRatings");
     expect(weekly["effortRatings"]).toEqual({
       basis: "stated",
       sessions: [{ date: "2027-01-08", modality: "run", minutes: 50, rpe: 9, source: "tapped" }, { date: "2027-01-13", modality: "run", minutes: 40, rpe: 7, source: "watch" }],
@@ -206,6 +213,8 @@ describe("the weekly note: the week is carried forward by the application and th
     });
     const none = asking();
     await week(SECOND, none);
+    expect(none.mock.calls[0]![0].system).not.toContain("weekly.effortRatings");
+    expect(none.mock.calls[0]![0].task).toBe(ask.mock.calls[0]![0].task);
     expect((JSON.parse(none.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: Record<string, unknown> } } }).brief.training.weekly).not.toHaveProperty("effortRatings");
   });
 });
@@ -278,6 +287,18 @@ describe("the weekly note when the watch's record ends before the week does", ()
   const done = (result: Awaited<ReturnType<typeof run>>) => { if (result.status !== "done") throw new Error(`expected a note, got ${JSON.stringify(result)}`); return result; };
   /** What the first of the weeks ahead holds of one kind of training. */
   const firstAhead = (result: ReturnType<typeof done>, key: "run" | "strength") => headOf(result.roadmap.roadmap).skeleton.weeks[0]!.minutes[key];
+
+  it("still carries the week forward when every day of it is missing after a failed sync", async () => {
+    const old = syntheticExport({ asOf: FIRST });
+    const raw = { ...old, exported_at: `${SECOND}T18:00:00Z`, garmin_sync_state: [{ last_status: "unavailable" }],
+      garmin_activities: (old["garmin_activities"] as object[]).map((activity) => ({ ...activity, fetched_at: "2027-01-18T01:00:00Z" })) };
+    const ask = asking();
+    const result = done(await run(raw, ask, { endsOn: "2027-01-18" }));
+    expect(brief(ask).training.weekly.lived).toEqual([]);
+    expect(result.note.last).toBeUndefined();
+    expect(result.note.lived).toHaveLength(1);
+    expect(headOf(result.roadmap.roadmap).facts.start).toBe("2027-01-25");
+  });
 
   it("does not read a week the record does not show as a week of doing little: the weeks ahead are carried forward from the last week it does cover", async () => {
     // The athlete's running stops on the 19th. With the record complete that is what they did, and the weeks ahead follow it; with a record that ends on the 19th it is only where the record ends.

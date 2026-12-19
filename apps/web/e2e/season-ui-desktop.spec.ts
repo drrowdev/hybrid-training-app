@@ -129,10 +129,12 @@ test.describe("@desktop season page", () => {
     await page.goto(PREVIEW);
     await until(() => details(page).getByRole("button", { name: "Add weekly time" }).click(), () => expect(details(page).getByRole("form", { name: "Weekly time" })).toBeVisible({ timeout: 1_000 }));
     const form = details(page).getByRole("form", { name: "Weekly time" });
-    for (const hours of ["2", "41", ""]) {
+    for (const hours of ["0", "0.01", "41", ""]) {
       await form.getByLabel("Hours a week").fill(hours);
       await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
     }
+    await form.getByLabel("Hours a week").fill("2");
+    await expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
     await form.getByLabel("Hours a week").fill("8.5");
     await form.getByRole("button", { name: "Save" }).click();
     expect(await sentBy(page)).toEqual([{ kind: "weekly-hours", hours: 8.5 }]);

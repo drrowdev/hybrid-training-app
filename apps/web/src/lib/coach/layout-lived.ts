@@ -6,7 +6,8 @@ import type { GarminModality } from "./garmin-modality";
 import type { FusedSession, FusedSource } from "./load-fusion";
 import { DAYS, type Day, type Intensity, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
-import { acceptedLayoutOf, type WeekLayout } from "./week-layout";
+import { acceptedLayoutOf, type KeptLayout, type WeekLayout } from "./week-layout";
+import { localDate, profileTimeZone } from "./effort-facts";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -179,6 +180,8 @@ export function remainingPlan(plan: Partial<Record<Modality, number>>, soFar: re
  * proposed and what happened, and nothing of why: what they did differently is read as what happened. The days after `asOf` are not lived yet and are left out, and so is a day with neither.
  */
 export type LayoutVsLived = {
+  scheduling?: KeptLayout["scheduling"];
+  calendar?: { date: string; modality: Modality; minutes?: number; status: string; fromLayout?: boolean }[];
   weekStart: string;
   days: DayVsLived[];
   week: Partial<Record<Modality, { layout: number; did: number }>>;
@@ -215,7 +218,35 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
 }
 
 /** The accepted layout of a week against what they did, taking the layout as every reader does (`acceptedLayoutOf`); nothing when none was accepted for the week. */
-export function acceptedVsLived(kept: readonly { status: string; weekStart: string; layout: WeekLayout }[], weekStart: string, sessions: readonly FusedSource[], asOf: string, raw?: Row): LayoutVsLived | null {
+export function acceptedVsLived(kept: readonly KeptLayout[], weekStart: string, sessions: readonly FusedSource[], asOf: string, raw?: Row): LayoutVsLived | null {
   const accepted = acceptedLayoutOf(kept, weekStart);
-  return accepted ? layoutVsLived(accepted.layout, sessions, asOf, raw) : null;
+  if (!accepted) return null;
+  const review = layoutVsLived(accepted.layout, sessions, asOf, raw);
+  if (!review) return null;
+  if (accepted.scheduling) review.scheduling = accepted.scheduling;
+  if (!raw || !Array.isArray(raw["planned_sessions"]) || !Array.isArray(raw["training_blocks"])) return review;
+  const end = addDaysToYmd(weekStart, 6);
+  const zone = profileTimeZone(raw);
+  const blocks = new Map(rowsOf(raw["training_blocks"]).filter((block) => block["deleted_at"] == null).map((block) => [text(block, "id"), text(block, "started_on")]));
+  const calendar: NonNullable<LayoutVsLived["calendar"]> = [];
+  for (const row of rowsOf(raw["planned_sessions"])) {
+    const start = blocks.get(text(row, "block_id"));
+    const prescription = row["prescription"];
+    const meta = isRow(prescription) ? prescription["meta"] : null;
+    const coach = isRow(meta) ? meta["coachSession"] : null;
+    if (!start || !isRow(coach) || coach["recorded"] === true) continue;
+    const modality = MODALITIES.find((kind) => kind === coach["modality"]);
+    const planned = text(row, "planned_at");
+    const date = planned ? localDate(planned, zone) : addDaysToYmd(mondayOfYmd(start), count(row, "week_index") * 7 + count(row, "day_index"));
+    const fromLayout = !!accepted.id && coach["proposalId"] === accepted.id;
+    if (!modality || (!fromLayout && (date < weekStart || date > end))) continue;
+    calendar.push({ date, modality, fromLayout, ...(count(coach, "minutes") > 0 ? { minutes: count(coach, "minutes") } : {}),
+      status: row["skipped_at"] ? "skipped" : row["completed_session_id"] ? "completed" : "scheduled" });
+  }
+  for (const swim of rowsOf(raw["swim_workouts"])) {
+    const date = text(swim, "scheduled_date");
+    if (date && date >= weekStart && date <= end) calendar.push({ date, modality: "swim", status: text(swim, "status") ?? "unknown" });
+  }
+  review.calendar = calendar.sort((a, b) => a.date.localeCompare(b.date));
+  return review;
 }

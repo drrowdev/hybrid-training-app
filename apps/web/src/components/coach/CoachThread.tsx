@@ -23,6 +23,7 @@ import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
 
 export type ThreadHandlers = {
+  retryJobs?: { note: () => void; week: (() => void) | undefined; busy: boolean };
   /** Absent where the athlete cannot reply. `itemId` is the note, or the swimming proposal, the question is in. */
   onAnswer?: (itemId: string, questionId: string) => void;
   onAnswers?: (noteId: string, answers: NoteAnswer[]) => Promise<boolean>;
@@ -202,7 +203,16 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
         <Row orb={item.coach ? { state: "idle" } : null}>
           <div className={`cp-card ${styles.plain}`} data-tone={item.tone}>
             {item.tone === "warn" && <IconWarn />}
-            <div>{item.text}</div>
+            <div>
+              {item.text}
+              {item.retryJob && handlers.retryJobs?.[item.retryJob] && (
+                <div className={styles.retry}>
+                  <button type="button" className="cp-btn" onClick={handlers.retryJobs[item.retryJob]} disabled={handlers.retryJobs.busy}>
+                    {item.retryJob === "note" ? "Retry note" : "Plan week"}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </Row>
       );

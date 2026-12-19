@@ -19,6 +19,7 @@ export const maxDuration = 180;
  * plan is written.
  */
 export async function POST() {
+  const deadline = Date.now() + (maxDuration - 10) * 1000;
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401 });
 
@@ -26,6 +27,7 @@ export async function POST() {
   const { data: profile } = await own.from("profiles").select("timezone").eq("id", user.id).maybeSingle();
   const admin = createAdmin();
   const result = await weekLayoutRequest({
+    deadline,
     store: coachStore(admin, user.id),
     replies: replyStore(own, admin, user.id),
     freshen: () => syncOwnerGarmin({ env: process.env, userId: user.id, client: garminClientFor(process.env), store: garminStore(admin, user.id) }),

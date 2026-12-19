@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SwimCourseWorkout } from "@hta/domain";
-import { checkSwimBlock, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, SWIM_BLOCK_SYSTEM, swimBlockRetryTask, type BlockCheckInput, type BlockDraft } from "./swim-block";
+import { checkSwimBlock, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimLimitations, SWIM_BLOCK_SYSTEM, swimBlockRetryTask, type BlockCheckInput, type BlockDraft } from "./swim-block";
 import type { CompleteSwimFacts } from "./swim-choice";
 import { COACH_WEEKS, fixtureCourse } from "./swim-proposal-fixtures";
 
@@ -102,10 +102,16 @@ describe("what the coach's weeks are held to", () => {
     expect(checkSwimBlock(draft(), input({ sessionLimits: [{ modality: "swim", maxMinutes: 30 }], metresPerMinute: null })).ok).toBe(true);
   });
 
-  it("says, and does not refuse for, a swim on a day they said they cannot train, and a first week well over their biggest recent one (DC-K4)", () => {
+  it("DC-SW9: checks the issued strokes against active, not historical, regional limitations", () => {
+    const check = (resolved_at: string | null) => checkSwimBlock(draft(), input({ limitations: swimLimitations({ limitations: [{ region: "shoulder_scapular", resolved_at }] }) }));
+    expect(check(null)).toMatchObject({ ok: false, reasons: expect.arrayContaining([expect.stringContaining("DC-SW9")]) });
+    expect(check("2027-01-17").ok).toBe(true);
+  });
+
+  it("refuses swims on unavailable dates but only warns of a rise (DC-K4)", () => {
     const absent = checkSwimBlock(draft(), input({ unavailable: [{ from: "2027-01-26", until: "2027-01-31" }, { modality: "run", from: "2027-02-02", until: "2027-02-02" }] }));
-    expect(absent).toMatchObject({ ok: true, notes: { absentDates: ["2027-01-26", "2027-01-29"] } });
-    expect(checkSwimBlock(draft(), input({ unavailable: [{ modality: "swim", from: "2027-02-02", until: "2027-02-02" }] }))).toMatchObject({ ok: true, notes: { absentDates: ["2027-02-02"] } });
+    expect(absent).toMatchObject({ ok: false, reasons: [expect.stringContaining("2027-01-26"), expect.stringContaining("2027-01-29")] });
+    expect(checkSwimBlock(draft(), input({ unavailable: [{ modality: "swim", from: "2027-02-02", until: "2027-02-02" }] }))).toMatchObject({ ok: false, reasons: [expect.stringContaining("2027-02-02")] });
     // The first week is 2300 m: over 1.3 times 1700, and not over 1.3 times 1800.
     expect(checkSwimBlock(draft(), input({ recentWeekMetres: 1700 }))).toMatchObject({ ok: true, notes: { firstWeek: { metres: 2300, recentMetres: 1700 } } });
     expect(checkSwimBlock(draft(), input({ recentWeekMetres: 1800 }))).toMatchObject({ ok: true, notes: { firstWeek: null } });

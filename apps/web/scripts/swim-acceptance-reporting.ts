@@ -3,7 +3,7 @@ import type { ProcessResult } from "./swim-acceptance-guards";
 import { acceptanceAssert, processFailure, safeFailureCause, type FailureCause } from "./swim-acceptance-errors";
 export { acceptanceAssert, processFailure, safeFailureCause } from "./swim-acceptance-errors";
 import {
-  parseMigrationScid, type MigrationDiagnostic, type readMigrationEvidence,
+  normalMigrationPosition, parseMigrationScid, type MigrationDiagnostic, type readMigrationEvidence,
 } from "../../../packages/db/scripts/migrate-evidence";
 export { MIGRATION_DIAGNOSTIC_FIELDS } from "../../../packages/db/scripts/migrate-evidence";
 
@@ -99,7 +99,7 @@ export function commandStdout(
 
 export const MIGRATION_DIAGNOSTIC_MAX_BYTES = 256 * 1024;
 
-type MigrationEvidence = MigrationDiagnostic | "unavailable";
+type MigrationEvidence = MigrationDiagnostic | NonNullable<ReturnType<typeof normalMigrationPosition>> | "unavailable";
 
 export function decodeMigrationDiagnostic(text: string): MigrationEvidence {
   if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > MIGRATION_DIAGNOSTIC_MAX_BYTES) {
@@ -122,7 +122,7 @@ export function decodeMigrationDiagnostic(text: string): MigrationEvidence {
     if (found && JSON.stringify(found) !== JSON.stringify(value)) return "unavailable";
     found = value;
   }
-  return found ?? "unavailable";
+  return found ?? normalMigrationPosition(text) ?? "unavailable";
 }
 
 // Only the completed migration command's own exclusive 0600 log is passed here.

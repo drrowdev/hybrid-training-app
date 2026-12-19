@@ -37,7 +37,7 @@ export type ProgressionContext = {
   /** The same by modality, for the weeks in `priorWeeklyMinutes`, when known. */
   priorByModality?: readonly Partial<Record<Modality, number>>[];
   races: readonly { date: string }[];
-  /** Dates the athlete said they cannot do a kind of training, or any. A week they fall in is not judged and is not taken as one of the weeks before another: what falls in them says nothing of how the plan ramps. */
+  /** Exclude affected weeks from total comparisons, but keep comparing sports that are available. */
   unavailable?: readonly Unavailable[];
   /** From this rise on a week fails, in place of the fixed rises below; those then only warn. */
   riseFail?: number;
@@ -94,7 +94,17 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
         add(level, "meso", "total_ramp", `${week.weekStart}: ${week.total} min, ${pct(ratio)} above the larger of the two weeks before (${reference})${guideline(level, TOTAL_RAMP.warn)}.`);
       }
     }
+    const priorHard = weeks[index - 1]?.hardMinutes;
+    if (priorHard !== undefined && !weeks[index - 1]!.race && week.hardMinutes > priorHard * HARD_MINUTES_WARN && week.hardMinutes - priorHard > HARD_MINUTES_FLOOR) {
+      add("warn", "meso", "hard_ramp", `${week.weekStart}: ${week.hardMinutes} min of hard sessions against ${priorHard} the week before.`);
+    }
+  });
+
+  // A missed swim does not hide a rise in running that week.
+  for (const week of all) {
+    if (raced(week)) continue;
     for (const modality of ["strength", "run", "hyrox", "swim", "bike"] as const) {
+      if (unavailableShare(unavailable, modality, week.weekStart) > 0) continue;
       const earlier = [
         ...(context.priorByModality ?? []).slice(-2).map((entry) => entry[modality] ?? 0),
         ...all.filter((entry) => entry.weekStart < week.weekStart && unavailableShare(unavailable, modality, entry.weekStart) === 0).map((entry) => entry.minutes[modality]),
@@ -112,11 +122,7 @@ export function evaluateProgression(plan: CoachPlan, context: ProgressionContext
         add(level, "modality", `${modality}_ramp`, `${week.weekStart}: ${modality} ${now} min, ${pct(ratio)} above the larger of the two weeks before (${base})${guideline(level, limits.warn)}.`);
       }
     }
-    const priorHard = weeks[index - 1]?.hardMinutes;
-    if (priorHard !== undefined && !weeks[index - 1]!.race && week.hardMinutes > priorHard * HARD_MINUTES_WARN && week.hardMinutes - priorHard > HARD_MINUTES_FLOOR) {
-      add("warn", "meso", "hard_ramp", `${week.weekStart}: ${week.hardMinutes} min of hard sessions against ${priorHard} the week before.`);
-    }
-  });
+  }
 
   // Acute against chronic load: a week against the mean of the four before it, the athlete's own history first.
   weeks.forEach((week, index) => {

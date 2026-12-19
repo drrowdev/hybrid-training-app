@@ -19,7 +19,9 @@ Until now a roadmap's weeks were held in code to the highest rise one study supp
 
 ## What still cuts a week
 
-The weekly time the athlete gave, the longest session and the riding share of a long ride, what is held for someone else's sessions, an easier week staying below the week before, what they asked of a sport, and the week the athlete accepted as a ceiling for the same date (ADR 0117). After a told stop the weeks resume from where the athlete was by the application's conventional climb, which is its own return and not the bound. The code-built fallback season keeps its conventional steps. The note's reading of the week the athlete lived still reports its rise against the study's figure, as a flag and not a finding.
+The weekly time the athlete gave, the longest session and the riding share of a long ride, what is held for someone else's sessions, what they asked of a sport, and the week the athlete accepted as a ceiling for the same date (ADR 0117). The code-built fallback season keeps its conventional steps. The note's reading of the week the athlete lived still reports its rise against the study's figure, as a flag and not a finding.
+
+**Correction, 2026-12-19:** `withAbsences` removes training only on the dates and in the sports affected. There is no automatic climb after a stop, and a missed week does not cap a subsequent deload, recovery or taper. Carry-forward uses the effective accepted weeks, before the date deduction on affected weeks so that it is applied only once. New rises are shown before acceptance and those in the next four weeks are shown in the weekly review. A change to a later phase can be proposed independently of those four weeks. The final review keeps the last revision as history rather than advancing it; the next season starts from fresh training and upcoming events.
 
 ## Consequence seen in the scenarios
 

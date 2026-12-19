@@ -136,6 +136,14 @@ describe("the runs the athlete tells the coach that someone else sets", () => {
   const run = (date: string, text = "5 km easy") => ({ date, text });
   const told = (runs: { date: string; text: string }[], intake: Record<string, unknown> = INTAKE) => applyTell(intake, { kind: "runs", runs }, TODAY);
 
+  it("moves only the named run, including a second move, not another workout with the same text", () => {
+    const before = told([run(day(1)), run(day(2))]);
+    const move = (date: string, movedFrom: string, state: Record<string, unknown>) => applyTell(state, { kind: "runs", runs: [{ ...run(date), movedFrom }] }, TODAY);
+    const moved = move(day(5), day(3), move(day(3), day(1), before));
+    expect(moved["toldRuns"]).toEqual([{ ...run(day(2)), provenance: "reported" }, { ...run(day(5)), movedFrom: day(1), provenance: "reported" }]);
+    expect(() => move(day(5), day(5), before)).toThrow();
+  });
+
   it("keeps each run on its day, oldest first, as the athlete reported it, and nothing else of the record changes", () => {
     const frozen = structuredClone(INTAKE);
     const result = told([run(day(4), "9 km conversational"), run(day(1), " 2 km, 6 \u00d7 400 m, 2 km ")]);

@@ -14,7 +14,7 @@ import { MODALITIES } from "../src/lib/coach/progression-eval";
 import { proposeSeason } from "../src/lib/coach/season-proposal";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
 import { withoutCoachsWords, type Conversation } from "../src/lib/coach/conversation";
-import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief } from "../src/lib/coach/weekly-note";
+import { numbersNotGiven, parseWeeklyNote, weeklyNoteBrief, weeklyNotePrompt } from "../src/lib/coach/weekly-note";
 import { weekRead } from "../src/lib/coach/week-read";
 import { readRoadmapState, roadmapStatePath, writeRoadmapState } from "./coach-roadmap-state";
 
@@ -89,7 +89,7 @@ async function note(): Promise<void> {
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weeklyNoteBrief({ before: head, head: now, lived: account, progress: athlete.progress, program: athlete.program, ...(option("conversation") ? { conversation: JSON.parse(readFileSync(option("conversation")!, "utf8")) as Conversation } : {}), ...(option("declined") ? { answered: [{ proposedOn: addDaysToYmd(today, -7), change: option("declined")!, answer: "declined" as const }] } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: args.includes("--consent"), garmin: args.includes("--garmin") });
-  const result = await askCoach(args.includes("--routine") ? coachConfigForApp(process.env) : coachConfigFromEnv(process.env, "plan"), { system: WEEKLY_NOTE_SYSTEM, task: WEEKLY_NOTE_TASK, prepared, day: today }, { ledger: memoryLedger() });
+  const result = await askCoach(args.includes("--routine") ? coachConfigForApp(process.env) : coachConfigFromEnv(process.env, "plan"), { ...weeklyNotePrompt(prepared.payload.brief), prepared, day: today }, { ledger: memoryLedger() });
   const folder = join(process.cwd(), ".cache", "coach-run");
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, `week-note-${today}.json`), result.text);

@@ -3,7 +3,7 @@ import { headOf, phasesFrom } from "./accepted-roadmap";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { MODALITIES } from "./progression-eval";
 import { eventIdOf, type TrainingEvent } from "./events";
-import { AS_OF, hyroxRedraw, intake, intakeOf, moveHyrox, raw, roadmap, unusableRedraws } from "./reply-fixtures";
+import { AS_OF, hyroxRedraw, intake, intakeOf, moveHyrox, raw, roadmap, unusableRedraws, withResponse } from "./reply-fixtures";
 import { readDoses, type EventDose } from "./roadmap-candidate";
 import { PROPOSAL_TASK_ADDENDUM } from "./roadmap-ask";
 import { redrawSeason } from "./season-redraw";
@@ -25,6 +25,15 @@ const head = headOf(roadmap.roadmap);
 const current = phasesFrom(head.intents, head.facts.start);
 
 describe("drawing the season again for events that changed", () => {
+  it("includes performance, efficiency and rated effort when a changed event triggers a redraw", async () => {
+    const ask = asking(hyroxRedraw());
+    await redraw(ask, { raw: withResponse(raw, 4) });
+    expect(ask.mock.calls[0]![0].prepared.payload.brief).toMatchObject({
+      health: { progress: { efficiency: [{ reading: "rising" }] } },
+      garmin: { progress: { bestEfforts: [{ effort: "fastest 1 km" }], effortRatings: { sources: ["watch", "tapped"] } } },
+    });
+  });
+
   it("asks the coach against the events as the athlete told them, in their words, for the phases it changes, and stands those in for the whole phases they replace", async () => {
     const ask = asking(hyroxRedraw());
     const result = await redraw(ask);

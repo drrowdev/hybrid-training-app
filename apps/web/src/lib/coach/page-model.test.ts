@@ -3,6 +3,7 @@ import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { fakeClient } from "./fake-client";
+import { recordSchedule, scheduledFailure } from "./scheduled-outcome";
 import { unseenWeekLine } from "./note-record";
 import { coachPageOf, firstSentence, LAYOUT_NO_LONGER_FITS, NOTE_OVERDUE, noteViewOf, OBJECTIVE_WORDS, objectiveLine, paragraphsOf, seasonInputOf, STALE_LOG, STALE_SWIM, STALE_WEEK, teaserOf, type CoachLabels, type CoachPageInput, type Conversation } from "./page-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
@@ -59,6 +60,28 @@ const input = (over: Partial<CoachPageInput> = {}): CoachPageInput => ({
   state: { roadmap: roadmap(), shared: true }, notes: [], latest: null, today: "2027-01-22", spentUsd: 1, capUsd: 5, seen: null, dismissed: null, labels, now: new Date("2027-01-26T18:30:00Z"), ...over,
 });
 const kinds = (model: ReturnType<typeof coachPageOf>) => model.thread.map((item) => item.kind);
+
+describe("recovering scheduled work", () => {
+  it("keeps only the outcome, offers the missing note first and then the blocked week", async () => {
+    const { client, tables } = fakeClient();
+    const missed = { ok: false, status: "no_session", code: "no_session", detail: "not for the record" };
+    await recordSchedule(client, "a", "note", missed);
+    await recordSchedule(client, "a", "week", { ok: false, status: "failed", code: "note_due" });
+    expect(JSON.stringify(tables)).not.toContain(missed.detail);
+    expect(await scheduledFailure(client, "b", "week")).toBeNull();
+    const noteFailure = await scheduledFailure(client, "a", "note");
+    const weekFailure = await scheduledFailure(client, "a", "week");
+    const now = new Date("2027-01-24T18:30:00Z");
+    const week = { ...weekFailure!, at: now.toISOString() };
+    const params = { today: "2027-01-24", now, noteFailure: { ...noteFailure!, at: now.toISOString() }, weekFailure: week };
+    const jobs = (args: Partial<CoachPageInput>) => coachPageOf(input(args)).thread.flatMap((item) => item.kind === "notice" && item.retryJob ? [item.retryJob] : []);
+    expect(jobs(params)).toEqual(["note"]);
+    expect(jobs({ ...params, state: { roadmap: roadmap(undefined, "2027-01-25"), shared: true }, notes: [done("recovered", params.today)] })).toEqual(["week"]);
+    await recordSchedule(client, "a", "week", { ok: true, status: "made" });
+    expect(await scheduledFailure(client, "a", "week")).toBeNull();
+    expect(jobs({ ...params, state: { roadmap: roadmap(), shared: false } })).toEqual([]);
+  });
+});
 
 describe("the season as the roadmap holds it", () => {
   it("is the roadmap's weeks, with the phases as runs of weeks of one kind and no week left out or in two", () => {
@@ -623,6 +646,8 @@ describe("the coach's layout of the week", () => {
     // Varying one input: the same layout is open when it fits, and an accepted one is still shown as accepted.
     expect(week(page([laid()], { weekFits: () => true }))?.week.status).toBe("open");
     expect(week(page([laid({ status: "approved" })], unfit))?.week.status).toBe("accepted");
+    expect(week(page([laid({ status: "approved", warnings: [] })], unfit))?.week.warnings).toHaveLength(1);
+    expect(week(page([laid({ status: "approved", warnings: [] })], { ...unfit, today: "2027-01-25" }))?.week.warnings).toEqual([]);
     // A layout for a plan that has moved is the plan's line, and not the athlete's.
     const moved = page([laid({ basis: "r2:2027-01-18" })], unfit);
     expect(moved.thread.some((item) => item.kind === "notice" && item.text === STALE_WEEK)).toBe(true);

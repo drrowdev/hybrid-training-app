@@ -54,6 +54,13 @@ describe("weekly training trends", () => {
 });
 
 describe("CoachNote", () => {
+  it("shows the rise warnings separately from the coach's summary", () => {
+    const warnings = ["Feb 1: running 160 min, 60% above the previous level.", "Feb 8: cycling 190 min, 35% above the previous level."];
+    const html = note({ warnings });
+    expect(count(html, 'data-tone="warn"')).toBe(2);
+    for (const warning of warnings) expect(html).toContain(warning);
+  });
+
   it("draws a bar for each modality that had minutes and for each week ahead", () => {
     const html = note();
     expect(count(html, 'data-testid="coach-last-row"')).toBe(6);
@@ -606,7 +613,7 @@ describe("WeekLayoutCard", () => {
       expect(html).toContain("RIR 2");
       expect(html).toContain("Stations · 5 rounds");
       expect(count(html, 'data-testid="coach-layout-circuit"')).toBe(1);
-      expect(count(html, 'data-testid="coach-layout-cardio"')).toBe(2);
+      expect(count(html, 'data-testid="coach-layout-cardio"')).toBe(3);
       expect(html).toContain("Rowing erg · Threshold · 6 rounds");
       expect(html).toContain("500 m");
       // A ride is one cardio part with its warm-up, work and cool-down as intervals.
