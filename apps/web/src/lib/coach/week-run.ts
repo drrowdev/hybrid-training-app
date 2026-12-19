@@ -17,7 +17,7 @@ import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
 import { fallingModalities } from "./modality-progress";
-import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, WEEKLY_NOTE_TASK, weeklyNoteBrief, type AnsweredChange } from "./weekly-note";
+import { numbersNotGiven, parseWeeklyNote, WEEKLY_NOTE_SYSTEM, weeklyNoteBrief, weeklyNoteTask, type AnsweredChange } from "./weekly-note";
 import { runDaysOf, type KeptLayout } from "./week-layout";
 import type { WatchRecord } from "./garmin-health";
 import { unseenWeekLine } from "./note-record";
@@ -112,7 +112,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
 
   let result: CoachResult;
   try {
-    result = await ask({ system: WEEKLY_NOTE_SYSTEM, task: WEEKLY_NOTE_TASK, prepared, day: today });
+    result = await ask({ system: WEEKLY_NOTE_SYSTEM, task: weeklyNoteTask(prepared.payload.brief), prepared, day: today });
   } catch (error) {
     return { status: "failed", reason: "model", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }

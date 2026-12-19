@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
-import { PARTS_RULE_WITH_SPECIALISTS } from "./coach-prompts";
+import { CIRCUIT_AND_CARDIO_FORMAT, MOVEMENT_FORMAT } from "./parts-format";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
 import { acceptedLayoutOf, AHEAD_WEEKS, checkLayout, layoutConflicts, layoutFits, layoutOf, layoutWarnings, MAX_LAYOUT_BYTES, MAX_REASON_CHARS, MAX_REASONS_KEPT, MAX_SESSION_MINUTES, mergeUnavailable, parseWeekLayout, retryTask, runDaysOf, statedFactsOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekLayoutBrief, type DraftLayout, type LayoutFacts, type WeekLayout } from "./week-layout";
 import { intake, roadmap } from "./reply-fixtures";
@@ -856,8 +856,8 @@ describe("what the coach is given of the week", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A ride or a run of yours has one part and nothing else: a cardio part on a catalog movement whose modality is cycling for a ride and running for a run/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A swim and a mobility session have steps: 1 to 8 short lines/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A held session has neither parts nor steps/);
-    expect(WEEK_LAYOUT_SYSTEM).toContain(PARTS_RULE_WITH_SPECIALISTS[1]);
-    expect(WEEK_LAYOUT_SYSTEM).toContain(PARTS_RULE_WITH_SPECIALISTS[2]);
+    expect(WEEK_LAYOUT_SYSTEM).toContain(MOVEMENT_FORMAT);
+    expect(WEEK_LAYOUT_SYSTEM).toContain(CIRCUIT_AND_CARDIO_FORMAT);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/slugs from the catalog field/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/Work a load in kilograms out from lastDone, rounded to 2\.5 kg, and give RIR for bodyweight, light or unlogged movements; never a percentage\. A movement with no entry in lastDone, or no lastDone at all, has no load in kilograms/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/"parts": \[part\] \(a strength or HYROX session, a ride or a run, that is not held\), "steps": \[string\] \(a swim or a mobility session that is not held\)/);
