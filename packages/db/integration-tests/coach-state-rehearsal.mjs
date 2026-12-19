@@ -29,12 +29,17 @@ try {
     assert.equal((await tx`SELECT count(*)::int AS n FROM pg_class WHERE relnamespace = 'public'::regnamespace`)[0].n, 0);
     await tx.unsafe(`
       CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
+      CREATE ROLE coach_migrator NOSUPERUSER;
+      GRANT USAGE, CREATE ON SCHEMA public TO coach_migrator;
       CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY);
       CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT current_setting('test.uid')::uuid $$;
-      GRANT USAGE ON SCHEMA auth TO authenticated;
+      GRANT USAGE ON SCHEMA auth TO authenticated, coach_migrator;
+      GRANT REFERENCES ON auth.users TO coach_migrator;
+      SET LOCAL ROLE coach_migrator;
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;`);
     for (const tag of ["0171_coach_memory", "0175_coach_state", "0178_coach_state_transactions"]) await tx.unsafe(sql(`drizzle/${tag}`));
+    await tx`RESET ROLE`;
     await tx`INSERT INTO auth.users VALUES (${user})`;
     await tx`INSERT INTO coach_state(user_id) VALUES (${user})`;
     await tx`INSERT INTO coach_runs(id, user_id, kind, for_day) VALUES (${run}, ${user}, 'week_note', '2026-12-01')`;

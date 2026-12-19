@@ -1,6 +1,6 @@
 # 0124. Commit a Coach change against the version it read
 
-**2026-12-19. Prepared for local rehearsal only.** Extends ADRs 0088 and 0096.
+**2026-12-19.** Extends ADRs 0088 and 0096.
 
 Two tabs can apply or decline the same proposal, or edit the plan while a note
 is being written. Reading the version a second time before a write still
@@ -61,9 +61,12 @@ new writers: old readers see only the head once a plan has been split.
 
 The first write with a nonempty archive fences subsequent legacy plan
 and intake updates on that row, including an old note that was already
-running. The trigger checks the locked row. Only the versioned functions
-set `hta.coach_versioned` for their duration; it identifies the writer
-protocol, not the caller's privileges. A rejected legacy finish rolls back
+running. The trigger checks the locked row. Versioned functions request a
+fresh timestamp with `updated_at = NULL`. The legacy fence runs first by
+trigger name, then the timestamp trigger supplies the non-null version.
+This avoids a custom function setting rejected by the Supabase migration
+role. The marker identifies the writer protocol, not the caller's privileges.
+A rejected legacy finish rolls back
 the note too. Sharing can still change. A server released before 0178 can
 read unsplit rows but stops guarded changes when the archive column is
 absent. Missing RPCs never cause a fallback to the older protocol.
