@@ -44,7 +44,6 @@ export const WEEKLY_NOTE_SYSTEM = [
 
 const LAYOUT_PROMPT = "brief.training.weekly.layout is what was proposed and accepted, not proof it was scheduled. When present, scheduling is the write outcome and calendar shows the coach workouts and swims on record, including moves and skips. Compare these with what they did; a difference is not blamed. On each day they did something, sessions lists each session on its own with its kind and minutes, the exercises and sets of a strength or HYROX session (reps, kg or seconds, and n consecutive sets the same) and the distance, time moving and average heart rate of a cardio session, when their record has them; that is all that is known of those sessions.";
 
-
 export const WEEKLY_NOTE_TASK = "Write the athlete's note for the week that has gone by.";
 
 /** Only static definitions go into instructions. The shared brief selects them but stays in the payload. */
