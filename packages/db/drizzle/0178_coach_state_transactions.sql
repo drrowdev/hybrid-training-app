@@ -2,6 +2,7 @@
 -- prefix separately; erasing the state erases both parts under the same RLS.
 ALTER TABLE public.coach_state ADD COLUMN revision_archive jsonb NOT NULL DEFAULT '[]'
   CHECK (jsonb_typeof(revision_archive) = 'array');
+--> statement-breakpoint
 
 -- A client clock (or two edits in one millisecond) must never reuse a version.
 CREATE FUNCTION public.coach_stamp_state() RETURNS trigger LANGUAGE plpgsql
@@ -11,9 +12,12 @@ BEGIN
   RETURN NEW;
 END
 $$;
-REVOKE ALL ON FUNCTION public.coach_stamp_state() FROM PUBLIC, anon, authenticated;
+--> statement-breakpoint
 CREATE TRIGGER coach_stamp_state BEFORE UPDATE ON public.coach_state
   FOR EACH ROW EXECUTE FUNCTION public.coach_stamp_state();
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.coach_stamp_state() FROM PUBLIC, anon, authenticated;
+--> statement-breakpoint
 
 -- The unchanged 0175 function and old direct writers understand unsplit
 -- plans only. Fence the actual UPDATE, including a stale writer that waited
@@ -28,9 +32,12 @@ BEGIN
   RETURN NEW;
 END
 $$;
-REVOKE ALL ON FUNCTION public.coach_fence_legacy() FROM PUBLIC, anon, authenticated;
+--> statement-breakpoint
 CREATE TRIGGER coach_fence_legacy BEFORE UPDATE OF intake, roadmap, revision_archive ON public.coach_state
   FOR EACH ROW EXECUTE FUNCTION public.coach_fence_legacy();
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.coach_fence_legacy() FROM PUBLIC, anon, authenticated;
+--> statement-breakpoint
 
 CREATE FUNCTION public.coach_replace_plan(
   p_user uuid, p_expected timestamptz, p_intake jsonb, p_roadmap jsonb, p_archive jsonb
@@ -38,8 +45,10 @@ CREATE FUNCTION public.coach_replace_plan(
   UPDATE public.coach_state SET intake = coalesce(p_intake, intake), roadmap = p_roadmap, revision_archive = p_archive
     WHERE user_id = p_user AND updated_at = p_expected RETURNING updated_at;
 $$;
+--> statement-breakpoint
 REVOKE ALL ON FUNCTION public.coach_replace_plan(uuid, timestamptz, jsonb, jsonb, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.coach_replace_plan(uuid, timestamptz, jsonb, jsonb, jsonb) TO service_role;
+--> statement-breakpoint
 
 CREATE FUNCTION public.coach_finish_note(
   p_run uuid, p_user uuid, p_output jsonb, p_cost numeric, p_roadmap jsonb,
@@ -56,8 +65,10 @@ BEGIN
   RETURN true;
 END
 $$;
+--> statement-breakpoint
 REVOKE ALL ON FUNCTION public.coach_finish_note(uuid, uuid, jsonb, numeric, jsonb, jsonb, timestamptz) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.coach_finish_note(uuid, uuid, jsonb, numeric, jsonb, jsonb, timestamptz) TO service_role;
+--> statement-breakpoint
 
 -- Serialize approvals and undo on the same state row. A decision from a
 -- different tab can still win while this waits; never apply its losing edit.
@@ -89,5 +100,6 @@ BEGIN
   RETURN true;
 END
 $$;
+--> statement-breakpoint
 REVOKE ALL ON FUNCTION public.coach_keep_change(uuid, timestamptz, jsonb, jsonb, jsonb, uuid, boolean, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.coach_keep_change(uuid, timestamptz, jsonb, jsonb, jsonb, uuid, boolean, uuid) TO service_role;
