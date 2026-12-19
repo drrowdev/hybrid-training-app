@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { EFFORT_RATED_TOPIC } from "./observation-topics";
 import { statedTwoADays, type CoachContext, type CoachQuestion } from "./context";
 import type { GarminSummary } from "./garmin-summary";
 import { isSuperseded, type MemoryEntry, type MemoryLedger } from "./memory";
@@ -18,8 +19,8 @@ const MAX_DEPTH = 5;
 export const CONSENT_TOPIC = "health-consent";
 export const GARMIN_CONSENT_TOPIC = "garmin-consent";
 export const MODEL_CALL_TOPIC = "model-call";
-/** What the app keeps of a run or ride the athlete rated or put aside. The ratings reach the coach only in the weekly note's own block, never as memory. */
-export const EFFORT_RATED_TOPIC = "effort-rated";
+/** Ratings travel as structured evidence, never as raw memory. */
+export { EFFORT_RATED_TOPIC };
 const INTERNAL_TOPICS: ReadonlySet<string> = new Set([CONSENT_TOPIC, GARMIN_CONSENT_TOPIC, MODEL_CALL_TOPIC, EFFORT_RATED_TOPIC]);
 
 /** Memory topics that carry health information and so need consent; the rest of the ledger is internal or logistics. */

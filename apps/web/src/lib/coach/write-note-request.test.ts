@@ -417,7 +417,7 @@ describe("a change the coach proposes in its note", () => {
     expect(on.calls[2]!.config).toMatchObject({ deployment: "gpt-6-3-astra", maxOutputTokens: 8_000, maxRetries: 0 });
     expect(on.calls[2]!.config.timeoutMs).toBeLessThanOrEqual(120_000);
     const [row] = on.tables["coach_proposals"]!;
-    expect(JSON.stringify((row!["items"] as { preview: unknown }[])[0]!.preview)).toContain("nothing you said or did argues for it");
+    expect((row!["items"] as { preview: { lines: unknown[] } }[])[0]!.preview.lines).toContainEqual({ tone: "warn", text: expect.stringContaining("strength is cut by half") });
     for (const flag of [undefined, "0", "true", ""]) {
       const off = await setup();
       await writeNoteRequest({ ...off.deps, env: { ...env, ...(flag !== undefined ? { COACH_REVIEW: flag } : {}) } });

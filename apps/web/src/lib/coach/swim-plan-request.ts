@@ -12,6 +12,7 @@ import { contextInputFromExport } from "./export-input";
 import { intakeToLedger, isExternallyProgrammed, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { usualTrainingDays, programDaysFromExport } from "./layout-lived";
 import { fusedSessionsWithSources } from "./load-fusion";
+import { prescriptionResponse } from "./modality-progress";
 import { prepareModelPayload } from "./outbound";
 import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type SpendLedger } from "./provider";
 import { basisOf } from "./reply";
@@ -192,10 +193,12 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const held = runDays.map((day) => ({ day, kind: `run set by ${runSource}${runKinds.get(day) ? `: ${runKinds.get(day)}` : ""}` }));
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const swimProfile = swimProfileOfExport(raw);
+  const response = prescriptionResponse(athlete.progress);
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: swimPlanBrief({
+      response,
       today, start, maxWeeks, skeleton, recent, poolM, unavailable: athlete.unavailable, sessionLimits: athlete.sessionLimits,
       ...(externalRuns ? { held } : {}),
       program: programDaysFromExport(raw, start), usualDays: usualTrainingDays(sessions, start), conversation, asked: askedBefore(kept), known: swimFactsBrief(swimProfile),
@@ -275,6 +278,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
       identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
       brief: swimBlockBrief({
+        response,
         today, start, weeks: choice.weeks, days: dayNamesOf(choice.weekdays), poolM, goal: choice.goal,
         facts: { comfortableMetres: facts.comfortableMetres.value, level: facts.experience.value, strokes: facts.strokes.value, equipment: facts.equipment.value },
         season: skeleton.map((week) => ({ weekStart: week.weekStart, kind: week.kind, swimMinutes: week.swimMinutes, aboutMetres: metresPerMinute ? Math.round((week.swimMinutes * metresPerMinute) / 50) * 50 : null, longestSwimMetres: week.longestSwimMetres })),

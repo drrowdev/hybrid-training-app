@@ -11,7 +11,7 @@ import { contextInputFromExport } from "./export-input";
 import { roadmapForNote, weekAheadStart } from "./note-start";
 import { intakeToLedger, isExternallyProgrammed, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { acceptedVsLived } from "./layout-lived";
-import { aheadOfPlan, describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
+import { aheadOfPlan, completeWeeks, describeLived, livedAgainstRoadmap, type LivedAccount } from "./lived-vs-roadmap";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES } from "./progression-eval";
@@ -73,7 +73,8 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const head = headOf(roadmap);
   const whole = livedAgainstRoadmap(head, athlete.history, today);
   // No complete week of the plan has gone by: carrying the roadmap forward now would only drop the week the plan holds for them to start with, and there is nothing to say of it.
-  if (whole.weeks.length === 0) return { status: "nothing_new" };
+  const elapsed = completeWeeks(head, today);
+  if (elapsed.length === 0) return { status: "nothing_new" };
   // The record is whole up to the day before the day its last sync stored, which may have been part-way through that day; a week is shown only if the record covers all of it.
   const covered = input.record ? addDaysToYmd(input.record.endsOn, -1) : null;
   const account = covered === null ? whole : withoutWeeksAfter(whole, covered);
@@ -96,7 +97,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   // How their runs are set, when someone else sets them, and what they told of the runs of the next two weeks: what the coach needs to ask for a run it would plan a brick around.
   const stated = runScheduleFromIntake(state.intake);
   // The efforts the athlete rated, from their taps and their watch, as the coach reads them.
-  const efforts = effortRatingsOf(raw, input.efforts ?? [], watchRulesFromIntake(state.intake));
+  const efforts = input.efforts?.length ? effortRatingsOf(raw, input.efforts, watchRulesFromIntake(state.intake)) : athlete.progress?.ratings;
   const runs = externalRuns
     ? {
       ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}),
@@ -127,7 +128,10 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   });
   const lastWeek = account.weeks.at(-1);
   // A week the record does not cover is said so, in place of what they did in it.
-  const unseen = whole.weeks.filter((week) => !account.weeks.some((seen) => seen.weekStart === week.weekStart)).map((week) => unseenWeekLine(week.weekStart, input.record!.endsOn));
+  const unseen = elapsed.filter((week) => !account.weeks.some((seen) => seen.weekStart === week.weekStart)).map((week) =>
+    input.record && addDaysToYmd(week.weekStart, 6) >= input.record.endsOn
+      ? unseenWeekLine(week.weekStart, input.record.endsOn)
+      : `Week of ${week.weekStart}: training history unavailable.`);
   const note: StoredNote = {
     asOf: today, roadmap: { from: head.id, to: now.id }, lived: [...(account.weeks.length > 0 ? describeLived(account) : []), ...unseen],
     ...(input.record ? { recordEnds: input.record.endsOn } : {}),

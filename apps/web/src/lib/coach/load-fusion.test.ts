@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { baselineWeekMinutes, fusedWeeklyLoad } from "./load-fusion";
+import { baselineWeekMinutes, fusedWeeklyLoad, watchLinks } from "./load-fusion";
+import { watchSessionIdOf } from "./watch-match-run";
+import { athleteSkeleton } from "./athlete-skeleton";
+import { longHistory } from "./history-brief";
+import { sessionsInCoachSummary } from "./training-summary";
+import { addDaysToYmd } from "../dates";
 import { garminSummaryFromExport } from "./garmin-summary";
 
 const watch = (startedAt: string, sport: string, minutes: number) => ({ started_at: startedAt, sport, duration_s: minutes * 60, distance_m: 0, summary: {} });
@@ -9,6 +14,50 @@ const exportOf = (parts: Record<string, unknown>) => ({ exported_at: "2026-11-22
 const week = (load: ReturnType<typeof fusedWeeklyLoad>, weekStart: string) => load.find((entry) => entry.weekStart === weekStart)!;
 
 describe("fused weekly load", () => {
+  it.each([["run", 14], ["strength", 19]] as const)("reads an app-only %s return after %i weeks without padding the record before it began", (sport, gap) => {
+    const sessions = Array.from({ length: 12 }, (_, i) => session(String(i), `${addDaysToYmd("2026-11-16", (i - 11 - gap) * 7)}T08:00:00Z`, 120));
+    const raw = exportOf({
+      sessions,
+      ...(sport === "run" ? { cardio_logs: sessions.map(({ id }) => ({ session_id: id, modality: sport, duration_sec: 7200 })) } : { set_logs: sessions.map(({ id }) => ({ session_id: id })) }),
+    });
+    expect(sessionsInCoachSummary(raw)).toEqual([]);
+    const built = athleteSkeleton(raw, { goals: { events: [{ kind: "general", date: "2027-04-04", provenance: "reported" }] } }, { asOf: "2026-11-22" });
+    expect(built.returning).toMatchObject({ weeks: gap, typical: { [sport]: 120 } });
+    expect(longHistory(built.history, "2026-11-22")?.modalities[sport].weeklyMinutes).toEqual([...Array(12).fill(120), ...Array(gap).fill(0)]);
+    expect(longHistory(fusedWeeklyLoad(exportOf({})), "2026-11-22")).toBeNull();
+  });
+
+  it("keeps both nearby runs when only the second has a recording, regardless of export order", () => {
+    const runs = [session("early", "2026-11-19T08:00:00Z", 15), session("late", "2026-11-19T08:25:00Z", 20)];
+    const activity = watch("2026-11-19T08:25:00Z", "running", 20);
+    for (const sessions of [runs, [...runs].reverse()]) {
+      const raw = exportOf({ sessions, cardio_logs: runs.map((run) => ({ session_id: run.id, modality: "run", duration_sec: run.duration_min * 60 })), garmin_activities: [activity] });
+      expect(watchLinks(raw).sessionOf.get(activity)?.["id"]).toBe("late");
+      expect(fusedWeeklyLoad(raw).at(-1)).toMatchObject({ sessions: 2, byModality: { run: 35 } });
+    }
+  });
+
+  it("does not turn a failed sync into weeks off, or a short record into a three-week baseline", () => {
+    const raw = exportOf({ garmin_activities: [{ ...watch("2026-11-05T08:00:00Z", "cycling", 60), fetched_at: "2026-11-09T10:00:00Z" }] });
+    const stale = fusedWeeklyLoad({ ...raw, garmin_sync_state: [{ last_status: "unavailable" }] });
+    expect(longHistory(stale, "2026-11-22")?.modalities.bike.weeklyMinutes).toEqual([60]);
+    expect(longHistory(fusedWeeklyLoad(raw), "2026-11-22")?.modalities.bike.weeklyMinutes).toEqual([60, 0, 0]);
+    expect(baselineWeekMinutes(fusedWeeklyLoad(raw), "2026-11-15")).toBeNull();
+  });
+
+  it("reserves explicit matches before proximity, and never gives one session to two recordings", () => {
+    const first = { ...watch("2026-11-19T08:00:00Z", "lap_swimming", 20), garmin_activity_id: 811 };
+    const second = { ...first, started_at: "2026-11-19T08:10:00Z", garmin_activity_id: 812 };
+    for (const id of ["manual", watchSessionIdOf(812)]) {
+      const raw = exportOf({ sessions: [session(id, first.started_at, 20)], garmin_activities: [first, second],
+        coach_memory: id === "manual" ? [{ kind: "observation", topic: "swim-recorded", data: { activityId: "812", sessionId: id } }] : [] });
+      expect([...watchLinks(raw).activities]).toEqual([second]);
+    }
+    const saved = exportOf({ sessions: [session("saved", first.started_at, 20)], garmin_activities: [first, second],
+      coach_memory: [{ kind: "observation", topic: "workout-saved", data: { sessionId: "saved", watch: { modality: "swim", startedAt: second.started_at, minutes: 20 } } }] });
+    expect([...watchLinks(saved).activities]).toEqual([second]);
+  });
+
   it("counts a watch activity and the app session it matches once, at the watch's duration", () => {
     const load = fusedWeeklyLoad(exportOf({
       sessions: [session("s1", "2026-11-19T18:27:00Z", 40)],

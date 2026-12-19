@@ -5,7 +5,7 @@ import { weekToRows } from "./coach-program";
 import { coachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
 import { basisOf } from "./reply";
-import { intake, raw, roadmap } from "./reply-fixtures";
+import { intake, raw, roadmap, withResponse } from "./reply-fixtures";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { replyStore } from "./reply-store";
 import { seedCatalog } from "./seed-catalog";
@@ -62,6 +62,16 @@ const proposals = (tables: Record<string, Record<string, unknown>[]>) => tables[
 const validLayout = (weekStart = WEEK): WeekLayout => ({ weekStart, reasons: [], days: { Mon: [{ modality: "strength", title: "Strength", minutes: 60, intensity: "moderate" }], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [] } });
 
 afterEach(() => vi.restoreAllMocks());
+
+it.each([[2, "falling"], [4, "rising"]] as const)("passes %s m/s steady running response to the layout with the same minutes", async (speed, reading) => {
+  const { deps, briefOf } = await setup({ export: withResponse(raw, speed) });
+  await weekLayoutRequest(deps);
+  expect(briefOf()).toMatchObject({
+    health: { progress: { efficiency: [{ modality: "run", reading }] } },
+    garmin: { progress: { bestEfforts: [{ effort: "fastest 1 km" }], effortRatings: { basis: "stated", byModality: [{ modality: "run", recent: { median: 6 } }, { modality: "bike", recent: { median: 8 } }] } } },
+  });
+  expect(JSON.stringify(briefOf())).not.toContain("991772");
+});
 
 /** The fixture athlete is six or seven weeks in a row without a lighter one, by the day: the one warning of their own record that every layout of them has, found by its figure. It has its own tests. */
 const isDue = (line: string): boolean => /\b[67] weeks\b/.test(line);

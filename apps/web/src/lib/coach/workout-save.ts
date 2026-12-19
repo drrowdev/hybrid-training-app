@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { idFrom } from "./workout-id";
 import { localDate, profileTimeZone } from "./effort-facts";
 import { classifyActivity, type GarminModality, type WatchRule } from "./garmin-modality";
 import { watchLinks } from "./load-fusion";
@@ -15,11 +15,7 @@ import type { CatalogMovement } from "./session-parts";
  * nothing. So a save that failed part of the way is finished by the next one and writes nothing twice, and the session is the one the proposal's id names.
  */
 
-/** A UUID derived from a seed, so that the same seed gives the same id each time. */
-export function idFrom(seed: string): string {
-  const hash = createHash("sha256").update(seed).digest("hex");
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-}
+export { idFrom };
 export const sessionIdOf = (proposalId: string): string => idFrom(`coach-log:${proposalId}:session`);
 export const setClientIdOf = (proposalId: string, exercise: number, set: number): string => idFrom(`coach-log:${proposalId}:set:${exercise}:${set}`);
 export const cardioClientIdOf = (proposalId: string, entry: number): string => idFrom(`coach-log:${proposalId}:cardio:${entry}`);
