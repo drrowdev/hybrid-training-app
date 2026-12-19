@@ -76,6 +76,7 @@
   margin-top: 2px;
   color: var(--cp-warning);
 }
+.retry { margin-top: 8px; }
 .typing {
   display: flex;
   align-items: center;

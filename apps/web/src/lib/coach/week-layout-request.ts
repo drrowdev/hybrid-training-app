@@ -6,7 +6,8 @@ import { activeBlock, blockPosition, blockWeeksOf, readBlock } from "./block";
 import { watchRecordEnds } from "./garmin-health";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
-import { storedLedger, type CoachStore } from "./coach-store";
+import { billingReplies, storedLedger, type CoachStore } from "./coach-store";
+import { noteWritable, seasonOver } from "./note-start";
 import { withoutCoachsWords } from "./conversation";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
@@ -19,7 +20,7 @@ import { acceptedVsLived, livedSoFar, programDaysFromExport, remainingPlan, usua
 import { doneBeforeOf } from "./done-before";
 import { fusedSessionsWithSources } from "./load-fusion";
 import { prepareModelPayload } from "./outbound";
-import { askCoach, CoachProviderError, type AzureConfig, type CoachResult, type SpendLedger } from "./provider";
+import { askUntil, CoachProviderError, type AzureConfig, type CoachResult } from "./provider";
 import type { ReplyStore, StoredWeekProposal } from "./reply-store";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
@@ -38,6 +39,7 @@ import { keptWhyOf, weekAccountOf } from "./week-account";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 export type WeekRequestDeps = {
+  deadline?: number;
   store: CoachStore;
   /** Where the layout is kept, written with the athlete's own client. */
   replies: ReplyStore;
@@ -71,7 +73,7 @@ export const RETRY_MIN_MS = 75_000;
  * shown to no one. The layout is the coach's proposal and nothing else: no session, program or day the athlete sees is written.
  */
 export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequest> {
-  const started = Date.now();
+  const deadline = deps.deadline ?? Date.now() + (deps.scheduled ? 290_000 : REQUEST_BUDGET_MS);
   let state = await deps.store.state();
   if (!state) return { status: 404, body: { kind: "no_coach" } };
   if (!state.shared) return { status: 200, body: { kind: "stopped", reason: "not_shared" } };
@@ -99,6 +101,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   // The week is the plan's first: when its seventh day has gone by the week's note is due and the plan has no week to lay out, and a run on a schedule lays out only a week that has not begun.
   const head = headOf(state.roadmap.roadmap);
   const weekStart = head.facts.start;
+  if (deps.scheduled && seasonOver(head, today)) return { status: 200, body: { kind: "nothing_new" } };
+  if (deps.scheduled && noteWritable(head, today)) return { status: 200, body: { kind: "failed", code: "note_due" } };
   const week = head.skeleton.weeks.find((entry) => entry.weekStart === weekStart);
   if (!week || addDaysToYmd(weekStart, 6) < today || (deps.scheduled === true && today >= weekStart)) return { status: 200, body: { kind: "nothing_new" } };
   const basis = weekBasisOf(head);
@@ -159,20 +163,17 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     return questions.length ? swimAskAnswered(deps.replies, questions).then((answered) => !answered) : false;
   };
   let standingSwim = pendingSwim(proposed ?? []);
-  let layoutStarted = started;
   if (!swimPlan && needsSwims) {
     if (!proposed) return { status: 503, body: { kind: "failed", code: "not_read" } };
     if (!standingSwim && await unanswered(proposed)) return { status: 200, body: { kind: "swim_questions" } };
     if (!standingSwim && deps.scheduled && deps.scheduledSwim && (week.minutes.swim ?? 0) > 0) {
-      const swimStarted = Date.now();
       const result = await swimPlanRequest({
         ...deps.scheduledSwim, store: deps.store, replies: deps.replies, env: deps.env,
         readExport: async () => ({ ok: true, payload: raw }),
-        scheduled: { weekStart, garminEndsOn },
+        deadline, scheduled: { weekStart, garminEndsOn },
         ...(deps.timezone ? { timezone: deps.timezone } : {}),
         ...(deps.ask ? { ask: deps.ask } : {}),
       });
-      layoutStarted += Date.now() - swimStarted;
       if (result.body.kind === "asked") return { status: 200, body: { kind: "swim_questions" } };
       if (result.body.kind === "stopped" && result.body["reason"] === "not_shared") return result;
       if (result.body.kind === "stopped" && result.body["reason"] === "externally_programmed") return { status: 200, body: { kind: "failed", code: "state_changed" } };
@@ -194,7 +195,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   if (swimProposalId) swimPlan = proposedWeek;
   const swimsMissing = needsSwims && !swimPlan;
   const swimmingForLayout = swimsMissing ? { sessions: [] } : swimPlan;
-  const left = REQUEST_BUDGET_MS - (Date.now() - layoutStarted);
+  const left = deadline - Date.now();
   if (left < MIN_PROPOSAL_MS) return { status: 200, body: { kind: "failed", code: "no_time" } };
 
   // The block the week is one of: the one under way, which the athlete accepted with an earlier week of it, or else the weeks of the one this week begins, for the coach to say what rises across.
@@ -267,8 +268,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
 
   // What the call costs is counted as it is billed, and not from what comes back: a layout that was paid for and then refused has a cost and no result.
   let billed = 0;
-  const ledger: SpendLedger = storedLedger(deps.store, (amount) => { billed += amount; });
-  const asked = (task: string, timeLeft: number): Promise<CoachResult> => (deps.ask ?? askCoach)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, { system: WEEK_LAYOUT_SYSTEM, task, prepared, day: today }, { ledger });
+  const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
+  const billing = billingReplies(deps.replies, ledger);
+  const asked = (task: string, timeLeft: number): Promise<CoachResult> => askUntil(deadline, deps.ask)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, { system: WEEK_LAYOUT_SYSTEM, task, prepared, day: today }, { ledger });
   // An answer as the application takes it: read, and held to what the athlete stated and to what can be built. The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
   const judge = (text: string) => {
     const read = parseWeekLayout(text);
@@ -294,7 +296,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     try {
       result = await asked(WEEK_LAYOUT_TASK, left);
     } catch (error) {
-      await deps.replies.keepCost(billed, "week").catch(() => undefined);
+      await billing.keepCost(billed, "week").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: error instanceof CoachProviderError ? error.code : "error" } };
     }
     let judged = judge(result.text);
@@ -303,7 +305,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       record(judged.reasons, 1);
       // The coach now and then writes what cannot be built (a movement that is not in the catalog, a load in a form the app does not take). It is asked once more with what was wrong, when the request has the time for a layout, and the answer is held to the same checks:
       // the app's calculated strength loads are applied the same way on both attempts. If the second try cannot be had or is no better, the first answer's outcome stands, and both calls are paid for.
-      const remaining = REQUEST_BUDGET_MS - (Date.now() - layoutStarted);
+      const remaining = deadline - Date.now();
       if (remaining >= RETRY_MIN_MS) {
         try {
           result = await asked(retryTask(judged.reasons), remaining);
@@ -317,7 +319,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     }
     const costUsd = Math.max(answered, billed);
     if (!judged.ok) {
-      await deps.replies.keepCost(costUsd, "week").catch(() => undefined);
+      await billing.keepCost(costUsd, "week").catch(() => console.error("Coach cost not saved"));
       return judged.code === "not_read" ? { status: 200, body: { kind: "failed", code: "not_read" } } : { status: 200, body: { kind: "refused" } };
     }
     const { draft, checked } = judged;
@@ -325,7 +327,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const now = await deps.store.state();
     if (!now || !now.shared || !now.roadmap || weekBasisOf(headOf(now.roadmap.roadmap)) !== basis
       || (deps.scheduled && writable && basisOf(head.id, now.intake) !== swimBasis)) {
-      await deps.replies.keepCost(costUsd, "week").catch(() => undefined);
+      await billing.keepCost(costUsd, "week").catch(() => console.error("Coach cost not saved"));
       return { status: 200, body: { kind: "failed", code: "state_changed" } };
     }
     // Figures in the reasons that are in neither what the coach was given nor the layout itself, for the athlete to look at; the coach's own earlier words are not a source, and nor is the catalog, whose slugs carry numbers of their own.
@@ -338,7 +340,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const block = underWay ?? (newBlock.length > 0 ? readBlock(draft.block, checked.layout, newBlock) : null);
     const warnings = swimsMissing && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
       ? [...checked.warnings, "Swims aren't scheduled."] : checked.warnings;
-    const stored = await deps.replies.keepWeek({
+    const stored = await billing.keepWeek({
       layout: checked.layout, basis, warnings, unmatched, detail: true, costUsd, ...(deps.again === true ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
       ...(swimProposalId ? { swimProposalId } : {}),
       ...(account ? { why: keptWhyOf(account) } : {}),
@@ -346,7 +348,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     });
     return stored.already ? { status: 200, body: { kind: "already", status: stored.status } } : { status: 200, body: { kind: "made" } };
   } catch {
-    await deps.replies.keepCost(billed, "week").catch(() => undefined);
+    await billing.keepCost(billed, "week").catch(() => console.error("Coach cost not saved"));
     return { status: 200, body: { kind: "failed", code: "error" } };
   }
 }

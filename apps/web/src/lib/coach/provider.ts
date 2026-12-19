@@ -12,14 +12,13 @@ export type SpendLedger = {
   reserve?(day: string, amount: number, cap: number): Promise<(() => void) | null>;
 };
 
-/** What the calls under way in this process may still cost at most, which every ledger of the process reads, so that two requests that overlap in it are held to the cap together. */
-let heldUsd = 0;
+const memoryHolds = { held: 0 };
 /** Takes `amount` against `cap` when `spent` and what is held already leave room for it. It is checked and taken in one step, with no wait between them, so that no other request in the process can slip in between. */
-export function holdUsd(spent: number, amount: number, cap: number): (() => void) | null {
-  if (spent + heldUsd + amount > cap) return null;
-  heldUsd += amount;
+export function holdUsd(spent: number, amount: number, cap: number, bucket = memoryHolds): (() => void) | null {
+  if (spent + bucket.held + amount > cap) return null;
+  bucket.held += amount;
   let released = false;
-  return () => { if (!released) { released = true; heldUsd -= amount; } };
+  return () => { if (!released) { released = true; bucket.held = Math.max(0, bucket.held - amount); } };
 }
 
 /** Lives only as long as the process; a stored ledger replaces it once there is somewhere to keep one. */
@@ -107,6 +106,7 @@ export const nodeSend: Send = (request) => new Promise((resolve, reject) => {
     headers: { ...request.headers, "content-length": Buffer.byteLength(request.body) },
   }, (response) => {
     const chunks: Buffer[] = [];
+    response.on("error", reject);
     response.on("data", (chunk: Buffer) => chunks.push(chunk));
     response.on("end", () => {
       const headers: Record<string, string | undefined> = {};
@@ -114,16 +114,32 @@ export const nodeSend: Send = (request) => new Promise((resolve, reject) => {
       resolve({ status: response.statusCode ?? 0, headers, text: Buffer.concat(chunks).toString("utf8") });
     });
   });
-  outgoing.on("timeout", () => outgoing.destroy(Object.assign(new Error("timeout"), { name: "TimeoutError" })));
+  // Socket timeouts alone reset on each chunk and don't cover connection setup.
+  const abort = () => outgoing.destroy(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
+  const timer = setTimeout(abort, request.timeoutMs);
+  outgoing.once("close", () => clearTimeout(timer));
+  outgoing.on("timeout", abort);
   outgoing.on("error", reject);
   outgoing.end(request.body);
 });
 
 export type ProviderDeps = {
+  deadline?: number;
   send?: Send;
   sleep?: (millis: number) => Promise<void>;
   ledger: SpendLedger;
 };
+
+/** The same absolute cutoff follows every model call made by a route, including retries. */
+export function askUntil(deadline: number, ask = askCoach): typeof askCoach {
+  return async (config, call, deps) => {
+    const timeoutMs = Math.min(config.timeoutMs, deadline - Date.now());
+    if (timeoutMs <= 0) throw timedOut();
+    return ask({ ...config, timeoutMs }, call, { ...deps, deadline });
+  };
+}
+
+const timedOut = () => new CoachProviderError("timeout", "The model did not answer in time.");
 
 const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
 const MAX_RETRY_WAIT_MS = 10_000;
@@ -180,29 +196,36 @@ async function sendEstimated({ config, call, deps, system, input, estimatedInput
     ...(config.reasoningEffort ? { reasoning: { effort: config.reasoningEffort } } : {}),
   });
   const attempts = (config.maxRetries ?? 2) + 1;
+  const remaining = () => deps.deadline === undefined ? Infinity : deps.deadline - Date.now();
+  const backoff = async (ms: number) => {
+    if (ms >= remaining()) throw timedOut();
+    await sleep(ms);
+  };
 
   for (let attempt = 1; ; attempt++) {
+    const timeoutMs = Math.min(config.timeoutMs, remaining());
+    if (timeoutMs <= 0) throw timedOut();
     let response: SendResponse;
     try {
       response = await send({
         url: `${config.baseUrl}/responses`,
         headers: { "content-type": "application/json", "api-key": config.apiKey },
         body,
-        timeoutMs: config.timeoutMs,
+        timeoutMs,
       });
     } catch (error) {
       const name = error instanceof Error ? error.name : "";
       if (name === "TimeoutError" || name === "AbortError") throw new CoachProviderError("timeout", "The model did not answer in time.");
       // A dropped connection is retried like a busy service; the code names the failure and nothing else.
       const code = typeof (error as { code?: unknown }).code === "string" ? ` (${(error as { code: string }).code})` : "";
-      if (attempt < attempts) { await sleep(Math.min(MAX_RETRY_WAIT_MS, 2000 * attempt)); continue; }
+      if (attempt < attempts) { await backoff(Math.min(MAX_RETRY_WAIT_MS, 2000 * attempt)); continue; }
       throw new CoachProviderError("http", `The model could not be reached${code}.`);
     }
 
     if (response.status < 200 || response.status >= 300) {
       if (RETRYABLE.has(response.status) && attempt < attempts) {
         const header = Number(response.headers["retry-after"]);
-        await sleep(Number.isFinite(header) && header > 0 ? Math.min(header * 1000, MAX_RETRY_WAIT_MS) : Math.min(500 * 2 ** (attempt - 1), MAX_RETRY_WAIT_MS));
+        await backoff(Number.isFinite(header) && header > 0 ? Math.min(header * 1000, MAX_RETRY_WAIT_MS) : Math.min(500 * 2 ** (attempt - 1), MAX_RETRY_WAIT_MS));
         continue;
       }
       let code = "";
@@ -222,6 +245,7 @@ async function sendEstimated({ config, call, deps, system, input, estimatedInput
     const outputTokens = typeof record.usage?.output_tokens === "number" ? record.usage.output_tokens : config.maxOutputTokens;
     const costUsd = cost(config, inputTokens, outputTokens);
     await deps.ledger.addUsd(call.day, costUsd);
+    if (remaining() <= 0) throw timedOut();
     if (record.status === "incomplete" || text === "") throw new CoachProviderError("bad_response", "The reply was empty or cut short.");
 
     return {

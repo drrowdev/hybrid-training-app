@@ -691,7 +691,7 @@ export type ThreadItem =
   | { kind: "swim-progression"; id: string; progression: SwimProgressionView }
   | { kind: "effort"; id: string; effort: EffortView }
   | { kind: "log"; id: string; log: WorkoutLogView }
-  | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string; /** The coach's own words in answer to the athlete: shown with the coach beside them. */ coach?: true }
+  | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string; retryJob?: "note" | "week"; /** The coach's own words in answer to the athlete: shown with the coach beside them. */ coach?: true }
   | { kind: "off"; id: string };
 
 /* ─────────── the swimming plan the coach proposes ─────────── */

@@ -7,6 +7,7 @@ import { weekLayoutRequest, type WeekRequestDeps } from "./week-layout-request";
 export type ScheduledWeek = { ok: boolean; status: string; code?: string; detail?: string; sessionEnded?: false };
 
 export type ScheduledWeekDeps = {
+  deadline?: number;
   userId: string;
   /** What opens the athlete's session; see `openOwnerSession`. */
   session: OwnerSessionDeps;
@@ -30,10 +31,11 @@ const FINE = new Set(["made", "nothing_new", "already", "swim_questions"]);
  * plan has a week that has not begun and no layout was made for it, so a run after the athlete asked for one themselves finds it done.
  */
 export async function runScheduledWeek(deps: ScheduledWeekDeps): Promise<ScheduledWeek> {
+  const deadline = deps.deadline ?? Date.now() + 290_000;
   const opened = await openOwnerSession(deps.userId, deps.session);
   if (!opened.ok) return { ok: false, status: "no_session", code: opened.reason, ...(opened.detail ? { detail: opened.detail } : {}) };
   const { session } = opened;
-  const outcome = await week(deps, session);
+  const outcome = await week({ ...deps, deadline }, session);
   // A session left open is a failure to be seen, with what the run did still reported.
   return (await session.end()) ? outcome : { ...outcome, ok: false, sessionEnded: false };
 }
@@ -42,6 +44,7 @@ async function week(deps: ScheduledWeekDeps, session: OwnerSession): Promise<Sch
   try {
     const keeping = await deps.keeping(session);
     const result = await weekLayoutRequest({
+      ...(deps.deadline !== undefined ? { deadline: deps.deadline } : {}),
       store: deps.store,
       replies: keeping.replies,
       readExport: () => deps.readExport(session),

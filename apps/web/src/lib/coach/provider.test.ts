@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { assembleCoachContext } from "./context";
 import { storedLedger } from "./coach-store";
 import { prepareModelPayload, type ModelInput } from "./outbound";
 import {
-  askCoach, CoachProviderError, MAX_IMAGE_BASE64_CHARS, MAX_TASK_CHARS, memoryLedger, type AzureConfig, type CoachCall, type ProviderErrorCode, type Send, type SendResponse,
+  askCoach, askUntil, CoachProviderError, MAX_IMAGE_BASE64_CHARS, MAX_TASK_CHARS, memoryLedger, type AzureConfig, type CoachCall, type ProviderErrorCode, type Send, type SendResponse,
 } from "./provider";
 
 const context = assembleCoachContext({
@@ -124,14 +124,16 @@ describe("coach provider", () => {
     expect(seen).toHaveLength(2);
   });
 
-  it("holds a later call of the same request to the cap with the earlier one's cost in it, when the ledger is the stored month's, and starts a new request from what the store holds", async () => {
+  it("holds a billed call against other requests until persistence", async () => {
     const { send, seen } = fakeSend(ok(), ok());
     const ledger = storedLedger({ spentInMonth: async () => 0 });
     const tight = { ...config, dailyCapUsd: 0.055 };
     await askCoach(tight, callWith(), { send, ledger });
     expect(await code(askCoach(tight, callWith(), { send, ledger }))).toBe("over_budget");
     expect(seen).toHaveLength(1);
-    await askCoach(tight, callWith(), { send, ledger: storedLedger({ spentInMonth: async () => 0 }) });
+    expect(await code(askCoach(tight, callWith(), { send, ledger: storedLedger({ spentInMonth: async () => 0 }) }))).toBe("over_budget");
+    ledger.persisted(await ledger.spentUsd(callWith().day));
+    await askCoach(tight, callWith(), { send, ledger: memoryLedger() });
     expect(seen).toHaveLength(2);
   });
 
@@ -142,23 +144,46 @@ describe("coach provider", () => {
     const worst = (2000 * 2.4 + 4000 * 12) / 1_000_000;
     const tight = { ...config, dailyCapUsd: worst * 1.5 };
     const store = { spentInMonth: async () => 0 };
-    const running = askCoach(tight, callWith(), { send: first, ledger: storedLedger(store) });
+    const ledger = storedLedger(store);
+    const running = askCoach(tight, callWith(), { send: first, ledger });
     await Promise.resolve();
     const second = fakeSend(ok());
     expect(await code(askCoach(tight, callWith(), { send: second.send, ledger: storedLedger(store) }))).toBe("over_budget");
     expect(second.seen).toHaveLength(0);
     hold.release();
-    await running;
+    ledger.persisted((await running).costUsd);
     // What was held is given back with the call: a request that comes after it is read against the month, which the store now holds.
     const third = fakeSend(ok());
-    await askCoach(tight, callWith(), { send: third.send, ledger: storedLedger(store) });
+    ledger.persisted((await askCoach(tight, callWith(), { send: third.send, ledger })).costUsd);
     expect(third.seen).toHaveLength(1);
     // A call that failed gives it back as well.
     const failed = fakeSend(status(400));
     expect(await code(askCoach(tight, callWith(), { send: failed.send, ledger: storedLedger(store) }))).toBe("http");
     const after = fakeSend(ok());
-    await askCoach(tight, callWith(), { send: after.send, ledger: storedLedger(store) });
+    ledger.persisted((await askCoach(tight, callWith(), { send: after.send, ledger })).costUsd);
     expect(after.seen).toHaveLength(1);
+  });
+
+  it("charges transport time and backoff to one deadline across retries and subsequent calls", async () => {
+    let now = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const ask = askUntil(6000);
+      const limits: number[] = [];
+      const send: Send = async ({ timeoutMs }) => {
+        limits.push(timeoutMs);
+        now += 1000;
+        if (limits.length === 1) throw new Error("connection dropped");
+        return limits.length === 2 ? ok() : status(429, { "retry-after": "4" });
+      };
+      const deps = { ledger: memoryLedger(), send, sleep: async (ms: number) => { now += ms; } };
+      await ask(config, callWith(), deps);
+      expect(await code(ask(config, callWith(), deps))).toBe("timeout");
+      expect(now).toBe(5000);
+      now = 6000;
+      expect(await code(ask(config, callWith(), deps))).toBe("timeout");
+      expect(limits).toEqual([5000, 3000, 2000]);
+    } finally { clock.mockRestore(); }
   });
 
   it("retries a rate limit and a server error but not a client error", async () => {

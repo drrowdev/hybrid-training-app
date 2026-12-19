@@ -26,6 +26,10 @@ async function setup(over: { shared?: boolean; export?: Record<string, unknown> 
 }
 
 describe("writing the week's note on a schedule", () => {
+  it("does not signal a cron error for a concluded season", async () => {
+    const { run } = await setup({ export: syntheticExport({ asOf: "2027-06-07" }) });
+    expect(await run()).toMatchObject({ ok: true });
+  });
   it("reads the athlete's export with the client made for them, writes the note and ends the session", async () => {
     const { run, owner, readExport, ask, fake } = await setup();
     expect(await run()).toEqual({ ok: true, status: "written" });
