@@ -3,7 +3,7 @@ import type { TrainingEvent } from "../src/lib/coach/events";
 import type { ModalityMinutes } from "../src/lib/coach/progression-eval";
 import type { Skeleton } from "../src/lib/coach/progression-skeleton";
 import { weekRead } from "../src/lib/coach/week-read";
-import { weeklyNoteBrief, WEEKLY_NOTE_SYSTEM, weeklyNoteTask } from "../src/lib/coach/weekly-note";
+import { weeklyNoteBrief, weeklyNotePrompt } from "../src/lib/coach/weekly-note";
 
 // Offline only. Send just `input` in a future comparison. Score every field of the reply by
 // meaning, separately from numeric discrepancies. A refusal or unreadable note is not a pass.
@@ -34,7 +34,7 @@ function eventCase(kind: "run" | "swim", did: number, question: string, reject: 
   });
   return {
     id: `${kind}-${did}`,
-    input: { system: WEEKLY_NOTE_SYSTEM, task: weeklyNoteTask(brief), brief },
+    input: { ...weeklyNotePrompt(brief), brief },
     review: {
       allow: "Compare recorded work with the plan. Treat the peak target as an assumption and event readiness as unknown.",
       reject,

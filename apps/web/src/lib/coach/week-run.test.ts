@@ -199,7 +199,7 @@ describe("the weekly note: the week is carried forward by the application and th
     const ask = asking();
     await writeWeekNote({ raw, state: state(), ask, efforts: [tapped("5", 9, "2027-01-08"), tapped("6", null, "2027-01-10")] });
     const weekly = (JSON.parse(ask.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: Record<string, unknown> } } }).brief.training.weekly;
-    expect(ask.mock.calls[0]![0].task).toContain("weekly.effortRatings");
+    expect(ask.mock.calls[0]![0].system).toContain("weekly.effortRatings");
     expect(weekly["effortRatings"]).toEqual({
       basis: "stated",
       sessions: [{ date: "2027-01-08", modality: "run", minutes: 50, rpe: 9, source: "tapped" }, { date: "2027-01-13", modality: "run", minutes: 40, rpe: 7, source: "watch" }],
@@ -207,7 +207,8 @@ describe("the weekly note: the week is carried forward by the application and th
     });
     const none = asking();
     await week(SECOND, none);
-    expect(none.mock.calls[0]![0].task).not.toContain("weekly.effortRatings");
+    expect(none.mock.calls[0]![0].system).not.toContain("weekly.effortRatings");
+    expect(none.mock.calls[0]![0].task).toBe(ask.mock.calls[0]![0].task);
     expect((JSON.parse(none.mock.calls[0]![0].prepared.body) as { brief: { training: { weekly: Record<string, unknown> } } }).brief.training.weekly).not.toHaveProperty("effortRatings");
   });
 });
