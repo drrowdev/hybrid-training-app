@@ -1272,6 +1272,12 @@ describe("what each session of a layout is", () => {
     const noPlanAbsence = { ...head, unavailable: [] };
     const told = { avoid: [{ label: "squats", patterns: ["squat"], provenance: "reported" }] };
 
+    it("checks a newly stated session limit only on the days still ahead", () => {
+      const limits = { sessionLimits: [{ modality: "strength", maxMinutes: 30, days: ["Mon"], provenance: "reported" }] };
+      expect(layoutFits(stored(), noPlanAbsence, limits, WEEK, catalog)).toBe(false);
+      expect(layoutFits(stored(), noPlanAbsence, limits, "2027-01-19", catalog)).toBe(true);
+    });
+
     it("no longer fits when they said they cannot do an exercise it uses, and does when they said nothing or it was before it, and is not read for it without the catalog (DC-K4)", () => {
       expect(layoutFits(stored(), noPlanAbsence, {}, WEEK, catalog)).toBe(true);
       expect(layoutFits(stored(), noPlanAbsence, told, WEEK, catalog)).toBe(false);

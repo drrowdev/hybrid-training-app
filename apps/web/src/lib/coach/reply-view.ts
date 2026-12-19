@@ -9,6 +9,7 @@ import { kitWords, levelWords, strokesWords } from "./swim-profile-facts";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
 export type PreviewRecord = {
+  healthOnly?: true;
   title: string;
   lines: PreviewView["lines"];
   blocked: string | null;
@@ -146,7 +147,8 @@ export function previewRecordOf(considered: Considered, unclear: readonly string
   const onlyInjuries = considered.taken.length > 0 && considered.taken.every(isInjuryTell);
   const onlyHealth = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "no-restrictions");
   return {
-    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlySwimming ? "Swimming" : onlyInjuries ? "Injury" : onlyHealth ? "Health" : "Plan change",
+    ...(considered.healthOnly ? { healthOnly: true } : {}),
+    title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlySwimming ? "Swimming" : onlyInjuries ? "Injury" : onlyHealth || considered.healthOnly ? "Health" : "Plan change",
     lines: readingLines(considered, unclear, day),
     blocked: considered.blocked,
     ahead: considered.ahead.length > 0 ? considered.ahead : null,

@@ -1,13 +1,13 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
-import type { AthleteSkeleton } from "./athlete-skeleton";
 import { activeBlock, underWayOf } from "./block";
 import type { Conversation } from "./conversation";
 import { coachSessionOf, doneDetailOf } from "./done-detail";
 import type { WatchRule } from "./garmin-modality";
 import { PLANNED, programDaysFromExport } from "./layout-lived";
-import { fusedSessionsWithSources } from "./load-fusion";
-import { progressForBrief } from "./modality-progress";
+import { fusedSessionsWithSources, fusedWeeklyLoad } from "./load-fusion";
+import { modalityProgressFromExport, progressForBrief } from "./modality-progress";
+import { programFactsFromExport } from "./program-facts";
 import { DAYS } from "./plan-eval";
 import { recentCardioForReply } from "./recent-cardio";
 import type { StoredWeekProposal } from "./reply-store";
@@ -36,7 +36,7 @@ export type ReplyHistory = {
 
 /** Project the planner's evidence into chat, without sending exports or changing the planner's consent tiers. */
 export function replyContextOf(
-  raw: Row, today: string, roadmap: AcceptedRoadmap, athlete: AthleteSkeleton,
+  raw: Row, today: string, roadmap: AcceptedRoadmap,
   rules: readonly WatchRule[], history?: ReplyHistory,
 ) {
   const head = headOf(roadmap);
@@ -57,7 +57,8 @@ export function replyContextOf(
       const sessionRpe = typeof effort === "string" && effort.trim() !== "" ? Number(effort) : effort;
       return [{ date: source.day, modality, exercises, ...(typeof sessionRpe === "number" && sessionRpe >= 0 && sessionRpe <= 10 ? { sessionRpe } : {}) }];
     }).slice(0, 20);
-  const progress = athlete.progress && progressForBrief(athlete.progress);
+  const measured = modalityProgressFromExport(raw, rules);
+  const progress = measured && progressForBrief(measured);
   const block = layouts && activeBlock(layouts, current, head.skeleton.weeks);
   const weeks = [current, next].map((weekStart) => {
     const accepted = layouts && acceptedLayoutOf(layouts, weekStart);
@@ -82,7 +83,7 @@ export function replyContextOf(
       recentCardio: workoutEvidence.training,
       strengthAndHyrox,
       ...(progress?.training ? { liftProgress: progress.training } : {}),
-      programs: athlete.program.filter((program) => program.state !== "finished").slice(0, 8),
+      programs: programFactsFromExport(raw).filter((program) => program.state !== "finished").slice(0, 8),
       plannedWeeks: head.skeleton.weeks.filter((week) => week.weekStart === current || week.weekStart === next)
         .map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes })),
       plan: {
@@ -99,7 +100,7 @@ export function replyContextOf(
     },
     garmin: {
       ...workoutEvidence.garmin,
-      weeklyVolume: athlete.history.slice(-12),
+      weeklyVolume: fusedWeeklyLoad(raw, 110, rules).slice(-12),
       ...(progress?.garmin ? { progress: progress.garmin } : {}),
     },
   };

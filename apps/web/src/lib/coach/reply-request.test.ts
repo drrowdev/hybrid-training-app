@@ -145,9 +145,11 @@ describe("a reply to the coach", () => {
     expect(JSON.parse(ask.mock.calls.at(-1)![1].prepared.body).brief.training).toMatchObject({ said: revision, revising: { request, changes: draft!.tells } });
     expect(await replies.proposal(idOf(updated))).toMatchObject({ status: "pending", priorRequest: request, preview: { build: { weeks: 16, weeklyHours: 9 } }, tells: [draft!.tells[0], { kind: "weekly-hours", hours: 9 }] });
     expect((await replies.proposal(retryId))?.status).toBe("superseded");
+    await replies.keep({ text: "My elbow still aches", followUp: { symptom: true }, reading: "words", noteId: null, questionId: null, quote: null, costUsd: 0 });
     ask.mockResolvedValueOnce(answer("not a plan"));
     expect((await tellRequest(deps, { buildId: idOf(updated), weeklyHours: 9, weeks: 16 })).body.kind).toBe("build_failed");
     const building = JSON.parse(ask.mock.calls.at(-1)![1].prepared.body).brief.training.roadmap.revising;
+    expect(building.conversation.openReports).toMatchObject([{ text: "My elbow still aches" }]);
     expect(building.athleteSaid).toContain(request);
     expect(building.athleteSaid).toContain(revision);
     expect((await replies.proposal(idOf(updated)))?.status).toBe("pending");
@@ -886,7 +888,8 @@ describe("a change made with a form on the season page", () => {
   });
 
   it("draws the season again for an event it moves, asking the coach for that and nothing to read it, with what they did as the reason", async () => {
-    const { deps, tables, ask } = await setup();
+    const { deps, tables, ask, replies } = await setup();
+    await replies.keep({ text: "My wrist hurts", followUp: { symptom: true }, reading: "words", noteId: null, questionId: null, quote: null, costUsd: 0 });
     ask.mockImplementation(async (_config, call, providerDeps) => {
       await providerDeps.ledger.addUsd(call.day, 0.1);
       return answer(hyroxRedraw(), 0.1);
@@ -895,6 +898,7 @@ describe("a change made with a form on the season page", () => {
     expect(result.body).toEqual({ kind: "previewed", proposalId: tables["coach_proposals"]![0]!["id"] });
     expect(ask).toHaveBeenCalledTimes(1);
     expect(ask.mock.calls[0]![1].system).toBe(ROADMAP_SYSTEM);
+    expect(JSON.parse(ask.mock.calls[0]![1].prepared.body).brief.training.roadmap.revising.conversation.openReports).toMatchObject([{ text: "My wrist hurts" }]);
     const item = itemOf(tables);
     expect(item.redraw).toMatchObject({ because: { athleteSaid: "Remove the event on d:04-16; Add HYROX Open on d:04-23" } });
     expect(item.preview.lines.map((line) => line.text)).toContain("Add HYROX Open on d:04-23");

@@ -8,11 +8,12 @@ import { runWeekNote, type RunOutcome } from "./coach-run";
 import { EFFORT_WEEKS, exportDay } from "./effort-facts";
 import { syncTry, watchRecordEnds, type WatchRecord } from "./garmin-health";
 import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
+import { openReportsOf, reportRef } from "./follow-up";
 import { completeWeeks } from "./lived-vs-roadmap";
 import { roadmapForNote } from "./note-start";
 import { askCoach, CoachProviderError, type AzureConfig, type ProviderDeps, type SpendLedger } from "./provider";
 import { MIN_REVIEW_MS } from "./revision-review";
-import type { ReplyStore, StoredEffort } from "./reply-store";
+import type { ReplyStore, StoredEffort, StoredReply } from "./reply-store";
 import { proposeSeason } from "./season-proposal";
 import type { KeptLayout } from "./week-layout";
 import type { AnsweredChange } from "./weekly-note";
@@ -87,13 +88,24 @@ async function acceptedLayouts(replies: ReplyStore): Promise<KeptLayout[]> {
 const WORDS_DAYS = 60;
 const WORDS_READ = ATHLETE_WORDS * 2;
 
-/**
- * What the coach said in its last notes and what the athlete answered and wrote since, so that the next note carries on from them. It is told only to a coach that is given the athlete's own conversation; if it cannot be
- * read the note is written without it, as it was before, and says so in the log. What the athlete wrote in the chat is what is read: a change they made with a form in the Coach view is not their words, its result is held as a fact,
- * and the page does not show it, so it does not take a place among the words the coach is given.
- */
-export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined): Promise<Conversation | null> {
+/** Page only statements that open or update a question, independently of the recent chat window. */
+async function followUps(replies: ReplyStore): Promise<StoredReply[]> {
+  const rows: StoredReply[] = [];
+  for (;;) {
+    const before = rows[0];
+    const page = await replies.replies("1970-01-01T00:00:00Z", WORDS_READ, { chatOnly: true, followUpsOnly: true, ...(before ? { before } : {}) });
+    rows.unshift(...page);
+    if (page.length < WORDS_READ) return rows;
+  }
+}
+
+export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined, options?: { interpreting: true }): Promise<Conversation | null> {
+  const day = timezone ? localDay(timezone) : (stamp: string) => stamp.slice(0, 10);
+  let open: ReturnType<typeof openReportsOf> = [];
   try {
+    const reports = await followUps(replies);
+    const recent = day(new Date(Date.now() - 30 * 86_400_000).toISOString());
+    open = openReportsOf(reports, day).filter((report) => report.symptom || (options?.interpreting && report.on >= recent));
     const notes = await store.notes(EARLIER_NOTES);
     const since = conversationSince(notes) ?? new Date(Date.now() - WORDS_DAYS * 86_400_000).toISOString();
     // What the athlete put back is not carried into the next note: the plan is as it was before they said it, and a workout they removed was not done as saved. A message that came to two things, a change to the plan and a workout, is
@@ -112,10 +124,17 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
       applied.set(entry.statementId, { all: tally.all + 1, back: tally.back + (back.has(entry.id) ? 1 : 0) });
     }
     const taken = new Set([...applied].flatMap(([statementId, tally]) => (tally.back === tally.all ? [statementId] : [])));
-    return conversationOf(notes, said.filter((reply) => !taken.has(reply.id)), timezone ? localDay(timezone) : undefined);
+    const rejected = new Set([...proposed, ...logged].filter((entry) => entry.status === "rejected").map((entry) => entry.statementId));
+    const rejectedProposals = said.filter((row) => rejected.has(row.id)).map((row) => ({ on: day(row.recordedAt), request: row.text }));
+    const ignored = new Set([...taken, ...[...rejected].filter((id): id is string => !!id && !applied.has(id))]);
+    const ignoredRefs = new Set([...ignored].map(reportRef));
+    const openReports = open.filter((report) => !ignoredRefs.has(report.ref) || report.symptom);
+    const conversation = conversationOf(notes, said.filter((row) => !ignored.has(row.id)), day);
+    if (!openReports.length && !rejectedProposals.length) return conversation;
+    return { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), ...(openReports.length ? { openReports } : {}), ...(rejectedProposals.length ? { rejectedProposals } : {}) };
   } catch {
     console.warn(JSON.stringify({ event: "coach_conversation_unread" }));
-    return null;
+    return open.length ? { yourEarlierNotes: [], theyWrote: [], openReports: open } : null;
   }
 }
 
