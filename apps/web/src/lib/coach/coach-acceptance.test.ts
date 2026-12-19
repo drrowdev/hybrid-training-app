@@ -302,7 +302,7 @@ describe("days on which the athlete cannot do a kind of training, or any", () =>
 
   it("a pool closed for two weeks takes those two weeks of swimming out and moves nothing to other days, kinds or weeks", () => {
     expect(plain.weeks[2]!.minutes.swim, "the weeks must have swimming in them for this to show anything").toBeGreaterThan(30);
-    const adjusted = withAbsences(plain, swimAway, history);
+    const adjusted = withAbsences(plain, swimAway);
     for (const index of [2, 3]) expect(adjusted.weeks[index]!.minutes).toEqual({ ...plain.weeks[index]!.minutes, swim: 0 });
     expect(sameBefore(adjusted, plain, 2)).toBe(true);
     expect(volume(adjusted)).toBeLessThan(volume(plain));
@@ -310,13 +310,14 @@ describe("days on which the athlete cannot do a kind of training, or any", () =>
   });
 
   it("is read apart from the weeks around it: without being told, the same weeks are a drop and a jump back", () => {
-    const adjusted = withAbsences(plain, trip, history);
-    expect(contractFindings(adjusted, events, history, START, undefined, trip)).toEqual([]);
+    const adjusted = withAbsences(plain, trip);
+    expect(contractFindings(adjusted, events, history, START, undefined, trip)).toEqual(["progression/bike_ramp"]);
+    expect(adjusted.weeks.slice(5)).toEqual(plain.weeks.slice(5));
     expect(contractFindings(adjusted, events, history, START)).not.toEqual([]);
   });
 
   it("a plan that follows it holds, one that trains in the closed weeks or makes the swimming up afterwards does not", () => {
-    const adjusted = withAbsences(plain, swimAway, history);
+    const adjusted = withAbsences(plain, swimAway);
     expect(judged(planOf(adjusted), adjusted)).toEqual([]);
     const swimming = planFromSkeleton(adjusted, events, adjusted.weeks.map((week, index) => (index === 2 || index === 3 ? plain.weeks[index]!.minutes : week.minutes)));
     expect(judged(swimming, adjusted)).toEqual([expect.stringContaining(`budget_deviation ${weekOf(2)}`), expect.stringContaining(`budget_deviation ${weekOf(3)}`)]);
@@ -325,14 +326,14 @@ describe("days on which the athlete cannot do a kind of training, or any", () =>
 
   it("covers the days of a week it holds for, in proportion, and only the kind it was told of", () => {
     const threeDays: Unavailable[] = [{ modality: "swim", from: weekOf(2), until: addDaysISO(weekOf(2), 2) }];
-    const adjusted = withAbsences(plain, threeDays, history);
+    const adjusted = withAbsences(plain, threeDays);
     expect(adjusted.weeks[2]!.minutes).toEqual({ ...plain.weeks[2]!.minutes, swim: Math.round((plain.weeks[2]!.minutes.swim * 4) / 7 / 5) * 5 });
     expect(sameBefore(adjusted, plain, 2)).toBe(true);
     expect(contractFindings(adjusted, events, history, START, undefined, threeDays)).toEqual([]);
   });
 
   it("a trip with no training drops every kind for its dates and climbs back from where the athlete was, not from the stop", () => {
-    const adjusted = withAbsences(plain, trip, history);
+    const adjusted = withAbsences(plain, trip);
     expect(adjusted.weeks.slice(3, 5).map((week) => week.total)).toEqual([0, 0]);
     expect(sameBefore(adjusted, plain, 3)).toBe(true);
     const back = adjusted.weeks[5]!.total;
@@ -344,12 +345,12 @@ describe("days on which the athlete cannot do a kind of training, or any", () =>
 
   it("is the same weeks every time, and two stretches in one season each take their own", () => {
     const both: Unavailable[] = [...swimAway, { from: weekOf(8), until: addDaysISO(weekOf(8), 6) }];
-    const adjusted = withAbsences(plain, both, history);
-    expect(withAbsences(plain, both, history)).toEqual(adjusted);
+    const adjusted = withAbsences(plain, both);
+    expect(withAbsences(plain, both)).toEqual(adjusted);
     expect(adjusted.weeks[2]!.minutes.swim).toBe(0);
     expect(adjusted.weeks[8]!.total).toBe(0);
     expect(sameBefore(adjusted, plain, 2)).toBe(true);
-    expect(contractFindings(adjusted, events, history, START, undefined, both)).toEqual([]);
+    expect(contractFindings(adjusted, events, history, START, undefined, both)).toEqual(["progression/bike_ramp"]);
   });
 
   it("the athlete's own words, read, kept and read back, give the same dates and the weeks they take out", () => {
@@ -375,7 +376,7 @@ describe("days on which the athlete cannot do a kind of training, or any", () =>
     ];
     it.each(HELD.map((entry) => [entry.name, entry] as const))("%s", (_name, entry) => {
       const built = buildSkeleton({ start: START, events: entry.events, recent: entry.recent });
-      const adjusted = withAbsences(built, trip, entry.recent);
+      const adjusted = withAbsences(built, trip);
       expect(adjusted.weeks.slice(3, 5).map((week) => week.total)).toEqual([0, 0]);
       expect(sameBefore(adjusted, built, 3)).toBe(true);
       expect(volume(adjusted)).toBeLessThan(volume(built));

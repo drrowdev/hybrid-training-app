@@ -43,6 +43,7 @@ export type StoredNote = {
   /** The latest complete week, for the page to draw. Notes kept before it was added have none. */
   last?: NoteLastWeek;
   ahead: NoteWeek[];
+  warnings?: string[];
   summary: string;
   questions: string[];
   suggestion: string | null;
@@ -63,7 +64,8 @@ export function parseStoredNote(value: unknown): StoredNote | null {
   const rows = isRow(last) && Array.isArray(last["rows"]) ? last["rows"].filter((row): row is { modality: string; did: number; planned: number } => isRow(row) && typeof row["modality"] === "string" && number(row["did"]) && number(row["planned"])) : [];
   const ahead = value["ahead"].filter((week): week is NoteWeek => isRow(week) && typeof week["weekStart"] === "string" && typeof week["kind"] === "string" && number(week["total"]) && isRow(week["minutes"]));
   const questions = value["questions"].filter((question): question is string => typeof question === "string" && question.trim() !== "");
-  const { last: _dropped, recordEnds, ...rest } = value;
+  const { last: _dropped, recordEnds, warnings, ...rest } = value;
+  if (Array.isArray(warnings)) rest["warnings"] = warnings.filter((line) => typeof line === "string");
   void _dropped;
   return { ...(rest as unknown as StoredNote), ahead, questions, ...(isRecordDay(recordEnds) ? { recordEnds } : {}), ...(isRow(last) && typeof last["weekStart"] === "string" && rows.length > 0 ? { last: { weekStart: last["weekStart"], rows } } : {}) };
 }

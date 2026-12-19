@@ -292,12 +292,12 @@ describe("a reply to the coach", () => {
 
   it("is kept as what came to nothing, with the reason, when nothing in it changes the plan", async () => {
     const { deps, tables, ask } = await setup();
-    ask.mockResolvedValue(answer(reading([{ kind: "weekly-hours", hours: 2 }], ["When do you leave?"])));
+    ask.mockResolvedValue(answer(reading([{ kind: "weekly-hours", hours: 41 }], ["When do you leave?"])));
     const result = await tellRequest(deps, { text: SAID });
     expect(result.body).toEqual({ kind: "nothing" });
     expect(tables["coach_proposals"]).toHaveLength(0);
     const observation = tables["coach_memory"]!.find((row) => row["kind"] === "observation")!;
-    expect(observation["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 2 hours a week: Hours a week are between 3 and 40." }, { tone: "ask", text: "When do you leave?" }] });
+    expect(observation["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 41 hours a week: Weekly time must be between 1 minute and 40 hours." }, { tone: "ask", text: "When do you leave?" }] });
   });
 
   it("is kept as words, with nothing to say of them, when the reading holds neither a change nor a question", async () => {
@@ -916,11 +916,11 @@ describe("a change made with a form on the season page", () => {
 
   it("is held to the same checks as words: what the code refuses is shown as refused, and nothing is kept to apply", async () => {
     const { deps, tables, ask } = await setup();
-    const result = await tellRequest(deps, { tells: [{ kind: "weekly-hours", hours: 2 }] });
+    const result = await tellRequest(deps, { tells: [{ kind: "weekly-hours", hours: 41 }] });
     expect(result.body).toEqual({ kind: "nothing" });
     expect(ask).not.toHaveBeenCalled();
     expect(tables["coach_proposals"]).toHaveLength(0);
-    expect(tables["coach_memory"]!.find((row) => row["kind"] === "observation")!["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 2 hours a week: Hours a week are between 3 and 40." }] });
+    expect(tables["coach_memory"]!.find((row) => row["kind"] === "observation")!["data"]).toMatchObject({ lines: [{ tone: "warn", text: "At most 41 hours a week: Weekly time must be between 1 minute and 40 hours." }] });
   });
 
   it("changes what they told about themselves with no model asked, and is applied like any change", async () => {
@@ -995,8 +995,8 @@ describe("a change made with a form on the season page", () => {
     it("says why a change was not taken, and leaves nothing open to be applied later", async () => {
       const { deps, tables, store } = await setup();
       const kept = JSON.stringify(tables["coach_state"]);
-      const refused = await changeRequest(deps, { tells: [{ kind: "weekly-hours", hours: 2 }] });
-      expect(refused.body).toEqual({ kind: "refused", lines: [{ tone: "warn", text: "At most 2 hours a week: Hours a week are between 3 and 40." }] });
+      const refused = await changeRequest(deps, { tells: [{ kind: "weekly-hours", hours: 41 }] });
+      expect(refused.body).toEqual({ kind: "refused", lines: [{ tone: "warn", text: "At most 41 hours a week: Weekly time must be between 1 minute and 40 hours." }] });
       // A season that is a week behind is carried forward by the week's note: what moves the plan waits for it.
       const later = { ...deps, readExport: async () => ({ ok: true as const, payload: syntheticExport({ asOf: "2027-01-24" }) }) };
       expect((await changeRequest(later, { tells: [{ kind: "weekly-hours", hours: 6 }] })).body).toEqual({ kind: "stopped", reason: "week_gone_by" });
@@ -1044,7 +1044,8 @@ describe("a reply that moves an event", () => {
     expect(shown(result.body)).not.toContain(REASON);
     const item = itemOf(tables);
     expect(item.preview).toMatchObject({ title: "Plan change", blocked: null });
-    expect(item.preview.lines.map((line) => line.text)).toEqual(["Remove the event on d:04-16", "Add HYROX Open on d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect(item.preview.lines.filter((line) => line.tone === "ok").map((line) => line.text)).toEqual(["Remove the event on d:04-16", "Add HYROX Open on d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect(item.preview.lines).toContainEqual({ tone: "warn", text: expect.stringMatching(/d:05-03: running .*19%/) });
     expect(item.preview.ahead!.length).toBeGreaterThan(0);
     expect(item.redraw).toMatchObject({ because: { athleteSaid: MOVED } });
     expect(item.redraw!.candidate.phases.map((phase) => phase.id)).toContain("n2");
@@ -1083,7 +1084,7 @@ describe("a reply that moves an event", () => {
       return { ...context, proposalId: idOf(await tellRequest(context.deps, { text: MOVED })) };
     };
     const { deps, tables, store, proposalId } = await inPlace();
-    expect(itemOf(tables).preview.lines.map((line) => line.text)).toEqual(["Move HYROX Open from d:04-16 to d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect(itemOf(tables).preview.lines.filter((line) => line.tone === "ok").map((line) => line.text)).toEqual(["Move HYROX Open from d:04-16 to d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
     expect((tables["coach_proposals"]![0]!["items"] as { tells: Tell[] }[])[0]!.tells).toEqual([{ kind: "change-event", date: "2027-04-16", to: "2027-04-23", label: "HYROX Open" }]);
     expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     const after = (await store.state())!;
@@ -1775,7 +1776,7 @@ describe("a workout the athlete tells the coach", () => {
   });
 
   it("is a card, with what was refused of the rest beside the words, when the words hold a change that cannot be taken and a workout", async () => {
-    const { deps, tables } = await telling({ said: interpreted([{ kind: "weekly-hours", hours: 2 }]) });
+    const { deps, tables } = await telling({ said: interpreted([{ kind: "weekly-hours", hours: 41 }]) });
     expect(await tellRequest(deps, { text: TOLD })).toEqual({ status: 200, body: { kind: "log" } });
     expect(logRows(tables)).toHaveLength(1);
     expect(tables["coach_proposals"]).toHaveLength(1);

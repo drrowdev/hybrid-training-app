@@ -30,6 +30,17 @@ describe("writing a note on request", () => {
     expect(await store.latest()).toMatchObject({ status: "failed", error: "timeout", costUsd: 0 });
   });
 
+  it("does not sync or ask again after the closing note is kept", async () => {
+    const store = coachStore(fakeClient().client, "user-a");
+    await store.saveState({ intake, roadmap, shared: true });
+    const readExport = vi.fn(async () => ({ ok: true as const, payload: syntheticExport({ asOf: "2027-06-06" }) }));
+    const ask = vi.fn<NonNullable<NoteRequestDeps["ask"]>>(async (_config, call) => ({ text: JSON.stringify({ summary: "Review.", questions: [], suggestion: null, change: "Start over." }), costUsd: 0, inputTokens: 1, outputTokens: 1, requestId: null, manifest: call.prepared.manifest }));
+    const deps = { store, readExport, env, ask };
+    expect((await writeNoteRequest(deps)).body).toMatchObject({ kind: "written" });
+    expect((await writeNoteRequest(deps)).body).toEqual({ kind: "nothing_new" });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(readExport).toHaveBeenCalledTimes(1);
+  });
   it("says there is no coach, and reads and asks nothing, when the athlete has none", async () => {
     const readExport = vi.fn();
     const ask = vi.fn();

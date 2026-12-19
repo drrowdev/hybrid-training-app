@@ -48,6 +48,7 @@ export type RevisionReaderInput = {
   /** The roadmap before, carried on to the same week, and the revision. */
   before: Skeleton;
   after: Skeleton;
+  direction?: readonly string[];
   /** The coach's trade-offs for the revision, in its words. */
   coachAccount: readonly string[];
 };
@@ -69,6 +70,7 @@ export function revisionReaderBrief(input: RevisionReaderInput): SpecialistBrief
         ...(input.because?.athleteSaid ? { asked: { athleteSaid: input.because.athleteSaid, ...(input.because.coachSuggested ? { coachSuggested: input.because.coachSuggested } : {}) } } : input.because?.coachSuggested ? { asked: { coachSuggested: input.because.coachSuggested } } : {}),
         ...(input.lived && input.lived.weeks.length > 0 ? { lived: livedForBrief(input.lived) } : {}),
         changes,
+        ...(input.direction?.length ? { phaseChanges: input.direction } : {}),
         coachAccount: input.coachAccount,
       },
     },

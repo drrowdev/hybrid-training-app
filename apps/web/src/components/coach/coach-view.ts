@@ -286,6 +286,7 @@ export type NoteView = {
   /** The coach changed the plan in this note. */
   planUpdated: boolean;
   paragraphs: string[];
+  warnings?: string[];
   last: LastWeekView | null;
   ahead: AheadView | null;
   questions: { id: string; text: string; answered: boolean }[];
@@ -1155,7 +1156,7 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
     case "previewed":
     case "nothing": return { sent: true, notice: null };
     case "build_stale": return warn("This proposal can't be updated. Open the latest proposal.");
-    case "build_hours": return warn("Enter 3 to 40 hours, or leave the limit blank.");
+    case "build_hours": return warn("Enter a weekly limit between 1 minute and 40 hours, or leave it blank.");
     case "build_failed": return warn("Couldn't build the plan. Try again.");
     case "log": return { sent: true, notice: answer["already"] === true ? { tone: "plain", text: answer["status"] === "approved" ? "That workout is already saved." : "That workout is already above." } : null };
     case "stopped":

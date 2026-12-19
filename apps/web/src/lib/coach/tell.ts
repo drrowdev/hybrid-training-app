@@ -148,7 +148,7 @@ export const isCalendarDay = (value: string): boolean => {
   const at = Date.parse(`${value}T00:00:00Z`);
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === value;
 };
-export const WEEKLY_HOURS_RANGE = { min: 3, max: 40 } as const;
+export const WEEKLY_HOURS_RANGE = { min: 1 / 60, max: 40 } as const;
 export const EVENT_NAME_MAX = 80;
 const PRIORITIES: readonly EventPriority[] = ["A", "B", "C"];
 const BUILD_LEVELS: readonly string[] = ["minimum", "recommended", "none"];
@@ -187,8 +187,6 @@ const withEventId = (event: Row): Row => {
 export const MAX_ABSENCE_DAYS = 180;
 /** The longest a stance is held to an end date: a convention with no source. After it the sport is the coach's to decide again, and a longer wish is said again when it nears. */
 export const MAX_STANCE_DAYS = 366;
-/** A stop of all training longer than this is the four weeks the plan reads a week against, and changes where it starts from: what the athlete can do now is what to say. */
-export const MAX_TOTAL_STOP_DAYS = 28;
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const MODALITY_LIST: readonly Modality[] = ["strength", "run", "hyrox", "swim", "mobility", "bike"];
 
@@ -319,7 +317,7 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
       return tell.level === "none" ? rest : { ...rest, buildTo: tell.level, buildToOn: today };
     });
   } else if (tell.kind === "weekly-hours") {
-    if (!Number.isFinite(tell.hours) || tell.hours < WEEKLY_HOURS_RANGE.min || tell.hours > WEEKLY_HOURS_RANGE.max) throw new TellError(`Hours a week are between ${WEEKLY_HOURS_RANGE.min} and ${WEEKLY_HOURS_RANGE.max}.`);
+    if (!Number.isFinite(tell.hours) || tell.hours < WEEKLY_HOURS_RANGE.min || tell.hours > WEEKLY_HOURS_RANGE.max) throw new TellError(`Weekly time must be between 1 minute and ${WEEKLY_HOURS_RANGE.max} hours.`);
     next["availability"] = { ...(isRow(next["availability"]) ? next["availability"] : {}), maxWeeklyMinutes: Math.round(tell.hours * 60), ...stamp };
   } else if (tell.kind === "clear-weekly-hours") {
     const availability = isRow(next["availability"]) ? next["availability"] : {};
@@ -358,7 +356,6 @@ export function applyTell(intake: Row, tell: Tell, today: string, catalog?: read
     } else {
       if (tell.until < today) throw new TellError(`${tell.until} has passed.`);
       if (addDays(tell.from, MAX_ABSENCE_DAYS) < tell.until) throw new TellError(`An absence is at most ${MAX_ABSENCE_DAYS} days.`);
-      if (tell.modality === undefined && addDays(tell.from, MAX_TOTAL_STOP_DAYS) < tell.until) throw new TellError(`A stop of all training is at most ${MAX_TOTAL_STOP_DAYS} days. For longer, say what you can do.`);
       next["unavailable"] = [...held.filter((entry) => !overlaps(entry)), { ...(tell.modality !== undefined ? { modality: tell.modality } : {}), from: tell.from, until: tell.until, ...stamp }];
     }
   } else if (tell.kind === "session-limit" || tell.kind === "clear-limit") {

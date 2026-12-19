@@ -134,7 +134,7 @@ export function readingLines(considered: Considered, unclear: readonly string[],
     ...(considered.scope ? [{ tone: "ok" as const, text: dated(considered.scope) }] : []),
     ...considered.refused.map(({ tell, reason }) => ({ tone: "warn" as const, text: `${tellLine(tell, day)}: ${dated(reason)}` })),
     ...unclear.map((text) => ({ tone: "ask" as const, text: dated(text) })),
-    ...considered.warnings.map((text) => ({ tone: "warn" as const, text })),
+    ...considered.warnings.map((text) => ({ tone: "warn" as const, text: dated(text) })),
   ];
 }
 

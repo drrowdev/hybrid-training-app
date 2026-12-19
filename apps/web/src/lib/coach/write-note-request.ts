@@ -168,6 +168,7 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   const state = await deps.store.state();
   if (!state) return { status: 404, body: { kind: "no_coach" } };
   if (!state.shared) return { status: 200, body: { kind: "stopped", reason: "not_shared" } };
+  if (state.roadmap && state.roadmap.roadmap.reviewedFinalHead === headOf(state.roadmap.roadmap).id) return { status: 200, body: { kind: "nothing_new" } };
 
   let config: AzureConfig;
   try {

@@ -1,5 +1,5 @@
 import { addDaysISO } from "@hta/domain";
-import type { Unavailable } from "./limits";
+import { absentWeek, type Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
 import { withAbsences } from "./absences";
@@ -76,7 +76,7 @@ export function overwritePhases(current: readonly PhaseIntent[], changes: readon
   return { phases: [...kept, ...added].sort((a, b) => a.from.localeCompare(b.from)) };
 }
 
-export type AcceptedRoadmap = { revisions: Revision[] };
+export type AcceptedRoadmap = { revisions: Revision[]; reviewedFinalHead?: string };
 
 export type AcceptContext = {
   at: string;
@@ -103,9 +103,6 @@ const driftFrom = (first: Skeleton, now: Skeleton): ModalityMinutes => {
 /** The weeks the athlete lived as a plan is held to them: a stretch they did not train is the week they return from, not a run of nothing that every step would be a share of. */
 const read = (facts: RoadmapFacts): ModalityMinutes[] => recentAsRead(facts.recent, facts.returning);
 
-/** The skeleton with what the athlete cannot do worked in: the weeks the dates fall in have it taken out, and the weeks after climb back from where the athlete was. A week is not held to a rise: it is warned of. */
-export const withStops = (plain: Skeleton, unavailable: readonly Unavailable[], facts: RoadmapFacts): Skeleton => withAbsences(plain, unavailable, read(facts), facts.held ?? {});
-
 /** What the first week is read against for a plan carried on from weeks gone by: the larger of the last two weeks, as the ramp checks read it. */
 const startFrom = (facts: RoadmapFacts): number | undefined => (facts.level ? Math.max(0, ...read(facts).slice(-2).map((week) => MODALITIES.reduce((sum, key) => sum + (week[key] ?? 0), 0))) : undefined);
 
@@ -131,7 +128,7 @@ export function acceptCandidate(candidate: RoadmapCandidate, context: AcceptCont
   if (errors.length > 0) return { accepted: false, reasons: errors };
   const { skeleton: plain, reconciled } = reconcileCandidate(candidate, context.facts);
   const unavailable = [...(context.unavailable ?? [])];
-  const skeleton = withStops(plain, unavailable, context.facts);
+  const skeleton = withAbsences(plain, unavailable);
   const findings = judge(skeleton, unavailable, context.facts, context.statedWeeklyMinutes);
   const failing = findings.filter((finding) => finding.level === "fail");
   if (failing.length > 0) return { accepted: false, reasons: failing.map(describe) };
@@ -149,7 +146,7 @@ export function startFromCandidateOrBaseline(candidate: RoadmapCandidate | undef
   const taken = candidate ? acceptCandidate(candidate, context) : undefined;
   if (taken?.accepted) return { roadmap: taken.roadmap, refused: [] };
   const unavailable = [...(context.unavailable ?? [])];
-  const skeleton = withAbsences(context.baseline, unavailable, read(context.facts), context.facts.held);
+  const skeleton = withAbsences(context.baseline, unavailable);
   const refused = taken ? taken.reasons : [];
   const first: Revision = {
     id: "r1", parent: null, at: context.at, cause: { kind: "baseline", ref: "baseline" }, facts: context.facts, ...(context.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: context.statedWeeklyMinutes } : {}),
@@ -253,7 +250,7 @@ export function patchRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): P
     if (head.intents.length > 0) ({ skeleton: plain, reconciled } = reconcileCandidate({ id: head.cause.ref, phases: head.intents }, facts));
     else if (change.baseline) { plain = change.baseline; reconciled = []; } else return { committed: false, reason: "needs-candidate", detail: ["the roadmap is the skeleton code builds and has no proposal to work out again"] };
   }
-  const skeleton = head.intents.length > 0 ? withStops(plain, unavailable, facts) : withAbsences(plain, unavailable, read(facts), facts.held);
+  const skeleton = withAbsences(plain, unavailable);
   const findings = judge(skeleton, unavailable, facts, change.statedWeeklyMinutes);
   const failing = findings.filter((finding) => finding.level === "fail");
   if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };
@@ -285,13 +282,14 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
   const head = headOf(roadmap);
   if (revising.base !== head.id) return { committed: false, reason: "stale", detail: [`made against ${revising.base}, the roadmap is at ${head.id}`] };
   // A revision made weeks into the plan carries on from the week the athlete last lived, as a rebase does.
-  const facts = revising.facts.start > head.facts.start ? carriedFacts(revising.facts) : revising.facts;
-  const errors = checkCandidate(revising.candidate, facts, head.intents);
+  const continuing = head.facts.events.some((event) => event.priority !== "C" && event.date >= revising.facts.start);
+  const facts = continuing && revising.facts.start > head.facts.start ? carriedFacts(revising.facts) : revising.facts;
+  const errors = checkCandidate(revising.candidate, facts, continuing ? head.intents : []);
   if (errors.length > 0) return { committed: false, reason: "failed", detail: errors };
   const { skeleton: plain, reconciled } = reconcileCandidate(revising.candidate, facts);
   const { doses, dropped } = readDoses(revising.candidate.doses, facts);
   const unavailable = byDate(revising.unavailable);
-  const skeleton = withStops(plain, unavailable, facts);
+  const skeleton = withAbsences(plain, unavailable);
   const findings = judge(skeleton, unavailable, facts, revising.statedWeeklyMinutes);
   const failing = findings.filter((finding) => finding.level === "fail");
   if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };
@@ -327,9 +325,13 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const errors = checkCandidate(candidate, facts, head.intents);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
   // The weeks are the proposal worked out from where the athlete is, which is the last week they lived, and no week higher than the plan the athlete kept had for it.
-  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, undefined, new Map(head.plain.weeks.map((week) => [week.weekStart, week])));
+  // Older plans could cut weeks after an absence. Keep those effective ceilings,
+  // but don't deduct a partial absence twice or prevent a cleared date returning.
+  const ceilings = new Map(head.skeleton.weeks.map((week) => [week.weekStart, week]));
+  for (const week of head.plain.weeks) if (absentWeek(head.unavailable, week.weekStart)) ceilings.set(week.weekStart, week);
+  const { skeleton: plain, reconciled } = reconcileCandidate(candidate, facts, undefined, ceilings);
   const unavailable = byDate(change.unavailable);
-  const skeleton = withStops(plain, unavailable, facts);
+  const skeleton = withAbsences(plain, unavailable);
   const findings = judge(skeleton, unavailable, facts, change.statedWeeklyMinutes);
   const failing = findings.filter((finding) => finding.level === "fail");
   if (failing.length > 0) return { committed: false, reason: "failed", detail: failing.map(describe) };

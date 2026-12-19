@@ -126,11 +126,17 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(ask).not.toHaveBeenCalled();
   });
 
-  it("stops, and does not ask the model, once the last event is over: there are no weeks to carry the season forward to", async () => {
-    const ask = asking();
-    // The 300 km ride is on Saturday 4 September: the Sunday after it, and any day since, the weeks ahead have no event in them.
-    for (const day of ["2027-09-05", "2027-09-12", "2028-02-06"]) expect(await week(day, ask), day).toEqual({ status: "stopped", reason: "season_over", detail: [] });
-    expect(ask).not.toHaveBeenCalled();
+  it("reviews the last event once without inventing a successor or offering another plan", async () => {
+    const ask = asking(note({ change: "Build again.", suggestion: "Plan a race." }));
+    const before = state();
+    const result = await week("2027-09-05", ask, before);
+    if (result.status !== "done") throw new Error(result.status);
+    expect(result.note).toMatchObject({ ahead: [], suggestion: null, last: { weekStart: "2027-08-30" } });
+    expect(result.note.change).toBeUndefined();
+    expect(result.roadmap.roadmap.revisions).toEqual(before.roadmap!.roadmap.revisions);
+    expect(JSON.parse(ask.mock.calls[0]![0].prepared.body).brief.training.weekly).toMatchObject({ ahead: [], read: { nextWeek: null }, season: { phases: [] } });
+    for (const day of ["2027-09-12", "2028-02-06"]) expect(await week(day, ask, { ...before, roadmap: result.roadmap })).toEqual({ status: "nothing_new" });
+    expect(ask).toHaveBeenCalledTimes(1);
     // Until then there is an event ahead, and the note is carried forward or refused as it always was.
     expect(await week("2027-09-03", asking())).not.toMatchObject({ reason: "season_over" });
   });

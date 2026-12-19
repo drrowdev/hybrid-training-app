@@ -3,7 +3,7 @@ import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { AheadWeekInput } from "@/components/coach/coach-view";
 import { headOf, patchRoadmap, reviseRoadmap, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
-import { noteWritable, seasonOver, weekAheadStart } from "./note-start";
+import { noteWritable } from "./note-start";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
@@ -23,7 +23,7 @@ import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
 import { redrawSeason, type Redraw } from "./season-redraw";
-import { CHECK_REASON, redrawFacts, scopeLine, stateWith } from "./season-state";
+import { CHECK_REASON, riseWarnings, seasonContext, scopeLine, stateWith } from "./season-state";
 import { seedCatalog } from "./seed-catalog";
 import { catalogLines, type CatalogMovement } from "./session-parts";
 import { applyTell, compareSkeletons, isRecordTell, TellError, warningsOf, type Tell } from "./tell";
@@ -231,8 +231,8 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // A season that is a week behind is carried forward by the week's note, not by a reply: what a reply changes is then what the athlete told the coach and nothing else.
   if (noteWritable(head, today)) return blocked(WEEK_GONE_BY);
   // A season that is over has no weeks to carry forward: what is told is worked out from the weeks ahead, which start where a note would start them.
-  const over = seasonOver(head, today);
-  const options = { asOf: today, externalRuns, start: over ? weekAheadStart(today) : head.facts.start };
+  const season = seasonContext(head, today);
+  const options = { asOf: today, externalRuns, start: season.start };
   // Who sets their runs is part of what they told: a tell that gives or takes it away changes how the weeks are worked out.
   const externalRunsAfter = isExternallyProgrammed(told, "run");
   const before = skeletonOf(raw, intake, options);
@@ -248,14 +248,14 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const warnings = [...(before.ended ? [] : warningsOf(compareSkeletons(before.skeleton, after.skeleton))), ...stillSwimming(taken, raw)];
   const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn(), effects };
 
-  const change = roadmapChangeOf(after, head.id, today, { externalRuns: externalRunsAfter, facts: (facts) => toldFacts(head.facts, roadmapFactsOf(before.ended ? after : before, { externalRuns }), facts) });
+  const change = roadmapChangeOf(after, head.id, today, { externalRuns: externalRunsAfter, facts: (facts) => season.fresh ? season.facts(facts) : toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
   const patched = patchRoadmap(roadmap.roadmap, change);
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
     const now = headOf(patched.roadmap);
     // A revision that moves no week, such as an event's new name, has no weeks to show.
     const moved = weekChanges(head.skeleton, now.skeleton, after.start);
-    return { ...intakeOnly, effect: "revision", revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
+    return { ...intakeOnly, effect: "revision", warnings: [...warnings, ...riseWarnings(now, { before: head })], revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
   }
   if (patched.reason === "unchanged") return intakeOnly;
   if (patched.reason !== "needs-candidate") return blocked(NOT_HELD, warnings);
@@ -266,7 +266,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // the season was worked out from stay as they were. A season that cannot be worked out at all, as a stored one that was damaged cannot, is one that could not be redrawn.
   let drawn: ReturnType<typeof reviseRoadmap>;
   try {
-    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: redrawFacts(change.facts, head.facts), id: `${change.id}-${stableId(redraw.candidate.phases)}`, candidate: redraw.candidate, because: redraw.because });
+    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: season.facts(change.facts), id: `${change.id}-${stableId(redraw.candidate.phases)}`, candidate: redraw.candidate, because: redraw.because });
   } catch {
     return blocked(REDRAW_FAILED, warnings);
   }
@@ -278,7 +278,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
   const shown = moved[0]?.weekStart ?? after.start;
   return {
-    ...intakeOnly, effect: "revision", warnings: [...warningsOf(compareSkeletons(head.skeleton, now.skeleton)), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
+    ...intakeOnly, effect: "revision", warnings: [...(season.fresh ? [] : warningsOf(compareSkeletons(head.skeleton, now.skeleton))), ...riseWarnings(now, { before: head }), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
     reasons: redraw.candidate.tradeoffs ?? [], scope: scopeLine(head, now), digest: weeksDigest(now, shown),
   };
 }
@@ -318,6 +318,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
 
   const record = replyRecordAtExport(raw);
   const rideKmh = ridingFromExport(record, today).longRidePaceKmh;
+  const season = seasonContext(headOf(state.roadmap.roadmap), today);
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const swimSessionGoal = swimSessionGoalFromIntake(state.intake);
@@ -327,7 +328,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: [], catalog: catalogLines(movementCatalog()),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: tellBrief(input.said, today, {
-      events: eventsFromIntake(state.intake, rideKmh === null ? {} : { rideKmh }), sessionLimits: sessionLimitsFromIntake(state.intake, today),
+      events: season.events(eventsFromIntake(state.intake, rideKmh === null ? {} : { rideKmh })), sessionLimits: sessionLimitsFromIntake(state.intake, today),
       avoid: [...avoidFromIntake(state.intake, today), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable: unavailableFromIntake(state.intake, today),
       notes: notesFromIntake(state.intake).map((note) => note.text),
       commitments: commitmentsFromIntake(state.intake), classes: watchRules.flatMap((rule) => rule.classes), externalPrograms: externalProgramsFromIntake(state.intake), weeklyMinutes: maxWeeklyMinutesFromIntake(state.intake),
