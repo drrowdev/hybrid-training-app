@@ -942,13 +942,14 @@ describe("which week it lays out", () => {
       expect(itemOf(context.tables)).toMatchObject({ weekStart: "2027-02-01" });
     });
 
-    it("is laid out as it is, and the plan kept as it was, when the plan cannot be kept", async () => {
+    it("does not ask for a layout against an obsolete week when the versioned carry cannot be kept", async () => {
       const context = await moved();
       const before = JSON.stringify((await context.store.state())!.roadmap);
-      const broken = { ...context.store, saveState: async () => { throw new Error("down"); } } as unknown as typeof context.store;
-      expect(await weekLayoutRequest({ ...context.deps, store: broken })).toEqual({ status: 200, body: { kind: "made" } });
+      const broken = { ...context.store, saveState: async () => { throw new Error("down"); } };
+      expect(await weekLayoutRequest({ ...context.deps, store: broken })).toEqual({ status: 503, body: { kind: "failed", code: "not_kept" } });
       expect(JSON.stringify((await context.store.state())!.roadmap)).toBe(before);
-      expect(itemOf(context.tables)).toMatchObject({ weekStart: "2027-02-01" });
+      expect(context.calls).toHaveLength(0);
+      expect(proposals(context.tables)).toHaveLength(0);
     });
   });
 });

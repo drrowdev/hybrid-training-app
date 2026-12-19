@@ -94,6 +94,7 @@ export const coachState = pgTable("coach_state", {
   userId: uuid("user_id").primaryKey(),
   intake: jsonb("intake").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
   roadmap: jsonb("roadmap").$type<Record<string, unknown> | null>(),
+  revisionArchive: jsonb("revision_archive").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
   shared: boolean("shared").notNull().default(false),
   updatedAt: timestamp("updated_at", { withTimezone: true }).default(sql`now()`).notNull(),
 });

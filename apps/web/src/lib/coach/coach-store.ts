@@ -20,12 +20,12 @@ export type Claim = { claimed: true; id: string } | { claimed: false; run: Coach
 /** What the coach keeps for one athlete. The client is the server's own, and every call is for the one athlete it was made for. */
 export type CoachStore = {
   state(): Promise<CoachState | null>;
-  /** Keeps what is given and leaves the rest as it is, creating the row when there is none. */
-  saveState(patch: { intake?: Row; roadmap?: RoadmapState; shared?: boolean }): Promise<void>;
+  /** A timestamp updates only that version and returns the new one. Null inserts only. Omit for independent settings or seeding. */
+  saveState(patch: { intake?: Row; roadmap?: RoadmapState; shared?: boolean }, expected?: string | null): Promise<string | void>;
   /** Takes the day for a note, or says who has it: a run already running or done for the day. */
   claim(forDay: string, now?: Date): Promise<Claim>;
   /** Keeps the note and the roadmap it was written with, together or not at all. */
-  finish(id: string, note: StoredNote, costUsd: number, roadmap: RoadmapState): Promise<void>;
+  finish(id: string, note: StoredNote, costUsd: number, roadmap: RoadmapState, expected: string): Promise<void>;
   fail(id: string, code: string, costUsd: number): Promise<void>;
   /** Gives up a claim that came to nothing, leaving no run. */
   release(id: string): Promise<void>;
@@ -54,21 +54,53 @@ function runOf(row: unknown): CoachRunView {
 const errorCode = (code: string) => (/^[a-z0-9_.-]{1,64}$/i.test(code) ? code : "error");
 const round4 = (value: number) => Math.round(value * 10_000) / 10_000;
 
+export class CoachStateChanged extends Error {}
+
+/** Split the complete logical chain, never append to a previous archive: undo and re-carry can shorten it. */
+export function roadmapColumns(state: RoadmapState) {
+  const { revisions } = state.roadmap;
+  if (!revisions.length) return fail("roadmap");
+  return {
+    roadmap: { ...state, roadmap: { ...state.roadmap, revisions: revisions.slice(-1) } },
+    revision_archive: revisions.slice(0, -1),
+  };
+}
+
 export function coachStore(client: SupabaseClient, userId: string): CoachStore {
   return {
     async state() {
-      const { data, error } = await client.from("coach_state").select("intake, roadmap, shared, updated_at").eq("user_id", userId).maybeSingle();
+      const { data, error } = await client.from("coach_state").select("*").eq("user_id", userId).maybeSingle();
       if (error) return fail("state");
       if (!data) return null;
-      return { intake: isRow(data["intake"]) ? data["intake"] : {}, roadmap: parseRoadmapState(data["roadmap"]), shared: data["shared"] === true, ...(typeof data["updated_at"] === "string" ? { updatedAt: data["updated_at"] } : {}) };
+      const roadmap = parseRoadmapState(data["roadmap"]);
+      const archive = data["revision_archive"] ?? [];
+      if (!Array.isArray(archive)) return fail("roadmap");
+      return {
+        ...("revision_archive" in data ? {} : { storagePending: true as const }),
+        intake: isRow(data["intake"]) ? data["intake"] : {},
+        roadmap: roadmap && { ...roadmap, roadmap: { ...roadmap.roadmap, revisions: [...archive, ...roadmap.roadmap.revisions] } },
+        shared: data["shared"] === true, ...(typeof data["updated_at"] === "string" ? { updatedAt: data["updated_at"] } : {}),
+      };
     },
 
-    async saveState(patch) {
-      const row: Row = { user_id: userId, updated_at: new Date().toISOString() };
+    async saveState(patch, expected) {
+      const row: Row = {};
       if (patch.intake !== undefined) row["intake"] = patch.intake;
-      if (patch.roadmap !== undefined) row["roadmap"] = patch.roadmap;
+      if (patch.roadmap !== undefined) Object.assign(row, roadmapColumns(patch.roadmap));
       if (patch.shared !== undefined) row["shared"] = patch.shared;
-      const { error } = await client.from("coach_state").upsert(row, { onConflict: "user_id" });
+      if (typeof expected === "string") {
+        if (!patch.roadmap || patch.shared !== undefined) return fail("plan");
+        const { data, error } = await client.rpc("coach_replace_plan", {
+          p_user: userId, p_expected: expected, p_intake: patch.intake ?? null,
+          p_roadmap: row["roadmap"], p_archive: row["revision_archive"],
+        });
+        if (error) fail("plan");
+        if (data === null) throw new CoachStateChanged("Coach state changed.");
+        if (typeof data !== "string") return fail("plan");
+        return data;
+      }
+      const table = client.from("coach_state");
+      const { error } = await (expected === null ? table.insert({ ...row, user_id: userId }) : table.upsert({ ...row, user_id: userId }, { onConflict: "user_id" }));
       if (error) fail("state");
     },
 
@@ -86,9 +118,14 @@ export function coachStore(client: SupabaseClient, userId: string): CoachStore {
       return { claimed: false, run: runOf(existing.data) };
     },
 
-    async finish(id, note, costUsd, roadmap) {
-      const { error } = await client.rpc("coach_finish_note", { p_run: id, p_user: userId, p_output: note, p_cost: round4(costUsd), p_roadmap: roadmap });
-      if (error) fail("note");
+    async finish(id, note, costUsd, roadmap, expected) {
+      const columns = roadmapColumns(roadmap);
+      const { data, error } = await client.rpc("coach_finish_note", {
+        p_run: id, p_user: userId, p_output: note, p_cost: round4(costUsd), p_roadmap: columns.roadmap,
+        p_archive: columns.revision_archive, p_expected: expected,
+      });
+      if (error || typeof data !== "boolean") fail("note");
+      if (!data) throw new CoachStateChanged("Coach state changed.");
     },
 
     async fail(id, code, costUsd) {

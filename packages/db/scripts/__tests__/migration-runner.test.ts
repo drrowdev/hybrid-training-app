@@ -5,7 +5,7 @@ import { PostgresJsSession } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { describe, expect, it, vi } from "vitest";
 import { migrateCanonical, migrationFileBoundaries } from "../migration-runner";
-import { projectMigrationError } from "../migrate-evidence";
+import { MAX_MIGRATIONS, projectMigrationError } from "../migrate-evidence";
 import { projectNormalCommandFailure, rehearseMigrationRunner } from "../../integration-tests/migration-runner-rehearsal";
 
 describe("normal command failure projection", () => {
@@ -21,7 +21,7 @@ describe("normal command failure projection", () => {
       command: { exitCode: 1, signal: null, record: "parsed" },
     });
   });
-  it.each([record(178), `${record(158)}\n${record(158)}`])("refuses invalid or ambiguous attribution", (stderr) => {
+  it.each([record(179), `${record(158)}\n${record(158)}`])("refuses invalid or ambiguous attribution", (stderr) => {
     expect(projectNormalCommandFailure({ code: 1, stderr })).toEqual({
       sqlstate: null, position: { status: "unmatched" },
       command: { exitCode: 1, signal: null, record: "invalid" },
@@ -46,6 +46,7 @@ describe("normal command failure projection", () => {
 describe("canonical migration file boundaries", () => {
   it("preserves every canonical migration's metadata and statement bytes without changing source", () => {
     const migrations = readMigrationFiles({ migrationsFolder: "./drizzle" });
+    expect(migrations).toHaveLength(MAX_MIGRATIONS);
     const original = structuredClone(migrations);
     const bounded = migrationFileBoundaries(migrations);
     expect(bounded).toHaveLength(migrations.length);
@@ -63,6 +64,9 @@ describe("canonical migration file boundaries", () => {
   it("retains canonical error positions and leaves added boundary failures unmatched", () => {
     const migrations = readMigrationFiles({ migrationsFolder: "./drizzle" });
     const canonicalFailure = new DrizzleQueryError(migrations[155]!.sql[0]!, [], new Error("synthetic"));
+    const coachFailure = new DrizzleQueryError(migrations[178]!.sql[0]!, [], new Error("synthetic"));
+    expect(projectMigrationError(coachFailure, () => migrations).position)
+      .toEqual({ status: "matched", migrationIndex: 178, statementIndex: 0 });
     expect(projectMigrationError(canonicalFailure, () => migrations).position)
       .toEqual({ status: "matched", migrationIndex: 155, statementIndex: 0 });
     const boundaryFailure = new DrizzleQueryError("SET LOCAL search_path = public", [], new Error("synthetic"));

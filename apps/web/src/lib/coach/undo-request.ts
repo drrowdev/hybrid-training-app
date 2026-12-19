@@ -133,6 +133,7 @@ export async function undoRequest(deps: UndoDeps, body: unknown): Promise<ReplyR
     if (await deps.replies.wasUndone(id)) return reply(200, "undone");
     const state = await deps.store.state();
     if (!state?.updatedAt) return reply(404, "no_coach");
+    if (state.storagePending) return reply(503, "failed", { code: "not_kept" });
     const moves = changesState(undo.plan);
     const back = moves ? undoneState({ intake: state.intake, roadmap: state.roadmap }, undo.plan) : { intake: state.intake, roadmap: state.roadmap };
     if (!back) return reply(200, "changed");
@@ -148,11 +149,11 @@ export async function undoRequest(deps: UndoDeps, body: unknown): Promise<ReplyR
       if (put?.status === "changed") return reply(200, "changed");
       if (put?.status !== "undone") return reply(503, "failed", { code: "not_kept" });
     }
-    if (moves) {
-      const kept = await deps.replies.keepTold({ intake: back.intake, roadmap: back.roadmap, expectedUpdatedAt: state.updatedAt });
-      if (!kept) return reply(200, "changed");
-    }
-    await deps.replies.keepUndone({ proposalId: id, statementId: undo.statementId, sessionId: null }).catch(() => undefined);
+    const kept = await deps.replies.keepTold({
+      proposalId: id, undo: { statementId: undo.statementId }, intake: back.intake,
+      roadmap: undo.plan.season ? back.roadmap : null, expectedUpdatedAt: state.updatedAt,
+    });
+    if (!kept) return reply(200, "changed");
     return reply(200, "undone", undo.plan.swimFacts ? { swimFacts: true } : {});
   } catch {
     return reply(503, "failed", { code: "not_kept" });

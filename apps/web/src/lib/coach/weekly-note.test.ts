@@ -94,7 +94,8 @@ describe("the weekly note", () => {
   });
 
   it("tells the coach what a verdict rests on, and asks only for decision-relevant missing information rather than gaps", () => {
-    const instructions = `${WEEKLY_NOTE_SYSTEM} ${WEEKLY_NOTE_TASK}`;
+    const prompt = weeklyNotePrompt(weeklyNoteBrief({ before, head, lived }));
+    const instructions = `${prompt.system} ${prompt.task}`;
     expect(instructions).not.toMatch(/no week rises faster|holds (?:the rise|them) to the cited limits|rise a study supports/i);
     expect(instructions).toMatch(/warns of fast rises/i);
     expect(WEEKLY_NOTE_SYSTEM).toMatch(/never call a week safe or unsafe/);

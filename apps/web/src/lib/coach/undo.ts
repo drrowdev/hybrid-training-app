@@ -28,7 +28,7 @@ export type UndoPlan = {
 export type SwimFactsUndo = { before: SwimProfile | null; left: SwimProfile };
 
 /** What it takes to put back what a change did to the injuries list: the injuries it added (each with a digest of the row as it was written, so that one the athlete has edited since is left), the severity it changed (what it was and what it made it), and the injuries it resolved. */
-export type LimitationUndo = { created: { id: string; sig: string }[]; severity: { id: string; was: string; now: string }[]; resolved: string[] };
+export type LimitationUndo = { created: { id: string; sig: string }[]; severity: { id: string; was: string; now: string }[]; resolved: string[]; versions?: Record<string, string> };
 
 const emptyUndo = (undo: LimitationUndo | undefined): boolean => !undo || (undo.created.length === 0 && undo.severity.length === 0 && undo.resolved.length === 0);
 
@@ -151,5 +151,8 @@ function readLimitationUndo(value: unknown): LimitationUndo | null {
     if (typeof id !== "string" || typeof was !== "string" || typeof now !== "string") return null;
     changed.push({ id, was, now });
   }
-  return { created: made, severity: changed, resolved: closed };
+  const versions = (value as Row)["versions"];
+  if (versions === undefined) return { created: made, severity: changed, resolved: closed };
+  if (!versions || typeof versions !== "object" || Array.isArray(versions) || Object.values(versions).some((v) => typeof v !== "string")) return null;
+  return { created: made, severity: changed, resolved: closed, versions: versions as Record<string, string> };
 }

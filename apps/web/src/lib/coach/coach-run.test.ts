@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { acceptCandidate, headOf } from "./accepted-roadmap";
 import { athleteSkeleton, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import type { CoachRunView, CoachState, RoadmapState, StoredNote } from "./coach-state";
-import type { Claim, CoachStore } from "./coach-store";
+import { CoachStateChanged, type Claim, type CoachStore } from "./coach-store";
 import { runWeekNote } from "./coach-run";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
@@ -38,7 +38,7 @@ function kept(asOf: string): RoadmapState {
 type Run = { id: string; day: string; status: "running" | "done" | "failed"; note: StoredNote | null; cost: number; error: string | null };
 /** The store's behaviour in memory: one running or done run a day, a note kept with its roadmap or not at all. */
 function memoryStore(initial: CoachState | null) {
-  let state = initial;
+  let state: CoachState | null = initial && { updatedAt: "t1", ...initial };
   const runs: Run[] = [];
   const failures = { finish: false };
   const view = (run: Run): CoachRunView => ({ id: run.id, forDay: run.day, status: run.status, note: run.note, costUsd: run.cost, error: run.error, createdAt: "2026-12-01T00:00:00Z" });
@@ -52,7 +52,8 @@ function memoryStore(initial: CoachState | null) {
       runs.push(run);
       return { claimed: true, id: run.id };
     },
-    finish: async (id, note, costUsd, roadmap) => {
+    finish: async (id, note, costUsd, roadmap, expected) => {
+      if (state?.updatedAt !== expected) throw new CoachStateChanged();
       if (failures.finish) throw new Error("could not keep");
       Object.assign(runs.find((run) => run.id === id)!, { status: "done", note, cost: costUsd });
       state = { ...state!, roadmap };
@@ -123,9 +124,8 @@ describe("writing the week's note for the athlete, and keeping it", () => {
 
   it("keeps nothing over a change made to the state while the note was being written, counts what the call cost, and leaves the next try to write it", async () => {
     const memory = memoryStore(state());
-    let stamp = "t1";
-    const stamped: CoachStore = { ...memory.store, state: async () => { const held = await memory.store.state(); return held && { ...held, updatedAt: stamp }; } };
-    const turnsOff = vi.fn<Ask>(async () => { stamp = "t2"; return answer(NOTE, 0.3); });
+    const stamped = memory.store;
+    const turnsOff = vi.fn<Ask>(async () => { memory.state()!.updatedAt = "t2"; return answer(NOTE, 0.3); });
     expect(await runWeekNote({ store: stamped, raw: raw("2027-01-24"), ask: turnsOff })).toEqual({ kind: "failed", code: "state_changed", costUsd: 0.3 });
     expect(memory.runs).toMatchObject([{ status: "failed", error: "state_changed", cost: 0.3 }]);
     expect(headOf(memory.state()!.roadmap!.roadmap).id).toBe("r1");

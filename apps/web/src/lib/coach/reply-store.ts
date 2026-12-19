@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Because } from "./accepted-roadmap";
 import { blockOf, type Block } from "./block";
 import { readKeptWhy, type KeptWhy } from "./week-account";
-import { MODEL_CALL_TOPIC } from "./coach-store";
+import { MODEL_CALL_TOPIC, roadmapColumns } from "./coach-store";
 import type { RoadmapState } from "./coach-state";
 import { readDoneBefore, type DoneBefore } from "./done-before";
 import type { EffortModality } from "./effort-facts";
@@ -469,7 +469,7 @@ export type ReplyStore = {
   /** Decides a proposal that is still open; false when it was decided already. */
   decide(id: string, status: "approved" | "rejected" | "stale" | "superseded"): Promise<boolean>;
   /** Keeps what the athlete told the coach, and the season with it, together: only if the state is still as it was read. */
-  keepTold(change: { intake: Row; roadmap: RoadmapState | null; expectedUpdatedAt: string }): Promise<boolean>;
+  keepTold(change: { proposalId: string; intake: Row; roadmap: RoadmapState | null; expectedUpdatedAt: string; undo?: { statementId: string | null } }): Promise<boolean>;
 };
 
 function fail(what: string): never {
@@ -498,8 +498,7 @@ async function spokenSince(store: Pick<ReplyStore, "replies" | "nothings" | "pro
 }
 
 /**
- * What the coach keeps of the conversation: the athlete's words and what the coach made of them, in the athlete's own ledger and proposals (ADR 0088), written with the athlete's own client. The
- * one thing the athlete's client may not write is the state itself, which is the server's, and which is changed only if it is still as it was read.
+ * The athlete's client writes the conversation (ADR 0088). A change to the server's state commits its approval or undo marker in the same transaction (ADR 0124).
  */
 export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: string, sealKey?: string): ReplyStore {
   const entry = (kind: "statement" | "observation" | "action", topic: string, data: Row, id?: string) =>
@@ -928,11 +927,14 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
     },
 
     async keepTold(change) {
-      const { data, error } = await admin.from("coach_state")
-        .update({ intake: change.intake, ...(change.roadmap ? { roadmap: change.roadmap } : {}), updated_at: new Date().toISOString() })
-        .eq("user_id", userId).eq("updated_at", change.expectedUpdatedAt).select("user_id");
-      if (error) return fail("state");
-      return (data ?? []).length === 1;
+      const columns = change.roadmap && roadmapColumns(change.roadmap);
+      const { data, error } = await admin.rpc("coach_keep_change", {
+        p_user: userId, p_expected: change.expectedUpdatedAt, p_intake: change.intake,
+        p_roadmap: columns?.roadmap ?? null, p_archive: columns?.revision_archive ?? null,
+        p_proposal: change.proposalId, p_undo: !!change.undo, p_statement: change.undo?.statementId ?? null,
+      });
+      if (error || typeof data !== "boolean") return fail("state");
+      return data;
     },
   };
 }

@@ -450,6 +450,7 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
 
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
+  if (state.storagePending) return reply(503, "failed", { code: "not_kept" });
   const exported = await deps.readExport();
   if (!exported.ok) return reply(503, "failed", { code: "export" });
 
@@ -471,24 +472,36 @@ export async function applyRequest(deps: ApplyDeps, body: unknown): Promise<Repl
   // What they told the coach of how they swim goes in their profile, where Settings and the swimming setup read it: a pool, once the day they gave has come, and the strokes, equipment, level and distance. Written once however many times this is applied.
   const steps = swimFactsWritesOf(proposal.tells, exportDay(exported.payload) ?? deps.today ?? "");
   let swimFacts: SwimFactsUndo | undefined;
+  const compensate = async () => {
+    // Another application of this very proposal may have won using the same
+    // deterministic injury id. Its writes are no longer ours to take back.
+    if (!limitations && !swimFacts) return true;
+    if ((await deps.replies.proposal(id))?.status === "approved") return true;
+    const injury = limitations && await deps.injuries?.undo(limitations);
+    const profile = swimFacts && await deps.swimFacts?.undo(swimFacts);
+    return (!limitations || injury?.status === "undone") && (!swimFacts || profile?.status === "undone");
+  };
   if (steps.length > 0 && (deps.swimFacts || proposal.tells.some((tell) => tell.kind === "swim-facts"))) {
     const written = deps.swimFacts ? await deps.swimFacts.write(steps) : null;
     if (written?.status !== "written") {
-      if (limitations && deps.injuries) await deps.injuries.undo(limitations).catch(() => undefined);
+      await compensate();
       return reply(503, "failed", { code: "not_kept" });
     }
     swimFacts = written.undo ?? undefined;
   }
-  const kept = await deps.replies.keepTold({ intake: considered.told, roadmap: considered.revised, expectedUpdatedAt: state.updatedAt });
+  let kept: boolean;
+  try {
+    kept = await deps.replies.keepTold({ proposalId: id, intake: considered.told, roadmap: considered.revised, expectedUpdatedAt: state.updatedAt });
+  } catch {
+    await compensate();
+    return reply(503, "failed", { code: "not_kept" });
+  }
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab, and the page shows an open proposal against a changed plan as stale on its own.
   if (!kept) {
-    if (limitations && deps.injuries) await deps.injuries.undo(limitations).catch(() => undefined);
-    if (swimFacts && deps.swimFacts) await deps.swimFacts.undo(swimFacts).catch(() => undefined);
+    if (!(await compensate())) return reply(503, "failed", { code: "not_kept" });
     return reply(200, "stale");
   }
   const undoable = await keepUndoOf(deps.replies, id, proposal.statementId, state, { intake: considered.told, roadmap: considered.revised ?? state.roadmap }, limitations, swimFacts);
-  // What they told the coach of how they swim is kept by now: that it could not be marked as decided does not undo it.
-  await deps.replies.decide(id, "approved").catch(() => false);
   return reply(200, "applied", { undoable, ...(swimFacts ? { swimFacts: true } : {}) });
 }
 
@@ -677,6 +690,7 @@ async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
+  if (state.storagePending) return reply(503, "failed", { code: "not_kept" });
   const stale = async () => { await deps.replies.decide(proposal.id, "stale"); return reply(200, "stale"); };
   if (!state.roadmap || !state.updatedAt || basisOf(headOf(state.roadmap.roadmap).id, state.intake) !== proposal.basis) return stale();
   // Once the first week of the season is over the next note carries it forward from what was lived, and weeks that are lived are not for a change to rewrite.
@@ -686,10 +700,9 @@ async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?
   const revised = reviseFromProposal(state.roadmap, proposal, proposal.createdAt.slice(0, 10));
   if (!revised.committed) return revised.reason === "stale" ? stale() : reply(200, "blocked", { reason: NOT_HELD });
   const next = stateWith(state.roadmap, revised.roadmap, proposal.candidate);
-  const kept = await deps.replies.keepTold({ intake: state.intake, roadmap: next, expectedUpdatedAt: state.updatedAt });
+  const kept = await deps.replies.keepTold({ proposalId: proposal.id, intake: state.intake, roadmap: next, expectedUpdatedAt: state.updatedAt });
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab.
   if (!kept) return reply(200, "stale");
   const undoable = await keepUndoOf(deps.replies, proposal.id, null, state, { intake: state.intake, roadmap: next });
-  await deps.replies.decide(proposal.id, "approved").catch(() => false);
   return reply(200, "applied", { undoable });
 }

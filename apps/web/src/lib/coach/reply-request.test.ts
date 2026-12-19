@@ -832,11 +832,13 @@ describe("applying a change the athlete was shown", () => {
     expect(tables["coach_proposals"]![0]!["status"]).toBe("pending");
   });
 
-  it("is applied even when it cannot be marked as decided afterwards", async () => {
+  it("keeps nothing when another tab rejects the proposal after the read", async () => {
     const { deps, replies, proposalId, store } = await proposed();
-    const undecided = { ...replies, decide: async () => { throw new Error("database is down"); } };
-    expect(await applyRequest({ ...deps, replies: undecided }, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
-    expect(JSON.stringify((await store.state())!.intake)).toContain(trip.from);
+    const before = await store.state();
+    const readExport = async () => { await replies.decide(proposalId, "rejected"); return deps.readExport(); };
+    expect(await applyRequest({ ...deps, readExport }, { proposalId })).toEqual({ status: 200, body: { kind: "stale" } });
+    expect(await store.state()).toEqual(before);
+    expect(await replies.undoFor(proposalId)).toBeNull();
   });
 
   it("is stale, and keeps nothing, when the state cannot say when it was last changed", async () => {

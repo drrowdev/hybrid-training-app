@@ -804,8 +804,11 @@ export function layoutFits(layout: WeekLayout, head: Parameters<typeof statedFac
   const runs = toldRunsOf(intake);
   const moved = movedRunDays(runs, layout.weekStart);
   const statedWeeklyMinutes = maxWeeklyMinutesFromIntake(intake);
+  const stated = statedFactsOf(head, intake, from);
+  // Past sessions still count toward weekly time, but new limits only apply going forward.
   const checked = checkLayout(layout, {
-    weekStart: layout.weekStart, ...statedFactsOf(head, intake, from), ...(catalog ? { catalog, avoid } : {}),
+    weekStart: layout.weekStart, ...stated, ...(catalog ? { catalog, avoid } : {}),
+    sessionLimits: stated.sessionLimits.map((limit) => ({ ...limit, days: (limit.days ?? DAYS).filter(ahead) })),
     runDays: DAYS.filter((day) => !ahead(day) || !moved.includes(day)),
     ...(statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes } : {}),
     commitments: commitmentsFromIntake(intake),
