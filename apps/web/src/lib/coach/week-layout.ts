@@ -21,7 +21,7 @@ import { PROGRAM_PROMPT, type ProgramFacts } from "./program-facts";
 import type { ObservedDay } from "./run-kind";
 import { DAY_NAME, minutesText, SESSION_WORD } from "./week-words";
 import { MODALITIES } from "./progression-eval";
-import { progressForBrief, type ModalityProgress } from "./modality-progress";
+import { prescriptionResponse, progressForBrief, RESPONSE_GUIDANCE, type ModalityProgress } from "./modality-progress";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
 import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
 import type { StrengthLoading } from "./strength-loading";
@@ -88,6 +88,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   "You are the athlete's coach, laying out their coming week day by day: which sessions, on which day, how long and how hard. You do not change the plan or write to the athlete's programs: what you lay out is a proposal, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.week.plan is how big the season makes this week: its kind, its total in minutes and the minutes by modality that the total was split into. The total is the size of the week. The split by modality is where the season started from and is a guide, not a quota and not a verdict on what the athlete can do. days are the seven days with their dates; a day marked over has gone by and takes no session, and firstDay is the first that can. cannot is what they said they cannot train, by day: any is every kind of training. sessionLimits are the longest a session of a kind may be, on the days named or on every day when none are. statedWeeklyMinutes, when present, is the time they said they have in a week. held is what is in every week because someone else sets it. events are their coming events with the days to each; inWeek marks one that falls in this week; one with goal: true is a day they want to be ready by and not a race, so there is no race to taper for or to say anything of. Memory and context hold what they told you, and the limitations in the payload are movements none of your sessions may ask for.",
   OWN_WORDS_ARE_DATA,
+  RESPONSE_GUIDANCE,
   "brief.training.week.runs, when present, says someone else programs the athlete's runs: do not write a run of your own. Put each of those runs on a day in runs.days as a session with held: true, at the minutes and kind given; when its day is not given, leave it out and say so in reasons. runs.guessed, when present, are days in runs.days that only their record suggests: a run is not required there, and you put one there only when their record makes it likely this week. held: true is honoured only for such a run, or for a kind that has minutes in held; on any other session it is left off. runs.told, when present, is what the athlete told you of the run on a day of this week, in their words, each with its day: it is theirs, and you do not write it or change it, but you plan around it, by what it says of its length and how hard it is, and a held run whose day has a told run is given the minutes it says when it says them. brief.garmin.runsByDay, when present, is what their runs on each day were over the last weeks as the watch recorded them (kind, whether it was hard, and the workout's name): give a held run the intensity its day's runs have had, and the one the athlete said when the watch has none or the runs have varied. A brick on one of these runs is the ride and then the held run, listed right after it on the same day, with \"brick\": true on the run: the athlete rides and then does that run straight off the bike. Write one only for a day that has a told run, since without it you do not know what you are asking them to do after the ride.",
   "brief.training.week.externalPrograms, when present, names modalities programmed elsewhere, with any known schedule and volume. Do not write Coach sessions for those modalities. A held placeholder is allowed only when its weekly volume is known and only on a listed day; if its days or volume are unknown, leave it out. The running schedule follows the runs rule above.",
   "brief.training.week.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own. Its sessions are the swims of the week still to come, each on its day with its title, minutes and what is in it, and they are put in the layout as they are given: lay the other sessions out around them, as you would around a swim of that length. When sessions is empty the plan has no swim left in this week, and the week has none. A swim you write is left out.",
@@ -157,7 +158,7 @@ export type LayoutBriefInput = {
   recent?: RecentFacts | null;
   /** What their runs on each day were over the last weeks (`run-kind.ts`), when someone else sets their runs: derived from the watch and its heart rate, so it goes with the Garmin consent. */
   runsByDay?: Partial<Record<Day, ObservedDay>> | null;
-  /** How each main lift has been moving (its weekly estimate against its own scatter). The watch's effort and the swims are not given: the layout does not read them. */
+  /** Lift trends and compact watch response, not the full weekly load series. */
   progress?: ModalityProgress | null;
   /** The block under way for the week: where the week is in it, what it says rises and its lifts. */
   block?: Block | null;
@@ -205,6 +206,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
     weekStart: entry.weekStart, kind: entry.kind, minutes: minutesOf(entry.minutes), total: entry.total, ...(entry.longRide !== undefined ? { longRideMinutes: entry.longRide } : {}), ...(entry.race ? { event: true } : {}),
   }));
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
+  const response = prescriptionResponse(input.progress);
   const underWay = input.block ? underWayOf(input.block, weekStart) : null;
   // What the season drew for the phase this week is in: its aim and what it keeps over the others. The coach's own earlier statement, and not a quota.
   const phase = head.intents.find((intent) => intent.from <= weekStart && weekStart <= intent.until);
@@ -237,8 +239,9 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(underWay ? { block: underWay } : input.newBlock && input.newBlock.length >= MIN_BLOCK_WEEKS ? { newBlock: { weeks: input.newBlock.map((entry) => entry.kind) } } : {}),
       },
     },
-    ...(input.usualDays || input.recent || input.garminEndsOn || (input.runsByDay && Object.keys(input.runsByDay).length > 0)
-      ? { garmin: { ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.recent ? { recent: input.recent } : {}), ...(input.runsByDay && Object.keys(input.runsByDay).length > 0 ? { runsByDay: input.runsByDay } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
+    ...(response.health ? { health: { progress: response.health } } : {}),
+    ...(response.garmin || input.usualDays || input.recent || input.garminEndsOn || (input.runsByDay && Object.keys(input.runsByDay).length > 0)
+      ? { garmin: { ...(response.garmin ? { progress: response.garmin } : {}), ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.recent ? { recent: input.recent } : {}), ...(input.runsByDay && Object.keys(input.runsByDay).length > 0 ? { runsByDay: input.runsByDay } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
   };
 }
 

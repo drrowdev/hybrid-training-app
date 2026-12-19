@@ -8,7 +8,8 @@ import { MODEL_CALL_TOPIC } from "./coach-store";
 import type { RoadmapState } from "./coach-state";
 import { readDoneBefore, type DoneBefore } from "./done-before";
 import type { EffortModality } from "./effort-facts";
-import { EFFORT_RATED_TOPIC } from "./outbound";
+import { storedEfforts } from "./effort-ratings";
+import { EFFORT_RATED_TOPIC, SAVED_TOPIC, SWIM_RECORDED_TOPIC } from "./observation-topics";
 import { lastDoneOf, type LastDoneMap } from "./last-done";
 import type { PreviewRecord } from "./reply-view";
 import type { EventDose, RoadmapCandidate } from "./roadmap-candidate";
@@ -106,7 +107,7 @@ export type StoredProposal = {
   redraw?: Redraw;
 };
 /** What the coach kept of saving a workout, as what the app recorded. */
-export const SAVED_TOPIC = "workout-saved";
+export { SAVED_TOPIC };
 
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
 /** What the coach said back to the athlete's words, in its own voice. */
@@ -135,7 +136,7 @@ export type SavedWatch = { modality: string; startedAt: string; minutes: number 
 export type StoredSaved = { proposalId: string; sessionId: string; watch: SavedWatch | null };
 
 /** What the coach keeps of a watch swim the athlete recorded as a swim of the plan, or put aside. */
-export const SWIM_RECORDED_TOPIC = "swim-recorded";
+export { SWIM_RECORDED_TOPIC };
 export const SWIM_DECLINED_TOPIC = "swim-declined";
 /** How far back the swims that are settled are read: a swim is offered for no longer than that, and more besides. */
 export const SWIM_MARK_DAYS = 45;
@@ -842,14 +843,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
         .eq("user_id", userId).eq("kind", "observation").eq("topic", EFFORT_RATED_TOPIC).gte("recorded_at", since).order("recorded_at", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
-      // A row that is damaged is left out: a rating is a whole number from 1 to 10, and what the athlete put aside has none.
-      return (data ?? []).flatMap((row): StoredEffort[] => {
-        if (!isRow(row) || !isRow(row["data"]) || typeof row["recorded_at"] !== "string") return [];
-        const { activityId, rpe, date, modality, minutes } = row["data"];
-        if (typeof activityId !== "string" || typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
-        if (!(rpe === null || (typeof rpe === "number" && Number.isInteger(rpe) && rpe >= 1 && rpe <= 10)) || (modality !== "run" && modality !== "bike")) return [];
-        return typeof minutes === "number" && Number.isFinite(minutes) && minutes >= 0 ? [{ activityId, rpe, date, modality, minutes, recordedAt: row["recorded_at"] }] : [];
-      });
+      return storedEfforts(data ?? []);
     },
 
     async undone(since, limit) {

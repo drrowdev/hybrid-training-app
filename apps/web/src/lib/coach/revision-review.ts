@@ -1,12 +1,8 @@
 import { prepareModelPayload, type ModelInput } from "./outbound";
 import type { CoachResult } from "./provider";
-import { parseRevisionReading, readingOutcome, REVISION_READER_SYSTEM, REVISION_READER_TASK, revisionReaderBrief, type RevisionReaderInput } from "./revision-reader";
+import { parseRevisionReading, readingOutcome, REVISION_READER_SYSTEM, REVISION_READER_TASK, revisionReaderBrief, weekChanges, type RevisionReaderInput } from "./revision-reader";
 import { numbersNotGiven } from "./weekly-note";
-import { noRecordOf } from "./week-words";
 import type { Ask } from "./week-run";
-
-/** The most lines the second reader adds to what the athlete is shown of a change. */
-export const MAX_REVIEW_LINES = 3;
 
 /** The longest a line of the reader's is kept, so that one that runs on is not shown whole. */
 const MAX_LINE_CHARS = 280;
@@ -15,40 +11,42 @@ const MAX_LINE_CHARS = 280;
 export const MIN_REVIEW_MS = 45_000;
 
 export type Review = {
-  /** What the athlete is shown beside the change, each as a line of its own; empty when the reader found nothing or could not be read. */
+  /** Empty only when the reader found nothing. */
   lines: string[];
   costUsd: number;
 };
 
 const cut = (text: string): string => (text.length > MAX_LINE_CHARS ? `${text.slice(0, MAX_LINE_CHARS - 1).trimEnd()}…` : text);
 
+function unavailable(reason: string, costUsd: number): Review {
+  console.warn(JSON.stringify({ event: "coach_revision_review_unavailable", reason }));
+  return { lines: ["The second review couldn't be completed."], costUsd };
+}
+
 /**
  * A change to the season, read by a second model that did not write it: what in it neither the athlete's words nor what they did argues for, and what the coach's account of it says that the weeks do not show.
- * It is shown and nothing more (DC-K4): the change stands as the checks accepted it, the athlete decides, and a reader that fails, says nothing or cannot be read leaves the change as it was. A figure in
- * a line that nothing the reader was given holds is said so beside it, as in the coach's answers.
+ * It is advisory (DC-K4). A failed check or a claim with an unsupported figure cannot stand in for a finding.
  */
 export async function reviewRevision(input: { ask: Ask; today: string; base: Omit<ModelInput, "brief">; reading: RevisionReaderInput; weeksChanged: number; consent: { granted: boolean; garmin?: boolean } }): Promise<Review> {
   let result: CoachResult;
-  let given: string;
   try {
     const prepared = prepareModelPayload({ ...input.base, brief: revisionReaderBrief(input.reading) }, input.consent);
-    given = prepared.body;
     result = await input.ask({ system: REVISION_READER_SYSTEM, task: REVISION_READER_TASK, prepared, day: input.today });
   } catch {
-    return { lines: [], costUsd: 0 };
+    return unavailable("request", 0);
   }
   const read = parseRevisionReading(result.text);
-  if (!("reading" in read)) return { lines: [], costUsd: result.costUsd };
+  if (!("reading" in read)) return unavailable("invalid", result.costUsd);
   const outcome = readingOutcome(read.reading, input.weeksChanged);
-  // A reader that listed no change for weeks that differ has not checked anything, and says nothing.
-  if (outcome.unread) return { lines: [], costUsd: result.costUsd };
+  if (outcome.unread || (!outcome.accountHolds && !read.reading.account.mismatches.length)) return unavailable("incomplete", result.costUsd);
   const said = [
-    ...outcome.unargued.map((change) => `${change.what.trim().replace(/[.\s]+$/, "")}: nothing you said or did argues for it.`),
-    ...(outcome.accountHolds ? [] : read.reading.account.mismatches.map((mismatch) => mismatch.trim())),
+    ...outcome.unargued.map((change) => `Check the reason for this change: ${change.what.trim()}`),
+    ...(outcome.accountHolds ? [] : read.reading.account.mismatches.map((mismatch) => `Check the plan against the explanation: ${mismatch.trim()}`)),
   ];
-  const lines = said.slice(0, MAX_REVIEW_LINES).map((line) => {
-    const figures = numbersNotGiven({ summary: line, questions: [], suggestion: null }, given);
-    return figures.length > 0 ? `${cut(line)} ${noRecordOf(figures)}` : cut(line);
-  });
+  // Neither model's own words, nor unrelated figures elsewhere in the record, establish what changed.
+  const { before, after, facts } = input.reading;
+  const changes = JSON.stringify(weekChanges(before, after, facts.start));
+  const lines = said.filter((line) => numbersNotGiven({ summary: line, questions: [], suggestion: null }, changes).length === 0).map(cut);
+  if (lines.length !== said.length) lines.push(...unavailable("unsupported", result.costUsd).lines);
   return { lines, costUsd: result.costUsd };
 }

@@ -1,7 +1,8 @@
-import { effortFromExport, type ModalityEffort } from "./effort-facts";
+import { EFFORT_RECENT_WEEKS, EFFORT_WEEKS, effortFromExport, type ModalityEffort } from "./effort-facts";
+import { EFFORT_MIN_SESSIONS, ratingsFromExport, type EffortRatings } from "./effort-ratings";
 import { liftProgressFromExport, NEAR_FAILURE_RPE, REPEATABILITY, type LiftProgress } from "./lift-progress";
 import type { WatchRule } from "./garmin-modality";
-import { fallingEfficiency, responseFromExport, type ModalityResponse } from "./response-facts";
+import { fallingEfficiency, responseForBrief, responseFromExport, type ModalityResponse } from "./response-facts";
 import { swimFromExport, type SwimProgress } from "./swim-facts";
 
 /** The most lifts shown: the ones that carry the program, by how many weeks they were done in. */
@@ -16,6 +17,7 @@ export type ModalityProgress = {
   swim: SwimProgress | null;
   /** How their steady runs and rides and their best efforts have moved, as the weekly note is told it. */
   response: ModalityResponse | null;
+  ratings?: EffortRatings;
 };
 
 /**
@@ -30,7 +32,23 @@ export function modalityProgressFromExport(raw: Record<string, unknown>, rules?:
   const effort = effortFromExport(raw, rules) ?? [];
   const swim = swimFromExport(raw, rules);
   const response = responseFromExport(raw, rules);
-  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 && swim === null && response === null ? null : { lifts, notRead, effort, swim, response };
+  const ratings = ratingsFromExport(raw, rules);
+  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 && swim === null && response === null && !ratings ? null : { lifts, notRead, effort, swim, response, ...(ratings ? { ratings } : {}) };
+}
+
+export const RESPONSE_GUIDANCE = `Use efficiency, bestEfforts and stated effortRatings within each sport (${EFFORT_RECENT_WEEKS} recent complete weeks vs ${EFFORT_WEEKS - EFFORT_RECENT_WEEKS} before; compare ratings only with ${EFFORT_MIN_SESSIONS}+ each). A fall invites a question, not a diagnosis or a rise; noise or missing data proves nothing.`;
+
+/** Compact evidence for the prescribing calls, without watch identifiers or raw activities. */
+export function prescriptionResponse(progress?: ModalityProgress | null) {
+  const response = progress?.response ? responseForBrief(progress.response) : {};
+  const ratings = progress?.ratings;
+  const pace = progress?.swim?.pace;
+  const garmin = response.garmin || ratings || pace ? {
+    ...response.garmin,
+    ...(pace ? { swimPace: { basis: "measured", ...pace } } : {}),
+    ...(ratings ? { effortRatings: { basis: "stated", byModality: ratings.byModality, sources: [...new Set(ratings.sessions.map((session) => session.source))] } } : {}),
+  } : undefined;
+  return { garmin, health: response.health };
 }
 
 const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;

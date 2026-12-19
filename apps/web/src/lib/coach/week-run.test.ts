@@ -288,6 +288,18 @@ describe("the weekly note when the watch's record ends before the week does", ()
   /** What the first of the weeks ahead holds of one kind of training. */
   const firstAhead = (result: ReturnType<typeof done>, key: "run" | "strength") => headOf(result.roadmap.roadmap).skeleton.weeks[0]!.minutes[key];
 
+  it("still carries the week forward when every day of it is missing after a failed sync", async () => {
+    const old = syntheticExport({ asOf: FIRST });
+    const raw = { ...old, exported_at: `${SECOND}T18:00:00Z`, garmin_sync_state: [{ last_status: "unavailable" }],
+      garmin_activities: (old["garmin_activities"] as object[]).map((activity) => ({ ...activity, fetched_at: "2027-01-18T01:00:00Z" })) };
+    const ask = asking();
+    const result = done(await run(raw, ask, { endsOn: "2027-01-18" }));
+    expect(brief(ask).training.weekly.lived).toEqual([]);
+    expect(result.note.last).toBeUndefined();
+    expect(result.note.lived).toHaveLength(1);
+    expect(headOf(result.roadmap.roadmap).facts.start).toBe("2027-01-25");
+  });
+
   it("does not read a week the record does not show as a week of doing little: the weeks ahead are carried forward from the last week it does cover", async () => {
     // The athlete's running stops on the 19th. With the record complete that is what they did, and the weeks ahead follow it; with a record that ends on the 19th it is only where the record ends.
     const raw = syntheticExport({ asOf: SECOND, noRunsFrom: "2027-01-19" });

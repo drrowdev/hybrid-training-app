@@ -4,7 +4,7 @@ import { eventBrief } from "./events";
 import type { LongHistory } from "./history-brief";
 import type { Unavailable, SessionLimit } from "./limits";
 import type { LivedAccount } from "./lived-vs-roadmap";
-import { PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
+import { prescriptionResponse, PROGRESS_PROMPT, progressForBrief, RESPONSE_GUIDANCE, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
 import { PROGRAM_PROMPT, type ProgramFacts } from "./program-facts";
 import { SWIM_PROMPT } from "./swim-facts";
 import type { SpecialistBrief } from "./outbound";
@@ -24,6 +24,7 @@ import { livedForBrief } from "./weekly-note";
  * application does with the numbers is stated as it is, so that a proposal can be written to arrive.
  */
 export const ROADMAP_SYSTEM = [
+  RESPONSE_GUIDANCE,
   "A goal marked horizon is an ongoing fitness goal. Its date is only the end of the proposed training block, not a deadline, test, rehearsal or race. Do not plan a taper, race week, or lighter week merely because that block ends. Real races retain their own dates and preparation. Explain what would guide the next block, based on completed training and the athlete's feedback.",
   "You are the head coach in a training app, for one athlete. You write the roadmap: how the time from the start to the athlete's last event is divided into phases, what each phase is for, and where the athlete's typical week should be at the end of each. You do not write sessions; they are written inside the roadmap afterwards. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.roadmap holds the athlete's events, their recent weeks by modality (measured), the time limit they gave for a week if they gave one, what is in every week because someone else sets it (held), the longest single session they can fit in, and the dates they cannot train. Its swimming field, when present, gives the longest total distance of a recent complete pool workout (measured), the athlete's stated longest-workout goal, and the pool length. Memory and context hold what they told the coach. Nothing about their sleep, heart-rate variability, resting heart rate or stress is in what you were given: how they feel or recover is theirs to say. What the athlete tells you, and what they did (the minutes they trained and how sessions felt), are what move the plan. " + OWN_WORDS_ARE_DATA,
@@ -84,6 +85,7 @@ export type RoadmapBriefInput = {
 export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
   const { facts } = input;
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
+  const response = prescriptionResponse(input.progress);
   const last = [...facts.events].filter((event) => event.priority !== "C").sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const baseline = baselineFrom(recentAsRead(facts.recent, facts.returning));
   return {
@@ -130,8 +132,8 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.unavailable.length > 0 ? { unavailable: input.unavailable } : {}),
       },
     },
-    ...(shownProgress.garmin ? { garmin: { progress: shownProgress.garmin } } : {}),
-    ...(shownProgress.health ? { health: { progress: shownProgress.health } } : {}),
+    ...(shownProgress.garmin || response.garmin ? { garmin: { progress: { ...shownProgress.garmin, ...response.garmin } } } : {}),
+    ...(shownProgress.health || response.health ? { health: { progress: { ...shownProgress.health, ...response.health } } } : {}),
   };
 }
 

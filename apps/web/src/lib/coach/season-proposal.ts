@@ -181,16 +181,14 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
   };
   const lived = parent ? livedAgainstRoadmap(parent, built.history, today) : null;
-  const prepared = prepareModelPayload({
-    ...base,
-    brief: roadmapBrief({
-      today, facts: head.facts,
-      weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
-      sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
-      history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
-      revising: { current: phasesFrom(head.intents, head.facts.start), lived, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
-    }),
-  }, consent);
+  const evidence = roadmapBrief({
+    today, facts: head.facts,
+    weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
+    sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
+    history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
+    revising: { current: phasesFrom(head.intents, head.facts.start), lived, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
+  });
+  const prepared = prepareModelPayload({ ...base, brief: evidence }, consent);
 
   let result: CoachResult;
   try {
@@ -224,7 +222,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
 
   // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
   const reviewed = input.review
-    ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: changes.length, reading: { facts: head.facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
+    ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: changes.length, reading: { evidence, facts: head.facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
     : undefined;
 
   return {

@@ -22,7 +22,10 @@ export function completeWeeks(revision: Pick<Revision, "skeleton" | "facts">, as
 
 export function livedAgainstRoadmap(revision: Pick<Revision, "skeleton" | "facts">, load: readonly LoadWeek[], asOf: string): LivedAccount {
   const lived = new Map(datedWeeksByModality(load, asOf).map((week) => [week.weekStart, week.minutes]));
+  const first = lived.keys().next().value;
+  const unavailable = new Set(load.filter((week) => week.unavailable).map((week) => week.weekStart));
   const weeks: LivedWeek[] = completeWeeks(revision, asOf)
+    .filter((week) => first !== undefined && week.weekStart >= first && !unavailable.has(week.weekStart))
     .map((week) => {
       const did = lived.get(week.weekStart) ?? (Object.fromEntries(MODALITIES.map((key) => [key, 0])) as ModalityMinutes);
       return { weekStart: week.weekStart, kind: week.kind, planned: week.minutes, lived: did, plannedTotal: total(week.minutes), livedTotal: total(did) };

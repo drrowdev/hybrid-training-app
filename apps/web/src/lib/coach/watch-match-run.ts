@@ -1,5 +1,5 @@
 import { addDaysToYmd } from "../dates";
-import { idFrom } from "./workout-save";
+import { idFrom, watchSessionIdOf } from "./workout-id";
 import type { WorkoutWriter } from "./workout-save";
 import type { WatchRule } from "./garmin-modality";
 import { matchWatch, type ActivityFigures, type Match, type PlannedCardio } from "./watch-match";
@@ -15,7 +15,7 @@ type Row = Record<string, unknown>;
 /** How far back a planned session is looked for: what the athlete has not marked done in this long is theirs to mark. A named default. */
 export const MATCH_LOOKBACK_DAYS = 14;
 
-export const watchSessionIdOf = (activityId: number): string => idFrom(`coach-watch:${activityId}:session`);
+export { watchSessionIdOf };
 export const watchCardioIdOf = (activityId: number): string => idFrom(`coach-watch:${activityId}:cardio`);
 export const watchCompleteIdOf = (activityId: number): string => idFrom(`coach-watch:${activityId}:complete`);
 

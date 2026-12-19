@@ -9,6 +9,18 @@ import type { Tell } from "./tell";
 /** The synthetic athlete, the season the coach keeps for them, and the weeks of it: what the reply tests start from. */
 export const AS_OF = "2027-01-17";
 export const raw = syntheticExport({ asOf: AS_OF });
+
+/** Same training duration, different response in the latest four complete weeks. */
+export function withResponse(record: Record<string, unknown>, speed: number) {
+  const runs = ["2026-11-24", "2026-12-01", "2026-12-08", "2026-12-12", "2026-12-30", "2027-01-03", "2027-01-06"].map((date, index) => ({
+    started_at: `${date}T07:00:00Z`, garmin_activity_id: 78000 + index, sport: "running", duration_s: 1800,
+    summary: { averageHR: 150, averageSpeed: index < 4 ? 3 : speed, hrTimeInZone_2: 1800, fastestSplit_1000: index < 4 ? 350 : 340, directWorkoutRpe: 60 },
+  }));
+  return {
+    ...record, garmin_activities: [...(record["garmin_activities"] as unknown[]), ...runs],
+    coach_memory: [{ kind: "observation", topic: "effort-rated", recorded_at: "2027-01-07T17:00:00Z", data: { activityId: "991772", modality: "bike", minutes: 60, date: "2027-01-07", rpe: 8 } }],
+  };
+}
 export const events = [{ name: "HYROX Open", date: "2027-04-16", kind: "hyrox", provenance: "reported" }, { name: "Half marathon", date: "2027-06-06", kind: "general", provenance: "reported" }];
 export const intakeOf = (list: readonly Record<string, unknown>[] = events): Record<string, unknown> => ({ goals: { main: "keep fit", events: list } });
 

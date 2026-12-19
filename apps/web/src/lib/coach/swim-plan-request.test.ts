@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { coachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
-import { intake, raw, roadmap } from "./reply-fixtures";
+import { intake, raw, roadmap, withResponse } from "./reply-fixtures";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { replyStore, type StoredSwimPlan } from "./reply-store";
 import { COACH_SWIM_WRITER, SWIM_BLOCK_SYSTEM } from "./swim-block";
@@ -96,6 +96,17 @@ const itemOf = (tables: Record<string, Record<string, unknown>[]>, index = 0) =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("setting up a swimming plan on request", () => {
+  it("gives both setup and the swim writer the same response and rated efforts", async () => {
+    const { deps, calls, blockCalls } = await setup({ export: withResponse(pool(2500), 2) });
+    await swimPlanRequest(deps);
+    for (const call of [calls[0]!, blockCalls[0]!]) {
+      expect(JSON.parse(call.body).brief).toMatchObject({
+        health: { progress: { efficiency: [{ reading: "falling" }] } },
+        garmin: { progress: { bestEfforts: [{ effort: "fastest 1 km" }], effortRatings: { sources: ["watch", "tapped"] } } },
+      });
+    }
+  });
+
   it("says there is no coach, and reads and asks nothing, when the athlete has none", async () => {
     const { deps, readExport, calls, tables } = await setup();
     tables["coach_state"]!.length = 0;
