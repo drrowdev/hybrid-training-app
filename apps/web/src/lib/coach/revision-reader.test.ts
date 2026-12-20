@@ -48,12 +48,34 @@ describe("a second reader for a revision of the roadmap", () => {
   });
 
   it("reads a reading as written and reports one that is not what was asked for, repairing nothing", () => {
-    const reply = JSON.stringify({ changes: [{ what: "swim wk 3", arguedBy: "lived", restsOn: "two weeks", why: "he did less" }, { what: "x", arguedBy: "hunch", restsOn: "", why: "" }, { what: "", arguedBy: "asked" }, "no"], account: { matches: false, mismatches: ["says swim unchanged", 4] } });
-    expect(parseRevisionReading(`Here:\n${reply}`)).toEqual({ reading: { changes: [{ what: "swim wk 3", argued: "lived", restsOn: "two weeks", why: "he did less" }], account: { matches: false, mismatches: ["says swim unchanged"] } } });
+    const brief = { kind: "revision-reader", training: { revision: { changes: [{ ref: "w0", weekStart: "2027-01-18" }], lived: [{ weekStart: "2027-01-11" }] } } };
+    const reply = JSON.stringify({ changes: [{ refs: ["w0"], what: "Less swimming", arguedBy: "lived", restsOn: "2027-01-11", why: "he did less" }, { what: "x", arguedBy: "hunch", restsOn: "", why: "" }, { what: "", arguedBy: "asked" }, "no"], account: { matches: false, mismatches: ["says swim unchanged", 4] } });
+    expect(parseRevisionReading(`Here:\n${reply}`, brief)).toEqual({ reading: { incomplete: true, changes: [{ refs: ["w0"], what: "2027-01-18: Less swimming", argued: "lived", restsOn: "2027-01-11", why: "he did less" }], account: { matches: false, mismatches: ["says swim unchanged"] } } });
     expect(parseRevisionReading("nothing")).toEqual({ errors: ["The reply holds no answer."] });
     expect(parseRevisionReading("{ nope }")).toEqual({ errors: ["The reply is not valid JSON."] });
     expect(parseRevisionReading('{"account":{"matches":true}}')).toEqual({ errors: ["The reply has no list of changes."] });
     expect(parseRevisionReading('{"changes":[]}')).toEqual({ errors: ["The reply does not say whether the account matches."] });
+  });
+
+  it("checks both coverage and support for direction-only revisions; a suggestion is not a request", () => {
+    const before = season(480);
+    const brief = revisionReaderBrief({ facts: FACTS, before, after: before, lived: null, weeklyTime: { stated: false, minutes: 480 },
+      because: { athleteSaid: "Keep riding.", coachSuggested: "More distance." }, coachAccount: ["More distance."],
+      direction: ["2027-03-01 to 2027-03-28 — Longest swim: 2350 m."] });
+    const change = { refs: ["p0"], what: "More swimming", arguedBy: "neither", restsOn: "", why: "Only riding was requested." };
+    const read = (changes: unknown[], mismatches: string[] = []) => {
+      const parsed = parseRevisionReading(JSON.stringify({ changes, account: { matches: !mismatches.length, mismatches } }), brief);
+      if ("errors" in parsed) throw new Error(parsed.errors.join());
+      return readingOutcome(parsed.reading, 0);
+    };
+    expect(read([change])).toMatchObject({ unread: false, unargued: [{ what: "2027-03-01 to 2027-03-28: More swimming" }] });
+    expect(read([{ ...change, arguedBy: "asked", restsOn: "Keep riding." }]).unread).toBe(false);
+    expect(read([]).unread).toBe(true);
+    for (const edit of [{ refs: ["w0"] }, { what: "More swimming by 2350 m" }, { why: "Over by 25%" },
+      { arguedBy: "asked", restsOn: "More distance." }, { arguedBy: "lived", restsOn: "2027-03-01" }]) {
+      expect(read([{ ...change, ...edit }])).toMatchObject({ unread: true, unargued: [] });
+    }
+    expect(read([change], ["Oops, 2350 minutes"]).unread).toBe(true);
   });
 
   it("counts what nothing argued for and whether the account holds itself, and calls a reader that listed nothing for changed weeks unread", () => {

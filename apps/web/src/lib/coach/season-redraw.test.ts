@@ -2,12 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { headOf, phasesFrom } from "./accepted-roadmap";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { MODALITIES } from "./progression-eval";
-import { eventIdOf, type TrainingEvent } from "./events";
+import { eventIdOf, eventsFromIntake, type TrainingEvent } from "./events";
 import { AS_OF, hyroxRedraw, intake, intakeOf, moveHyrox, raw, roadmap, unusableRedraws, withResponse } from "./reply-fixtures";
 import { readDoses, type EventDose } from "./roadmap-candidate";
 import { PROPOSAL_TASK_ADDENDUM } from "./roadmap-ask";
 import { redrawSeason } from "./season-redraw";
 import { DOSES_STAY } from "./season-proposal";
+import { consider } from "./reply";
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
 import type { Ask } from "./week-run";
@@ -207,6 +208,23 @@ describe("what an event asks, for an event the athlete changed where it stands",
     return { ...state, roadmap: seeded };
   };
   const move: Tell[] = [{ kind: "change-event", date: "2027-04-16", to: "2027-04-23" }];
+  it.each([["run", 21.1, "Finish"], ["swim", 3.8, "Finish"], ["run", 1, "Under 5 minutes"]] as const)("reassesses a %s event at %s km with target %s even if the name and date stay fixed", async (kind, distanceKm, target) => {
+    const date = "2027-06-06";
+    const original = { kind: "add-event" as const, eventKind: kind, date, name: "Summer", distanceKm: 1, target: "Finish" };
+    const before = toldOf([original]);
+    const changed = { ...original, distanceKm, target };
+    const seeded = kept(true);
+    seeded.intake = before;
+    const old = headOf(seeded.roadmap.roadmap);
+    old.facts.events = eventsFromIntake(before);
+    old.doses = [{ ...dose(date, "Original course.", kind), eventId: eventIdOf(old.facts.events.find((event) => event.date === date)!) }];
+    expect(consider({ raw, intake: before, roadmap: seeded.roadmap, tells: [changed], today: AS_OF }).redraw).toBe(true);
+    const ask = asking(JSON.stringify({ id: "updated", phases: [], doses: [dose(date, "Reassessed.", kind)] }));
+    const result = await redraw(ask, { state: seeded, told: applyTell(before, changed, AS_OF) });
+    expect(sentTo(ask).events.at(-1)).toMatchObject({ statedDistanceKm: distanceKm, statedTarget: target });
+    expect(sentTo(ask).earlierDoses?.some((item) => item.event === date)).not.toBe(true);
+    expect(result.status === "redrawn" && result.redraw.candidate.doses?.at(-1)?.why).toBe("Reassessed.");
+  });
   const redrawn = async (over: Partial<Parameters<typeof redrawSeason>[0]>, text = hyroxRedraw()) => {
     const ask = asking(text);
     const result = await redraw(ask, over);

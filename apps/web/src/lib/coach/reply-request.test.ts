@@ -314,6 +314,26 @@ describe("a reply to the coach", () => {
     const asked = (over: Record<string, unknown> = {}) => answer(JSON.stringify({ changes: [], unclear: [], reply: ANSWER, ...over }));
     const keptRows = (tables: Record<string, Record<string, unknown>[]>, topic: string) => tables["coach_memory"]!.filter((row) => row["topic"] === topic);
 
+    it("distinguishes the same sport's logged and planned minutes by date and basis", async () => {
+      const { deps, tables, ask } = await setup();
+      ask.mockResolvedValueOnce(asked({ reply: "{{runLogged0}}; {{runPlan0}}." }));
+      await tellRequest(deps, { text: "Compare my last week of running with the next one." });
+      expect(keptRows(tables, "reply-says")[0]?.data).toMatchObject({ evidence: [
+        { metric: "runLogged0", basis: "measured", period: "2027-01-11", value: 90 },
+        { metric: "runPlan0", basis: "derived", period: "2027-01-18", value: 90 },
+      ] });
+    });
+
+    it("keeps a dated plan premise with the answer, never a reference invented by the writer", async () => {
+      const { deps, tables, ask } = await setup();
+      ask.mockResolvedValueOnce(asked({ reply: "You have {{runPlan0}}.", evidence: [{ value: 7777 }] }));
+      await tellRequest(deps, { text: "How much running is planned?" });
+      const row = keptRows(tables, "reply-says")[0]!;
+      expect(row.data).toMatchObject({ text: expect.stringContaining("minutes of running planned"),
+        evidence: [{ field: "reply", metric: "runPlan0", period: "2027-01-18", unit: "min", basis: "derived", premise: "accepted running week" }] });
+      expect(JSON.stringify(row.data)).not.toMatch(/7777|\{\{/);
+    });
+
     it.each([
       { distanceM: 6700, loggedKm: "6.705", expectedDistance: { distanceM: 6700 } },
       { distanceM: null, loggedKm: null, expectedDistance: {} },
@@ -344,6 +364,10 @@ describe("a reply to the coach", () => {
         { date: "2027-01-15", modality: "run", seconds: 1200, timeBasis: "recorded", distanceM: 2900 },
         { date: "2027-01-15", modality: "run", seconds: 2400, timeBasis: "moving", ...expectedDistance },
       ] });
+      if (distanceM || loggedKm) {
+        expect(brief.garmin.figures.watchDistance1).toMatchObject({ period: "2027-01-15", value: distanceM ?? 6705,
+          premise: `${distanceM ? "watch" : "training log"}: running session` });
+      } else expect(brief.garmin.figures.watchDistance1).toBeUndefined();
       expect(call.prepared.manifest.tiers).not.toContain("health");
       expect(biometrics).toBeNull();
       expect(call.prepared.body).not.toMatch(/601234567890|mirrored|averageHR|19876/);

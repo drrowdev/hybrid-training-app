@@ -14,6 +14,9 @@ import { DELOAD_MAX_SHARE, MODALITIES } from "./progression-eval";
 import { baselineFrom, mondayOf, RIDE_LONG_OF_WEEK, weeksBetween } from "./progression-skeleton";
 import { RISE_EVIDENCE } from "./rise";
 import { interruptionForBrief, recentAsRead } from "./interruption";
+import { figurePrompt, figures, liftFigures, performanceFigures, renderer, swimFigures, type Figure } from "./figure";
+import { KIND_WORD } from "./week-words";
+import { MAX_ASSUMPTION_CHARS, MAX_SAYING_CHARS } from "./season-state";
 import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
@@ -24,6 +27,7 @@ import { livedForBrief } from "./weekly-note";
  * application does with the numbers is stated as it is, so that a proposal can be written to arrive.
  */
 export const ROADMAP_SYSTEM = [
+  figurePrompt("tradeoffs and assumptions only"),
   RESPONSE_GUIDANCE,
   "A goal marked horizon is an ongoing fitness goal. Its date is only the end of the proposed training block, not a deadline, test, rehearsal or race. Do not plan a taper, race week, or lighter week merely because that block ends. Real races retain their own dates and preparation. Explain what would guide the next block, based on completed training and the athlete's feedback.",
   "You are the head coach in a training app, for one athlete. You write the roadmap: how the time from the start to the athlete's last event is divided into phases, what each phase is for, and where the athlete's typical week should be at the end of each. You do not write sessions; they are written inside the roadmap afterwards. Reply with one JSON object and nothing else.",
@@ -45,7 +49,7 @@ export const ROADMAP_SYSTEM = [
   SWIM_PROMPT,
   "basis says where the numbers of a phase come from: stated (the athlete said it), measured (their own record), derived (worked out from those), assumed or unknown. List each assumption under assumptions. Never present a guess as a measurement.",
   "objective is what the phase is for, in one or two plain sentences the athlete will read: what changes and why. Write it the way you would tell them out loud what this stretch is for, in terms of their goals, their events and what they did lately, and never describe the data or the application: no \"the watch shows\", \"the record\", plan, ramp, split or target. State no minutes or hours in it: the application changes any number it cannot reach, and the athlete reads the weeks it works out. No encouragement, no promise of results, no marketing words.",
-  "When brief.training.roadmap.revising.current is empty, write a complete new season from roadmap.start. Use the previous season only as history. When revising.current has phases you are changing the roadmap you proposed before, not writing a new one. revising.current is the phases of it that are still to come, revising.lived is what the athlete did against the weeks it had, by modality, revising.athleteSaid is what they told you, revising.coachSuggested what you had suggested to them and revising.yourEarlierTradeoffs what you said the last time you proposed. revising.conversation, when present, is what they have written since your last notes, dated and in their own words: a later statement on a matter overrides an earlier one, and what they wrote about an injury, pain or illness is still open until a later statement ends it. Change only what these argue for, and write only the phases you change: in this reply the list of phases holds just those. Write whole phases: yours together stand in for one or more whole phases of revising.current, starting on the date the first of them starts and ending on the date the last of them ends, and may be more or fewer than the phases they stand in for. Every phase of revising.current that yours do not stand in for stays exactly as it is, so do not write a phase out again to keep it. Change the phases that the reason or what they did argues for, and say in tradeoffs each thing you changed and why, and how many of the weeks they did it rests on. An event the athlete added is trained for from the first week still to come, or from its startsOn when it has one, alongside the events already there, which keep their days and their tapers: write the phases before it too as far as it asks anything of them, and do not leave them as they were only because they were already written. What they did says what happened and never why, and how they are is theirs to say. Do not move the doses in earlierDoses to suit the change.",
+  "When brief.training.roadmap.revising.current is empty, write a complete new season from roadmap.start. Use the previous season only as history. Otherwise replace only affected whole phases, preserving their outer dates even when splitting or combining them. Omit unchanged phases. Compare revising.lived with current, athleteSaid, coachSuggested and yourEarlierTradeoffs. In revising.conversation the athlete’s latest statement on each issue wins; symptoms stay open until they say otherwise. Your own questions are not symptoms. Do not extrapolate a temporary reduction across the season without supporting evidence. Address new event demands from startsOn or the first remaining week, preserving other events and tapers. Explain changes, evidence duration and compromises in tradeoffs, including any gap between progression and event demands. Do not infer recovery or change earlierDoses to fit.",
   'Reply {"id":string,"phases":[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":number,"run":number,"hyrox":number,"swim":number,"mobility":number,"bike":number},"longRide":number,"longestSwimMetres":number,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Leave out longRide in a phase that does not ride, longestSwimMetres when swim is programmed elsewhere, and protect in a phase with no priority.',
 ].join("\n");
 
@@ -56,7 +60,7 @@ export const roadmapTask = (task: { today: string; start: string; to: string }):
  * What the athlete reads of a change is what the coach says it changed, so the coach is asked to write that for them: short, and only about the change. Left to the system instructions, which are
  * for a whole season, it explained the rest of the season too.
  */
-export const PROPOSAL_TASK_ADDENDUM = "The athlete reads tradeoffs as the reason for this change before they accept or decline it. Write at most three short sentences there, in plain words, only about what you changed and why, and which of their weeks it rests on. Name a week, or give a figure for one, only within the next six weeks from today; for anything later say what that stretch is for and nothing of a particular week in it, since it is set again from what they have done by the time it comes up. Leave out what stays as it is, what you did not change, and anything about the rest of the season.";
+export const PROPOSAL_TASK_ADDENDUM = "In tradeoffs give at most three short sentences: what changes, why, and which weeks support it. Name a week, or give a figure for one, only within the next six weeks from today; for anything later say what that stretch is for and nothing of a particular week in it. If the goal changed, compare the proposed peak with the new demands and prior sustained work. State any preparation gap and the decision needed, without predicting success or forcing a catch-up.";
 
 export type RoadmapBriefInput = {
   today: string;
@@ -86,11 +90,27 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
   const { facts } = input;
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
   const response = prescriptionResponse(input.progress);
+  const performance = performanceFigures(input.progress);
+  const training = liftFigures(input.progress);
+  if (input.weeklyTime.stated) training.push({ metric: "weeklyLimit", value: input.weeklyTime.minutes, unit: "min", period: facts.start,
+    basis: "stated", premise: "athlete's weekly availability at plan start", phrase: `your stated limit of ${input.weeklyTime.minutes} minutes per week` });
+  for (const key of MODALITIES) {
+    const best = input.history?.modalities[key].bestWeek;
+    if (best) training.push({ metric: `${key}Peak`, value: best.minutes, unit: "min", period: best.weekStart, basis: "measured",
+      premise: `highest weekly ${KIND_WORD[key]} volume in the record`, phrase: `${best.minutes} minutes of ${KIND_WORD[key]} logged the week of ${best.weekStart}` });
+  }
+  input.revising?.lived?.weeks.slice(-2).forEach((week, i) => {
+    const logged: Figure = { metric: `logged${i}`, value: week.livedTotal, unit: "min", period: week.weekStart, basis: "measured",
+      premise: "training record", phrase: `${week.livedTotal} minutes logged the week of ${week.weekStart}` };
+    training.push(logged, { metric: `planned${i}`, value: week.plannedTotal, unit: "min", period: week.weekStart, basis: "derived",
+      premise: "accepted week", phrase: `${week.plannedTotal} minutes planned for the week of ${week.weekStart}` });
+  });
   const last = [...facts.events].filter((event) => event.priority !== "C").sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const baseline = baselineFrom(recentAsRead(facts.recent, facts.returning));
   return {
     kind: "roadmap",
     training: {
+      ...figures(training),
       roadmap: {
         today: input.today,
         start: facts.start,
@@ -132,8 +152,8 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.unavailable.length > 0 ? { unavailable: input.unavailable } : {}),
       },
     },
-    ...(shownProgress.garmin || response.garmin ? { garmin: { progress: { ...shownProgress.garmin, ...response.garmin } } } : {}),
-    ...(shownProgress.health || response.health ? { health: { progress: { ...shownProgress.health, ...response.health } } } : {}),
+    ...(shownProgress.garmin || response.garmin ? { garmin: { progress: { ...shownProgress.garmin, ...response.garmin }, ...figures([...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]) } } : {}),
+    ...(shownProgress.health || response.health ? { health: { progress: { ...shownProgress.health, ...response.health }, ...figures(performance.health) } } : {}),
   };
 }
 
@@ -145,7 +165,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
  * The candidate in a reply, as written. Nothing is repaired: a phase that is not what a phase is stays so, and `checkCandidate` says what is wrong
  * with it. A longRide of null is a phase that does not ride.
  */
-export function parseCandidateReply(reply: string): { candidate: RoadmapCandidate } | { errors: string[] } {
+export function parseCandidateReply(reply: string, brief?: SpecialistBrief): { candidate: RoadmapCandidate } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no answer."] };
@@ -155,7 +175,13 @@ export function parseCandidateReply(reply: string): { candidate: RoadmapCandidat
   const phases = raw["phases"].map((phase) => (isRow(phase)
     ? Object.fromEntries(Object.entries(phase).filter(([key, value]) => !((key === "longRide" || key === "longestSwimMetres") && value === null)))
     : phase));
-  return { candidate: { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"], ...(raw["doses"] !== undefined ? { doses: raw["doses"] as RoadmapCandidate["doses"] } : {}), assumptions: strings(raw["assumptions"]), tradeoffs: strings(raw["tradeoffs"]) } };
+  const { render, evidence, errors } = renderer(brief);
+  const lines = (key: string) => strings(raw[key]).map((line, i) => render(line, `${key}.${i}`, key === "assumptions" ? MAX_ASSUMPTION_CHARS : MAX_SAYING_CHARS));
+  const assumptions = lines("assumptions");
+  const tradeoffs = lines("tradeoffs");
+  if (JSON.stringify([phases, raw.doses]).includes("{{")) errors.push("References belong in the explanation.");
+  if (errors.length) return { errors };
+  return { candidate: { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"], ...(raw["doses"] !== undefined ? { doses: raw["doses"] as RoadmapCandidate["doses"] } : {}), assumptions, tradeoffs, ...(evidence.length ? { evidence } : {}) } };
 }
 
 /**

@@ -682,7 +682,7 @@ describe("asking the coach for a roadmap, and reading what it answers", () => {
     expect(ROADMAP_SYSTEM).toMatch(/Nothing about their sleep, heart-rate variability, resting heart rate or stress is in what you were given/);
     expect(ROADMAP_SYSTEM).not.toMatch(/may be in the payload/);
     // An event added to a season that is changed is trained for from the first week still to come, as far as it asks anything of them, and the others keep their days and tapers.
-    expect(ROADMAP_SYSTEM).toMatch(/An event the athlete added is trained for from the first week still to come, or from its startsOn when it has one, alongside the events already there, which keep their days and their tapers/);
+    expect(ROADMAP_SYSTEM).toMatch(/Address new event demands from startsOn or the first remaining week, preserving other events and tapers/);
     expect(ROADMAP_SYSTEM).toMatch(/When it has startsOn, the athlete said it starts that day: the weeks before it are for their other events, and no phase before it builds towards the goal/);
     const asked = roadmapOf(brief());
     expect(asked).toMatchObject({ start: "2026-11-30", lastEvent: "2027-07-09", weeks: 32, weeklyTime: { limit: "none set", bestFourWeeksInARowMinutes: 428, bestFourWeeksInARowBasis: "measured" }, held: { minutesPerWeek: { mobility: 75 } }, longestSessionMinutes: { bike: 240, basis: "stated" }, athleteLongestRideMinutes: { minutes: 271, basis: "measured" } });
@@ -1162,6 +1162,20 @@ describe("time passes: the roadmap carries on from what the athlete did", () => 
     const fresh = candidate();
     fresh.phases = fresh.phases.map((entry) => ({ ...entry, longestSwimMetres: undefined }));
     expect(checkCandidate(fresh, facts)).toContain("Phase 1 does not give the total distance of its longest swim workout.");
+  });
+
+  it("does not present the prior course's preparation as evidence after a weekly carry", () => {
+    const original = structuredClone(first());
+    const head = headOf(original);
+    const ride = head.facts.events.find((event) => event.kind === "ride")!;
+    ride.distanceKm = 200;
+    head.doses = [{ event: ride.date, modality: "bike", minimum: { longestSessionMinutes: 120 }, recommended: { longestSessionMinutes: 180 }, basis: "assumed", why: "Original course." }];
+    const facts = after(original, 4);
+    const carried = (distanceKm: number) => headOf(taken(rebase(original, {
+      ...facts, events: facts.events.map((event) => event.date === ride.date ? { ...event, distanceKm } : event),
+    }))).doses;
+    expect(carried(200)).toEqual(head.doses);
+    expect(carried(300)).toEqual([]);
   });
 
   it("takes in what else changed with it, and refuses what a later start cannot carry: an event that came or went ahead, or none left", () => {

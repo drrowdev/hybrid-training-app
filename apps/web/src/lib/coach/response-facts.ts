@@ -54,7 +54,7 @@ export type EfficiencyTrend = {
 
 export type BestEffort = { modality: EfficiencyModality; effort: "fastest 1 km" | "fastest 5 km" | "best 20 min power"; unit: "seconds" | "watts"; recent: number | null; before: number | null; efforts: { recent: number; before: number }; reading: "better" | "no better" | "not tried recently" | "no earlier effort" };
 
-export type ModalityResponse = { efficiency: EfficiencyTrend[]; bestEfforts: BestEffort[] };
+export type ModalityResponse = { efficiency: EfficiencyTrend[]; bestEfforts: BestEffort[]; windows?: { recent: string; before: string } };
 
 type Session = { date: string; modality: EfficiencyModality; efficiency: number | null; best: Partial<Record<BestEffort["effort"], number>> };
 
@@ -71,6 +71,18 @@ function easyShare(summary: Row): number | null {
   return total > 0 ? (zones[0]! + zones[1]! + zones[2]!) / total : null;
 }
 
+export function steadyEfficiency(modality: EfficiencyModality, seconds: number, summary: Row): number | null {
+  const heart = num(summary, "averageHR");
+  const share = easyShare(summary);
+  if (seconds < STEADY_MIN_MINUTES * 60 || heart === null || heart < 60 || heart > 220 || share === null || share < STEADY_EASY_SHARE) return null;
+  if (modality === "run") {
+    const speed = num(summary, "avgGradeAdjustedSpeed") ?? num(summary, "averageSpeed");
+    return speed !== null && speed > 0 ? (speed * 60) / heart : null;
+  }
+  const power = num(summary, "normPower") ?? num(summary, "normalizedPower") ?? num(summary, "avgPower");
+  return power !== null && power > 0 ? power / heart : null;
+}
+
 function sessionsOf(raw: Row, rules: readonly WatchRule[] | undefined, from: string, until: string): Session[] {
   const timeZone = profileTimeZone(raw);
   const rows = Array.isArray(raw["garmin_activities"]) ? (raw["garmin_activities"] as unknown[]).filter(isRow) : [];
@@ -84,18 +96,7 @@ function sessionsOf(raw: Row, rules: readonly WatchRule[] | undefined, from: str
     const modality = classifyActivity(text(row, "sport") ?? "", startedAt, rules, timeZone);
     if (modality !== "run" && modality !== "bike") continue;
     const summary = isRow(row["summary"]) ? row["summary"] : {};
-    const heart = num(summary, "averageHR");
-    const share = easyShare(summary);
-    let efficiency: number | null = null;
-    if (seconds >= STEADY_MIN_MINUTES * 60 && heart !== null && heart >= 60 && heart <= 220 && share !== null && share >= STEADY_EASY_SHARE) {
-      if (modality === "run") {
-        const speed = num(summary, "avgGradeAdjustedSpeed") ?? num(summary, "averageSpeed");
-        if (speed !== null && speed > 0) efficiency = (speed * 60) / heart;
-      } else {
-        const power = num(summary, "normPower") ?? num(summary, "normalizedPower") ?? num(summary, "avgPower");
-        if (power !== null && power > 0) efficiency = power / heart;
-      }
-    }
+    const efficiency = steadyEfficiency(modality, seconds, summary);
     const best: Session["best"] = {};
     for (const entry of BEST_KEYS) {
       const value = entry.modality === modality ? num(summary, entry.key) : null;
@@ -114,7 +115,7 @@ function scatterOf(values: readonly number[]): number | null {
   return spread === null ? null : 1.4826 * spread;
 }
 
-function efficiencyTrend(modality: EfficiencyModality, recent: readonly number[], before: readonly number[]): EfficiencyTrend {
+export function efficiencyTrend(modality: EfficiencyModality, recent: readonly number[], before: readonly number[]): EfficiencyTrend {
   const measure = modality === "run" ? "metres per heartbeat, grade-adjusted" : "watts per heartbeat";
   const recentMedian = median(recent);
   const beforeMedian = median(before);
@@ -169,7 +170,9 @@ export function responseFromExport(raw: Row, rules?: readonly WatchRule[]): Moda
     }
     bestEfforts.push({ modality: entry.modality, effort: entry.effort, unit: entry.unit, recent: recentBest === null ? null : round(recentBest), before: beforeBest === null ? null : round(beforeBest), efforts: { recent: recent.length, before: before.length }, reading });
   }
-  return efficiency.length === 0 && bestEfforts.length === 0 ? null : { efficiency, bestEfforts };
+  return efficiency.length === 0 && bestEfforts.length === 0 ? null : {
+    efficiency, bestEfforts, windows: { recent: `${recentFrom} to ${until}`, before: `${from} to ${addDaysToYmd(recentFrom, -1)}` },
+  };
 }
 
 /** The modalities whose steady-session efficiency has fallen by more than the athlete's own scatter. */

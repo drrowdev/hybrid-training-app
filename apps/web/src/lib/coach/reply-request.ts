@@ -273,7 +273,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     await billing.keepCost(costUsd).catch(() => console.error("Coach cost not saved"));
     return reply(200, "build_failed");
   }
-  const kept = { text: said, ...answers, quote, costUsd, ...(read.followUp ? { followUp: read.followUp } : {}), ...(options.form ? { form: true as const } : {}), ...(read.says ? { says: read.says, ...(read.saysUnmatched && read.saysUnmatched.length > 0 ? { saysUnmatched: read.saysUnmatched } : {}) } : {}) };
+  const kept = { text: said, ...answers, quote, costUsd, ...(read.followUp ? { followUp: read.followUp } : {}), ...(options.form ? { form: true as const } : {}), ...(read.evidence ? { evidence: read.evidence } : {}), ...(read.says ? { says: read.says, ...(read.saysUnmatched && read.saysUnmatched.length > 0 ? { saysUnmatched: read.saysUnmatched } : {}) } : {}) };
   const reviewGoal = !draft && !options.form && considered.redraw && considered.taken.some((tell) => tell.kind === "add-event" && tell.goal);
 
   // A workout they say they did is read apart from what they changed, once, with what is left of the request. It changes nothing in the plan, and is saved only when they say so.

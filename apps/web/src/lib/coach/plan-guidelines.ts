@@ -93,7 +93,7 @@ export const isGuidelineId = (value: unknown): value is GuidelineId => typeof va
 
 /** The coach's reason for laying out a week that departs from a guideline. */
 export type Departure = { guideline: GuidelineId; why: string };
-export const MAX_DEPARTURE_CHARS = 200;
+export const MAX_DEPARTURE_CHARS = 500;
 
 /** One session of the athlete's record: the day it was on where they live, its kind and its minutes. */
 export type HistorySession = { day: string; modality: GarminModality; minutes: number };

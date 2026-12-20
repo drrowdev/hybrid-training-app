@@ -3,6 +3,7 @@ import { DAYS, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
 import type { WeekLayout } from "./week-layout";
+import { z } from "zod";
 
 /**
  * The weeks the coach lays out as one block: the weeks of the season from the one being laid out to the first lighter one, at most `MAX_BLOCK_WEEKS`, with what the coach says rises across them (a lever for each kind of training
@@ -22,7 +23,16 @@ const KINDS: readonly SkeletonKind[] = ["build", "deload", "taper", "recovery", 
 
 export type BlockWeek = { weekStart: string; kind: SkeletonKind };
 export type BlockLever = { modality: Modality; lever: string };
-export type Block = { weeks: BlockWeek[]; levers: BlockLever[]; lifts: string[] };
+const sentence = z.string().trim().min(1).max(LEVER_CHARS);
+export const blockIntent = z.object({
+  purpose: sentence, stimulus: sentence, expectedResponse: sentence, criteria: sentence,
+});
+export type Block = { weeks: BlockWeek[]; levers: BlockLever[]; lifts: string[]; intent?: z.infer<typeof blockIntent> };
+
+function intentOf(value: unknown) {
+  const parsed = blockIntent.safeParse(value);
+  return parsed.success ? { intent: parsed.data } : {};
+}
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -72,7 +82,7 @@ export function readBlock(raw: unknown, layout: WeekLayout, weeks: readonly Bloc
     levers.push({ modality, lever: lever.length > LEVER_CHARS ? lever.slice(0, LEVER_CHARS).trimEnd() : lever });
   }
   const lifts = liftsOf(layout).slice(0, MAX_BLOCK_LIFTS);
-  return levers.length === 0 && lifts.length === 0 ? null : { weeks: weeks.map((week) => ({ ...week })), levers, lifts };
+  return levers.length === 0 && lifts.length === 0 ? null : { weeks: weeks.map((week) => ({ ...week })), levers, lifts, ...intentOf(isRow(raw) ? raw.intent : undefined) };
 }
 
 /** A block as it is kept, read back, or null when what is kept is not one: it is left out and never drawn. */
@@ -90,7 +100,7 @@ export function blockOf(value: unknown): Block | null {
     levers.push({ modality: entry["modality"] as Modality, lever: entry["lever"].trim().slice(0, LEVER_CHARS) });
   }
   const lifts = value["lifts"].filter((slug): slug is string => typeof slug === "string" && SLUG.test(slug)).slice(0, MAX_BLOCK_LIFTS);
-  return levers.length > MAX_LEVERS ? null : { weeks, levers, lifts };
+  return levers.length > MAX_LEVERS ? null : { weeks, levers, lifts, ...intentOf(value.intent) };
 }
 
 /** Where a week is in a block: which of its weeks, how many it has, its kind and the kind of the week after it. Null when the week is not one of the block's. */
@@ -114,7 +124,7 @@ export function activeBlock(kept: readonly { status: string; weekStart: string; 
 }
 
 /** What the coach is told of the block under way for the week: where the week is in it, what the block's levers say rises, and its lifts. */
-export function underWayOf(block: Block, weekStart: string): { week: number; of: number; kind: SkeletonKind; next: SkeletonKind | null; levers: BlockLever[]; lifts: string[] } | null {
+export function underWayOf(block: Block, weekStart: string) {
   const at = blockPosition(block, weekStart);
-  return at ? { ...at, levers: block.levers, lifts: block.lifts } : null;
+  return at ? { ...at, levers: block.levers, lifts: block.lifts, ...(block.intent ? { intent: block.intent } : {}) } : null;
 }

@@ -7,7 +7,7 @@ import { noteWritable } from "./note-start";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
-import { eventsFromIntake, maxWeeklyMinutesFromIntake, type TrainingEvent } from "./events";
+import { demandChanged, eventsFromIntake, maxWeeklyMinutesFromIntake, type TrainingEvent } from "./events";
 import { avoidFromIntake, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { ridingFromExport } from "./riding";
 import { contextInputFromExport } from "./export-input";
@@ -249,7 +249,10 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn(), effects };
 
   const change = roadmapChangeOf(after, head.id, today, { externalRuns: externalRunsAfter, facts: (facts) => season.fresh ? season.facts(facts) : toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
-  const patched = patchRoadmap(roadmap.roadmap, change);
+  // Compare the intake on both sides, not legacy revisions missing the original distance.
+  const changedDemand = after.events.some((event) => event.priority !== "C" && event.date >= season.start
+    && before.events.some((old) => old.date === event.date && demandChanged(old, event)));
+  const patched = changedDemand ? { committed: false as const, reason: "needs-candidate" as const } : patchRoadmap(roadmap.roadmap, change);
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
     const now = headOf(patched.roadmap);
@@ -266,7 +269,8 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // the season was worked out from stay as they were. A season that cannot be worked out at all, as a stored one that was damaged cannot, is one that could not be redrawn.
   let drawn: ReturnType<typeof reviseRoadmap>;
   try {
-    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: season.facts(change.facts), id: `${change.id}-${stableId(redraw.candidate.phases)}`, candidate: redraw.candidate, because: redraw.because });
+    const ref = changedDemand ? [redraw.candidate.phases, change.facts.events] : redraw.candidate.phases;
+    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: season.facts(change.facts), id: `${change.id}-${stableId(ref)}`, candidate: redraw.candidate, because: redraw.because });
   } catch {
     return blocked(REDRAW_FAILED, warnings);
   }
@@ -292,7 +296,7 @@ export type ReplyRead =
    * `costUsd` is what the reading and, when the events changed, the redrawing of the season cost. `redraw` is the season as the coach drew it, when the reading holds it to be applied. `held` is why the changes
    * the words hold were not taken, when a workout they did is all that goes on: the season is a week behind, which a workout does not touch.
    */
-  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; followUp?: FollowUp; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw; /** What the coach answers when they asked it something. */ says?: string; /** The numbers in that answer that are nowhere in what the coach was given. */ saysUnmatched?: string[] };
+  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; followUp?: FollowUp; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw; /** What the coach answers when they asked it something. */ says?: string; evidence?: import("./figure").Evidence[]; /** The numbers in that answer that are nowhere in what the coach was given. */ saysUnmatched?: string[] };
 
 /** The most of what the athlete writes that is read in one reply. */
 export { MAX_REPLY_CHARS } from "./reply-limits";
@@ -351,7 +355,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
-  const read = parseTells(reply.text, today);
+  const read = parseTells(reply.text, today, prepared.payload.brief);
   if ("errors" in read) return { status: "failed", code: "not_read", costUsd: reply.costUsd };
   // An injury the model names by the ref it was given is the row of the list that ref stood for; a ref that stands for none is left as it is and is refused as an injury that is not on the list.
   const injuries = activeInjuriesOf(raw);
@@ -371,7 +375,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const followUp = followUpOf(read, input.athleteWords ?? input.said, input.history?.conversation?.openReports ?? []);
   if (tells.some((tell) => tell.kind === "injury" || tell.kind === "injury-change")) followUp.symptom = true;
   const result = await propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(saysUnmatched.length > 0 ? { saysUnmatched } : {}), ...(input.history?.conversation ? { conversation: input.history.conversation } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}), ...(followUp.symptom ? { symptom: true } : {}) });
-  return result.status === "read" && Object.keys(followUp).length ? { ...result, followUp } : result;
+  return result.status === "read" ? { ...result, ...(Object.keys(followUp).length ? { followUp } : {}), ...(result.says && read.evidence ? { evidence: read.evidence } : {}) } : result;
 }
 
 /** The payload of a reading without the coach's own earlier words: the questions it asked and what it answered, which are no more a source of a figure than the athlete's record is of what the coach said. */

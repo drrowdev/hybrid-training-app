@@ -37,13 +37,13 @@ export type RatedSession = { date: string; modality: EffortModality; minutes: nu
 export type RatedWindow = { sessions: number; median: number | null };
 export type EffortRatings = { sessions: RatedSession[]; byModality: { modality: EffortModality; recent: RatedWindow; before: RatedWindow }[] };
 
-const median = (values: readonly number[]): number | null => {
+export const medianRating = (values: readonly number[]): number | null => {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
-const windowOf = (sessions: readonly RatedSession[]): RatedWindow => ({ sessions: sessions.length, median: median(sessions.map((session) => session.rpe)) });
+const windowOf = (sessions: readonly RatedSession[]): RatedWindow => ({ sessions: sessions.length, median: medianRating(sessions.map((session) => session.rpe)) });
 
 /**
  * The efforts the athlete rated for their runs and rides over the last EFFORT_WEEKS complete weeks as of the export, from both places they give one: a tap in the app (`marks`, those they put aside have none) and the rating on

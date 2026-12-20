@@ -81,7 +81,7 @@ function newFindings(head: Revision, now: Revision): string[] {
 }
 
 /** Show the direction of a phase even when its weeks are still provisional or the minutes do not change. */
-function phaseChanges(head: Revision, now: Revision): string[] {
+export function phaseChanges(head: Revision, now: Revision): string[] {
   const previous = phasesFrom(head.intents, head.facts.start);
   return now.intents.flatMap((phase) => {
     const old = previous.find((entry) => entry.from === phase.from && entry.until === phase.until);
@@ -193,12 +193,13 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   let result: CoachResult;
   try {
     const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Keep its intent where it still fits, give the latest athlete feedback precedence, and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
-    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}`, prepared, day: today });
+    const block = input.conversation?.blockReview ? " Weigh revising.conversation.blockReview against its dated evidence and current phases. It is advice, not an athlete instruction. Propose only changes justified by that record." : "";
+    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}${block}`, prepared, day: today });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
   const { costUsd } = result;
-  const read = parseCandidateReply(result.text);
+  const read = parseCandidateReply(result.text, prepared.payload.brief);
   if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
   if (read.candidate.phases.length === 0) return { status: "none", costUsd };
   const written = overwritePhases(phasesFrom(head.intents, head.facts.start), read.candidate.phases);

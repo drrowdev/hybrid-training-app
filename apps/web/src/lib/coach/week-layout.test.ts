@@ -46,6 +46,26 @@ const refusedWith = (draft: DraftLayout, over: Partial<LayoutFacts> = {}): strin
 };
 
 describe("reading the coach's answer as a layout", () => {
+  it("keeps the source of a session note and a reason through validation and storage", () => {
+    const brief = weekLayoutBrief({ head, weekStart: WEEK, today: "2027-01-17", unavailable: [], sessionLimits: [] });
+    const reply = answer(week({ Wed: [{ ...session("run", 45), note: "Part of {{runPlan0}}." }] }), ["Allow for {{strengthPlan0}}."]);
+    const read = parseWeekLayout(reply, brief);
+    if ("errors" in read) throw new Error(read.errors.join());
+    const checked = checkLayout(read.draft, facts());
+    if (!checked.ok) throw new Error(checked.reasons.join());
+    const saved = layoutOf(JSON.parse(JSON.stringify(checked.layout)))!;
+    expect(saved.evidence).toMatchObject([
+      { field: "days.Wed.0.note", metric: "runPlan0", period: WEEK, value: head.skeleton.weeks[0]!.minutes.run },
+      { field: "reasons.0", metric: "strengthPlan0", period: WEEK, unit: "min" },
+    ]);
+    expect(saved.days.Wed[0]?.note).toContain("running planned");
+    expect(parseWeekLayout(reply.replace("runPlan0", "runPlan1"), brief)).toHaveProperty("errors");
+    const mixed = parseWeekLayout(answer({ Wed: [
+      { ...session("swim", 40), note: "{{swimPlan0}}" }, { ...session("run", 45), note: "{{runPlan0}}" },
+    ] }), brief);
+    if ("errors" in mixed) throw new Error(mixed.errors.join());
+    expect(withSwimPlan(mixed.draft, { sessions: [] }).evidence).toMatchObject([{ field: "days.Wed.0.note", metric: "runPlan0" }]);
+  });
   it("reads the days, their sessions and the reasons, and ignores what it was not asked for", () => {
     const read = parseWeekLayout(`Here you go: ${JSON.stringify({ days: { ...week(), Mon: [{ ...session("strength", 60), extra: "x" }] }, reasons: ["Why."], plan: "ignored" })} Thanks.`);
     expect("draft" in read && read.draft.days["Mon"]).toEqual([{ modality: "strength", title: "strength session", minutes: 60, intensity: "moderate" }]);
@@ -498,7 +518,9 @@ describe("what a layout is warned of against the athlete's own record", () => {
       days: week(), reasons: [],
       departures: [{ guideline: "week-rise", why: " Last week was cut short. " }, { guideline: "week-rise", why: "A second reason." }, { guideline: "no-such-guideline", why: "Unknown." }, { guideline: "long-run", why: "  " }, { guideline: "heavy-legs" }, "week-rise", { guideline: "lighter-week", why: "x".repeat(500) }],
     }));
-    expect("draft" in read && read.draft.departures).toEqual([{ guideline: "week-rise", why: "Last week was cut short." }, { guideline: "lighter-week", why: "x".repeat(200) }]);
+    expect("draft" in read && read.draft.departures).toEqual([{ guideline: "week-rise", why: "Last week was cut short." }, { guideline: "lighter-week", why: "x".repeat(500) }]);
+    const tooLong = [{ guideline: "week-rise", why: "x".repeat(501) }];
+    expect(parseWeekLayout(JSON.stringify({ days: week(), reasons: [], departures: tooLong }))).not.toHaveProperty("draft.departures");
     for (const departures of [undefined, null, "week-rise", {}, []]) expect(parseWeekLayout(JSON.stringify({ days: week(), reasons: [], departures })), JSON.stringify(departures)).not.toHaveProperty("draft.departures");
   });
 
@@ -734,7 +756,7 @@ describe("what the coach is given of the week", () => {
 
   it("gives the coach the swims of the swimming plan, where an active one covers the week: an empty list when it has none left, and nothing at all when none covers it", () => {
     const sessions = [{ day: "Tue" as const, date: "2027-01-19", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate" as const, lines: ["Warm-up: 100 m freestyle"] }];
-    expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions: [{ day: "Tue", date: "2027-01-19", title: "Technique & base · 1325 m", minutes: 45, lines: ["Warm-up: 100 m freestyle"] }] });
+    expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions });
     expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions: [] } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions: [] });
     expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: null }))).not.toHaveProperty("swims");
     expect(trainingOf(weekLayoutBrief(input))).not.toHaveProperty("swims");
@@ -759,7 +781,7 @@ describe("what the coach is given of the week", () => {
     }
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.block, when present, is the block under way: this is its week, its levers say what rises across its weeks and its lifts are the main lifts of its strength sessions/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/brief\.training\.week\.newBlock, when present, is the kinds of the weeks of the block this week begins: add block with, for each kind of training you set yourself, one short sentence saying what rises across them/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/"block": \{"levers": \[\{"modality": string, "lever": string\}\]\} \(only when brief\.training\.week\.newBlock is present\)/);
+    expect(WEEK_LAYOUT_SYSTEM).toContain('"block": {"levers": [{"modality": string, "lever": string}], "intent": {"purpose": string, "stimulus": string, "expectedResponse": string, "criteria": string}} (only when brief.training.week.newBlock is present)');
   });
 
   it("gives the coach how its main lifts are moving, with the plan's next weeks, and not the watch's effort or the swims; the plan's weeks only when it has some", () => {

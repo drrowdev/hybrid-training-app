@@ -1,5 +1,6 @@
 import { addDaysToYmd, mondayOfYmd, ymdInTimezone } from "../dates";
 import { headOf } from "./accepted-roadmap";
+import { reviewForWeek } from "./block-review";
 import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal, coachConfigForReview, reviewIsOn } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachStore } from "./coach-store";
@@ -100,7 +101,7 @@ async function followUps(replies: ReplyStore): Promise<StoredReply[]> {
   }
 }
 
-export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined, options?: { interpreting: true }): Promise<Conversation | null> {
+export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined, options?: { interpreting?: true; planningWeek?: string }): Promise<Conversation | null> {
   const day = timezone ? localDay(timezone) : (stamp: string) => stamp.slice(0, 10);
   let open: ReturnType<typeof openReportsOf> = [];
   try {
@@ -108,7 +109,12 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     const recent = day(new Date(Date.now() - 30 * 86_400_000).toISOString());
     open = openReportsOf(reports, day).filter((report) => report.symptom || (options?.interpreting && report.on >= recent));
     const notes = await store.notes(EARLIER_NOTES);
-    const since = conversationSince(notes) ?? new Date(Date.now() - WORDS_DAYS * 86_400_000).toISOString();
+    // A weekly question can outlive the athlete's answer if both are cut at
+    // the oldest visible note. Keep the chat window independent of note cadence.
+    const anchor = notes[0] ? Date.parse(notes[0].createdAt) : Date.now();
+    const windowStart = new Date(anchor - WORDS_DAYS * 86_400_000).toISOString();
+    const oldest = conversationSince(notes);
+    const since = oldest && oldest < windowStart ? oldest : windowStart;
     // What the athlete put back is not carried into the next note: the plan is as it was before they said it, and a workout they removed was not done as saved. A message that came to two things, a change to the plan and a workout, is
     // left out only when everything that was applied from it was put back.
     const [said, putBack, proposed, logged] = await Promise.all([
@@ -131,8 +137,9 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     const ignoredRefs = new Set([...ignored].map(reportRef));
     const openReports = open.filter((report) => !ignoredRefs.has(report.ref) || report.symptom);
     const conversation = conversationOf(notes, said.filter((row) => !ignored.has(row.id)), day);
-    if (!openReports.length && !rejectedProposals.length) return conversation;
-    return { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), ...(openReports.length ? { openReports } : {}), ...(rejectedProposals.length ? { rejectedProposals } : {}) };
+    const blockReview = options?.planningWeek && reviewForWeek(notes[0]?.note.blockReview, options.planningWeek);
+    if (!openReports.length && !rejectedProposals.length && !blockReview) return conversation;
+    return { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), ...(blockReview ? { blockReview } : {}), ...(openReports.length ? { openReports } : {}), ...(rejectedProposals.length ? { rejectedProposals } : {}) };
   } catch {
     console.warn(JSON.stringify({ event: "coach_conversation_unread" }));
     return open.length ? { yourEarlierNotes: [], theyWrote: [], openReports: open } : null;
@@ -208,7 +215,9 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
   if (outcome.kind === "written" || outcome.kind === "failed") ledger.persisted(outcome.costUsd);
   const body = describeOutcome(outcome);
   if (outcome.kind === "written" && outcome.note.change && deps.proposing) {
-    const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, deadline, conversation });
+    const blockReview = outcome.note.blockReview;
+    const proposal = await proposeAfterNote({ deps, raw: exported.payload, noteId: outcome.id, suggestion: outcome.note.change, deadline,
+      conversation: blockReview ? { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), blockReview } : conversation });
     return { status: 200, body: { ...body, proposal } };
   }
   // Nothing new is that no week of the plan is over yet: the day its first week ends is the day a note can be written of it.
