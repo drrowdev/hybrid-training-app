@@ -16,7 +16,7 @@ const observation = z.object({
 });
 type Observation = z.infer<typeof observation>;
 const advice = z.object({
-  assessment: z.string().trim().min(1).max(400),
+  assessment: z.string().trim().min(1).max(800),
   action: z.enum(["continue", "extend", "shorten", "replace", "unknown"]),
   next: z.string().trim().min(1).max(300),
 });

@@ -356,7 +356,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const unmatched = numbersNotGiven({
       summary: [...checked.layout.reasons, ...(draft.departures ?? []).map((departure) => departure.why), ...sessions.map((session) => session.note ?? "")].join("\n"),
       questions: [], suggestion: null,
-    }, JSON.stringify({ given, layout: sessions.map(({ note: _note, ...session }) => session) }));
+    }, JSON.stringify({ given, layout: sessions.map((session) => ({ ...session, note: undefined })) }));
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
     const done = doneBeforeOf(doneSoFar, weekStart, today);
     // The block is the one under way, or the one the coach wrote levers for with this week: what it said that cannot be read is left out, and never a reason to refuse the week.

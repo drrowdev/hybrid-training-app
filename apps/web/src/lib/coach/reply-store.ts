@@ -15,7 +15,7 @@ import type { PreviewRecord } from "./reply-view";
 import type { EventDose, RoadmapCandidate } from "./roadmap-candidate";
 import type { Redraw } from "./season-redraw";
 import type { SeasonProposal } from "./season-proposal";
-import { phasesOf, sayingsOf } from "./season-state";
+import { assumptionsOf, phasesOf, sayingsOf } from "./season-state";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
 import { storedEvidence, type Evidence } from "./figure";
@@ -243,7 +243,7 @@ function redrawOf(value: unknown): Redraw | null {
   if (!phases || phases.length === 0) return null;
   const evidence = storedEvidence.safeParse(kept.evidence);
   return {
-    candidate: { id: text(kept["id"]) ?? "model", phases, ...(evidence.success ? { evidence: evidence.data } : {}), ...(Array.isArray(kept["doses"]) ? { doses: kept["doses"] as EventDose[] } : {}), assumptions: sayingsOf(kept["assumptions"]), tradeoffs: sayingsOf(kept["tradeoffs"]) },
+    candidate: { id: text(kept["id"]) ?? "model", phases, ...(evidence.success ? { evidence: evidence.data } : {}), ...(Array.isArray(kept["doses"]) ? { doses: kept["doses"] as EventDose[] } : {}), assumptions: assumptionsOf(kept["assumptions"]), tradeoffs: sayingsOf(kept["tradeoffs"]) },
     because: becauseOf(value["because"]),
     ...(text(value["digest"]) ? { digest: text(value["digest"])! } : {}),
   };

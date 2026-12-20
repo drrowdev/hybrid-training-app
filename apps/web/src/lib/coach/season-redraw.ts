@@ -9,11 +9,11 @@ import { intakeToLedger, isExternallyProgrammed } from "./intake";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { CoachProviderError, type CoachResult } from "./provider";
-import { eventIdOf } from "./events";
+import { demandChanged, eventIdOf, eventsFromIntake } from "./events";
 import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
 import type { Conversation } from "./conversation";
-import { phasesOf, seasonContext, sayingsOf } from "./season-state";
+import { assumptionsOf, phasesOf, seasonContext, sayingsOf } from "./season-state";
 import type { Ask } from "./week-run";
 
 /** The season the coach drew again for events that changed, and why it was asked: what a reply that moves, adds or removes an event is worked out with. Nothing changes until the athlete accepts it. */
@@ -61,10 +61,13 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   const lastEvent = racing.map((event) => event.date).sort().at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
   // A dose follows its event, found by id and not by day: an event that moved keeps what the coach said it asks, on its new day, and one that is gone keeps none. A dose kept before ids is for the event that was on its day in the season as it stood.
+  const priorEvents = eventsFromIntake(state.intake);
   const earlierDoses = (season.fresh ? [] : head.doses ?? []).flatMap((dose): EventDose[] => {
     const was = head.facts.events.find((event) => event.date === dose.event);
     const id = dose.eventId ?? (was ? eventIdOf(was) : undefined);
     const event = id !== undefined ? racing.find((entry) => eventIdOf(entry) === id) : racing.find((entry) => entry.date === dose.event);
+    const prior = priorEvents.find((entry) => entry.date === dose.event) ?? was;
+    if (prior && event && demandChanged(prior, event)) return [];
     return event && !facts.externalPrograms?.some((program) => program.modality === dose.modality) ? [{ ...dose, event: event.date, eventId: eventIdOf(event) }] : [];
   });
 
@@ -124,6 +127,6 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   void _written;
   return {
     status: "redrawn", costUsd,
-    redraw: { because, candidate: { ...drawn, phases: written.phases, assumptions: sayingsOf(drawn.assumptions), tradeoffs: sayingsOf(drawn.tradeoffs), ...(doses.length > 0 ? { doses } : {}) } },
+    redraw: { because, candidate: { ...drawn, phases: written.phases, assumptions: assumptionsOf(drawn.assumptions), tradeoffs: sayingsOf(drawn.tradeoffs), ...(doses.length > 0 ? { doses } : {}) } },
   };
 }

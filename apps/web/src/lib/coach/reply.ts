@@ -7,7 +7,7 @@ import { noteWritable } from "./note-start";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
-import { eventsFromIntake, maxWeeklyMinutesFromIntake, type TrainingEvent } from "./events";
+import { demandChanged, eventsFromIntake, maxWeeklyMinutesFromIntake, type TrainingEvent } from "./events";
 import { avoidFromIntake, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { ridingFromExport } from "./riding";
 import { contextInputFromExport } from "./export-input";
@@ -249,7 +249,10 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const intakeOnly: Considered = { basis, taken, refused, effect: "intake", blocked: null, warnings, told, revised: null, ahead: [], ...undrawn(), effects };
 
   const change = roadmapChangeOf(after, head.id, today, { externalRuns: externalRunsAfter, facts: (facts) => season.fresh ? season.facts(facts) : toldFacts(head.facts, roadmapFactsOf(before, { externalRuns }), facts) });
-  const patched = patchRoadmap(roadmap.roadmap, change);
+  // Compare the intake on both sides, not legacy revisions missing the original distance.
+  const changedDemand = after.events.some((event) => event.priority !== "C" && event.date >= season.start
+    && before.events.some((old) => old.date === event.date && demandChanged(old, event)));
+  const patched = changedDemand ? { committed: false as const, reason: "needs-candidate" as const } : patchRoadmap(roadmap.roadmap, change);
   if (patched.committed) {
     if (patched.duplicate) return intakeOnly;
     const now = headOf(patched.roadmap);
@@ -266,7 +269,8 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // the season was worked out from stay as they were. A season that cannot be worked out at all, as a stored one that was damaged cannot, is one that could not be redrawn.
   let drawn: ReturnType<typeof reviseRoadmap>;
   try {
-    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: season.facts(change.facts), id: `${change.id}-${stableId(redraw.candidate.phases)}`, candidate: redraw.candidate, because: redraw.because });
+    const ref = changedDemand ? [redraw.candidate.phases, change.facts.events] : redraw.candidate.phases;
+    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: season.facts(change.facts), id: `${change.id}-${stableId(ref)}`, candidate: redraw.candidate, because: redraw.because });
   } catch {
     return blocked(REDRAW_FAILED, warnings);
   }

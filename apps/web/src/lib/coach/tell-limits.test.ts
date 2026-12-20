@@ -281,7 +281,7 @@ describe("what is told in the athlete's own words", () => {
     expect(brief.kind).toBe("tell");
     expect(brief.training).toEqual({
       said: "I can't ride more than 2 hours", today: TODAY,
-      state: { events: [{ date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "B" }, { date: "2027-07-09", name: "300 km", kind: "ride", priority: "A" }], sessionLimits: [{ modality: "run", maxMinutes: 90 }], avoid: ["burpees"], notes: [], weeklyMinutes: 720 },
+      state: { events: [{ date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "B" }, { date: "2027-07-09", name: "300 km", kind: "ride", priority: "A", statedDistanceKm: 300 }], sessionLimits: [{ modality: "run", maxMinutes: 90 }], avoid: ["burpees"], notes: [], weeklyMinutes: 720 },
     });
   });
 });

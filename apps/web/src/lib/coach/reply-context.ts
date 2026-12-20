@@ -16,6 +16,7 @@ import { swimPlanWeek } from "./swim-plan";
 import { scheduledTrainingOf } from "./training-summary";
 import { acceptedLayoutOf } from "./week-layout";
 import { weekAccountOf } from "./week-account";
+import { KIND_WORD, minutesText } from "./week-words";
 import { seasonOver } from "./note-start";
 
 type Row = Record<string, unknown>;
@@ -68,6 +69,13 @@ export function replyContextOf(
   const logged = weeklyVolume.slice(-3).flatMap(({ unavailable, weekStart, minutes, sessions }, i): Figure[] =>
     unavailable || !sessions ? [] : [{ metric: `logged${i}`, value: minutes, unit: "min", period: weekStart, basis: "measured",
       premise: `training record through ${today}`, phrase: `${minutes} minutes logged in the week of ${weekStart}` }]);
+  const bySport = weeklyVolume.slice(-2).reverse().flatMap(({ weekStart, unavailable, byModality }, i) =>
+    unavailable ? [] : Object.entries(byModality).flatMap(([sport, value]): Figure[] => {
+      if (!value || !Object.hasOwn(KIND_WORD, sport)) return [];
+      const name = KIND_WORD[sport as keyof typeof KIND_WORD];
+      return [{ metric: `${sport}Logged${i}`, value, unit: "min", period: weekStart, basis: "measured",
+        premise: `${name} record through ${today}`, phrase: `${minutesText(value)} of ${name} logged in the week of ${weekStart}` }];
+    }));
   const block = !ended && layouts && activeBlock(layouts, current, head.skeleton.weeks);
   const weeks = [current, next].map((weekStart) => {
     const accepted = layouts && acceptedLayoutOf(layouts, weekStart);
@@ -111,7 +119,7 @@ export function replyContextOf(
     garmin: {
       ...workoutEvidence.garmin,
       weeklyVolume,
-      ...figures([...logged, ...swimFigures(measured?.swim?.weeks), ...performanceFigures(measured).garmin, ...distanceFigures(workoutEvidence.garmin?.recentCardio ?? [], "watch")]),
+      ...figures([...logged, ...swimFigures(measured?.swim?.weeks), ...performanceFigures(measured).garmin, ...distanceFigures(workoutEvidence.garmin?.recentCardio ?? [], "watch"), ...bySport]),
       ...(progress?.garmin ? { progress: progress.garmin } : {}),
     },
   };

@@ -518,7 +518,9 @@ describe("what a layout is warned of against the athlete's own record", () => {
       days: week(), reasons: [],
       departures: [{ guideline: "week-rise", why: " Last week was cut short. " }, { guideline: "week-rise", why: "A second reason." }, { guideline: "no-such-guideline", why: "Unknown." }, { guideline: "long-run", why: "  " }, { guideline: "heavy-legs" }, "week-rise", { guideline: "lighter-week", why: "x".repeat(500) }],
     }));
-    expect("draft" in read && read.draft.departures).toEqual([{ guideline: "week-rise", why: "Last week was cut short." }, { guideline: "lighter-week", why: "x".repeat(200) }]);
+    expect("draft" in read && read.draft.departures).toEqual([{ guideline: "week-rise", why: "Last week was cut short." }, { guideline: "lighter-week", why: "x".repeat(500) }]);
+    const tooLong = [{ guideline: "week-rise", why: "x".repeat(501) }];
+    expect(parseWeekLayout(JSON.stringify({ days: week(), reasons: [], departures: tooLong }))).not.toHaveProperty("draft.departures");
     for (const departures of [undefined, null, "week-rise", {}, []]) expect(parseWeekLayout(JSON.stringify({ days: week(), reasons: [], departures })), JSON.stringify(departures)).not.toHaveProperty("draft.departures");
   });
 
@@ -754,7 +756,7 @@ describe("what the coach is given of the week", () => {
 
   it("gives the coach the swims of the swimming plan, where an active one covers the week: an empty list when it has none left, and nothing at all when none covers it", () => {
     const sessions = [{ day: "Tue" as const, date: "2027-01-19", title: "Technique & base · 1325 m", minutes: 45, intensity: "moderate" as const, lines: ["Warm-up: 100 m freestyle"] }];
-    expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions: [{ day: "Tue", date: "2027-01-19", title: "Technique & base · 1325 m", minutes: 45, lines: ["Warm-up: 100 m freestyle"] }] });
+    expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions });
     expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: { sessions: [] } })).swims).toEqual({ setBy: "the athlete's swimming plan", sessions: [] });
     expect(trainingOf(weekLayoutBrief({ ...input, swimPlan: null }))).not.toHaveProperty("swims");
     expect(trainingOf(weekLayoutBrief(input))).not.toHaveProperty("swims");

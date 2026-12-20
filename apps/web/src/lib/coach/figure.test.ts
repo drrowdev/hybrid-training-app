@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { figures, performanceFigures, renderer } from "./figure";
 import type { ModalityProgress } from "./modality-progress";
 import { parseCandidateReply } from "./roadmap-ask";
+import { assumptionsOf } from "./season-state";
 import { parseWeeklyNote } from "./weekly-note";
 
 describe("held-out performance comparisons", () => {
@@ -14,6 +15,15 @@ describe("held-out performance comparisons", () => {
     ] },
   };
   const brief = { kind: "roadmap", health: figures(performanceFigures(progress).health) };
+
+  it("retains the whole dated explanation when references expand past the old storage limit", () => {
+    const assumptions = [`${"A comparable training week. ".repeat(15)}{{runEfficiency}}; {{bikeEfficiency}}.`];
+    const parsed = parseCandidateReply(JSON.stringify({ phases: [], assumptions }), brief);
+    if ("errors" in parsed) throw new Error(parsed.errors.join());
+    expect(parsed.candidate.assumptions![0]!.length).toBeGreaterThan(500);
+    expect(assumptionsOf(parsed.candidate.assumptions)).toEqual(parsed.candidate.assumptions);
+    expect(parseCandidateReply(JSON.stringify({ phases: [], assumptions: [assumptions[0]!.repeat(2)] }), brief)).toHaveProperty("errors");
+  });
 
   it("renders equal magnitudes with opposite signs in the same claim, naming both windows", () => {
     const tradeoffs = ["{{runEfficiency}}; {{bikeEfficiency}}."];

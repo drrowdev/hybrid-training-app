@@ -109,7 +109,12 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     const recent = day(new Date(Date.now() - 30 * 86_400_000).toISOString());
     open = openReportsOf(reports, day).filter((report) => report.symptom || (options?.interpreting && report.on >= recent));
     const notes = await store.notes(EARLIER_NOTES);
-    const since = conversationSince(notes) ?? new Date(Date.now() - WORDS_DAYS * 86_400_000).toISOString();
+    // A weekly question can outlive the athlete's answer if both are cut at
+    // the oldest visible note. Keep the chat window independent of note cadence.
+    const anchor = notes[0] ? Date.parse(notes[0].createdAt) : Date.now();
+    const windowStart = new Date(anchor - WORDS_DAYS * 86_400_000).toISOString();
+    const oldest = conversationSince(notes);
+    const since = oldest && oldest < windowStart ? oldest : windowStart;
     // What the athlete put back is not carried into the next note: the plan is as it was before they said it, and a workout they removed was not done as saved. A message that came to two things, a change to the plan and a workout, is
     // left out only when everything that was applied from it was put back.
     const [said, putBack, proposed, logged] = await Promise.all([

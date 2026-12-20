@@ -1,4 +1,5 @@
 import { addDaysISO } from "@hta/domain";
+import { demandChanged } from "./events";
 import { absentWeek, type Unavailable } from "./limits";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
@@ -321,6 +322,13 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const phases = phasesFrom(head.intents, change.facts.start);
   if (phases.length === 0) return { committed: false, reason: "failed", detail: [`every phase of the proposal is over by ${change.facts.start}`] };
   const facts = carriedFacts(change.facts);
+  // A weekly carry can see an updated intake without a chat redraw. Legacy
+  // revisions did not record distance or target, so absence alone proves nothing.
+  const doses = head.doses?.filter((dose) => {
+    const before = head.facts.events.find((event) => event.date === dose.event);
+    const now = facts.events.find((event) => event.date === dose.event);
+    return !before || !now || (before.distanceKm === undefined && before.target === undefined) || !demandChanged(before, now);
+  });
   const candidate: RoadmapCandidate = { id: head.cause.ref, phases };
   const errors = checkCandidate(candidate, facts, head.intents);
   if (errors.length > 0) return { committed: false, reason: "needs-candidate", detail: errors };
@@ -338,7 +346,7 @@ export function rebaseRoadmap(roadmap: AcceptedRoadmap, change: RoadmapChange): 
   const next: Revision = {
     id: `r${roadmap.revisions.length + 1}`, parent: head.id, at: change.at, cause: { kind: "rebase", ref: change.id }, facts,
     ...(change.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: change.statedWeeklyMinutes } : {}),
-    plain, unavailable, skeleton, intents: phases, reconciled, ...(head.doses ? { doses: head.doses } : {}), warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
+    plain, unavailable, skeleton, intents: phases, reconciled, ...(doses ? { doses } : {}), warnings: findings.map(describe), drift: driftFrom(roadmap.revisions[0]!.skeleton, skeleton),
   };
   return { committed: true, duplicate: false, roadmap: { revisions: [...roadmap.revisions, next] } };
 }

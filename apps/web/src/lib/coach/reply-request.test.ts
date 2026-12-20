@@ -314,6 +314,16 @@ describe("a reply to the coach", () => {
     const asked = (over: Record<string, unknown> = {}) => answer(JSON.stringify({ changes: [], unclear: [], reply: ANSWER, ...over }));
     const keptRows = (tables: Record<string, Record<string, unknown>[]>, topic: string) => tables["coach_memory"]!.filter((row) => row["topic"] === topic);
 
+    it("distinguishes the same sport's logged and planned minutes by date and basis", async () => {
+      const { deps, tables, ask } = await setup();
+      ask.mockResolvedValueOnce(asked({ reply: "{{runLogged0}}; {{runPlan0}}." }));
+      await tellRequest(deps, { text: "Compare my last week of running with the next one." });
+      expect(keptRows(tables, "reply-says")[0]?.data).toMatchObject({ evidence: [
+        { metric: "runLogged0", basis: "measured", period: "2027-01-11", value: 90 },
+        { metric: "runPlan0", basis: "derived", period: "2027-01-18", value: 90 },
+      ] });
+    });
+
     it("keeps a dated plan premise with the answer, never a reference invented by the writer", async () => {
       const { deps, tables, ask } = await setup();
       ask.mockResolvedValueOnce(asked({ reply: "You have {{runPlan0}}.", evidence: [{ value: 7777 }] }));

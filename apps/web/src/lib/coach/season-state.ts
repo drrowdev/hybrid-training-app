@@ -60,13 +60,17 @@ export const redrawFacts = (now: RoadmapFacts, head: RoadmapFacts): RoadmapFacts
 
 /** The most of what the coach says of a change that is kept with it, and the most of each: it is short, and what is kept is what the athlete was shown. */
 const MAX_SAYINGS = 6;
-const MAX_SAYING_CHARS = 500;
+/** Allow room for dates and units after expanding a writer's short measurement keys. */
+export const MAX_ASSUMPTION_CHARS = 800;
+export const MAX_SAYING_CHARS = 500;
 const MAX_ID_CHARS = 80;
 const MAX_OBJECTIVE_CHARS = 300;
 
 /** What the coach said of a change as a short list of sentences: whatever is not text is left out. */
-export const sayingsOf = (value: unknown): string[] =>
-  (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "").slice(0, MAX_SAYINGS).map((entry) => entry.slice(0, MAX_SAYING_CHARS)) : []);
+export const sayingsOf = (value: unknown, limit = MAX_SAYING_CHARS): string[] =>
+  (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "").slice(0, MAX_SAYINGS).map((entry) => entry.slice(0, limit)) : []);
+
+export const assumptionsOf = (value: unknown) => sayingsOf(value, MAX_ASSUMPTION_CHARS);
 
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 

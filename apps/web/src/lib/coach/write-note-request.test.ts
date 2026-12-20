@@ -269,13 +269,17 @@ describe("what a note is given of the conversation so far", () => {
     expect(bodies[0]).not.toContain("yourEarlierNotes");
   });
 
-  it("is not given what was written before the earliest of the notes it is given", async () => {
+  it("keeps the athlete's clarification even after the question drops out of the note window", async () => {
     const { bodies, keep, next, fake } = await twoNotes();
     await keep("ZZ after the note");
-    fake.tables["coach_memory"]!.push({ id: "old", user_id: "user-a", kind: "statement", topic: "reply", source: "athlete", recorded_at: "2026-11-15T00:00:00.000Z", data: { text: "ZZ long before the note" } });
+    const anchor = Date.parse(String(fake.tables["coach_runs"]![0]!.created_at));
+    for (const days of [35, 61]) {
+      fake.tables["coach_memory"]!.push({ id: `old-${days}`, user_id: "user-a", kind: "statement", topic: "reply", source: "athlete", recorded_at: new Date(anchor - days * 86_400_000).toISOString(), data: { text: `ZZ update ${days}` } });
+    }
     await next();
     expect(bodies[1]).toContain("ZZ after the note");
-    expect(bodies[1]).not.toContain("ZZ long before the note");
+    expect(bodies[1]).toContain("ZZ update 35");
+    expect(bodies[1]).not.toContain("ZZ update 61");
   });
 
   it("is given what they wrote in the chat and not the lines a change made with a form leaves, which take no place among the words however many there are", async () => {

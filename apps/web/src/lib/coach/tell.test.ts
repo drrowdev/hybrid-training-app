@@ -21,7 +21,7 @@ describe("what the athlete tells the coach", () => {
     const id = expect.stringMatching(/^ev-[0-9a-f]{12}$/);
     expect(eventsFromIntake(told)).toEqual([
       { id, date: "2027-04-16", name: "HYROX Open", kind: "hyrox", priority: "A" },
-      { id, date: "2027-07-09", name: "300 km bike event", kind: "ride", priority: "A", minutes: 818, minutesBasis: "assumed" },
+      { id, date: "2027-07-09", name: "300 km bike event", kind: "ride", priority: "A", distanceKm: 300, target: "complete the distance", minutes: 818, minutesBasis: "assumed" },
     ]);
     expect((told["goals"] as { events: { reportedOn?: string }[] }).events.at(-1)!.reportedOn).toBe(TODAY);
   });
