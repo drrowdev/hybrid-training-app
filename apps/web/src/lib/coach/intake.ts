@@ -4,6 +4,7 @@ import { describeFocus, focusFromIntake, SPORT } from "./focus";
 import { avoidedAfter, avoidFromIntake, describeAbsence, describeLimit, describeWindow, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
+import { resultEvidence, resultsOf } from "./activity-result";
 
 type Row = Record<string, unknown>;
 const pick = (source: Row, keys: string[]) => Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
@@ -160,7 +161,7 @@ export function commitmentsFromIntake(intake: Row, options: { held?: boolean } =
 export function watchRulesFromIntake(intake: Row): WatchRule[] {
   const entries = Array.isArray(intake["watchClassification"]) ? (intake["watchClassification"] as Row[]) : [];
   const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
-  return entries.filter((entry) => reported(entry) && typeof entry["sport"] === "string" && GARMIN_MODALITIES.includes(entry["otherwise"] as GarminModality) && entry["otherwise"] !== "class").map((entry) => ({
+  const rules: WatchRule[] = entries.filter((entry) => reported(entry) && typeof entry["sport"] === "string" && GARMIN_MODALITIES.includes(entry["otherwise"] as GarminModality) && entry["otherwise"] !== "class").map((entry) => ({
     sport: String(entry["sport"]).toLowerCase(),
     otherwise: entry["otherwise"] as GarminModality,
     classes: (Array.isArray(entry["classes"]) ? (entry["classes"] as Row[]) : []).filter((slot) =>
@@ -168,6 +169,8 @@ export function watchRulesFromIntake(intake: Row): WatchRule[] {
       name: String(slot["name"]), weekday: slot["weekday"] as WatchRule["classes"][number]["weekday"], from: String(slot["from"]), to: String(slot["to"]), ...(slot["ignored"] === true ? { ignored: true as const } : {}),
     })),
   }));
+  for (const result of resultsOf(intake)) rules.push({ activityId: result.activityId, competition: result.competition, sport: result.originalSport, classes: [], otherwise: result.modality });
+  return rules;
 }
 
 /** The sentences the application writes of what the athlete reported ("the athlete cannot do …"): they are marked as the athlete's in the ledger so that the coach reads them as such, and are not their words, which a fact is quoted from. */
@@ -208,6 +211,7 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   const goals = (intake["goals"] ?? {}) as Row;
   add("goal", pick(goals, ["main", "alsoWants"]));
   for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) add("race", pick(event, ["name", "date", "target", "kind", "priority", "distanceKm", "expectedHours"]));
+  for (const result of resultsOf(intake)) add("activity_result", resultEvidence(result), result.date);
   for (const note of notesFromIntake(intake)) add("preference", { text: note.text }, said(note));
   for (const limit of sessionLimitsFromIntake(intake, today)) add("preference", { text: `the athlete can fit in ${describeLimit(limit)}` });
   const rowsOf = (key: string): Row[] => (Array.isArray(intake[key]) ? (intake[key] as unknown[]).filter((entry): entry is Row => typeof entry === "object" && entry !== null && !Array.isArray(entry)) : []);

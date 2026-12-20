@@ -196,7 +196,7 @@ export function observedRunsByDay(raw: Record<string, unknown>, options: { asOf:
     const seconds = num(row, "duration_s");
     if (!startedAt || seconds === null || seconds <= 0) continue;
     const sport = text(row, "sport") ?? "";
-    if (isLeftOut(sport, startedAt, options.rules, timeZone) || classifyActivity(sport, startedAt, options.rules, timeZone) !== "run") continue;
+    if (isLeftOut(sport, startedAt, options.rules, timeZone) || classifyActivity(sport, startedAt, options.rules, timeZone, row.garmin_activity_id) !== "run") continue;
     const date = localDate(startedAt, timeZone);
     if (date > options.asOf || date <= from) continue;
     runs.push({ date, minutes: seconds / 60, summary: isRow(row["summary"]) ? row["summary"] : {} });

@@ -104,6 +104,8 @@ export function watchLinks(raw: Record<string, unknown>, rules?: readonly WatchR
   const sessionByKey = new Map(sessions.map((session, index) => [sessionKey(session, index), session] as const));
 
   const watchStarts = activities.map((activity) => Date.parse(text(activity, "started_at")!));
+  // Match existing app sessions by the original recording. A corrected sport
+  // changes how the pair counts, not whether it is the same workout.
   const watchKinds = activities.map((activity) => classifyActivity(text(activity, "sport") ?? "", text(activity, "started_at")!, rules, timeZone));
   const hasSets = new Set(rowsOf(raw["set_logs"]).map((row) => text(row, "session_id")));
   const solo = cardioOnlySessions(raw);
@@ -205,7 +207,7 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
     const seconds = num(activity, "duration_s");
     if (!startedAt || !(Date.parse(startedAt) <= until) || seconds === null || seconds <= 0) continue;
     const session = links.sessionOf.get(activity);
-    out.push({ date: startedAt.slice(0, 10), day: localDate(startedAt, timeZone), modality: classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone), minutes: seconds / 60, activity, ...(session ? { session } : {}) });
+    out.push({ date: startedAt.slice(0, 10), day: localDate(startedAt, timeZone), modality: classifyActivity(text(activity, "sport") ?? "", startedAt, rules, timeZone, activity.garmin_activity_id), minutes: seconds / 60, activity, ...(session ? { session } : {}) });
   }
 
   const linked = links.sessions;

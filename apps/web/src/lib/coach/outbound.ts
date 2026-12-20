@@ -8,7 +8,7 @@ import type { Trigger } from "./triggers";
 
 /** Topics that hold plan logistics only. Any other topic is treated as health information. */
 const TRAINING_TOPICS: ReadonlySet<string> = new Set([
-  "authority", "equipment", "goal", "pool", "preference", "program", "program_ownership", "race", "schedule", "swim",
+  "activity_result", "authority", "equipment", "goal", "pool", "preference", "program", "program_ownership", "race", "schedule", "swim",
 ]);
 
 const MAX_TEXT = 500;
@@ -161,7 +161,7 @@ function shareLimitation(trigger: Trigger, identity: readonly string[]): Trigger
 function shareMemory(entry: MemoryEntry, identity: readonly string[]): MemoryEntry {
   const shared: MemoryEntry = {
     id: entry.id, kind: entry.kind, topic: entry.topic, source: entry.source,
-    recordedAt: entry.recordedAt, data: clean(entry.data, identity),
+    recordedAt: entry.recordedAt, data: entry.topic === "activity_result" ? sharePlan(entry.data, identity) : clean(entry.data, identity),
   };
   if (entry.validFrom !== undefined) shared.validFrom = entry.validFrom;
   if (entry.validUntil !== undefined) shared.validUntil = entry.validUntil;

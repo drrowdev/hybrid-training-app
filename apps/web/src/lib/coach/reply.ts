@@ -28,6 +28,7 @@ import { seedCatalog } from "./seed-catalog";
 import { catalogLines, type CatalogMovement } from "./session-parts";
 import { applyTell, compareSkeletons, isRecordTell, TellError, warningsOf, type Tell } from "./tell";
 import { parseTells, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
+import { possibleRecordedResult, recordings, resolveActivity } from "./activity-result";
 import { activeInjuriesOf, avoidFromInjuries, injuryName, injuryReach, injuryRef, isInjuryTell, type ActiveInjury } from "./injuries";
 import { statedPoolOf } from "./swim-facts";
 import { swimFactsBrief, swimProfileOfExport } from "./swim-profile-facts";
@@ -212,6 +213,14 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
     // An event is named as the record held it before this change, so that a change after another is named as it then stood.
     const shown = tell.kind === "change-event" ? labelled(tell, eventsFromIntake(told)) : tell;
     try {
+      if (tell.kind === "activity-result") {
+        const matched = recordings(raw, watchRulesFromIntake(intake), tell.date).filter((row) => row.activityId === tell.activityId);
+        const current = matched[0];
+        if (matched.length !== 1 || !current || current.startedAt !== tell.startedAt || current.originalSport !== tell.originalSport ||
+          current.date !== tell.date || current.time !== tell.time || current.recordedSeconds !== tell.recordedSeconds) {
+          throw new TellError("The Garmin activity changed. Please select it again.");
+        }
+      }
       told = applyTell(told, tell, today, movementCatalog(), world);
       taken.push(named(shown, world.injuries));
     } catch (error) {
@@ -321,12 +330,12 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   if (!today) return { status: "stopped", reason: "no_date" };
 
   const record = replyRecordAtExport(raw);
-  const rideKmh = ridingFromExport(record, today).longRidePaceKmh;
+  const watchRules = watchRulesFromIntake(state.intake);
+  const rideKmh = ridingFromExport(record, today, watchRules).longRidePaceKmh;
   const season = seasonContext(headOf(state.roadmap.roadmap), today);
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const swimSessionGoal = swimSessionGoalFromIntake(state.intake);
-  const watchRules = watchRulesFromIntake(state.intake);
   const evidence = replyContextOf(record, today, state.roadmap.roadmap, watchRules, input.history);
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: [], catalog: catalogLines(movementCatalog()),
@@ -342,6 +351,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     }, input.answering ?? undefined, input.earlier, input.open, input.revising && {
       ...input.revising,
       changes: input.revising.changes.flatMap((tell): Tell[] => {
+        if (tell.kind === "activity-result") return [];
         if (tell.kind !== "injury-change" && tell.kind !== "injury-resolved") return [tell];
         const index = activeInjuriesOf(raw).findIndex((injury) => injury.id === tell.id);
         return index < 0 ? [] : [{ ...tell, id: injuryRef(index) }];
@@ -369,6 +379,16 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const checked = verifySwimFacts(named, { texts: [said, ...(input.earlier ?? []).map((entry) => entry.said)], poolM: statedPoolOf(raw, state.intake)?.poolM ?? null, held: swimProfileOfExport(raw) });
   const tells = checked.tells;
   const unclear = [...read.unclear, ...checked.unclear];
+  if (read.did && possibleRecordedResult(input.said, evidence.garmin.activities?.filter((entry) => entry.date === today) ?? [])) {
+    read.did = false;
+    unclear.push("Are these results for an existing Garmin activity? If so, give its date, sport and start time.");
+  }
+  if (read.activity !== undefined) {
+    const result = resolveActivity(read.activity, record, watchRules, [...(input.earlier ?? []).filter((entry) => entry.asked.length).map((entry) => entry.said), input.athleteWords ?? input.said]);
+    if (typeof result === "string") unclear.push(result);
+    else if (tells.length) unclear.push("Send the activity update separately so you can review its details.");
+    else tells.push(result);
+  }
   const review = input.reviewGoals && tells.some((tell) => tell.kind === "add-event" && tell.goal);
   // What the coach answers is held to what it was given, as a note is: its figures that are in none of it are listed for the athlete, and the coach's own earlier questions and answers are not a source.
   const saysUnmatched = read.says ? numbersNotGiven({ summary: read.says, questions: [], suggestion: null }, withoutCoachsQuestions(prepared.body)) : [];

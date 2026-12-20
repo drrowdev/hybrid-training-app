@@ -86,6 +86,18 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
       )}
       {preview.phases && preview.status === "open" && <p className={styles.planDetail}>Review individual workouts and days with two sessions when you plan each week.</p>}
       {preview.fact && <div className={styles.fact}>{preview.fact.label} <b>{preview.fact.value}</b></div>}
+      {preview.activity && (preview.activity.details.length > 0 || preview.activity.splits.length > 0) && (
+        <details className={styles.planDetail}>
+          <summary>{preview.activity.splits.length ? `Results and splits (${preview.activity.splits.length})` : "Activity details"}</summary>
+          <dl>
+            {[...preview.activity.details, ...preview.activity.splits].map((entry, index) => (
+              <div className={styles.resultRow} key={index}>
+                <dt>{entry.label}</dt><dd>{"time" in entry ? entry.time : entry.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
       {(preview.retry || (preview.status === "open" && (preview.build || preview.phases || preview.ahead))) && onRetry && <form className={styles.planDetail} onSubmit={async (event) => {
         event.preventDefault();
         if (pending || !revision.trim()) return;
@@ -126,7 +138,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
         ) : <div className={styles.actions}>
           {!preview.blocked && (
             <button type="button" className={`cp-btn primary ${styles.apply}`} data-testid="coach-apply" onClick={apply} disabled={pending}>
-              {pending ? <span className={styles.spin} role="status" aria-label="Applying" /> : preview.phases ? "Save season plan" : "Apply"}
+              {pending ? <span className={styles.spin} role="status" aria-label="Applying" /> : preview.activity ? "Update activity" : preview.phases ? "Save season plan" : "Apply"}
             </button>
           )}
           <button type="button" className="cp-btn ghost" data-testid="coach-not-now" onClick={onNotNow} disabled={pending}>{preview.blocked ? "Dismiss" : "Not now"}</button>

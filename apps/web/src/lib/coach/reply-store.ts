@@ -257,6 +257,8 @@ export function parseProposal(row: unknown): StoredProposal | null {
   const read = parseTells(JSON.stringify({ changes: item["tells"] }));
   const preview = previewOf(item["preview"]);
   if ("errors" in read || read.unclear.length > 0 || read.tells.length === 0 || !preview) return null;
+  const activity = read.tells[0];
+  if (read.tells.length === 1 && activity?.kind === "activity-result") preview.activity = { details: activity.details, splits: activity.splits };
   const redraw = item["redraw"] === undefined ? undefined : redrawOf(item["redraw"]);
   if (redraw === null) return null;
   const priorRequest = text(item["priorRequest"]);

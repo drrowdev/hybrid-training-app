@@ -19,6 +19,8 @@ export const SAME_ACTIVITY_DURATION_RATIO = 1.5;
  * does not plan, and is not the rule's `otherwise` either.
  */
 export type WatchRule = {
+  activityId?: string;
+  competition?: boolean;
   sport: string;
   classes: { name: string; weekday: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun"; from: string; to: string; ignored?: true }[];
   otherwise: GarminModality;
@@ -44,16 +46,18 @@ const clock = (value: string) => { const [hours, minutes] = value.split(":").map
 
 /** The class the athlete has said a watch activity is, by the sport and when it started; null when they have said nothing of the sport or it is not in one of its classes. */
 export function classSlotOf(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string): WatchRule["classes"][number] | null {
-  const rule = rules?.find((entry) => entry.sport === sport.toLowerCase());
+  const rule = rules?.find((entry) => !entry.activityId && entry.sport === sport.toLowerCase());
   const when = rule ? localTime(startedAt, timeZone) : null;
   if (!rule || when === null) return null;
   return rule.classes.find((slot) => slot.weekday === when.weekday && when.minutes >= clock(slot.from) && when.minutes <= clock(slot.to)) ?? null;
 }
 
 /** The one place a watch activity becomes a modality: the sport, and what the athlete has said about when a sport is a class, and whether the class is left out of their plan. */
-export function classifyActivity(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string): GarminModality {
+export function classifyActivity(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string, activityId?: unknown): GarminModality {
+  const override = activityId != null && rules?.find((entry) => entry.activityId === String(activityId));
+  if (override) return override.otherwise;
   const base = garminModality(sport);
-  const rule = rules?.find((entry) => entry.sport === sport.toLowerCase());
+  const rule = rules?.find((entry) => !entry.activityId && entry.sport === sport.toLowerCase());
   if (!rule) return base;
   const slot = classSlotOf(sport, startedAt, rules, timeZone);
   if (slot === null) return rule.otherwise;

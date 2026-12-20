@@ -32,8 +32,8 @@ const SPORT_LABEL: Record<string, string> = { hiking: "Hike", paddelball: "Padel
 const capitalised = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 /** What a watch activity is called in the week: its sport as a person says it; for a class, left out of the plan or not, the name the athlete gave the class, else "Class". */
-export function watchLabel(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string): string {
-  const modality = classifyActivity(sport, startedAt, rules, timeZone);
+export function watchLabel(sport: string, startedAt: string, rules: readonly WatchRule[] | undefined, timeZone: string, id?: string): string {
+  const modality = classifyActivity(sport, startedAt, rules, timeZone, id);
   const slot = classSlotOf(sport, startedAt, rules, timeZone);
   if (modality === "class" || slot?.ignored === true) return capitalised(slot?.name.trim() || "Class");
   const known = LABEL[modality];
@@ -69,11 +69,11 @@ export function weekWatchRows(input: {
     const date = localDate(startedAt, input.timeZone);
     if (date < monday || date > input.today) continue;
     const sport = text(row, "sport") ?? "";
-    const modality = classifyActivity(sport, startedAt, input.rules, input.timeZone);
+    const modality = classifyActivity(sport, startedAt, input.rules, input.timeZone, id);
     if (modality === "walk") continue;
     const at = Date.parse(startedAt);
     if (links.activities.has(row) || input.imported?.has(id) || starts.some((start) => Math.abs(start - at) <= SAME_SESSION_MINUTES * 60_000)) continue;
-    out.push({ id, date, startedAt, label: watchLabel(sport, startedAt, input.rules, input.timeZone), minutes: Math.round(seconds / 60), kind: KIND[modality] ?? null });
+    out.push({ id, date, startedAt, label: watchLabel(sport, startedAt, input.rules, input.timeZone, id), minutes: Math.round(seconds / 60), kind: KIND[modality] ?? null });
   }
   return out.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }

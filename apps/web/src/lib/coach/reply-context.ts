@@ -18,6 +18,7 @@ import { acceptedLayoutOf } from "./week-layout";
 import { weekAccountOf } from "./week-account";
 import { KIND_WORD, minutesText } from "./week-words";
 import { seasonOver } from "./note-start";
+import { recordings } from "./activity-result";
 
 type Row = Record<string, unknown>;
 
@@ -48,6 +49,9 @@ export function replyContextOf(
   const next = addDaysToYmd(current, 7);
   const layouts = history?.layouts;
   const workoutEvidence = recentCardioForReply(raw, today, rules);
+  const activities = recordings(raw, rules, workoutEvidence.training.from)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 48)
+    .map(({ date, time, recordedAs, modality, recordedSeconds }) => ({ date, time, recordedAs, modality, recordedSeconds }));
   const strengthAndHyrox = fusedSessionsWithSources(raw, rules)
     .filter(({ day, session, modality }) => day >= workoutEvidence.training.from && day <= today
       && session && (modality === "strength" || modality === "hyrox"))
@@ -117,6 +121,7 @@ export function replyContextOf(
       pastConversation: history?.conversation ?? null,
     },
     garmin: {
+      ...(activities.length ? { activities } : {}),
       ...workoutEvidence.garmin,
       weeklyVolume,
       ...figures([...logged, ...swimFigures(measured?.swim?.weeks), ...performanceFigures(measured).garmin, ...distanceFigures(workoutEvidence.garmin?.recentCardio ?? [], "watch"), ...bySport]),

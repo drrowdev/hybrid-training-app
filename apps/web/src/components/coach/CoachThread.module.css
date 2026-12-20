@@ -331,6 +331,8 @@
 .planDetail dl { display: grid; gap: 10px; margin-block: 10px 0; }
 .planDetail dt { font-weight: 600; }
 .planDetail dd { margin: 2px 0 0; }
+.resultRow { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+.resultRow dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .planDetail label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .planDetail input {
   min-height: 44px;

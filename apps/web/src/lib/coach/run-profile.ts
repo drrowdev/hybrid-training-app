@@ -1,5 +1,6 @@
 import { addDaysToYmd, mondayOfYmd } from "../dates";
-import { garminModality } from "./garmin-modality";
+import { classifyActivity, type WatchRule } from "./garmin-modality";
+import { profileTimeZone } from "./effort-facts";
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -61,11 +62,11 @@ export type RunnerProfile = {
 
 type Run = { date: string; minutes: number; km: number | null; pace: number | null; avgBpm: number | null; maxBpm: number | null; laps: { durationS: number; distanceM: number }[] };
 
-function runsFromExport(raw: Record<string, unknown>, asOf: string, from: string): Run[] {
+function runsFromExport(raw: Record<string, unknown>, asOf: string, from: string, rules?: readonly WatchRule[]): Run[] {
   const out: Run[] = [];
   for (const row of rowsOf(raw["garmin_activities"])) {
-    if (garminModality(text(row, "sport") ?? "") !== "run") continue;
     const startedAt = text(row, "started_at");
+    if (!startedAt || classifyActivity(text(row, "sport") ?? "", startedAt, rules, profileTimeZone(raw), row.garmin_activity_id) !== "run") continue;
     const durationS = num(row, "duration_s");
     if (!startedAt || durationS === null || durationS <= 0) continue;
     const date = startedAt.slice(0, 10);
@@ -90,11 +91,11 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T
  * they have gone, how hard their usual runs are for their heart, and how far that supports training
  * zones. Pure; reads a personal export and sends nothing.
  */
-export function runnerProfileFromExport(raw: Record<string, unknown>, asOfOverride?: string): RunnerProfile {
+export function runnerProfileFromExport(raw: Record<string, unknown>, asOfOverride?: string, rules?: readonly WatchRule[]): RunnerProfile {
   const exportedAt = typeof raw["exported_at"] === "string" ? (raw["exported_at"] as string) : null;
   const asOf = asOfOverride ?? exportedAt?.slice(0, 10) ?? "";
   const firstWeek = mondayOfYmd(addDaysToYmd(asOf, -(PROFILE_WEEKS - 1) * 7));
-  const runs = runsFromExport(raw, asOf, firstWeek);
+  const runs = runsFromExport(raw, asOf, firstWeek, rules);
 
   const weeks = Array.from({ length: PROFILE_WEEKS }, (_, index) => {
     const weekStart = addDaysToYmd(firstWeek, index * 7);

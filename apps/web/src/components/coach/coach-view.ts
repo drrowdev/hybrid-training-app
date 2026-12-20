@@ -296,6 +296,7 @@ export type NoteView = {
 };
 
 export type PreviewView = {
+  activity?: { details: { label: string; value: string }[]; splits: { label: string; time: string }[] };
   title: string;
   /** ok: understood; ask: what the coach still needs to know; warn: not taken, or worth looking at before applying. */
   lines: { tone: "ok" | "ask" | "warn"; text: string }[];

@@ -4,7 +4,10 @@ import type { StoredNote } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
 import { eventIdOf, eventsFromIntake } from "./events";
 import { fakeClient } from "./fake-client";
-import { intakeToLedger } from "./intake";
+import { intakeToLedger, watchRulesFromIntake } from "./intake";
+import { fusedWeeklyLoad } from "./load-fusion";
+import { resultsOf } from "./activity-result";
+import { modalityProgressFromExport, prescriptionResponse } from "./modality-progress";
 import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provider";
 import { basisOf, REDRAW_FAILED } from "./reply";
 import { applyRequest, changeRequest, tellRequest, type ReplyDeps } from "./reply-request";
@@ -49,6 +52,111 @@ async function setup(options: { shared?: boolean; hasState?: boolean } = {}) {
 
 const shown = (body: unknown) => JSON.stringify(body);
 const idOf = (result: { body: unknown }): string => (result.body as { proposalId: string }).proposalId;
+
+describe("correcting a Garmin activity in chat", () => {
+  const watch = { garmin_activity_id: 9876543210, started_at: "2027-01-16T23:30:00Z", sport: "running", duration_s: 3600, summary: { averageHR: 165 } };
+  const other = { ...watch, garmin_activity_id: 9876543211, started_at: "2027-01-17T07:00:00Z", duration_s: 1200 };
+  const record = (activities = [watch]) => ({ ...raw, profile: { timezone: "Europe/Helsinki" }, sessions: [], garmin_activities: activities });
+  const splits = ["Run 1", "Sled pull", "Run 2", "Burpee broad jump", "Wall balls", "Transitions"].map((label, i) => ({ label, time: ["6:10", "3:20", "6:30", "4:00", "5:00", "2:09"][i]! }));
+  const activity = { date: "2027-01-17", recordedAs: "run", modality: "hyrox", title: "Harbour doubles", competition: true,
+    finish: "27:00", details: [{ label: "Division", value: "Open pairs" }, { label: "Rank", value: "35" }], splits };
+  const text = `Today's run was my Harbour doubles race. Finish 27:00\nDivision: Open pairs\nRank: 35\n${splits.map((s) => `${s.label}: ${s.time}`).join("\n")}`;
+  const response = (over = {}) => answer(JSON.stringify({ changes: [], did: true, activity: { ...activity, ...over } }));
+
+  it("previews one source-bound result, counts it once, remembers ordered splits without an ID and undoes it (DC-K4)", async () => {
+    const { deps, readExport, store, ask, replies, tables } = await setup();
+    const payload = record();
+    readExport.mockResolvedValue({ ok: true, payload });
+    ask.mockResolvedValueOnce(response({ activityId: "123" }));
+    const reply = await tellRequest(deps, { text });
+    expect(reply.body.kind).toBe("previewed");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(tables.coach_proposals).toHaveLength(1);
+    expect(resultsOf((await store.state())!.intake)).toEqual([]);
+    const proposalId = idOf(reply);
+    const proposal = await replies.proposal(proposalId);
+    expect(proposal).toMatchObject({ status: "pending", tells: [{ activityId: "9876543210", time: "01:30" }],
+      preview: { activity: { splits, details: activity.details }, fact: { value: "27:00" } } });
+    expect(proposal?.preview.lines).toContainEqual({ tone: "warn", text: expect.stringContaining("9 s") });
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("decided");
+    const state = (await store.state())!;
+    const rules = watchRulesFromIntake(state.intake);
+    const evidence = prescriptionResponse(modalityProgressFromExport(payload, rules));
+    expect(evidence.garmin).toMatchObject({ exposure: { latest: [{ competition: true, modality: "hyrox" }] } });
+    expect(evidence.health).toMatchObject({ competitionHeart: [{ day: activity.date, averageBpm: 165 }] });
+    expect(JSON.stringify(evidence.garmin)).not.toContain("averageBpm");
+    expect(fusedWeeklyLoad(record([watch, other]), 1, rules)[0]).toMatchObject({ sessions: 2, minutes: 80, byModality: { run: 20, hyrox: 60 } });
+    expect(payload.garmin_activities[0]!.sport).toBe("running");
+    expect(state.roadmap).toEqual(roadmap);
+    ask.mockResolvedValueOnce(answer(reading([])));
+    await tellRequest(deps, { text: "How did that race go?" });
+    const body = ask.mock.calls[1]![1].prepared.body;
+    expect(body).not.toContain("9876543210");
+    expect(JSON.parse(body).memory).toContainEqual(expect.objectContaining({ topic: "activity_result",
+      data: expect.objectContaining({ finishSeconds: 1620, splitSumSeconds: 1629, splits: splits.map((split) => expect.objectContaining(split)) }) }));
+    expect((await undoRequest({ store, replies, removeSession: vi.fn() }, { proposalId })).body.kind).toBe("undone");
+    expect(resultsOf((await store.state())!.intake)).toEqual([]);
+  });
+
+  it("asks instead of logging on ambiguity, missing recordings, invented or reordered results", async () => {
+    for (const [activities, over] of [[[watch, other], {}], [[], {}], [[watch], { finish: "15:00" }], [[watch], { splits: splits.slice(1) }], [[watch], { splits: [...splits].reverse() }]] as const) {
+      const { deps, readExport, ask, tables } = await setup();
+      readExport.mockResolvedValue({ ok: true, payload: record([...activities]) });
+      ask.mockResolvedValueOnce(response(over));
+      expect((await tellRequest(deps, { text })).body.kind).toBe("nothing");
+      expect(ask).toHaveBeenCalledOnce();
+      expect(tables.coach_proposals).toHaveLength(0);
+    }
+  });
+
+  it("does not send a results table for a matching recording to the workout logger even if the interpreter only returns did", async () => {
+    const { deps, readExport, ask, tables } = await setup();
+    readExport.mockResolvedValue({ ok: true, payload: record([{ ...watch, duration_s: 1635 }]) });
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], did: true })));
+    expect((await tellRequest(deps, { text })).body.kind).toBe("nothing");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("keeps a full alternating race in source order, including transitions, with distinct totals and finish time", async () => {
+    const { deps, readExport, ask, replies } = await setup();
+    const stations = ["Ski erg", "Sled push", "Sled pull", "Burpee broad jump", "Row erg", "Farmers carry", "Sandbag lunge", "Wall ball"];
+    const race = [...stations.flatMap((label, index) => [{ label: `Run ${index + 1}`, time: "6:00" }, { label, time: "3:00" }]), { label: "Transition", time: "7:00" }];
+    const details = [{ label: "Overall rank", value: "157" }, { label: "Total running", value: "48:00" }, { label: "Total functional", value: "24:00" }];
+    const message = ["Today's Run was actually my Harbour doubles race", "Harbour doubles - 01:18:51",
+      ...race.map((entry) => `${entry.label}: ${entry.time}`), ...details.map((entry) => `${entry.label}: ${entry.value}`)].join("\n");
+    readExport.mockResolvedValue({ ok: true, payload: record([{ ...watch, duration_s: 4741 }]) });
+    ask.mockResolvedValueOnce(response({ splits: race, details, finish: "01:18:51" }));
+    const draft = await tellRequest(deps, { text: message });
+    expect((await replies.proposal(idOf(draft)))?.preview).toMatchObject({
+      activity: { splits: race, details }, fact: { value: "01:18:51" }, lines: [{ tone: "ok" }, { tone: "warn", text: expect.stringContaining("9 s") }],
+    });
+  });
+
+  it("held out: a swim correction by start time cannot be applied to a replacement activity", async () => {
+    const { deps, readExport, ask } = await setup();
+    readExport.mockResolvedValue({ ok: true, payload: record([watch, other]) });
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], activity: { date: activity.date, time: "09:00",
+      recordedAs: "run", modality: "swim", title: "Lake swim", competition: false } })));
+    const proposal = await tellRequest(deps, { text: "My 09:00 run was actually a Lake swim." });
+    expect(proposal.body.kind).toBe("previewed");
+    readExport.mockResolvedValue({ ok: true, payload: record([watch, { ...other, garmin_activity_id: 555 }]) });
+    expect((await applyRequest(deps, { proposalId: idOf(proposal) })).body.kind).toBe("stale");
+  });
+
+  it("updates only the selected recording and keeps its existing linked session counted once", async () => {
+    const { deps, readExport, store, ask } = await setup();
+    const payload = { ...record([watch, other]), sessions: [{ id: "linked", performed_at: "2027-01-17T04:00:00Z", completed_at: "2027-01-17T05:00:00Z", duration_min: 60 }],
+      cardio_logs: [{ session_id: "linked", modality: "run", duration_sec: 3600 }] };
+    readExport.mockResolvedValue({ ok: true, payload });
+    ask.mockResolvedValueOnce(response({ time: "01:30" }));
+    const draft = await tellRequest(deps, { text: `01:30\n${text}` });
+    expect((await applyRequest(deps, { proposalId: idOf(draft) })).body.kind).toBe("applied");
+    const rules = watchRulesFromIntake((await store.state())!.intake);
+    expect(fusedWeeklyLoad(payload, 1, rules)[0]).toMatchObject({ sessions: 2, minutes: 80, byModality: { run: 20, hyrox: 60 } });
+  });
+});
 
 describe("a reply to the coach", () => {
   it("caps the interpreter itself at the time left after route setup", async () => {

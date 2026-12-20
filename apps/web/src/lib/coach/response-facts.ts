@@ -93,7 +93,7 @@ function sessionsOf(raw: Row, rules: readonly WatchRule[] | undefined, from: str
     if (!startedAt || seconds === null || seconds <= 0) continue;
     const date = localDate(startedAt, timeZone);
     if (date < from || date > until) continue;
-    const modality = classifyActivity(text(row, "sport") ?? "", startedAt, rules, timeZone);
+    const modality = classifyActivity(text(row, "sport") ?? "", startedAt, rules, timeZone, row.garmin_activity_id);
     if (modality !== "run" && modality !== "bike") continue;
     const summary = isRow(row["summary"]) ? row["summary"] : {};
     const efficiency = steadyEfficiency(modality, seconds, summary);

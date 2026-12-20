@@ -6,9 +6,11 @@ import { SPORT, sportLabel, STANCE_LABEL } from "./focus";
 import { courseText, TRI_LABEL, triathlonOf } from "./events";
 import { isCalendarDay, isNoteTell, type Tell } from "./tell";
 import { kitWords, levelWords, strokesWords } from "./swim-profile-facts";
+import { activityLabels, resultEvidence } from "./activity-result";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
 export type PreviewRecord = {
+  activity?: PreviewView["activity"];
   healthOnly?: true;
   title: string;
   lines: PreviewView["lines"];
@@ -34,6 +36,7 @@ export function tellLine(tell: Tell, dayLabel: DayLabel): string {
   const span = (from: string, until: string) => (from === until ? day(from) : `${day(from)} to ${day(until)}`);
   const onDays = (days?: readonly string[]) => (days && days.length > 0 && days.length < 7 ? ` on ${days.join(", ")}` : "");
   switch (tell.kind) {
+    case "activity-result": return `Garmin · ${day(tell.date)} at ${tell.time} · ${activityLabels[tell.recordedAs]}${tell.recordedAs !== tell.modality ? ` → ${activityLabels[tell.modality]}` : ""}${tell.competition ? " · Race" : ""}`;
     case "add-event": return tell.goal
       ? tell.horizon
         ? `${tell.name}${tell.from ? ` from ${day(tell.from)}` : ""} · first plan through ${day(tell.date)}`
@@ -140,6 +143,18 @@ export function readingLines(considered: Considered, unclear: readonly string[],
 
 /** What a reading that holds something to apply, or something that cannot be applied, shows. */
 export function previewRecordOf(considered: Considered, unclear: readonly string[], day: DayLabel): PreviewRecord {
+  const activity = considered.taken.find((tell) => tell.kind === "activity-result");
+  if (activity && considered.taken.length === 1) {
+    const evidence = resultEvidence(activity);
+    const lines = readingLines(considered, unclear, day);
+    if (evidence.finishSeconds !== undefined && evidence.splitSumSeconds !== undefined) {
+      const difference = Math.round((evidence.splitSumSeconds - evidence.finishSeconds) * 1000) / 1000;
+      if (difference) lines.push({ tone: "warn", text: `The splits add up to ${Math.abs(difference)} s ${difference > 0 ? "more" : "less"} than the finish time.` });
+    }
+    return { title: activity.title, lines, blocked: considered.blocked, ahead: null,
+      fact: activity.finish ? { label: "Finish time", value: activity.finish } : null,
+      activity: { details: activity.details, splits: activity.splits } };
+  }
   const onlyNotes = considered.taken.length > 0 && considered.taken.every((tell) => isNoteTell(tell) || tell.kind === "runs");
   const onlyRuns = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "runs");
   const onlyPool = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "pool");
@@ -158,7 +173,7 @@ export function previewRecordOf(considered: Considered, unclear: readonly string
 
 /** A kept reading as the page draws it, with the weeks drawn from their minutes. */
 export function previewViewOf(record: PreviewRecord, status: PreviewView["status"], day: DayLabel, undoable = false): PreviewView {
-  return { title: record.title, lines: record.lines, blocked: record.blocked, ahead: record.ahead ? aheadView([...record.ahead], day) : null, fact: record.fact, status, ...(record.build ? { build: record.build } : {}), ...(record.phases ? { phases: record.phases } : {}), ...(undoable && status === "applied" ? { undoable: true as const } : {}) };
+  return { title: record.title, lines: record.lines, blocked: record.blocked, ahead: record.ahead ? aheadView([...record.ahead], day) : null, fact: record.fact, status, ...(record.activity ? { activity: record.activity } : {}), ...(record.build ? { build: record.build } : {}), ...(record.phases ? { phases: record.phases } : {}), ...(undoable && status === "applied" ? { undoable: true as const } : {}) };
 }
 
 /** What is said back when a reply holds nothing to apply: why, when there is a why, and otherwise that nothing changes. */

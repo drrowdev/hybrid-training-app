@@ -32,7 +32,7 @@ function bySession(value: unknown) {
   return groups;
 }
 
-function exposureReader(raw: Row) {
+function exposureReader(raw: Row, rules?: readonly WatchRule[]) {
   const sets = bySession(raw.set_logs);
   const cardio = bySession(raw.cardio_logs);
   const catalog = new Map(sharedSeedCatalog().map((move) => [move.slug, move]));
@@ -81,6 +81,7 @@ function exposureReader(raw: Row) {
       for (const region of map.secondaryRegions) regions.add(region);
     }
     const summary = row(activity?.summary) ? activity.summary : {};
+    const competition = activity && rules?.some((rule) => rule.competition && rule.activityId === String(activity.garmin_activity_id));
     const aerobic = modality === "run" || modality === "bike";
     const shape = aerobic ? kindOfSession({ minutes, summary }) : null;
     const intervals = shape?.kind === "intervals" ? { source: shape.source, detail: shape.why } : undefined;
@@ -90,6 +91,7 @@ function exposureReader(raw: Row) {
     const previous = lastDay.get(modality);
     lastDay.set(modality, day);
     const detail = {
+      ...(competition ? { competition: true, competitionBasis: "stated" } : {}),
       day, modality, ...(minutes > 0 ? { minutes: Math.round(minutes) } : {}),
       ...(previous && daysBetweenYmd(previous, day) > GAP_DAYS ? { previousLoggedDay: previous } : {}),
       ...(distance ? { metres: distance } : {}), ...(intervals ? { intervals } : {}),
@@ -101,7 +103,8 @@ function exposureReader(raw: Row) {
       ...(regions.size ? { regions: [...regions].sort() } : {}),
       ...(sports.has("swim") ? { swimRegions: actual ? "logged snapshot" : swim ? "invalid snapshot; modality default" : "modality default" } : {}),
     };
-    return { detail, efficiency, setRegions, minutes, day, modality };
+    return { detail, efficiency, setRegions, minutes, day, modality,
+      ...(competition && positive(summary.averageHR) ? { competitionHeart: { day, modality, averageBpm: positive(summary.averageHR), basis: "measured" } } : {}) };
   };
 }
 
@@ -196,7 +199,7 @@ export function trainingExposure(raw: Row, rules?: readonly WatchRule[], ratings
   const zone = profileTimeZone(raw);
   const all = fusedSessionsWithSources(raw, rules)
     .filter(({ day, activity }) => day >= start && day <= asOf && !(activity && isLeftOut(String(activity.sport), String(activity.started_at), rules, zone)))
-    .sort((a, b) => a.day.localeCompare(b.day)).map(exposureReader(raw));
+    .sort((a, b) => a.day.localeCompare(b.day)).map(exposureReader(raw, rules));
   const weeks = Array.from({ length: EFFORT_RECENT_WEEKS + 1 }, (_, i) => addDaysToYmd(monday, (i - EFFORT_RECENT_WEEKS) * 7)).flatMap((weekStart) => {
     const entries = all.filter((e) => mondayOfYmd(e.day) === weekStart);
     if (!entries.length) return [];
@@ -208,9 +211,10 @@ export function trainingExposure(raw: Row, rules?: readonly WatchRule[], ratings
   const since = addDaysToYmd(asOf, 1 - DETAIL_DAYS);
   const latest = all.filter((e) => e.day >= since).slice(-MAX_DETAILS).map((e) => e.detail);
   const patterns = comparisons(all, from);
+  const competitionHeart = all.flatMap((entry) => entry.competitionHeart ?? []).slice(-MAX_DETAILS);
   const rated = ratings ? comparisons(all, from, ratings) : [];
   return { exposure: { basis: "derived from logged work; regions estimated", asOf, weeks, latest, ...(rated.length ? { patterns: rated } : {}) },
-    ...(patterns.length ? { patterns } : {}) };
+    ...(competitionHeart.length ? { competitionHeart } : {}), ...(patterns.length ? { patterns } : {}) };
 }
 
 export const EXPOSURE_GUIDANCE = "If exposure is present, check adjacent days across weeks for overlapping regions, intervals, stations and swims. Weigh spacing and progression against tentative patterns (efficiency or rated effort vs other logged days), including counterexamples. Gaps are unknown, not rest. Explain tradeoffs; never infer recovery, causation or a cap.";

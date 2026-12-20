@@ -44,6 +44,13 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 function initial(scenario: Scenario): State {
   const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, canPlan: false, planAgain: false, canPlanSwim: false, planning: false };
   switch (scenario) {
+    case "activity": return { ...base, items: [{ kind: "preview", id: "activity-1", preview: {
+      title: "Harbour relay", status: "open", blocked: null, ahead: null,
+      lines: [{ tone: "ok", text: "Garmin · Today at 10:15 · Run → HYROX · Race" }],
+      fact: { label: "Finish time", value: "16:30" },
+      activity: { details: [{ label: "Division", value: "Mixed pairs" }, { label: "Overall rank", value: "42" }],
+        splits: [{ label: "Run 1", time: "5:31" }, { label: "Sled pull", time: "2:39" }, { label: "Run 2", time: "5:40" }, { label: "Wall balls", time: "2:40" }] },
+    } }] };
     case "missed-note": return { ...base, hasNew: true, items: [{ kind: "notice", id: "scheduled-note", tone: "warn", text: "The weekly note couldn’t be written.", retryJob: "note" }, ...readyItems(false)] };
     case "missed-week": return { ...base, canPlan: true, items: [{ kind: "notice", id: "scheduled-week", tone: "warn", text: "The weekly workouts couldn’t be planned.", retryJob: "week" }, ...readyItems(false)] };
     case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
