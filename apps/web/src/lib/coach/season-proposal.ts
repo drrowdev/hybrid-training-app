@@ -182,7 +182,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   };
   const lived = parent ? livedAgainstRoadmap(parent, built.history, today) : null;
   const evidence = roadmapBrief({
-    today, facts: head.facts,
+    today, facts: head.facts, acceptedWeeks: head.skeleton,
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
     history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],

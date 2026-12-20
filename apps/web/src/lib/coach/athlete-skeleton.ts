@@ -76,9 +76,11 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const rules = watchRulesFromIntake(intake);
   const start = options.start ?? addDaysToYmd(mondayOfYmd(options.asOf), 7);
   const history = fusedWeeklyLoad(raw, 110, rules);
+  const complete = history.filter((week) => addDaysToYmd(week.weekStart, 6) <= options.asOf);
   const recent = recentWeeksByModality(history.slice(-12), options.asOf);
-  // A stretch of weeks they did not train is the week they return from, wherever the record ends: the plan is read from it and `recent` stays what they did.
-  const { trailing: returning } = withInterruptions(recentWeeksByModality(history, options.asOf));
+  // Don't join separate gaps across a missing sync or call a stale record a current break.
+  const covered = complete.slice(complete.findLastIndex((week) => week.unavailable) + 1);
+  const { trailing: returning } = withInterruptions(recentWeeksByModality(covered, options.asOf));
   const readable = recentAsRead(recent, returning ?? undefined);
   const garminSummary = garminSummaryFromExport(raw, rules);
   const runner = withStatedRunDays(runnerProfileFromExport(raw, options.asOf), runDaysFromIntake(intake));
