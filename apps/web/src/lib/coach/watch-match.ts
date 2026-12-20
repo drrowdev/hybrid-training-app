@@ -100,7 +100,7 @@ export function matchWatch(input: { planned: readonly PlannedCardio[]; raw: Row;
     const startedAt = text(activity, "started_at");
     const seconds = num(activity, "duration_s");
     if (covered.has(activity) || id === null || input.rejected.has(id) || !startedAt || seconds === null || seconds <= 0 || Number.isNaN(Date.parse(startedAt))) continue;
-    const kind = classifyActivity(text(activity, "sport") ?? "", startedAt, rules, zone);
+    const kind = classifyActivity(text(activity, "sport") ?? "", startedAt, rules, zone, id);
     const distance = num(activity, "distance_m");
     candidates.push({
       kind, day: localDate(startedAt, zone), minutes: seconds / 60, start: Date.parse(startedAt),

@@ -106,7 +106,7 @@ export function choosePerformedAt(input: { log: WorkoutLog; raw: Row; rules?: re
       const startedAt = typeof activity["started_at"] === "string" ? activity["started_at"] : null;
       const seconds = typeof activity["duration_s"] === "number" && Number.isFinite(activity["duration_s"]) ? activity["duration_s"] : null;
       if (!startedAt || seconds === null || seconds <= 0 || Number.isNaN(Date.parse(startedAt)) || localDate(startedAt, zone) !== log.date) return [];
-      if (classifyActivity(typeof activity["sport"] === "string" ? activity["sport"] : "", startedAt, input.rules, zone) !== kind) return [];
+      if (classifyActivity(typeof activity["sport"] === "string" ? activity["sport"] : "", startedAt, input.rules, zone, activity.garmin_activity_id) !== kind) return [];
       return linked.has(activity) ? [] : [{ startedAt: new Date(startedAt).toISOString(), minutes: Math.max(1, Math.round(seconds / 60)) }];
     });
     const only = input.at !== undefined ? found.find((entry) => entry.startedAt === new Date(input.at!).toISOString()) : found.length === 1 ? found[0] : undefined;

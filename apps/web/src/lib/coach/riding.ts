@@ -1,6 +1,7 @@
 import { addDaysISO } from "@hta/domain";
 import { mondayOfYmd } from "../dates";
-import { garminModality } from "./garmin-modality";
+import { classifyActivity, type WatchRule } from "./garmin-modality";
+import { profileTimeZone } from "./effort-facts";
 import type { SpecialistBrief } from "./outbound";
 import { RIDE_LONG_OF_WEEK } from "./progression-skeleton";
 
@@ -32,11 +33,11 @@ export type RidingHistory = {
 const MIN_PACE_RIDES = 3;
 
 /** The athlete's recorded rides between two dates, indoors and out. */
-function recordedRides(raw: Row, from: string, asOf: string): Ride[] {
+function recordedRides(raw: Row, from: string, asOf: string, rules?: readonly WatchRule[]): Ride[] {
   const rides: Ride[] = [];
   for (const row of rowsOf(raw["garmin_activities"])) {
-    if (garminModality(text(row, "sport") ?? "") !== "bike") continue;
     const startedAt = text(row, "started_at");
+    if (!startedAt || classifyActivity(text(row, "sport") ?? "", startedAt, rules, profileTimeZone(raw), row.garmin_activity_id) !== "bike") continue;
     const durationS = num(row, "duration_s");
     if (!startedAt || durationS === null || durationS <= 0) continue;
     const date = startedAt.slice(0, 10);
@@ -48,8 +49,8 @@ function recordedRides(raw: Row, from: string, asOf: string): Ride[] {
 }
 
 /** What the athlete's own recorded rides, indoors and out, say about their riding in the last year. Pure; reads a personal export and sends nothing. */
-export function ridingFromExport(raw: Row, asOf: string): RidingHistory {
-  const rides = recordedRides(raw, addDaysISO(asOf, -RIDING_DAYS), asOf);
+export function ridingFromExport(raw: Row, asOf: string, rules?: readonly WatchRule[]): RidingHistory {
+  const rides = recordedRides(raw, addDaysISO(asOf, -RIDING_DAYS), asOf, rules);
   const measured = rides.filter((ride) => ride.minutes >= LONG_RIDE_MINUTES && ride.km !== null);
   const hours = measured.reduce((sum, ride) => sum + ride.minutes / 60, 0);
   const lengths = rides.map((ride) => ride.minutes).sort((a, b) => a - b);
@@ -79,9 +80,9 @@ export type LongRideShare = { share: number; basis: "measured" | "assumed"; week
  * ride was of the week's riding; the middle of those is how they ride. It can only raise the allowance above RIDE_LONG_OF_WEEK, since a week the athlete rode
  * more often than they had to is no reason to ask less of a long one. With fewer than MIN_LONG_RIDE_WEEKS the default stands, and says it is assumed.
  */
-export function longRideShareFromExport(raw: Row, asOf: string): LongRideShare {
+export function longRideShareFromExport(raw: Row, asOf: string, rules?: readonly WatchRule[]): LongRideShare {
   const byWeek = new Map<string, number[]>();
-  for (const ride of recordedRides(raw, "0000-01-01", asOf)) byWeek.set(mondayOfYmd(ride.date), [...(byWeek.get(mondayOfYmd(ride.date)) ?? []), ride.minutes]);
+  for (const ride of recordedRides(raw, "0000-01-01", asOf, rules)) byWeek.set(mondayOfYmd(ride.date), [...(byWeek.get(mondayOfYmd(ride.date)) ?? []), ride.minutes]);
   const shares = [...byWeek.values()].filter((minutes) => Math.max(...minutes) >= LONG_RIDE_MINUTES).map((minutes) => Math.max(...minutes) / minutes.reduce((sum, value) => sum + value, 0)).sort((a, b) => a - b);
   if (shares.length < MIN_LONG_RIDE_WEEKS) return { share: RIDE_LONG_OF_WEEK, basis: "assumed", weeks: shares.length };
   const mid = Math.floor(shares.length / 2);

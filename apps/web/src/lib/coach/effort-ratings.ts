@@ -72,7 +72,7 @@ export function effortRatingsOf(raw: Row, marks: readonly StoredEffort[], rules?
     const rpe = watchRpeOf(row["summary"]);
     if (id === null || startedAt === null || seconds === null || seconds <= 0 || rpe === null) continue;
     const date = localDate(startedAt, timeZone);
-    const modality = classifyActivity(typeof row["sport"] === "string" ? row["sport"] : "", startedAt, rules, timeZone);
+    const modality = classifyActivity(typeof row["sport"] === "string" ? row["sport"] : "", startedAt, rules, timeZone, id);
     if (date < from || date > until || (modality !== "run" && modality !== "bike")) continue;
     found.set(id, { date, modality, minutes: Math.round(seconds / 60), rpe, source: "watch" });
   }

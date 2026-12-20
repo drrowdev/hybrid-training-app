@@ -47,7 +47,8 @@ export function responseEvidence(progress?: ModalityProgress | null) {
   const cross = progress?.crossTraining;
   return {
     garmin: cross ? { ...response.garmin, exposure: cross.exposure } : response.garmin,
-    health: cross?.patterns ? { ...response.health, patterns: cross.patterns } : response.health,
+    health: cross?.patterns || cross?.competitionHeart ? { ...response.health, ...(cross.patterns ? { patterns: cross.patterns } : {}),
+      ...(cross.competitionHeart ? { competitionHeart: cross.competitionHeart } : {}) } : response.health,
   };
 }
 

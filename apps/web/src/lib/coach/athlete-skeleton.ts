@@ -69,11 +69,11 @@ export type AthleteSkeleton = {
  */
 export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; start?: string; externalRuns?: boolean }): AthleteSkeleton {
   // What a ride takes is judged at the pace of the athlete's own long rides when they have them.
-  const riding = ridingFromExport(raw, options.asOf);
-  const longRideShare = longRideShareFromExport(raw, options.asOf);
+  const rules = watchRulesFromIntake(intake);
+  const riding = ridingFromExport(raw, options.asOf, rules);
+  const longRideShare = longRideShareFromExport(raw, options.asOf, rules);
   const events = eventsFromIntake(intake, riding.longRidePaceKmh !== null ? { rideKmh: riding.longRidePaceKmh } : {});
   if (events.length === 0) throw new Error("The athlete has no reported event to plan towards.");
-  const rules = watchRulesFromIntake(intake);
   const start = options.start ?? addDaysToYmd(mondayOfYmd(options.asOf), 7);
   const history = fusedWeeklyLoad(raw, 110, rules);
   const complete = history.filter((week) => addDaysToYmd(week.weekStart, 6) <= options.asOf);
@@ -83,7 +83,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const { trailing: returning } = withInterruptions(recentWeeksByModality(covered, options.asOf));
   const readable = recentAsRead(recent, returning ?? undefined);
   const garminSummary = garminSummaryFromExport(raw, rules);
-  const runner = withStatedRunDays(runnerProfileFromExport(raw, options.asOf), runDaysFromIntake(intake));
+  const runner = withStatedRunDays(runnerProfileFromExport(raw, options.asOf, rules), runDaysFromIntake(intake));
   const baseline = baselineFrom(readable);
   const externalPrograms = externalProgramsFromIntake(intake).map((program) => {
     const measured = program.modality === "run" && options.externalRuns ? externalRunMinutes(runner) : baseline[program.modality];

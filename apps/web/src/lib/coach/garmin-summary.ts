@@ -63,7 +63,7 @@ function view(row: Row, inApp: boolean, rules: readonly WatchRule[] | undefined,
   if (!startedAt || durationS === null) return null;
   if (isLeftOut(text(row, "sport") ?? "", startedAt, rules, timeZone)) return null;
   const summary = isRow(row["summary"]) ? row["summary"] : {};
-  const modality = classifyActivity(text(row, "sport") ?? "", startedAt, rules, timeZone);
+  const modality = classifyActivity(text(row, "sport") ?? "", startedAt, rules, timeZone, row.garmin_activity_id);
   const meters = num(row, "distance_m");
   const hasDistance = meters !== null && meters > 0;
   const heart = {
@@ -95,7 +95,7 @@ function usualLengths(activities: readonly Row[], rules: readonly WatchRule[] | 
     if (day < from || day > asOf) continue;
     const sport = text(row, "sport") ?? "";
     if (isLeftOut(sport, startedAt, rules, timeZone)) continue;
-    const modality = classifyActivity(sport, startedAt, rules, timeZone);
+    const modality = classifyActivity(sport, startedAt, rules, timeZone, row.garmin_activity_id);
     if (modality === "run" || modality === "bike") (lengths[modality] ??= []).push(durationS / 60);
   }
   return { run: usualMinutes(lengths.run ?? []), bike: usualMinutes(lengths.bike ?? []) };

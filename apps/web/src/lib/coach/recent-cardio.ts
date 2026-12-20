@@ -101,13 +101,14 @@ export function recentCardioForReply(raw: Row, today: string, rules: readonly Wa
     const startedAt = text(activity["started_at"]);
     const time = when(startedAt);
     if (!time) continue;
-    const modality = classifyActivity(text(activity["sport"]), startedAt, rules, timeZone);
-    if (!isSport(modality)) continue;
-    const { cardio: { seconds, distanceM }, moving } = watchCardioOf(activity);
-    if (seconds === undefined && distanceM === undefined) continue;
+    const modality = classifyActivity(text(activity["sport"]), startedAt, rules, timeZone, activity.garmin_activity_id);
     const linkedId = text(links.sessionOf.get(activity)?.["id"]);
     const logged = app.get(linkedId)?.workout;
     const sameWorkout = logged?.modality === modality;
+    if (!sameWorkout && rules?.some((rule) => rule.activityId === String(activity.garmin_activity_id))) app.delete(linkedId);
+    if (!isSport(modality)) continue;
+    const { cardio: { seconds, distanceM }, moving } = watchCardioOf(activity);
+    if (seconds === undefined && distanceM === undefined) continue;
     if (sameWorkout) app.delete(linkedId);
     watch.push({ at: time.at, workout: {
       date: time.date, modality,

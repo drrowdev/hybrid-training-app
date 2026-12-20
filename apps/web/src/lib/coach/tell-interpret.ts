@@ -1,5 +1,6 @@
 import type { SessionLimit, Unavailable } from "./limits";
 import { earlierOf, type EarlierWords } from "./earlier";
+import { activityResult } from "./activity-result";
 import { AFFECTED_SIDES, injuryName, injuryRef, MUSCLES, REGIONS, SEVERITIES, type ActiveInjury, type AffectedSide, type Region, type Severity } from "./injuries";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { eventBrief, goalDateAfter, goalDateFrom, mondayAfter, type EventKind, type EventPriority, type TrainingEvent } from "./events";
@@ -63,6 +64,7 @@ export const TELL_SYSTEM = [
   "Use pastConversation and recentAcceptedDecisions as dated background. Open symptoms remain relevant until resolved. Prior advice and drafts are not evidence of training or current instructions; current intake, accepted plan and the athlete's new words take precedence. Never turn older words alone into a new change.",
     'Set "did": true only when they report a specific workout or activity they did, today or in the last 14 days: exercises they say they did, with or without sets, reps or loads (a list of exercises they say they did is a workout they did), exercises with sets, reps or loads that nothing says are planned, or a run, ride or swim they did, with or without a duration or distance. When what they say now answers what the coach asked about exercises, "did" is true when the earlier words and the answer together describe a workout they did. Never set it for how they feel, a plan, a question, or an answer about why something happened. A report of what they did is not a change by itself: leave it out of changes, as a note too, and only give a change for what else they said, such as an injury or a period to avoid.',
   'When they only name exercises, with no sets, reps or loads and nothing that says whether they did them or want to do them, leave "did" out and put ONE short question under "unclear", in the second person, that asks which and, if they did them, what sets, reps and weights.',
+  'Exception overriding did: correcting or adding results to an existing activity (including "today’s run was actually my race") is NOT a new workout, note or future event. Use brief.garmin.activities. Return did:false and top-level "activity":{"date":"YYYY-MM-DD","recordedAs":original sport,"modality":correct sport,"title":exact phrase from athlete,"competition":boolean,"finish":"h:mm:ss","details":[{"label":"Division","value":"exact value"}],"splits":[{"label":"Run 1","time":"m:ss"}]}. Sports: run, bike, row, swim, strength, walk, hyrox or other. Include time (HH:mm local) only if stated. Copy exact finish if stated, labelled results including ranks, pace and totals into details, and every split including transitions in original order, preserving spelling and times. Omit unknowns. No catalogue matching. Use changes:[] unless there is a separate change. In reply analyse the stated performance alongside matching watch evidence, not as an easy session. Do not claim it is saved. Memory activity_result is a dated benchmark for the same recording, not additional work.',
 ].join("\n");
 
 export const TELL_TASK = "Turn what the athlete said into changes, as the system instructions describe.";
@@ -111,6 +113,10 @@ const MODALITIES: readonly string[] = ["strength", "run", "hyrox", "swim", "mobi
 /** One change as the interpreter or a form gives it: the change, or what was missing from it. Nothing is repaired. */
 export function readChange(row: Row, today?: string): Tell | string {
   const kind = row["kind"];
+  if (kind === "activity-result" && today === undefined) {
+    const parsed = activityResult.safeParse(row);
+    return parsed.success ? parsed.data : "invalid stored activity";
+  }
   // Days that are not weekdays are not dropped: a limit meant for some days would then hold on every day.
   const days = (): Day[] | undefined | null => {
     if (row["days"] === undefined) return undefined;
@@ -353,7 +359,7 @@ export function sayingOf(value: unknown): string | null {
 }
 
 /** Reads the interpreter's reply. A change that does not read is reported with what was missing, never repaired. `did` is whether they reported a workout they did: only an answer of true is one. `says` is what the coach answers when they asked it something. */
-export function parseTells(reply: string, today?: string, brief?: SpecialistBrief): { tells: Tell[]; unclear: string[]; did: boolean; says?: string; evidence?: Evidence[]; symptom?: true; updates?: unknown } | { errors: string[] } {
+export function parseTells(reply: string, today?: string, brief?: SpecialistBrief): { tells: Tell[]; unclear: string[]; did: boolean; activity?: unknown; says?: string; evidence?: Evidence[]; symptom?: true; updates?: unknown } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no answer."] };
@@ -363,6 +369,7 @@ export function parseTells(reply: string, today?: string, brief?: SpecialistBrie
   const tells: Tell[] = [];
   const unclear = (strings(raw["unclear"]) ?? []).filter((entry) => entry.trim() !== "");
   for (const entry of raw["changes"]) {
+    if (today && isRow(entry) && entry.kind === "activity-result") continue;
     const read = isRow(entry) ? readChange(entry, today) : "a change is not an object";
     if (typeof read === "string") unclear.push(`Could not take a change: ${read}.`);
     else tells.push(read);
@@ -370,5 +377,6 @@ export function parseTells(reply: string, today?: string, brief?: SpecialistBrie
   const { render, evidence, errors } = renderer(brief);
   const says = sayingOf(typeof raw.reply === "string" ? render(raw.reply.trim(), "reply", REPLY_MAX_CHARS) : null);
   if (errors.length) return { errors };
-  return { tells, unclear, did: raw["did"] === true, ...(says ? { says } : {}), ...(evidence.length ? { evidence } : {}), ...(raw["symptom"] === true ? { symptom: true } : {}), ...(raw["updates"] ? { updates: raw["updates"] } : {}) };
+  const activity = raw.activity ?? (today ? raw.changes.find((change) => isRow(change) && change.kind === "activity-result") : undefined);
+  return { tells, unclear, did: raw["did"] === true && activity === undefined, ...(activity !== undefined ? { activity } : {}), ...(says ? { says } : {}), ...(evidence.length ? { evidence } : {}), ...(raw["symptom"] === true ? { symptom: true } : {}), ...(raw["updates"] ? { updates: raw["updates"] } : {}) };
 }

@@ -64,7 +64,7 @@ function sessions(raw: Record<string, unknown>, rules: readonly WatchRule[] | un
     if (!startedAt || seconds === null || seconds <= 0) continue;
     const date = localDate(startedAt, timeZone);
     if (date < from || date > asOf) continue;
-    const modality = classifyActivity(text(row, "sport") ?? "", startedAt, rules, timeZone);
+    const modality = classifyActivity(text(row, "sport") ?? "", startedAt, rules, timeZone, row.garmin_activity_id);
     if (!(EFFORT_MODALITIES as readonly string[]).includes(modality)) continue;
     const summary = isRow(row["summary"]) ? row["summary"] : {};
     const load = num(summary, "activityTrainingLoad");

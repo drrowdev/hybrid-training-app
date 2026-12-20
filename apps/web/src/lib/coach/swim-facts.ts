@@ -72,7 +72,7 @@ function swims(raw: Record<string, unknown>, rules: readonly WatchRule[] | undef
     const date = localDate(startedAt, timeZone);
     if (date < from || date > until) continue;
     const sport = text(row, "sport") ?? "";
-    if (classifyActivity(sport, startedAt, rules, timeZone) !== "swim") continue;
+    if (classifyActivity(sport, startedAt, rules, timeZone, row.garmin_activity_id) !== "swim") continue;
     const summary = isRow(row["summary"]) ? row["summary"] : {};
     const moving = num(summary, "movingDuration");
     const distance = num(row, "distance_m");

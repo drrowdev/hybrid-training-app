@@ -4,6 +4,7 @@ import { parsePoolLengthInput } from "@hta/domain";
 import { focusFromIntake, SPORT, sportLabel, STANCES, type Stance } from "./focus";
 import { injuryKind, injuryName, injuryProblem, isInjuryTell, SEVERITIES, type ActiveInjury, type InjuryTells } from "./injuries";
 import { noteKey } from "./intake";
+import { resultsOf, type ActivityResult } from "./activity-result";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
@@ -20,6 +21,7 @@ export type TriathlonTell = { distance: TriDistance; swimM?: number; bikeKm?: nu
 
 /** Something the athlete tells the coach that changes what it plans for. */
 export type Tell =
+  | ActivityResult
   | { kind: "add-event"; name: string; date: string; eventKind?: EventKind; priority?: EventPriority; distanceKm?: number; expectedHours?: number; target?: string; triathlon?: TriathlonTell; goal?: true; /** An ongoing goal's planning end, not a readiness deadline. */ horizon?: true; /** A goal's first day, a Monday, when they said it starts after something and not this week. */ from?: string }
   | { kind: "remove-event"; date: string }
   /** An event they have, changed where it stands: its name, its day or its priority, whichever they said. `label` is what the card calls it, set by the code and never read from words. */
@@ -85,7 +87,7 @@ export const SWIM_FACT_KEYS: readonly SwimFactKey[] = ["strokes", "equipment", "
 
 /** A tell that moves nothing the season is worked out from: where they swim, how they swim, what is on their injuries list, and who they are. It is taken in any week. */
 export const isNoteTell = (tell: Tell): boolean => tell.kind === "note" || tell.kind === "replace-note" || tell.kind === "clear-note";
-export const isRecordTell = (tell: Tell): boolean => tell.kind === "pool" || tell.kind === "swim-facts" || tell.kind === "athlete" || tell.kind === "no-restrictions" || isNoteTell(tell) || isInjuryTell(tell);
+export const isRecordTell = (tell: Tell): boolean => tell.kind === "activity-result" || tell.kind === "pool" || tell.kind === "swim-facts" || tell.kind === "athlete" || tell.kind === "no-restrictions" || isNoteTell(tell) || isInjuryTell(tell);
 
 /** The changes a form on the Season page makes: each is one a person can state exactly, so none is read by the model. */
 export const FORM_KINDS: readonly Tell["kind"][] = [
@@ -100,6 +102,7 @@ export const MAX_FORM_CHANGES = 4;
 export function describeTell(tell: Tell): string {
   const days = (list?: readonly Day[]) => (list && list.length > 0 && list.length < 7 ? ` on ${list.join(", ")}` : "");
   switch (tell.kind) {
+    case "activity-result": return `${tell.title} · ${tell.date} ${tell.time}`;
     case "add-event": return `${tell.goal ? "goal" : "event"}: ${tell.name} on ${tell.date}${tell.from ? ` from ${tell.from}` : ""}${tell.eventKind ? `, ${tell.eventKind}` : ""}${tell.priority ? `, priority ${tell.priority}` : ""}${tell.triathlon ? `, ${tell.triathlon.distance}${tell.triathlon.swimM ? `, ${tell.triathlon.swimM} m swim` : ""}${tell.triathlon.bikeKm ? `, ${tell.triathlon.bikeKm} km ride` : ""}${tell.triathlon.runKm ? `, ${tell.triathlon.runKm} km run` : ""}` : ""}${tell.distanceKm ? `, ${tell.distanceKm} km` : ""}${tell.expectedHours ? `, ${tell.expectedHours} h` : ""}`;
     case "remove-event": return `no event on ${tell.date}`;
     case "change-event": return `the event on ${tell.date}${tell.name !== undefined ? ` is called ${tell.name}` : ""}${tell.to !== undefined ? ` moves to ${tell.to}` : ""}${tell.priority !== undefined ? `, priority ${tell.priority}` : ""}`;
@@ -247,6 +250,10 @@ export function swimFactsChangeOfTell(tell: SwimFactsTell): SwimFactsChange {
  */
 export function applyTell(intake: Row, tell: Tell, today: string, catalog?: readonly Pick<CatalogMovement, "slug" | "pattern">[], world?: TellWorld): Row {
   const next = structuredClone(intake) as Row;
+  if (tell.kind === "activity-result") {
+    next.activityResults = [...resultsOf(intake).filter((entry) => entry.activityId !== tell.activityId), tell];
+    return next;
+  }
   const goals: Row = isRow(next["goals"]) ? next["goals"] : {};
   next["goals"] = goals;
   const recorded: Row[] = (Array.isArray(goals["events"]) ? goals["events"] : []).filter(isRow);

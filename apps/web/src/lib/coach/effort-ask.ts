@@ -60,7 +60,7 @@ export function effortAsks(input: {
     if (id === null || startedAt === null || Number.isNaN(Date.parse(startedAt)) || seconds === null || seconds < EFFORT_ASK_MIN_MINUTES * 60) continue;
     const date = localDate(startedAt, input.timeZone);
     if (date < from || date > input.today) continue;
-    const modality = classifyActivity(text(row, "sport") ?? "", startedAt, input.rules, input.timeZone);
+    const modality = classifyActivity(text(row, "sport") ?? "", startedAt, input.rules, input.timeZone, id);
     if (modality !== "run" && modality !== "bike") continue;
     if (watchRpeOf(row["summary"]) !== null || input.marked.has(id)) continue;
     const session = links.sessionOf.get(row);
