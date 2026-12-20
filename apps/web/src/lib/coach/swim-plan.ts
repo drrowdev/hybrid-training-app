@@ -162,5 +162,12 @@ export function withSwimPlan(draft: DraftLayout, plan: SwimPlanWeek): DraftLayou
   for (const swim of plan.sessions) {
     days[swim.day] = [...(days[swim.day] ?? []), { modality: "swim", title: swim.title, minutes: swim.minutes, intensity: swim.intensity, held: true, setBy: "swim_plan", steps: swim.lines }];
   }
-  return { ...draft, days };
+  const evidence = draft.evidence?.flatMap((entry) => {
+    if (!entry.field.startsWith("days.")) return [entry];
+    const [, day, index] = entry.field.split(".");
+    const session = day && draft.days[day]?.[Number(index)];
+    if (!day || !session || session.modality === "swim") return [];
+    return [{ ...entry, field: `days.${day}.${days[day]!.indexOf(session)}.note` }];
+  });
+  return { ...draft, days, ...(evidence ? { evidence } : {}) };
 }

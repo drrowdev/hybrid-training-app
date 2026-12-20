@@ -11,6 +11,7 @@ import { livedAgainstRoadmap } from "../src/lib/coach/lived-vs-roadmap";
 import { prepareModelPayload, type SpecialistBrief } from "../src/lib/coach/outbound";
 import { MODALITIES } from "../src/lib/coach/progression-eval";
 import { parseRevisionReading, readingOutcome, REVISION_READER_SYSTEM, REVISION_READER_TASK, revisionReaderBrief, weekChanges } from "../src/lib/coach/revision-reader";
+import { phaseChanges } from "../src/lib/coach/season-proposal";
 import { describeAccount, describeRevision, seasonAccount } from "../src/lib/coach/season-account";
 import { askCoach, memoryLedger } from "../src/lib/coach/provider";
 import { checkCandidate, stableId, type RoadmapCandidate } from "../src/lib/coach/roadmap-candidate";
@@ -94,7 +95,7 @@ async function main(): Promise<void> {
 
   // A roadmap already kept is the one to change: --revise puts a proposal in as its next revision, --fresh starts over, and without either it is left as it is.
   const accept = (reply: string): { candidate: RoadmapCandidate; roadmap: AcceptedRoadmap } | undefined => {
-    const read = parseCandidateReply(reply);
+    const read = parseCandidateReply(reply, prepared.payload.brief);
     if (!("candidate" in read)) { console.log(`reply not read: ${read.errors.join("; ")}`); return undefined; }
     // A revision is written as the phases it changes; the others stay as the roadmap has them.
     if (revisingHead && read.candidate.phases.length === 0) { console.log(`The coach changed nothing (the roadmap stays at ${revisingHead.id}).`); return undefined; }
@@ -121,18 +122,19 @@ async function main(): Promise<void> {
 
   // A different model from the one that wrote the revision reads it: whether what it changed is argued for, and whether the coach's account matches the weeks.
   const readRevision = async (candidate: RoadmapCandidate, revision: Revision) => {
-    const reader = revisionReaderBrief({ facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived: livedAgainstRoadmap(revisingHead!, built.history, today), before: same!.skeleton, after: revision.skeleton, coachAccount: candidate.tradeoffs ?? [] });
+    const direction = phaseChanges(same!, revision);
+    const reader = revisionReaderBrief({ evidence: brief, direction, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived: livedAgainstRoadmap(revisingHead!, built.history, today), before: same!.skeleton, after: revision.skeleton, coachAccount: candidate.tradeoffs ?? [] });
     const readerPrepared = prepare(reader);
     if (!flags.has("--send")) { console.log(`\nthe reader would be sent ${readerPrepared.manifest.bytes} bytes (add --send)`); return undefined; }
     const config = coachConfigFromEnv(process.env, "routine");
     const asked = await askCoach(config, { system: REVISION_READER_SYSTEM, task: REVISION_READER_TASK, prepared: readerPrepared, day: today }, { ledger: memoryLedger() });
     writeFileSync(join(folder, "revision-reading.json"), asked.text);
-    const read = parseRevisionReading(asked.text);
+    const read = parseRevisionReading(asked.text, readerPrepared.payload.brief);
     console.log(`\nsecond reader (${config.deployment}, not the one that wrote it): ${asked.inputTokens} in, ${asked.outputTokens} out, $${asked.costUsd.toFixed(2)}`);
     if (!("reading" in read)) { console.log(`  reading not read: ${read.errors.join("; ")}`); return undefined; }
-    const outcome = readingOutcome(read.reading, weekChanges(same!.skeleton, revision.skeleton, facts.start).length);
+    const outcome = readingOutcome(read.reading, weekChanges(same!.skeleton, revision.skeleton, facts.start).length + direction.length);
     for (const change of read.reading.changes) console.log(`  [${change.argued}] ${change.what}\n      rests on: ${change.restsOn}\n      ${change.why}`);
-    console.log(outcome.unread ? "  the reader listed no change although weeks differ: not read" : `  ${outcome.unargued.length} change(s) neither argued for by his words nor by what he did; the coach's account ${outcome.accountHolds ? "matches the weeks" : "does not match: " + read.reading.account.mismatches.join("; ")}`);
+    console.log(outcome.unread ? "  incomplete review" : `  ${outcome.unargued.length} change(s) neither argued for by his words nor by what he did; the coach's account ${outcome.accountHolds ? "matches the weeks" : "does not match: " + read.reading.account.mismatches.join("; ")}`);
     return outcome;
   };
   const report = async (candidate: RoadmapCandidate, revision: Revision) => {

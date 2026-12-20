@@ -293,7 +293,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       }),
     }, { granted: true, garmin: true });
     const judge = (text: string): { ok: true; checked: Extract<BlockCheck, { ok: true }> } | { ok: false; reasons: string[] } => {
-      const swims = parseSwimBlock(text);
+      const swims = parseSwimBlock(text, block.payload.brief);
       if ("errors" in swims) return { ok: false, reasons: swims.errors };
       const checkedBlock = checkSwimBlock(swims.draft, { start, weeks: choice.weeks, weekdays: choice.weekdays, poolM, facts, limitations: swimLimitations(raw), sessionLimits: athlete.sessionLimits, unavailable: athlete.unavailable, metresPerMinute, recentWeekMetres, longestSwimTargets: skeleton.slice(0, choice.weeks).map((week) => week.longestSwimMetres) });
       return checkedBlock.ok ? { ok: true, checked: checkedBlock } : { ok: false, reasons: checkedBlock.reasons };
@@ -353,6 +353,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const plan: StoredSwimPlan = {
       form, start, weekdays: choice.weekdays, sessionMinutes: choice.sessionMinutes, weeks: written.course.weeks.length, goal: choice.goal,
       setup: setupFactsOf(facts, poolLabel, pool.basis), preview, digest: previewDigestOf(preview), reasons: written.reasons, notes: written.notes,
+      ...(written.evidence ? { evidence: written.evidence } : {}),
       smaller: smallerThanRecent(preview, recent?.medianMetres ?? null), unmatched, generator: COACH_SWIM_WRITER,
       ...(replacing ? { replaces: { endedOn: replacing.endedOn, ...(replacing.poolM !== undefined ? { poolM: replacing.poolM } : {}) } } : {}),
     };

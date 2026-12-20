@@ -18,12 +18,9 @@ import { livedForBrief } from "./weekly-note";
 export const REVISION_READER_SYSTEM = [
   OWN_WORDS_ARE_DATA,
   RESPONSE_GUIDANCE,
-  "Check the same evidence as the writer: brief.training.roadmap including revising.conversation, and progress under garmin and health. Include their own messages in asked and measured response in lived. Earlier coach suggestions are not athlete statements. Missing evidence is unknown, never proof against a change.",
-  "You are an experienced coach checking a revision of an athlete's training roadmap. You did not write it and you do not write plans. Reply with one JSON object and nothing else.",
-  "What you know is in the payload. brief.training.athlete holds the athlete: start, the first week of the plan; events with dates and priorities; recentWeeksMinutes, their recent weeks by modality (measured); weeklyTime, the limit they gave for a week if they gave one; and held, what is in every week because someone else sets it. brief.training.revision.asked holds what the athlete said and what was suggested to them, in the words they were given, when anything was. brief.training.revision.lived holds what the athlete did against the weeks of the roadmap that have gone by, by modality. brief.training.revision.changes holds every week the revision changed: its kind and its minutes by modality as [before, after], measured by the application; a week not listed is the same as before. brief.training.revision.coachAccount holds what the coach said it changed and why.",
-  "Check three things. First, for each change, or group of changes in neighbouring weeks, what argues for it: the athlete's own words (asked), what the athlete did (lived), or neither. What an athlete did says what happened and never why or how they are; say in restsOn what a change that follows from what they did rests on, how many of the weeks they did and whether those weeks show the same. Second, whether anything was changed that neither their words nor what they did argue for. Third, whether the coach's account matches the weeks: something it says it left alone that changed, something it says it changed that did not, or a reason that the numbers do not support.",
-  "Do not judge whether the plan is good, only whether the revision did what was asked and no more, and says truthfully what it did. If you cannot tell from the payload, say so in why and do not make it up.",
-  'Reply {"changes":[{"what":string,"arguedBy":"asked|lived|neither","restsOn":string,"why":string}],"account":{"matches":boolean,"mismatches":[string]}}. "what" names the weeks and the modality and the change in numbers. "mismatches" is empty when the account matches.',
+  "Independently check the revision, not the quality of the plan. brief.training.athlete gives start, events, recentWeeksMinutes, weeklyTime and held. Check roadmap including revising.conversation and progress under garmin and health. A coach suggestion is not an athlete statement. Missing evidence is unknown.",
+  "Cover every ref in brief.training.revision.changes (weeks, [before, after]) and phaseChanges (direction, even without changed weeks). Group related refs. Compare coachAccount both ways: changes omitted or denied, claims of changes not made, reasons contradicted by the record. Check the same sport, period, units and direction. Do not infer why a session went as it did.",
+  'Reply only {"changes":[{"refs":[string],"what":string,"arguedBy":"asked|lived|neither","restsOn":string,"why":string}],"account":{"matches":boolean,"mismatches":[string]}}. For asked, restsOn is an exact athlete quote from asked.athleteSaid or their conversation. For lived use a lived weekStart or a measured or derived performance key from a figures table. For neither use "". Explain uncertainty in why. Keep what, why and mismatches qualitative: name sport and change, no figures, dates, IDs or calculations. List mismatches only when matches is false.',
 ].join("\n");
 
 export const REVISION_READER_TASK = "Check this revision of the roadmap as the system instructions describe.";
@@ -77,8 +74,8 @@ export function revisionReaderBrief(input: RevisionReaderInput): SpecialistBrief
       revision: {
         ...(input.because?.athleteSaid ? { asked: { athleteSaid: input.because.athleteSaid, ...(input.because.coachSuggested ? { coachSuggested: input.because.coachSuggested } : {}) } } : input.because?.coachSuggested ? { asked: { coachSuggested: input.because.coachSuggested } } : {}),
         ...(input.lived && input.lived.weeks.length > 0 ? { lived: livedForBrief(input.lived) } : {}),
-        changes,
-        ...(input.direction?.length ? { phaseChanges: input.direction } : {}),
+        changes: changes.map((change, i) => ({ ref: `w${i}`, ...change })),
+        ...(input.direction?.length ? { phaseChanges: input.direction.map((change, i) => ({ ref: `p${i}`, change })) } : {}),
         coachAccount: input.coachAccount,
       },
     },
@@ -86,14 +83,14 @@ export function revisionReaderBrief(input: RevisionReaderInput): SpecialistBrief
 }
 
 export type Argued = "asked" | "lived" | "neither";
-export type ReadChange = { what: string; argued: Argued; restsOn: string; why: string };
-export type RevisionReading = { changes: ReadChange[]; account: { matches: boolean; mismatches: string[] } };
+export type ReadChange = { what: string; argued: Argued; restsOn: string; why: string; refs?: string[] };
+export type RevisionReading = { changes: ReadChange[]; account: { matches: boolean; mismatches: string[] }; incomplete?: true };
 
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** The reading as written; one that is not what was asked for is reported and not repaired. */
-export function parseRevisionReading(reply: string): { reading: RevisionReading } | { errors: string[] } {
+export function parseRevisionReading(reply: string, brief?: SpecialistBrief): { reading: RevisionReading } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no answer."] };
@@ -101,13 +98,51 @@ export function parseRevisionReading(reply: string): { reading: RevisionReading 
   try { raw = JSON.parse(reply.slice(start, end + 1)); } catch { return { errors: ["The reply is not valid JSON."] }; }
   if (!isRow(raw) || !Array.isArray(raw["changes"])) return { errors: ["The reply has no list of changes."] };
   if (!isRow(raw["account"]) || typeof raw["account"]["matches"] !== "boolean") return { errors: ["The reply does not say whether the account matches."] };
+  if (!isRow(brief?.training) || !isRow(brief.training.revision)) return { errors: ["The revision to check is missing."] };
+  const training = brief.training;
+  const revision = isRow(training.revision) ? training.revision : {};
+  const rows = (value: unknown) => Array.isArray(value) ? value.filter(isRow) : [];
+  const periods = new Map<string, string>();
+  for (const week of rows(revision.changes)) periods.set(text(week.ref), text(week.weekStart));
+  for (const phase of rows(revision.phaseChanges)) periods.set(text(phase.ref), text(phase.change).split(" — ")[0]!);
+  const revising = isRow(training.roadmap) && isRow(training.roadmap.revising) ? training.roadmap.revising : {};
+  const conversation = isRow(revising.conversation) ? revising.conversation : {};
+  const statements = [
+    isRow(revision.asked) ? text(revision.asked.athleteSaid) : "",
+    ...rows(conversation.theyWrote).map((message) => text(message.text)),
+    ...rows(conversation.yourEarlierNotes).flatMap((note) => rows(note.asked).flatMap((question) => rows(question.theyAnswered).map((answer) => text(answer.text)))),
+  ];
+  const measured = new Set(rows(revision.lived).map((week) => text(week.weekStart)));
+  for (const tier of [training, brief?.garmin, brief?.health]) {
+    if (!isRow(tier) || !isRow(tier.figures)) continue;
+    for (const [key, value] of Object.entries(tier.figures)) {
+      if (isRow(value) && (value.basis === "measured" || (value.basis === "derived" && (value.unit === "%" || value.unit === "kg")))) measured.add(key);
+    }
+  }
+  const covered = new Set<string>();
+  const prose = (value: unknown) => typeof value === "string" && !!value.trim() && !/[\p{N}{}%]/u.test(value);
   const changes = raw["changes"].flatMap((entry): ReadChange[] => {
     if (!isRow(entry)) return [];
     const argued = entry["arguedBy"];
-    return (argued === "asked" || argued === "lived" || argued === "neither") && text(entry["what"]) !== "" ? [{ what: text(entry["what"]), argued, restsOn: text(entry["restsOn"]), why: text(entry["why"]) }] : [];
+    if (argued !== "asked" && argued !== "lived" && argued !== "neither") return [];
+    const what = text(entry.what);
+    const restsOn = text(entry.restsOn).trim();
+    const why = text(entry.why);
+    const refs = Array.isArray(entry.refs) ? entry.refs.map(text) : [];
+    if (!refs.length || refs.some((ref) => !periods.has(ref)) || !prose(what) || !prose(why)) return [];
+    if (argued === "asked" ? !restsOn || !statements.some((statement) => statement.includes(restsOn))
+      : argued === "lived" ? !measured.has(restsOn) : entry.restsOn !== "") return [];
+    refs.forEach((ref) => covered.add(ref));
+    const dates = [...new Set(refs.map((ref) => periods.get(ref)!))].sort();
+    const period = dates.length > 3 ? `${dates[0]} through ${dates.at(-1)}` : dates.join(", ");
+    return [{ what: `${period}: ${what}`, argued, restsOn, why, refs }];
   });
-  const mismatches = Array.isArray(raw["account"]["mismatches"]) ? raw["account"]["mismatches"].filter((item): item is string => typeof item === "string" && item.trim() !== "") : [];
-  return { reading: { changes, account: { matches: raw["account"]["matches"], mismatches } } };
+  const said = raw.account.mismatches;
+  const mismatches = Array.isArray(said) ? said.filter((item): item is string => prose(item)) : [];
+  const matches = raw.account.matches;
+  const incomplete = covered.size !== periods.size || changes.length !== raw.changes.length ||
+    !Array.isArray(said) || mismatches.length !== said.length || matches !== !mismatches.length;
+  return { reading: { changes, account: { matches, mismatches }, ...(incomplete ? { incomplete: true } : {}) } };
 }
 
 /**
@@ -115,5 +150,5 @@ export function parseRevisionReading(reply: string): { reading: RevisionReading 
  * that listed no change for a revision that changed weeks is `unread`, since a reader that says nothing has not checked anything.
  */
 export function readingOutcome(reading: RevisionReading, weeksChanged: number): { unargued: ReadChange[]; accountHolds: boolean; unread: boolean } {
-  return { unargued: reading.changes.filter((change) => change.argued === "neither"), accountHolds: reading.account.matches && reading.account.mismatches.length === 0, unread: weeksChanged > 0 && reading.changes.length === 0 };
+  return { unargued: reading.changes.filter((change) => change.argued === "neither"), accountHolds: reading.account.matches && reading.account.mismatches.length === 0, unread: !!reading.incomplete || (weeksChanged > 0 && reading.changes.length === 0) };
 }

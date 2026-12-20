@@ -54,7 +54,7 @@ export type EfficiencyTrend = {
 
 export type BestEffort = { modality: EfficiencyModality; effort: "fastest 1 km" | "fastest 5 km" | "best 20 min power"; unit: "seconds" | "watts"; recent: number | null; before: number | null; efforts: { recent: number; before: number }; reading: "better" | "no better" | "not tried recently" | "no earlier effort" };
 
-export type ModalityResponse = { efficiency: EfficiencyTrend[]; bestEfforts: BestEffort[] };
+export type ModalityResponse = { efficiency: EfficiencyTrend[]; bestEfforts: BestEffort[]; windows?: { recent: string; before: string } };
 
 type Session = { date: string; modality: EfficiencyModality; efficiency: number | null; best: Partial<Record<BestEffort["effort"], number>> };
 
@@ -169,7 +169,9 @@ export function responseFromExport(raw: Row, rules?: readonly WatchRule[]): Moda
     }
     bestEfforts.push({ modality: entry.modality, effort: entry.effort, unit: entry.unit, recent: recentBest === null ? null : round(recentBest), before: beforeBest === null ? null : round(beforeBest), efforts: { recent: recent.length, before: before.length }, reading });
   }
-  return efficiency.length === 0 && bestEfforts.length === 0 ? null : { efficiency, bestEfforts };
+  return efficiency.length === 0 && bestEfforts.length === 0 ? null : {
+    efficiency, bestEfforts, windows: { recent: `${recentFrom} to ${until}`, before: `${from} to ${addDaysToYmd(recentFrom, -1)}` },
+  };
 }
 
 /** The modalities whose steady-session efficiency has fallen by more than the athlete's own scatter. */

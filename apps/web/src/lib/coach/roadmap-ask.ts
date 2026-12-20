@@ -14,6 +14,8 @@ import { DELOAD_MAX_SHARE, MODALITIES } from "./progression-eval";
 import { baselineFrom, mondayOf, RIDE_LONG_OF_WEEK, weeksBetween } from "./progression-skeleton";
 import { RISE_EVIDENCE } from "./rise";
 import { interruptionForBrief, recentAsRead } from "./interruption";
+import { figurePrompt, figures, liftFigures, performanceFigures, renderer, swimFigures, type Figure } from "./figure";
+import { KIND_WORD } from "./week-words";
 import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
@@ -24,6 +26,7 @@ import { livedForBrief } from "./weekly-note";
  * application does with the numbers is stated as it is, so that a proposal can be written to arrive.
  */
 export const ROADMAP_SYSTEM = [
+  figurePrompt("tradeoffs and assumptions only"),
   RESPONSE_GUIDANCE,
   "A goal marked horizon is an ongoing fitness goal. Its date is only the end of the proposed training block, not a deadline, test, rehearsal or race. Do not plan a taper, race week, or lighter week merely because that block ends. Real races retain their own dates and preparation. Explain what would guide the next block, based on completed training and the athlete's feedback.",
   "You are the head coach in a training app, for one athlete. You write the roadmap: how the time from the start to the athlete's last event is divided into phases, what each phase is for, and where the athlete's typical week should be at the end of each. You do not write sessions; they are written inside the roadmap afterwards. Reply with one JSON object and nothing else.",
@@ -86,11 +89,27 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
   const { facts } = input;
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
   const response = prescriptionResponse(input.progress);
+  const performance = performanceFigures(input.progress);
+  const training = liftFigures(input.progress);
+  if (input.weeklyTime.stated) training.push({ metric: "weeklyLimit", value: input.weeklyTime.minutes, unit: "min", period: facts.start,
+    basis: "stated", premise: "athlete's weekly availability at plan start", phrase: `your stated limit of ${input.weeklyTime.minutes} minutes per week` });
+  for (const key of MODALITIES) {
+    const best = input.history?.modalities[key].bestWeek;
+    if (best) training.push({ metric: `${key}Peak`, value: best.minutes, unit: "min", period: best.weekStart, basis: "measured",
+      premise: `highest weekly ${KIND_WORD[key]} volume in the record`, phrase: `${best.minutes} minutes of ${KIND_WORD[key]} logged the week of ${best.weekStart}` });
+  }
+  input.revising?.lived?.weeks.slice(-2).forEach((week, i) => {
+    const logged: Figure = { metric: `logged${i}`, value: week.livedTotal, unit: "min", period: week.weekStart, basis: "measured",
+      premise: "training record", phrase: `${week.livedTotal} minutes logged the week of ${week.weekStart}` };
+    training.push(logged, { metric: `planned${i}`, value: week.plannedTotal, unit: "min", period: week.weekStart, basis: "derived",
+      premise: "accepted week", phrase: `${week.plannedTotal} minutes planned for the week of ${week.weekStart}` });
+  });
   const last = [...facts.events].filter((event) => event.priority !== "C").sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const baseline = baselineFrom(recentAsRead(facts.recent, facts.returning));
   return {
     kind: "roadmap",
     training: {
+      ...figures(training),
       roadmap: {
         today: input.today,
         start: facts.start,
@@ -132,8 +151,8 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.unavailable.length > 0 ? { unavailable: input.unavailable } : {}),
       },
     },
-    ...(shownProgress.garmin || response.garmin ? { garmin: { progress: { ...shownProgress.garmin, ...response.garmin } } } : {}),
-    ...(shownProgress.health || response.health ? { health: { progress: { ...shownProgress.health, ...response.health } } } : {}),
+    ...(shownProgress.garmin || response.garmin ? { garmin: { progress: { ...shownProgress.garmin, ...response.garmin }, ...figures([...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]) } } : {}),
+    ...(shownProgress.health || response.health ? { health: { progress: { ...shownProgress.health, ...response.health }, ...figures(performance.health) } } : {}),
   };
 }
 
@@ -145,7 +164,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
  * The candidate in a reply, as written. Nothing is repaired: a phase that is not what a phase is stays so, and `checkCandidate` says what is wrong
  * with it. A longRide of null is a phase that does not ride.
  */
-export function parseCandidateReply(reply: string): { candidate: RoadmapCandidate } | { errors: string[] } {
+export function parseCandidateReply(reply: string, brief?: SpecialistBrief): { candidate: RoadmapCandidate } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no answer."] };
@@ -155,7 +174,13 @@ export function parseCandidateReply(reply: string): { candidate: RoadmapCandidat
   const phases = raw["phases"].map((phase) => (isRow(phase)
     ? Object.fromEntries(Object.entries(phase).filter(([key, value]) => !((key === "longRide" || key === "longestSwimMetres") && value === null)))
     : phase));
-  return { candidate: { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"], ...(raw["doses"] !== undefined ? { doses: raw["doses"] as RoadmapCandidate["doses"] } : {}), assumptions: strings(raw["assumptions"]), tradeoffs: strings(raw["tradeoffs"]) } };
+  const { render, evidence, errors } = renderer(brief);
+  const lines = (key: string) => strings(raw[key]).map((line, i) => render(line, `${key}.${i}`, 500));
+  const assumptions = lines("assumptions");
+  const tradeoffs = lines("tradeoffs");
+  if (JSON.stringify([phases, raw.doses]).includes("{{")) errors.push("References belong in the explanation.");
+  if (errors.length) return { errors };
+  return { candidate: { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"], ...(raw["doses"] !== undefined ? { doses: raw["doses"] as RoadmapCandidate["doses"] } : {}), assumptions, tradeoffs, ...(evidence.length ? { evidence } : {}) } };
 }
 
 /**

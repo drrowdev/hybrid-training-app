@@ -284,7 +284,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const asked = (task: string, timeLeft: number): Promise<CoachResult> => askUntil(deadline, deps.ask)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, { system: WEEK_LAYOUT_SYSTEM, task, prepared, day: today }, { ledger });
   // An answer as the application takes it: read, and held to what the athlete stated and to what can be built. The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
   const judge = (text: string) => {
-    const read = parseWeekLayout(text);
+    const read = parseWeekLayout(text, prepared.payload.brief);
     if (!("draft" in read)) return { ok: false as const, code: "not_read" as const, reasons: read.errors };
     const checked = checkLayout(withSwimPlan(read.draft, swimmingForLayout), {
       weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
@@ -352,7 +352,11 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     // Figures in the reasons that are in neither what the coach was given nor the layout itself, for the athlete to look at; the coach's own earlier words are not a source, and nor is the catalog, whose slugs carry numbers of their own.
     const given = JSON.parse(withoutCoachsWords(prepared.body)) as Record<string, unknown>;
     delete given["catalog"];
-    const unmatched = numbersNotGiven({ summary: [...checked.layout.reasons, ...(draft.departures ?? []).map((departure) => departure.why)].join("\n"), questions: [], suggestion: null }, JSON.stringify({ given, layout: checked.layout.days }));
+    const sessions = Object.values(checked.layout.days).flat();
+    const unmatched = numbersNotGiven({
+      summary: [...checked.layout.reasons, ...(draft.departures ?? []).map((departure) => departure.why), ...sessions.map((session) => session.note ?? "")].join("\n"),
+      questions: [], suggestion: null,
+    }, JSON.stringify({ given, layout: sessions.map(({ note: _note, ...session }) => session) }));
     // What was kept for the week while the coach was asked stands, and this one is paid for and not written beside it: an overlapping request, or a layout the athlete accepted in between.
     const done = doneBeforeOf(doneSoFar, weekStart, today);
     // The block is the one under way, or the one the coach wrote levers for with this week: what it said that cannot be read is left out, and never a reason to refuse the week.

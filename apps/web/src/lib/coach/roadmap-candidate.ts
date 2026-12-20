@@ -66,7 +66,7 @@ export type EventDose = {
 
 /** What the coach proposes for the whole plan: phases in order, from the start to the last event. */
 /** `assumptions` and `tradeoffs` are the coach's words for the athlete. Code never reads them. */
-export type RoadmapCandidate = { id: string; phases: PhaseIntent[]; doses?: EventDose[]; assumptions?: string[]; tradeoffs?: string[] };
+export type RoadmapCandidate = { id: string; phases: PhaseIntent[]; doses?: EventDose[]; assumptions?: string[]; tradeoffs?: string[]; evidence?: import("./figure").Evidence[] };
 
 /** What the athlete's own record and statements require of any plan, whoever wrote it. */
 export type RoadmapFacts = {

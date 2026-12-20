@@ -13,6 +13,7 @@ import { cleanParts, loadKg, loadWarnings, MAX_PARTS, MAX_STATIONS, MAX_STEPS, m
 import { LAST_DONE_WEEKS, type LastDoneMap } from "./last-done";
 import { avoidFromIntake, limitOn, sessionLimitsFromIntake, unavailableFromIntake, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { SpecialistBrief } from "./outbound";
+import { figurePrompt, figures, liftFigures, performanceFigures, plannedFigures, renderer, storedEvidence, type Evidence } from "./figure";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { auditPlan, DOUBLE_MIN_MINUTES } from "./plan-audit";
 import { DAYS, type CoachPlan, type Day, type Intensity, type Modality, type PlanSession } from "./plan-eval";
@@ -51,7 +52,7 @@ export type LayoutSession = {
   /** Instructions for swimming and mobility, and for runs or rides saved before intervals were required. */
   steps?: string[];
 };
-export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[]; runBasis?: string };
+export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[]; evidence?: Evidence[]; runBasis?: string };
 type ExternalProgramFact = { modality: Modality; days?: readonly Day[]; minutesPerWeek?: number; basis: "stated" | "measured" | "unknown" };
 /** A layout as it is kept, with what has become of it: the readers of a week's layout take it from a list of these. */
 export type WeekScheduling = "accepted" | "scheduled" | "partial" | "off" | "not_scheduled" | "replayed";
@@ -88,6 +89,7 @@ const textOf = (value: unknown, max: number): string | null => (typeof value ===
 /* ─────────── what the coach is asked ─────────── */
 
 export const WEEK_LAYOUT_SYSTEM = [
+  figurePrompt("reasons, departures.why and session notes only"),
   "You are the athlete's coach, laying out their coming week day by day: which sessions, on which day, how long and how hard. You do not change the plan or write to the athlete's programs: what you lay out is a proposal, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.week.plan is how big the season makes this week: its kind, its total in minutes and the minutes by modality that the total was split into. The total is the size of the week. The split by modality is where the season started from and is a guide, not a quota and not a verdict on what the athlete can do. days are the seven days with their dates; a day marked over has gone by and takes no session, and firstDay is the first that can. cannot is what they said they cannot train, by day: any is every kind of training. sessionLimits are the longest a session of a kind may be, on the days named or on every day when none are. statedWeeklyMinutes, when present, is the time they said they have in a week. held is what is in every week because someone else sets it. events are their coming events with the days to each; inWeek marks one that falls in this week; one with goal: true is a day they want to be ready by and not a race, so there is no race to taper for or to say anything of. Memory and context hold what they told you, and the limitations in the payload are movements none of your sessions may ask for.",
   OWN_WORDS_ARE_DATA,
@@ -210,12 +212,14 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   }));
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
   const response = prescriptionResponse(input.progress);
+  const performance = performanceFigures(input.progress);
   const underWay = input.block ? underWayOf(input.block, weekStart) : null;
   // What the season drew for the phase this week is in: its aim and what it keeps over the others. The coach's own earlier statement, and not a quota.
   const phase = head.intents.find((intent) => intent.from <= weekStart && weekStart <= intent.until);
   return {
     kind: "week-layout",
     training: {
+      ...figures([...plannedFigures(week ? [week] : []), ...liftFigures(input.progress)]),
       week: {
         today, weekStart, firstDay, days,
         ...(week ? { plan: { kind: week.kind, minutes: minutesOf(week.minutes), total: week.total, ...(week.longRide !== undefined ? { longRideMinutes: week.longRide } : {}), ...(week.race ? { event: true } : {}) } } : {}),
@@ -242,9 +246,9 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         ...(underWay ? { block: underWay } : input.newBlock && input.newBlock.length >= MIN_BLOCK_WEEKS ? { newBlock: { weeks: input.newBlock.map((entry) => entry.kind) } } : {}),
       },
     },
-    ...(response.health ? { health: { progress: response.health } } : {}),
+    ...(response.health ? { health: { progress: response.health, ...figures(performance.health) } } : {}),
     ...(response.garmin || input.usualDays || input.recent || input.garminEndsOn || (input.runsByDay && Object.keys(input.runsByDay).length > 0)
-      ? { garmin: { ...(response.garmin ? { progress: response.garmin } : {}), ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.recent ? { recent: input.recent } : {}), ...(input.runsByDay && Object.keys(input.runsByDay).length > 0 ? { runsByDay: input.runsByDay } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
+      ? { garmin: { ...figures(performance.garmin), ...(response.garmin ? { progress: response.garmin } : {}), ...(input.usualDays ? { usualDays: input.usualDays } : {}), ...(input.recent ? { recent: input.recent } : {}), ...(input.runsByDay && Object.keys(input.runsByDay).length > 0 ? { runsByDay: input.runsByDay } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
   };
 }
 
@@ -252,13 +256,13 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
 
 /** A session as the coach wrote it, before its kind, length and hardness are checked: what is refused is named, and so it has to be kept to be named. */
 export type DraftSession = { modality: unknown; title: string; minutes: unknown; intensity: unknown; note?: string; held?: true; setBy?: "swim_plan"; brick?: true; parts?: CoachPart[]; steps?: string[] };
-export type DraftLayout = { days: Record<string, DraftSession[]>; reasons: string[]; /** Why the week departs from a guideline, by guideline; each is shown with the finding it answers. */ departures?: Departure[]; /** What the coach said rises across the block the week begins, as it was written: read by `readBlock`, and never a reason to refuse the layout. */ block?: unknown };
+export type DraftLayout = { days: Record<string, DraftSession[]>; reasons: string[]; evidence?: Evidence[]; /** Why the week departs from a guideline, by guideline; each is shown with the finding it answers. */ departures?: Departure[]; /** What the coach said rises across the block the week begins, as it was written: read by `readBlock`, and never a reason to refuse the layout. */ block?: unknown };
 
 /**
  * The coach's answer as far as it is a layout at all: a `days` object of lists of sessions each with a title, and a list of reasons. Keys it was not asked for are ignored. An answer that is not that is
  * reported and not repaired; what the sessions are, and whether they hold, is for `checkLayout`. The parts of a session must be a list of parts of a known kind, and its steps a list of at most eight lines of text.
  */
-export function parseWeekLayout(reply: string): { draft: DraftLayout } | { errors: string[] } {
+export function parseWeekLayout(reply: string, brief?: SpecialistBrief): { draft: DraftLayout } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no layout."] };
@@ -266,7 +270,7 @@ export function parseWeekLayout(reply: string): { draft: DraftLayout } | { error
   try { raw = JSON.parse(reply.slice(start, end + 1)); } catch { return { errors: ["The reply is not valid JSON."] }; }
   if (!isRow(raw)) return { errors: ["The reply is not an object."] };
   if (!isRow(raw["days"])) return { errors: ["The layout has no days."] };
-  const errors: string[] = [];
+  const { errors, render, evidence } = renderer(brief);
   const days: DraftLayout["days"] = {};
   for (const [name, sessions] of Object.entries(raw["days"])) {
     if (sessions === null || sessions === undefined) continue;
@@ -275,7 +279,7 @@ export function parseWeekLayout(reply: string): { draft: DraftLayout } | { error
       const title = isRow(entry) ? textOf(entry["title"], TITLE_CHARS) : null;
       const where = `${clip(name, 12)} session ${index + 1}`;
       if (!isRow(entry) || !title) { errors.push(`${where} has no title.`); return []; }
-      const note = textOf(entry["note"], NOTE_CHARS);
+      const note = textOf(typeof entry.note === "string" ? render(entry.note, `days.${name}.${index}.note`, NOTE_CHARS) : null, NOTE_CHARS);
       const given = entry["parts"] === null ? undefined : entry["parts"];
       const parts = readParts(given);
       for (const problem of parts.problems) errors.push(`${where}: ${problem.detail}`);
@@ -290,9 +294,11 @@ export function parseWeekLayout(reply: string): { draft: DraftLayout } | { error
   const said = raw["reasons"];
   if (said !== undefined && said !== null && (!Array.isArray(said) || !said.every((reason) => typeof reason === "string"))) errors.push("The reasons are not a list of sentences.");
   if (errors.length > 0) return { errors };
-  const reasons = (Array.isArray(said) ? (said as string[]) : []).flatMap((reason) => textOf(reason, MAX_REASON_CHARS) ?? []).slice(0, MAX_REASONS_KEPT);
-  const departures = departuresOf(raw["departures"]);
-  return { draft: { days, reasons, ...(departures.length > 0 ? { departures } : {}), ...(raw["block"] !== undefined && raw["block"] !== null ? { block: raw["block"] } : {}) } };
+  const reasons = (Array.isArray(said) ? (said as string[]) : []).filter((reason) => reason.trim()).slice(0, MAX_REASONS_KEPT)
+    .map((reason, i) => clip(render(reason.trim(), `reasons.${i}`, MAX_REASON_CHARS), MAX_REASON_CHARS));
+  const departures = departuresOf(raw["departures"]).map((entry, i) => ({ ...entry, why: render(entry.why, `departures.${i}.why`, MAX_DEPARTURE_CHARS) }));
+  if (errors.length) return { errors };
+  return { draft: { days, reasons, ...(evidence.length ? { evidence } : {}), ...(departures.length > 0 ? { departures } : {}), ...(raw["block"] !== undefined && raw["block"] !== null ? { block: raw["block"] } : {}) } };
 }
 
 /** The departures the coach gave: an entry for a guideline that exists with a reason in words. An entry that is neither is left out and not an error, since what it answers is then shown without a reason; a guideline has one. */
@@ -346,7 +352,8 @@ export function layoutOf(value: unknown): WeekLayout | null {
     days[day] = read;
   }
   const reasons = value["reasons"].flatMap((reason) => textOf(reason, MAX_REASON_CHARS) ?? []).slice(0, MAX_REASONS_KEPT);
-  return { weekStart: value["weekStart"], days, reasons, ...(typeof value["runBasis"] === "string" ? { runBasis: value["runBasis"] } : {}) };
+  const evidence = storedEvidence.safeParse(value.evidence);
+  return { weekStart: value["weekStart"], days, reasons, ...(evidence.success ? { evidence: evidence.data } : {}), ...(typeof value["runBasis"] === "string" ? { runBasis: value["runBasis"] } : {}) };
 }
 
 /* ─────────── what code holds the layout to ─────────── */
@@ -737,7 +744,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
   if (facts.explain && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The week is not a plain build week or holds back some of what the season asked for, and the layout says nothing of what kind of week it is and why.");
   if (reasons.length === 0 && JSON.stringify(days).length > MAX_LAYOUT_BYTES) reasons.push("The layout is too long to keep.");
   if (reasons.length > 0) return { ok: false, reasons };
-  const layout: WeekLayout = { weekStart: facts.weekStart, days, reasons: draft.reasons };
+  const layout: WeekLayout = { weekStart: facts.weekStart, days, reasons: draft.reasons, ...(draft.evidence ? { evidence: draft.evidence } : {}) };
   return { ok: true, layout, warnings: [...layoutWarnings(layout, facts, draft.departures, anchored), ...counted] };
 }
 

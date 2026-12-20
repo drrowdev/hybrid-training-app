@@ -7,6 +7,7 @@ import { addDaysToYmd } from "../dates";
 import { limitOn, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { Conversation } from "./conversation";
 import type { SpecialistBrief } from "./outbound";
+import { figurePrompt, figures, renderer, swimFigures, type Evidence } from "./figure";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { RESPONSE_GUIDANCE, type prescriptionResponse } from "./modality-progress";
 import { DAYS, type Intensity } from "./plan-eval";
@@ -41,6 +42,7 @@ const BLOCK_TITLE = "Coach's swim plan";
 const REPEATS_SAYS = "Every week is the same swims, or many of the swims repeat another. Write them again with each swim its own, unless they asked you for the same swims.";
 
 export const SWIM_BLOCK_SYSTEM = [
+  figurePrompt("reasons only"),
   "You are the athlete's swim coach, writing the next weeks of their swimming: every swim of them, in full. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.swim: start is the first Monday and weeks how many weeks to write; days are the weekdays they swim on, in the order a week's swims go on them (a week with fewer swims than days uses the first days of the list, and one week must have a swim on every day); poolM is the length of their pool in metres; goal is what the swimming is for. facts is what they told you about how they swim: comfortableMetres is how far they swim without stopping, level how they describe their swimming, strokes the strokes they swim and equipment all the equipment they have. week is each week from start: kind says what it is in the season (build, easier, taper and so on), swimMinutes the swimming that week holds, aboutMetres what that comes to in metres at their pace when known, and longestSwimMetres the season's total-distance target for the longest complete workout that week. recent is what their watch recorded of their pool swims lately: swims, medianMetres and medianMinutes, shortestMetres and longestMetres; metresPerMinute is the metres they swim to a minute, rests included, from their record; progress is their swimming by week with the pace the watch recorded. previous, when present, is the last weeks of swimming they were given and what they did of them. cannot is what they said they cannot train, with its dates; sessionLimits the longest a session may be. conversation is what has been said since your last notes: what they wrote is theirs, and a later statement overrides an earlier one.",
   OWN_WORDS_ARE_DATA,
@@ -73,7 +75,7 @@ export type SwimBlockBriefInput = {
   season: readonly { weekStart: string; kind: string; swimMinutes: number; aboutMetres: number | null; longestSwimMetres?: number | null }[];
   recent: RecentSwims | null;
   metresPerMinute: number | null;
-  progress?: unknown;
+  progress?: { weeks: { weekStart: string; metres: number; swims: number; movingMinutes?: number | null; pacePer100m?: number | null }[]; pace?: unknown };
   previous?: readonly PreviousSwim[];
   unavailable: readonly Unavailable[];
   sessionLimits: readonly SessionLimit[];
@@ -130,19 +132,19 @@ export function swimBlockBrief(input: SwimBlockBriefInput): SpecialistBrief {
       },
     },
     ...(input.response?.health ? { health: { progress: input.response.health } } : {}),
-    ...(input.response?.garmin || input.garminEndsOn ? { garmin: { ...(input.response?.garmin ? { progress: input.response.garmin } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
+    ...(input.response?.garmin || input.garminEndsOn || input.progress?.weeks.length ? { garmin: { ...figures(swimFigures(input.progress?.weeks)), ...(input.response?.garmin ? { progress: input.response.garmin } : {}), ...(input.garminEndsOn ? { endsOn: input.garminEndsOn } : {}) } } : {}),
   };
 }
 
 /* ─────────── what the coach answered ─────────── */
 
-export type BlockDraft = { weeks: { workouts: SwimCourseWorkout[] }[]; reasons: string[] };
+export type BlockDraft = { weeks: { workouts: SwimCourseWorkout[] }[]; reasons: string[]; evidence?: Evidence[] };
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The coach's answer as far as it is weeks of swims in the form the swimming module reads: each swim read with the module's own schema, and what is not is reported with where, for the coach to write again. */
-export function parseSwimBlock(reply: string): { draft: BlockDraft } | { errors: string[] } {
+export function parseSwimBlock(reply: string, brief?: SpecialistBrief): { draft: BlockDraft } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no swims."] };
@@ -165,9 +167,12 @@ export function parseSwimBlock(reply: string): { draft: BlockDraft } | { errors:
     weeks.push({ workouts });
   });
   const said = raw["reasons"];
-  const reasons = Array.isArray(said) ? said.flatMap((reason) => (typeof reason === "string" && reason.trim() !== "" ? [reason.trim().slice(0, REASON_CHARS)] : [])).slice(0, MAX_REASONS) : [];
+  const { render, evidence, errors: invalid } = renderer(brief);
+  const reasons = Array.isArray(said) ? said.flatMap((reason) => (typeof reason === "string" && reason.trim() !== "" ? [reason.trim()] : [])).slice(0, MAX_REASONS)
+    .map((reason, i) => render(reason, `reasons.${i}`, REASON_CHARS).slice(0, REASON_CHARS)) : [];
+  errors.push(...invalid);
   if (errors.length > 0) return { errors: errors.slice(0, MAX_ERRORS) };
-  return { draft: { weeks, reasons } };
+  return { draft: { weeks, reasons, ...(evidence.length ? { evidence } : {}) } };
 }
 
 /* ─────────── what code holds the weeks to ─────────── */
@@ -197,7 +202,7 @@ export type BlockCheckInput = {
   /** The season's longest complete-workout target for each week in the block, where the roadmap has one. */
   longestSwimTargets?: readonly (number | null)[];
 };
-export type BlockCheck = { ok: true; course: SwimCourse; swims: BlockSwim[]; reasons: string[]; notes: BlockNotes } | { ok: false; reasons: string[] };
+export type BlockCheck = { ok: true; course: SwimCourse; swims: BlockSwim[]; reasons: string[]; evidence?: Evidence[]; notes: BlockNotes } | { ok: false; reasons: string[] };
 
 export function swimLimitations(raw: Record<string, unknown>): LimitationsContext {
   const rows = Array.isArray(raw["limitations"]) ? raw["limitations"].filter(isRow) : [];
@@ -292,7 +297,7 @@ export function checkSwimBlock(draft: BlockDraft, input: BlockCheckInput): Block
     weeks: draft.weeks.map((week) => ({ workouts: week.workouts })),
   };
   return {
-    ok: true, course: block, swims, reasons: draft.reasons,
+    ok: true, course: block, swims, reasons: draft.reasons, ...(draft.evidence ? { evidence: draft.evidence } : {}),
     notes: {
       absentDates: [],
       firstWeek: input.recentWeekMetres !== null && input.recentWeekMetres > 0 && firstWeekMetres > input.recentWeekMetres * FIRST_WEEK_SAYS ? { metres: firstWeekMetres, recentMetres: input.recentWeekMetres } : null,

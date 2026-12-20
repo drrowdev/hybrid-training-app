@@ -2,6 +2,7 @@ import { addDaysToYmd, mondayOfYmd } from "../dates";
 import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
 import { activeBlock, underWayOf } from "./block";
 import type { Conversation } from "./conversation";
+import { distanceFigures, figures, liftFigures, performanceFigures, plannedFigures, swimFigures, type Figure } from "./figure";
 import { coachSessionOf, doneDetailOf } from "./done-detail";
 import type { WatchRule } from "./garmin-modality";
 import { PLANNED, programDaysFromExport } from "./layout-lived";
@@ -61,6 +62,12 @@ export function replyContextOf(
     }).slice(0, 20);
   const measured = modalityProgressFromExport(raw, rules);
   const progress = measured && progressForBrief(measured);
+  const plannedWeeks = head.skeleton.weeks.filter((week) => !ended && (week.weekStart === current || week.weekStart === next))
+    .map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes }));
+  const weeklyVolume = fusedWeeklyLoad(raw, 110, rules).slice(-12);
+  const logged = weeklyVolume.slice(-3).flatMap(({ unavailable, weekStart, minutes, sessions }, i): Figure[] =>
+    unavailable || !sessions ? [] : [{ metric: `logged${i}`, value: minutes, unit: "min", period: weekStart, basis: "measured",
+      premise: `training record through ${today}`, phrase: `${minutes} minutes logged in the week of ${weekStart}` }]);
   const block = !ended && layouts && activeBlock(layouts, current, head.skeleton.weeks);
   const weeks = [current, next].map((weekStart) => {
     const accepted = layouts && acceptedLayoutOf(layouts, weekStart);
@@ -86,8 +93,8 @@ export function replyContextOf(
       strengthAndHyrox,
       ...(progress?.training ? { liftProgress: progress.training } : {}),
       programs: programFactsFromExport(raw).filter((program) => program.state !== "finished").slice(0, 8),
-      plannedWeeks: head.skeleton.weeks.filter((week) => !ended && (week.weekStart === current || week.weekStart === next))
-        .map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes })),
+      plannedWeeks,
+      ...figures([...plannedFigures(plannedWeeks), ...liftFigures(measured), ...distanceFigures(workoutEvidence.training.sessions, "app")]),
       plan: {
         layoutHistoryAvailable: layouts != null,
         weeks,
@@ -103,7 +110,8 @@ export function replyContextOf(
     },
     garmin: {
       ...workoutEvidence.garmin,
-      weeklyVolume: fusedWeeklyLoad(raw, 110, rules).slice(-12),
+      weeklyVolume,
+      ...figures([...logged, ...swimFigures(measured?.swim?.weeks), ...performanceFigures(measured).garmin, ...distanceFigures(workoutEvidence.garmin?.recentCardio ?? [], "watch")]),
       ...(progress?.garmin ? { progress: progress.garmin } : {}),
     },
   };

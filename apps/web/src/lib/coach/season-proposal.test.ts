@@ -310,17 +310,35 @@ describe("a change to the season the coach proposes", () => {
 });
 
 describe("a change to the season read by a second model", () => {
+  it("binds an adjustment to the actual week and the earlier and recent performance windows", async () => {
+    const state = await carried();
+    const ask = askWith(reply(state, { tradeoffs: ["You had {{logged0}}. Compare {{beforeBest0}} with {{recentBest0}}."], evidence: [{ value: 12345 }] }));
+    const made = await proposeSeason({ raw: withResponse(raw, 2), state, suggestion: CHANGE, ask, day: dayLabel });
+    if (made.status !== "proposed") throw new Error(made.status);
+    expect(made.proposal.candidate.evidence).toMatchObject([
+      { field: "tradeoffs.0", period: "2027-01-18", unit: "min", basis: "measured" },
+      { period: "2026-10-26 to 2026-12-20", unit: "seconds", value: 350 },
+      { period: "2026-12-21 to 2027-01-17", unit: "seconds", value: 340 },
+    ]);
+    expect(JSON.stringify(made.proposal.preview)).not.toMatch(/\{\{|12345|recentBest/);
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
   const READER_COST = 0.07;
   /** The coach writes the change, and the reader, which has its own instructions, says what it says. */
-  const asked = (state: CoachState, reader: () => string) => vi.fn<Ask>(async (call) => (call.system === REVISION_READER_SYSTEM ? answer(reader(), READER_COST) : answer(reply(state))));
+  const asked = (state: CoachState, reader: (refs: string[]) => string) => vi.fn<Ask>(async (call) => {
+    if (call.system !== REVISION_READER_SYSTEM) return answer(reply(state));
+    const { changes, phaseChanges = [] } = JSON.parse(call.prepared.body).brief.training.revision;
+    return answer(reader([...changes, ...phaseChanges].map(({ ref }) => ref)), READER_COST);
+  });
   const reading = (over: Record<string, unknown> = {}) => JSON.stringify({ changes: [], account: { matches: true, mismatches: [] }, ...over });
-  const unargued = (what: string) => ({ what, arguedBy: "neither", restsOn: "", why: "" });
+  const unargued = (what: string, refs = ["w0"]) => ({ refs, what, arguedBy: "neither", restsOn: "", why: "The record does not explain this." });
   const read = async (state: CoachState, ask: Ask, review?: Ask) => proposeSeason({ raw, state, suggestion: CHANGE, ask, ...(review ? { review } : {}), day: dayLabel });
   const warnsOf = (made: Awaited<ReturnType<typeof read>>) => (made.status === "proposed" ? made.proposal.preview.lines.filter((line) => line.tone === "warn").map((line) => line.text) : []);
 
   it("gives the reader the writer's evidence, including chat and response, and flags questions without claiming the athlete gave no reason", async () => {
     const state = await carried();
-    const review = asked(state, () => reading({ changes: [unargued("The week of 2027-01-25: strength is cut by half")], account: { matches: false, mismatches: ["The account says the swimming is left alone and it is halved."] } }));
+    const review = asked(state, (refs) => reading({ changes: [unargued("Less strength work", refs)], account: { matches: false, mismatches: ["The account says the swimming is left alone and it is reduced."] } }));
     const plain = await read(state, askWith(reply(state)));
     const writer = asked(state, () => "");
     const conversation = { yourEarlierNotes: [], theyWrote: [{ on: SUNDAY, text: "Please cut back on lifting." }] };
@@ -359,6 +377,7 @@ describe("a change to the season read by a second model", () => {
     expect(shown).toHaveLength(5);
     expect(shown.join(" ")).not.toContain("7777");
     expect(shown.join(" ")).toContain("Strength");
+    expect(shown.join(" ")).toContain("couldn't be completed");
   });
 
   it("signals an unavailable review without changing the candidate or losing billed cost (DC-K4)", async () => {
@@ -425,13 +444,13 @@ describe("keeping a change the coach proposed", () => {
     await replies.decide(proposalId, "stale");
     const before = (await store.state())!;
     const ask = vi.fn<NonNullable<ReplyDeps["ask"]>>(async (_config, call) => call.system === REVISION_READER_SYSTEM
-      ? answer(JSON.stringify({ changes: [{ what: "The first week: strength is cut by half", arguedBy: "neither", restsOn: "", why: "" }], account: { matches: true, mismatches: [] } }), 0.2)
+      ? answer(JSON.stringify({ changes: [{ refs: ["w0"], what: "Less strength work", arguedBy: "neither", restsOn: "", why: "The request concerns riding." }], account: { matches: true, mismatches: [] } }), 0.2)
       : answer(reply(before, {}, (phase) => ({ ...phase, objective: "Make room for easy riding.", targets: { ...phase.targets, strength: Math.round((phase.targets.strength ?? 0) / 2) } }))));
     const env = { COACH_AZURE_BASE_URL: "https://example.openai.azure.com/openai/v1", COACH_AZURE_API_KEY: "test-key", COACH_REVIEW: "1" };
     const next = await tellRequest({ ...deps, readExport: async () => ({ ok: true, payload: raw }), env, day: dayLabel, ask }, { retryId: proposalId, revision: "Keep some time for cycling in the first phase." });
     expect(next.body).toMatchObject({ kind: "previewed" });
     expect(ask.mock.calls.map(([config, call]) => [call.system === REVISION_READER_SYSTEM ? "reader" : "season", config.deployment])).toEqual([["season", "gpt-6-2-sol"], ["reader", "gpt-6-3-astra"]]);
-    expect((await replies.seasonProposal(String(next.body.proposalId)))?.preview.lines).toContainEqual({ tone: "warn", text: expect.stringContaining("strength is cut by half") });
+    expect((await replies.seasonProposal(String(next.body.proposalId)))?.preview.lines).toContainEqual({ tone: "warn", text: expect.stringContaining("Less strength work") });
   });
 
   it("regenerates an old note's proposal against current context and preserves the old preview if generation fails", async () => {

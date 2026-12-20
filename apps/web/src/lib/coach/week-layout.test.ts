@@ -46,6 +46,26 @@ const refusedWith = (draft: DraftLayout, over: Partial<LayoutFacts> = {}): strin
 };
 
 describe("reading the coach's answer as a layout", () => {
+  it("keeps the source of a session note and a reason through validation and storage", () => {
+    const brief = weekLayoutBrief({ head, weekStart: WEEK, today: "2027-01-17", unavailable: [], sessionLimits: [] });
+    const reply = answer(week({ Wed: [{ ...session("run", 45), note: "Part of {{runPlan0}}." }] }), ["Allow for {{strengthPlan0}}."]);
+    const read = parseWeekLayout(reply, brief);
+    if ("errors" in read) throw new Error(read.errors.join());
+    const checked = checkLayout(read.draft, facts());
+    if (!checked.ok) throw new Error(checked.reasons.join());
+    const saved = layoutOf(JSON.parse(JSON.stringify(checked.layout)))!;
+    expect(saved.evidence).toMatchObject([
+      { field: "days.Wed.0.note", metric: "runPlan0", period: WEEK, value: head.skeleton.weeks[0]!.minutes.run },
+      { field: "reasons.0", metric: "strengthPlan0", period: WEEK, unit: "min" },
+    ]);
+    expect(saved.days.Wed[0]?.note).toContain("running planned");
+    expect(parseWeekLayout(reply.replace("runPlan0", "runPlan1"), brief)).toHaveProperty("errors");
+    const mixed = parseWeekLayout(answer({ Wed: [
+      { ...session("swim", 40), note: "{{swimPlan0}}" }, { ...session("run", 45), note: "{{runPlan0}}" },
+    ] }), brief);
+    if ("errors" in mixed) throw new Error(mixed.errors.join());
+    expect(withSwimPlan(mixed.draft, { sessions: [] }).evidence).toMatchObject([{ field: "days.Wed.0.note", metric: "runPlan0" }]);
+  });
   it("reads the days, their sessions and the reasons, and ignores what it was not asked for", () => {
     const read = parseWeekLayout(`Here you go: ${JSON.stringify({ days: { ...week(), Mon: [{ ...session("strength", 60), extra: "x" }] }, reasons: ["Why."], plan: "ignored" })} Thanks.`);
     expect("draft" in read && read.draft.days["Mon"]).toEqual([{ modality: "strength", title: "strength session", minutes: 60, intensity: "moderate" }]);

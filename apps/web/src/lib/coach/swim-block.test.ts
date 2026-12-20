@@ -138,6 +138,14 @@ describe("what the coach is given to write the swims from", () => {
   };
   const swimOf = (brief: ReturnType<typeof swimBlockBrief>) => (brief.training as { swim: Record<string, unknown> }).swim;
 
+  it("uses a recorded weekly distance, not a continuous swim or a missing watch week", () => {
+    const brief = swimBlockBrief({ ...base, progress: { weeks: [{ weekStart: "2027-01-11", swims: 2, metres: 2125 }] } });
+    const reply = JSON.stringify({ weeks: fixtureCourse(3).weeks, reasons: ["You logged {{swimDistance0}}."] });
+    expect(parseSwimBlock(reply, brief)).toMatchObject({ draft: { reasons: ["You logged 2125 m swum in the week of 2027-01-11."],
+      evidence: [{ unit: "m", period: "2027-01-11", value: 2125, premise: "watch swims, weekly total" }] } });
+    expect(parseSwimBlock(reply, swimBlockBrief(base))).toHaveProperty("errors");
+  });
+
   it("is the facts they told the coach, their days, the pool and the weeks it writes, and nothing it has not got", () => {
     const plain = swimOf(swimBlockBrief(base));
     expect(plain).toMatchObject({ start: "2027-01-18", weeks: 3, days: ["Tue", "Fri"], poolM: 25, facts: { comfortableMetres: 800, strokes: ["freestyle"], equipment: [] } });
