@@ -1460,7 +1460,9 @@ describe("what each session of the layout is", () => {
       const week = context.briefOf().training.week as unknown as { progress: { lifts: { lift: string; reading: string; activeWeeks: number }[] }; ahead: { weekStart: string }[] };
       expect(week.progress.lifts).toEqual([expect.objectContaining({ lift: "ohp-seated", reading: "falling", activeWeeks: 8 })]);
       expect(week.ahead.map((entry) => entry.weekStart)).toEqual(["2027-01-25", "2027-02-01", "2027-02-08"]);
-      expect(context.briefOf()).not.toHaveProperty("garmin.progress");
+      expect(context.briefOf().garmin?.progress).toEqual({
+        exposure: expect.objectContaining({ weeks: expect.arrayContaining([expect.objectContaining({ weekStart: "2027-01-11", workingSets: 24 })]) }),
+      });
     });
 
     it("warns of a main lift taken above what it was last taken to while its sets have been falling, and not of one that holds: varying only the load", async () => {

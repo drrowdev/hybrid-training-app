@@ -4,6 +4,7 @@ import { liftProgressFromExport, NEAR_FAILURE_RPE, REPEATABILITY, type LiftProgr
 import type { WatchRule } from "./garmin-modality";
 import { fallingEfficiency, responseForBrief, responseFromExport, type ModalityResponse } from "./response-facts";
 import { swimFromExport, type SwimProgress } from "./swim-facts";
+import { EXPOSURE_GUIDANCE, trainingExposure } from "./training-exposure";
 
 /** The most lifts shown: the ones that carry the program, by how many weeks they were done in. */
 export const MAX_BRIEF_LIFTS = 8;
@@ -18,6 +19,7 @@ export type ModalityProgress = {
   /** How their steady runs and rides and their best efforts have moved, as the weekly note is told it. */
   response: ModalityResponse | null;
   ratings?: EffortRatings;
+  crossTraining?: NonNullable<ReturnType<typeof trainingExposure>>;
 };
 
 /**
@@ -33,14 +35,25 @@ export function modalityProgressFromExport(raw: Record<string, unknown>, rules?:
   const swim = swimFromExport(raw, rules);
   const response = responseFromExport(raw, rules);
   const ratings = ratingsFromExport(raw, rules);
-  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 && swim === null && response === null && !ratings ? null : { lifts, notRead, effort, swim, response, ...(ratings ? { ratings } : {}) };
+  const crossTraining = trainingExposure(raw, rules, ratings);
+  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 && swim === null && response === null && !ratings && !crossTraining ? null
+    : { lifts, notRead, effort, swim, response, ...(ratings ? { ratings } : {}), ...(crossTraining ? { crossTraining } : {}) };
 }
 
-export const RESPONSE_GUIDANCE = `Use efficiency, bestEfforts and stated effortRatings within each sport (${EFFORT_RECENT_WEEKS} recent complete weeks vs ${EFFORT_WEEKS - EFFORT_RECENT_WEEKS} before; compare ratings only with ${EFFORT_MIN_SESSIONS}+ each). A fall invites a question, not a diagnosis or a rise; noise or missing data proves nothing.`;
+export const RESPONSE_GUIDANCE = `Use efficiency, bestEfforts and stated effortRatings within each sport (${EFFORT_RECENT_WEEKS} recent complete weeks vs ${EFFORT_WEEKS - EFFORT_RECENT_WEEKS} before; compare ratings only with ${EFFORT_MIN_SESSIONS}+ each). A fall invites a question, not a diagnosis or a rise; noise or missing data proves nothing. ${EXPOSURE_GUIDANCE}`;
+
+export function responseEvidence(progress?: ModalityProgress | null) {
+  const response = progress?.response ? responseForBrief(progress.response) : {};
+  const cross = progress?.crossTraining;
+  return {
+    garmin: cross ? { ...response.garmin, exposure: cross.exposure } : response.garmin,
+    health: cross?.patterns ? { ...response.health, patterns: cross.patterns } : response.health,
+  };
+}
 
 /** Compact evidence for the prescribing calls, without watch identifiers or raw activities. */
 export function prescriptionResponse(progress?: ModalityProgress | null) {
-  const response = progress?.response ? responseForBrief(progress.response) : {};
+  const response = responseEvidence(progress);
   const ratings = progress?.ratings;
   const pace = progress?.swim?.pace;
   const garmin = response.garmin || ratings || pace ? {
