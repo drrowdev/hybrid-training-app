@@ -1,5 +1,6 @@
 import { addDaysToYmd } from "../dates";
 import { headOf, patchRoadmap } from "./accepted-roadmap";
+import { blockRecord } from "./block-review";
 import { withoutCoachsWords, type Conversation } from "./conversation";
 import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
@@ -98,11 +99,13 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   // The layout the athlete accepted for the week gone by is the coach's own record of it, set against what they did; a week with none accepted adds nothing.
   const reviewed = account.weeks.at(-1);
-  const layout = reviewed ? acceptedVsLived(input.layouts ?? [], reviewed.weekStart, fusedSessionsWithSources(raw, watchRulesFromIntake(state.intake)), today, raw) : null;
+  const sessions = fusedSessionsWithSources(raw, watchRulesFromIntake(state.intake));
+  const layout = reviewed ? acceptedVsLived(input.layouts ?? [], reviewed.weekStart, sessions, today, raw) : null;
   // How their runs are set, when someone else sets them, and what they told of the runs of the next two weeks: what the coach needs to ask for a run it would plan a brick around.
   const stated = runScheduleFromIntake(state.intake);
   // The efforts the athlete rated, from their taps and their watch, as the coach reads them.
   const efforts = input.efforts?.length ? effortRatingsOf(raw, input.efforts, watchRulesFromIntake(state.intake)) : athlete.progress?.ratings;
+  const block = blockRecord({ layouts: input.layouts ?? [], season: head.skeleton.weeks, elapsed, history: athlete.history, sessions, raw, covered: covered ?? today, efforts });
   const runs = externalRuns
     ? {
       ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}),
@@ -113,7 +116,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}), progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}), ...(input.record ? { recordEnds: input.record.endsOn, ...(input.record.tried ? { lastTried: input.record.tried } : {}) } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}), progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}), ...(input.record ? { recordEnds: input.record.endsOn, ...(input.record.tried ? { lastTried: input.record.tried } : {}) } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;
@@ -145,6 +148,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     ...(lastWeek ? { last: { weekStart: lastWeek.weekStart, rows: MODALITIES.map((modality) => ({ modality, did: lastWeek.lived[modality], planned: lastWeek.planned[modality] })) } } : {}),
     ahead, ...(warnings.length ? { warnings } : {}),
     ...(read.note.evidence ? { evidence: read.note.evidence } : {}),
+    ...(read.note.blockReview ? { blockReview: read.note.blockReview } : {}),
     summary: read.note.summary, questions: read.note.questions, suggestion: closing ? null : read.note.suggestion, ...(!closing && read.note.change ? { change: read.note.change } : {}),
     numbersNotGiven: numbersNotGiven(read.note, withoutCoachsWords(prepared.body)),
   };

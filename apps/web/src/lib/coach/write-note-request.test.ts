@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { headOf, patchRoadmap, phasesFrom } from "./accepted-roadmap";
+import { blockWeeksOf } from "./block";
+import type { BlockRecord } from "./block-review";
 import { athleteSkeleton, roadmapChangeOf } from "./athlete-skeleton";
 import type { CoachRunView, CoachState } from "./coach-state";
 import { coachStore, type CoachStore } from "./coach-store";
@@ -384,7 +386,7 @@ describe("a change the coach proposes in its note", () => {
   const first = phasesFrom(headOf(roadmap.roadmap).intents, "2027-01-25")[0]!;
   const candidateJson = JSON.stringify({ id: "c2", phases: [{ ...first, objective: "Ease in.", targets: { ...first.targets, strength: Math.round((first.targets.strength ?? 0) / 2), run: Math.round((first.targets.run ?? 0) / 2) } }], tradeoffs: ["I halved the first phase."] });
 
-  async function setup(change: string | null = "Ease the first phase.", options: { proposing?: boolean } = {}) {
+  async function setup(change: string | null = "Ease the first phase.", options: { proposing?: boolean; note?: (block: BlockRecord) => string } = {}) {
     const fake = fakeClient();
     const store = coachStore(fake.client, "user-a");
     await store.saveState({ intake, roadmap, shared: true });
@@ -394,11 +396,41 @@ describe("a change the coach proposes in its note", () => {
     const ask: NonNullable<NoteRequestDeps["ask"]> = async (config, call, providerDeps) => {
       calls.push({ system: call.system, config: { maxOutputTokens: config.maxOutputTokens, timeoutMs: config.timeoutMs, deployment: config.deployment, ...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}) }, body: call.prepared.body });
       if (call.system === REVISION_READER_SYSTEM) return result(JSON.stringify({ changes: [{ what: "The first week: strength is cut by half", arguedBy: "neither", restsOn: "", why: "" }], account: { matches: true, mismatches: [] } }), 0.2);
-      return call.system === ROADMAP_SYSTEM ? plan(call, providerDeps) : result(noteJson(change));
+      return call.system === ROADMAP_SYSTEM ? plan(call, providerDeps) : result(options.note?.(JSON.parse(call.prepared.body).brief.training.weekly.block) ?? noteJson(change));
     };
     const deps: NoteRequestDeps = { store, readExport: async () => ({ ok: true as const, payload: SUNDAY }), env, ask, ...(options.proposing === false ? {} : { proposing: { replies, day: (ymd: string) => `d:${ymd.slice(5)}` } }) };
     return { ...fake, store, replies, calls, deps, onPlan: (next: typeof plan) => { plan = next; } };
   }
+
+  it("DC-K4: a held-out running response informs a pending revision; no observations do not become a verdict", async () => {
+    for (const noRunsFrom of [undefined, "2027-01-18"]) {
+      const intent = { purpose: "Build durability", stimulus: "Steady runs", expectedResponse: "Hold pace on longer runs", criteria: "Shorten if effort rises at the same pace" };
+      const { deps, replies, calls, store } = await setup(null, { note: (block) => {
+        const refs = Object.keys(block.observations).filter((key) => block.observations[key]!.modality === "run");
+        const known = refs.length > 0;
+        return JSON.stringify({ summary: "Review.", questions: [], change: known ? "Ease the first phase." : null,
+          blockReview: { action: known ? "shorten" : "unknown", assessment: known ? "Compare the recorded runs." : "No runs to compare.", next: "Check effort.", refs, evidence: [{ date: "invented" }] } });
+      } });
+      const weekStart = "2027-01-18";
+      const layout: WeekLayout = { weekStart, reasons: [], days: { Mon: [], Tue: [], Wed: [{ modality: "run", title: "Steady", minutes: 45, intensity: "easy" }], Thu: [], Fri: [], Sat: [], Sun: [] } };
+      const block = { weeks: blockWeeksOf(headOf(roadmap.roadmap).skeleton.weeks, weekStart), intent, levers: [{ modality: "run" as const, lever: "Longer runs." }], lifts: [] };
+      const { proposalId } = await replies.keepWeek({ layout, block, basis: "r1", warnings: [], costUsd: 0 });
+      await replies.decide(proposalId, "approved");
+      const payload = syntheticExport({ asOf: "2027-01-24", ...(noRunsFrom ? { noRunsFrom } : {}) });
+      expect((await writeNoteRequest({ ...deps, readExport: async () => ({ ok: true, payload }) })).body.kind).toBe("written");
+      const review = (await store.notes(1))[0]!.note.blockReview!;
+      expect(calls).toHaveLength(noRunsFrom ? 1 : 2);
+      if (noRunsFrom) {
+        expect(review).toMatchObject({ action: "unknown", evidence: [] });
+      } else {
+        expect(review).toMatchObject({ action: "shorten", intent });
+        expect(review.evidence).toContainEqual(expect.objectContaining({ date: "2027-01-20", modality: "run", paceSecPerKm: expect.any(Number) }));
+        expect(JSON.parse(calls[1]!.body).brief.training.roadmap.revising.conversation.blockReview).toEqual(review);
+        expect(await replies.seasonProposals("1970-01-01T00:00:00Z", 1, ["pending"])).toHaveLength(1);
+      }
+      expect(headOf((await store.state())!.roadmap!.roadmap).cause.kind).toBe("rebase");
+    }
+  });
 
   it("is proposed after the note is kept, for the note it answers, and its cost is counted", async () => {
     const { deps, tables, calls } = await setup();

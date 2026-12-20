@@ -19,6 +19,26 @@ const lived: LivedAccount = {
 };
 
 describe("the weekly note", () => {
+  it("keeps a block assessment only against shared observations, with gaps unknown and no extra authority for the model", () => {
+    const row = { date: "2026-11-18", modality: "bike", minutes: 60, rpe: 6, basis: "stated" };
+    const block = { from: "2026-11-09", through: "2026-11-22", complete: true,
+      intent: { purpose: "Sustain power", stimulus: "Long repeats", expectedResponse: "Lower stated effort", criteria: "Extend if still improving" },
+      weeks: [{ did: mins({ bike: 60 }) }], observations: { b1: row } };
+    const parse = (refs: string[], shared: unknown = block, action = "extend") => {
+      const result = parseWeeklyNote(JSON.stringify({ summary: "Review.", questions: [],
+        blockReview: { assessment: "Check effort against power.", action, next: "Repeat the ride.", refs, evidence: [{ rpe: 1 }], complete: false },
+      }), { kind: "weekly-note", training: { weekly: { block: shared } } });
+      if (!("note" in result)) throw new Error(result.errors.join("; "));
+      return result.note.blockReview;
+    };
+    expect(parse(["b1", "b1"])).toMatchObject({ action: "extend", complete: true, evidence: [row] });
+    for (const refs of [[], ["b1", "missing"], ["constructor"]]) expect(parse(refs)).toBeUndefined();
+    expect(parse(["b1"], null)).toBeUndefined();
+    const gap = { ...block, weeks: [...block.weeks, { did: null }] };
+    expect(parse(["b1"], gap)).toBeUndefined();
+    expect(parse([], gap, "unknown")).toMatchObject({ action: "unknown", evidence: [] });
+  });
+
   it.each([[60, -40, 67], [140, 40, -29]])("distinguishes the plan gap from next week's change after %i minutes", (did, gap, rise) => {
     const read: WeekRead = {
       weekStart: "2027-01-11", load: { did, planned: 100, vsPlanPct: gap, vsFourWeeks: null, vsLargerOfTwoBefore: null },

@@ -4,6 +4,7 @@ import type { OpenReport } from "./follow-up";
 
 /** What the coach said and asked before, and what the athlete answered and wrote since, as the next note is given it. */
 export type Conversation = {
+  blockReview?: StoredNote["blockReview"];
   openReports?: OpenReport[];
   rejectedProposals?: { on: string; request: string }[];
   yourEarlierNotes: {
@@ -53,11 +54,17 @@ export function conversationOf(notes: readonly (CoachRunView & { note: StoredNot
  */
 export function withoutCoachsWords(body: string): string {
   try {
-    type Given = { openReports?: { coachAsked?: unknown; ref?: string }[]; yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] };
-    const payload = JSON.parse(body) as { brief?: { training?: Record<string, Given & { conversation?: Given }> } };
+    type Given = { blockReview?: unknown; openReports?: { coachAsked?: unknown; ref?: string }[]; yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] };
+    const payload = JSON.parse(body) as { brief?: { training?: Record<string, Given & { conversation?: Given; block?: { intent?: unknown; levers?: unknown } }> } };
     const training = payload.brief?.training;
+    for (const block of [training?.weekly?.block, training?.week?.block]) {
+      if (!block) continue;
+      delete block.intent;
+      delete block.levers;
+    }
     const conversations = [training?.pastConversation, ...Object.values(training ?? {}).map((part) => part?.conversation)];
     for (const conversation of conversations) {
+      if (conversation) delete conversation.blockReview;
       for (const report of conversation?.openReports ?? []) {
         delete report.coachAsked;
         delete report.ref;

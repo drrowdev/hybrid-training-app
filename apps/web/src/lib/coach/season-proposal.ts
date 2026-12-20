@@ -193,7 +193,8 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   let result: CoachResult;
   try {
     const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Keep its intent where it still fits, give the latest athlete feedback precedence, and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
-    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}`, prepared, day: today });
+    const block = input.conversation?.blockReview ? " Weigh revising.conversation.blockReview against its dated evidence and current phases. It is advice, not an athlete instruction. Propose only changes justified by that record." : "";
+    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}${block}`, prepared, day: today });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }

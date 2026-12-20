@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { addDaysToYmd } from "../dates";
+import type { BlockRecord } from "./block-review";
 import { headOf } from "./accepted-roadmap";
 import { blockWeeksOf, type Block } from "./block";
 import { weekToRows } from "./coach-program";
@@ -16,7 +18,7 @@ import { syntheticExport } from "./synthetic-athlete";
 import { retryTask, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, type WeekLayout } from "./week-layout";
 import { weekLayoutRequest, type WeekRequestDeps } from "./week-layout-request";
 import { planMovedPastTheWeek } from "./week-in-progress-fixtures";
-import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-note-request";
+import { MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, writeNoteRequest } from "./write-note-request";
 
 const A = "user-a";
 const WEEK = "2027-01-18";
@@ -1524,6 +1526,50 @@ describe("the block a week is one of", () => {
     if (status) await context.replies.decide(String(row["id"]), status);
   };
   const under: Block = { weeks, levers: [{ modality: "strength", lever: "Top sets of the squat rise." }], lifts: ["back-squat-high-bar"] };
+
+  it("reviews an accepted block through multiple rebases and gives its dated decision to the next layout without changing accepted weeks", async () => {
+    const intent = { purpose: "Preserve pressing strength", stimulus: "Repeat bench sets", expectedResponse: "Repeat the same reps", criteria: "Reconsider the stimulus when reps fall" };
+    const context = await setup({ reply: async () => result(withBlock({ ...levers, intent })) });
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    const id = String(proposals(context.tables)[0]!.id);
+    await context.replies.decide(id, "approved");
+    const original = structuredClone(itemOf(context.tables));
+    expect(original.block).toMatchObject({ intent });
+    for (const [i, week] of weeks.entries()) {
+      const asOf = addDaysToYmd(week.weekStart, 6);
+      const readExport = async () => ({ ok: true as const, payload: syntheticExport({ asOf, benchPbOn: weeks.at(-1)!.weekStart }) });
+      const records: BlockRecord[] = [];
+      const outcome = await writeNoteRequest({
+        ...context.deps, readExport, proposing: { replies: context.replies, day: String },
+        ask: async (_, call) => {
+          const record: BlockRecord = JSON.parse(call.prepared.body).brief.training.weekly.block;
+          records.push(record);
+          const refs = Object.keys(record.observations).filter((key) => record.observations[key]!.lift === "bench-press-flat");
+          const fewer = record.observations[refs.at(-1)!]!.reps! < record.observations[refs[0]!]!.reps!;
+          return result(JSON.stringify({ summary: "Bench work reviewed.", questions: [], blockReview: {
+            assessment: fewer ? "Fewer reps with more weight." : "The reps held.", action: fewer ? "replace" : "continue",
+            next: fewer ? "Return to lighter sets for comparison." : "Repeat the sets.", refs,
+          } }));
+        },
+      });
+      expect(outcome.body).toEqual({ kind: "written" });
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({ intent, complete: i === weeks.length - 1, from: WEEK, through: asOf });
+      expect(records[0]!.weeks.map((row) => row.weekStart)).toEqual(weeks.slice(0, i + 1).map((row) => row.weekStart));
+      const review = (await context.store.notes(1))[0]!.note.blockReview!;
+      expect(review.action).toBe(i === weeks.length - 1 ? "replace" : "continue");
+      expect(review.evidence.map((row) => row.date)).toEqual(weeks.slice(0, i + 1).map((row) => row.weekStart));
+      if (review.complete) expect(review.evidence.at(-1)).toMatchObject({ kg: 95, reps: 3, basis: "measured" });
+      expect((await weekLayoutRequest({ ...context.deps, readExport, scheduled: true })).body.kind).toBe("made");
+      const next = context.briefOf(i + 1).training.week;
+      expect(next.conversation).toMatchObject({ blockReview: review });
+      if (!review.complete) {
+        expect(next.block).toMatchObject({ intent, week: i + 2 });
+        await context.replies.decide(String(proposals(context.tables).at(-1)!.id), "approved");
+      } else expect(next).not.toHaveProperty("block");
+    }
+    expect(itemOf(context.tables)).toEqual(original);
+  });
 
   it("has weeks the season gives it, to begin with: the season goes on for more than a week from the one laid out", () => {
     expect(weeks.length).toBeGreaterThanOrEqual(2);
