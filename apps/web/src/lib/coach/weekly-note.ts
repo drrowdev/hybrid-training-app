@@ -17,7 +17,7 @@ import { SWIM_PROMPT } from "./swim-facts";
 import { MODALITIES } from "./progression-eval";
 import type { WeekRead } from "./week-read";
 import { KIND_WORD } from "./week-words";
-import { z } from "zod";
+import { figures, liftFigures, performanceFigures, renderer, swimFigures, type Figure as NoteFigure, type Evidence } from "./figure";
 
 /**
  * The note the coach writes to the athlete when a week has gone by: what they did against the roadmap, what the weeks ahead now are, and what it would
@@ -57,7 +57,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const health = isRow(brief?.health) && isRow(brief.health.progress) ? brief.health.progress : {};
   const system = [
     WEEKLY_NOTE_SYSTEM,
-    weekly.figures && 'For weekly totals, sport minutes, percentage comparisons, four-week ratio and days to an event, insert the matching {{key}} from brief.training.weekly.figures in your text instead of writing the numbers. Each token expands to its entire phrase, including units and comparison direction. Use only listed keys. Do not repeat the phrase or add units. Count expanded phrases toward the word limit. For other claims name the evidence in words. Never infer ability to finish from a target.',
+    (weekly.figures || [brief?.training, brief?.garmin, brief?.health].some((tier) => isRow(tier) && tier.figures)) && 'For weekly totals, sport minutes, comparisons, performance and event timing insert the matching {{key}} from brief.training.weekly.figures or the other figures tables. Each expands to a whole phrase including units and direction. Use only listed keys. Count expanded phrases toward the word limit. For other claims name the evidence in words. Never infer ability to finish from a target.',
     weekly.layout && LAYOUT_PROMPT,
     weekly.block && 'Compare weekly.block.intent with the stimulus delivered (weeks.did in minutes) and observed response, provisionally until complete. Add "blockReview":{"assessment":string,"action":"continue"|"extend"|"shorten"|"replace"|"unknown","next":string,"refs":string[]}. Cite up to eight observations by key; compare like efforts across dates, not volume as proof of adaptation. For missing weeks, noise or insufficient evidence use unknown and say what to check. Apply intent.criteria, explain the next stimulus and why in brief words without figures. Summarize the finding for the athlete. Put any proposed season change in change for approval; never assume it. At season end assess only, with action unknown.',
     weekly.progress && `brief.training.weekly.${PROGRESS_PROMPT}`,
@@ -116,6 +116,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const { before, head, lived } = input;
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
   const shownResponse = responseEvidence(input.progress);
+  const performance = performanceFigures(input.progress);
   const garminProgress = shownProgress.garmin || shownResponse.garmin ? { ...shownProgress.garmin, ...shownResponse.garmin } : undefined;
   const healthProgress = shownProgress.health || shownResponse.health ? { ...shownProgress.health, ...shownResponse.health } : undefined;
   const start = head.facts.start;
@@ -123,6 +124,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   return {
     kind: "weekly-note",
     training: {
+      ...figures(liftFigures(input.progress)),
       weekly: {
         today: lived.asOf,
         lived: livedForBrief(lived),
@@ -150,17 +152,12 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(input.runs ? { runs: { setElsewhere: true, ...(input.runs.source ? { by: input.runs.source } : {}), days: input.runs.days, told: input.runs.told } } : {}),
       },
     },
-    ...(garminProgress || input.recordEnds ? { garmin: { ...(garminProgress ? { progress: garminProgress } : {}), ...(input.recordEnds ? { endsOn: input.recordEnds, ...(input.lastTried ? { lastTried: input.lastTried } : {}) } : {}) } } : {}),
-    ...(healthProgress ? { health: { progress: healthProgress } } : {}),
+    ...(garminProgress || input.recordEnds ? { garmin: { ...figures([...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]), ...(garminProgress ? { progress: garminProgress } : {}), ...(input.recordEnds ? { endsOn: input.recordEnds, ...(input.lastTried ? { lastTried: input.lastTried } : {}) } : {}) } } : {}),
+    ...(healthProgress ? { health: { progress: healthProgress, ...figures(performance.health) } } : {}),
   };
 }
 
-const noteFigure = z.object({
-  metric: z.string(), unit: z.enum(["min", "%", "ratio", "days"]), period: z.string(),
-  basis: z.enum(["measured", "derived"]), premise: z.string(), value: z.number().finite(), phrase: z.string().min(1),
-});
-type NoteFigure = z.infer<typeof noteFigure>;
-export type NoteEvidence = NoteFigure & { field: string };
+export type NoteEvidence = Evidence;
 export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; evidence?: NoteEvidence[]; blockReview?: BlockReview };
 
 /** Only computed facts can be referenced. Never resolve arbitrary paths in the athlete's payload. */
@@ -247,7 +244,10 @@ export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: st
     if (typeof value === "number") { if (Number.isFinite(value)) addNumber(String(value), unit); }
     else if (typeof value === "string") numbers(value).forEach((entry) => { if (!entry.conflicting) addNumber(entry.value, entry.unit ?? unit); });
     else if (Array.isArray(value)) value.forEach((entry) => collect(entry, key));
-    else if (isRow(value)) Object.entries(value).forEach(([name, entry]) => collect(entry, name));
+    else if (isRow(value)) Object.entries(value).forEach(([name, entry]) => {
+      // An index in a reference name is not an observed quantity.
+      if (name !== "metric" || !("phrase" in value)) collect(entry, name);
+    });
   };
   let parsed: unknown;
   try { parsed = JSON.parse(payload); } catch { parsed = payload; }
@@ -272,24 +272,13 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
   if (raw["change"] !== null && raw["change"] !== undefined && typeof raw["change"] !== "string") errors.push("The change is neither text nor null.");
   if (errors.length > 0) return { errors };
   const textOf = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
-  const weekly = isRow(brief?.training) ? brief.training.weekly : undefined;
-  const figures = isRow(weekly) && isRow(weekly.figures) ? weekly.figures : {};
-  const evidence: NoteEvidence[] = [];
-  const render = (text: string, field: string) => text.replace(/\{\{([^{}]+)\}\}/g, (_, key: string) => {
-    const figure = noteFigure.safeParse(Object.hasOwn(figures, key) ? figures[key] : undefined);
-    if (!figure.success || figure.data.metric !== key) {
-      errors.push("Unknown weekly figure.");
-      return "";
-    }
-    evidence.push({ ...figure.data, field });
-    return figure.data.phrase;
-  });
+  const { render, evidence, errors: invalid } = renderer(brief);
   const optional = (field: string) => {
     const text = textOf(raw[field]);
     return text ? render(text, field) : null;
   };
   const note = { summary: render((raw["summary"] as string).trim(), "summary"), questions: (raw["questions"] as string[]).map((q, i) => render(q, `questions.${i}`)), suggestion: optional("suggestion"), change: optional("change") };
-  if (Object.values(note).flat().some((text) => text && /\{\{|\}\}/.test(text))) errors.push("Malformed weekly figure.");
+  const weekly = isRow(brief?.training) ? brief.training.weekly : undefined;
   const blockReview = isRow(weekly) && weekly.block ? readBlockReview(raw.blockReview, weekly.block) : undefined;
-  return errors.length ? { errors } : { note: { ...note, ...(evidence.length ? { evidence } : {}), ...(blockReview ? { blockReview } : {}) } };
+  return invalid.length ? { errors: invalid } : { note: { ...note, ...(evidence.length ? { evidence } : {}), ...(blockReview ? { blockReview } : {}) } };
 }

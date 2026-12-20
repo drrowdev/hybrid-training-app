@@ -395,7 +395,7 @@ describe("a change the coach proposes in its note", () => {
     let plan: (call: { system: string }, providerDeps: Parameters<NonNullable<NoteRequestDeps["ask"]>>[2]) => Promise<ReturnType<typeof result>> = async () => result(candidateJson, 0.1);
     const ask: NonNullable<NoteRequestDeps["ask"]> = async (config, call, providerDeps) => {
       calls.push({ system: call.system, config: { maxOutputTokens: config.maxOutputTokens, timeoutMs: config.timeoutMs, deployment: config.deployment, ...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}) }, body: call.prepared.body });
-      if (call.system === REVISION_READER_SYSTEM) return result(JSON.stringify({ changes: [{ what: "The first week: strength is cut by half", arguedBy: "neither", restsOn: "", why: "" }], account: { matches: true, mismatches: [] } }), 0.2);
+      if (call.system === REVISION_READER_SYSTEM) return result(JSON.stringify({ changes: [{ refs: ["w0"], what: "Less strength work", arguedBy: "neither", restsOn: "", why: "The request concerns riding." }], account: { matches: true, mismatches: [] } }), 0.2);
       return call.system === ROADMAP_SYSTEM ? plan(call, providerDeps) : result(options.note?.(JSON.parse(call.prepared.body).brief.training.weekly.block) ?? noteJson(change));
     };
     const deps: NoteRequestDeps = { store, readExport: async () => ({ ok: true as const, payload: SUNDAY }), env, ask, ...(options.proposing === false ? {} : { proposing: { replies, day: (ymd: string) => `d:${ymd.slice(5)}` } }) };
@@ -471,7 +471,7 @@ describe("a change the coach proposes in its note", () => {
     expect(on.calls[2]!.config).toMatchObject({ deployment: "gpt-6-3-astra", maxOutputTokens: 8_000, maxRetries: 0 });
     expect(on.calls[2]!.config.timeoutMs).toBeLessThanOrEqual(120_000);
     const [row] = on.tables["coach_proposals"]!;
-    expect((row!["items"] as { preview: { lines: unknown[] } }[])[0]!.preview.lines).toContainEqual({ tone: "warn", text: expect.stringContaining("strength is cut by half") });
+    expect((row!["items"] as { preview: { lines: unknown[] } }[])[0]!.preview.lines).toContainEqual({ tone: "warn", text: expect.stringContaining("Less strength work") });
     for (const flag of [undefined, "0", "true", ""]) {
       const off = await setup();
       await writeNoteRequest({ ...off.deps, env: { ...env, ...(flag !== undefined ? { COACH_REVIEW: flag } : {}) } });

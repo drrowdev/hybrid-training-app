@@ -1,7 +1,6 @@
 import { prepareModelPayload, type ModelInput } from "./outbound";
 import type { CoachResult } from "./provider";
-import { parseRevisionReading, readingOutcome, REVISION_READER_SYSTEM, REVISION_READER_TASK, revisionReaderBrief, weekChanges, type RevisionReaderInput } from "./revision-reader";
-import { numbersNotGiven } from "./weekly-note";
+import { parseRevisionReading, readingOutcome, REVISION_READER_SYSTEM, REVISION_READER_TASK, revisionReaderBrief, type RevisionReaderInput } from "./revision-reader";
 import type { Ask } from "./week-run";
 
 /** The longest a line of the reader's is kept, so that one that runs on is not shown whole. */
@@ -29,24 +28,20 @@ function unavailable(reason: string, costUsd: number): Review {
  */
 export async function reviewRevision(input: { ask: Ask; today: string; base: Omit<ModelInput, "brief">; reading: RevisionReaderInput; weeksChanged: number; consent: { granted: boolean; garmin?: boolean } }): Promise<Review> {
   let result: CoachResult;
+  let prepared;
   try {
-    const prepared = prepareModelPayload({ ...input.base, brief: revisionReaderBrief(input.reading) }, input.consent);
+    prepared = prepareModelPayload({ ...input.base, brief: revisionReaderBrief(input.reading) }, input.consent);
     result = await input.ask({ system: REVISION_READER_SYSTEM, task: REVISION_READER_TASK, prepared, day: input.today });
   } catch {
     return unavailable("request", 0);
   }
-  const read = parseRevisionReading(result.text);
+  const read = parseRevisionReading(result.text, prepared.payload.brief);
   if (!("reading" in read)) return unavailable("invalid", result.costUsd);
-  const outcome = readingOutcome(read.reading, input.weeksChanged);
-  if (outcome.unread || (!outcome.accountHolds && !read.reading.account.mismatches.length)) return unavailable("incomplete", result.costUsd);
-  const said = [
+  const outcome = readingOutcome(read.reading, input.weeksChanged + (input.reading.direction?.length ?? 0));
+  const lines = [
     ...outcome.unargued.map((change) => `Check the reason for this change: ${change.what.trim()}`),
     ...(outcome.accountHolds ? [] : read.reading.account.mismatches.map((mismatch) => `Check the plan against the explanation: ${mismatch.trim()}`)),
-  ];
-  // Neither model's own words, nor unrelated figures elsewhere in the record, establish what changed.
-  const { before, after, facts } = input.reading;
-  const changes = JSON.stringify(weekChanges(before, after, facts.start));
-  const lines = said.filter((line) => numbersNotGiven({ summary: line, questions: [], suggestion: null }, changes).length === 0).map(cut);
-  if (lines.length !== said.length) lines.push(...unavailable("unsupported", result.costUsd).lines);
+  ].map(cut);
+  if (outcome.unread) lines.push(...unavailable("incomplete", result.costUsd).lines);
   return { lines, costUsd: result.costUsd };
 }

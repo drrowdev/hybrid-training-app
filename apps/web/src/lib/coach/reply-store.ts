@@ -18,6 +18,7 @@ import type { SeasonProposal } from "./season-proposal";
 import { phasesOf, sayingsOf } from "./season-state";
 import type { Tell } from "./tell";
 import { parseTells } from "./tell-interpret";
+import { storedEvidence, type Evidence } from "./figure";
 import { isSealed, readUndoPlan, sealOf, type UndoPlan } from "./undo";
 import type { SwimForm, SwimNotes, SwimSetupFact, StoredSwimPreview } from "./swim-choice";
 import { acceptedLayoutOf, layoutOf, type WeekLayout, type WeekScheduling } from "./week-layout";
@@ -89,6 +90,7 @@ export type StoredSwimPlan = {
   /** What the preview is, apart from the module's own ids: a plan that has become another is not the one they were shown. */
   digest: string;
   reasons: string[];
+  evidence?: Evidence[];
   /** Figures in the reasons that were in neither what the coach was given nor the plan. */
   unmatched: string[];
   notes: SwimNotes;
@@ -116,7 +118,7 @@ const WEEK_WRITE_TOPIC = "week-scheduling";
 
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
 /** What the coach said back to the athlete's words, in its own voice. */
-export type StoredSays = { id: string; statementId: string; recordedAt: string; text: string; /** The numbers in it that are nowhere in what the coach was given. */ unmatched?: string[] };
+export type StoredSays = { id: string; statementId: string; recordedAt: string; text: string; evidence?: Evidence[]; /** The numbers in it that are nowhere in what the coach was given. */ unmatched?: string[] };
 /** What the athlete said a little while ago and what the coach asked them and answered after it. */
 export type StoredEarlier = { said: string; at: string; asked: string[]; answered?: string };
 
@@ -180,6 +182,7 @@ export type KeptReply = {
   form?: true;
   /** What the coach answered, when they asked it something. */
   says?: string;
+  evidence?: Evidence[];
   /** The numbers in that answer that are nowhere in what the coach was given, as `numbersNotGiven` lists them. */
   saysUnmatched?: string[];
 } & (
@@ -238,8 +241,9 @@ function redrawOf(value: unknown): Redraw | null {
   const kept = value["candidate"];
   const phases = phasesOf(kept["phases"]);
   if (!phases || phases.length === 0) return null;
+  const evidence = storedEvidence.safeParse(kept.evidence);
   return {
-    candidate: { id: text(kept["id"]) ?? "model", phases, ...(Array.isArray(kept["doses"]) ? { doses: kept["doses"] as EventDose[] } : {}), assumptions: sayingsOf(kept["assumptions"]), tradeoffs: sayingsOf(kept["tradeoffs"]) },
+    candidate: { id: text(kept["id"]) ?? "model", phases, ...(evidence.success ? { evidence: evidence.data } : {}), ...(Array.isArray(kept["doses"]) ? { doses: kept["doses"] as EventDose[] } : {}), assumptions: sayingsOf(kept["assumptions"]), tradeoffs: sayingsOf(kept["tradeoffs"]) },
     because: becauseOf(value["because"]),
     ...(text(value["digest"]) ? { digest: text(value["digest"])! } : {}),
   };
@@ -336,9 +340,11 @@ export function parseSwimProposal(row: unknown): StoredSwimProposal | null {
       ? [{ weekStart: entry["weekStart"], targetMetres: entry["targetMetres"], proposedMetres: entry["proposedMetres"] }]
       : [],
   ) : [];
+  const evidence = storedEvidence.safeParse(plan.evidence);
   return {
     ...base, ask: [],
     plan: {
+      ...(evidence.success ? { evidence: evidence.data } : {}),
       form: plan["form"] as SwimForm, start: plan["start"], weekdays, sessionMinutes: plan["sessionMinutes"], weeks: plan["weeks"], goal: plan["goal"],
       setup: Array.isArray(plan["setup"]) ? (plan["setup"] as SwimSetupFact[]) : [], preview: plan["preview"] as unknown as StoredSwimPreview, digest: plan["digest"],
       reasons: strings(plan["reasons"]), unmatched: strings(plan["unmatched"]), notes: { absentDates: strings(notes["absentDates"]), firstWeek, roadmapSwimTargetShortfalls, repeats: notes["repeats"] === true }, smaller, generator: plan["generator"],
@@ -604,7 +610,8 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         const statementId = text(row["data"]["statementId"]);
         const said = text(row["data"]["text"]);
         const unmatched = Array.isArray(row["data"]["unmatched"]) ? row["data"]["unmatched"].filter((entry): entry is string => typeof entry === "string") : [];
-        return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said, ...(unmatched.length > 0 ? { unmatched } : {}) }] : [];
+        const evidence = storedEvidence.safeParse(row.data.evidence);
+        return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said, ...(evidence.success ? { evidence: evidence.data } : {}), ...(unmatched.length > 0 ? { unmatched } : {}) }] : [];
       });
     },
 
@@ -900,7 +907,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : Object.keys(followUp).length ? { followUp } : {}) }, statementId);
       if (said.error) return fail("conversation");
       if (reply.says) {
-        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says, ...(reply.saysUnmatched && reply.saysUnmatched.length > 0 ? { unmatched: reply.saysUnmatched } : {}) });
+        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says, ...(reply.evidence ? { evidence: reply.evidence } : {}), ...(reply.saysUnmatched && reply.saysUnmatched.length > 0 ? { unmatched: reply.saysUnmatched } : {}) });
         if (answered.error) return fail("conversation");
       }
       let proposalId: string | null = null;

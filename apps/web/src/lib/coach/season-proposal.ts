@@ -81,7 +81,7 @@ function newFindings(head: Revision, now: Revision): string[] {
 }
 
 /** Show the direction of a phase even when its weeks are still provisional or the minutes do not change. */
-function phaseChanges(head: Revision, now: Revision): string[] {
+export function phaseChanges(head: Revision, now: Revision): string[] {
   const previous = phasesFrom(head.intents, head.facts.start);
   return now.intents.flatMap((phase) => {
     const old = previous.find((entry) => entry.from === phase.from && entry.until === phase.until);
@@ -199,7 +199,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
   const { costUsd } = result;
-  const read = parseCandidateReply(result.text);
+  const read = parseCandidateReply(result.text, prepared.payload.brief);
   if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
   if (read.candidate.phases.length === 0) return { status: "none", costUsd };
   const written = overwritePhases(phasesFrom(head.intents, head.facts.start), read.candidate.phases);

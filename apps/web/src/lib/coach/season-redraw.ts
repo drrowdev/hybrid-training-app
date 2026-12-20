@@ -103,7 +103,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
   const { costUsd } = result;
-  const read = parseCandidateReply(result.text);
+  const read = parseCandidateReply(result.text, prepared.payload.brief);
   if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
   // A well-shaped answer is not always a season: what cannot be read as phases is an answer that was not read, and is paid for as one.
   const phases = phasesOf(read.candidate.phases);

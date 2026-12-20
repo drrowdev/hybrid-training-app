@@ -1,0 +1,117 @@
+import { z } from "zod";
+import type { SpecialistBrief } from "./outbound";
+import type { ModalityProgress } from "./modality-progress";
+import type { ModalityMinutes } from "./progression-eval";
+import type { recentCardioForReply } from "./recent-cardio";
+import { KIND_WORD, minutesText } from "./week-words";
+
+const figure = z.object({
+  metric: z.string().min(1), value: z.number().finite(), unit: z.enum(["min", "%", "ratio", "days", "kg", "m", "seconds", "watts"]),
+  period: z.string().min(1), basis: z.enum(["measured", "derived", "stated"]), premise: z.string().min(1), phrase: z.string().min(1).max(240),
+});
+export type Figure = z.infer<typeof figure>;
+export type Evidence = Figure & { field: string };
+const MAX_REFERENCES = 24;
+export const storedEvidence = z.array(figure.extend({ field: z.string().min(1) })).max(MAX_REFERENCES);
+
+export function plannedFigures(weeks: readonly { weekStart: string; minutes: Partial<ModalityMinutes> }[]) {
+  return weeks.slice(0, 2).flatMap(({ weekStart, minutes }, index) =>
+    Object.entries(KIND_WORD).flatMap(([key, sport]): Figure[] => {
+      const value = minutes[key as keyof ModalityMinutes];
+      return value && value > 0 ? [{
+        metric: `${key}Plan${index}`, value, unit: "min", period: weekStart, basis: "derived", premise: `accepted ${sport} week`,
+        phrase: `${minutesText(value)} of ${sport} planned for the week of ${weekStart}`,
+      }] : [];
+    }));
+}
+
+export function liftFigures(progress?: ModalityProgress | null): Figure[] {
+  return (progress?.lifts ?? []).slice(0, 6).flatMap(({ best, slug, frame }, i) => best ? [{
+    metric: `liftEstimate${i}`, value: best.e1rmKg, unit: "kg", period: best.weekStart, basis: "derived",
+    premise: `${slug}: ${best.set.kg} kg for ${best.set.reps} reps (${frame})`,
+    phrase: `an estimated ${best.e1rmKg} kg${frame === "bodyweight-plus" ? " including body weight" : ""} for ${slug.replaceAll("-", " ")} the week of ${best.weekStart}`,
+  }] : []);
+}
+
+export function performanceFigures(progress?: ModalityProgress | null) {
+  const response = progress?.response;
+  const windows = response?.windows;
+  const garmin: Figure[] = [];
+  const health: Figure[] = [];
+  if (windows && response) {
+    for (const { modality, changePct, reading, measure } of response.efficiency) {
+      if (changePct == null || (reading !== "rising" && reading !== "falling")) continue;
+      health.push({
+        metric: `${modality}Efficiency`, value: changePct, unit: "%", period: windows.recent, basis: "derived",
+        premise: `median ${measure} vs ${windows.before}`,
+        phrase: `${KIND_WORD[modality]} efficiency ${Math.abs(changePct)}% ${changePct < 0 ? "below" : "above"} the earlier median (${windows.recent} vs ${windows.before})`,
+      });
+    }
+    response.bestEfforts.forEach((effort, i) => {
+      for (const window of ["recent", "before"] as const) {
+        const value = effort[window];
+        if (value == null) continue;
+        garmin.push({
+          metric: `${window}Best${i}`, value, unit: effort.unit, period: windows[window], basis: "measured",
+          premise: `${effort.modality}: ${effort.effort} in watch record`,
+          phrase: `${effort.effort} of ${value} ${effort.unit} (${windows[window]})`,
+        });
+      }
+    });
+  }
+  return { garmin, health };
+}
+
+export function swimFigures(weeks: readonly { weekStart: string; swims: number; metres: number }[] = []): Figure[] {
+  return weeks.filter((week) => week.swims > 0 && week.metres > 0).slice(-3).map(({ weekStart, metres }, i) => ({
+    metric: `swimDistance${i}`, value: metres, unit: "m", period: weekStart, basis: "measured", premise: "watch swims, weekly total",
+    phrase: `${metres} m swum in the week of ${weekStart}`,
+  }));
+}
+
+export function distanceFigures(workouts: ReturnType<typeof recentCardioForReply>["training"]["sessions"], source: "app" | "watch"): Figure[] {
+  return workouts.slice(0, 6).flatMap(({ date, modality, scope, distanceM, loggedDistanceM }, i) => {
+    const value = distanceM ?? loggedDistanceM;
+    if (!value || value <= 0) return [];
+    const sport = modality === "row" ? "rowing" : KIND_WORD[modality];
+    const record = source === "app" || distanceM == null ? "training log" : "watch";
+    return [{
+      metric: `${source}Distance${i}`, value, unit: "m", period: date, basis: "measured",
+      premise: `${record}: ${sport} ${scope ?? "session"}`, phrase: `${value} m of ${sport}${scope ? " within a mixed workout" : ""} on ${date} in your ${record}`,
+    }];
+  });
+}
+
+export function figures(entries: Figure[]) {
+  const available = entries.filter((entry) => figure.safeParse(entry).success).slice(0, MAX_REFERENCES);
+  return available.length ? { figures: Object.fromEntries(available.map((entry) => [entry.metric, entry])) } : {};
+}
+
+export const figurePrompt = (fields: string) =>
+  `In ${fields}, use {{key}} for figures listed in the brief's figures tables. Each expands to a whole phrase. Never add units, direction or citations. Name the basis and premise of other claims. Targets don't prove ability.`;
+
+const row = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+
+/** Resolve only application-built entries in the exact consent-filtered brief sent to this writer. */
+export function renderer(brief?: SpecialistBrief) {
+  const training = brief?.training;
+  const tables = [training, brief?.garmin, brief?.health, row(training) ? training.weekly : null]
+    .flatMap((tier) => row(tier) && row(tier.figures) ? [tier.figures] : []);
+  const evidence: Evidence[] = [];
+  const errors: string[] = [];
+  function render(text: string, field: string, limit = Infinity) {
+    const expanded = text.replace(/\{\{([a-zA-Z][a-zA-Z0-9]*)\}\}/g, (_, key: string) => {
+      const entries = tables.filter((table) => Object.hasOwn(table, key));
+      const parsed = figure.safeParse(entries.length === 1 ? entries[0]![key] : undefined);
+      if (!parsed.success || parsed.data.metric !== key || evidence.length >= MAX_REFERENCES) {
+        errors.push("Invalid figure reference.");
+        return "";
+      }
+      evidence.push({ ...parsed.data, field });
+      return parsed.data.phrase;
+    });
+    if (/[{}]/.test(expanded) || (expanded !== text && expanded.length > limit)) errors.push("Invalid figure phrase.");
+    return expanded;
+  }
+  return { render, errors, evidence };
+}
