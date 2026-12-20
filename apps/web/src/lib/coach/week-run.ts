@@ -124,7 +124,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
   } catch (error) {
     return { status: "failed", reason: "model", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
-  const read = parseWeeklyNote(result.text);
+  const read = parseWeeklyNote(result.text, prepared.payload.brief);
   if (!("note" in read)) return { status: "failed", reason: "not_read", code: "not_read", costUsd: result.costUsd };
 
   const ahead: NoteWeek[] = Array.from({ length: NOTE_WEEKS }, (_, index) => addDaysToYmd(athlete.start, index * 7)).flatMap((weekStart) => {
@@ -144,6 +144,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     ...(input.record ? { recordEnds: input.record.endsOn } : {}),
     ...(lastWeek ? { last: { weekStart: lastWeek.weekStart, rows: MODALITIES.map((modality) => ({ modality, did: lastWeek.lived[modality], planned: lastWeek.planned[modality] })) } } : {}),
     ahead, ...(warnings.length ? { warnings } : {}),
+    ...(read.note.evidence ? { evidence: read.note.evidence } : {}),
     summary: read.note.summary, questions: read.note.questions, suggestion: closing ? null : read.note.suggestion, ...(!closing && read.note.change ? { change: read.note.change } : {}),
     numbersNotGiven: numbersNotGiven(read.note, withoutCoachsWords(prepared.body)),
   };

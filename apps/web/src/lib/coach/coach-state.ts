@@ -32,6 +32,7 @@ export type NoteLastWeek = { weekStart: string; rows: { modality: string; did: n
 
 /** What a finished run keeps: the note, what it was written against, and the numbers in it that the coach was not given, which are for the athlete to look at and not a verdict. */
 export type StoredNote = {
+  evidence?: import("./weekly-note").NoteEvidence[];
   /** The athlete's own day the note is as of. */
   asOf: string;
   /** The revision the roadmap was at before this week was carried forward, and the one it is now. */

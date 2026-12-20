@@ -14,6 +14,8 @@ import { RESPONSE_PROMPT, responseForBrief } from "./response-facts";
 import { SWIM_PROMPT } from "./swim-facts";
 import { MODALITIES } from "./progression-eval";
 import type { WeekRead } from "./week-read";
+import { KIND_WORD } from "./week-words";
+import { z } from "zod";
 
 /**
  * The note the coach writes to the athlete when a week has gone by: what they did against the roadmap, what the weeks ahead now are, and what it would
@@ -53,6 +55,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const health = isRow(brief?.health) && isRow(brief.health.progress) ? brief.health.progress : {};
   const system = [
     WEEKLY_NOTE_SYSTEM,
+    weekly.figures && 'For weekly totals, sport minutes, percentage comparisons, four-week ratio and days to an event, insert the matching {{key}} from brief.training.weekly.figures in your text instead of writing the numbers. Each token expands to its entire phrase, including units and comparison direction. Use only listed keys. Do not repeat the phrase or add units. Count expanded phrases toward the word limit. For other claims name the evidence in words. Never infer ability to finish from a target.',
     weekly.layout && LAYOUT_PROMPT,
     weekly.progress && `brief.training.weekly.${PROGRESS_PROMPT}`,
     health.watchEffort && WATCH_EFFORT_PROMPT,
@@ -119,7 +122,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         today: lived.asOf,
         lived: livedForBrief(lived),
         ...(input.ahead ? { aheadOfPlan: { weeks: input.ahead.weeks, since: input.ahead.since, modalities: input.ahead.modalities, basis: "measured", rule: `each week above the plan by at least ${Math.round(AHEAD_SHARE * 100)}% and ${AHEAD_MIN_MINUTES} minutes, in ${AHEAD_WEEKS} building weeks in a row: a convention with no source` } } : {}),
-        ...(input.read ? { read: input.read } : {}),
+        ...(input.read ? { read: input.read, figures: noteFigures(input.read) } : {}),
         ...(head.facts.returning ? { interruption: interruptionForBrief(head.facts.returning) } : {}),
         ...(input.layout ? { layout: input.layout } : {}),
         ...(input.answered && input.answered.length > 0 ? { answeredChanges: input.answered } : {}),
@@ -146,7 +149,46 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   };
 }
 
-export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null };
+const noteFigure = z.object({
+  metric: z.string(), unit: z.enum(["min", "%", "ratio", "days"]), period: z.string(),
+  basis: z.enum(["measured", "derived"]), premise: z.string(), value: z.number().finite(), phrase: z.string().min(1),
+});
+type NoteFigure = z.infer<typeof noteFigure>;
+export type NoteEvidence = NoteFigure & { field: string };
+export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; evidence?: NoteEvidence[] };
+
+/** Only computed facts can be referenced. Never resolve arbitrary paths in the athlete's payload. */
+function noteFigures(read: WeekRead): Record<string, NoteFigure> {
+  const figures: Record<string, NoteFigure> = {};
+  const { load, weekStart, nextWeek } = read;
+  const add = (metric: string, value: number | null, unit: NoteFigure["unit"], period: string, basis: NoteFigure["basis"], premise: string, phrase: string) => {
+    if (typeof value === "number" && Number.isFinite(value)) figures[metric] = { metric, value, unit, period, basis, premise, phrase };
+  };
+  const minutes = (n: number) => `${n} minute${n === 1 ? "" : "s"}`;
+  const comparison = (n: number, reference: string) => n === 0 ? `level with ${reference}` : `${Math.abs(n)}% ${n > 0 ? "above" : "below"} ${reference}`;
+  add("logged", load.did, "min", weekStart, "measured", "training record", `${minutes(load.did)} logged`);
+  add("planned", load.planned, "min", weekStart, "derived", "accepted week", `${minutes(load.planned)} planned`);
+  if (load.vsPlanPct != null) add("vsPlan", load.vsPlanPct, "%", weekStart, "derived", `${load.did} vs ${load.planned} min`, comparison(load.vsPlanPct, "plan"));
+  if (load.vsFourWeeks) {
+    const { ratio, mean } = load.vsFourWeeks;
+    add("fourWeeks", ratio, "ratio", weekStart, "derived", `${load.did} min vs four-week mean ${mean} min ending this week`, `${ratio === 1 ? "1.0" : ratio} times your four-week average`);
+  }
+  if (nextWeek) {
+    const { total, before, vsWeekGoneByPct, weekStart: next } = nextWeek;
+    add("next", total, "min", next, "derived", "current plan", `${minutes(total)} planned for next week`);
+    if (before != null) add("previousTarget", before, "min", next, "derived", "previous plan", `the previous target of ${minutes(before)}`);
+    if (vsWeekGoneByPct != null) add("nextVsLogged", vsWeekGoneByPct, "%", next, "derived", `${total} min vs ${load.did} min logged ${weekStart}`, comparison(vsWeekGoneByPct, "this week’s logged time"));
+  }
+  for (const { modality, did, planned } of read.modalities ?? []) {
+    const sport = KIND_WORD[modality];
+    add(`${modality}Logged`, did, "min", weekStart, "measured", `${sport} record`, `${minutes(did)} of ${sport} logged`);
+    add(`${modality}Planned`, planned, "min", weekStart, "derived", `accepted ${sport} plan`, `${minutes(planned)} of ${sport} planned`);
+  }
+  read.events?.forEach(({ date, daysAway, soon }, i) => {
+    if (soon) add(`event${i}`, daysAway, "days", date, "derived", `event on ${date}`, daysAway === 0 ? "today" : `${daysAway} day${daysAway === 1 ? "" : "s"} away`);
+  });
+  return figures;
+}
 
 const isRow = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -159,7 +201,7 @@ const UNIT_OF_KEY = (key: string): Unit | undefined => {
 };
 /** Dates are left out of a count of numbers: the day of a date is not a measure, and a payload full of dates would match any day a note cites as a kilo. */
 const withoutDates = (text: string) =>
-  text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ").replace(/\b\d{2}-\d{2}\b/g, " ").replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})[a-z]*\\b|\\b(?:${MONTHS})[a-z]*\\s+\\d{1,2}\\b`, "gi"), " ");
+  text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ").replace(/\b\d{2}-\d{2}\b/g, " ").replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})[a-z]*\\b|\\b(?:${MONTHS})[a-z]*\\.?\\s+\\d{1,2}\\b`, "gi"), " ");
 
 // Only immediate comparisons imply a sign. "Fell to 40%" is a level, not a fall of 40%.
 function percentDirection(before: string, after: string): number {
@@ -210,7 +252,7 @@ export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: st
 }
 
 /** The note as written; one that is not what was asked for is reported and not repaired. */
-export function parseWeeklyNote(reply: string): { note: WeeklyNote } | { errors: string[] } {
+export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note: WeeklyNote } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no note."] };
@@ -224,5 +266,23 @@ export function parseWeeklyNote(reply: string): { note: WeeklyNote } | { errors:
   if (raw["change"] !== null && raw["change"] !== undefined && typeof raw["change"] !== "string") errors.push("The change is neither text nor null.");
   if (errors.length > 0) return { errors };
   const textOf = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
-  return { note: { summary: (raw["summary"] as string).trim(), questions: raw["questions"] as string[], suggestion: textOf(raw["suggestion"]), change: textOf(raw["change"]) } };
+  const weekly = isRow(brief?.training) ? brief.training.weekly : undefined;
+  const figures = isRow(weekly) && isRow(weekly.figures) ? weekly.figures : {};
+  const evidence: NoteEvidence[] = [];
+  const render = (text: string, field: string) => text.replace(/\{\{([^{}]+)\}\}/g, (_, key: string) => {
+    const figure = noteFigure.safeParse(Object.hasOwn(figures, key) ? figures[key] : undefined);
+    if (!figure.success || figure.data.metric !== key) {
+      errors.push("Unknown weekly figure.");
+      return "";
+    }
+    evidence.push({ ...figure.data, field });
+    return figure.data.phrase;
+  });
+  const optional = (field: string) => {
+    const text = textOf(raw[field]);
+    return text ? render(text, field) : null;
+  };
+  const note = { summary: render((raw["summary"] as string).trim(), "summary"), questions: (raw["questions"] as string[]).map((q, i) => render(q, `questions.${i}`)), suggestion: optional("suggestion"), change: optional("change") };
+  if (Object.values(note).flat().some((text) => text && /\{\{|\}\}/.test(text))) errors.push("Malformed weekly figure.");
+  return errors.length ? { errors } : { note: { ...note, ...(evidence.length ? { evidence } : {}) } };
 }

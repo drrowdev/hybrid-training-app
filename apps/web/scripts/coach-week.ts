@@ -92,10 +92,10 @@ async function note(): Promise<void> {
   const result = await askCoach(args.includes("--routine") ? coachConfigForApp(process.env) : coachConfigFromEnv(process.env, "plan"), { ...weeklyNotePrompt(prepared.payload.brief), prepared, day: today }, { ledger: memoryLedger() });
   const folder = join(process.cwd(), ".cache", "coach-run");
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, `week-note-${today}.json`), result.text);
   console.log(`\nthe coach's note ($${result.costUsd.toFixed(2)}):`);
-  const read = parseWeeklyNote(result.text);
+  const read = parseWeeklyNote(result.text, prepared.payload.brief);
   if (!("note" in read)) { console.log(`  not read: ${read.errors.join("; ")}`); return; }
+  writeFileSync(join(folder, `week-note-${today}.json`), JSON.stringify(read.note));
   console.log(`  ${read.note.summary}`);
   for (const question of read.note.questions) console.log(`  ? ${question}`);
   if (read.note.suggestion) console.log(`  suggestion (advice, not a change): ${read.note.suggestion}`);

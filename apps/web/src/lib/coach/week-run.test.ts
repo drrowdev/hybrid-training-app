@@ -171,6 +171,25 @@ describe("the weekly note: the week is carried forward by the application and th
     expect(await week(SECOND, asking(JSON.stringify({ summary: 3 }), 0.2))).toMatchObject({ status: "failed", reason: "not_read", costUsd: 0.2 });
   });
 
+  it("renders measurements from the shared week and records their source, not a model-supplied value", async () => {
+    const result = await week(SECOND, asking(note({ summary: "{{logged}}; {{vsPlan}}.", evidence: [{ value: 999 }], suggestion: "Keep {{next}}." })));
+    if (result.status !== "done") throw new Error(result.status);
+    const logged = result.note.last!.rows.reduce((sum, row) => sum + row.did, 0);
+    expect(result.note.summary).toContain(`${logged} minutes`);
+    expect(result.note.evidence).toMatchObject([
+      { field: "summary", metric: "logged", period: result.note.last!.weekStart, value: logged, basis: "measured", unit: "min" },
+      { field: "summary", metric: "vsPlan", unit: "%", basis: "derived" },
+      { field: "suggestion", metric: "next", period: result.note.ahead[0]!.weekStart, value: result.note.ahead[0]!.total },
+    ]);
+    expect(result.note.numbersNotGiven).toEqual([]);
+  });
+
+  it("rejects unknown or malformed measurement references, counting the billed reply", async () => {
+    for (const summary of ["{{__proto__}}", "{{memory.0}}", "{{logged}"]) {
+      expect(await week(SECOND, asking(note({ summary })))).toMatchObject({ status: "failed", code: "not_read", costUsd: 0.3 });
+    }
+  });
+
   it("lists the numbers in the note that the coach was not given, for the athlete to look at", async () => {
     const result = await week(SECOND, asking(note({ summary: "You did 9876543 minutes of lifting." })));
     expect(result.status === "done" && result.note.numbersNotGiven).toEqual(["9876543"]);

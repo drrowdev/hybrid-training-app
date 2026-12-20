@@ -19,6 +19,24 @@ const lived: LivedAccount = {
 };
 
 describe("the weekly note", () => {
+  it.each([[60, -40, 67], [140, 40, -29]])("distinguishes the plan gap from next week's change after %i minutes", (did, gap, rise) => {
+    const read: WeekRead = {
+      weekStart: "2027-01-11", load: { did, planned: 100, vsPlanPct: gap, vsFourWeeks: null, vsLargerOfTwoBefore: null },
+      nextWeek: { weekStart: "2027-01-18", total: 100, before: 100, vsWeekGoneByPct: rise },
+      events: [], gaps: [], modalities: [], basis: { load: "", rise: "" },
+    };
+    const brief = weeklyNoteBrief({ before, head, lived, read });
+    const reply = JSON.stringify({ summary: "Jan. 31 is coming. You were {{vsPlan}}. Next week is {{nextVsLogged}}.", questions: [] });
+    const parsed = parseWeeklyNote(reply, brief);
+    if (!("note" in parsed)) throw new Error(parsed.errors.join("; "));
+    expect(parsed.note.evidence).toMatchObject([
+      { period: read.weekStart, metric: "vsPlan", value: gap, unit: "%" },
+      { period: read.nextWeek!.weekStart, metric: "nextVsLogged", value: rise, unit: "%" },
+    ]);
+    expect(parsed.note.summary).toContain(`${Math.abs(rise)}% ${rise < 0 ? "below" : "above"}`);
+    expect(numbersNotGiven(parsed.note, JSON.stringify(brief))).toEqual([]);
+    expect(parseWeeklyNote(reply.replace("{{vsPlan}}", "{{fourWeeks}}"), brief)).toHaveProperty("errors");
+  });
   const before = revision([week("2026-11-23", { strength: 70, bike: 60 }), week("2026-11-30", { strength: 80, bike: 70 })], "2026-11-16");
   const head = revision([week("2026-11-23", { strength: 70, bike: 0 }), week("2026-11-30", { strength: 65, bike: 45 }, "build"), week("2026-12-07", { strength: 90 }), week("2026-12-14", { strength: 95 }), week("2026-12-21", { strength: 50 })], "2026-11-23", {
     intents: [{ id: "p1", role: "build", from: "2026-11-23", until: "2026-12-13", objective: "Build.", targets: { strength: 90 }, basis: "assumed" }, { id: "p0", role: "return", from: "2026-11-09", until: "2026-11-22", objective: "Over.", targets: {}, basis: "assumed" }],
