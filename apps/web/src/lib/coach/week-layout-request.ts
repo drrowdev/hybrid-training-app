@@ -225,7 +225,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const history: HistorySession[] = sessions.map(({ day, modality, minutes }) => ({ day, modality, minutes }));
   const lastWeek = acceptedVsLived(live, addDaysToYmd(weekStart, -7), sessions, today, raw);
   const lastWeekLayout = acceptedLayoutOf(live, addDaysToYmd(weekStart, -7))?.layout;
-  const conversation = await conversationFor(deps.store, deps.replies, deps.timezone);
+  const conversation = await conversationFor(deps.store, deps.replies, deps.timezone, { planningWeek: weekStart });
   // What they did on the days gone by, with what each session held, for the card. The coach is given each session with its kind and minutes, the exercises and sets of a strength or HYROX session and the figures of a cardio session: without them it cannot tell what a day already covered.
   const doneSoFar = livedSoFar(sessions, weekStart, today, raw);
   const soFar = doneSoFar.map((entry) => ({ ...entry, sessions: entry.sessions.map(coachSessionOf) }));

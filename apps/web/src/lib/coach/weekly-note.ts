@@ -1,4 +1,5 @@
 import type { Revision } from "./accepted-roadmap";
+import { readBlockReview, type BlockRecord, type BlockReview } from "./block-review";
 import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
 import type { SyncTry } from "./garmin-health";
@@ -57,6 +58,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     WEEKLY_NOTE_SYSTEM,
     weekly.figures && 'For weekly totals, sport minutes, percentage comparisons, four-week ratio and days to an event, insert the matching {{key}} from brief.training.weekly.figures in your text instead of writing the numbers. Each token expands to its entire phrase, including units and comparison direction. Use only listed keys. Do not repeat the phrase or add units. Count expanded phrases toward the word limit. For other claims name the evidence in words. Never infer ability to finish from a target.',
     weekly.layout && LAYOUT_PROMPT,
+    weekly.block && 'Compare weekly.block.intent with the stimulus delivered (weeks.did in minutes) and observed response, provisionally until complete. Add "blockReview":{"assessment":string,"action":"continue"|"extend"|"shorten"|"replace"|"unknown","next":string,"refs":string[]}. Cite up to eight observations by key; compare like efforts across dates, not volume as proof of adaptation. For missing weeks, noise or insufficient evidence use unknown and say what to check. Apply intent.criteria, explain the next stimulus and why in brief words without figures. Summarize the finding for the athlete. Put any proposed season change in change for approval; never assume it. At season end assess only, with action unknown.',
     weekly.progress && `brief.training.weekly.${PROGRESS_PROMPT}`,
     health.watchEffort && WATCH_EFFORT_PROMPT,
     (health.efficiency || garmin.bestEfforts) && RESPONSE_PROMPT,
@@ -89,6 +91,7 @@ export type WeeklyNoteInput = {
   read?: WeekRead | null;
   /** The layout of that week the coach proposed and the athlete accepted, against what they did. Nothing when none was accepted. */
   layout?: LayoutVsLived | null;
+  block?: BlockRecord | null;
   /** The day the watch's record ends, when Garmin could not be reached: the weeks in `lived` are those it covers to their last day. */
   recordEnds?: string;
   /** The last time the app tried to reach Garmin, given with `recordEnds`. */
@@ -125,6 +128,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         ...(input.read ? { read: input.read, figures: noteFigures(input.read) } : {}),
         ...(head.facts.returning ? { interruption: interruptionForBrief(head.facts.returning) } : {}),
         ...(input.layout ? { layout: input.layout } : {}),
+        ...(input.block ? { block: input.block } : {}),
         ...(input.answered && input.answered.length > 0 ? { answeredChanges: input.answered } : {}),
         ...(input.conversation ? { conversation: input.conversation } : {}),
         ahead: ahead.map((week) => {
@@ -155,7 +159,7 @@ const noteFigure = z.object({
 });
 type NoteFigure = z.infer<typeof noteFigure>;
 export type NoteEvidence = NoteFigure & { field: string };
-export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; evidence?: NoteEvidence[] };
+export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; evidence?: NoteEvidence[]; blockReview?: BlockReview };
 
 /** Only computed facts can be referenced. Never resolve arbitrary paths in the athlete's payload. */
 function noteFigures(read: WeekRead): Record<string, NoteFigure> {
@@ -284,5 +288,6 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
   };
   const note = { summary: render((raw["summary"] as string).trim(), "summary"), questions: (raw["questions"] as string[]).map((q, i) => render(q, `questions.${i}`)), suggestion: optional("suggestion"), change: optional("change") };
   if (Object.values(note).flat().some((text) => text && /\{\{|\}\}/.test(text))) errors.push("Malformed weekly figure.");
-  return errors.length ? { errors } : { note: { ...note, ...(evidence.length ? { evidence } : {}) } };
+  const blockReview = isRow(weekly) && weekly.block ? readBlockReview(raw.blockReview, weekly.block) : undefined;
+  return errors.length ? { errors } : { note: { ...note, ...(evidence.length ? { evidence } : {}), ...(blockReview ? { blockReview } : {}) } };
 }
