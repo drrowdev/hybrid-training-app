@@ -67,7 +67,7 @@ export function reviseFromProposal(state: RoadmapState, proposal: Pick<SeasonPro
 /** Additional findings beside the rise warnings. */
 const MAX_FINDINGS = 4;
 
-/** Show new rises throughout the season, plus other findings about the immediate weeks. */
+/** The later weeks are provisional. Keep their findings in the revision audit. */
 function newFindings(head: Revision, now: Revision): string[] {
   const from = head.facts.start;
   const until = addDaysToYmd(from, NOTE_WEEKS * 7);
@@ -77,7 +77,7 @@ function newFindings(head: Revision, now: Revision): string[] {
   };
   // A dose left out is not a finding about the weeks; the doses a proposal carries are only those for events still to come, so none is.
   const other = now.warnings.filter((warning) => !isRiseWarning(warning) && !head.warnings.includes(warning) && !warning.startsWith("dose left out") && shown(warning));
-  return [...riseWarnings(now, { before: head }), ...other.slice(0, MAX_FINDINGS)];
+  return [...riseWarnings(now, { before: head, until }), ...other.slice(0, MAX_FINDINGS)];
 }
 
 /** Show the direction of a phase even when its weeks are still provisional or the minutes do not change. */

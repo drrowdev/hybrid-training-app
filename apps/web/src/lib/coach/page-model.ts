@@ -13,6 +13,7 @@ import type { FusedSource } from "./load-fusion";
 import { overviewOf, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
+import { routineLoadComparison } from "./season-state";
 import { WEEK_GONE_BY } from "./reply-text";
 import type { SeasonPageModel } from "./season-view";
 import { currentSwimDraft, usableLinkedSwim } from "./swim-plan";
@@ -85,6 +86,7 @@ const weekOf = (note: StoredNote): string => note.last?.weekStart ?? addDaysToYm
 export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: CoachLabels, dismissed: string | null, answered: ReadonlySet<string> = new Set(), proposed = false): NoteView {
   const { note } = run;
   const advice = proposed ? note.suggestion : note.change ?? note.suggestion;
+  const warnings = note.warnings?.filter((warning) => !routineLoadComparison(warning));
   const ahead: AheadWeekInput[] = note.ahead.map((week) => ({
     weekStart: week.weekStart,
     kind: isKind(week.kind) ? week.kind : "build",
@@ -95,12 +97,12 @@ export function noteViewOf(run: CoachRunView & { note: StoredNote }, labels: Coa
   return {
     eyebrow: `Week of ${labels.day(weekOf(note))}`,
     planUpdated: ahead.some((week) => week.was !== null && Math.round(week.was) !== Math.round(week.total)),
-    paragraphs: paragraphsOf(note.summary),
-    ...(note.warnings?.length ? { warnings: note.warnings.map((warning) => withDays(warning, labels.day)) } : {}),
+    paragraphs: paragraphsOf(withDays(note.summary, labels.day)),
+    ...(warnings?.length ? { warnings: warnings.map((warning) => withDays(warning, labels.day)) } : {}),
     last: note.last ? lastWeekView(note.last.rows.filter((row) => isModality(row.modality)).map((row) => ({ modality: row.modality as Modality, did: row.did, planned: row.planned }))) : null,
     ahead: aheadView(ahead, labels.day),
-    questions: note.questions.map((text, i) => ({ id: `q${i}`, text, answered: answered.has(`q${i}`) })),
-    suggestion: advice ? { text: advice, dismissed: dismissed === run.id } : null,
+    questions: note.questions.map((text, i) => ({ id: `q${i}`, text: withDays(text, labels.day), answered: answered.has(`q${i}`) })),
+    suggestion: advice ? { text: withDays(advice, labels.day), dismissed: dismissed === run.id } : null,
     unmatched: note.numbersNotGiven ?? [],
   };
 }
@@ -188,7 +190,7 @@ export const NOTE_OVERDUE = "This week's note isn't written yet.";
 
 function savedPreview(record: StoredProposal["preview"], basisMatches: boolean, labels: CoachLabels, retry = true) {
   const view = previewViewOf(record, basisMatches ? "open" : "stale", labels.day);
-  if (!basisMatches) view.blocked = [record.blocked, retry ? "Update this proposal with your latest training and answers before saving it." : "A newer proposal replaces this one."].filter(Boolean).join(" ");
+  if (!basisMatches) view.blocked = [view.blocked, retry ? "Update this proposal with your latest training and answers before saving it." : "A newer proposal replaces this one."].filter(Boolean).join(" ");
   if (retry && (!basisMatches || record.blocked === WEEK_GONE_BY)) view.retry = true;
   return view;
 }
@@ -288,7 +290,7 @@ export function conversationGroups(conversation: Conversation, basis: string | n
     if (proposal) {
       if (proposal.status === "approved") {
         const questions = proposal.preview.lines.flatMap((line, i): ThreadItem[] => line.tone === "ask"
-          ? [{ kind: "notice", id: `${proposal.id}-ask-${i}`, tone: "plain", text: line.text, coach: true }] : []);
+          ? [{ kind: "notice", id: `${proposal.id}-ask-${i}`, tone: "plain", text: withDays(line.text, labels.day), coach: true }] : []);
         const written = proposal.tells.flatMap((tell) => tell.kind === "note" || tell.kind === "replace-note" ? [noteKey(tell.text)] : []);
         let nextNote = 0;
         const lines = proposal.preview.lines.filter((line) => {
@@ -307,7 +309,7 @@ export function conversationGroups(conversation: Conversation, basis: string | n
     const nothing = conversation.nothings.find((entry) => entry.statementId === reply.id);
     if (nothing) {
       const lines = nothing.lines.length > 0 ? nothing.lines : [{ tone: "ok" as const, text: NOTHING_CHANGES }];
-      return group([...lines.map((line, i): ThreadItem => ({ kind: "notice", id: `nothing-${nothing.id}-${i}`, tone: line.tone === "warn" ? "warn" : "plain", text: line.text })), ...workout]);
+      return group([...lines.map((line, i): ThreadItem => ({ kind: "notice", id: `nothing-${nothing.id}-${i}`, tone: line.tone === "warn" ? "warn" : "plain", text: withDays(line.text, labels.day) })), ...workout]);
     }
     return group(workout);
   });
@@ -379,7 +381,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   if (earlier.length > 0) {
     groups.push({
       at: LONG_AGO,
-      items: [{ kind: "divider", id: "earlier", label: "Earlier" }, ...earlier.map((run): ThreadItem => ({ kind: "earlier", id: `earlier-${run.id}`, eyebrow: `Week of ${labels.day(weekOf(run.note))}`, answered: 0, text: paragraphsOf(run.note.summary).join(" ") }))],
+      items: [{ kind: "divider", id: "earlier", label: "Earlier" }, ...earlier.map((run): ThreadItem => ({ kind: "earlier", id: `earlier-${run.id}`, eyebrow: `Week of ${labels.day(weekOf(run.note))}`, answered: 0, text: paragraphsOf(withDays(run.note.summary, labels.day)).join(" ") }))],
     });
   }
   let newestNote: NoteView | null = null;
@@ -516,5 +518,5 @@ export function teaserOf(input: TeaserInput): TeaserModel | null {
   if (ends !== null && input.health?.savedOn != null && input.health.savedOn > ends) return null;
   const answered = input.answered === null ? null : new Set(input.answered);
   const questions = answered === null ? 0 : run.note.questions.filter((_, i) => !answered.has(`q${i}`)).length;
-  return { eyebrow: `Week of ${input.labels.day(weekOf(run.note))}`, text: firstSentence(run.note.summary), questions, unread: input.seen !== run.id };
+  return { eyebrow: `Week of ${input.labels.day(weekOf(run.note))}`, text: withDays(firstSentence(run.note.summary), input.labels.day), questions, unread: input.seen !== run.id };
 }

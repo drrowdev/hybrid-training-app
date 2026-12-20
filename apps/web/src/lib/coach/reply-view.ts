@@ -7,6 +7,8 @@ import { courseText, TRI_LABEL, triathlonOf } from "./events";
 import { isCalendarDay, isNoteTell, type Tell } from "./tell";
 import { kitWords, levelWords, strokesWords } from "./swim-profile-facts";
 import { activityLabels, resultEvidence } from "./activity-result";
+import { withDays } from "./labels";
+import { routineLoadComparison } from "./season-state";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
 export type PreviewRecord = {
@@ -28,7 +30,7 @@ const ISO = /\d{4}-\d{2}-\d{2}/g;
 const labelled = (day: DayLabel): DayLabel => (ymd) => (isCalendarDay(ymd) ? day(ymd) : ymd);
 
 /** Text with the days in it written in the athlete's own date format. */
-export const withDays = (text: string, day: DayLabel): string => text.replace(ISO, (iso) => labelled(day)(iso));
+export { withDays };
 
 /** What a change says, in the athlete's own words and date format, for them to check before it is kept. */
 export function tellLine(tell: Tell, dayLabel: DayLabel): string {
@@ -171,9 +173,35 @@ export function previewRecordOf(considered: Considered, unclear: readonly string
   };
 }
 
+const targetLabel = ["Longest swim", "Long ride", "Priority", ...Object.values(SPORT)].join("|");
+const targetStart = new RegExp(`^(?:${targetLabel}): `);
+const targetBreak = new RegExp(`(?<=\\.)\\s+(?=(?:${targetLabel}): )`);
+
 /** A kept reading as the page draws it, with the weeks drawn from their minutes. */
 export function previewViewOf(record: PreviewRecord, status: PreviewView["status"], day: DayLabel, undoable = false): PreviewView {
-  return { title: record.title, lines: record.lines, blocked: record.blocked, ahead: record.ahead ? aheadView([...record.ahead], day) : null, fact: record.fact, status, ...(record.activity ? { activity: record.activity } : {}), ...(record.build ? { build: record.build } : {}), ...(record.phases ? { phases: record.phases } : {}), ...(undoable && status === "applied" ? { undoable: true as const } : {}) };
+  const dated = (text: string) => withDays(text, day);
+  const lines: PreviewView["lines"] = [];
+  const changes: NonNullable<PreviewView["phaseChanges"]> = [];
+  for (const line of record.lines) {
+    if (line.tone === "warn" && routineLoadComparison(line.text)) continue;
+    const text = dated(line.text);
+    // Old proposals stored their phase descriptions as dated lines. Keep
+    // unrecognised lines, questions and actionable warnings in the main card.
+    const phase = line.tone === "ok" && !record.phases && /^(\d{1,2}\.\d{1,2}\.(?:\d{4})?) to (\d{1,2}\.\d{1,2}\.(?:\d{4})?) — ([\s\S]+)$/.exec(text);
+    if (!phase) {
+      lines.push({ ...line, text });
+      continue;
+    }
+    const parts = phase[3]!.split(targetBreak);
+    const objective = targetStart.test(parts[0]!) ? "" : parts.shift()!;
+    changes.push({ label: `${phase[1]}–${phase[2]}`, objective, targets: parts });
+  }
+  return { title: record.title, lines, ...(changes.length ? { phaseChanges: changes } : {}),
+    blocked: record.blocked && dated(record.blocked), ahead: record.ahead ? aheadView([...record.ahead], day) : null,
+    fact: record.fact && { ...record.fact, label: dated(record.fact.label) }, status,
+    ...(record.activity ? { activity: record.activity } : {}), ...(record.build ? { build: record.build } : {}),
+    ...(record.phases ? { phases: record.phases.map(({ label, objective }) => ({ label: dated(label), objective: dated(objective) })) } : {}),
+    ...(undoable && status === "applied" ? { undoable: true as const } : {}) };
 }
 
 /** What is said back when a reply holds nothing to apply: why, when there is a why, and otherwise that nothing changes. */

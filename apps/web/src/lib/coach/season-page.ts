@@ -1,4 +1,5 @@
 import { addDaysToYmd } from "../dates";
+import { withDays } from "./labels";
 import { seasonView } from "@/components/coach/coach-view";
 import { headOf, type Revision } from "./accepted-roadmap";
 import type { RoadmapState } from "./coach-state";
@@ -83,7 +84,7 @@ export function blocksOf(head: Revision, day: (ymd: string) => string): SeasonBl
       from: span.from,
       to: span.to,
       rangeLabel: `${day(first.weekStart)} – ${day(addDaysToYmd(weeks[span.to]!.weekStart, 6))}`,
-      purpose: intent ? objectiveOf(intent.objective) : "",
+      purpose: intent ? withDays(objectiveOf(intent.objective), day) : "",
       building: buildingOf(held),
       protects,
     };

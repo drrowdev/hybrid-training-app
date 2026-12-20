@@ -15,6 +15,7 @@ import { CHECK_REASON, DOSES_STAY, PROPOSAL_TASK_ADDENDUM, proposeSeason, refusa
 import { syntheticExport } from "./synthetic-athlete";
 import { undoRequest } from "./undo-request";
 import { writeWeekNote, type Ask } from "./week-run";
+import { riseWarnings } from "./season-state";
 
 const A = "user-a";
 const SUNDAY = "2027-01-24";
@@ -101,13 +102,20 @@ describe("a change to the season the coach proposes", () => {
     expect(proposal.candidate.phases.slice(1)).toEqual(phasesFrom(head.intents, head.facts.start).slice(1));
   });
 
-  it("shows new rises even beyond the displayed weeks and labels them without check names", async () => {
+  it("keeps near-term hard work visible without alerting on provisional weeks", () => {
+    const head = headOf(roadmap.roadmap);
+    const until = addDaysToYmd(head.facts.start, 28);
+    const near = `${head.facts.start}: 60 min of hard sessions against 20 the week before.`;
+    const warnings = [`progression/hard_ramp: ${near}`, `progression/hard_ramp: ${until}: 70 min of hard sessions against 15 the week before.`];
+    expect(riseWarnings({ ...head, warnings }, { until })).toEqual([near]);
+  });
+
+  it("DC-K4: retains projected rises for review without sending routine comparisons to the athlete", async () => {
     const state = await carried();
     const proposed = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
     if (proposed.status !== "proposed") throw new Error("not proposed");
     const head = headOf(state.roadmap!.roadmap);
     const warns = proposed.proposal.preview.lines.filter((line) => line.tone === "warn");
-    expect(warns.length).toBeGreaterThan(0);
     for (const { text } of warns) {
       expect(text).not.toMatch(/^[a-z_]+\/[a-z_]+:/);
       expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}/);
@@ -115,10 +123,9 @@ describe("a change to the season the coach proposes", () => {
     // The ones the season already had are not the change's.
     const revised = reviseFromProposal(state.roadmap!, proposed.proposal, "2027-01-24");
     if (!revised.committed) throw new Error("refused");
-    for (const finding of headOf(revised.roadmap).warnings.filter((line) => line.includes("_ramp:") && !head.warnings.includes(line))) {
-      const day = finding.match(/\d{4}-\d{2}-\d{2}/)?.[0];
-      if (day) expect(warns.some(({ text }) => text.includes(dayLabel(day)))).toBe(true);
-    }
+    const audit = headOf(revised.roadmap).warnings.filter((line) => line.includes("_ramp:") && !head.warnings.includes(line));
+    expect(audit.length).toBeGreaterThan(0);
+    expect(warns.some(({ text }) => /above the (larger|higher) of the two|times the mean of the four/.test(text))).toBe(false);
     const seeded = structuredClone(state);
     headOf(seeded.roadmap!.roadmap).warnings = headOf(revised.roadmap).warnings;
     const again = await proposeSeason({ raw, state: seeded, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });

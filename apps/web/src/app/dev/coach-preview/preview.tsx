@@ -1,5 +1,8 @@
 "use client";
 
+import { coachLabels } from "@/lib/coach/labels";
+import { previewViewOf } from "@/lib/coach/reply-view";
+
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { CoachPage } from "@/components/coach/CoachPage";
@@ -44,6 +47,17 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 function initial(scenario: Scenario): State {
   const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, canPlan: false, planAgain: false, canPlanSwim: false, planning: false };
   switch (scenario) {
+    case "revision": return { ...base, items: [{ kind: "preview", id: "revision-1", preview: previewViewOf({
+      title: "Proposed change", blocked: null, fact: null,
+      lines: [
+        { tone: "ok", text: "Add a second swim from 2027-01-04 and keep Friday’s ride easy." },
+        { tone: "ok", text: "4 weeks change, through 2027-01-31." },
+        { tone: "ok", text: "2027-01-04 to 2027-01-24 — Build up the longer swim before adding speed. Longest swim: 1600 m. cycling: 90 min. swimming: 75 min." },
+        { tone: "ok", text: "2027-01-25 to 2027-01-31 — Shorten both swims before the next block. Longest swim: 1200 m. swimming: 50 min." },
+      ],
+      ahead: [4, 11, 18, 25].map((date, i) => ({ weekStart: `2027-01-${String(date).padStart(2, "0")}`, kind: i < 3 ? "build" : "deload",
+        total: i < 3 ? 165 : 140, was: 150, minutes: { swim: i < 3 ? 75 : 50, bike: 90 } })),
+    }, "open", coachLabels(null).day) }] };
     case "activity": return { ...base, items: [{ kind: "preview", id: "activity-1", preview: {
       title: "Harbour relay", status: "open", blocked: null, ahead: null,
       lines: [{ tone: "ok", text: "Garmin · Today at 10:15 · Run → HYROX · Race" }],

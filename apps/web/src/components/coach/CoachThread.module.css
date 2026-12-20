@@ -326,6 +326,13 @@
 }
 .previewFigure { margin-top: 14px; }
 .line[data-tone="ok"] { display: block; }
+.phaseChanges { margin-top: 12px; font-size: 14px; line-height: 1.5; }
+.phaseChanges summary { cursor: pointer; color: var(--cp-accent); padding-block: 8px; font-weight: 600; }
+.phaseChanges section { border-top: 1px solid var(--cp-border); padding-block: 14px; }
+.phaseChanges h4 { margin: 0; font-variant-numeric: tabular-nums; }
+.phaseChanges p { margin: 5px 0 0; max-width: 70ch; }
+.phaseChanges ul { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 0; margin: 8px 0 0; list-style: none; color: var(--cp-text-soft); font-variant-numeric: tabular-nums; }
+.phaseChanges li::first-letter { text-transform: uppercase; }
 .planDetail { margin-top: 14px; }
 .planDetail summary { cursor: pointer; }
 .planDetail dl { display: grid; gap: 10px; margin-block: 10px 0; }

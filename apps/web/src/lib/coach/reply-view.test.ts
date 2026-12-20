@@ -140,6 +140,23 @@ describe("the lines of a reading", () => {
 });
 
 describe("what a reading shows", () => {
+  it("groups saved phase details, dates old and new proposals, and keeps actionable warnings visible (DC-K4)", () => {
+    const { day } = coachLabels(null);
+    const view = previewViewOf({ title: "Proposed change", blocked: null, ahead: null, fact: null, lines: [
+      { tone: "ok", text: "Use Dec 28–Jan 24 to build." },
+      { tone: "ok", text: "21 Dec to 27 Dec — Recover. Longest swim: 800 m. cycling: 40 min." },
+      { tone: "ok", text: "2026-12-28 to 2027-01-24 — swimming: 90 min." },
+      { tone: "warn", text: "26 Apr: cycling 125 min, 150% above the larger of the two weeks before (50); the 15% guideline is a convention with no source." },
+      { tone: "warn", text: "11 Jan: 365 min is 1.40 times the mean of the four weeks before (261); the 1.3 guideline reads the four weeks before it, more strictly than the team-sport studies it comes from, which put the week in the four." },
+      { tone: "warn", text: "2027-01-01: this conflicts with your session limit." },
+      { tone: "ask", text: "Can you swim on 2027-01-02?" },
+    ] }, "open", day);
+    expect(view.lines.map((line) => line.text)).toEqual(["Use 28.12.–24.1. to build.", "1.1.2027: this conflicts with your session limit.", "Can you swim on 2.1.2027?"]);
+    expect(view.phaseChanges).toEqual([
+      { label: "21.12.–27.12.", objective: "Recover.", targets: ["Longest swim: 800 m.", "cycling: 40 min."] },
+      { label: "28.12.2026–24.1.2027", objective: "", targets: ["swimming: 90 min."] },
+    ]);
+  });
   const ahead = [week("2027-12-06", 445, 295), week("2027-12-13", 400, 395), week("2027-12-20", 300, 300), week("2027-12-27", null, 250)];
 
   it("is a plan change with the weeks and the one that changes most", () => {

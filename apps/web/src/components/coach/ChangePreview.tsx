@@ -54,6 +54,18 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
           </li>
         ))}
       </ul>
+      {preview.phaseChanges && (
+        <details className={styles.phaseChanges}>
+          <summary>{preview.phaseChanges.length === 1 ? "1 phase change" : `${preview.phaseChanges.length} phase changes`}</summary>
+          {preview.phaseChanges.map(({ label, objective, targets }) => (
+            <section key={label}>
+              <h4>{label}</h4>
+              {objective && <p>{objective}</p>}
+              {targets.length > 0 && <ul>{targets.map((target) => <li key={target}>{target.replace(/\.$/, "")}</li>)}</ul>}
+            </section>
+          ))}
+        </details>
+      )}
       {preview.blocked && (
         <div className={styles.blocked}>
           <IconWarn />

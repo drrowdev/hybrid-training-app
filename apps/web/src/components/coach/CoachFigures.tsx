@@ -32,6 +32,8 @@ export function LastWeekBars({ view, active }: { view: LastWeekView; active: boo
   );
 }
 
+const axisDate = (label: string) => label.replace(/^(\d+\.\d+\.)\d{4}$/, "$1");
+
 function WeekTotal({ value, active, delay }: { value: number; active: boolean; delay: number }): ReactElement {
   return <span className={styles.wkTotal}>{useCountUp(value, active, delay)}</span>;
 }
@@ -60,12 +62,12 @@ export function AheadBars({ view, active, showWas = true, details = false }: { v
                 {details ? (
                   <button type="button" className={styles.weekChoice} aria-label={`Week of ${week.dateLabel}, ${trainingTime(week.total)}`} aria-pressed={shown?.key === week.key}
                     onClick={() => setSelected(week.key)} onPointerEnter={(event) => { if (event.pointerType === "mouse") setHovered(week.key); }} onPointerLeave={() => setHovered(null)}>
-                    <span>{trainingTime(week.total)}</span><span>{week.dateLabel}</span>
+                    <span>{trainingTime(week.total)}</span><span>{axisDate(week.dateLabel)}</span>
                   </button>
                 ) : <>
                   <WeekTotal value={week.total} active={active} delay={200 + k * 110} />
                   <span className={styles.delta} data-tone={week.delta?.tone}>{week.delta?.label}</span>
-                  <span className={styles.wkDate}>{week.dateLabel}</span>
+                  <span className={styles.wkDate} title={week.dateLabel}>{axisDate(week.dateLabel)}</span>
                 </>}
               </div>
             ))}
