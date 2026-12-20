@@ -1,5 +1,6 @@
 import type { Revision } from "./accepted-roadmap";
-import type { EventKind, TrainingEvent } from "./events";
+import { eventLegs, type EventKind, type TrainingEvent } from "./events";
+import type { LongHistory } from "./history-brief";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { mondayOf } from "./progression-skeleton";
 import { RISE_EVIDENCE } from "./rise";
@@ -64,9 +65,32 @@ function holdBack(reconciled: readonly Reconciliation[], pick: (entry: Reconcili
   return largest.because;
 }
 
+/** Compare the weeks that will actually be offered, not just the phase objective. */
+export function eventPreparation(skeleton: Revision["skeleton"], events: readonly TrainingEvent[], doses: readonly EventDose[], history?: LongHistory | null) {
+  return events.flatMap((event) => {
+    if (event.priority === "C" || event.kind === "general") return [];
+    const weeks = skeleton.weeks.filter((week) => week.weekStart < mondayOf(event.date) && (!event.from || week.weekStart >= event.from));
+    if (!weeks.length) return [];
+    return eventLegs(event).map((modality) => {
+      const builds = weeks.filter((week) => week.kind === "build" && !week.race);
+      const dose = doses.find((item) => item.event === event.date && item.modality === modality);
+      const prior = history?.modalities[modality];
+      return {
+        event: event.date, modality, basis: "derived from remaining plan",
+        buildWeeks: builds.length,
+        firstBuildMinutes: builds[0]?.minutes[modality] ?? null,
+        peakBuildMinutes: builds.length ? Math.max(...builds.map((week) => week.minutes[modality])) : null,
+        ...(prior && history ? { loggedThrough: history.to, recentWeeklyMinutes: prior.weeklyMinutes.slice(-4), bestFourWeekMeanMinutes: prior.bestFourWeeksInARowMinutes } : {}),
+        ...(prior?.loggedReturns ? { loggedReturns: prior.loggedReturns } : {}),
+        ...(dose ? { guide: { basis: dose.basis, comparisons: measuresOf(dose, skeleton, event.from) } } : {}),
+      };
+    });
+  });
+}
+
 /** The figures of a dose set against the weeks before its event. The plan sets minutes a week and, for riding, the longest ride; it does not set the sessions in a week. */
-function measuresOf(dose: EventDose, skeleton: Revision["skeleton"]): DoseMeasure[] {
-  const before = skeleton.weeks.filter((week) => week.weekStart < mondayOf(dose.event));
+function measuresOf(dose: EventDose, skeleton: Revision["skeleton"], from?: string): DoseMeasure[] {
+  const before = skeleton.weeks.filter((week) => week.weekStart < mondayOf(dose.event) && (!from || week.weekStart >= from));
   const plan: Record<keyof DoseLevel, number | null> = {
     longestSessionMinutes: dose.modality === "bike" ? Math.max(0, ...before.map((week) => week.longRide ?? 0)) : null,
     peakWeekMinutes: Math.max(0, ...before.map((week) => week.minutes[dose.modality])),
@@ -107,7 +131,7 @@ export function seasonAccount(revision: Pick<Revision, "intents" | "skeleton" | 
     const needs = (level: DoseLevel) => (level.peakWeekMinutes !== undefined ? level.peakWeekMinutes + fixed : undefined);
     const [least, best] = [needs(dose.minimum), needs(dose.recommended)];
     const time: DoseTime | undefined = least !== undefined || best !== undefined ? { ...(least !== undefined ? { minimum: least } : {}), ...(best !== undefined ? { recommended: best } : {}), ...(facts.maxWeeklyMinutes !== undefined ? { limit: facts.maxWeeklyMinutes } : {}) } : undefined;
-    return { event: { date: dose.event, ...(event?.name !== undefined ? { name: event.name } : {}), kind: event?.kind ?? "general" }, modality: dose.modality, basis: dose.basis, why: dose.why, measures: measuresOf(dose, skeleton), ...(time ? { time } : {}), ...(event?.buildTo ? { chosen: event.buildTo } : {}) };
+    return { event: { date: dose.event, ...(event?.name !== undefined ? { name: event.name } : {}), kind: event?.kind ?? "general" }, modality: dose.modality, basis: dose.basis, why: dose.why, measures: measuresOf(dose, skeleton, event?.from), ...(time ? { time } : {}), ...(event?.buildTo ? { chosen: event.buildTo } : {}) };
   });
   return { weeks, ...(held ? { longRide: { asked, reaches, week: longest?.week ?? "", because: held } } : {}), longestRide: longest?.minutes ?? null, events, doses };
 }

@@ -828,6 +828,18 @@ describe("what the coach is given of the week", () => {
     expect(trainingOf(weekLayoutBrief({ ...input, lastWeek: null, conversation: null }))).not.toHaveProperty("lastWeek");
   });
 
+  it("DC-K4: distinguishes a supported build from catch-up, a partial record and externally programmed work", () => {
+    const lastWeek = { weekStart: "2027-01-11", days: [], week: { run: { layout: 75, did: 75 }, strength: { layout: 110, did: 95 }, swim: { layout: 60, did: 65 } } };
+    const request = { ...input, lastWeek };
+    expect(trainingOf(weekLayoutBrief(request)).progression).toMatchObject([
+      { modality: "run", loggedMinutes: 75, plannedMinutes: 90 },
+      { modality: "swim", loggedMinutes: 65, plannedMinutes: 80 },
+    ]);
+    expect(trainingOf(weekLayoutBrief({ ...request, garminEndsOn: "2027-01-15" }))).not.toHaveProperty("progression");
+    expect(trainingOf(weekLayoutBrief({ ...request, externalRuns: { days: [], stated: [] } })).progression).toMatchObject([{ modality: "swim" }]);
+    expect(trainingOf(weekLayoutBrief({ ...request, today: "2027-01-20" }))).not.toHaveProperty("progression");
+  });
+
   it("tells the coach, when it is asked again, what was wrong with its last answer, in the checks' own words and no more than a few of them", () => {
     expect(retryTask(["Mon session 2: unknown_slug: scap-pull-up"])).toBe(`${WEEK_LAYOUT_TASK} Your last answer could not be used: Mon session 2: unknown_slug: scap-pull-up. Lay the week out again so that none of this is so.`);
     expect(retryTask(["The layout has no days.", "The reply is not valid JSON."])).toContain("The layout has no days; The reply is not valid JSON.");

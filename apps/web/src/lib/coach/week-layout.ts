@@ -97,7 +97,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   "If brief.training.week.runs exists, someone else programs running. Do not prescribe runs. Place confirmed runs on runs.days with held: true; omit undated ones and explain. runs.guessed days are optional predictions, not commitments. runs.told, when present, is what the athlete told you of the run on a day of this week: preserve its day, minutes and effort, plan around it and only pair it with a ride as a brick if its contents are known. Use brief.garmin.runsByDay for usual intensity when consistent, otherwise the stated kind.",
   "brief.training.week.externalPrograms, when present, names modalities programmed elsewhere, with any known schedule and volume. Do not write Coach sessions for those modalities. A held placeholder is allowed only when its weekly volume is known and only on a listed day; if its days or volume are unknown, leave it out. The running schedule follows the runs rule above.",
   "brief.training.week.swims, when present, says the athlete's swimming plan sets their swims: do not write a swim of your own. Plan around the listed days, durations and intensities. An empty list means no remaining swims.",
-  "Use the athlete's latest dated answer on each issue. Your own past questions and proposals do not establish symptoms or restrictions. Respect open reports and explicit limits. Do not leave an entire week blank solely because a previous coach question went unanswered.",
+  "Respect the latest athlete statements, open symptoms and limits. Unanswered routine questions are not restrictions. In a build, deliver week.progression in the actual sessions where supported, or explain the specific competing demand or evidence for holding. More easy time need not mean more intensity. Check the final sport totals; do not substitute unrelated work just to match the total.",
   `brief.training.week.${PROGRAM_PROMPT} programDays, when present, is by program the weekdays its week has sessions on, as the app holds it. The layout is your record of the week and writes nothing to those programs: when you put a session on a day other than where a program has it, say so in reasons.`,
   "brief.garmin.usualDays, when present, is measured from their record: for each weekday, in how many of the latest complete weeks they trained and the sessions of each kind. It says what they have done, and is not a rule for this week. brief.training.week.soFar, when present, is what their record shows they did on the days of this week that have gone by: for each day, sessions lists each session on its own with its kind and minutes (a day with two runs lists two), and did is the minutes of the day by kind. A strength or HYROX session lists exercises, each a slug with its working sets: reps, kg and seconds are what was done, and n is how many consecutive sets were the same. A run, ride, row or swim lists cardio, with only what their record has: distanceM in metres, seconds it moved for, avgHr its average heart rate, and for a run paceSecPerKm and for a swim secPer100m. That is all that is known of those sessions, so say nothing of how heavy or hard they were beyond it. brief.training.week.lastWeek, when present, is the layout you proposed for last week and they accepted, with what their record shows they did, by day and by kind in minutes, and, on each day they did something, sessions listing each session as soFar does: what they did differently is what happened, and is not to be blamed or made up. brief.training.week.conversation, when present, is what has been said since your last notes; what they wrote is theirs and dated, and a later statement overrides an earlier one on the same matter.",
   "brief.training.week.usualSessions, when present, is measured from their record: for each kind of training they do, how many sessions a week they usually do (sessionsPerWeek) and how long one usually is (typicalMinutes), over their latest complete weeks. It says what they have done and is not a rule for this week. A kind that is missing has too few sessions in their record to say.",
@@ -217,12 +217,23 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   const underWay = input.block ? underWayOf(input.block, weekStart) : null;
   // What the season drew for the phase this week is in: its aim and what it keeps over the others. The coach's own earlier statement, and not a quota.
   const phase = head.intents.find((intent) => intent.from <= weekStart && weekStart <= intent.until);
+  const last = input.lastWeek;
+  const progression = week?.kind === "build" && !week.race && last && last.weekStart === addDaysToYmd(weekStart, -7)
+    && !input.garminEndsOn && today <= weekStart ? MODALITIES.flatMap((modality) => {
+      const prior = last.week[modality];
+      if (!prior || !prior.layout || prior.did < prior.layout || week.minutes[modality] <= prior.did
+        || (modality === "run" && runs) || (modality === "swim" && input.swimPlan)
+        || input.externalPrograms?.some((program) => program.modality === modality)) return [];
+      return [{ modality, previousWeek: last.weekStart, loggedMinutes: prior.did, previousLayoutMinutes: prior.layout,
+        plannedMinutes: week.minutes[modality], basis: "accepted build week vs logged training" }];
+    }) : [];
   return {
     kind: "week-layout",
     training: {
       ...figures([...plannedFigures(week ? [week] : []), ...liftFigures(input.progress)]),
       week: {
         today, weekStart, firstDay, days,
+        ...(progression.length ? { progression } : {}),
         ...(week ? { plan: { kind: week.kind, minutes: minutesOf(week.minutes), total: week.total, ...(week.longRide !== undefined ? { longRideMinutes: week.longRide } : {}), ...(week.race ? { event: true } : {}) } } : {}),
         ...(phase ? { season: { phase: phase.role, aim: phase.objective, ...(phase.protect && phase.protect.length > 0 ? { protects: phase.protect } : {}) } } : {}),
         ...(input.usualSessions ? { usualSessions: { weeksRead: input.usualSessions.weeks, ...Object.fromEntries(Object.entries(input.usualSessions.kinds).map(([kind, usual]) => [kind, { sessionsPerWeek: usual.perWeek, typicalMinutes: usual.minutes }])) } } : {}),

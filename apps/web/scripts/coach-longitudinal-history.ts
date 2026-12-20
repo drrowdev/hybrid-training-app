@@ -9,7 +9,7 @@ import { exposure, start } from "./coach-longitudinal-cases";
 type Row = Record<string, unknown>;
 type Entry = StoredWeekRow & { block_id: string; date: string; title: string; session: LayoutSession };
 
-export function history() {
+export function history(cyclingBackground = false) {
   const seed = syntheticExport({ asOf: addDaysToYmd(start, -1) });
   const sessions = seed.sessions as Row[];
   const sets = seed.set_logs as Row[];
@@ -31,7 +31,7 @@ export function history() {
   for (const row of activities.splice(0)) {
     if (row.sport === "strength_training") activities.push(row);
     else {
-      const run = row.sport === "running";
+      const run = row.sport === "running" && !cyclingBackground;
       watch(String(row.started_at), run ? "running" : "cycling", Number(row.duration_s) / 60, run ? 3 : 7, false);
     }
   }

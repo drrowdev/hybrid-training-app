@@ -91,7 +91,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: built.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: roadmapBrief({
-      today, facts,
+      today, facts, ...(!season.fresh ? { acceptedWeeks: head.skeleton } : {}),
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses,

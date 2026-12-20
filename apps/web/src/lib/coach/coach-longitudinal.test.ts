@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { compareRuns, runLongitudinal } from "../../../scripts/coach-longitudinal";
+import { compareRuns, deliveryTrace, runLongitudinal } from "../../../scripts/coach-longitudinal";
 import { probes, reports } from "../../../scripts/coach-longitudinal-cases";
 import type { askCoach } from "./provider";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
@@ -46,8 +46,28 @@ it("feeds only elapsed evidence through generation, acceptance, calendar and rev
   expect(probes.some(([, , criterion]) => bodies.some((body) => body.includes(criterion)))).toBe(false);
   const repeat = await runLongitudinal({ label: "repeat", ask: mock([], 40) });
   const paired = compareRuns(baseline, repeat);
+  expect(paired.baseline.courseBuild.peak).toMatchObject({ scheduledRun: 90, longestRun: 45 });
+  expect(paired.repeat.courseBuild.peak).toMatchObject({ scheduledRun: 80, longestRun: 40 });
+  const trace = deliveryTrace(baseline);
+  expect(trace[9]?.bench).toMatchObject([{ sets: 4, reps: "5", load: "RIR 2" }, { sets: 4, reps: "5", load: "RIR 2" }]);
+  expect(trace[9]?.runs?.[0]?.parts).toMatchObject([{ kind: "cardio", intervals: [{ seconds: 2700 }] }]);
+  const missing = structuredClone(baseline);
+  missing.weeks[paired.baseline.courseBuild.weeks[0]! - 1]!.scheduled.pop();
+  expect(compareRuns(missing, repeat).baseline.courseBuild.peak).toBeNull();
   expect(paired.baseline.mechanics).toMatchObject({ reviewed: 26, scheduled: 26, applied: 26 });
   expect(paired.paired.filter((d) => d.heldOut).map((d) => d.deltaMinutes)).toEqual([-10, -10, -10]);
+});
+
+it("follows a cycling background through the July race into a second event without leaking later goals", { timeout: 90000 }, async () => {
+  const bodies: string[] = [];
+  const season = await runLongitudinal({ label: "two-events", profile: "cyclist", ask: mock(bodies) });
+  expect(season.weeks).toHaveLength(38);
+  expect(season.weeks[25]?.next?.weekStart).toBe("2027-07-19");
+  expect(season.weeks[37]?.review.kind).toBe("written");
+  expect(bodies[0]).toContain("Autumn ride");
+  expect(bodies.slice(0, 53).some((body) => body.includes("six hours weekly again"))).toBe(false);
+  expect(bodies[53]).toContain("six hours weekly again");
+  expect(() => compareRuns(season, { ...season, label: "other", profile: "runner" })).toThrow(/profile/);
 });
 
 it("applies a valid season proposal before the next layout and stops at an unreadable review", async () => {

@@ -65,6 +65,36 @@ describe("the weekly note", () => {
   type Weekly = { lived: unknown[]; ahead: Record<string, unknown>[]; season: { phases: { from: string }[]; eventAsks: { event: string }[] }; held?: unknown };
   const brief = () => (weeklyNoteBrief({ before, head, lived }).training as { weekly: Weekly }).weekly;
 
+  it("DC-K4: compares a flat build and a real progression against the same derived guide, excluding race week", () => {
+    const plan = (peak: number) => {
+      const changed = revision([week("2026-11-23", { hyrox: 35 }), week("2026-11-30", { hyrox: peak }), week("2027-04-12", { hyrox: 150 })], head.facts.start, { doses: head.doses });
+      return weeklyNoteBrief({ before, head: changed, lived }).training;
+    };
+    expect(plan(35)).toMatchObject({ weekly: { season: { preparation: [{ firstBuildMinutes: 35, peakBuildMinutes: 35,
+      guide: { basis: "derived", comparisons: [{ plan: 35, status: "below minimum" }] } }] } } });
+    expect(plan(90)).toMatchObject({ weekly: { season: { preparation: [{ peakBuildMinutes: 90,
+      guide: { comparisons: [{ plan: 90, status: "meets minimum" }] } }] } } });
+  });
+
+  it("distinguishes a smaller prescription from an uncompleted one without assuming recovery", () => {
+    const layout = { weekStart: lived.weeks[0]!.weekStart, days: [], week: { strength: { layout: 40, did: 40 }, bike: { layout: 45, did: 30 } } };
+    const account = { ...lived, weeks: [{ ...lived.weeks[0]!, lived: mins({ strength: 40, bike: 30 }), livedTotal: 70 }] };
+    const input = { before, head, lived: account, layout };
+    expect(weeklyNoteBrief(input).training).toMatchObject({ weekly: { delivery: [
+      { modality: "strength", seasonMinutes: 55, acceptedLayoutMinutes: 40, loggedMinutes: 40 },
+    ] } });
+    expect(weeklyNoteBrief({ ...input, recordEnds: "2026-11-17" }).training).not.toHaveProperty("weekly.delivery");
+  });
+
+  it("held out: separates triathlon legs and does not invent preparation during a taper", () => {
+    const changed = revision([week("2026-11-23", { bike: 30, swim: 15 }, "taper")], head.facts.start);
+    changed.facts.events = [{ kind: "triathlon", priority: "A", date: "2026-12-06" }];
+    const training = weeklyNoteBrief({ before, head: changed, lived }).training;
+    expect(training).toMatchObject({ weekly: { season: { preparation: ["swim", "bike", "run"].map((modality) => ({
+      modality, buildWeeks: 0, peakBuildMinutes: null,
+    })) } } });
+  });
+
   it("shows the weeks that went by with what was planned and done, and the weeks ahead with what the same week held before, only what is more than nothing", () => {
     expect(brief().lived).toEqual([{ weekStart: "2026-11-16", kind: "return", planned: { strength: 55, bike: 60 }, did: { strength: 197, swim: 117 }, plannedTotal: 115, didTotal: 314 }]);
     expect(brief().ahead).toHaveLength(4);

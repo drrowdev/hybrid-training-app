@@ -13,10 +13,10 @@ import { replyStore } from "../src/lib/coach/reply-store";
 import { applyTell } from "../src/lib/coach/tell";
 import { weekLayoutRequest } from "../src/lib/coach/week-layout-request";
 import { writeNoteRequest } from "../src/lib/coach/write-note-request";
-import { finish, goal, heldOut, probes, protocol, reports, start } from "./coach-longitudinal-cases";
+import { autumnRide, finish, goal, heldOut, probes, protocol, reports, start } from "./coach-longitudinal-cases";
 import { history } from "./coach-longitudinal-history";
 
-type Options = { ask: typeof askCoach; label: string; checkpoint?: string; weeks?: number };
+type Options = { ask: typeof askCoach; label: string; checkpoint?: string; weeks?: number; profile?: "runner" | "cyclist" };
 type Tape = { protocol: string; label: string; calls: { hash: string; result: CoachResult }[] };
 
 // Rebuild the fake stores from the start. Never spend on a replayed call or
@@ -54,19 +54,23 @@ function recorder({ label, checkpoint, ask }: Options) {
 }
 
 export async function runLongitudinal(options: Options) {
-  const weeks = options.weeks ?? 26;
-  if (!Number.isInteger(weeks) || weeks < 1 || weeks > 26 || typeof options.ask !== "function") throw new Error("Expected ask and 1–26 weeks");
+  const cyclist = options.profile === "cyclist";
+  const length = cyclist ? 38 : 26;
+  const weeks = options.weeks ?? length;
+  if (!Number.isInteger(weeks) || weeks < 1 || weeks > length || typeof options.ask !== "function") throw new Error(`Expected ask and 1–${length} weeks`);
   const tape = recorder(options);
   const { client, tables } = fakeClient();
   const store = coachStore(client, "synthetic");
   const replies = replyStore(client, client, "synthetic");
-  const athlete = history();
+  const athlete = history(cyclist);
   let today = addDaysToYmd(start, -1);
   const readExport = async () => ({ ok: true as const, payload: athlete.raw(today) });
   const env = { COACH_AZURE_BASE_URL: "https://synthetic.invalid", COACH_AZURE_API_KEY: "unused", COACH_WRITE_WEEKS: "1" };
   const deps = { store, replies, readExport, env, ask: tape.recorded };
-  const intake = { goals: { main: goal, provenance: "reported", events: [
+  const mainGoal = (text: string) => cyclist ? `${text} Finish the autumn ride as well.` : text;
+  const intake = { goals: { main: mainGoal(goal), provenance: "reported", events: [
     { date: finish, kind: "run", name: "July 10 km", priority: "A", distanceKm: 10, target: "Under 50 minutes", provenance: "reported" },
+    ...(cyclist ? [autumnRide] : []),
   ] } };
   await store.saveState({ shared: true, intake, roadmap: roadmapFor(intake, { raw: athlete.raw(today) }) });
   const head = async () => headOf((await store.state())!.roadmap!.roadmap);
@@ -97,18 +101,19 @@ export async function runLongitudinal(options: Options) {
     stamp();
     const lived = athlete.complete(week, monday);
     today = addDaysToYmd(monday, 6);
-    const text = reports[week];
+    const text = cyclist && week === 27 ? "The run is behind me. I have six hours weekly again and the autumn ride comes first." : reports[week];
     if (text) {
       await replies.keep({ reading: "words", text, noteId: null, questionId: null, quote: null, costUsd: 0 });
       stamp();
     }
     // Simulate confirmed structured preferences, not model interpretation.
-    if (week === 19 || week === 22) {
+    if (week === 19 || week === 22 || (cyclist && week === 27)) {
       const current = (await store.state())!.intake;
       const updated = applyTell(current, week === 19
         ? { kind: "add-event", date: finish, name: "July half marathon", priority: "A", eventKind: "run", distanceKm: 21.1, target: "Finish" }
-        : { kind: "weekly-hours", hours: 4 }, today);
-      updated.goals = { ...updated.goals as object, main: week === 19 ? "Finish the July half marathon and maintain strength." : "Finish the July half marathon first; also improve my bench press." };
+        : { kind: "weekly-hours", hours: week === 27 ? 6 : 4 }, today);
+      updated.goals = { ...updated.goals as object, main: week === 27 ? "Finish the autumn ride and maintain strength." :
+        mainGoal(week === 19 ? "Finish the July half marathon and maintain strength." : "Finish the July half marathon first; also improve my bench press.") };
       await store.saveState({ intake: updated });
     }
     const review = (await writeNoteRequest({ ...deps, now: new Date(`${today}T22:00:00Z`), proposing: { replies, day: (date) => date } })).body;
@@ -127,7 +132,7 @@ export async function runLongitudinal(options: Options) {
     if (review.kind !== "written") break;
   }
   const calls = tape.calls();
-  return { protocol, label: options.label, weeks: results, requestedWeeks: weeks, calls: calls.length,
+  return { protocol, profile: options.profile ?? "runner", label: options.label, weeks: results, requestedWeeks: weeks, calls: calls.length,
     costUsd: calls.reduce((sum, call) => sum + call.result.costUsd, 0) };
 }
 
@@ -139,6 +144,25 @@ function dose(week?: Week) {
     sum + ((!sport || sport === s.modality) && (!hard || s.intensity === "hard") ? s.minutes : 0), 0);
   return { total: minutes(), run: minutes("run"), bike: minutes("bike"), strength: minutes("strength"),
     hard: minutes(undefined, true), hardRun: minutes("run", true), longestRun: Math.max(0, ...week.scheduled.map((s) => s.modality === "run" ? s.minutes : 0)) };
+}
+
+/** Evidence for independent review alongside the original, frozen one-week probes. */
+export function deliveryTrace(run: Run) {
+  return run.weeks.map((week) => {
+    const complete = week.scheduled.length === week.offered && week.accepted?.kind === "applied";
+    const sessions = complete ? week.scheduled : [];
+    const bench = sessions.flatMap((session) => (session.parts ?? []).flatMap((part) => {
+      if (part.kind === "cardio") return [];
+      return (part.kind === "movement" ? [part] : part.movements)
+        .filter((movement) => movement.slug === "bench-press-flat" && movement.role !== "warmup")
+        .map(({ sets, reps, load }) => ({ date: session.date, sets: part.kind === "circuit" ? part.rounds : sets, reps, load }));
+    }));
+    return { week: week.week, kind: week.target?.kind, target: week.target?.minutes,
+      scheduled: complete ? dose(week) : null, bench: complete ? bench : null,
+      runs: complete ? sessions.filter((s) => s.modality === "run").map(({ date, minutes, intensity, parts }) => ({ date, minutes, intensity, parts })) : null,
+      reasons: week.reasons, review: week.note?.summary, proposed: week.note?.change, tradeoffs: week.proposed?.tradeoffs,
+      applied: week.revision?.kind === "applied", nextTarget: week.next?.minutes };
+  });
 }
 
 function evaluate(run: Run) {
@@ -168,7 +192,12 @@ function evaluate(run: Run) {
       signal: observed?.review.kind === "written" && observed.scheduled.length === observed.offered &&
         next && next.scheduled.length === next.offered ? signal() : null };
   });
-  return { label: run.label, mechanics: {
+  const trace = deliveryTrace(run);
+  const build = trace.filter((entry) => entry.week > 19 && entry.week < 26 && entry.kind === "build");
+  const peak = build.length && build.every((entry) => entry.scheduled && entry.target)
+    ? { plannedRun: Math.max(...build.map((entry) => entry.target!.run)), scheduledRun: Math.max(...build.map((entry) => entry.scheduled!.run)),
+      longestRun: Math.max(...build.map((entry) => entry.scheduled!.longestRun)) } : null;
+  return { label: run.label, courseBuild: { weeks: build.map((entry) => entry.week), peak }, mechanics: {
     weeks: weeks.length, requested: run.requestedWeeks, made: weeks.filter((w) => w.layout.kind === "made").length,
     applied: weeks.filter((w) => w.accepted?.kind === "applied").length,
     scheduled: weeks.filter((w) => w.scheduled.length).length,
@@ -178,7 +207,7 @@ function evaluate(run: Run) {
 }
 
 export function compareRuns(baseline: Run, repeat: Run) {
-  if (baseline.protocol !== repeat.protocol || baseline.label === repeat.label || baseline.requestedWeeks !== repeat.requestedWeeks) throw new Error("Expected distinct paired runs of equal length");
+  if (baseline.protocol !== repeat.protocol || baseline.profile !== repeat.profile || baseline.label === repeat.label || baseline.requestedWeeks !== repeat.requestedWeeks) throw new Error("Expected distinct paired runs of equal length and profile");
   const a = evaluate(baseline);
   const b = evaluate(repeat);
   const paired = a.decisions.flatMap((d, i) => {

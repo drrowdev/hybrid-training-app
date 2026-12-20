@@ -11,8 +11,6 @@ import { baselineFrom, BASELINE_WEEKS } from "./progression-skeleton";
  * What counts as a stretch, and the share they return from, are named defaults: heuristic, no source, replaceable, and told to the coach as assumed.
  */
 
-/** A week is one they did not train when it is under this share of the typical week before it. */
-export const OFF_SHARE = 0.4;
 /** Weeks in a row that make a stretch: one light week is an easy week, an illness or a trip, and the weeks climb back from it as they always have. */
 export const OFF_MIN_WEEKS = 2;
 /** The weeks before a stretch that must be there for there to be a typical week to return to. */
@@ -42,11 +40,7 @@ const median = (values: readonly number[]) => {
   return sorted.length === 0 ? 0 : sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 };
 
-/**
- * The athlete's complete weeks, oldest first, with every stretch they did not train taken as the week they return from, and the stretch that ends the series when there is one. A week is off when it is under
- * `OFF_SHARE` of the median of the weeks before the stretch, so an athlete who is building up from little, or has always trained little, has no stretch: it is read against their own weeks and not against a level of
- * someone else's.
- */
+/** Only consecutive empty weeks qualify. Even a small amount of work is observed training, not a restart estimate. */
 export function withInterruptions(series: readonly Partial<ModalityMinutes>[]): { bounded: ModalityMinutes[]; trailing: Interruption | null } {
   const weeks = series.map(filled);
   const out = weeks.map((week) => ({ ...week }));
@@ -55,9 +49,9 @@ export function withInterruptions(series: readonly Partial<ModalityMinutes>[]): 
   while (at < weeks.length) {
     const before = out.slice(Math.max(0, at - BASELINE_WEEKS), at);
     const typicalTotal = median(before.map(total));
-    if (before.length < OFF_MIN_BEFORE || !(typicalTotal > 0) || !(total(weeks[at]!) < OFF_SHARE * typicalTotal)) { at++; continue; }
+    if (before.length < OFF_MIN_BEFORE || !(typicalTotal > 0) || total(weeks[at]!) !== 0) { at++; continue; }
     let last = at;
-    while (last + 1 < weeks.length && total(weeks[last + 1]!) < OFF_SHARE * typicalTotal) last++;
+    while (last + 1 < weeks.length && total(weeks[last + 1]!) === 0) last++;
     const length = last - at + 1;
     if (length >= OFF_MIN_WEEKS) {
       const typical = baselineFrom(before);
@@ -71,11 +65,15 @@ export function withInterruptions(series: readonly Partial<ModalityMinutes>[]): 
   return { bounded: out, trailing };
 }
 
-/** What the coach is told of a stretch they did not train, each number with where it comes from. */
+/** Older revisions can carry a restart estimate over weeks with logged work. */
+export function currentInterruption(recent: readonly Partial<ModalityMinutes>[], returning?: Interruption) {
+  return returning && recent.length && recent.slice(-returning.weeks).every((week) => total(week) === 0) ? returning : undefined;
+}
+
 export function interruptionForBrief(returning: Interruption) {
   return {
-    weeksNotTrained: returning.weeks,
-    typicalWeekBeforeMinutes: { minutes: MODALITIES.reduce((sum, key) => sum + returning.typical[key], 0), basis: "measured" },
+    weeksWithoutLoggedWork: returning.weeks,
+    typicalWeekBeforeMinutes: { minutes: total(returning.typical), basis: "derived" },
     returnWeekMinutes: { minutes: MODALITIES.reduce((sum, key) => sum + returning.level[key], 0), share: returning.share, basis: "assumed" },
   };
 }
@@ -86,5 +84,6 @@ export function interruptionForBrief(returning: Interruption) {
  */
 export function recentAsRead(recent: readonly Partial<ModalityMinutes>[], returning?: Interruption): ModalityMinutes[] {
   const { bounded } = withInterruptions(recent);
-  return returning ? bounded.map((week, at) => (at >= bounded.length - returning.weeks ? { ...returning.level } : week)) : bounded;
+  const gap = currentInterruption(recent, returning);
+  return gap ? bounded.map((week, at) => (at >= bounded.length - gap.weeks ? { ...gap.level } : week)) : bounded;
 }

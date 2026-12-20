@@ -4,6 +4,7 @@ export const protocol = "weekly-evidence-9be0779d-v1";
 export const start = "2027-01-18";
 export const finish = "2027-07-18";
 export const goal = "Run the July 10 km in under 50 minutes, maintain my bench press and keep riding.";
+export const autumnRide = { date: "2027-10-10", kind: "ride", name: "Autumn ride", priority: "A", distanceKm: 160, target: "Finish", provenance: "reported" };
 
 // Score the first full prescription AFTER each observation, not the week
 // generating it. Compare to the last prescription; missing is not a zero.

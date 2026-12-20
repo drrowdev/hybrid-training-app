@@ -10,6 +10,23 @@ const MONDAY = "2026-11-16";
 const weeks = (count: number, riding: (index: number) => number): LoadWeek[] => Array.from({ length: count }, (_, index) => week(addDaysISO(MONDAY, -7 * (count - index)), { bike: riding(index), run: 40 }));
 
 describe("what the athlete has done over the last year and at their best", () => {
+  it("shows each return to cycling, including an incomplete one, without calling ongoing running a break", () => {
+    const record = weeks(9, (i) => [80, 0, 0, 30, 60, 90, 0, 0, 15][i]!);
+    const history = longHistory(record, MONDAY)!;
+    expect(history.modalities.run.loggedReturns).toBeUndefined();
+    expect(history.modalities.bike.loggedReturns).toMatchObject([
+      { beforeMinutes: 80, weeksWithoutSportLogged: 2, resumed: record[3]!.weekStart, followingMinutesIncludingReturn: [30, 60, 90] },
+      { beforeMinutes: 90, weeksWithoutSportLogged: 2, followingMinutesIncludingReturn: [15] },
+    ]);
+    record[1]!.unavailable = true;
+    expect(longHistory(record, MONDAY)!.modalities.bike.loggedReturns).toHaveLength(1);
+  });
+
+  it("does not join training across an unobserved week to claim sustained volume", () => {
+    const record = weeks(5, () => 90);
+    record[2]!.unavailable = true;
+    expect(longHistory(record, MONDAY)!.modalities.bike.bestFourWeeksInARowMinutes).toBeNull();
+  });
   it("gives the last year week by week, oldest first, and the best week of the whole record even when it is older than that", () => {
     const record = weeks(70, (index) => (index === 3 ? 512 : index === 60 ? 200 : 0));
     const history = longHistory(record, "2026-11-22")!;

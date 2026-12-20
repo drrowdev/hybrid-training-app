@@ -18,7 +18,7 @@ describe("weeks the athlete did not train, read for the plan that follows them",
     expect(withInterruptions([...series([6, usual]), off]).trailing).toBeNull();
   });
 
-  it("takes two or more weeks in a row of under 40% of the weeks before them as the week they return from, by how long they were", () => {
+  it("estimates a restart from consecutive empty weeks", () => {
     const [two, four, nine] = [2, 4, 9].map((weeks) => withInterruptions(series([8, usual], [weeks, off])));
     expect(two!.trailing).toMatchObject({ weeks: 2, share: 0.6 });
     expect(four!.trailing).toMatchObject({ weeks: 4, share: 0.5 });
@@ -37,8 +37,15 @@ describe("weeks the athlete did not train, read for the plan that follows them",
     expect(withInterruptions(building).trailing).toBeNull();
     const little = series([8, week({ run: 20 })], [2, week({ run: 10 })]);
     expect(withInterruptions(little).trailing).toBeNull();
-    // The same two weeks are a stretch for an athlete who trained three times as much.
-    expect(withInterruptions(series([8, week({ run: 60 })], [2, week({ run: 10 })])).trailing).toMatchObject({ weeks: 2 });
+    const reduced = series([8, week({ run: 60 })], [2, week({ run: 10 })]);
+    expect(withInterruptions(reduced)).toEqual({ bounded: reduced, trailing: null });
+  });
+
+  it("DC-P4: a different sport breaks the gap and invalidates a legacy restart estimate", () => {
+    const gap = withInterruptions(series([8, usual], [3, off])).trailing!;
+    const mixed = [off, week({ swim: 8 }), off];
+    expect(recentAsRead(mixed, gap)).toEqual(mixed);
+    expect(withInterruptions([...series([8, usual]), ...mixed]).trailing).toBeNull();
   });
 
   it("is no stretch when too few weeks come before it to say what a typical week was", () => {
@@ -67,7 +74,7 @@ describe("weeks the athlete did not train, read for the plan that follows them",
     const shares = [1, 3, 4, 7, 8, 30].map(returnShare);
     expect(shares).toEqual([...shares].sort((a, b) => b - a));
     const told = interruptionForBrief(withInterruptions(series([8, usual], [3, off])).trailing!);
-    expect(told).toMatchObject({ weeksNotTrained: 3, typicalWeekBeforeMinutes: { minutes: sum(usual), basis: "measured" }, returnWeekMinutes: { share: 0.6, basis: "assumed" } });
+    expect(told).toMatchObject({ weeksWithoutLoggedWork: 3, typicalWeekBeforeMinutes: { minutes: sum(usual), basis: "derived" }, returnWeekMinutes: { share: 0.6, basis: "assumed" } });
   });
 });
 
@@ -96,6 +103,14 @@ describe("a season built for an athlete who has been off for weeks", () => {
     };
   };
   const start = "2027-01-18";
+
+  it("does not report an earlier empty stretch as current when the latest weeks are missing", () => {
+    const record = rested(5);
+    const stale = { ...record, garmin_sync_state: [{ last_status: "unavailable" }],
+      garmin_activities: record.garmin_activities.map((entry) => ({ ...entry, fetched_at: "2027-01-04T12:00:00Z" })) };
+    expect(athleteSkeleton(record, intake, { asOf, start }).returning?.weeks).toBe(5);
+    expect(athleteSkeleton(stale, intake, { asOf, start }).returning).toBeNull();
+  });
 
   it("starts from the week they return from, with what they did kept as it was, for a break of any length including one longer than the weeks kept", () => {
     const starts: number[] = [];
