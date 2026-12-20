@@ -64,10 +64,11 @@ describe("a reply that moves an event where it stands (DC-K4: what they chose fo
     const { considered } = await drawn({ ask: asking(reading([{ ...move, label: "Something else", name: undefined }])) });
     const lines = readingLines(considered, [], day);
     expect(lines.filter((line) => line.tone !== "warn").map((line) => line.text)).toEqual(["Move HYROX Open from d:04-16 to d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
-    expect(lines.filter((line) => line.tone === "warn").map((line) => line.text)).toEqual([
-      expect.stringMatching(/d:05-03.*290 min.*16%/),
-      expect.stringMatching(/d:05-03.*95 min.*19%/),
-    ]);
+    expect(headOf(considered.revised!.roadmap).warnings).toEqual(expect.arrayContaining([
+      expect.stringMatching(/2027-05-03.*290 min.*16%/),
+      expect.stringMatching(/2027-05-03.*95 min.*19%/),
+    ]));
+    expect(lines.filter((line) => line.tone === "warn")).toEqual([]);
     expect(considered.taken).toEqual([{ kind: "change-event", date: "2027-04-16", to: "2027-04-23", label: "HYROX Open" }]);
   });
 

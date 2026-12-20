@@ -89,7 +89,8 @@ describe("what the coach does once the last event is over", () => {
     expect(now.facts.recent).toEqual(facts.recent);
     expect(now.facts.level).toBeUndefined();
     const preview = previewRecordOf(considered, [], (date) => date);
-    expect(preview.lines.some((line) => line.tone === "warn" && line.text.includes("running") && line.text.includes("%"))).toBe(true);
+    expect(now.warnings.some((line) => line.includes("run_ramp:") && line.includes("%"))).toBe(true);
+    expect(preview.lines.some((line) => line.tone === "warn" && line.text.includes("running") && line.text.includes("%"))).toBe(false);
     const applied = applyReply({ raw: after, state, tells: considered.taken, basis: considered.basis, redraw: result.redraw });
     if (applied.status !== "ready") throw new Error(applied.status);
     expect(headOf(applied.considered.revised!.roadmap)).toEqual(now);
@@ -99,8 +100,7 @@ describe("what the coach does once the last event is over", () => {
     });
     if (review.status !== "done") throw new Error(review.status);
     const view = noteViewOf({ note: review.note, id: "final", status: "done", forDay: review.note.asOf, createdAt: review.note.asOf, costUsd: 0, error: null }, { day: (date) => date.slice(5), weekday: (date) => date }, null);
-    expect(view.warnings?.some((line) => line.includes("running") && line.includes("%"))).toBe(true);
-    expect(view.warnings?.join(" ")).not.toMatch(/2027-|_ramp/);
+    expect((view.warnings ?? []).join(" ")).not.toMatch(/2027-|_ramp|running .*%/);
   });
 
   it("closes a seven-month swim season and accepts a new goal midweek without carrying its old phases over", async () => {

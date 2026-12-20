@@ -267,7 +267,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
     const now = headOf(patched.roadmap);
     // A revision that moves no week, such as an event's new name, has no weeks to show.
     const moved = weekChanges(head.skeleton, now.skeleton, after.start);
-    return { ...intakeOnly, effect: "revision", warnings: [...warnings, ...riseWarnings(now, { before: head })], revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
+    return { ...intakeOnly, effect: "revision", warnings: [...warnings, ...riseWarnings(now, { before: head, until: addDaysToYmd(now.facts.start, NOTE_WEEKS * 7) })], revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
   }
   if (patched.reason === "unchanged") return intakeOnly;
   if (patched.reason !== "needs-candidate") return blocked(NOT_HELD, warnings);
@@ -291,7 +291,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
   const shown = moved[0]?.weekStart ?? after.start;
   return {
-    ...intakeOnly, effect: "revision", warnings: [...(season.fresh ? [] : warningsOf(compareSkeletons(head.skeleton, now.skeleton))), ...riseWarnings(now, { before: head }), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
+    ...intakeOnly, effect: "revision", warnings: [...(season.fresh ? [] : warningsOf(compareSkeletons(head.skeleton, now.skeleton))), ...riseWarnings(now, { before: head, until: addDaysToYmd(now.facts.start, NOTE_WEEKS * 7) }), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
     reasons: redraw.candidate.tradeoffs ?? [], scope: scopeLine(head, now), digest: weeksDigest(now, shown),
   };
 }

@@ -1179,7 +1179,7 @@ describe("a reply that moves an event", () => {
     const item = itemOf(tables);
     expect(item.preview).toMatchObject({ title: "Plan change", blocked: null });
     expect(item.preview.lines.filter((line) => line.tone === "ok").map((line) => line.text)).toEqual(["Remove the event on d:04-16", "Add HYROX Open on d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
-    expect(item.preview.lines).toContainEqual({ tone: "warn", text: expect.stringMatching(/d:05-03: running .*19%/) });
+    expect(item.preview.lines).not.toContainEqual({ tone: "warn", text: expect.stringMatching(/d:05-03: running .*19%/) });
     expect(item.preview.ahead!.length).toBeGreaterThan(0);
     expect(item.redraw).toMatchObject({ because: { athleteSaid: MOVED } });
     expect(item.redraw!.candidate.phases.map((phase) => phase.id)).toContain("n2");

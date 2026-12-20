@@ -1,5 +1,6 @@
 import type { Day, Intensity, Modality } from "@/lib/coach/plan-eval";
 import { addDaysToYmd } from "@/lib/dates";
+import { withDays } from "@/lib/coach/labels";
 import { withoutLiftRamps, readableSlug } from "@/lib/coach/layout-detail";
 import { LOG_WINDOW_DAYS } from "@/lib/coach/log-bounds";
 import type { LastDoneMap } from "@/lib/coach/last-done";
@@ -239,7 +240,7 @@ export function seasonView(input: SeasonInput, day: DayLabel): SeasonView | null
       weeks: j - i + 1,
       fromLabel: day(from),
       untilLabel: day(until),
-      objective: phase?.objective ?? "",
+      objective: withDays(phase?.objective ?? "", day),
       lead: input.today >= from && input.today <= until ? "Now" : null,
     });
     i = j + 1;
@@ -296,6 +297,7 @@ export type NoteView = {
 };
 
 export type PreviewView = {
+  phaseChanges?: { label: string; objective: string; targets: string[] }[];
   activity?: { details: { label: string; value: string }[]; splits: { label: string; time: string }[] };
   title: string;
   /** ok: understood; ask: what the coach still needs to know; warn: not taken, or worth looking at before applying. */
@@ -545,7 +547,7 @@ export function weekLayoutView(
         ? (extra.done.days.find((one) => one.date === date)?.sessions ?? []).map((session) => doneViewOf(session, name))
         : null,
       sessions: layout.days[entry].map((session) => ({
-        modality: session.modality, label: MODALITY_LABEL[session.modality], title: session.title, minutes: session.minutes, intensity: session.intensity, held: session.held === true, setBy: session.setBy ?? null, note: session.note ?? null,
+        modality: session.modality, label: MODALITY_LABEL[session.modality], title: withDays(session.title, day), minutes: session.minutes, intensity: session.intensity, held: session.held === true, setBy: session.setBy ?? null, note: session.note ? withDays(session.note, day) : null,
         told: session.held === true && session.modality === "run" ? toldRunOn(extra.toldRuns ?? [], date) : null,
         detail: session.parts && session.parts.length > 0 ? { kind: "parts" as const, rows: partRowsOf(session.parts, context) } : session.steps && session.steps.length > 0 ? { kind: "steps" as const, lines: [...session.steps] } : null,
       })),
@@ -556,8 +558,8 @@ export function weekLayoutView(
     ...(extra.why ? { why: weekWhyOf(extra.why, day, extra.today) } : {}),
     days,
     hasDetail: days.some((entry) => entry.sessions.some((session) => session.detail !== null) || (entry.done ?? []).some((session) => session.detail !== null)),
-    reasons: [...layout.reasons],
-    warnings: [...extra.warnings],
+    reasons: layout.reasons.map((text) => withDays(text, day)),
+    warnings: extra.warnings.map((text) => withDays(text, day)),
     unmatched: [...extra.unmatched],
     status,
     ...(extra.block ? { block: blockView(extra.block, layout.weekStart, day, name) } : {}),
@@ -772,7 +774,7 @@ export function swimPlanView(plan: StoredSwimPlan, status: SwimPlanView["status"
     })),
     sameDay: plan.preview.sameDay.map((entry) => ({ dateLabel: `${weekdayOf(entry.date)} ${day(entry.date)}`, title: entry.title })),
     replaces: plan.replaces ? (plan.replaces.poolM !== undefined ? `Replaces your swim plan for a ${poolLabel(plan.replaces.poolM)} pool.` : `Replaces your swim plan that ended ${day(plan.replaces.endedOn)}.`) : null,
-    reasons: [...plan.reasons],
+    reasons: plan.reasons.map((text) => withDays(text, day)),
     notes,
     unmatched: [...plan.unmatched],
     status,

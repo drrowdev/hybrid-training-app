@@ -13,6 +13,7 @@ import type { SwimResultCandidate } from "./swim-result-match";
 import type { EffortAsk } from "./effort-ask";
 import type { SwimProgressionFacts } from "./swim-progression";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
+import { coachLabels } from "./labels";
 import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
 import type { WeekLayout } from "./week-layout";
@@ -60,6 +61,15 @@ const input = (over: Partial<CoachPageInput> = {}): CoachPageInput => ({
   state: { roadmap: roadmap(), shared: true }, notes: [], latest: null, today: "2027-01-22", spentUsd: 1, capUsd: 5, seen: null, dismissed: null, labels, now: new Date("2027-01-26T18:30:00Z"), ...over,
 });
 const kinds = (model: ReturnType<typeof coachPageOf>) => model.thread.map((item) => item.kind);
+
+it("formats Coach prose as Finnish calendar dates without shifting the day or editing the original note", () => {
+  const run = done("dates", "2027-01-24", { summary: "Build 2026-12-28–2027-01-24.", questions: ["How was 2027-01-05?"], suggestion: "Rest on 2027-01-26." });
+  const view = noteViewOf(run, coachLabels({ timezone: "America/Los_Angeles", date_format: "iso" }), null);
+  expect(view.paragraphs).toEqual(["Build 28.12.2026–24.1.2027."]);
+  expect(view.questions[0]?.text).toBe("How was 5.1.2027?");
+  expect(view.suggestion?.text).toBe("Rest on 26.1.2027.");
+  expect(run.note.questions[0]).toContain("2027-01-05");
+});
 
 describe("recovering scheduled work", () => {
   it("keeps only the outcome, offers the missing note first and then the blocked week", async () => {
@@ -275,7 +285,7 @@ describe("the coach page", () => {
 
 describe("what the athlete has written since the newest note", () => {
   const BASIS = "r1:abc";
-  const preview: PreviewRecord = { title: "Plan change", lines: [{ tone: "ok", text: "No strength 7 Dec" }], blocked: null, ahead: null, fact: null };
+  const preview: PreviewRecord = { title: "Plan change", lines: [{ tone: "ok", text: "No strength 7.12." }], blocked: null, ahead: null, fact: null };
   const reply = (id: string, over: Partial<StoredReply> = {}): StoredReply => ({ id, recordedAt: "2027-01-26T19:00:00Z", text: `words ${id}`, noteId: "n1", questionId: null, quote: null, ...over });
   const proposal = (statementId: string | null, over: Partial<StoredProposal> = {}): StoredProposal => ({ id: `p-${statementId}`, statementId, createdAt: "2027-01-26T19:00:01Z", status: "pending", basis: BASIS, tells: [{ kind: "note", text: "x" }], preview, ...over });
   const nothing = (statementId: string, lines: StoredNothing["lines"]): StoredNothing => ({ id: `o-${statementId}`, statementId, recordedAt: "2027-01-26T19:00:01Z", lines });

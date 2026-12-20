@@ -30,13 +30,18 @@ export const CHECK_REASON = /^[a-z_]+\/[a-z_]+: /;
 
 export const isRiseWarning = (finding: string): boolean => /\/(?:[a-z_]+_ramp|acute_chronic|load_jump_from_baseline): /.test(finding);
 
-/** All new rise warnings before acceptance; on review repeat those in the weeks being shown. */
-export function riseWarnings(now: Revision, options: { before?: Revision; until?: string }): string[] {
+/** Persisted cards predate structured findings. Match only the two routine comparison formats, never a restriction or a reviewer's warning. */
+export const routineLoadComparison = (text: string): boolean =>
+  /\d+ min, \d+% above the (?:larger|higher) of the two weeks before(?: \(\d+\))?; the \d+% guideline is a convention with no source\.$/.test(text)
+  || /\d+ min is \d+\.\d+ times the mean of the four weeks before \(\d+\); the [\d.]+ guideline reads the four weeks before it, more strictly than the team-sport studies it comes from, which put the week in the four\.$/.test(text);
+
+/** Keep routine volume comparisons in the revision audit, not the athlete's messages. */
+export function riseWarnings(now: Revision, options: { before?: Revision; until: string }): string[] {
   return now.warnings.flatMap((finding) => {
     if (!isRiseWarning(finding) || options.before?.warnings.includes(finding)) return [];
+    if (/^(?:progression\/(?:(?:total|strength|run|hyrox|swim|bike)_ramp|acute_chronic)|audit\/week_ramp): /.test(finding)) return [];
     const day = finding.match(/\d{4}-\d{2}-\d{2}/)?.[0];
-    if (options.until && (day ? day >= options.until : !finding.startsWith("audit/load_jump_from_baseline:"))) return [];
-    if (day && finding.startsWith("audit/week_ramp:") && now.warnings.some((line) => line.startsWith(`progression/total_ramp: ${day}:`))) return [];
+    if (day ? day < now.facts.start || day >= options.until : !finding.startsWith("audit/load_jump_from_baseline:")) return [];
     let text = finding.replace(CHECK_REASON, "");
     for (const key of MODALITIES) text = text.replace(`: ${key} `, `: ${SPORT[key]} `);
     return [text];
