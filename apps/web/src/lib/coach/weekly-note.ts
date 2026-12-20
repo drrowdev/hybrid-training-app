@@ -6,11 +6,12 @@ import { EFFORT_RATINGS_PROMPT, type EffortRatings } from "./effort-ratings";
 import { interruptionForBrief } from "./interruption";
 import type { LayoutVsLived } from "./layout-lived";
 import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, type AheadOfPlan, type LivedAccount } from "./lived-vs-roadmap";
-import { PROGRESS_PROMPT, progressForBrief, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
+import { PROGRESS_PROMPT, progressForBrief, responseEvidence, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
 import type { SpecialistBrief } from "./outbound";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { PROGRAM_PROMPT, type ProgramFacts } from "./program-facts";
-import { RESPONSE_PROMPT, responseForBrief } from "./response-facts";
+import { RESPONSE_PROMPT } from "./response-facts";
+import { EXPOSURE_GUIDANCE } from "./training-exposure";
 import { SWIM_PROMPT } from "./swim-facts";
 import { MODALITIES } from "./progression-eval";
 import type { WeekRead } from "./week-read";
@@ -60,6 +61,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     weekly.progress && `brief.training.weekly.${PROGRESS_PROMPT}`,
     health.watchEffort && WATCH_EFFORT_PROMPT,
     (health.efficiency || garmin.bestEfforts) && RESPONSE_PROMPT,
+    garmin.exposure && EXPOSURE_GUIDANCE,
     weekly.effortRatings && EFFORT_RATINGS_PROMPT,
     weekly.program && `brief.training.weekly.${PROGRAM_PROMPT}`,
     garmin.swim && SWIM_PROMPT,
@@ -110,7 +112,7 @@ export const livedForBrief = (lived: LivedAccount) =>
 export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const { before, head, lived } = input;
   const shownProgress = input.progress ? progressForBrief(input.progress) : {};
-  const shownResponse = input.progress?.response ? responseForBrief(input.progress.response) : {};
+  const shownResponse = responseEvidence(input.progress);
   const garminProgress = shownProgress.garmin || shownResponse.garmin ? { ...shownProgress.garmin, ...shownResponse.garmin } : undefined;
   const healthProgress = shownProgress.health || shownResponse.health ? { ...shownProgress.health, ...shownResponse.health } : undefined;
   const start = head.facts.start;
