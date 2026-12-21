@@ -322,6 +322,16 @@ describe("what the page does with the answer to a reply", () => {
     expect(out(200, failed).notice).not.toEqual(out(200, { ...failed, issue: "evidence" }).notice);
   });
 
+  it("distinguishes provider limits from unavailable service after findings were saved", () => {
+    const notices = ["rate_limited", "context_limit", "output_limit", "unavailable", "connection", "error"].map((code) => {
+      const result = out(200, { kind: "failed", code, assessmentSaved: true });
+      expect(result.sent).toBe(true);
+      expect(result.notice?.tone).toBe("warn");
+      return result.notice?.text;
+    });
+    expect(new Set(notices).size).toBe(notices.length);
+  });
+
   it("says in one line why it was not sent, and sends the words back to the field", () => {
     expect(out(200, { kind: "failed", code: "over_budget" })).toEqual(warn("Monthly limit reached. Replies resume 1 Dec."));
     expect(out(200, { kind: "failed", code: "timeout" })).toEqual(warn("That took too long. Try again."));

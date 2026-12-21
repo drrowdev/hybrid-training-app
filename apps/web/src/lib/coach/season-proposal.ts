@@ -15,11 +15,11 @@ import { seasonAccount } from "./season-account";
 import { intakeToLedger, isExternallyProgrammed } from "./intake";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
-import { CoachProviderError, type CoachResult } from "./provider";
+import { providerFailureCode, type CoachResult } from "./provider";
 import { aheadOf, basisOf } from "./reply";
 import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
-import { prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
+import { correctionCause, prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
 import { readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
 import { reviewRevision } from "./revision-review";
@@ -216,10 +216,11 @@ export async function proposeSeason(input: {
     const account = seasonAccount(head);
     const feasibility = account.doses.flatMap((dose) => dose.time?.limit !== undefined && dose.time.minimum !== undefined && dose.time.minimum > dose.time.limit
       ? [{ event: dose.event.date, modality: dose.modality, basis: dose.basis, minimumWithFixedWork: dose.time.minimum, availableMinutes: dose.time.limit }] : []);
+    // roadmap.program and garmin.progress.athleteProfile already carry the full records.
     evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan, feasibility,
-      strengthAndHyrox: training.strengthAndHyrox, recentCardio: training.recentCardio, programs: training.programs };
+      strengthAndHyrox: training.strengthAndHyrox, recentCardio: training.recentCardio };
     evidence.garmin = { ...(typeof evidence.garmin === "object" && evidence.garmin), recentCardio: garmin.recentCardio, weeklyVolume: garmin.weeklyVolume,
-      athleteProfile: garmin.progress?.athleteProfile };
+      ...(garmin.recordEndsOn ? { recordEndsOn: garmin.recordEndsOn } : {}) };
   }
   let repair: { issue?: AssessmentIssue; plan?: PlanRepair } | undefined;
   let costUsd = 0;
@@ -248,9 +249,12 @@ export async function proposeSeason(input: {
       const task = assessment ? "Assess the athlete's request against the accepted plan. Return assessment and phases together." : roadmapTask({ today, start: head.facts.start, to: lastEvent });
       const doses = assessment?.request.propose ? "Reassess assumed earlierDoses against dated evidence. Return only justified replacements for assumed guides in doses with their premises. Never lower a guide just to fit the plan." : DOSES_STAY;
       const fix = repair?.issue && `Correct the previous response. ${assessmentIssues[repair.issue]} Return a complete new assessment and phases based on the original evidence.`;
-      result = await ask({ system: [ROADMAP_SYSTEM, assessment && ASSESSMENT_SYSTEM, fix, repair?.plan && RESOLVE_PLAN].filter(Boolean).join("\n"), task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today });
+      result = await ask({ system: [ROADMAP_SYSTEM, assessment && ASSESSMENT_SYSTEM, fix, repair?.plan && RESOLVE_PLAN].filter(Boolean).join("\n"),
+        task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
+        stage: repair ? "correction" : assessment ? "assessment" : "proposal",
+        correction: repair?.issue ?? (repair?.plan && correctionCause(repair.plan)) });
     } catch (error) {
-      return failed(error instanceof CoachProviderError ? error.code : "error");
+      return failed(providerFailureCode(error));
     }
     costUsd += result.costUsd;
     const read = parseCandidateReply(result.text, prepared.payload.brief, assessment?.request);

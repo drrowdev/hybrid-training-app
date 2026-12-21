@@ -56,6 +56,50 @@ const code = async (promise: Promise<unknown>): Promise<ProviderErrorCode> => (a
 const noSleep = async () => {};
 
 describe("coach provider", () => {
+  it("records bounded operational data for successful and cut-off calls without logging content or identifiers", async () => {
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const ledger = memoryLedger();
+      const { send, seen } = fakeSend(ok("private response"), status(200, {}, {
+        status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+        usage: { input_tokens: 3100, output_tokens: 4000, output_tokens_details: { reasoning_tokens: 3200 } },
+      }));
+      const call = callWith({ stage: "assessment", task: "private question" });
+      await askCoach(config, call, { ledger, send });
+      const error = await failure(askCoach(config, { ...call, stage: "correction", correction: "removed_training" }, { ledger, send }));
+      expect(error.failure).toBe("output_limit");
+      const events = log.mock.calls.map(([line]) => JSON.parse(line));
+      expect(events).toMatchObject([
+        { outcome: "success", stage: "assessment", httpStatus: 200, inputTokens: 2000, outputTokens: 500, durationMs: expect.any(Number) },
+        { outcome: "output_limit", stage: "correction", correction: "removed_training", httpStatus: 200,
+          inputTokens: 3100, outputTokens: 4000, reasoningTokens: 3200, attempts: 1, requestBytes: expect.any(Number) },
+      ]);
+      expect(events[0].costUsd + events[1].costUsd).toBeCloseTo(await ledger.spentUsd(call.day));
+      expect(JSON.stringify(events)).not.toMatch(/private|squat|Sam Example|req-1|secret-key|openai.azure|2026-11/);
+      expect(seen[1]!.body).not.toHaveProperty("correction");
+    } finally { log.mockRestore(); }
+  });
+
+  it.each([
+    [status(429), "rate_limited", 429],
+    [status(400, {}, { error: { code: "context_length_exceeded" } }), "context_limit", 400],
+    [status(503, {}, { error: { code: "PRIVATE_CODE" } }), "unavailable", 503],
+    [new Error("PRIVATE_CODE"), "connection", null],
+    [{ ...ok(), text: "PRIVATE_CODE" }, "malformed", 200],
+  ] as const)("reports a safe failure category without inventing usage: %s", async (response, category, httpStatus) => {
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const { send } = fakeSend(response);
+      const error = await failure(askCoach({ ...config, maxRetries: 0 }, callWith(), { ledger: memoryLedger(), send }));
+      expect(error.failure).toBe(category);
+      expect(log).toHaveBeenCalledOnce();
+      expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({
+        httpStatus, outcome: category, inputTokens: null, outputTokens: null, costUsd: null, estimatedInputTokens: expect.any(Number),
+      });
+      expect(JSON.stringify(log.mock.calls)).not.toContain("PRIVATE_CODE");
+    } finally { log.mockRestore(); }
+  });
+
   it("sends a fully populated weekly note with static definitions in instructions and athlete text only in the payload", async () => {
     const brief = {
       kind: "weekly-note",

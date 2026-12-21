@@ -1142,6 +1142,17 @@ export function weekOutcomeOf(status: number, body: unknown, resumes: string): N
 /** What happened to a reply that was not read, in one line and with a way forward. */
 function replyFailureText(code: string | null, resumes: string): string {
   switch (code) {
+    case "rate_limited": return "The Coach service is busy. Try again in a few minutes.";
+    case "context_limit": return "The Coach couldn’t fit the training data into one review.";
+    case "output_limit": return "The review reached the response length limit before it was complete.";
+    case "filtered": return "The service declined the request. Try rephrasing it.";
+    case "connection": return "The Coach couldn’t reach the model service. Try again later.";
+    case "unavailable": return "The Coach service is temporarily unavailable. Try again later.";
+    case "rejected": return "The service rejected the review request.";
+    case "empty": return "The service returned an empty review.";
+    case "malformed":
+    case "bad_response":
+    case "incomplete": return "The service didn’t return a complete review.";
     case "over_budget": return `Monthly limit reached. Replies resume ${resumes}.`;
     case "timeout": return "That took too long. Try again.";
     case "not_read": return "Couldn't read that. Try again.";
@@ -1189,7 +1200,8 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
     case "failed": {
       const saved = answer.assessmentSaved === true;
       const message = answer.issue ? assessmentFailureText(answer.issue) :
-        replyFailureText(typeof answer.code === "string" ? answer.code : null, resumes);
+        saved && answer.code === "error" ? "The Coach couldn’t finish revising the plan." :
+          replyFailureText(typeof answer.code === "string" ? answer.code : null, resumes);
       return saved ? { sent: true, notice: { tone: "warn", text: `${message} Only the assessment findings were saved.` } } : warn(message);
     }
     case "not_set_up": return warn("The coach isn't connected.");

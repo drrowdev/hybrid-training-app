@@ -49,6 +49,13 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
 
 export type PlanRepair = { prescription: NonNullable<ReturnType<typeof prescriptionReview>>; previous: RoadmapCandidate };
 
+export function correctionCause({ prescription }: PlanRepair) {
+  if (prescription.raceConflicts.length) return "race";
+  if (prescription.removed.length) return "removed_training";
+  if (prescription.cuts.length) return "allocation";
+  return "preparation_gap";
+}
+
 export function withPrescription(brief: SpecialistBrief, repair?: PlanRepair): SpecialistBrief {
   if (!repair) return brief;
   return { ...brief, training: { ...(typeof brief.training === "object" && brief.training),

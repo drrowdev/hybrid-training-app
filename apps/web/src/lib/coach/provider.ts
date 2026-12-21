@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import https from "node:https";
 import { isPrepared, scrubText, type OutboundManifest, type PreparedPayload } from "./outbound";
+import type { AssessmentIssue } from "./assessment";
 
 export type SpendLedger = {
   spentUsd(day: string): Promise<number>;
@@ -58,6 +59,9 @@ export const MAX_IMAGE_BASE64_CHARS = 5 * 1024 * 1024;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export type CoachCall = {
+  /** Application metadata only. Never sent to the provider. */
+  stage?: "interpretation" | "assessment" | "proposal" | "correction";
+  correction?: AssessmentIssue | "allocation" | "removed_training" | "preparation_gap";
   /** Written by the application, never by the athlete. */
   system: string;
   /** What is being asked. Typed text is scrubbed before it is sent. */
@@ -80,16 +84,30 @@ export type CoachResult = {
 };
 
 export type ProviderErrorCode = "not_prepared" | "payload_changed" | "insecure_endpoint" | "over_budget" | "task_too_long" | "bad_image" | "http" | "timeout" | "bad_response";
+type ProviderFailure = "rate_limited" | "context_limit" | "output_limit" | "filtered" | "unavailable" | "connection" | "rejected" | "malformed" | "empty" | "incomplete";
 
 /** The longest task the provider sends. Longer material belongs in the payload, as data. */
 export const MAX_TASK_CHARS = 4000;
 
 /** Messages carry a status and a provider code at most, never a prompt, a reply or a key. */
 export class CoachProviderError extends Error {
-  constructor(readonly code: ProviderErrorCode, message: string, readonly status?: number) {
+  constructor(readonly code: ProviderErrorCode, message: string, readonly status?: number, readonly failure?: ProviderFailure) {
     super(message);
     this.name = "CoachProviderError";
   }
+}
+
+function httpFailure(status: number, code?: string): ProviderFailure {
+  if (status === 429) return "rate_limited";
+  if (status === 413 || code === "context_length_exceeded") return "context_limit";
+  if (code === "content_filter" || code === "ResponsibleAIPolicyViolation") return "filtered";
+  if (status >= 500 || status === 408) return "unavailable";
+  return "rejected";
+}
+
+export function providerFailureCode(error: unknown) {
+  if (!(error instanceof CoachProviderError)) return "error";
+  return error.failure ?? (error.code === "http" ? (error.status ? httpFailure(error.status) : "connection") : error.code);
 }
 
 export type SendRequest = { url: string; headers: Record<string, string>; body: string; timeoutMs: number };
@@ -149,12 +167,36 @@ function cost(config: AzureConfig, inputTokens: number, outputTokens: number): n
   return (inputTokens * config.price.inputPerMTok + outputTokens * config.price.outputPerMTok) / 1_000_000;
 }
 
-/**
- * Sends one request to an Azure Foundry deployment. It accepts only what `prepareModelPayload`
- * built and that body unchanged, so what the manifest recorded is what leaves. Nothing is stored
- * by the service, the call is bounded in time and spend, and failures say nothing about content.
- */
+type CallStats = {
+  attempts: number; httpStatus: number | null; estimatedInputTokens: number | null;
+  inputTokens: number | null; outputTokens: number | null; reasoningTokens: number | null; costUsd: number | null;
+  estimatedMaxUsd: number | null; requestBytes: number | null; retries: (number | "connection")[];
+};
+
+const stages = new Set(["weekly-note", "week-layout", "swim-block", "swim-plan", "workout-log", "revision-reader", "roadmap", "tell"]);
+
+/** Send only the prepared body. Report numeric usage and fixed categories separately from the response. */
 export async function askCoach(config: AzureConfig, call: CoachCall, deps: ProviderDeps): Promise<CoachResult> {
+  const started = performance.now();
+  const stats: CallStats = { attempts: 0, httpStatus: null, estimatedInputTokens: null, inputTokens: null,
+    outputTokens: null, reasoningTokens: null, costUsd: null, estimatedMaxUsd: null, requestBytes: null, retries: [] };
+  let outcome = "success";
+  try {
+    return await requestCoach(config, call, deps, stats);
+  } catch (error) {
+    outcome = providerFailureCode(error);
+    throw error;
+  } finally {
+    // Do not include request IDs, model names, error messages, headers, or payload content.
+    const kind = call.prepared?.payload?.brief?.kind;
+    const stage = call.stage ?? (call.image ? "image" : kind && stages.has(kind) ? kind : "other");
+    console.info(JSON.stringify({ event: "coach_model_call", stage, correction: call.correction ?? null,
+      outcome, durationMs: Math.round(performance.now() - started), timeoutMs: config.timeoutMs,
+      maxOutputTokens: config.maxOutputTokens, ...stats }));
+  }
+}
+
+async function requestCoach(config: AzureConfig, call: CoachCall, deps: ProviderDeps, stats: CallStats): Promise<CoachResult> {
   const { prepared } = call;
   if (!isPrepared(prepared)) throw new CoachProviderError("not_prepared", "The payload was not built by the outbound policy.");
   if (createHash("sha256").update(prepared.body).digest("hex") !== prepared.manifest.sha256) {
@@ -172,19 +214,21 @@ export async function askCoach(config: AzureConfig, call: CoachCall, deps: Provi
   const input = `${task}\n\nAthlete context:\n${prepared.body}`;
   const estimatedInput = Math.ceil((Buffer.byteLength(input) + Buffer.byteLength(system)) / BYTES_PER_TOKEN) + (image ? IMAGE_TOKEN_ESTIMATE : 0);
   const worstCase = cost(config, estimatedInput, config.maxOutputTokens);
+  stats.estimatedInputTokens = estimatedInput;
+  stats.estimatedMaxUsd = worstCase;
   // What a call may cost is held against the cap while it is under way, so that a request that starts at the same time is held to it with this one's worst case in it, and not read against the month as it was before either.
   const release = deps.ledger.reserve
     ? await deps.ledger.reserve(call.day, worstCase, config.dailyCapUsd)
     : (await deps.ledger.spentUsd(call.day)) + worstCase > config.dailyCapUsd ? null : () => undefined;
   if (!release) throw new CoachProviderError("over_budget", "The daily spend cap would be exceeded.");
   try {
-    return await sendEstimated({ config, call, deps, system, input, estimatedInput });
+    return await sendEstimated({ config, call, deps, system, input, estimatedInput, stats });
   } finally {
     release();
   }
 }
 
-async function sendEstimated({ config, call, deps, system, input, estimatedInput }: { config: AzureConfig; call: CoachCall; deps: ProviderDeps; system: string; input: string; estimatedInput: number }): Promise<CoachResult> {
+async function sendEstimated({ config, call, deps, system, input, estimatedInput, stats }: { config: AzureConfig; call: CoachCall; deps: ProviderDeps; system: string; input: string; estimatedInput: number; stats: CallStats }): Promise<CoachResult> {
   const { prepared, image } = call;
   const send = deps.send ?? nodeSend;
   const sleep = deps.sleep ?? ((millis: number) => new Promise<void>((resolve) => setTimeout(resolve, millis)));
@@ -196,6 +240,7 @@ async function sendEstimated({ config, call, deps, system, input, estimatedInput
     ...(config.reasoningEffort ? { reasoning: { effort: config.reasoningEffort } } : {}),
   });
   const attempts = (config.maxRetries ?? 2) + 1;
+  stats.requestBytes = Buffer.byteLength(body);
   const remaining = () => deps.deadline === undefined ? Infinity : deps.deadline - Date.now();
   const backoff = async (ms: number) => {
     if (ms >= remaining()) throw timedOut();
@@ -206,6 +251,8 @@ async function sendEstimated({ config, call, deps, system, input, estimatedInput
     const timeoutMs = Math.min(config.timeoutMs, remaining());
     if (timeoutMs <= 0) throw timedOut();
     let response: SendResponse;
+    stats.attempts = attempt;
+    stats.httpStatus = null;
     try {
       response = await send({
         url: `${config.baseUrl}/responses`,
@@ -218,35 +265,57 @@ async function sendEstimated({ config, call, deps, system, input, estimatedInput
       if (name === "TimeoutError" || name === "AbortError") throw new CoachProviderError("timeout", "The model did not answer in time.");
       // A dropped connection is retried like a busy service; the code names the failure and nothing else.
       const code = typeof (error as { code?: unknown }).code === "string" ? ` (${(error as { code: string }).code})` : "";
-      if (attempt < attempts) { await backoff(Math.min(MAX_RETRY_WAIT_MS, 2000 * attempt)); continue; }
-      throw new CoachProviderError("http", `The model could not be reached${code}.`);
+      if (attempt < attempts) {
+        stats.retries.push("connection");
+        await backoff(Math.min(MAX_RETRY_WAIT_MS, 2000 * attempt));
+        continue;
+      }
+      throw new CoachProviderError("http", `The model could not be reached${code}.`, undefined, "connection");
     }
 
+    stats.httpStatus = response.status;
     if (response.status < 200 || response.status >= 300) {
       if (RETRYABLE.has(response.status) && attempt < attempts) {
+        stats.retries.push(response.status);
         const header = Number(response.headers["retry-after"]);
         await backoff(Number.isFinite(header) && header > 0 ? Math.min(header * 1000, MAX_RETRY_WAIT_MS) : Math.min(500 * 2 ** (attempt - 1), MAX_RETRY_WAIT_MS));
         continue;
       }
-      let code = "";
+      let code: string | undefined;
       try {
         const parsed = JSON.parse(response.text) as { error?: { code?: unknown } };
-        if (typeof parsed.error?.code === "string" && /^[a-z0-9_.-]{1,64}$/i.test(parsed.error.code)) code = ` (${parsed.error.code})`;
+        if (typeof parsed.error?.code === "string" && /^[a-z0-9_.-]{1,64}$/i.test(parsed.error.code)) code = parsed.error.code;
       } catch { /* the body is not needed */ }
-      throw new CoachProviderError("http", `The model returned HTTP ${response.status}${code}.`, response.status);
+      throw new CoachProviderError("http", `The model returned HTTP ${response.status}${code ? ` (${code})` : ""}.`, response.status, httpFailure(response.status, code));
     }
 
     let json: unknown;
-    try { json = JSON.parse(response.text); } catch { throw new CoachProviderError("bad_response", "The reply was not valid JSON."); }
-    const record = json as { status?: unknown; output?: { content?: { type?: string; text?: string }[] }[]; usage?: { input_tokens?: unknown; output_tokens?: unknown } };
-    const text = (record.output ?? []).flatMap((item) => item.content ?? [])
-      .filter((part) => part.type === "output_text").map((part) => part.text ?? "").join("");
-    const inputTokens = typeof record.usage?.input_tokens === "number" ? record.usage.input_tokens : estimatedInput;
-    const outputTokens = typeof record.usage?.output_tokens === "number" ? record.usage.output_tokens : config.maxOutputTokens;
+    try { json = JSON.parse(response.text); } catch { throw new CoachProviderError("bad_response", "The reply was not valid JSON.", response.status, "malformed"); }
+    if (!json || typeof json !== "object" || Array.isArray(json)) throw new CoachProviderError("bad_response", "Invalid response.", response.status, "malformed");
+    const record = json as { status?: unknown; incomplete_details?: { reason?: unknown }; error?: { code?: unknown };
+      output?: { content?: { type?: string; text?: string }[] }[]; usage?: { input_tokens?: unknown; output_tokens?: unknown; output_tokens_details?: { reasoning_tokens?: unknown } } };
+    const tokens = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    stats.inputTokens = tokens(record.usage?.input_tokens);
+    stats.outputTokens = tokens(record.usage?.output_tokens);
+    stats.reasoningTokens = tokens(record.usage?.output_tokens_details?.reasoning_tokens);
+    const inputTokens = stats.inputTokens ?? estimatedInput;
+    const outputTokens = stats.outputTokens ?? config.maxOutputTokens;
     const costUsd = cost(config, inputTokens, outputTokens);
+    stats.costUsd = costUsd;
     await deps.ledger.addUsd(call.day, costUsd);
     if (remaining() <= 0) throw timedOut();
-    if (record.status === "incomplete" || text === "") throw new CoachProviderError("bad_response", "The reply was empty or cut short.");
+    if (record.status === "incomplete" || record.status === "failed" || record.error) {
+      const reason = record.incomplete_details?.reason ?? record.error?.code;
+      const category = reason === "max_output_tokens" ? "output_limit" : reason === "content_filter" ? "filtered" :
+        reason === "context_length_exceeded" ? "context_limit" : reason === "rate_limit_exceeded" ? "rate_limited" :
+          reason === "server_error" ? "unavailable" : "incomplete";
+      throw new CoachProviderError("bad_response", "The reply was not completed.", response.status, category);
+    }
+    if (!Array.isArray(record.output)) throw new CoachProviderError("bad_response", "Invalid response.", response.status, "malformed");
+    const parts = record.output.flatMap((item) => Array.isArray(item?.content) ? item.content : []);
+    if (parts.some((part) => part?.type === "refusal")) throw new CoachProviderError("bad_response", "The service declined the request.", response.status, "filtered");
+    const text = parts.filter((part) => part?.type === "output_text" && typeof part.text === "string").map((part) => part.text).join("");
+    if (!text.trim()) throw new CoachProviderError("bad_response", "The reply was empty.", response.status, "empty");
 
     return {
       text, inputTokens, outputTokens, costUsd, manifest: prepared.manifest,

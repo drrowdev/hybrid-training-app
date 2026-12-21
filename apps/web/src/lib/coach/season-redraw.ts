@@ -9,7 +9,7 @@ import { intakeToLedger, isExternallyProgrammed } from "./intake";
 import { bindRaceFocus, racePlanning, RACE_PHASE, RACE_PLANNING } from "./competition-review";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
-import { RESOLVE_PLAN, withPrescription, type PlanRepair } from "./prescription-review";
+import { correctionCause, RESOLVE_PLAN, withPrescription, type PlanRepair } from "./prescription-review";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { demandChanged, eventIdOf, eventsFromIntake } from "./events";
 import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
@@ -104,7 +104,8 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
 
   let result: CoachResult;
   try {
-    result = await ask({ system: input.repair ? `${ROADMAP_SYSTEM}\n${RESOLVE_PLAN}` : ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today });
+    result = await ask({ system: input.repair ? `${ROADMAP_SYSTEM}\n${RESOLVE_PLAN}` : ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
+      stage: input.repair ? "correction" : "proposal", correction: input.repair && correctionCause(input.repair) });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }

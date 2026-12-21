@@ -14,7 +14,7 @@ import { contextInputFromExport } from "./export-input";
 import { commitmentsFromIntake, externalProgramsFromIntake, intakeToLedger, isExternallyProgrammed, notesFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
 import { prepareModelPayload } from "./outbound";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
-import { CoachProviderError } from "./provider";
+import { providerFailureCode } from "./provider";
 import { replyContextOf, replyRecordAtExport, type ReplyHistory } from "./reply-context";
 import { withoutCoachsWords, type Conversation } from "./conversation";
 import { followUpOf, type FollowUp } from "./follow-up";
@@ -367,9 +367,9 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
 
   let reply: Awaited<ReturnType<Ask>>;
   try {
-    reply = await ask({ system: TELL_SYSTEM, task: TELL_TASK, prepared, day: today });
+    reply = await ask({ system: TELL_SYSTEM, task: TELL_TASK, prepared, day: today, stage: "interpretation" });
   } catch (error) {
-    return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
+    return { status: "failed", code: providerFailureCode(error), costUsd: 0 };
   }
   const read = parseTells(reply.text, today, prepared.payload.brief);
   if ("errors" in read) return { status: "failed", code: "not_read", costUsd: reply.costUsd };

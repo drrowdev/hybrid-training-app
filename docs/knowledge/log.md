@@ -7144,3 +7144,7 @@ Chat proposal reviews use the original assessment tier and fresh evidence rather
 ## [2026-12-21] change | Preserve assessment findings when a revision fails
 
 Assessments now share one correction attempt across response formatting, phase validation and prescription conflicts. A failed replacement can retain its findings without replacing the existing proposal. Validation logs use fixed categories rather than athlete or model text. Offline scenarios cover malformed replies, explicit keep, unchanged revisions, budget refusals and conflicting race decisions (ADR 0096, DC-K4).
+
+## [2026-12-21] change | Distinguish model failures from plan validation
+
+Provider diagnostics now distinguish assessment and correction, with fixed failure categories and numeric usage, duration and cost estimates. The Coach reports rate limits, input and output limits, connection failures and incomplete responses separately. Removed duplicate assessment evidence without changing the spending cap or adding retries. Offline transport cases do not identify the cause of past production failures (ADR 0096).
