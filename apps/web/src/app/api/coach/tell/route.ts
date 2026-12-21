@@ -6,8 +6,8 @@ import { tellRequest } from "@/lib/coach/reply-request";
 import { buildPersonalExport } from "@/lib/export/personal-export";
 import { createAdmin, createClient, getAuthUser } from "@/lib/supabase/server";
 
-/** A reply takes a few seconds; the model is given two minutes (`APP_CALL_TIMEOUT_MS`), so a slow one is reported as such before the function is stopped. */
-export const maxDuration = 180;
+/** A season or block assessment follows the initial chat interpretation. */
+export const maxDuration = 300;
 
 /**
  * POST /api/coach/tell

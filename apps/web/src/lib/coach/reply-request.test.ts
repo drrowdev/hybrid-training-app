@@ -64,6 +64,31 @@ describe("requested assessments without changing goals", () => {
   const review = (decision: string, phases: unknown[], extra = {}) =>
     answer(JSON.stringify({ assessment: { ...findings, decision, ...extra }, phases }), 0.1);
 
+  it.each(["season", "block"])("allows a slow %s review within the remaining route time without retrying", async (scope) => {
+    const { deps, ask, replies } = await setup();
+    const start = Date.now();
+    const deadline = start + 290_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      ask.mockImplementationOnce(async () => {
+        clock.mockReturnValue(start + 45_000);
+        return route(scope);
+      }).mockImplementationOnce(async (config) => {
+        if (config.timeoutMs < 190_000) throw new CoachProviderError("timeout", "Slow review");
+        clock.mockReturnValue(start + 235_000);
+        return review("keep", []);
+      });
+      expect((await tellRequest({ ...deps, deadline }, { text })).body.kind).toBe("nothing");
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(ask.mock.calls[0]![0].timeoutMs).toBeLessThanOrEqual(120_000);
+      expect(ask.mock.calls[1]![0]).toMatchObject({ timeoutMs: 245_000, maxRetries: 0 });
+      expect(ask.mock.calls[1]![2].deadline).toBe(deadline);
+      expect(await replies.says("1970-01-01", 1)).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("DC-K4: uses the plan tier once, previews real changed weeks and only applies after approval", async () => {
     const { deps, replies, ask, store, tables } = await setup();
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [change]));

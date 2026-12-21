@@ -117,7 +117,7 @@ export type SeenReading = { lines?: PreviewRecord["lines"]; preview?: PreviewRec
  * `form` marks the words as made with a form in the Coach view, which shows what came of them; `seen` is given what the reading came to, for the one who asked.
  */
 export async function tellRequest(deps: ReplyDeps, body: unknown, options: { form?: boolean; seen?: SeenReading } = {}): Promise<ReplyRequest> {
-  const deadline = deps.deadline ?? Date.now() + REQUEST_BUDGET_MS;
+  const deadline = Math.min(deps.deadline ?? Infinity, Date.now() + REQUEST_BUDGET_MS);
   const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const batch = input["answers"];
   if (batch !== undefined && (!Array.isArray(batch) || batch.length === 0 || !isRunId(input["noteId"]) || input["questionId"] !== undefined || input["buildId"] !== undefined || input["retryId"] !== undefined || input["tells"] !== undefined)) return reply(400, "invalid");
@@ -262,6 +262,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     return reply(200, "stopped", { reason: read.reason });
   }
   if (read.status === "failed") {
+    if (read.code === "timeout") console.warn(JSON.stringify({ event: "coach_reply_timeout", stage: "interpretation" }));
     await billing.keepCost(Math.max(read.costUsd, billed)).catch(() => console.error("Coach cost not saved"));
     return reply(200, "failed", { code: read.code });
   }
@@ -274,14 +275,15 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       await billing.keepCost(firstCost);
       return reply(200, "stopped", { reason: "week_gone_by" });
     }
+    const planTier = request.scope === "season" || request.scope === "block";
+    const assessmentDeadline = planTier ? deps.deadline ?? deadline : deadline;
     const assess: Ask = async (call) => {
-      const left = deadline - Date.now();
+      const left = assessmentDeadline - Date.now();
       if (left < MIN_PROPOSAL_MS) throw new CoachProviderError("timeout", "Too little time for an assessment.");
-      const timeout = Math.min(APP_CALL_TIMEOUT_MS, left);
-      const tier = request.scope === "season" || request.scope === "block"
-        ? { ...coachConfigForReview(deps.env, timeout), maxOutputTokens: PROPOSAL_OUTPUT_TOKENS }
-        : coachConfigForProposal(deps.env, timeout);
-      return askUntil(deadline, deps.ask)(tier, call, { ledger });
+      const tier = planTier
+        ? { ...coachConfigForReview(deps.env, left), maxOutputTokens: PROPOSAL_OUTPUT_TOKENS }
+        : coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left));
+      return askUntil(assessmentDeadline, deps.ask)(tier, call, { ledger });
     };
     let owed = firstCost;
     try {
@@ -289,6 +291,9 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         assessment: read.assessment, conversation: context.training.pastConversation, ask: assess, day: deps.day });
       owed = Math.max(billed, firstCost + ("costUsd" in result ? result.costUsd : 0));
       if (!result.assessment) {
+        if (result.status === "failed" && result.code === "timeout") {
+          console.warn(JSON.stringify({ event: "coach_reply_timeout", stage: "assessment", scope: request.scope }));
+        }
         await billing.keepCost(owed, "season");
         if (result.status === "stopped") return reply(200, "stopped", { reason: result.reason });
         return reply(200, "failed", { code: result.status === "failed" ? result.code : "not_read" });
