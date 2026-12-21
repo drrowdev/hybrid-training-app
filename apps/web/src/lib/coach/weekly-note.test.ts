@@ -68,6 +68,8 @@ describe("the weekly note", () => {
   it("DC-K4: compares a flat build and a real progression against the same derived guide, excluding race week", () => {
     const plan = (peak: number) => {
       const changed = revision([week("2026-11-23", { hyrox: 35 }), week("2026-11-30", { hyrox: peak }), week("2027-04-12", { hyrox: 150 })], head.facts.start, { doses: head.doses });
+      changed.facts.events = [{ kind: "hyrox", date: "2026-12-13", priority: "A" }];
+      changed.doses = [{ ...head.doses![0]!, event: "2026-12-13" }];
       return weeklyNoteBrief({ before, head: changed, lived }).training;
     };
     expect(plan(35)).toMatchObject({ weekly: { season: { preparation: [{ firstBuildMinutes: 35, peakBuildMinutes: 35,
@@ -103,9 +105,11 @@ describe("the weekly note", () => {
     expect(weeklyNoteBrief({ before, head, lived, weeks: 2 }).training).toMatchObject({ weekly: { ahead: [{}, {}] } });
   });
 
-  it("shows the season from the weeks ahead on: the phases still to come, and what an event asks only while it is still to come", () => {
+  it("keeps the season context without prompting a weekly verdict against distant volume guides", () => {
     expect(brief().season.phases.map((phase) => phase.from)).toEqual(["2026-11-23"]);
-    expect(brief().season.eventAsks.map((dose) => dose.event)).toEqual(["2027-04-16"]);
+    expect(brief().season.eventAsks).toEqual([]);
+    expect(brief().season).not.toHaveProperty("preparation");
+    expect(brief().season).toMatchObject({ events: [{ date: "2027-04-16" }] });
     expect(brief().held).toEqual({ mobility: 75 });
     expect(brief()).not.toHaveProperty("unavailable");
   });

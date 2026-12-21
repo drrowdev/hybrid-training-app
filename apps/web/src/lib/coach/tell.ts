@@ -251,7 +251,7 @@ export function swimFactsChangeOfTell(tell: SwimFactsTell): SwimFactsChange {
 export function applyTell(intake: Row, tell: Tell, today: string, catalog?: readonly Pick<CatalogMovement, "slug" | "pattern">[], world?: TellWorld): Row {
   const next = structuredClone(intake) as Row;
   if (tell.kind === "activity-result") {
-    next.activityResults = [...resultsOf(intake).filter((entry) => entry.activityId !== tell.activityId), tell];
+    next.activityResults = [...resultsOf(intake).filter((entry) => entry.activityId !== tell.activityId), { ...tell, reportedOn: today }];
     return next;
   }
   const goals: Row = isRow(next["goals"]) ? next["goals"] : {};

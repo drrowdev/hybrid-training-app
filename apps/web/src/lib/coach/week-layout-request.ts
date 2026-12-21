@@ -2,7 +2,7 @@ import { addDaysToYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
-import { activeBlock, blockPosition, blockWeeksOf, readBlock } from "./block";
+import { activeBlock, blockPosition, blockWeeksOf, MIN_BLOCK_WEEKS, readBlock } from "./block";
 import { watchRecordEnds } from "./garmin-health";
 import { assembleCoachContext } from "./context";
 import { CoachConfigError } from "./config";
@@ -11,6 +11,7 @@ import { noteWritable, seasonOver } from "./note-start";
 import { weekToRows } from "./coach-program";
 import { MODALITIES } from "./progression-eval";
 import { withoutCoachsWords } from "./conversation";
+import { racePlanning, RACE_PLANNING } from "./competition-review";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { commitmentsFromIntake, intakeToLedger, isExternallyProgrammed, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
@@ -256,11 +257,14 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   // What the record shows they last did of each movement, for loads in kilograms to be worked out from: the coach is given the most recent of the movements it may choose from, and the checks read the whole of it.
   const lastDone = lastDoneFromExport(raw, today);
+  const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, athlete.events, today);
+  const reviewRace = raceReviews.length > 0 && ((!underWay && newBlock.length >= MIN_BLOCK_WEEKS)
+    || raceReviews.some((race) => race.date >= addDaysToYmd(weekStart, -7)));
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid, catalog: catalogLines(catalog),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weekLayoutBrief({
-      head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits,
+      head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, raceReviews, reviewRace,
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
       ...(externalRuns ? { externalRuns: { ...(runSourceFromIntake(state.intake) ? { source: runSourceFromIntake(state.intake)! } : {}), days: runDays, ...(guessedRunDays.length > 0 ? { guessed: guessedRunDays } : {}), stated: statedRuns, told: toldRuns } } : {}),
       ...(otherExternalPrograms.length > 0 ? { externalPrograms: otherExternalPrograms } : {}),
@@ -281,7 +285,12 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   let billed = 0;
   const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
   const billing = billingReplies(deps.replies, ledger);
-  const asked = (task: string, timeLeft: number): Promise<CoachResult> => askUntil(deadline, deps.ask)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, { system: WEEK_LAYOUT_SYSTEM, task, prepared, day: today }, { ledger });
+  const raceTask = reviewRace
+    ? ' Include raceApplication:{day:weekday key,title:exact session title,why:one sentence linking the race evidence to a specific exercise or interval}. Select a session you prescribe. To defer instead, use raceApplication:{defer:true,why:reason and when to revisit}. This is shown separately; use at most two other reasons.'
+    : "";
+  const asked = (task: string, timeLeft: number): Promise<CoachResult> => askUntil(deadline, deps.ask)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, {
+    system: WEEK_LAYOUT_SYSTEM, task: raceReviews.length ? `${task} ${RACE_PLANNING}${raceTask}` : task, prepared, day: today,
+  }, { ledger });
   // An answer as the application takes it: read, and held to what the athlete stated and to what can be built. The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
   const judge = (text: string) => {
     const read = parseWeekLayout(text, prepared.payload.brief);

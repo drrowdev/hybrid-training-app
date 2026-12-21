@@ -132,6 +132,8 @@ export function retryTask(reasons: readonly string[]): string {
 export type ExternalRuns = { source?: string; days: readonly Day[]; stated: readonly { day: Day; kind: string | null }[]; told?: readonly { day: Day; text: string }[]; /** The days among `days` that only their record suggests: neither said by the athlete nor a run they told of. */ guessed?: readonly Day[] };
 
 export type LayoutBriefInput = {
+  raceReviews?: import("./competition-review").RacePlanning;
+  reviewRace?: boolean;
   /** The plan as it stands: its first week is the week laid out. */
   head: Revision;
   weekStart: string;
@@ -233,6 +235,8 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
       ...figures([...plannedFigures(week ? [week] : []), ...liftFigures(input.progress)]),
       week: {
         today, weekStart, firstDay, days,
+        ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
+        ...(input.reviewRace ? { reviewRace: true } : {}),
         ...(progression.length ? { progression } : {}),
         ...(week ? { plan: { kind: week.kind, minutes: minutesOf(week.minutes), total: week.total, ...(week.longRide !== undefined ? { longRideMinutes: week.longRide } : {}), ...(week.race ? { event: true } : {}) } } : {}),
         ...(phase ? { season: { phase: phase.role, aim: phase.objective, ...(phase.protect && phase.protect.length > 0 ? { protects: phase.protect } : {}) } } : {}),
@@ -308,6 +312,22 @@ export function parseWeekLayout(reply: string, brief?: SpecialistBrief): { draft
   if (errors.length > 0) return { errors };
   const reasons = (Array.isArray(said) ? (said as string[]) : []).filter((reason) => reason.trim()).slice(0, MAX_REASONS_KEPT)
     .map((reason, i) => clip(render(reason.trim(), `reasons.${i}`, MAX_REASON_CHARS), MAX_REASON_CHARS));
+  const week = isRow(brief?.training) ? brief.training.week : null;
+  if (isRow(week) && week.reviewRace === true) {
+    const use = raw.raceApplication;
+    const why = isRow(use) && textOf(use.why, MAX_REASON_CHARS);
+    if (!isRow(use) || !why) return { errors: ["Explain the race application or why it is deferred."] };
+    let prefix = "";
+    if (use.defer !== true) {
+      const day = DAYS.find((key) => key === use.day);
+      const matching = day && days[day]?.filter((session) => session.title === use.title && !session.held && !(session.modality === "swim" && week.swims));
+      if (!day || matching?.length !== 1) return { errors: ["Link raceApplication to one of your own sessions by day and exact title, or defer it."] };
+      prefix = `${DAY_NAME[day]} · ${matching[0]!.title}: `;
+    }
+    const explanation = `${prefix}${render(why, "raceApplication.why", MAX_REASON_CHARS)}`;
+    if (explanation.length > MAX_REASON_CHARS || reasons.length >= MAX_REASONS_KEPT) return { errors: ["Shorten raceApplication and give at most two other reasons."] };
+    reasons.push(explanation);
+  }
   const departures = departuresOf(raw["departures"]).map((entry, i) => ({ ...entry, why: render(entry.why, `departures.${i}.why`, MAX_DEPARTURE_CHARS) }));
   if (errors.length) return { errors };
   return { draft: { days, reasons, ...(evidence.length ? { evidence } : {}), ...(departures.length > 0 ? { departures } : {}), ...(raw["block"] !== undefined && raw["block"] !== null ? { block: raw["block"] } : {}) } };

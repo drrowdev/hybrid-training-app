@@ -14,7 +14,7 @@ const latest = (earlier: readonly string[], added: readonly string[] | undefined
 
 /** The season state once a change is in: the revised roadmap, with what the coach said it changed and assumed added to what it said before. */
 export const stateWith = (state: RoadmapState, roadmap: AcceptedRoadmap, candidate: RoadmapCandidate): RoadmapState => ({
-  roadmap, assumptions: latest(state.assumptions, candidate.assumptions), tradeoffs: latest(state.tradeoffs, candidate.tradeoffs),
+  ...state, roadmap, assumptions: latest(state.assumptions, candidate.assumptions), tradeoffs: latest(state.tradeoffs, candidate.tradeoffs),
 });
 
 /** How many weeks a change moves and through which day, which is more than the weeks drawn: working the weeks out again moves the ones after them too. */

@@ -16,6 +16,7 @@ const selection = z.object({
   splits: z.array(z.object({ label, time: duration })).max(100).default([]),
 });
 export const activityResult = selection.extend({
+  reportedOn: z.string().date().optional(),
   kind: z.literal("activity-result"), activityId: z.string().regex(/^\d{1,20}$/),
   startedAt: z.string().datetime(), time: clock, recordedSeconds: z.number().positive(), originalSport: label,
 });

@@ -65,6 +65,7 @@ export const roadmapTask = (task: { today: string; start: string; to: string }):
 export const PROPOSAL_TASK_ADDENDUM = "In tradeoffs give at most three short sentences: what changes, why, and which weeks support it. Name a week, or give a figure for one, only within the next six weeks from today; for anything later say what that stretch is for and nothing of a particular week in it. If the goal changed, compare the proposed peak with the new demands and prior sustained work. State any preparation gap and the decision needed, without predicting success or forcing a catch-up.";
 
 export type RoadmapBriefInput = {
+  raceReviews?: import("./competition-review").RacePlanning;
   today: string;
   facts: RoadmapFacts;
   /** The most minutes a week, and whether the athlete said it or it is worked out from their own best weeks. */
@@ -117,6 +118,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
     training: {
       ...figures(training),
       roadmap: {
+        ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
         today: input.today,
         start: facts.start,
         ...(last ? { weeks: weeksBetween(facts.start, mondayOf(last.date)) + 1, lastEvent: last.date } : {}),

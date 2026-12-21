@@ -67,6 +67,29 @@ const validLayout = (weekStart = WEEK): WeekLayout => ({ weekStart, reasons: [],
 
 afterEach(() => vi.restoreAllMocks());
 
+it("connects a race to a real workout, correcting a nonexistent link without changing the accepted season (DC-K4)", async () => {
+  const race = { kind: "activity-result", activityId: "7654321", date: "2027-01-16", time: "12:00", startedAt: "2027-01-16T12:00:00.000Z",
+    originalSport: "running", recordedAs: "run", modality: "hyrox", title: "Pairs", competition: true, recordedSeconds: 4000,
+    splits: [{ label: "Run 1", time: "5:10" }, { label: "Run 2", time: "6:00" }] };
+  let attempt = 0;
+  const context = await setup({ intake: { ...intake, activityResults: [race] }, reply: async () => result(JSON.stringify({
+    days: days(), reasons: [], raceApplication: { day: ++attempt === 1 ? "Sun" : "Wed", title: "run session", why: "Use the easy interval to practise a controlled start after your uneven race splits." },
+  })) });
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.calls).toHaveLength(2);
+  expect(context.briefOf().training.week.raceReviews).toMatchObject([{ comparisons: [{ differenceSeconds: 50 }] }]);
+  const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
+  expect(proposal!.layout.days.Wed[0]?.parts?.[0]).toMatchObject({ kind: "cardio", intervals: [{ seconds: 2700 }] });
+  expect(proposal!.layout.reasons[0]).toContain("run session");
+  expect((await context.store.state())!.roadmap).toEqual(roadmap);
+
+  const deferred = await setup({ intake: { ...intake, activityResults: [race] }, reply: async () => result(JSON.stringify({
+    days: days(), reasons: [], raceApplication: { defer: true, why: "Keep the easy week and reassess after the recovery sessions." },
+  })) });
+  expect((await weekLayoutRequest(deferred.deps)).body.kind).toBe("made");
+  expect((await deferred.replies.weekProposals("1970-01-01", 1))[0]!.layout.reasons).toHaveLength(1);
+});
+
 it.each([[2, "falling"], [4, "rising"]] as const)("passes %s m/s steady running response to the layout with the same minutes", async (speed, reading) => {
   const { deps, briefOf } = await setup({ export: withResponse(raw, speed) });
   await weekLayoutRequest(deps);

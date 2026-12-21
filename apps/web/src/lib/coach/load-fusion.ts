@@ -226,7 +226,7 @@ export function fusedSessionsWithSources(raw: Record<string, unknown>, rules?: r
 }
 
 /** One weekly training load from the sessions of {@link fusedSessions}, for the last `weeks` weeks to the day the export was made, each session counted on the day it was on where the athlete lives. A class the athlete leaves out of their plan is not in it. */
-export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?: readonly WatchRule[]): LoadWeek[] {
+export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?: readonly WatchRule[], sources?: readonly FusedSource[]): LoadWeek[] {
   const asOf = exportDay(raw);
   if (!asOf) return [];
   const timeZone = profileTimeZone(raw);
@@ -237,7 +237,7 @@ export function fusedWeeklyLoad(raw: Record<string, unknown>, weeks = 12, rules?
     table.set(weekStart, { weekStart, sessions: 0, minutes: 0, byModality: {} });
   }
   let first: string | undefined;
-  for (const { day, modality, minutes, activity } of fusedSessionsWithSources(raw, rules)) {
+  for (const { day, modality, minutes, activity } of sources ?? fusedSessionsWithSources(raw, rules)) {
     if (day <= asOf && minutes > 0 && (!first || day < first)) first = day;
     const week = table.get(mondayOfYmd(day));
     if (!week || day > asOf || minutes <= 0) continue;
