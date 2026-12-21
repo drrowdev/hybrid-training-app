@@ -19,6 +19,7 @@ import { replyContextOf, replyRecordAtExport, type ReplyHistory } from "./reply-
 import { withoutCoachsWords, type Conversation } from "./conversation";
 import { followUpOf, type FollowUp } from "./follow-up";
 import { sourceOf } from "./competition-review";
+import type { AssessmentInput } from "./assessment";
 import { numbersNotGiven } from "./weekly-note";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
@@ -306,7 +307,9 @@ export type ReplyRead =
    * `costUsd` is what the reading and, when the events changed, the redrawing of the season cost. `redraw` is the season as the coach drew it, when the reading holds it to be applied. `held` is why the changes
    * the words hold were not taken, when a workout they did is all that goes on: the season is a week behind, which a workout does not touch.
    */
-  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; followUp?: FollowUp; /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw; /** What the coach answers when they asked it something. */ says?: string; evidence?: import("./figure").Evidence[]; /** The numbers in that answer that are nowhere in what the coach was given. */ saysUnmatched?: string[] };
+  | { status: "read"; considered: Considered; unclear: string[]; costUsd: number; followUp?: FollowUp;
+    assessment?: AssessmentInput;
+    /** They reported a workout they did. */ did: boolean; held?: string; redraw?: Redraw; /** What the coach answers when they asked it something. */ says?: string; evidence?: import("./figure").Evidence[]; /** The numbers in that answer that are nowhere in what the coach was given. */ saysUnmatched?: string[] };
 
 /** The most of what the athlete writes that is read in one reply. */
 export { MAX_REPLY_CHARS } from "./reply-limits";
@@ -411,7 +414,14 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const saysUnmatched = read.says ? numbersNotGiven({ summary: read.says, questions: [], suggestion: null }, withoutCoachsQuestions(prepared.body)) : [];
   if (tells.some((tell) => tell.kind === "injury" || tell.kind === "injury-change")) followUp.symptom = true;
   const result = await propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(saysUnmatched.length > 0 ? { saysUnmatched } : {}), ...(input.history?.conversation ? { conversation: input.history.conversation } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}), ...(followUp.symptom ? { symptom: true } : {}) });
-  return result.status === "read" ? { ...result, ...(Object.keys(followUp).length ? { followUp } : {}), ...(result.says && read.evidence ? { evidence: read.evidence } : {}) } : result;
+  if (result.status !== "read") return result;
+  const resumed = input.history?.conversation?.openReports?.find((report) =>
+    report.assessment && followUp.updates?.some((update) => update.ref === report.ref));
+  const request = resumed?.assessment ?? read.assessment;
+  if (request && !input.revising && !read.did && !tells.length && !unclear.length && !followUp.symptom && followUp.performance?.decision !== "ask") {
+    return { ...result, followUp, assessment: { request: { ...request, propose: request.propose && request.scope !== "workout" }, context: evidence } };
+  }
+  return { ...result, ...(Object.keys(followUp).length ? { followUp } : {}), ...(result.says && read.evidence ? { evidence: read.evidence } : {}) };
 }
 
 /** The payload of a reading without the coach's own earlier words: the questions it asked and what it answered, which are no more a source of a figure than the athlete's record is of what the coach said. */

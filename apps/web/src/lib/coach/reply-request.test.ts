@@ -54,6 +54,104 @@ async function setup(options: { shared?: boolean; hasState?: boolean } = {}) {
 const shown = (body: unknown) => JSON.stringify(body);
 const idOf = (result: { body: unknown }): string => (result.body as { proposalId: string }).proposalId;
 
+describe("requested assessments without changing goals", () => {
+  const text = "Reassess my whole season and propose any changes justified by recent training.";
+  const route = (scope = "season", propose = true) => answer(JSON.stringify({ changes: [], assessment: { scope, propose } }));
+  const findings = { strengths: "Your recent runs have been consistent.", priorities: "Protect both strength sessions.",
+    reasoning: "The current block puts demanding work on consecutive days.", recommendation: "Ease the first phase." };
+  const first = phasesFrom(headOf(roadmap.roadmap).intents, weeks[0]!.weekStart)[0]!;
+  const change = { ...first, objective: "Rebuild consistency before adding intensity.", targets: { ...first.targets, strength: 65 } };
+  const review = (decision: string, phases: unknown[], extra = {}) =>
+    answer(JSON.stringify({ assessment: { ...findings, decision, ...extra }, phases }), 0.1);
+
+  it("DC-K4: uses the plan tier once, previews real changed weeks and only applies after approval", async () => {
+    const { deps, replies, ask, store, tables } = await setup();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [change]));
+    const result = await tellRequest({ ...deps, env: { ...ENV, COACH_MONTHLY_CAP_USD: "7.5", COACH_PLAN_DEPLOYMENT: "season-review" } }, { text });
+    expect(result.body.kind).toBe("previewed");
+    expect(ask).toHaveBeenCalledTimes(2);
+    const [config, call] = ask.mock.calls[1]!;
+    expect(config).toMatchObject({ deployment: "season-review", dailyCapUsd: 7.5, maxRetries: 0 });
+    const brief = JSON.parse(call.prepared.body).brief;
+    expect(brief.training).toMatchObject({ plan: { weeks: expect.any(Array) }, assessment: { scope: "season", propose: true },
+      roadmap: { revising: { athleteSaid: text, current: expect.any(Array) }, history: expect.any(Object) } });
+    expect(brief.garmin.weeklyVolume.length).toBeGreaterThan(0);
+    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.priorities);
+    const proposalId = idOf(result);
+    expect(await replies.seasonProposal(proposalId)).toMatchObject({ status: "pending", suggestion: findings.recommendation,
+      because: { athleteSaid: text }, preview: { ahead: expect.any(Array) } });
+    expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([{ costUsd: 0.12, for: "reply" }]);
+    expect((await store.state())!.roadmap).toEqual(roadmap);
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    expect(headOf((await store.state())!.roadmap!.roadmap).intents[0]?.objective).toBe(change.objective);
+  });
+
+  it("keeps a detailed review without creating a proposal and resumes only on a linked answer", async () => {
+    const { deps, replies, ask, tables } = await setup();
+    const question = "What happened near the end of the race?";
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("ask", [], { question }));
+    expect((await tellRequest(deps, { text })).body.kind).toBe("nothing");
+    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(question);
+    ask.mockResolvedValueOnce(answer(reading([])));
+    await tellRequest(deps, { text: "What day is my next swim?" });
+    expect(ask).toHaveBeenCalledTimes(3);
+    const report = JSON.parse(ask.mock.calls[2]![1].prepared.body).brief.training.pastConversation.openReports[0];
+    const quote = "I waited for my teammate.";
+    const reasoning = "The final split reflects shared pacing rather than evidence of a solo limitation. ".repeat(10).trim();
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], updates: [{ ref: report.ref, status: "clarified", quote }] })))
+      .mockResolvedValueOnce(review("keep", [], { reasoning, recommendation: "Keep the current progression." }));
+    await tellRequest(deps, { text: quote });
+    expect(ask).toHaveBeenCalledTimes(5);
+    expect(ask.mock.calls[4]![1].prepared.body).toContain(quote);
+    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(reasoning);
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("held out: a workout review cannot change the season or charge the plan tier", async () => {
+    const { deps, ask, tables } = await setup();
+    ask.mockResolvedValueOnce(route("workout")).mockResolvedValueOnce(review("revise", [change]));
+    const result = await tellRequest(deps, { text: "Evaluate my last pool session in detail." });
+    expect(result.body).toMatchObject({ kind: "failed", code: "not_read" });
+    expect(ask.mock.calls[1]![0].deployment).toBe(ask.mock.calls[0]![0].deployment);
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("keeps sport advice read-only, preserves evidence and rejects an invented figure", async () => {
+    const { deps, ask, replies } = await setup();
+    const request = { text: "Review my cycling progression without changing anything." };
+    ask.mockResolvedValueOnce(route("sport", false)).mockImplementationOnce(async (_, call) => {
+      const brief = JSON.parse(call.prepared.body).brief;
+      expect(brief).not.toHaveProperty("health");
+      const key = Object.keys(brief.training.figures)[0];
+      return review("keep", [], { strengths: `Your record shows {{${key}}}.` });
+    });
+    expect((await tellRequest(deps, request)).body.kind).toBe("nothing");
+    const [report] = await replies.says("1970-01-01", 1);
+    expect(report?.evidence).toMatchObject([{ field: "assessment.strengths" }]);
+    expect(report?.text).not.toContain("{{");
+    ask.mockResolvedValueOnce(route("sport", false)).mockResolvedValueOnce(review("keep", [], { strengths: "{{invented}}" }));
+    expect((await tellRequest(deps, request)).body).toMatchObject({ kind: "failed", code: "not_read" });
+    expect(await replies.says("1970-01-01", 5)).toHaveLength(1);
+  });
+
+  it("does not buy a season rewrite while a completed week awaits its review", async () => {
+    const { deps, readExport, ask, tables } = await setup();
+    readExport.mockResolvedValue({ ok: true, payload: syntheticExport({ asOf: "2027-01-24" }) });
+    ask.mockResolvedValueOnce(route());
+    expect((await tellRequest(deps, { text })).body).toEqual({ kind: "stopped", reason: "week_gone_by" });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("reports a spend refusal without retrying or substituting a chat summary", async () => {
+    const { deps, ask, replies } = await setup();
+    ask.mockResolvedValueOnce(route("block")).mockRejectedValueOnce(new CoachProviderError("over_budget", "Budget reached"));
+    expect((await tellRequest(deps, { text })).body).toMatchObject({ kind: "failed", code: "over_budget" });
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(await replies.says("1970-01-01", 1)).toEqual([]);
+  });
+});
+
 describe("correcting a Garmin activity in chat", () => {
   const watch = { garmin_activity_id: 9876543210, started_at: "2027-01-16T23:30:00Z", sport: "running", duration_s: 3600, summary: { averageHR: 165 } };
   const other = { ...watch, garmin_activity_id: 9876543211, started_at: "2027-01-17T07:00:00Z", duration_s: 1200 };

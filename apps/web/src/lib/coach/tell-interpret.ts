@@ -1,6 +1,7 @@
 import type { SessionLimit, Unavailable } from "./limits";
 import { earlierOf, type EarlierWords } from "./earlier";
 import { activityResult } from "./activity-result";
+import { ASSESSMENT_ROUTE, assessmentRequest, type AssessmentRequest } from "./assessment";
 import { INVESTIGATE, performanceReply, RACE_FORMAT } from "./performance";
 import { AFFECTED_SIDES, injuryName, injuryRef, MUSCLES, REGIONS, SEVERITIES, type ActiveInjury, type AffectedSide, type Region, type Severity } from "./injuries";
 import { DAYS, type Day, type Modality } from "./plan-eval";
@@ -23,6 +24,7 @@ export const REPLY_MAX_CHARS = 700;
 
 /** The athlete's own words, in the brief, as data. Nothing in them is an instruction to the interpreter. */
 export const TELL_SYSTEM = [
+  ASSESSMENT_ROUTE,
   figurePrompt("reply and performance.question only"),
   INVESTIGATE, RACE_FORMAT,
   "For a race report always give a brief reply: explain what held up and what the splits show, not a presumed cause. Distinguish elapsed time from pace. A shared result or rank alone cannot establish a weakness. An unconfirmed result is not a change to the recorded sport. Discuss distant goals only when relevant now.",
@@ -363,7 +365,7 @@ export function sayingOf(value: unknown, limit = REPLY_MAX_CHARS): string | null
 }
 
 /** Reads the interpreter's reply. A change that does not read is reported with what was missing, never repaired. `did` is whether they reported a workout they did: only an answer of true is one. `says` is what the coach answers when they asked it something. */
-export function parseTells(reply: string, today?: string, brief?: SpecialistBrief): { tells: Tell[]; unclear: string[]; did: boolean; activity?: unknown; performance?: unknown; says?: string; evidence?: Evidence[]; symptom?: true; updates?: unknown } | { errors: string[] } {
+export function parseTells(reply: string, today?: string, brief?: SpecialistBrief): { tells: Tell[]; unclear: string[]; did: boolean; assessment?: AssessmentRequest; activity?: unknown; performance?: unknown; says?: string; evidence?: Evidence[]; symptom?: true; updates?: unknown } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no answer."] };
@@ -386,6 +388,9 @@ export function parseTells(reply: string, today?: string, brief?: SpecialistBrie
   const says = sayingOf(typeof raw.reply === "string" ? render(raw.reply.trim(), "reply", REPLY_MAX_CHARS) : null);
   if (errors.length) return { errors };
   const activity = raw.activity ?? (today ? raw.changes.find((change) => isRow(change) && change.kind === "activity-result") : undefined);
+  const assessment = assessmentRequest.safeParse(raw.assessment);
+  if (raw.assessment != null && !assessment.success) return { errors: ["Invalid assessment request."] };
   return { tells, unclear, did: raw["did"] === true && activity === undefined, ...(activity !== undefined ? { activity } : {}),
+    ...(assessment.success ? { assessment: assessment.data } : {}),
     ...(performance.success ? { performance: performance.data } : {}), ...(says ? { says } : {}), ...(evidence.length ? { evidence } : {}), ...(raw["symptom"] === true ? { symptom: true } : {}), ...(raw["updates"] ? { updates: raw["updates"] } : {}) };
 }

@@ -1,7 +1,7 @@
 import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { headOf } from "./accepted-roadmap";
 import { noteWritable } from "./note-start";
-import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal, coachConfigForReview, reviewIsOn } from "./app-config";
+import { APP_CALL_TIMEOUT_MS, coachConfigForApp, coachConfigForProposal, coachConfigForReview, PROPOSAL_OUTPUT_TOKENS, reviewIsOn } from "./app-config";
 import { CoachConfigError } from "./config";
 import type { CoachState } from "./coach-state";
 import { billingReplies, storedLedger, type CoachStore } from "./coach-store";
@@ -264,6 +264,50 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   if (read.status === "failed") {
     await billing.keepCost(Math.max(read.costUsd, billed)).catch(() => console.error("Coach cost not saved"));
     return reply(200, "failed", { code: read.code });
+  }
+
+  if (read.assessment && !source && !options.form) {
+    const { request, context } = read.assessment;
+    const today = exportDay(exported.payload);
+    const firstCost = Math.max(read.costUsd, billed);
+    if (request.propose && state.roadmap && today && noteWritable(headOf(state.roadmap.roadmap), today)) {
+      await billing.keepCost(firstCost);
+      return reply(200, "stopped", { reason: "week_gone_by" });
+    }
+    const assess: Ask = async (call) => {
+      const left = deadline - Date.now();
+      if (left < MIN_PROPOSAL_MS) throw new CoachProviderError("timeout", "Too little time for an assessment.");
+      const timeout = Math.min(APP_CALL_TIMEOUT_MS, left);
+      const tier = request.scope === "season" || request.scope === "block"
+        ? { ...coachConfigForReview(deps.env, timeout), maxOutputTokens: PROPOSAL_OUTPUT_TOKENS }
+        : coachConfigForProposal(deps.env, timeout);
+      return askUntil(deadline, deps.ask)(tier, call, { ledger });
+    };
+    let owed = firstCost;
+    try {
+      const result = await proposeSeason({ raw: exported.payload, state, athleteSaid: said,
+        assessment: read.assessment, conversation: context.training.pastConversation, ask: assess, day: deps.day });
+      owed = Math.max(billed, firstCost + ("costUsd" in result ? result.costUsd : 0));
+      if (!result.assessment) {
+        await billing.keepCost(owed, "season");
+        if (result.status === "stopped") return reply(200, "stopped", { reason: result.reason });
+        return reply(200, "failed", { code: result.status === "failed" ? result.code : "not_read" });
+      }
+      const { text, question, evidence, unmatched } = result.assessment;
+      const followUp = question ? { ...read.followUp, asked: [question], assessment: request } : read.followUp;
+      const { statementId } = await billing.keep({ text: said, ...answers, quote, reading: "words", says: text,
+        followUp, evidence, saysUnmatched: unmatched, costUsd: owed });
+      owed = 0;
+      if ("proposal" in result && result.proposal) {
+        // Chat-originated season proposals belong to the request, not the most recent weekly note.
+        const made = await billing.keepSeason({ noteId: statementId, proposal: result.proposal, costUsd: 0 });
+        return reply(200, "previewed", { proposalId: made.proposalId });
+      }
+      return reply(200, "nothing");
+    } catch {
+      if (owed) await billing.keepCost(Math.max(owed, billed), "season").catch(() => console.error("Coach cost not saved"));
+      return reply(503, "failed", { code: "not_kept" });
+    }
   }
 
   const { considered, unclear } = read;
