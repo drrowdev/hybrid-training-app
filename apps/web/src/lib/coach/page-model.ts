@@ -251,7 +251,9 @@ function swimProposalItem(proposal: StoredSwimProposal, basis: string | null, la
 function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[]): ThreadItem | null {
   if (proposal.status === "approved") return { kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) };
   if (proposal.status === "rejected") return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) };
-  return { kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, !proposal.needsRefresh && proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, canRetryProposal(proposal, siblings)) };
+  const preview = savedPreview(proposal.preview, !proposal.needsRefresh && proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, canRetryProposal(proposal, siblings));
+  if (preview.status === "open" && !preview.blocked && (proposal.assessment || proposal.because.athleteSaid)) preview.reviewAgain = true;
+  return { kind: "preview", id: proposal.id, preview };
 }
 
 /** What a workout is shown as: the card to look at and save, what was saved or declined, or in a line that it can no longer be saved. One that a newer card replaced is not shown. */

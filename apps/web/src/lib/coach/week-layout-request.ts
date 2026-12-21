@@ -292,7 +292,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     ? ' Include raceApplication:{day:weekday key,title:exact session title,why:one sentence linking the race evidence to a specific exercise or interval}. Select a session you prescribe. To defer instead, use raceApplication:{defer:true,why:reason and when to revisit}. This is shown separately; use at most two other reasons.'
     : "";
   const asked = (task: string, timeLeft: number): Promise<CoachResult> => askUntil(deadline, deps.ask)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, {
-    system: WEEK_LAYOUT_SYSTEM, task: `${task}${raceReviews.length ? ` ${RACE_PLANNING}` : ""}${raceTask}${focus ? " The accepted week.raceFocus is a deliberate change from the earlier assessment. Include partSlug in raceApplication naming the actual exercise or interval from that session, or defer." : ""}`, prepared, day: today,
+    system: WEEK_LAYOUT_SYSTEM, task: `${task}${raceReviews.length ? ` ${RACE_PLANNING} Only translate supported act decisions into training. Never use status labels in your explanation.` : ""}${raceTask}${focus ? " The accepted week.raceFocus is a deliberate change from the earlier assessment. Include partSlug in raceApplication naming the actual exercise or interval from that session, or defer." : ""}`, prepared, day: today,
   }, { ledger });
   // An answer as the application takes it: read, and held to what the athlete stated and to what can be built. The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
   const judge = (text: string) => {

@@ -121,7 +121,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
           </dl>
         </details>
       )}
-      {(preview.retry || (preview.status === "open" && (preview.build || preview.phases || preview.ahead))) && onRetry && <form className={styles.planDetail} onSubmit={async (event) => {
+      {(preview.retry || (preview.status === "open" && (preview.reviewAgain || preview.build || preview.phases || preview.ahead))) && onRetry && <form className={styles.planDetail} onSubmit={async (event) => {
         event.preventDefault();
         if (pending || !revision.trim()) return;
         setPending(true);
@@ -135,7 +135,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
         </label>
         <div className={`${styles.actions} ${styles.offerActions}`}>
           <button type="submit" className={`cp-btn ${preview.retry ? "primary" : "ghost"}`} disabled={pending || !revision.trim()}>{pending && revision.trim() ? "Updating…" : "Update proposal"}</button>
-          {preview.retry && <button type="button" className="cp-btn ghost" disabled={pending || !!revision.trim()} onClick={async () => {
+          {(preview.retry || preview.reviewAgain) && <button type="button" className="cp-btn ghost" disabled={pending || !!revision.trim()} onClick={async () => {
             setPending(true);
             try { await onRetry(); }
             finally { setPending(false); }

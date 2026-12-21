@@ -8,12 +8,14 @@ export const assessmentRequest = z.object({
   propose: z.boolean(),
 });
 export type AssessmentRequest = z.infer<typeof assessmentRequest>;
-export type AssessmentInput = { request: AssessmentRequest; context: ReturnType<typeof replyContextOf> };
+export type AssessmentInput = { request: AssessmentRequest; context: ReturnType<typeof replyContextOf>; originalRequest?: string };
 
 export const ASSESSMENT_ROUTE = 'Exception to short replies: for an explicit in-depth evaluation or reassessment of existing training, even with unchanged goals, return top-level assessment:{"scope":"workout"|"sport"|"block"|"season","propose":boolean}, changes:[] and no short reply. Set propose only if asked to propose or revise programming, never for workout analysis alone. Let the assessment ask about performance, not unclear. Do not invent a goal, note or change to trigger a review. Ordinary questions, race reports, quick recommendations, logging and explicit edits use their usual paths. When answering an open assessment question, link it via updates with an exact quote; never start another assessment for an unrelated message.';
 
 export const ASSESSMENT_SYSTEM = [
   INVESTIGATE, RACE_FORMAT,
+  "Assess the accepted weeks afresh. Earlier recommendations and decisions are hypotheses, not instructions. Give one consistent decision across the assessment, recommendation, tradeoffs and replacement phases. Describe only changes the phases actually make. Use ordinary training language, never internal decision labels or status phrases. If observing, say what to look for during ordinary training.",
+  'When revising, include assessment.raceActions:[{source,choice:"practice"|"observe"}] for each raceReviews entry with an athlete answer. Practice means a phase in the resulting plan has raceFocus with that source; observe means none does. Decide from the latest athlete explanation, not the earlier classification. Use the same choice in your recommendation and all explanations.',
   "Compare feasible uses of the same time across sports, including shared benefits and interference. Inspect actual weekly allocations, not just phase targets. Reconsider unsupported preparation assumptions against sustained work. Explain any remaining gap, the alternative you rejected, what yields and the observable trigger for reassessment. Check each leg of multisport goals together. Distinguish a workout-distance goal from continuous distance. Carry a stated swim milestone into appropriate phase totals or explain why it should wait.",
   "This is a requested assessment, not an instruction to replace the season. Follow training.assessment.scope and roadmap.revising.athleteSaid. If answering an open assessment, use its original request and question with the new answer. Compare the accepted phases and weeks with actual sessions, dated trends, constraints, race evidence and the athlete's explanations. Separate completed work, prescriptions and proposals. For a season evaluate every active objective, competing demands, progression, recovery and timing; for narrower requests stay focused. Respect external programming. Never infer recovery, capacity or an individual weakness from volume or team results alone.",
   'Add top-level assessment:{strengths:string,priorities:string,reasoning:string,decision:"keep"|"ask"|"revise",recommendation:string,question?:string} to the roadmap JSON. The first three fields are distinct short paragraphs for the athlete (each <=900 characters), then a concrete recommendation (<=300). Ground each judgment in dated evidence and its premise, state important unknowns and tradeoffs, and explain what should stay or change and why. Use supplied {{figure}} keys for numbers where available. Plain text, second person, no headings or implementation details.',
@@ -25,6 +27,7 @@ const assessment = z.object({
   strengths: paragraph, priorities: paragraph, reasoning: paragraph,
   recommendation: paragraph.max(300), decision: z.enum(["keep", "ask", "revise"]),
   question: paragraph.max(300).nullish(),
+  raceActions: z.array(z.object({ source: z.string().min(1), choice: z.enum(["practice", "observe"]) })).optional(),
 });
 
 export function readAssessment(value: unknown, request: AssessmentRequest, changes: boolean, render: ReturnType<typeof renderer>["render"]) {
@@ -41,5 +44,5 @@ export function readAssessment(value: unknown, request: AssessmentRequest, chang
     ...(changes ? [] : [{ label: "Recommendation", text: recommendation }]),
     ...(question ? [{ label: "Question", text: question }] : []),
   ];
-  return { recommendation, question, sections, text: sections.map((section) => section.text).join("\n\n") };
+  return { recommendation, question, sections, raceActions: item.raceActions ?? [], text: sections.map((section) => section.text).join("\n\n") };
 }

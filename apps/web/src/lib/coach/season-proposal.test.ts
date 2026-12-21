@@ -290,6 +290,20 @@ describe("a change to the season the coach proposes", () => {
     expect(quiet.proposal.preview.lines.filter((line) => line.tone === "warn")).toEqual([]);
   });
 
+  it("includes earlier swim-distance changes in the chart when volume changes start later", async () => {
+    const goals = intakeOf([{ name: "Lake swim", date: "2027-08-21", kind: "swim", provenance: "reported" }]);
+    const state = { intake: goals, roadmap: roadmapFor(goals), shared: true };
+    const [build, easier] = headOf(state.roadmap.roadmap).intents;
+    const phases = [{ ...build, longestSwimMetres: 1800 }, { ...easier, targets: { ...easier!.targets, swim: 55 } }];
+    const result = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(JSON.stringify({ phases })), day: dayLabel });
+    if (result.status !== "proposed") throw new Error(result.status);
+    const { ahead, differences } = result.proposal.preview;
+    expect(differences).toHaveLength(5);
+    expect(ahead?.map((week) => week.weekStart)).toEqual(differences!.map((week) => week.weekStart));
+    expect(ahead![0]!.total).toBe(ahead![0]!.was);
+    expect(ahead![4]!.total).not.toBe(ahead![4]!.was);
+  });
+
   it("offers a distant change and previews the affected phase, not the unchanged weeks", async () => {
     const state = await carried();
     const head = headOf(state.roadmap!.roadmap);

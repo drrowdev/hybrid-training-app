@@ -312,6 +312,7 @@ export type PreviewView = {
   fact: { label: string; value: string } | null;
   status: "open" | "applied" | "undone" | "dismissed" | "stale";
   retry?: true;
+  reviewAgain?: true;
   /** An applied change that can be put back. */
   undoable?: true;
 };

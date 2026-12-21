@@ -5,7 +5,7 @@ import { numbersNotGiven } from "./weekly-note";
 import type { Evidence } from "./figure";
 import { headOf, overwritePhases, phasesFrom, reviseRoadmap, type Because, type Patched, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton, correctedPlanningFacts } from "./athlete-skeleton";
-import { bindRaceFocus, racePlanning, RACE_PHASE, RACE_PLANNING } from "./competition-review";
+import { bindRaceFocus, phaseRaceFocus, racePlanning, RACE_PHASE, RACE_PLANNING } from "./competition-review";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
@@ -31,6 +31,7 @@ import type { DayLabel } from "@/components/coach/coach-view";
 
 /** A change to the season the coach proposes, with its reason, for the athlete to accept or decline. Nothing about the season changes until they accept. */
 export type SeasonProposal = {
+  assessment?: AssessmentInput["request"];
   scheduleKey?: string;
   /** What the season and what the athlete had told the coach were when it was made: it holds only while both are as they were. */
   basis: string;
@@ -133,17 +134,19 @@ export function refusedProposal(input: { basis: string; suggestion: string; beca
   };
 }
 
-function previewOf(head: Revision, now: Revision, input: { suggestion: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; direction: string[]; first: string | undefined }): PreviewRecord {
-  const ahead = input.first ? aheadOf(head, now, input.first, addDaysToYmd(input.first, (NOTE_WEEKS - 1) * 7), head.facts.start) : [];
+function previewOf(head: Revision, now: Revision, input: { suggestion?: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; direction: string[] }): PreviewRecord {
   const line = (tone: "ok" | "warn", text: string) => ({ tone, text: withDays(text, input.day) });
-  const differences = weeklyDifferences(head, now, weekChanges(head.skeleton, now.skeleton, head.facts.start));
+  const volumes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
+  const differences = weeklyDifferences(head, now, volumes);
+  const first = volumes.length ? differences[0]?.weekStart : undefined;
+  const ahead = first ? aheadOf(head, now, first, differences.at(-1)?.weekStart, head.facts.start) : [];
   const scope = scopeLine(head, now, differences);
   return {
     title: "Proposed change",
     ...(differences.length ? { differences } : {}),
     lines: [
-      line("ok", input.suggestion),
-      ...input.tradeoffs.map((text) => line("ok", text)),
+      ...(input.suggestion ? [line("ok", input.suggestion)] : []),
+      ...input.tradeoffs.filter((text) => text.trim() !== input.suggestion?.trim()).map((text) => line("ok", text)),
       ...(scope ? [line("ok", scope)] : []),
       ...input.direction.map((text) => line("ok", text)),
       // Without the name of the check.
@@ -162,7 +165,7 @@ function previewOf(head: Revision, now: Revision, input: { suggestion: string; t
  * proposal is the athlete's to accept. The roadmap is read as it is after the week's carry-forward, so the weeks previewed are the weeks the athlete would have.
  */
 export async function proposeSeason(input: {
-  raw: Record<string, unknown>; state: CoachState; previousProposal?: RoadmapCandidate["phases"];
+  raw: Record<string, unknown>; state: CoachState; previousProposal?: RoadmapCandidate["phases"]; refreshing?: boolean;
   ask: Ask; review?: Ask; day: DayLabel; conversation?: Conversation | null;
 } & ({ suggestion: string; athleteSaid?: string; assessment?: never } |
   { assessment: AssessmentInput; athleteSaid: string; suggestion?: never })): Promise<Proposed> {
@@ -224,7 +227,7 @@ export async function proposeSeason(input: {
 
     let result: CoachResult;
     try {
-      const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Keep its intent where it still fits, give the latest athlete feedback precedence, and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
+      const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Treat it as background only. Give the latest athlete feedback precedence and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
       const block = input.conversation?.blockReview ? " Weigh revising.conversation.blockReview against its dated evidence and current phases. It is advice, not an athlete instruction. Propose only changes justified by that record." : "";
       const task = assessment ? "Assess the athlete's request against the accepted plan. Return assessment and phases together." : roadmapTask({ today, start: head.facts.start, to: lastEvent });
       const doses = assessment?.request.propose ? "Reassess assumed earlierDoses against dated evidence. Return only justified replacements for assumed guides in doses with their premises. Never lower a guide just to fit the plan." : DOSES_STAY;
@@ -258,14 +261,22 @@ export async function proposeSeason(input: {
     const revised = reviseFromProposal(state.roadmap, { candidate, because }, today, facts);
     if (!revised.committed) {
       const proposal = refusedProposal({ basis, suggestion, because, candidate, reasons: revised.detail, day: input.day });
-      return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal, ...report } : {}) };
+      return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal: { ...proposal, ...(assessment ? { assessment: assessment.request } : {}) }, ...report } : {}) };
     }
     const now = headOf(revised.roadmap);
-    const prescription = prescriptionReview(head, now);
+    const raceActions = read.assessment?.raceActions;
+    const raceConflicts = raceActions ? raceReviews.flatMap((review) => {
+      if (!("source" in review) || !review.answer) return [];
+      const choices = raceActions.filter((item) => item.source === review.source);
+      const practice = now.intents.some((phase) => phaseRaceFocus(phase, state.intake, input.conversation?.performance)?.source === review.source);
+      return choices.length === 1 && (choices[0]!.choice === "practice") === practice ? [] : [review.source];
+    }) : [];
+    const prescription = prescriptionReview(head, now, raceConflicts);
     if (prescription && !repair) {
       repair = { prescription, previous: read.candidate, spent: costUsd };
       continue;
     }
+    if (raceConflicts.length) return { status: "failed", code: "not_read", costUsd };
     const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
     const direction = phaseChanges(head, now);
     for (const guide of guides) {
@@ -290,7 +301,9 @@ export async function proposeSeason(input: {
 
     return {
       status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report,
-      proposal: { basis, scheduleKey: scheduleKey(now), suggestion, because, candidate, preview: previewOf(head, now, { suggestion, direction, first: changes[0]?.weekStart, tradeoffs: candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription), ...(reviewed?.lines ?? [])] }) },
+      proposal: { basis, scheduleKey: scheduleKey(now), suggestion, because, candidate, ...(assessment ? { assessment: assessment.request } : {}),
+        preview: previewOf(head, now, { suggestion: input.refreshing ? undefined : suggestion, direction,
+          tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription), ...(reviewed?.lines ?? [])] }) },
     };
   }
 }

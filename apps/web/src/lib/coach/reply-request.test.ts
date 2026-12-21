@@ -7,6 +7,8 @@ import { fakeClient } from "./fake-client";
 import { intakeToLedger, watchRulesFromIntake } from "./intake";
 import { fusedWeeklyLoad } from "./load-fusion";
 import { resultsOf } from "./activity-result";
+import { sourceOf } from "./competition-review";
+import { reportRef } from "./follow-up";
 import { conversationFor } from "./write-note-request";
 import { modalityProgressFromExport, prescriptionResponse } from "./modality-progress";
 import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provider";
@@ -63,6 +65,84 @@ describe("requested assessments without changing goals", () => {
   const change = { ...first, objective: "Rebuild consistency before adding intensity.", targets: { ...first.targets, strength: 65 } };
   const review = (decision: string, phases: unknown[], extra = {}) =>
     answer(JSON.stringify({ assessment: { ...findings, decision, ...extra }, phases }), 0.1);
+
+  it.each(["season", "sport"])("regenerates a %s assessment on its original tier without copying draft advice (DC-K4)", async (scope) => {
+    const { deps, ask, replies, store } = await setup();
+    ask.mockResolvedValueOnce(route(scope)).mockResolvedValueOnce(review("revise", [change]));
+    const retryId = idOf(await tellRequest(deps, { text }));
+    const recommendation = "Move the easier sessions earlier.";
+    ask.mockResolvedValueOnce(review("revise", [{ ...change, objective: recommendation }], { recommendation }));
+    const next = await tellRequest(deps, { retryId });
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(ask.mock.calls[2]![0].deployment).toBe(ask.mock.calls[1]![0].deployment);
+    const brief = JSON.parse(ask.mock.calls[2]![1].prepared.body).brief.training;
+    expect(brief.roadmap.revising).toMatchObject({ athleteSaid: text, acceptedWeeks: expect.any(Array) });
+    expect(brief.roadmap.revising).not.toHaveProperty("coachSuggested");
+    expect(brief.roadmap.revising).not.toHaveProperty("previousProposal");
+    const updated = await replies.seasonProposal(idOf(next));
+    expect(updated).toMatchObject({ assessment: { scope }, suggestion: recommendation, replaces: retryId });
+    expect(updated!.preview.lines[0]!.text).toBe(recommendation);
+    expect(JSON.stringify(updated!.preview)).not.toContain(findings.recommendation);
+    expect((await replies.seasonProposal(retryId))?.status).toBe("superseded");
+    expect((await store.state())!.roadmap).toEqual(roadmap);
+  });
+
+  it("recovers a legacy clarification's original request and resolves a conflicting race decision before showing it", async () => {
+    const { deps, replies, ask, store, tables } = await setup();
+    const race = { kind: "activity-result", activityId: "5781", date: "2027-01-16", startedAt: "2027-01-16T10:00:00.000Z",
+      time: "10:00", originalSport: "running", recordedAs: "run", recordedSeconds: 3300, modality: "hyrox", title: "Winter pairs", competition: true };
+    const told = { ...intake, activityResults: [race] };
+    await store.saveState({ intake: told });
+    const source = sourceOf(resultsOf(told)[0]!);
+    const row = { reading: "words" as const, costUsd: 0, quote: null, noteId: null, questionId: null };
+    const initial = await replies.keep({ ...row, text, followUp: { asked: ["What changed?"], assessment: { scope: "season", propose: true } } });
+    const quote = "I lost my rhythm after the carry.";
+    const clarification = await replies.keep({ ...row, text: quote, followUp: { performance: { decision: "monitor", ref: source, quote },
+      updates: [{ ref: reportRef(initial.statementId), status: "clarified", quote }] } });
+    const { proposalId } = await replies.keepSeason({ noteId: clarification.statementId, costUsd: 0, proposal: {
+      basis: "prior", suggestion: "Keep everything unchanged.", candidate: { id: "old", phases: [change] },
+      because: { athleteSaid: quote }, preview: { title: "Proposal", lines: [], blocked: null, ahead: null, fact: null },
+    } });
+    const raceActions = [{ source, choice: "practice" }];
+    const recommendation = "Practise restarting after carries.";
+    const raceFocus = { source, why: "Your account supports practising the transition." };
+    ask.mockResolvedValueOnce(review("revise", [change], { raceActions, recommendation }))
+      .mockResolvedValueOnce(review("revise", [{ ...change, raceFocus }], { raceActions, recommendation }));
+    const next = await tellRequest(deps, { retryId: proposalId });
+    expect(next.body.kind).toBe("previewed");
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[0]![0].deployment).toBe("gpt-6-3-astra");
+    const planning = JSON.parse(ask.mock.calls[0]![1].prepared.body).brief.training.roadmap;
+    expect(planning.revising.athleteSaid).toContain(text);
+    expect(planning.revising.athleteSaid).toContain(quote);
+    expect(planning.raceReviews[0].answer.quote).toBe(quote);
+    expect(JSON.parse(ask.mock.calls[1]![1].prepared.body).brief.training.prescription.raceConflicts).toEqual([source]);
+    const replacement = await replies.seasonProposal(idOf(next));
+    expect(replacement!.candidate.phases[0]!.raceFocus).toMatchObject({ source, quote });
+    expect(replacement!.preview.lines[0]!.text).toBe(recommendation);
+    expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([{ costUsd: 0.2, for: "reply" }]);
+    const retryId = idOf(next);
+    ask.mockResolvedValue(review("revise", [change], { raceActions, recommendation }));
+    expect((await tellRequest(deps, { retryId })).body).toMatchObject({ kind: "failed", code: "not_read" });
+    expect(ask).toHaveBeenCalledTimes(4);
+    expect((await replies.seasonProposal(retryId))?.status).toBe("pending");
+  });
+
+  it("keeps the previous draft on failure but retires it after a successful no-change review", async () => {
+    const { deps, replies, ask } = await setup();
+    ask.mockResolvedValueOnce(route("block")).mockResolvedValueOnce(review("revise", [change]));
+    const retryId = idOf(await tellRequest(deps, { text }));
+    ask.mockRejectedValueOnce(new CoachProviderError("over_budget", "Budget reached"));
+    expect((await tellRequest(deps, { retryId })).body.code).toBe("over_budget");
+    expect((await replies.seasonProposal(retryId))?.status).toBe("pending");
+    const revision = "Keep the current running days.";
+    ask.mockResolvedValueOnce(review("keep", [], { recommendation: "Keep this block as planned." }));
+    expect((await tellRequest(deps, { retryId, revision })).body.kind).toBe("nothing");
+    const revising = JSON.parse(ask.mock.calls.at(-1)![1].prepared.body).brief.training.roadmap.revising;
+    expect(revising.athleteSaid).toContain(revision);
+    expect(revising.previousProposal[0].objective).toBe(change.objective);
+    expect((await replies.seasonProposal(retryId))?.status).toBe("superseded");
+  });
 
   it.each(["season", "block"])("allows a slow %s review within the remaining route time without retrying", async (scope) => {
     const { deps, ask, replies } = await setup();

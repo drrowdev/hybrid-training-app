@@ -427,7 +427,8 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
       evidence.training.pastConversation = { ...conversation, performance: conversation.performance.map((entry) =>
         entry.ref === finding.ref ? { ...entry, answer: { on: today, decision: finding.decision, quote: finding.quote } } : entry) };
     }
-    return { ...result, followUp, assessment: { request: { ...request, propose: request.propose && request.scope !== "workout" }, context: evidence } };
+    return { ...result, followUp, assessment: { request: { ...request, propose: request.propose && request.scope !== "workout" }, context: evidence,
+      ...(resumed ? { originalRequest: resumed.text } : {}) } };
   }
   return { ...result, ...(Object.keys(followUp).length ? { followUp } : {}), ...(result.says && read.evidence ? { evidence: read.evidence } : {}) };
 }

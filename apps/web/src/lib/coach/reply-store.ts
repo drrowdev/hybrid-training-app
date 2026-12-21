@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { followUpOf, reportRef, type FollowUp } from "./follow-up";
+import { assessmentRequest, type AssessmentRequest } from "./assessment";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Because } from "./accepted-roadmap";
 import { blockOf, type Block } from "./block";
@@ -41,6 +42,7 @@ export type ProposalStatus = "pending" | "approved" | "rejected" | "stale" | "su
 
 /** A change to the season the coach proposed in a note, as it is kept: what it said, its reasons and weeks, and the proposal itself for applying. */
 export type StoredSeasonProposal = {
+  assessment?: AssessmentRequest;
   scheduleKey?: string;
   needsRefresh?: true;
   id: string; createdAt: string; status: ProposalStatus; basis: string; noteId: string; suggestion: string; because: Because; candidate: RoadmapCandidate; preview: PreviewRecord;
@@ -281,11 +283,14 @@ export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
   const item = Array.isArray(row["items"]) ? row["items"][0] : null;
   if (!isRow(item) || item["kind"] !== "season" || typeof item["noteId"] !== "string" || !isRow(item["candidate"]) || !Array.isArray(item["candidate"]["phases"]) || item["candidate"]["phases"].length === 0) return null;
   const suggestion = text(item["suggestion"]);
+  const assessment = assessmentRequest.safeParse(item.assessment);
+  if (item.assessment !== undefined && !assessment.success) return null;
   const preview = previewOf(item["preview"]);
   if (!suggestion || !preview) return null;
   const replaces = text(item["replaces"]);
   return {
     id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], noteId: item["noteId"], suggestion,
+    ...(assessment.success ? { assessment: assessment.data } : {}),
     ...(typeof item.scheduleKey === "string" ? { scheduleKey: item.scheduleKey } :
       row.status === "pending" && !preview.blocked ? { needsRefresh: true as const } : {}),
     because: becauseOf(item["because"]), candidate: item["candidate"] as unknown as RoadmapCandidate, preview, ...(replaces ? { replaces } : {}),
@@ -665,7 +670,8 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
     },
 
     async keepSeason({ noteId, proposal, costUsd, replaces }) {
-      const items = [{ kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview, ...(proposal.scheduleKey ? { scheduleKey: proposal.scheduleKey } : {}), ...(replaces ? { replaces } : {}) }];
+      const items = [{ kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview,
+        ...(proposal.assessment ? { assessment: proposal.assessment } : {}), ...(proposal.scheduleKey ? { scheduleKey: proposal.scheduleKey } : {}), ...(replaces ? { replaces } : {}) }];
       if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       // What the coach proposed before and the athlete has not answered is replaced by this.
       const open = await this.seasonProposals("1970-01-01T00:00:00Z", 50, ["pending"]);
