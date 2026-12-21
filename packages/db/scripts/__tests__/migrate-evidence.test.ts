@@ -316,26 +316,26 @@ describe("structured migration evidence (DC-SW8; no database)", () => {
     }
   });
 
-  it.each([148, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179])("attributes the final statement within a bounded %i-migration source", (count) => {
+  it.each([148, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180])("attributes the final statement within a bounded %i-migration source", (count) => {
     const migrations = Array.from({ length: count }, (_, index) => ({ sql: [`canonical-${index}`] }));
     const error = new DrizzleQueryError(`canonical-${count - 1}`, [], native());
     expect(projectMigrationError(error, () => migrations).position).toEqual({
       status: "matched", migrationIndex: count - 1, statementIndex: 0,
     });
     expect(projectMigrationError(error, () => [
-      ...migrations, ...Array.from({ length: 180 - count }, () => ({ sql: ["outside-bound"] })),
+      ...migrations, ...Array.from({ length: 181 - count }, () => ({ sql: ["outside-bound"] })),
     ]).position).toEqual({ status: "unmatched" });
   });
 
-  posixIt("accepts index178 evidence and rejects index179 without emitting SQL", () => fixture((path) => {
+  posixIt("accepts index179 evidence and rejects index180 without emitting SQL", () => fixture((path) => {
     const writer = openMigrationEvidence(path);
     writer.terminal({ event: "terminal", status: "failure", phase: "migrate",
       error: projectMigrationError(native()).error,
-      position: { status: "matched", migrationIndex: 178, statementIndex: 0 } });
+      position: { status: "matched", migrationIndex: 179, statementIndex: 0 } });
     expect(readMigrationEvidence(path)).toMatchObject({
-      status: "complete", terminal: { position: { migrationIndex: 178, statementIndex: 0 } },
+      status: "complete", terminal: { position: { migrationIndex: 179, statementIndex: 0 } },
     });
-    writeFileSync(path, readFileSync(path, "utf8").replace('"migrationIndex":178', '"migrationIndex":179'));
+    writeFileSync(path, readFileSync(path, "utf8").replace('"migrationIndex":179', '"migrationIndex":180'));
     expect(readMigrationEvidence(path)).toEqual({ status: "incomplete" });
   }));
 
