@@ -6,6 +6,7 @@ import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
 import { intakeToLedger, isExternallyProgrammed } from "./intake";
+import { racePlanning, RACE_PLANNING } from "./competition-review";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { CoachProviderError, type CoachResult } from "./provider";
@@ -86,12 +87,13 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     };
   });
   const memory = intakeToLedger(told, today);
+  const raceReviews = racePlanning(state.roadmap.raceReviews, told, built.events, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: built.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: roadmapBrief({
-      today, facts, ...(!season.fresh ? { acceptedWeeks: head.skeleton } : {}),
+      today, facts, raceReviews, ...(!season.fresh ? { acceptedWeeks: head.skeleton } : {}),
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses,
@@ -101,7 +103,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
 
   let result: CoachResult;
   try {
-    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}`, prepared, day: today });
+    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}${raceReviews.length ? ` ${RACE_PLANNING}` : ""}`, prepared, day: today });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }

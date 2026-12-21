@@ -965,6 +965,14 @@ The weekly note reads the block again from dated training, including elapsed wee
 
 The immediate revision request and the next week's layout receive the review as advice. Only the existing `change` path can propose a season revision, and the athlete still decides. No automatic deload, new refusal, extra call or change to accepted weeks (DC-K4).
 
+## Reviewing a competition and using the result
+
+The weekly writer sees the season but gets preparation guides only for events in the next four weeks. A later goal belongs in the note when it changes a decision now or is the next relevant test of a race finding. The season writer still checks the full horizon.
+
+An accepted competition result gets a debrief in the next eligible weekly note, including recently confirmed corrections. The finish, ordered splits and division are athlete reports; the signed change in the last of a series of like-labelled splits against the earlier mean is elapsed time, not pace. Only the matching watch recording supplies training minutes. Station duration and team results alone cannot establish individual weaknesses. A report in conversation can inform the discussion but cannot reclassify an activity.
+
+The debrief states a strength, a development hypothesis, a next stimulus and a way to test it. Split claims reference the supplied result. The weekly transaction keeps the assessment with the roadmap; only the original result is evidence. Removing or replacing the result or changing the associated goal invalidates the advice. A newly confirmed result is available to planners even before the next review. At the start of a block or just after a race, the workout writer links the priority to an actual session it prescribes or explains a deferral. Accepted plans, recovery, external programming and athlete restrictions take precedence. This adds no call and no new model tier.
+
 ## Taking a week or a swimming plan back
 
 **The owner's choice,** from what the coach could do next: undo for what the coach writes. Accepting a week puts sessions in their plan and accepting a swimming plan puts swims in their calendar, and the only way back was to remove them by hand in the plan or the swimming module.

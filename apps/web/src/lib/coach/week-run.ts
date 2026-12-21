@@ -24,7 +24,8 @@ import { runDaysOf, type KeptLayout } from "./week-layout";
 import type { WatchRecord } from "./garmin-health";
 import { unseenWeekLine } from "./note-record";
 import { toldRunsOf } from "./told-runs";
-import { weekRead } from "./week-read";
+import { EVENT_SOON_DAYS, weekRead } from "./week-read";
+import { applicableReviews, racesToReview } from "./competition-review";
 import { riseWarnings } from "./season-state";
 
 /** How many of the weeks ahead the note shows. */
@@ -114,10 +115,18 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
       told: toldRunsOf(state.intake).filter((run) => run.date >= athlete.start && run.date <= addDaysToYmd(athlete.start, 13)),
     }
     : null;
+  const raceReviews = applicableReviews(state.roadmap.raceReviews, state.intake, athlete.events, today);
+  const from = [elapsed[0]!.weekStart, addDaysToYmd(today, -EVENT_SOON_DAYS)].sort()[0]!;
+  const races = racesToReview(state.intake, athlete.events, from, today, state.roadmap.raceReviews).map((race) => {
+    const { recordingId, ...review } = race;
+    const recording = sessions.find((session) => session.day === race.date && String(session.activity?.garmin_activity_id) === recordingId);
+    return { ...review, recorded: recording && account.weeks.some((week) => week.weekStart <= race.date && addDaysToYmd(week.weekStart, 6) >= race.date)
+      ? { countedAs: recording.modality, minutes: Math.round(recording.minutes), basis: "matched watch activity" } : null };
+  });
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, history: longHistory(athlete.history, covered ?? today), ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}), progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}), ...(input.record ? { recordEnds: input.record.endsOn, ...(input.record.tried ? { lastTried: input.record.tried } : {}) } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
+    brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, races, raceReviews, history: longHistory(athlete.history, covered ?? today), ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}), progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}), ...(input.record ? { recordEnds: input.record.endsOn, ...(input.record.tried ? { lastTried: input.record.tried } : {}) } : {}), ...(input.answered ? { answered: input.answered } : {}), ...(input.conversation ? { conversation: input.conversation } : {}), ...(layout ? { layout } : {}), read: weekRead({ lived: account, history: athlete.history, events: athlete.events, before: head, head: now, asOf: today }) }),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;
@@ -153,5 +162,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     summary: read.note.summary, questions: read.note.questions, suggestion: closing ? null : read.note.suggestion, ...(!closing && read.note.change ? { change: read.note.change } : {}),
     numbersNotGiven: numbersNotGiven(read.note, withoutCoachsWords(prepared.body)),
   };
-  return { status: "done", note, roadmap: { ...state.roadmap, roadmap: patched.roadmap }, costUsd: result.costUsd };
+  const reviews = [...raceReviews, ...(read.note.raceReviews ?? [])];
+  return { status: "done", note, roadmap: { ...state.roadmap, roadmap: patched.roadmap,
+    ...(reviews.length || state.roadmap.raceReviews ? { raceReviews: reviews } : {}) }, costUsd: result.costUsd };
 }

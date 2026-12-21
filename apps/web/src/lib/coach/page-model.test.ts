@@ -14,6 +14,8 @@ import type { EffortAsk } from "./effort-ask";
 import type { SwimProgressionFacts } from "./swim-progression";
 import { NOTHING_CHANGES, type PreviewRecord } from "./reply-view";
 import { coachLabels } from "./labels";
+import { watchRulesFromIntake } from "./intake";
+import { fusedSessionsWithSources } from "./load-fusion";
 import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate } from "./roadmap-candidate";
 import { syntheticExport } from "./synthetic-athlete";
 import type { WeekLayout } from "./week-layout";
@@ -61,6 +63,26 @@ const input = (over: Partial<CoachPageInput> = {}): CoachPageInput => ({
   state: { roadmap: roadmap(), shared: true }, notes: [], latest: null, today: "2027-01-22", spentUsd: 1, capUsd: 5, seen: null, dismissed: null, labels, now: new Date("2027-01-26T18:30:00Z"), ...over,
 });
 const kinds = (model: ReturnType<typeof coachPageOf>) => model.thread.map((item) => item.kind);
+
+it("refreshes the stored chart after an activity correction without moving the other run or counting the race twice", () => {
+  const result = { kind: "activity-result", activityId: "112233", date: "2027-01-24", time: "11:00", startedAt: "2027-01-24T11:00:00.000Z",
+    originalSport: "running", recordedAs: "run", modality: "hyrox", title: "Mixed pairs", competition: true, recordedSeconds: 4200 };
+  const stored = done("race", result.date, { last: { weekStart: "2027-01-18", rows: [{ modality: "run", did: 100, planned: 90 }] } });
+  const base = input({ notes: [stored], today: "2027-01-25" });
+  const chart = (confirmed: boolean, complete: boolean) => {
+    const intake = { activityResults: confirmed ? [result] : [] };
+    const raw = { exported_at: "2027-01-25T07:00:00Z", garmin_activities: [
+      { garmin_activity_id: 112233, sport: "running", started_at: result.startedAt, duration_s: 4200 },
+      ...(complete ? [{ garmin_activity_id: 445566, sport: "running", started_at: "2027-01-19T10:00:00Z", duration_s: 1800 }] : []),
+    ] };
+    const record = { raw, sessions: fusedSessionsWithSources(raw, watchRulesFromIntake(intake)) };
+    return coachPageOf({ ...base, state: { ...base.state, intake }, overview: { record, layouts: [], page: null } }).thread.find((item) => item.kind === "note")?.note.last;
+  };
+  expect(chart(true, true)).toMatchObject({ did: 100, rows: [{ label: "Running", did: 30, planned: 90 }, { label: "HYROX", did: 70, planned: 0 }] });
+  expect(chart(true, false)?.rows).toMatchObject([{ label: "Running", did: 100 }]);
+  expect(chart(false, true)?.rows).toMatchObject([{ label: "Running", did: 100 }]);
+  expect(stored.note.last!.rows).toHaveLength(1);
+});
 
 it("formats Coach prose as Finnish calendar dates without shifting the day or editing the original note", () => {
   const run = done("dates", "2027-01-24", { summary: "Build 2026-12-28–2027-01-24.", questions: ["How was 2027-01-05?"], suggestion: "Rest on 2027-01-26." });

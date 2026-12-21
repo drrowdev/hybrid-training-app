@@ -4,13 +4,15 @@ import { headOf } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
 import { eventName } from "./events";
-import { isExternallyProgrammed, noteKey, notesFromIntake } from "./intake";
+import { isExternallyProgrammed, noteKey, notesFromIntake, watchRulesFromIntake } from "./intake";
+import { resultsOf } from "./activity-result";
+import { datedWeeksByModality } from "./skeleton-plan";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import { recordEndsOf } from "./note-record";
 import { roadmapForNote, seasonOver } from "./note-start";
 import type { ScheduledFailure } from "./scheduled-outcome";
-import type { FusedSource } from "./load-fusion";
-import { overviewOf, type OverviewModel } from "./overview-model";
+import { fusedWeeklyLoad, type FusedSource } from "./load-fusion";
+import { overviewOf, RECORD_WEEKS, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
 import { NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
 import { routineLoadComparison } from "./season-state";
@@ -361,10 +363,31 @@ export type CoachPageModel = {
 /** How many earlier notes the thread keeps in view. */
 const EARLIER = 6;
 
+/** A confirmation can follow the note. Only refresh the sport split when
+ * the corrected recordings are present and the original total reconciles. */
+function correctedLastWeek(input: CoachPageInput, note: StoredNote) {
+  const { last } = note;
+  const record = input.overview?.record;
+  const intake = input.state.intake;
+  if (!last || !record || !intake || !input.state.shared) return last;
+  const end = addDaysToYmd(last.weekStart, 6);
+  const changes = resultsOf(intake).filter((entry) => entry.date >= last.weekStart && entry.date <= end);
+  if (!changes.length || !changes.every((entry) => record.sessions.some((session) =>
+    session.day === entry.date && String(session.activity?.garmin_activity_id) === entry.activityId && session.modality === entry.modality))) return last;
+  const load = fusedWeeklyLoad(record.raw, RECORD_WEEKS, watchRulesFromIntake(intake), record.sessions);
+  const current = datedWeeksByModality(load, end).find((week) => week.weekStart === last.weekStart);
+  if (!current) return last;
+  const rows = MODALITIES.map(({ key }) => ({ modality: key, planned: last.rows.find((row) => row.modality === key)?.planned ?? 0, did: current.minutes[key] }));
+  const total = (entries: typeof last.rows) => entries.reduce((sum, entry) => sum + entry.did, 0);
+  return total(rows) === total(last.rows) ? { weekStart: last.weekStart, rows } : last;
+}
+
 export function coachPageOf(input: CoachPageInput): CoachPageModel {
   const { notes, latest, labels } = input;
   const enabled = input.state.shared;
-  const newest = notes[0];
+  const latestNote = notes[0];
+  const last = latestNote && correctedLastWeek(input, latestNote.note);
+  const newest = latestNote && last ? { ...latestNote, note: { ...latestNote.note, last } } : latestNote;
   const resumes = labels.day(firstOfNextMonth(input.today));
   const limitReached = input.spentUsd >= input.capUsd;
   const writing = latest?.status === "running" && input.now.getTime() - Date.parse(latest.createdAt) < STALE_RUN_MS;

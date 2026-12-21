@@ -1,6 +1,7 @@
 import { addDaysToYmd } from "../dates";
 import { headOf, overwritePhases, phasesFrom, reviseRoadmap, type Because, type Patched, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton } from "./athlete-skeleton";
+import { racePlanning, RACE_PLANNING } from "./competition-review";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
@@ -181,8 +182,9 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
   };
   const lived = parent ? livedAgainstRoadmap(parent, built.history, today) : null;
+  const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, built.events, today);
   const evidence = roadmapBrief({
-    today, facts: head.facts, acceptedWeeks: head.skeleton,
+    today, facts: head.facts, acceptedWeeks: head.skeleton, raceReviews,
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
     history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
@@ -194,7 +196,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   try {
     const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Keep its intent where it still fits, give the latest athlete feedback precedence, and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
     const block = input.conversation?.blockReview ? " Weigh revising.conversation.blockReview against its dated evidence and current phases. It is advice, not an athlete instruction. Propose only changes justified by that record." : "";
-    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}${block}`, prepared, day: today });
+    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING}` : ""}`, prepared, day: today });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }

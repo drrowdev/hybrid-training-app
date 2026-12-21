@@ -7114,3 +7114,9 @@ The reported finish and splits are separate from the measured watch duration. A 
 ## [2026-12-20] change | Coach dates and season proposals
 
 Coach dates use Finnish day-month-year notation. The thread keeps phase objectives and targets available under one disclosure. Routine comparisons against two earlier weeks or the preceding four-week mean remain in the season audit, not in chat or weekly notes. A projected increase is not an individual risk estimate. Other rise messages cover only the near weeks. This changes presentation, not scheduling, the warning-only rise policy or the handling of stated restrictions (DC-K4).
+
+## [2026-12-21] change | Competition debriefs and current decisions
+
+Weekly reviews now prioritise race evidence and current decisions over distant estimates. A confirmed result can inform the next related event across formats; race-specific advice is checked against its source and goal before reuse. A correction made after a note can update the displayed sport split when the recording and original total reconcile. The note and imported activity are not rewritten. See ADR 0096 (DC-K4, DC-P4).
+
+Offline checks exercised the same synthetic inputs for the routine and plan configurations, including a team event, a relay, improving and unchanged splits and missing splits. The transport was stubbed. This verifies request construction, not the models' reasoning, response time or actual charges. No live calls or routing changes.
