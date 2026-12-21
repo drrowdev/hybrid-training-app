@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
 import type { DayOf } from "./conversation";
 import type { StoredReply } from "./reply-store";
+import { performanceReply, type PerformanceReply, type PerformanceContext } from "./performance";
+import { resultsOf } from "./activity-result";
+import { sourceOf } from "./competition-review";
+import type { CoachState } from "./coach-state";
 
 export type FollowUp = {
+  performance?: PerformanceReply;
   symptom?: true;
   asked?: string[];
   updates?: { ref: string; status: "clarified" | "resolved"; quote: string }[];
@@ -33,7 +38,35 @@ export function followUpOf(value: unknown, words: string, open?: readonly OpenRe
     if (typeof quote !== "string" || !quote.trim() || !words.includes(quote)) return [];
     return [{ ref, status, quote }];
   }) : [];
-  return { ...(data.symptom === true ? { symptom: true } : {}), ...(asked.length ? { asked } : {}), ...(updates.length ? { updates } : {}) };
+  const parsed = performanceReply.safeParse(data.performance);
+  const performance = parsed.success && (parsed.data.decision === "ask" || words.includes(parsed.data.quote)) ? parsed.data : undefined;
+  return { ...(performance ? { performance } : {}), ...(data.symptom === true ? { symptom: true } : {}), ...(asked.length ? { asked } : {}), ...(updates.length ? { updates } : {}) };
+}
+
+/** Race references are derived from the confirmed result, never a watch ID or just the event name. */
+export function performanceOf(rows: readonly StoredReply[], day: DayOf, state?: CoachState): PerformanceContext[] {
+  const context = new Map<string, PerformanceContext>();
+  for (const result of resultsOf(state?.intake ?? {})) {
+    if (!result.competition) continue;
+    const ref = sourceOf(result);
+    const review = state?.roadmap?.raceReviews?.find((entry) => entry.source === ref);
+    context.set(ref, { ref, date: result.date, title: result.title, question: review?.question });
+  }
+  for (const row of rows) {
+    const update = row.followUp?.performance;
+    if (!update || row.form) continue;
+    const on = day(row.recordedAt);
+    if (update.decision === "ask" && update.ref === "new") {
+      const ref = reportRef(row.id);
+      context.set(ref, { ref, date: on, title: row.text.slice(0, 500), question: update.question });
+      continue;
+    }
+    const entry = context.get(update.ref);
+    if (!entry) continue;
+    if (update.decision === "ask") entry.question = update.question;
+    else entry.answer = { on, quote: update.quote, decision: update.decision };
+  }
+  return [...context.values()];
 }
 
 /** Only later athlete statements can close a report. Answering a question need not mean recovery. */

@@ -7,6 +7,7 @@ import { fakeClient } from "./fake-client";
 import { intakeToLedger, watchRulesFromIntake } from "./intake";
 import { fusedWeeklyLoad } from "./load-fusion";
 import { resultsOf } from "./activity-result";
+import { conversationFor } from "./write-note-request";
 import { modalityProgressFromExport, prescriptionResponse } from "./modality-progress";
 import { CoachProviderError, type CoachResult, type ProviderDeps } from "./provider";
 import { basisOf, REDRAW_FAILED } from "./reply";
@@ -97,6 +98,31 @@ describe("correcting a Garmin activity in chat", () => {
       data: expect.objectContaining({ finishSeconds: 1620, splitSumSeconds: 1629, splits: splits.map((split) => expect.objectContaining(split)) }) }));
     expect((await undoRequest({ store, replies, removeSession: vi.fn() }, { proposalId })).body.kind).toBe("undone");
     expect(resultsOf((await store.state())!.intake)).toEqual([]);
+  });
+
+  it("links a nonblocking question to the confirmed result and keeps only a sourced explanation (DC-K4)", async () => {
+    const { deps, readExport, store, ask, replies } = await setup();
+    readExport.mockResolvedValue({ ok: true, payload: record() });
+    const question = "What changed on the second run?";
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], activity, performance: { ref: "reported", decision: "ask", question } })));
+    const proposalId = idOf(await tellRequest(deps, { text }));
+    expect((await replies.says("1970-01-01", 1))[0]?.text).toBe(question);
+    const memory = async () => (await conversationFor(store, replies, "Europe/Helsinki", { state: (await store.state())! }))?.performance;
+    expect(await memory()).toBeUndefined();
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    const [finding] = (await memory())!;
+    expect(finding).toMatchObject({ title: activity.title, question });
+    const quote = "I waited for my teammate";
+    const performance = { ref: finding!.ref, decision: "dismiss", quote };
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], performance })));
+    await tellRequest(deps, { text: "How about Sunday?" });
+    expect((await memory())![0]?.answer).toBeUndefined();
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], performance })));
+    await tellRequest(deps, { text: quote });
+    expect(await memory()).toMatchObject([{ question, answer: { decision: "dismiss", quote } }]);
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect((await undoRequest({ store, replies, removeSession: vi.fn() }, { proposalId })).body.kind).toBe("undone");
+    expect(await memory()).toBeUndefined();
   });
 
   it("asks instead of logging on ambiguity, missing recordings, invented or reordered results", async () => {

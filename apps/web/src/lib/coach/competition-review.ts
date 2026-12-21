@@ -5,15 +5,27 @@ import { eventBrief, eventLegs, type TrainingEvent } from "./events";
 import type { Figure } from "./figure";
 import { stableId } from "./roadmap-candidate";
 import { EVENT_SOON_DAYS } from "./week-read";
+import { performanceDecision, RACE_FORMAT, type PerformanceContext } from "./performance";
 
 const sentence = z.string().trim().min(1).max(500);
 export const raceReview = z.object({
   source: z.string(), date: z.string().date(), title: sentence,
-  strength: sentence, development: sentence, next: sentence, check: sentence,
+  strength: sentence, development: sentence, decision: performanceDecision.optional(),
+  next: sentence.optional(), check: sentence.optional(), question: sentence.optional(),
   goal: z.string().date().optional(), goalKey: z.string().optional(),
   lesson: sentence.optional(),
 });
 export type RaceReview = z.infer<typeof raceReview>;
+
+/** Keep the original review for history, but never carry superseded advice into another decision. */
+export function reviewedWithAnswers(reviews: readonly RaceReview[] = [], performance: readonly PerformanceContext[] = []) {
+  return reviews.map((review) => {
+    const answer = performance.find((entry) => entry.ref === review.source)?.answer;
+    if (!answer) return review;
+    return { ...review, decision: answer.decision, development: answer.quote, next: undefined, check: undefined,
+      lesson: undefined, question: undefined };
+  });
+}
 
 // Compare elapsed times only. A repeated label does not establish equal
 // distances, terrain, station workloads or responsibility in a team event.
@@ -37,7 +49,7 @@ function splitComparisons(splits: ReturnType<typeof resultEvidence>["splits"]) {
   });
 }
 
-const sourceOf = (result: ActivityResult) => stableId([result.startedAt, resultEvidence(result)]);
+export const sourceOf = (result: ActivityResult) => stableId([result.startedAt, resultEvidence(result)]);
 const goalKey = (event: TrainingEvent) => stableId([event.date, event.kind, event.name, event.target, event.distanceKm, event.goal,
   ...(event.triathlon ? [event.triathlon.swimM, event.triathlon.bikeKm, event.triathlon.runKm] : [])]);
 
@@ -63,7 +75,8 @@ export function racePreparation(events: readonly TrainingEvent[], plans: readonl
     const learning = results.filter((result) => event.kind !== "general" && eventLegs(event).some((leg) => leg === result.modality))
       .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2).map((result) => {
         const review = reviews.find((entry) => entry.source === sourceOf(result));
-        return { date: result.date, title: result.title, reportedFinish: result.finish, priorHypothesis: review?.development, lesson: review?.lesson };
+        return { date: result.date, title: result.title, reportedFinish: result.finish, decision: review?.decision,
+          priorHypothesis: review?.decision === "dismiss" ? undefined : review?.development, lesson: review?.lesson };
       });
     return [{ key, stage, event: event.date, name: event.name, kind: event.kind, ...eventBrief(event), previous,
       ...(learning.length ? { learning } : {}) }];
@@ -120,11 +133,14 @@ export function racesToReview(intake: Record<string, unknown>, events: readonly 
 }
 
 export type RaceBrief = Omit<ReturnType<typeof racesToReview>[number], "recordingId"> & {
+  disposition?: RaceReview["decision"];
   recorded: { countedAs: string; minutes: number; basis: string } | null;
   statedEffort?: { rpe: number; source: "watch" | "tapped" };
 };
-const assessment = z.object({ ref: z.string(), strength: sentence, development: sentence, next: sentence, check: sentence, lesson: sentence.optional() });
+const assessment = raceReview.pick({ strength: true, development: true, next: true, check: true, question: true, lesson: true })
+  .extend({ ref: z.string(), decision: performanceDecision });
 const sharedRace = z.object({ ref: z.string(), source: z.string(), title: sentence, date: z.string().date(),
+  disposition: performanceDecision.optional(),
   nextEvent: z.object({ date: z.string().date(), key: z.string() }).optional(), splits: z.array(z.unknown()), prior: racePlan.optional() });
 
 export function readRaceReviews(value: unknown, races: unknown, render: (text: string, field: string, limit?: number) => string) {
@@ -135,13 +151,18 @@ export function readRaceReviews(value: unknown, races: unknown, render: (text: s
   for (const race of shared.data) {
     const item = written.data.find((entry) => entry.ref === race.ref);
     if (!item || (race.prior && !item.lesson)) return null;
+    if (race.disposition && item.decision !== race.disposition) return null;
+    if ((item.decision === "ask") !== !!item.question ||
+      (item.decision === "act" ? !item.next || !item.check : item.next || item.check)) return null;
     const observations = `${item.strength} ${item.development}`;
-    const refs = Array.from(`${observations} ${item.next} ${item.check}`.matchAll(/\{\{(race\d+)(Split|Difference|Finish)\d*\}\}/g));
+    const refs = Array.from([observations, item.next, item.check, item.question, item.lesson].join(" ").matchAll(/\{\{(race\d+)(Split|Difference|Finish)\d*\}\}/g));
     if (refs.some((match) => match[1] !== race.ref) ||
       (race.splits.length && !refs.some((match) => match[2] !== "Finish" && observations.includes(match[0])))) return null;
-    const field = (key: "strength" | "development" | "next" | "check") => render(item[key], `${race.ref}.${key}`, 500);
+    const field = (key: keyof typeof item, text: string) => render(text, `${race.ref}.${key}`, 500);
     reviews.push({ source: race.source, date: race.date, title: race.title, ...(race.nextEvent ? { goal: race.nextEvent.date, goalKey: race.nextEvent.key } : {}),
-      strength: field("strength"), development: field("development"), next: field("next"), check: field("check"),
+      decision: item.decision, strength: field("strength", item.strength), development: field("development", item.development),
+      ...(item.question ? { question: field("question", item.question) } : {}),
+      ...(item.next && item.check ? { next: field("next", item.next), check: field("check", item.check) } : {}),
       ...(race.prior && item.lesson ? { lesson: render(item.lesson, `${race.ref}.lesson`, 500) } : {}) });
   }
   return reviews;
@@ -160,19 +181,26 @@ export function applicableReviews(reviews: readonly RaceReview[] | undefined, in
 }
 
 /** Do not wait for a weekly note to use a newly confirmed result. */
-export function racePlanning(reviews: readonly RaceReview[] | undefined, intake: Record<string, unknown>, events: readonly TrainingEvent[], today: string, plans?: readonly RacePlan[]) {
-  const current = applicableReviews(reviews, intake, events, today);
+export function racePlanning(reviews: readonly RaceReview[] | undefined, intake: Record<string, unknown>, events: readonly TrainingEvent[], today: string, plans?: readonly RacePlan[], performance?: readonly PerformanceContext[]) {
+  const current = reviewedWithAnswers(applicableReviews(reviews, intake, events, today), performance);
   const valid = currentRacePlans(plans, events, today);
   const pending = racesToReview(intake, events, addDaysToYmd(today, -EVENT_SOON_DAYS), today, reviews, valid);
-  return [...current.map(({ date, title, goal, strength, development, next, check, lesson }) =>
-    ({ date, title, goal, strength, development, next, check, lesson, basis: "prior coach assessment; verify against activity_result" })),
-  ...pending.map(({ date, title, nextEvent, comparisons, prior }) =>
-    ({ date, title, nextEvent, comparisons, prior, basis: "new reported race; assess activity_result before planning" })),
+  return [...current.map(({ source, date, title, goal, strength, development, next, check, lesson, decision }) => {
+    const context = performance?.find((entry) => entry.ref === source);
+    return { date, title, goal, strength, decision, answer: context?.answer,
+      ...(!context?.answer && decision !== "dismiss" ? { development, lesson, ...(decision === "act" ? { next, check } : {}) } : {}),
+      basis: "prior coach assessment; verify against activity_result" };
+  }),
+  ...pending.map(({ source, date, title, nextEvent, comparisons, prior }) => {
+    const context = performance?.find((entry) => entry.ref === source);
+    return { date, title, nextEvent, comparisons, prior, answer: context?.answer,
+      decision: context?.answer?.decision ?? (context?.question ? "ask" : undefined), basis: "new reported race; assess activity_result before planning" };
+  }),
   ...valid.filter((plan) => plan.event > today).map(({ event, writtenOn, pacing, nutrition, taper }) =>
     ({ date: event, writtenOn, pacing, nutrition, taper, basis: "pre-race advice; not a completed workout" }))];
 }
 export type RacePlanning = ReturnType<typeof racePlanning>;
 
-export const RACE_TASK = 'Debrief each weekly.races result first. Return raceReviews:[{ref,strength,development,next,check}], one per race. These four short, second-person sentences appear before summary. Name the event, what held up and a specific development hypothesis. If there are splits, strength or development MUST cite a Split or Difference key for that race from weekly.figures using {{key}}. Compare like work only. State uncertainty if distances, station shares or conditions differ or are unknown. A slow station, rank or team result alone is not a weakness or a solo prediction. Compare the stated target only when known. Link next to nextEvent and its different demands; give a concrete training stimulus after recovery and a measurable check. If no comparable evidence, say what is unknown. Do not repeat the debrief in summary. Use change for any justified season adjustment, not an automatic increase.';
+export const RACE_TASK = `${RACE_FORMAT} Debrief each weekly.races result first. Return raceReviews:[{ref,strength,development,decision}], one per race. Name the event, what held up and what the evidence does or does not explain for nextEvent. If splits exist, cite a Split or Difference key using {{key}} in strength or development. A team result or rank alone is not an individual weakness. Compare only known targets. Follow disposition when supplied. Choose ask (add question, not in questions, only if not asked before), monitor (observe ordinary sessions), dismiss (no intervention), or act (only then add next and check: supported training and a measurable outcome). No workout, suggestion or change for an unresolved finding. Keep within the weekly question limit, prioritising health. Do not repeat the debrief in summary.`;
 
-export const RACE_PLANNING = "Use raceReviews as hypotheses, not commands. Test against newer work and the next event's format. Translate a supported priority into a phase objective or an actual exercise, interval or sequence and explain the connection. If recovery, a limit or external programming takes precedence, preserve it and say when to revisit. Never add race splits as extra sessions.";
+export const RACE_PLANNING = `${RACE_FORMAT} Use raceReviews as hypotheses. Athlete answers supersede earlier interpretations. For ask, monitor, dismiss or an unassessed result, do not add corrective work or tests. Only translate supported act decisions into training, respecting recovery and external programming. Never add race splits as extra sessions.`;

@@ -9,7 +9,8 @@ import { runWeekNote, type RunOutcome } from "./coach-run";
 import { EFFORT_WEEKS, exportDay } from "./effort-facts";
 import { syncTry, watchRecordEnds, type WatchRecord } from "./garmin-health";
 import { ATHLETE_WORDS, conversationOf, conversationSince, EARLIER_NOTES, type Conversation } from "./conversation";
-import { openReportsOf, reportRef } from "./follow-up";
+import { openReportsOf, performanceOf, reportRef } from "./follow-up";
+import type { CoachState } from "./coach-state";
 import { completeWeeks } from "./lived-vs-roadmap";
 import { roadmapForNote } from "./note-start";
 import { askUntil, CoachProviderError, type AzureConfig, type ProviderDeps } from "./provider";
@@ -101,7 +102,7 @@ async function followUps(replies: ReplyStore): Promise<StoredReply[]> {
   }
 }
 
-export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined, options?: { interpreting?: true; planningWeek?: string }): Promise<Conversation | null> {
+export async function conversationFor(store: CoachStore, replies: ReplyStore, timezone: string | undefined, options?: { interpreting?: true; planningWeek?: string; state?: CoachState }): Promise<Conversation | null> {
   const day = timezone ? localDay(timezone) : (stamp: string) => stamp.slice(0, 10);
   let open: ReturnType<typeof openReportsOf> = [];
   try {
@@ -137,9 +138,12 @@ export async function conversationFor(store: CoachStore, replies: ReplyStore, ti
     const ignoredRefs = new Set([...ignored].map(reportRef));
     const openReports = open.filter((report) => !ignoredRefs.has(report.ref) || report.symptom);
     const conversation = conversationOf(notes, said.filter((row) => !ignored.has(row.id)), day);
+    const performance = performanceOf(reports.filter((row) => !ignored.has(row.id)), day, options?.state)
+      .filter((item) => options?.interpreting || item.answer || item.question);
     const blockReview = options?.planningWeek && reviewForWeek(notes[0]?.note.blockReview, options.planningWeek);
-    if (!openReports.length && !rejectedProposals.length && !blockReview) return conversation;
-    return { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), ...(blockReview ? { blockReview } : {}), ...(openReports.length ? { openReports } : {}), ...(rejectedProposals.length ? { rejectedProposals } : {}) };
+    if (!performance.length && !openReports.length && !rejectedProposals.length && !blockReview) return conversation;
+    return { ...(conversation ?? { yourEarlierNotes: [], theyWrote: [] }), ...(performance.length ? { performance } : {}),
+      ...(blockReview ? { blockReview } : {}), ...(openReports.length ? { openReports } : {}), ...(rejectedProposals.length ? { rejectedProposals } : {}) };
   } catch {
     console.warn(JSON.stringify({ event: "coach_conversation_unread" }));
     return open.length ? { yourEarlierNotes: [], theyWrote: [], openReports: open } : null;
@@ -203,7 +207,7 @@ export async function writeNoteRequest(deps: NoteRequestDeps): Promise<NoteReque
     }
   }
   const answered = deps.proposing ? await answeredChanges(deps.proposing.replies) : [];
-  const conversation = deps.proposing ? await conversationFor(deps.store, deps.proposing.replies, deps.proposing.timezone) : null;
+  const conversation = deps.proposing ? await conversationFor(deps.store, deps.proposing.replies, deps.proposing.timezone, { state }) : null;
   const layouts = deps.proposing ? await acceptedLayouts(deps.proposing.replies) : [];
   const efforts = deps.proposing ? await ratedEfforts(deps.proposing.replies, today) : [];
 

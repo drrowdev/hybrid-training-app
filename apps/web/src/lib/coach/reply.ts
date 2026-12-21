@@ -18,6 +18,7 @@ import { CoachProviderError } from "./provider";
 import { replyContextOf, replyRecordAtExport, type ReplyHistory } from "./reply-context";
 import { withoutCoachsWords, type Conversation } from "./conversation";
 import { followUpOf, type FollowUp } from "./follow-up";
+import { sourceOf } from "./competition-review";
 import { numbersNotGiven } from "./weekly-note";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
@@ -27,7 +28,7 @@ import { CHECK_REASON, riseWarnings, seasonContext, scopeLine, stateWith } from 
 import { seedCatalog } from "./seed-catalog";
 import { catalogLines, type CatalogMovement } from "./session-parts";
 import { applyTell, compareSkeletons, isRecordTell, TellError, warningsOf, type Tell } from "./tell";
-import { parseTells, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
+import { parseTells, REPLY_MAX_CHARS, sayingOf, tellBrief, TELL_SYSTEM, TELL_TASK } from "./tell-interpret";
 import { possibleRecordedResult, recordings, resolveActivity } from "./activity-result";
 import { activeInjuriesOf, avoidFromInjuries, injuryName, injuryReach, injuryRef, isInjuryTell, type ActiveInjury } from "./injuries";
 import { statedPoolOf } from "./swim-facts";
@@ -390,9 +391,24 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     else tells.push(result);
   }
   const review = input.reviewGoals && tells.some((tell) => tell.kind === "add-event" && tell.goal);
+  const followUp = followUpOf(read, input.athleteWords ?? input.said, input.history?.conversation?.openReports ?? []);
+  const finding = followUp.performance;
+  if (finding) {
+    const reported = tells.find((tell) => tell.kind === "activity-result");
+    const reportedRef = reported?.competition ? sourceOf(reported) : undefined;
+    if (finding.ref === "reported" && reportedRef) finding.ref = reportedRef;
+    const known = input.history?.conversation?.performance?.find((entry) => entry.ref === finding.ref);
+    const fresh = finding.ref === reportedRef || (finding.ref === "new" && finding.decision === "ask" && !read.activity);
+    if ((!known && !fresh)
+      || (finding.decision === "ask" && (known?.question || known?.answer))) {
+      delete followUp.performance;
+    } else if (finding.decision === "ask" && !read.says?.includes(finding.question)) {
+      const summary = sayingOf(read.says, REPLY_MAX_CHARS - finding.question.length - 1);
+      read.says = [summary, finding.question].filter(Boolean).join(" ");
+    }
+  }
   // What the coach answers is held to what it was given, as a note is: its figures that are in none of it are listed for the athlete, and the coach's own earlier questions and answers are not a source.
   const saysUnmatched = read.says ? numbersNotGiven({ summary: read.says, questions: [], suggestion: null }, withoutCoachsQuestions(prepared.body)) : [];
-  const followUp = followUpOf(read, input.athleteWords ?? input.said, input.history?.conversation?.openReports ?? []);
   if (tells.some((tell) => tell.kind === "injury" || tell.kind === "injury-change")) followUp.symptom = true;
   const result = await propose({ raw, state, tells, today, said, unclear, did: !input.revising && read.did, costUsd: reply.costUsd, ...(read.says ? { says: read.says } : {}), ...(saysUnmatched.length > 0 ? { saysUnmatched } : {}), ...(input.history?.conversation ? { conversation: input.history.conversation } : {}), ...(!review && (!input.revising || unclear.length === 0) && input.askRedraw ? { askRedraw: input.askRedraw } : {}), ...(followUp.symptom ? { symptom: true } : {}) });
   return result.status === "read" ? { ...result, ...(Object.keys(followUp).length ? { followUp } : {}), ...(result.says && read.evidence ? { evidence: read.evidence } : {}) } : result;

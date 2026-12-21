@@ -1,4 +1,5 @@
 import { authoredRange } from "@hta/domain";
+import { PLAN_FROM_EVIDENCE } from "./performance";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
 import { MIN_BLOCK_WEEKS, underWayOf, type Block, type BlockWeek } from "./block";
@@ -90,6 +91,7 @@ const textOf = (value: unknown, max: number): string | null => (typeof value ===
 /* ─────────── what the coach is asked ─────────── */
 
 export const WEEK_LAYOUT_SYSTEM = [
+  PLAN_FROM_EVIDENCE,
   figurePrompt("reasons, departures.why and session notes only"),
   "You are the athlete's coach, laying out their coming week day by day: which sessions, on which day, how long and how hard. You do not change the plan or write to the athlete's programs: what you lay out is a proposal, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.week.plan is how big the season makes this week: its kind, its total in minutes and the minutes by modality that the total was split into. The total is the size of the week. The split by modality is where the season started from and is a guide, not a quota and not a verdict on what the athlete can do. days are the seven days with their dates; a day marked over has gone by and takes no session, and firstDay is the first that can. cannot is what they said they cannot train, by day: any is every kind of training. sessionLimits are the longest a session of a kind may be, on the days named or on every day when none are. statedWeeklyMinutes, when present, is the time they said they have in a week. held is what is in every week because someone else sets it. events are their coming events with the days to each; inWeek marks one that falls in this week; one with goal: true is a day they want to be ready by and not a race, so there is no race to taper for or to say anything of. Memory and context hold what they told you, and the limitations in the payload are movements none of your sessions may ask for.",

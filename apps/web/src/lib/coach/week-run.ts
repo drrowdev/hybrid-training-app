@@ -26,7 +26,7 @@ import type { WatchRecord } from "./garmin-health";
 import { unseenWeekLine } from "./note-record";
 import { toldRunsOf } from "./told-runs";
 import { EVENT_SOON_DAYS, weekRead } from "./week-read";
-import { applicableReviews, currentRacePlans, racePreparation, racesToReview, sourcedReviews, type RaceBrief } from "./competition-review";
+import { applicableReviews, currentRacePlans, racePreparation, racesToReview, reviewedWithAnswers, sourcedReviews, type RaceBrief } from "./competition-review";
 import { decisionChecks } from "./athlete-profile";
 import { riseWarnings } from "./season-state";
 
@@ -117,19 +117,22 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
       told: toldRunsOf(state.intake).filter((run) => run.date >= athlete.start && run.date <= addDaysToYmd(athlete.start, 13)),
     }
     : null;
-  const raceReviews = applicableReviews(state.roadmap.raceReviews, state.intake, athlete.events, today);
+  const informed = reviewedWithAnswers(state.roadmap.raceReviews, input.conversation?.performance);
+  const raceReviews = applicableReviews(informed, state.intake, athlete.events, today);
   const plans = currentRacePlans(state.roadmap.racePlans, athlete.events, today);
-  const upcoming = closing ? [] : racePreparation(athlete.events, plans, today, state.intake, state.roadmap.raceReviews);
+  const upcoming = closing ? [] : racePreparation(athlete.events, plans, today, state.intake, informed);
   const decisions = covered || closing ? [] : decisionChecks(roadmap, now, athlete.history, today, athlete.progress);
   const from = [elapsed[0]!.weekStart, addDaysToYmd(today, -EVENT_SOON_DAYS)].sort()[0]!;
   const marks = input.efforts?.length ? input.efforts : marksFromExport(raw);
   const races = racesToReview(state.intake, athlete.events, from, today, state.roadmap.raceReviews, plans).map((race): RaceBrief => {
     const { recordingId, ...review } = race;
+    const context = input.conversation?.performance?.find((entry) => entry.ref === race.source);
     const recording = sessions.find((session) => session.day === race.date && String(session.activity?.garmin_activity_id) === recordingId);
     const watch = watchRpeOf(recording?.activity?.summary);
     const tapped = marks.filter((mark) => mark.activityId === recordingId && mark.date === race.date).sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]?.rpe;
     const rpe = watch ?? tapped;
-    return { ...review, ...(rpe != null ? { statedEffort: { rpe, source: watch !== null ? "watch" : "tapped" } } : {}),
+    return { ...review, disposition: context?.answer?.decision ?? (context?.question ? "monitor" : undefined),
+      ...(rpe != null ? { statedEffort: { rpe, source: watch !== null ? "watch" : "tapped" } } : {}),
       recorded: recording && account.weeks.some((week) => week.weekStart <= race.date && addDaysToYmd(week.weekStart, 6) >= race.date)
       ? { countedAs: recording.modality, minutes: Math.round(recording.minutes), basis: "matched watch activity" } : null };
   });

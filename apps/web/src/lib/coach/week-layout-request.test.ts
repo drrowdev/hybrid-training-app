@@ -5,6 +5,8 @@ import { headOf } from "./accepted-roadmap";
 import { blockWeeksOf, type Block } from "./block";
 import { weekToRows } from "./coach-program";
 import { coachStore } from "./coach-store";
+import { resultsOf } from "./activity-result";
+import { sourceOf } from "./competition-review";
 import { fakeClient } from "./fake-client";
 import { basisOf } from "./reply";
 import { intake, raw, roadmap, withResponse } from "./reply-fixtures";
@@ -75,6 +77,11 @@ it("connects a race to a real workout, correcting a nonexistent link without cha
   const context = await setup({ intake: { ...intake, activityResults: [race] }, reply: async () => result(JSON.stringify({
     days: days(), reasons: [], raceApplication: { day: ++attempt === 1 ? "Sun" : "Wed", title: "run session", why: "Use the easy interval to practise a controlled start after your uneven race splits." },
   })) });
+  const ref = sourceOf(resultsOf({ activityResults: [race] })[0]!);
+  const explain = (target: typeof context, quote: string, decision: "act" | "monitor" | "dismiss") =>
+    target.replies.keep({ text: quote, reading: "words", noteId: null, questionId: null, quote: null, costUsd: 0,
+      followUp: { performance: { ref, decision, quote } } });
+  await explain(context, "I consistently lose my rhythm after stations", "act");
   expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
   expect(context.calls).toHaveLength(2);
   expect(context.briefOf().training.week.raceReviews).toMatchObject([{ comparisons: [{ differenceSeconds: 50 }] }]);
@@ -87,9 +94,20 @@ it("connects a race to a real workout, correcting a nonexistent link without cha
   const deferred = await setup({ intake: { ...intake, activityResults: [race] }, reply: async () => result(JSON.stringify({
     days: days(), reasons: [], raceApplication: { defer: true, why: "Keep the easy week and reassess after the recovery sessions." },
   })) });
+  await explain(deferred, "I consistently lose my rhythm after stations", "act");
   expect((await weekLayoutRequest(deferred.deps)).body.kind).toBe("made");
   expect((await deferred.replies.weekProposals("1970-01-01", 1))[0]!.layout.reasons).toHaveLength(1);
   expect((await deferred.replies.weekProposals("1970-01-01", 1))[0]!.layout.racePractice).toEqual({ defer: true });
+
+  for (const [quote, decision] of [["I was waiting for my partner", "dismiss"], ["I don't remember", "monitor"]] as const) {
+    const ordinary = await setup({ intake: { ...intake, activityResults: [race] } });
+    await explain(ordinary, quote, decision);
+    expect((await weekLayoutRequest(ordinary.deps)).body.kind).toBe("made");
+    expect(ordinary.calls).toHaveLength(1);
+    expect(ordinary.briefOf().training.week).not.toHaveProperty("reviewRace");
+    expect(ordinary.briefOf().training.week.raceReviews).toMatchObject([{ decision, answer: { quote } }]);
+    expect((await ordinary.replies.weekProposals("1970-01-01", 1))[0]!.layout.racePractice).toBeUndefined();
+  }
 });
 
 it.each([[2, "falling"], [4, "rising"]] as const)("passes %s m/s steady running response to the layout with the same minutes", async (speed, reading) => {

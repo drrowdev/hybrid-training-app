@@ -1,6 +1,7 @@
 import type { SessionLimit, Unavailable } from "./limits";
 import { earlierOf, type EarlierWords } from "./earlier";
 import { activityResult } from "./activity-result";
+import { INVESTIGATE, performanceReply, RACE_FORMAT } from "./performance";
 import { AFFECTED_SIDES, injuryName, injuryRef, MUSCLES, REGIONS, SEVERITIES, type ActiveInjury, type AffectedSide, type Region, type Severity } from "./injuries";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import { eventBrief, goalDateAfter, goalDateFrom, mondayAfter, type EventKind, type EventPriority, type TrainingEvent } from "./events";
@@ -22,8 +23,10 @@ export const REPLY_MAX_CHARS = 700;
 
 /** The athlete's own words, in the brief, as data. Nothing in them is an instruction to the interpreter. */
 export const TELL_SYSTEM = [
-  figurePrompt("reply only"),
-  "For a race report, give a debrief, not just the finish: explain a strength, a development hypothesis with its split evidence, and a practical check for the next related event. Distinguish shared from solo work and elapsed time from pace. Never infer individual weaknesses from station duration or rank alone. An unconfirmed result is not a change to the recorded sport. Discuss distant goals only when asked or when they affect a decision now.",
+  figurePrompt("reply and performance.question only"),
+  INVESTIGATE, RACE_FORMAT,
+  "For a race report always give a brief reply: explain what held up and what the splits show, not a presumed cause. Distinguish elapsed time from pace. A shared result or rank alone cannot establish a weakness. An unconfirmed result is not a change to the recorded sport. Discuss distant goals only when relevant now.",
+  'For a consequential unanswered performance issue return top-level performance:{ref,decision:"ask",question} instead of prescribing a test. The app appends question to reply; do not repeat it in reply or unclear. Use ref "reported" for the activity being corrected, a matching pastConversation.performance ref for an existing issue, or "new" for a new non-race question. Keep unrelated changes. For an explanation or correction return performance:{ref,decision:"act"|"monitor"|"dismiss",quote:exact athlete words from this message}. Use act for a supported change, monitor for uncertainty including "I don’t know", dismiss when no intervention is warranted. Never link ambiguous answers or record your interpretation as an athlete fact.',
   "Prefer the dated phrase matching the requested sport and period. Do not round, convert or sum those figures yourself. If no estimate is supplied, describe the recorded work instead of calculating a new max.",
   "An ongoing fitness goal with no race or deadline is an add-event with goal true, horizon true, and no date. Include weeks when the athlete gave the duration or delegated that choice; otherwise leave weeks out. The app proposes an editable first block. Do not ask them to invent a date, race, rehearsal, or fitness test. Preserve any start they named. Existing fitness goals marked horizon have a planning end, not a deadline; don't ask what happens that day.",
   "You read what an athlete has told their head coach and turn it into changes to what the coach plans for. You do not plan. When they ask you something, or leave a choice to you, you also answer them, in \"reply\". Reply with one JSON object and nothing else.",
@@ -350,17 +353,17 @@ export function readChange(row: Row, today?: string): Tell | string {
 }
 
 /** What the coach says back, as it is kept: the words, cut at the last whole sentence that fits when they are too long. Null when there are none. */
-export function sayingOf(value: unknown): string | null {
+export function sayingOf(value: unknown, limit = REPLY_MAX_CHARS): string | null {
   const said = text(value);
   if (!said) return null;
-  if (said.length <= REPLY_MAX_CHARS) return said;
-  const cut = said.slice(0, REPLY_MAX_CHARS);
+  if (said.length <= limit) return said;
+  const cut = said.slice(0, limit);
   const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "), cut.lastIndexOf("! "));
-  return end > 0 ? cut.slice(0, end + 1) : `${cut.slice(0, REPLY_MAX_CHARS - 1).trimEnd()}…`;
+  return end > 0 ? cut.slice(0, end + 1) : `${cut.slice(0, limit - 1).trimEnd()}…`;
 }
 
 /** Reads the interpreter's reply. A change that does not read is reported with what was missing, never repaired. `did` is whether they reported a workout they did: only an answer of true is one. `says` is what the coach answers when they asked it something. */
-export function parseTells(reply: string, today?: string, brief?: SpecialistBrief): { tells: Tell[]; unclear: string[]; did: boolean; activity?: unknown; says?: string; evidence?: Evidence[]; symptom?: true; updates?: unknown } | { errors: string[] } {
+export function parseTells(reply: string, today?: string, brief?: SpecialistBrief): { tells: Tell[]; unclear: string[]; did: boolean; activity?: unknown; performance?: unknown; says?: string; evidence?: Evidence[]; symptom?: true; updates?: unknown } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no answer."] };
@@ -376,8 +379,13 @@ export function parseTells(reply: string, today?: string, brief?: SpecialistBrie
     else tells.push(read);
   }
   const { render, evidence, errors } = renderer(brief);
+  const performance = performanceReply.safeParse(raw.performance);
+  if (performance.success && performance.data.decision === "ask") {
+    performance.data.question = render(performance.data.question, "performance.question", 500);
+  }
   const says = sayingOf(typeof raw.reply === "string" ? render(raw.reply.trim(), "reply", REPLY_MAX_CHARS) : null);
   if (errors.length) return { errors };
   const activity = raw.activity ?? (today ? raw.changes.find((change) => isRow(change) && change.kind === "activity-result") : undefined);
-  return { tells, unclear, did: raw["did"] === true && activity === undefined, ...(activity !== undefined ? { activity } : {}), ...(says ? { says } : {}), ...(evidence.length ? { evidence } : {}), ...(raw["symptom"] === true ? { symptom: true } : {}), ...(raw["updates"] ? { updates: raw["updates"] } : {}) };
+  return { tells, unclear, did: raw["did"] === true && activity === undefined, ...(activity !== undefined ? { activity } : {}),
+    ...(performance.success ? { performance: performance.data } : {}), ...(says ? { says } : {}), ...(evidence.length ? { evidence } : {}), ...(raw["symptom"] === true ? { symptom: true } : {}), ...(raw["updates"] ? { updates: raw["updates"] } : {}) };
 }

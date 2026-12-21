@@ -7124,3 +7124,7 @@ Offline checks exercised the same synthetic inputs for the routine and plan conf
 ## [2026-12-21] change | Athlete evidence, proactive review and competition preparation
 
 Coach briefs now compare dated multisport training periods without treating volume as tolerance. The weekly writer checks repeated deviations and lagging performance against accepted work and the next block. Race preparation is revisited in race week, matched to the reported result and carried into subsequent decisions as a hypothesis. A reclassified activity's stated effort follows its recording rather than the original sport. Tests cover changed evidence, missing weeks, external training, a changed goal, deferral and the full preparation-to-result cycle (ADR 0096, DC-K4, DC-P4). Scripted evaluations do not establish live model performance.
+
+## [2026-12-21] change | Ask before prescribing a performance test
+
+Competition reviews can ask, monitor or dismiss without inventing a training intervention. A supported action still needs a measurable check. Chat links athlete explanations to the original question or confirmed result, separate from the Coach's interpretation. Offline cases vary the explanation for identical splits and cover an interrupted ride, unsupported quotes and withdrawn results (ADR 0096, DC-K4). No change to model routing.
