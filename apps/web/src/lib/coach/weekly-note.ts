@@ -19,7 +19,8 @@ import { SWIM_PROMPT } from "./swim-facts";
 import { MODALITIES } from "./progression-eval";
 import { EVENT_SOON_DAYS, type WeekRead } from "./week-read";
 import { addDaysToYmd } from "../dates";
-import { RACE_TASK, readRaceReviews, type RaceBrief, type RaceReview } from "./competition-review";
+import { PRE_RACE_TASK, RACE_TASK, readRacePlans, readRaceReviews, type racePreparation, type RaceBrief, type RacePlan, type RaceReview } from "./competition-review";
+import { PROFILE_GUIDANCE, type decisionChecks } from "./athlete-profile";
 import { KIND_WORD } from "./week-words";
 import { figures, liftFigures, performanceFigures, renderer, swimFigures, type Figure as NoteFigure, type Evidence } from "./figure";
 
@@ -61,11 +62,17 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const health = isRow(brief?.health) && isRow(brief.health.progress) ? brief.health.progress : {};
   const system = [
     WEEKLY_NOTE_SYSTEM,
+    garmin.athleteProfile && PROFILE_GUIDANCE,
+    weekly.racePreparation && PRE_RACE_TASK,
+    weekly.decisions && "Review weekly.decisions before writing. Compare repeated shortfalls, stalled builds and the current distribution with accepted sessions, performance and stated priorities. A flat workload is not proof of a plateau. If a goal or previous race priority is genuinely underserved, propose a concrete change now or explain what protects the current plan and when to reassess. Never raise work solely to fill a gap. Respect rejected proposals and external ownership.",
+    garmin.athleteProfile && "If comparable results stall or decline despite consistent execution, investigate the stimulus and competing demands. Check whether earlier race priorities actually appeared in completed sessions. Suggest a specific adjustment or test only when supported, never diagnose recovery from volume.",
     weekly.races && RACE_TASK,
+    weekly.races && "Where a race has prior, add lesson to that raceReview. Compare the reported outcome to the pre-race expectation and premise, identify what was wrong or remains unknown, and how the next block should differ. Do not assume the athlete followed the advice.",
     weekly.races && "A reported finish and the watch duration are different measures of the same effort. Only recorded.countedAs establishes how the chart counts it. If recorded is null, analyse reported splits without claiming a watch match. Do not infer race pace from total recording time.",
     weekly.raceReviews && "Earlier raceReviews are hypotheses. Check them against recent exercises and performance. Revisit only when evidence changes or a current session or block decision depends on them.",
     (weekly.figures || [brief?.training, brief?.garmin, brief?.health].some((tier) => isRow(tier) && tier.figures)) && 'For weekly totals, sport minutes, comparisons, performance and event timing insert the matching {{key}} from brief.training.weekly.figures or the other figures tables. Each expands to a whole phrase including units and direction. Use only listed keys. For other claims name the evidence in words. Never infer ability to finish from a target.',
     weekly.layout && LAYOUT_PROMPT,
+    isRow(weekly.layout) && weekly.layout.racePractice && "Compare layout.racePractice with calendar and dated exercise or interval evidence. An accepted session, similar minutes or a matching sport alone does not establish that the stimulus happened. Revisit a deferral or an unaddressed weakness when it changes the next decision.",
     weekly.block && 'Compare weekly.block.intent against delivered work and observed response. Add "blockReview":{"assessment":string,"action":"continue"|"extend"|"shorten"|"replace"|"unknown","next":string,"refs":string[]}. Action is a recommendation, not proof of adaptation. Apply criteria to comparable efforts on different dates; cite up to eight observation keys. Missing subjective details do not invalidate measured trends. If weeks are missing or no decision is supported, use unknown and identify the missing evidence. Explain the next stimulus and why without figures. Summarize for the athlete; request approval via change. At season end assess only, action unknown.',
     weekly.progress && `brief.training.weekly.${PROGRESS_PROMPT}`,
     health.watchEffort && WATCH_EFFORT_PROMPT,
@@ -89,6 +96,8 @@ export type WeeklyNoteInput = {
   history?: LongHistory | null;
   races?: RaceBrief[];
   raceReviews?: RaceReview[];
+  upcoming?: ReturnType<typeof racePreparation>;
+  decisions?: ReturnType<typeof decisionChecks>;
   /** How many of the weeks ahead are shown. */
   weeks?: number;
   /** What the record shows beyond minutes, as of the same day. */
@@ -150,6 +159,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
       weekly: {
         today: lived.asOf,
         lived: livedForBrief(lived),
+        ...(input.upcoming?.length ? { racePreparation: input.upcoming } : {}),
+        ...(input.decisions?.length ? { decisions: input.decisions } : {}),
         ...(input.ahead ? { aheadOfPlan: { weeks: input.ahead.weeks, since: input.ahead.since, modalities: input.ahead.modalities, basis: "measured", rule: `each week above the plan by at least ${Math.round(AHEAD_SHARE * 100)}% and ${AHEAD_MIN_MINUTES} minutes, in ${AHEAD_WEEKS} building weeks in a row: a convention with no source` } } : {}),
         ...(input.read ? { read: input.read } : {}),
         ...(input.races?.length ? { races: input.races.map(({ figures, ...race }) => ({ ...race, keys: figures.map((figure) => figure.metric) })) } : {}),
@@ -186,7 +197,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
 }
 
 export type NoteEvidence = Evidence;
-export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; evidence?: NoteEvidence[]; blockReview?: BlockReview; raceReviews?: RaceReview[] };
+export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; evidence?: NoteEvidence[]; blockReview?: BlockReview; raceReviews?: RaceReview[]; racePlans?: RacePlan[] };
 
 /** Only computed facts can be referenced. Never resolve arbitrary paths in the athlete's payload. */
 function noteFigures(read: WeekRead, preparation: ReturnType<typeof eventPreparation>): Record<string, NoteFigure> {
@@ -314,8 +325,14 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
   const blockReview = isRow(weekly) && weekly.block ? readBlockReview(raw.blockReview, weekly.block) : undefined;
   const raceReviews = isRow(weekly) && weekly.races ? readRaceReviews(raw.raceReviews, weekly.races, render) : [];
   if (!raceReviews) return { errors: ["Missing or ungrounded competition review."] };
-  if (raceReviews.length) {
-    note.summary = [...raceReviews.flatMap((race) => [`${race.strength} ${race.development}`, `${race.next} ${race.check}`]), note.summary].join("\n\n");
+  const racePlans = isRow(weekly) && weekly.racePreparation
+    ? readRacePlans(raw.racePlans, weekly.racePreparation, weekly.today, render) : [];
+  if (!racePlans) return { errors: ["Invalid race preparation."] };
+  if (racePlans.length) {
+    note.summary = [...racePlans.flatMap((plan) => [`${plan.expectation} ${plan.premise}`, `${plan.pacing} ${plan.nutrition} ${plan.taper}`]), note.summary].join("\n\n");
   }
-  return invalid.length ? { errors: invalid } : { note: { ...note, ...(evidence.length ? { evidence } : {}), ...(blockReview ? { blockReview } : {}), ...(raceReviews.length ? { raceReviews } : {}) } };
+  if (raceReviews.length) {
+    note.summary = [...raceReviews.flatMap((race) => [[race.strength, race.development, race.lesson].filter(Boolean).join(" "), `${race.next} ${race.check}`]), note.summary].join("\n\n");
+  }
+  return invalid.length ? { errors: invalid } : { note: { ...note, ...(evidence.length ? { evidence } : {}), ...(blockReview ? { blockReview } : {}), ...(raceReviews.length ? { raceReviews } : {}), ...(racePlans.length ? { racePlans } : {}) } };
 }

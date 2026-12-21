@@ -65,11 +65,12 @@ export function replyContextOf(
       const sessionRpe = typeof effort === "string" && effort.trim() !== "" ? Number(effort) : effort;
       return [{ date: source.day, modality, exercises, ...(typeof sessionRpe === "number" && sessionRpe >= 0 && sessionRpe <= 10 ? { sessionRpe } : {}) }];
     }).slice(0, 20);
-  const measured = modalityProgressFromExport(raw, rules);
+  const historyWeeks = fusedWeeklyLoad(raw, 110, rules);
+  const measured = modalityProgressFromExport(raw, rules, { history: historyWeeks, asOf: today });
   const progress = measured && progressForBrief(measured);
   const plannedWeeks = head.skeleton.weeks.filter((week) => !ended && (week.weekStart === current || week.weekStart === next))
     .map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes }));
-  const weeklyVolume = fusedWeeklyLoad(raw, 110, rules).slice(-12);
+  const weeklyVolume = historyWeeks.slice(-12);
   const logged = weeklyVolume.slice(-3).flatMap(({ unavailable, weekStart, minutes, sessions }, i): Figure[] =>
     unavailable || !sessions ? [] : [{ metric: `logged${i}`, value: minutes, unit: "min", period: weekStart, basis: "measured",
       premise: `training record through ${today}`, phrase: `${minutes} minutes logged in the week of ${weekStart}` }]);
@@ -125,7 +126,7 @@ export function replyContextOf(
       ...workoutEvidence.garmin,
       weeklyVolume,
       ...figures([...logged, ...swimFigures(measured?.swim?.weeks), ...performanceFigures(measured).garmin, ...distanceFigures(workoutEvidence.garmin?.recentCardio ?? [], "watch"), ...bySport]),
-      ...(progress?.garmin ? { progress: progress.garmin } : {}),
+      ...(progress?.garmin || measured?.athleteProfile ? { progress: { ...progress?.garmin, ...(measured?.athleteProfile ? { athleteProfile: measured.athleteProfile } : {}) } } : {}),
     },
   };
 }

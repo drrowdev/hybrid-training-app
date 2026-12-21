@@ -973,6 +973,14 @@ An accepted competition result gets a debrief in the next eligible weekly note, 
 
 The debrief states a strength, a development hypothesis, a next stimulus and a way to test it. Split claims reference the supplied result. The weekly transaction keeps the assessment with the roadmap; only the original result is evidence. Removing or replacing the result or changing the associated goal invalidates the advice. A newly confirmed result is available to planners even before the next review. At the start of a block or just after a race, the workout writer links the priority to an actual session it prescribes or explains a deferral. Accepted plans, recovery, external programming and athlete restrictions take precedence. This adds no call and no new model tier.
 
+## Preparing for competition and revisiting prior advice
+
+Within the existing four-week horizon, a dated race gets an expectation and its premise, pacing, practised nutrition and taper advice. The weekly writer refines it in race week. A fitness goal, low-priority training event or past date does not trigger this. The roadmap stores the advice for the exact event and course, stamped before the start. A matched result must compare the advice with what happened and retain a lesson. Advice is not proof of execution and cannot validate its own numbers. An edited result invalidates its old interpretation; a subsequent related race can draw on the last two sourced lessons. A withdrawn result supplies none.
+
+The athlete profile is rebuilt from the current record, not another copy of it. It keeps sport minutes together over successive four-week periods, beside effort ratings, lift estimates, comparable swim pace and performance windows. Incomplete periods have no mean. Heart-derived response and contrary observations stay in their existing consent tiers. Recovery remains the athlete's report, not an inference from completed minutes.
+
+The weekly review checks consecutive covered build or return weeks against the prescription then in force. Repeated material shortfalls, an absent priority, a persistent reduction and repeated performance results without clear improvement are reasons to review, never reasons to force a change. The writer checks the actual stimulus, reported constraints and prior deferrals first. Accepted race practice or a deferral is retained with its layout and compared with calendar and workout evidence. No extra model request, new schedule, automatic cap or database migration.
+
 ## Taking a week or a swimming plan back
 
 **The owner's choice,** from what the coach could do next: undo for what the coach writes. Accepting a week puts sessions in their plan and accepting a swimming plan puts swims in their calendar, and the only way back was to remove them by hand in the plan or the swimming module.

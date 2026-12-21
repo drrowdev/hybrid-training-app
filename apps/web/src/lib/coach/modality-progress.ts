@@ -5,6 +5,8 @@ import type { WatchRule } from "./garmin-modality";
 import { fallingEfficiency, responseForBrief, responseFromExport, type ModalityResponse } from "./response-facts";
 import { swimFromExport, type SwimProgress } from "./swim-facts";
 import { EXPOSURE_GUIDANCE, trainingExposure } from "./training-exposure";
+import { athleteProfile, PROFILE_GUIDANCE } from "./athlete-profile";
+import type { LoadWeek } from "./load-fusion";
 
 /** The most lifts shown: the ones that carry the program, by how many weeks they were done in. */
 export const MAX_BRIEF_LIFTS = 8;
@@ -20,6 +22,7 @@ export type ModalityProgress = {
   response: ModalityResponse | null;
   ratings?: EffortRatings;
   crossTraining?: NonNullable<ReturnType<typeof trainingExposure>>;
+  athleteProfile?: ReturnType<typeof athleteProfile>;
 };
 
 /**
@@ -27,7 +30,7 @@ export type ModalityProgress = {
  * A lift is shown when the weight logged can be read against the program's own max for it, which are the lifts the program is built on; a lift with a max whose weight cannot be
  * read is named and not shown, since for a bodyweight lift the logged part alone would read as a collapse. An accessory with no max has no frame to check and is left out.
  */
-export function modalityProgressFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[]): ModalityProgress | null {
+export function modalityProgressFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[], record?: { history: LoadWeek[]; asOf: string }): ModalityProgress | null {
   const all = liftProgressFromExport(raw);
   const lifts = all.filter((lift) => lift.frame !== "unknown").slice(0, MAX_BRIEF_LIFTS);
   const notRead = all.filter((lift) => lift.frame === "unknown" && lift.trainingMax !== null).map((lift) => lift.slug);
@@ -36,17 +39,19 @@ export function modalityProgressFromExport(raw: Record<string, unknown>, rules?:
   const response = responseFromExport(raw, rules);
   const ratings = ratingsFromExport(raw, rules);
   const crossTraining = trainingExposure(raw, rules, ratings);
-  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 && swim === null && response === null && !ratings && !crossTraining ? null
-    : { lifts, notRead, effort, swim, response, ...(ratings ? { ratings } : {}), ...(crossTraining ? { crossTraining } : {}) };
+  const profile = record && athleteProfile(record.history, { lifts, swim, response, ...(ratings ? { ratings } : {}) }, record.asOf);
+  return lifts.length === 0 && notRead.length === 0 && effort.length === 0 && swim === null && response === null && !ratings && !crossTraining && !profile ? null
+    : { lifts, notRead, effort, swim, response, ...(ratings ? { ratings } : {}), ...(crossTraining ? { crossTraining } : {}), ...(profile ? { athleteProfile: profile } : {}) };
 }
 
-export const RESPONSE_GUIDANCE = `Use efficiency, bestEfforts and stated effortRatings within each sport (${EFFORT_RECENT_WEEKS} recent complete weeks vs ${EFFORT_WEEKS - EFFORT_RECENT_WEEKS} before; compare ratings only with ${EFFORT_MIN_SESSIONS}+ each). A fall invites a question, not a diagnosis or a rise; noise or missing data proves nothing. ${EXPOSURE_GUIDANCE}`;
+export const RESPONSE_GUIDANCE = `Use efficiency, bestEfforts and stated effortRatings within each sport (${EFFORT_RECENT_WEEKS} recent complete weeks vs ${EFFORT_WEEKS - EFFORT_RECENT_WEEKS} before; compare ratings only with ${EFFORT_MIN_SESSIONS}+ each). A fall invites a question, not a diagnosis or a rise; noise or missing data proves nothing. ${EXPOSURE_GUIDANCE} ${PROFILE_GUIDANCE}`;
 
 export function responseEvidence(progress?: ModalityProgress | null) {
   const response = progress?.response ? responseForBrief(progress.response) : {};
   const cross = progress?.crossTraining;
   return {
-    garmin: cross ? { ...response.garmin, exposure: cross.exposure } : response.garmin,
+    garmin: cross || progress?.athleteProfile ? { ...response.garmin, ...(cross ? { exposure: cross.exposure } : {}),
+      ...(progress?.athleteProfile ? { athleteProfile: progress.athleteProfile } : {}) } : response.garmin,
     health: cross?.patterns || cross?.competitionHeart ? { ...response.health, ...(cross.patterns ? { patterns: cross.patterns } : {}),
       ...(cross.competitionHeart ? { competitionHeart: cross.competitionHeart } : {}) } : response.health,
   };

@@ -18,11 +18,15 @@ export function storedEfforts(rows: readonly unknown[]): StoredEffort[] {
   });
 }
 
-export function ratingsFromExport(raw: Row, rules?: readonly WatchRule[]): EffortRatings | null {
+export function marksFromExport(raw: Row) {
   const marks = Array.isArray(raw["coach_memory"]) ? raw["coach_memory"].filter((row: unknown) =>
     isRow(row) && row["kind"] === "observation" && row["topic"] === EFFORT_RATED_TOPIC &&
     Date.parse(String(row["recorded_at"])) <= Date.parse(String(raw["exported_at"]))) : [];
-  return effortRatingsOf(raw, storedEfforts(marks), rules);
+  return storedEfforts(marks);
+}
+
+export function ratingsFromExport(raw: Row, rules?: readonly WatchRule[]): EffortRatings | null {
+  return effortRatingsOf(raw, marksFromExport(raw), rules);
 }
 
 /**
@@ -62,7 +66,9 @@ export function effortRatingsOf(raw: Row, marks: readonly StoredEffort[], rules?
   // The newest rating of an activity is the one that stands.
   for (const mark of [...marks].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))) {
     if (mark.rpe === null || mark.date < from || mark.date > until || found.has(mark.activityId)) continue;
-    found.set(mark.activityId, { date: mark.date, modality: mark.modality, minutes: Math.round(mark.minutes), rpe: mark.rpe, source: "tapped" });
+    const modality = rules?.find((rule) => rule.activityId === mark.activityId)?.otherwise ?? mark.modality;
+    if (modality !== "run" && modality !== "bike") continue;
+    found.set(mark.activityId, { date: mark.date, modality, minutes: Math.round(mark.minutes), rpe: mark.rpe, source: "tapped" });
   }
   const timeZone = profileTimeZone(raw);
   for (const row of Array.isArray(raw["garmin_activities"]) ? (raw["garmin_activities"] as unknown[]).filter(isRow) : []) {

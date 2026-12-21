@@ -7,6 +7,7 @@ import { probes, reports } from "../../../scripts/coach-longitudinal-cases";
 import type { askCoach } from "./provider";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { WEEK_LAYOUT_SYSTEM } from "./week-layout";
+import { syntheticRaceReply } from "./synthetic-athlete";
 
 const run = (minutes: number) => ({
   modality: "run", minutes, title: "Easy run", intensity: "easy",
@@ -20,9 +21,10 @@ const lift = {
 };
 const mock = (bodies: string[], minutes = 45): typeof askCoach => async (_, call) => {
   bodies.push(call.prepared.body);
-  const text = JSON.stringify(call.system === WEEK_LAYOUT_SYSTEM
+  const reply = call.system === WEEK_LAYOUT_SYSTEM
     ? { days: { Mon: [lift], Tue: [], Wed: [run(minutes)], Thu: [lift], Fri: [run(minutes)], Sat: [], Sun: [] }, reasons: ["Repeat."] }
-    : { summary: "Review.", suggestion: null, questions: [], change: null });
+    : { summary: "Review.", suggestion: null, questions: [], change: null };
+  const text = JSON.stringify({ ...reply, ...syntheticRaceReply(call.prepared.body) });
   return { text, manifest: call.prepared.manifest, costUsd: 0, requestId: null, inputTokens: 1, outputTokens: 1 };
 };
 
@@ -30,6 +32,7 @@ it("feeds only elapsed evidence through generation, acceptance, calendar and rev
   const bodies: string[] = [];
   const baseline = await runLongitudinal({ label: "baseline", ask: mock(bodies) });
   expect(baseline.calls).toBe(52);
+  expect(bodies.flatMap((body) => JSON.parse(body).brief.training.weekly?.racePreparation ?? []).map(({ stage }) => stage)).toEqual(["prepare", "race week"]);
   expect(baseline.weeks.map((w) => w.completedMinutes)).toEqual([
     150, 150, 150, 150, 150, 240, 240, 240, 240, 150, 0, 76, 120, 210, 210, 210, 210, 150, 150, 150, 150, 150, 150, 150, 150, 150,
   ]);

@@ -60,9 +60,14 @@ export function recordings(raw: Row, rules: readonly WatchRule[], from: string) 
 // A results table can be mistaken for a list of exercises. Never turn a
 // competing interpretation into another workout without resolving the overlap.
 export function possibleRecordedResult(text: string, recordings: readonly { recordedSeconds: number }[]) {
-  const times = text.match(TIMING) ?? [];
-  return times.length >= 3 && times.some((time) => duration.safeParse(time).success &&
-    recordings.some(({ recordedSeconds }) => Math.abs(recordedSeconds - secondsOf(time)) <= RECORDING_TOLERANCE_SECONDS));
+  if (!recordings.length) return false;
+  const times = (text.match(TIMING) ?? []).filter((time) => duration.safeParse(time).success);
+  if (times.length < 3) return false;
+  if (times.some((time) => recordings.some(({ recordedSeconds }) =>
+    Math.abs(recordedSeconds - secondsOf(time)) <= RECORDING_TOLERANCE_SECONDS))) return true;
+  // A finish can include transitions or pauses omitted from the watch recording.
+  const rows = text.split(/\r?\n/).filter((line) => /^.+:\s+\d{1,3}:[0-5]\d(?::[0-5]\d)?(?:\.\d{1,3})?\s*$/.test(line));
+  return rows.length >= 3;
 }
 
 /** Each result comes from the athlete's words, never from a generated workout or the watch's moving time. */
