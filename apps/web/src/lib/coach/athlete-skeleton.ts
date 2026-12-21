@@ -3,9 +3,10 @@ import { eventsFromIntake, maxWeeklyMinutesFromIntake, plannedEvents, type Train
 import { externalRunMinutes, withStatedRunDays } from "./external-runs";
 import { garminSummaryFromExport } from "./garmin-summary";
 import { commitmentsFromIntake, externalProgramsFromIntake, runDaysFromIntake, swimSessionGoalFromIntake, watchRulesFromIntake } from "./intake";
-import { fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
+import { fusedSessionsWithSources, fusedWeeklyLoad, type LoadWeek } from "./load-fusion";
+import { resultsOf } from "./activity-result";
 import type { Day } from "./plan-eval";
-import type { ModalityMinutes } from "./progression-eval";
+import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import { withAbsences } from "./absences";
 import type { RoadmapChange } from "./accepted-roadmap";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
@@ -20,10 +21,32 @@ import { runnerProfileFromExport, type RunnerProfile } from "./run-profile";
 import { modalityProgressFromExport, type ModalityProgress } from "./modality-progress";
 import { programFactsFromExport, type ProgramFacts } from "./program-facts";
 import { poolToPlanFor, recentSwimsFromExport } from "./swim-facts";
-import { demonstratedPeaks, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
+import { datedWeeksByModality, demonstratedPeaks, recentWeeksByModality, sustainedWeeklyMinutes } from "./skeleton-plan";
 import { recentAsRead, withInterruptions, type Interruption } from "./interruption";
 
 type Row = Record<string, unknown>;
+
+/** Re-read only corrected sport splits, never replace the accepted history with a later rolling window. */
+export function correctedPlanningFacts(facts: RoadmapFacts, raw: Row, intake: Row): RoadmapFacts {
+  const from = addDaysToYmd(facts.start, -7 * facts.recent.length);
+  const corrections = resultsOf(intake).filter((entry) => entry.date >= from && entry.date < facts.start);
+  if (!corrections.length) return facts;
+  const rules = watchRulesFromIntake(intake);
+  const sessions = fusedSessionsWithSources(raw, rules);
+  const weeks = datedWeeksByModality(fusedWeeklyLoad(raw, 110, rules, sessions), addDaysToYmd(facts.start, -1));
+  const total = (minutes: Partial<ModalityMinutes>) => MODALITIES.reduce((sum, key) => sum + (minutes[key] ?? 0), 0);
+  const recent = facts.recent.map((before, index) => {
+    const start = addDaysToYmd(from, 7 * index);
+    const changes = corrections.filter((entry) => mondayOfYmd(entry.date) === start);
+    if (!changes.length || !changes.every((entry) => sessions.some((session) => session.day === entry.date &&
+      String(session.activity?.garmin_activity_id) === entry.activityId && session.modality === entry.modality))) return before;
+    const after = weeks.find((week) => week.weekStart === start)?.minutes;
+    return after && total(before) === total(after) && MODALITIES.some((key) => (before[key] ?? 0) !== after[key]) ? after : before;
+  });
+  if (recent.every((week, i) => week === facts.recent[i])) return facts;
+  const level = facts.level && recent.at(-1) !== facts.recent.at(-1) ? recentAsRead(recent, facts.returning).at(-1) : facts.level;
+  return { ...facts, recent, ...(level ? { level } : {}) };
+}
 
 export type AthleteSkeleton = {
   skeleton: Skeleton;

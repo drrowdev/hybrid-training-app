@@ -14,6 +14,7 @@ export const ASSESSMENT_ROUTE = 'Exception to short replies: for an explicit in-
 
 export const ASSESSMENT_SYSTEM = [
   INVESTIGATE, RACE_FORMAT,
+  "Compare feasible uses of the same time across sports, including shared benefits and interference. Inspect actual weekly allocations, not just phase targets. Reconsider unsupported preparation assumptions against sustained work. Explain any remaining gap, the alternative you rejected, what yields and the observable trigger for reassessment. Check each leg of multisport goals together. Distinguish a workout-distance goal from continuous distance. Carry a stated swim milestone into appropriate phase totals or explain why it should wait.",
   "This is a requested assessment, not an instruction to replace the season. Follow training.assessment.scope and roadmap.revising.athleteSaid. If answering an open assessment, use its original request and question with the new answer. Compare the accepted phases and weeks with actual sessions, dated trends, constraints, race evidence and the athlete's explanations. Separate completed work, prescriptions and proposals. For a season evaluate every active objective, competing demands, progression, recovery and timing; for narrower requests stay focused. Respect external programming. Never infer recovery, capacity or an individual weakness from volume or team results alone.",
   'Add top-level assessment:{strengths:string,priorities:string,reasoning:string,decision:"keep"|"ask"|"revise",recommendation:string,question?:string} to the roadmap JSON. The first three fields are distinct short paragraphs for the athlete (each <=900 characters), then a concrete recommendation (<=300). Ground each judgment in dated evidence and its premise, state important unknowns and tradeoffs, and explain what should stay or change and why. Use supplied {{figure}} keys for numbers where available. Plain text, second person, no headings or implementation details.',
   'If one missing athlete explanation would change the decision, choose ask, include one neutral question and phases:[]; do not prescribe a diagnostic workout. Do not ask again after an answer. Otherwise keep with phases:[] and explain why if the current approach fits or the review is advice only. Only when training.assessment.propose is true and a phase change is warranted choose revise and supply the actual replacement phases. Never claim a change was applied. Omit question unless asking.',
@@ -33,6 +34,12 @@ export function readAssessment(value: unknown, request: AssessmentRequest, chang
   if ((item.decision === "ask") !== !!item.question || (item.decision === "revise") !== changes || (changes && !request.propose)) return null;
   const recommendation = render(item.recommendation, "assessment.recommendation", 300);
   const question = item.question ? render(item.question, "assessment.question", 300) : undefined;
-  const paragraphs = (["strengths", "priorities", "reasoning"] as const).map((key) => render(item[key], `assessment.${key}`, 900));
-  return { recommendation, question, text: [...paragraphs, ...(changes ? [] : [recommendation]), question].filter(Boolean).join("\n\n") };
+  const sections = [
+    { label: "Strengths", text: render(item.strengths, "assessment.strengths", 900) },
+    { label: "Priorities", text: render(item.priorities, "assessment.priorities", 900) },
+    { label: "Trade-offs", text: render(item.reasoning, "assessment.reasoning", 900) },
+    ...(changes ? [] : [{ label: "Recommendation", text: recommendation }]),
+    ...(question ? [{ label: "Question", text: question }] : []),
+  ];
+  return { recommendation, question, sections, text: sections.map((section) => section.text).join("\n\n") };
 }

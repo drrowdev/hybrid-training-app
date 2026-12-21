@@ -4,13 +4,14 @@ import { withoutCoachsWords, type Conversation } from "./conversation";
 import { numbersNotGiven } from "./weekly-note";
 import type { Evidence } from "./figure";
 import { headOf, overwritePhases, phasesFrom, reviseRoadmap, type Because, type Patched, type Revision } from "./accepted-roadmap";
-import { athleteSkeleton } from "./athlete-skeleton";
-import { racePlanning, RACE_PLANNING } from "./competition-review";
+import { athleteSkeleton, correctedPlanningFacts } from "./athlete-skeleton";
+import { bindRaceFocus, racePlanning, RACE_PHASE, RACE_PLANNING } from "./competition-review";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
+import { seasonAccount } from "./season-account";
 import { intakeToLedger, isExternallyProgrammed } from "./intake";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
@@ -18,10 +19,11 @@ import { CoachProviderError, type CoachResult } from "./provider";
 import { aheadOf, basisOf } from "./reply";
 import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
-import { stableId, type RoadmapCandidate } from "./roadmap-candidate";
+import { prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
+import { readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
 import { reviewRevision } from "./revision-review";
-import { CHECK_REASON, isRiseWarning, riseWarnings, scopeLine, stateWith } from "./season-state";
+import { CHECK_REASON, isRiseWarning, phasesOf, riseWarnings, scopeLine, stateWith } from "./season-state";
 import { SPORT } from "./focus";
 import { MODALITIES } from "./progression-eval";
 import { NOTE_WEEKS, type Ask } from "./week-run";
@@ -29,6 +31,7 @@ import type { DayLabel } from "@/components/coach/coach-view";
 
 /** A change to the season the coach proposes, with its reason, for the athlete to accept or decline. Nothing about the season changes until they accept. */
 export type SeasonProposal = {
+  scheduleKey?: string;
   /** What the season and what the athlete had told the coach were when it was made: it holds only while both are as they were. */
   basis: string;
   /** What the coach said it would change, in its own sentence. */
@@ -48,7 +51,7 @@ export type Proposed = (
   | { status: "refused"; reasons: string[]; proposal?: SeasonProposal; costUsd: number }
   | { status: "failed"; code: string; costUsd: number }
   | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "no_event" }
-) & { assessment?: { text: string; question?: string; evidence?: Evidence[]; unmatched: string[] } };
+) & { assessment?: { text: string; sections: { label: string; text: string }[]; question?: string; evidence?: Evidence[]; unmatched: string[] } };
 
 export { CHECK_REASON, scopeLine, stateWith };
 export { PROPOSAL_TASK_ADDENDUM };
@@ -60,10 +63,10 @@ export const DOSES_STAY = "What each event asks stays as it is in earlierDoses: 
  * The season with the proposal in it as its next revision, worked out against the season as it stands and not against the day: what is previewed and what is applied are the same working, so
  * the athlete keeps what they were shown. It passes the same gate as any revision: the cited bounds and the checks on the weeks, or it is refused with their reasons.
  */
-export function reviseFromProposal(state: RoadmapState, proposal: Pick<SeasonProposal, "candidate" | "because">, today: string): Patched {
+export function reviseFromProposal(state: RoadmapState, proposal: Pick<SeasonProposal, "candidate" | "because">, today: string, facts?: RoadmapFacts): Patched {
   const head = headOf(state.roadmap);
   return reviseRoadmap(state.roadmap, {
-    id: `season-${head.id}-${stableId(proposal.candidate.phases)}`, base: head.id, at: today, facts: head.facts, unavailable: head.unavailable,
+    id: `season-${head.id}-${stableId(proposal.candidate.phases)}`, base: head.id, at: today, facts: facts ?? head.facts, unavailable: head.unavailable,
     ...(head.statedWeeklyMinutes !== undefined ? { statedWeeklyMinutes: head.statedWeeklyMinutes } : {}),
     candidate: proposal.candidate, because: proposal.because,
   });
@@ -81,7 +84,8 @@ function newFindings(head: Revision, now: Revision): string[] {
     return !days || days.some((day) => day >= from && day < until);
   };
   // A dose left out is not a finding about the weeks; the doses a proposal carries are only those for events still to come, so none is.
-  const other = now.warnings.filter((warning) => !isRiseWarning(warning) && !head.warnings.includes(warning) && !warning.startsWith("dose left out") && shown(warning));
+  const other = now.warnings.filter((warning) => !isRiseWarning(warning) && !head.warnings.includes(warning) &&
+    !/^(?:progression\/shallow_deload:|audit\/load_drop_from_baseline:|dose left out)/.test(warning) && shown(warning));
   return [...riseWarnings(now, { before: head, until }), ...other.slice(0, MAX_FINDINGS)];
 }
 
@@ -92,6 +96,7 @@ export function phaseChanges(head: Revision, now: Revision): string[] {
     const old = previous.find((entry) => entry.from === phase.from && entry.until === phase.until);
     const changes: string[] = [];
     if (old?.objective.trim() !== phase.objective.trim() || old?.role !== phase.role) changes.push(phase.objective.trim());
+    if (phase.raceFocus && old?.raceFocus?.why !== phase.raceFocus.why) changes.push(phase.raceFocus.why);
     if (old?.longestSwimMetres !== phase.longestSwimMetres) changes.push(phase.longestSwimMetres === undefined ? "No swim distance set." : `Longest swim: ${phase.longestSwimMetres} m.`);
     const priority = (keys: typeof phase.protect) => MODALITIES.filter((key) => keys?.includes(key)).map((key) => SPORT[key]).join(", ");
     if (priority(old?.protect) !== priority(phase.protect)) changes.push(`Priority: ${priority(phase.protect) || "none"}.`);
@@ -131,9 +136,11 @@ export function refusedProposal(input: { basis: string; suggestion: string; beca
 function previewOf(head: Revision, now: Revision, input: { suggestion: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; direction: string[]; first: string | undefined }): PreviewRecord {
   const ahead = input.first ? aheadOf(head, now, input.first, addDaysToYmd(input.first, (NOTE_WEEKS - 1) * 7), head.facts.start) : [];
   const line = (tone: "ok" | "warn", text: string) => ({ tone, text: withDays(text, input.day) });
-  const scope = scopeLine(head, now);
+  const differences = weeklyDifferences(head, now, weekChanges(head.skeleton, now.skeleton, head.facts.start));
+  const scope = scopeLine(head, now, differences);
   return {
     title: "Proposed change",
+    ...(differences.length ? { differences } : {}),
     lines: [
       line("ok", input.suggestion),
       ...input.tradeoffs.map((text) => line("ok", text)),
@@ -166,6 +173,7 @@ export async function proposeSeason(input: {
   const today = exportDay(raw);
   if (!today) return { status: "stopped", reason: "no_date" };
   const head = headOf(state.roadmap.roadmap);
+  const facts = correctedPlanningFacts(head.facts, raw, state.intake);
   const lastEvent = head.facts.events.filter((event) => event.priority !== "C").map((event) => event.date).sort().at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
 
@@ -180,7 +188,7 @@ export async function proposeSeason(input: {
 
   // What the athlete did is read against the revision the week was lived against, which is the one the carry-forward came from.
   const parent = state.roadmap.roadmap.revisions.find((revision) => revision.id === head.parent);
-  const because: Because = { ...(!assessment ? { coachSuggested: input.suggestion } : {}), ...(input.athleteSaid ? { athleteSaid: input.athleteSaid } : {}) };
+  const request: Because = { ...(!assessment ? { coachSuggested: input.suggestion } : {}), ...(input.athleteSaid ? { athleteSaid: input.athleteSaid } : {}) };
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const consent = { granted: !assessment || assessment.request.propose, garmin: true };
@@ -192,68 +200,97 @@ export async function proposeSeason(input: {
   const lived = parent ? livedAgainstRoadmap(parent, built.history, today) : null;
   const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, built.events, today, state.roadmap.racePlans, input.conversation?.performance);
   const evidence = roadmapBrief({
-    today, facts: head.facts, acceptedWeeks: head.skeleton, raceReviews,
+    today, facts, acceptedWeeks: head.skeleton, raceReviews,
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
     history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
-    revising: { current: phasesFrom(head.intents, head.facts.start), lived, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
+    revising: { current: phasesFrom(head.intents, head.facts.start), lived, because: request, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
   });
   if (assessment) {
     const { training, garmin } = assessment.context;
-    const { phases: _phases, ...plan } = training.plan;
-    void _phases; // The complete phases are already in roadmap.revising.current.
-    evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan,
+    const { phases: _phases, roadmap: _weeks, ...plan } = training.plan;
+    void _phases; void _weeks; // The full season is already in roadmap.revising.
+    const account = seasonAccount(head);
+    const feasibility = account.doses.flatMap((dose) => dose.time?.limit !== undefined && dose.time.minimum !== undefined && dose.time.minimum > dose.time.limit
+      ? [{ event: dose.event.date, modality: dose.modality, basis: dose.basis, minimumWithFixedWork: dose.time.minimum, availableMinutes: dose.time.limit }] : []);
+    evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan, feasibility,
       strengthAndHyrox: training.strengthAndHyrox, recentCardio: training.recentCardio, programs: training.programs };
     evidence.garmin = { ...(typeof evidence.garmin === "object" && evidence.garmin), recentCardio: garmin.recentCardio, weeklyVolume: garmin.weeklyVolume,
       athleteProfile: garmin.progress?.athleteProfile };
   }
-  const prepared = prepareModelPayload({ ...base, brief: evidence }, consent);
+  let repair: (PlanRepair & { spent: number }) | undefined;
+  for (;;) {
+    const prepared = prepareModelPayload({ ...base, brief: withPrescription(evidence, repair) }, consent);
 
-  let result: CoachResult;
-  try {
-    const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Keep its intent where it still fits, give the latest athlete feedback precedence, and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
-    const block = input.conversation?.blockReview ? " Weigh revising.conversation.blockReview against its dated evidence and current phases. It is advice, not an athlete instruction. Propose only changes justified by that record." : "";
-    const task = assessment ? "Assess the athlete's request against the accepted plan. Return assessment and phases together." : roadmapTask({ today, start: head.facts.start, to: lastEvent });
-    result = await ask({ system: assessment ? `${ROADMAP_SYSTEM}\n${ASSESSMENT_SYSTEM}` : ROADMAP_SYSTEM, task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING}` : ""}`, prepared, day: today });
-  } catch (error) {
-    return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
+    let result: CoachResult;
+    try {
+      const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Keep its intent where it still fits, give the latest athlete feedback precedence, and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
+      const block = input.conversation?.blockReview ? " Weigh revising.conversation.blockReview against its dated evidence and current phases. It is advice, not an athlete instruction. Propose only changes justified by that record." : "";
+      const task = assessment ? "Assess the athlete's request against the accepted plan. Return assessment and phases together." : roadmapTask({ today, start: head.facts.start, to: lastEvent });
+      const doses = assessment?.request.propose ? "Reassess assumed earlierDoses against dated evidence. Return only justified replacements for assumed guides in doses with their premises. Never lower a guide just to fit the plan." : DOSES_STAY;
+      result = await ask({ system: [ROADMAP_SYSTEM, assessment && ASSESSMENT_SYSTEM, repair && RESOLVE_PLAN].filter(Boolean).join("\n"), task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today });
+    } catch (error) {
+      return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: repair?.spent ?? 0 };
+    }
+    const costUsd = result.costUsd + (repair?.spent ?? 0);
+    const read = parseCandidateReply(result.text, prepared.payload.brief, assessment?.request);
+    if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
+    const suggestion = read.assessment?.recommendation ?? input.suggestion;
+    if (!suggestion) return { status: "failed", code: "not_read", costUsd };
+    const because = { ...request, coachSuggested: suggestion };
+    const report = read.assessment ? { assessment: { text: read.assessment.text, sections: read.assessment.sections, question: read.assessment.question,
+      evidence: read.candidate.evidence?.filter((entry) => entry.field.startsWith("assessment.")),
+      unmatched: numbersNotGiven({ summary: read.assessment.text, questions: [], suggestion, change: null }, withoutCoachsWords(prepared.body)) } } : {};
+    if (read.candidate.phases.length === 0) return { status: "none", costUsd, ...report };
+    const replacement = phasesOf(read.candidate.phases);
+    if (!replacement || !bindRaceFocus(replacement, raceReviews)) return { status: "failed", code: "not_read", costUsd };
+    const written = overwritePhases(phasesFrom(head.intents, head.facts.start), replacement);
+    if ("errors" in written) return { status: "refused", reasons: written.errors, costUsd };
+    const { doses: suggestions, ...proposed } = read.candidate;
+    const guides = assessment?.request.propose ? readDoses(suggestions, facts).doses.filter((guide) =>
+      guide.basis === "assumed" && [guide.minimum, guide.recommended].every((level) =>
+        level.peakWeekMinutes !== undefined || level.sessionsPerWeek !== undefined || level.longestSessionMinutes !== undefined)) : [];
+    const doses = (head.doses ?? []).filter((dose) => dose.event >= head.facts.start).map((dose) =>
+      dose.basis !== "assumed" ? dose : guides.find((guide) => guide.event === dose.event && guide.modality === dose.modality) ?? dose);
+    const candidate: RoadmapCandidate = { ...proposed, phases: written.phases, ...(doses.length > 0 ? { doses } : {}) };
+
+    const basis = basisOf(head.id, state.intake);
+    const revised = reviseFromProposal(state.roadmap, { candidate, because }, today, facts);
+    if (!revised.committed) {
+      const proposal = refusedProposal({ basis, suggestion, because, candidate, reasons: revised.detail, day: input.day });
+      return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal, ...report } : {}) };
+    }
+    const now = headOf(revised.roadmap);
+    const prescription = prescriptionReview(head, now);
+    if (prescription && !repair) {
+      repair = { prescription, previous: read.candidate, spent: costUsd };
+      continue;
+    }
+    const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
+    const direction = phaseChanges(head, now);
+    for (const guide of guides) {
+      const old = head.doses?.find((dose) => dose.event === guide.event && dose.modality === guide.modality);
+      if (old?.basis === "assumed" && doses.includes(guide)) {
+        const fields = { peakWeekMinutes: "Peak week (min)", longestSessionMinutes: "Longest session (min)", sessionsPerWeek: "Sessions per week" };
+        const changes = (["minimum", "recommended"] as const).flatMap((level) =>
+          (Object.keys(fields) as (keyof typeof fields)[]).flatMap((key) => {
+            const from = old[level][key];
+            const to = guide[level][key];
+            return from === to ? [] : [`${fields[key]}, ${level}: ${from ?? "–"} → ${to ?? "–"}`];
+          }));
+        if (changes.length) direction.push(`${guide.event} · ${SPORT[guide.modality]} estimates: ${changes.join("; ")}. ${guide.why}`);
+      }
+    }
+    if (!changes.length && !direction.length) return assessment ? { status: "failed", code: "not_read", costUsd } : { status: "none", costUsd };
+
+    // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
+    const reviewed = input.review && !repair
+      ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: changes.length, reading: { evidence, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
+      : undefined;
+
+    return {
+      status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report,
+      proposal: { basis, scheduleKey: scheduleKey(now), suggestion, because, candidate, preview: previewOf(head, now, { suggestion, direction, first: changes[0]?.weekStart, tradeoffs: candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription), ...(reviewed?.lines ?? [])] }) },
+    };
   }
-  const { costUsd } = result;
-  const read = parseCandidateReply(result.text, prepared.payload.brief, assessment?.request);
-  if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
-  const suggestion = read.assessment?.recommendation ?? input.suggestion;
-  if (!suggestion) return { status: "failed", code: "not_read", costUsd };
-  if (read.assessment) because.coachSuggested = suggestion;
-  const report = read.assessment ? { assessment: { text: read.assessment.text, question: read.assessment.question,
-    evidence: read.candidate.evidence?.filter((entry) => entry.field.startsWith("assessment.")),
-    unmatched: numbersNotGiven({ summary: read.assessment.text, questions: [], suggestion, change: null }, withoutCoachsWords(prepared.body)) } } : {};
-  if (read.candidate.phases.length === 0) return { status: "none", costUsd, ...report };
-  const written = overwritePhases(phasesFrom(head.intents, head.facts.start), read.candidate.phases);
-  if ("errors" in written) return { status: "refused", reasons: written.errors, costUsd };
-  // What each event asks is not what a change to the weeks is about: the doses the coach gave before stay as they were, for the events still to come, and any it writes here are not taken.
-  const { doses: _written, ...proposed } = read.candidate;
-  void _written;
-  const doses = (head.doses ?? []).filter((dose) => dose.event >= head.facts.start);
-  const candidate: RoadmapCandidate = { ...proposed, phases: written.phases, ...(doses.length > 0 ? { doses } : {}) };
-
-  const basis = basisOf(head.id, state.intake);
-  const revised = reviseFromProposal(state.roadmap, { candidate, because }, today);
-  if (!revised.committed) {
-    const proposal = refusedProposal({ basis, suggestion, because, candidate, reasons: revised.detail, day: input.day });
-    return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal, ...report } : {}) };
-  }
-  const now = headOf(revised.roadmap);
-  const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
-  const direction = phaseChanges(head, now);
-  if (!changes.length && !direction.length) return assessment ? { status: "failed", code: "not_read", costUsd } : { status: "none", costUsd };
-
-  // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
-  const reviewed = input.review
-    ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: changes.length, reading: { evidence, facts: head.facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
-    : undefined;
-
-  return {
-    status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report,
-    proposal: { basis, suggestion, because, candidate, preview: previewOf(head, now, { suggestion, direction, first: changes[0]?.weekStart, tradeoffs: candidate.tradeoffs ?? [], day: input.day, ...(reviewed && reviewed.lines.length > 0 ? { reviewed: reviewed.lines } : {}) }) },
-  };
 }

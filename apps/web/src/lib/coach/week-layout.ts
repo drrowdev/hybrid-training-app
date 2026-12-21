@@ -53,7 +53,7 @@ export type LayoutSession = {
   /** Instructions for swimming and mobility, and for runs or rides saved before intervals were required. */
   steps?: string[];
 };
-type RacePractice = { defer: true } | { day: Day; title: string };
+type RacePractice = { defer: true } | { day: Day; title: string; partSlug?: string };
 export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[]; evidence?: Evidence[]; runBasis?: string; racePractice?: RacePractice };
 type ExternalProgramFact = { modality: Modality; days?: readonly Day[]; minutesPerWeek?: number; basis: "stated" | "measured" | "unknown" };
 /** A layout as it is kept, with what has become of it: the readers of a week's layout take it from a list of these. */
@@ -137,6 +137,7 @@ export type ExternalRuns = { source?: string; days: readonly Day[]; stated: read
 export type LayoutBriefInput = {
   raceReviews?: import("./competition-review").RacePlanning;
   reviewRace?: boolean;
+  raceFocus?: import("./roadmap-candidate").PhaseIntent["raceFocus"];
   /** The plan as it stands: its first week is the week laid out. */
   head: Revision;
   weekStart: string;
@@ -240,6 +241,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
         today, weekStart, firstDay, days,
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
         ...(input.reviewRace ? { reviewRace: true } : {}),
+        ...(input.raceFocus ? { raceFocus: input.raceFocus } : {}),
         ...(progression.length ? { progression } : {}),
         ...(week ? { plan: { kind: week.kind, minutes: minutesOf(week.minutes), total: week.total, ...(week.longRide !== undefined ? { longRideMinutes: week.longRide } : {}), ...(week.race ? { event: true } : {}) } } : {}),
         ...(phase ? { season: { phase: phase.role, aim: phase.objective, ...(phase.protect && phase.protect.length > 0 ? { protects: phase.protect } : {}) } } : {}),
@@ -326,8 +328,12 @@ export function parseWeekLayout(reply: string, brief?: SpecialistBrief): { draft
       const day = DAYS.find((key) => key === use.day);
       const matching = day && days[day]?.filter((session) => session.title === use.title && !session.held && !(session.modality === "swim" && week.swims));
       if (!day || matching?.length !== 1) return { errors: ["Link raceApplication to one of your own sessions by day and exact title, or defer it."] };
+      if (week.raceFocus && (typeof use.partSlug !== "string" || !matching[0]!.parts?.some((part) =>
+        part.kind === "circuit" ? part.movements.some((move) => move.slug === use.partSlug) : part.slug === use.partSlug))) {
+        return { errors: ["Link the accepted priority to an exercise or interval in the selected session using partSlug, or defer it."] };
+      }
       prefix = `${DAY_NAME[day]} · ${matching[0]!.title}: `;
-      racePractice = { day, title: matching[0]!.title };
+      racePractice = { day, title: matching[0]!.title, ...(week.raceFocus && typeof use.partSlug === "string" ? { partSlug: use.partSlug } : {}) };
     } else racePractice = { defer: true };
     const explanation = `${prefix}${render(why, "raceApplication.why", MAX_REASON_CHARS)}`;
     if (explanation.length > MAX_REASON_CHARS || reasons.length >= MAX_REASONS_KEPT) return { errors: ["Shorten raceApplication and give at most two other reasons."] };
@@ -395,7 +401,9 @@ export function layoutOf(value: unknown): WeekLayout | null {
   if (isRow(use)) {
     const day = DAYS.find((key) => key === use.day);
     if (use.defer === true) racePractice = { defer: true };
-    else if (day && typeof use.title === "string" && days[day].some((session) => session.title === use.title && !session.held)) racePractice = { day, title: use.title };
+    else if (day && typeof use.title === "string" && days[day].some((session) => session.title === use.title && !session.held)) {
+      racePractice = { day, title: use.title, ...(typeof use.partSlug === "string" ? { partSlug: use.partSlug } : {}) };
+    }
   }
   return { weekStart: value["weekStart"], days, reasons, ...(racePractice ? { racePractice } : {}), ...(evidence.success ? { evidence: evidence.data } : {}), ...(typeof value["runBasis"] === "string" ? { runBasis: value["runBasis"] } : {}) };
 }

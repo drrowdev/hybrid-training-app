@@ -76,6 +76,48 @@ describe("why a change cannot be applied", () => {
 });
 
 describe("a change to the season the coach proposes", () => {
+  it("DC-K4: preserves accepted weeks outside an edit even if the original phase would calculate differently now", async () => {
+    const state = await carried();
+    const head = headOf(state.roadmap!.roadmap);
+    const last = head.intents.at(-1)!;
+    const before = structuredClone(head.skeleton.weeks);
+    last.targets = { ...last.targets, bike: 360 };
+    const result = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(reply(state)), day: dayLabel });
+    if (result.status !== "proposed") throw new Error(result.status);
+    const revised = reviseFromProposal(state.roadmap!, result.proposal, SUNDAY);
+    if (!revised.committed) throw new Error(revised.reason);
+    const after = headOf(revised.roadmap);
+    const untouched = (week: { weekStart: string }) => week.weekStart > head.intents[0]!.until;
+    expect(after.skeleton.weeks.filter(untouched)).toEqual(before.filter(untouched));
+    expect(result.proposal.preview.differences?.some(untouched)).toBe(false);
+    expect(head.skeleton.weeks).toEqual(before);
+  });
+
+  it("DC-K4: returns the actual cuts to the coach once and previews only the revised allocation", async () => {
+    const state = await carried();
+    const head = headOf(state.roadmap!.roadmap);
+    head.facts.maxWeeklyMinutes = 340;
+    const over = reply(state, {}, (phase) => ({ ...phase, targets: { strength: 100, bike: 340, run: 90, swim: 75 }, protect: ["bike"] }));
+    const ask = askWith(reply(state)).mockResolvedValueOnce(answer(over));
+    const result = await proposeSeason({ raw, state, suggestion: CHANGE, ask, day: dayLabel });
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(ask.mock.calls[1]![0].prepared.body).brief.training.prescription).toMatchObject({
+      weeklyLimit: 340, cuts: expect.arrayContaining([expect.objectContaining({ modality: "strength", used: 0 })]),
+      weeks: expect.arrayContaining([expect.objectContaining({ total: 340 })]),
+    });
+    expect(result).toMatchObject({ status: "proposed", costUsd: 0.2 });
+    if (result.status !== "proposed") throw new Error(result.status);
+    expect(result.proposal.candidate.phases[0]?.objective).toBe("Ease in.");
+    const unchanged = askWith(over);
+    const conflict = await proposeSeason({ raw, state, suggestion: CHANGE, ask: unchanged, day: dayLabel });
+    expect(unchanged).toHaveBeenCalledTimes(2);
+    if (conflict.status !== "proposed") throw new Error(conflict.status);
+    expect(conflict.proposal.preview.lines.some((line) => line.tone === "warn" && /strength/i.test(line.text))).toBe(true);
+    const capped = askWith(over).mockResolvedValueOnce(answer(over)).mockRejectedValueOnce(new CoachProviderError("over_budget", "Cap reached"));
+    expect(await proposeSeason({ raw, state, suggestion: CHANGE, ask: capped, day: dayLabel })).toEqual({ status: "failed", code: "over_budget", costUsd: 0.1 });
+    expect(capped).toHaveBeenCalledTimes(2);
+  });
+
   it("is the coach's change with its reason, the weeks as they are and as they would be, and what it was made against", async () => {
     const state = await carried();
     const ask = askWith(reply(state));
@@ -426,6 +468,22 @@ async function kept() {
 }
 
 describe("keeping a change the coach proposed", () => {
+  it("requires a fresh preview if an old draft does not identify the weeks it displayed", async () => {
+    const { deps, keep, tables } = await kept();
+    const { proposalId } = await keep();
+    const [item] = tables.coach_proposals![0]!.items as Record<string, unknown>[];
+    delete item!.scheduleKey;
+    expect((await deps.replies.seasonProposal(proposalId))?.needsRefresh).toBe(true);
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("stale");
+  });
+
+  it("rejects a changed prescription even when the base revision still matches", async () => {
+    const { deps, keep, store, proposal } = await kept();
+    const before = await store.state();
+    const { proposalId } = await keep("n1", { ...proposal, scheduleKey: "different" });
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("stale");
+    expect(await store.state()).toEqual(before);
+  });
   it("uses the selected draft and the athlete's edits together, without saving the plan", async () => {
     const { keep, deps, store, replies, proposal } = await kept();
     const { proposalId } = await keep();

@@ -108,6 +108,21 @@ it("connects a race to a real workout, correcting a nonexistent link without cha
     expect(ordinary.briefOf().training.week.raceReviews).toMatchObject([{ decision, answer: { quote } }]);
     expect((await ordinary.replies.weekProposals("1970-01-01", 1))[0]!.layout.racePractice).toBeUndefined();
   }
+
+  const quote = "My rhythm changed at the transition.";
+  const why = "Practise settling back into an easy rhythm.";
+  let part = 0;
+  const focused = await setup({ intake: { ...intake, activityResults: [race] }, reply: async () => result(JSON.stringify({
+    days: days(), reasons: [], raceApplication: { day: "Wed", title: "run session", partSlug: ++part === 1 ? "not-in-session" : "run-easy-z2", why },
+  })) });
+  const accepted = structuredClone(roadmap);
+  accepted.roadmap.revisions.at(-1)!.intents[0]!.raceFocus = { source: ref, why, quote };
+  await focused.store.saveState({ roadmap: accepted });
+  await explain(focused, quote, "monitor");
+  expect((await weekLayoutRequest(focused.deps)).body.kind).toBe("made");
+  expect(focused.calls).toHaveLength(2);
+  expect(focused.briefOf().training.week.raceFocus).toMatchObject({ why, quote });
+  expect((await focused.replies.weekProposals("1970-01-01", 1))[0]!.layout.racePractice).toMatchObject({ partSlug: "run-easy-z2" });
 });
 
 it.each([[2, "falling"], [4, "rising"]] as const)("passes %s m/s steady running response to the layout with the same minutes", async (speed, reading) => {

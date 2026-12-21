@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { acceptCandidate, headOf, patchRoadmap } from "./accepted-roadmap";
-import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
+import { athleteSkeleton, correctedPlanningFacts, roadmapChangeOf, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
 import { parseRoadmapState, type CoachState, type RoadmapState } from "./coach-state";
 import { recordEndsOf } from "./note-record";
 import { CoachProviderError, type CoachResult } from "./provider";
@@ -9,7 +9,7 @@ import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate } from "./r
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
 import { writeWeekNote, type Ask } from "./week-run";
-import { currentRacePlans, racePlanning, racePreparation } from "./competition-review";
+import { bindRaceFocus, currentRacePlans, phaseRaceFocus, racePlanning, racePreparation, sourceOf } from "./competition-review";
 import { eventsFromIntake } from "./events";
 import { proposeSeason } from "./season-proposal";
 import { parseWeeklyNote } from "./weekly-note";
@@ -113,6 +113,33 @@ describe("competition follow-through", () => {
   const raw = { ...base, garmin_activities: [...base.garmin_activities as unknown[], {
     garmin_activity_id: Number(race.activityId), sport: race.originalSport, started_at: race.startedAt, duration_s: race.recordedSeconds,
   }] };
+
+  it("refreshes the carried level from a confirmed correction without changing the accepted week or double-counting", async () => {
+    const original = await writeWeekNote({ raw, state: state(), ask: asking() });
+    if (original.status !== "done") throw new Error(original.status);
+    const facts = headOf(original.roadmap.roadmap).facts;
+    const before = structuredClone(facts);
+    const told = { activityResults: [race] };
+    const updated = correctedPlanningFacts(facts, raw, told);
+    expect(updated.level!.run).toBe((facts.level!.run ?? 0) - 60);
+    expect(updated.level!.hyrox).toBe((facts.level!.hyrox ?? 0) + 60);
+    expect(correctedPlanningFacts(updated, raw, told)).toBe(updated);
+    expect(correctedPlanningFacts(facts, base, told)).toBe(facts);
+    expect(facts).toEqual(before);
+  });
+
+  it("DC-K4: an explained practice supersedes monitoring only while its answer and recording stand", () => {
+    const source = sourceOf(race);
+    const told = { activityResults: [race] };
+    const context = [{ ref: source, date: SECOND, title: race.title, answer: { decision: "monitor" as const, quote: "I lost my rhythm", on: SECOND } }];
+    const phase = { ...headOf(state().roadmap!.roadmap).intents[0]!, raceFocus: { source, why: "Work on the transition during normal practice." } };
+    expect(bindRaceFocus([phase], racePlanning([], told, [], SECOND))).toBe(false);
+    expect(bindRaceFocus([phase], racePlanning([], told, [], SECOND, [], context))).toBe(true);
+    expect(phaseRaceFocus(phase, told, context)).toMatchObject({ quote: context[0]!.answer.quote });
+    expect(phaseRaceFocus(phase, {}, context)).toBeUndefined();
+    context[0]!.answer.quote = "Actually, we waited.";
+    expect(phaseRaceFocus(phase, told, context)).toBeUndefined();
+  });
 
   it("DC-K4: replaces the watch run once, debriefs the signed split change and carries it into the next proposal", async () => {
     const original = state();

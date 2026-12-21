@@ -18,8 +18,7 @@ export const stateWith = (state: RoadmapState, roadmap: AcceptedRoadmap, candida
 });
 
 /** How many weeks a change moves and through which day, which is more than the weeks drawn: working the weeks out again moves the ones after them too. */
-export function scopeLine(head: Revision, now: Revision): string | null {
-  const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
+export function scopeLine(head: Revision, now: Revision, moved: readonly { weekStart: string }[] = weekChanges(head.skeleton, now.skeleton, head.facts.start)): string | null {
   const last = moved.at(-1);
   if (!last) return null;
   return `${moved.length} ${moved.length === 1 ? "week changes" : "weeks change"}, through ${addDaysToYmd(last.weekStart, 6)}.`;
@@ -30,9 +29,11 @@ export const CHECK_REASON = /^[a-z_]+\/[a-z_]+: /;
 
 export const isRiseWarning = (finding: string): boolean => /\/(?:[a-z_]+_ramp|acute_chronic|load_jump_from_baseline): /.test(finding);
 
-/** Persisted cards predate structured findings. Match only the two routine comparison formats, never a restriction or a reviewer's warning. */
+/** Older cards store only text. Match routine comparisons, never a restriction or a reviewer's warning. */
 export const routineLoadComparison = (text: string): boolean =>
-  /\d+ min, \d+% above the (?:larger|higher) of the two weeks before(?: \(\d+\))?; the \d+% guideline is a convention with no source\.$/.test(text)
+  /^deload is [\d.]+ h against [\d.]+ h before it, only \d+% lighter; the \d+% guideline is a convention with no source\.$/.test(text)
+  || /^First week \d+ min against (?:the last weeks|a recent) \d+ min a week \(\d+%\)\. The 70% guideline is a convention with no source\.$/.test(text)
+  || /\d+ min, \d+% above the (?:larger|higher) of the two weeks before(?: \(\d+\))?; the \d+% guideline is a convention with no source\.$/.test(text)
   || /\d+ min is \d+\.\d+ times the mean of the four weeks before \(\d+\); the [\d.]+ guideline reads the four weeks before it, more strictly than the team-sport studies it comes from, which put the week in the four\.$/.test(text);
 
 /** Keep routine volume comparisons in the revision audit, not the athlete's messages. */

@@ -287,7 +287,24 @@ export function reviseRoadmap(roadmap: AcceptedRoadmap, revising: Revising): Pat
   const facts = continuing && revising.facts.start > head.facts.start ? carriedFacts(revising.facts) : revising.facts;
   const errors = checkCandidate(revising.candidate, facts, continuing ? head.intents : []);
   if (errors.length > 0) return { committed: false, reason: "failed", detail: errors };
-  const { skeleton: plain, reconciled } = reconcileCandidate(revising.candidate, facts);
+  // Reuse the accepted prescription before absences, not a fresh interpolation
+  // under today's planning rules. A changed limit or ownership still applies.
+  const sameConstraints = facts.start === head.facts.start && facts.maxWeeklyMinutes === head.facts.maxWeeklyMinutes
+    && facts.maxLongRideMinutes === head.facts.maxLongRideMinutes && facts.classes === head.facts.classes
+    && same(facts.held, head.facts.held) && same(facts.externalPrograms, head.facts.externalPrograms)
+    && same(facts.focus, head.facts.focus) && same(facts.focusUntil, head.facts.focusUntil)
+    && facts.longRideShare === head.facts.longRideShare;
+  // Moving a race changes the starting point for recovery and the following build.
+  const changedDates = (before: RoadmapFacts, after: RoadmapFacts) => before.events.filter((event) =>
+    event.priority !== "C" && event.date >= facts.start && !after.events.some((other) =>
+      eventKey(other) === eventKey(event) && other.buildTo === event.buildTo && !demandChanged(event, other))).map((event) => event.date);
+  const firstChange = [...changedDates(head.facts, facts), ...changedDates(facts, head.facts)].sort()[0];
+  const original = sameConstraints ? {
+    phases: phasesFrom(head.intents, facts.start).filter((phase) => !firstChange || phase.until < firstChange),
+    weeks: new Map(head.plain.weeks.map((week) => [week.weekStart, week])),
+    reconciled: head.reconciled,
+  } : undefined;
+  const { skeleton: plain, reconciled } = reconcileCandidate(revising.candidate, facts, undefined, undefined, original);
   const { doses, dropped } = readDoses(revising.candidate.doses, facts);
   const unavailable = byDate(revising.unavailable);
   const skeleton = withAbsences(plain, unavailable);

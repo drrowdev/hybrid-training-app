@@ -78,6 +78,9 @@
   margin-top: 2px;
   color: var(--cp-warning);
 }
+.assessment + .assessment { margin-top: 18px; }
+.assessment h3 { margin: 0 0 4px; font: 600 15px/1.4 var(--cp-font-sans); color: var(--cp-text); }
+.assessment p { margin: 0; max-width: 70ch; }
 .retry { margin-top: 8px; }
 .typing {
   display: flex;

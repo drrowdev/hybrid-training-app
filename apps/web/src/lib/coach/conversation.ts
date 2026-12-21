@@ -56,12 +56,20 @@ export function conversationOf(notes: readonly (CoachRunView & { note: StoredNot
  */
 export function withoutCoachsWords(body: string): string {
   try {
-    type Given = { performance?: { question?: unknown; ref?: string }[]; blockReview?: unknown; races?: { prior?: unknown }[]; racePreparation?: { previous?: unknown; learning?: unknown }[];
+    type Given = { raceReviews?: { comparisons?: { differenceSeconds: number; earlierMeanSeconds: number }[] }[];
+      performance?: { question?: unknown; ref?: string }[]; blockReview?: unknown; races?: { prior?: unknown }[]; racePreparation?: { previous?: unknown; learning?: unknown }[];
       openReports?: { coachAsked?: unknown; ref?: string }[]; yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] };
     const payload = JSON.parse(body) as { brief?: { training?: Record<string, Given & { conversation?: Given; revising?: { conversation?: Given; yourEarlierTradeoffs?: unknown }; block?: { intent?: unknown; levers?: unknown } }> } };
     const training = payload.brief?.training;
+    if (training) delete training.firstDraft;
     for (const part of [training?.weekly, training?.week, training?.roadmap]) {
-      if (part && "raceReviews" in part) delete part.raceReviews;
+      if (!part || !("raceReviews" in part)) continue;
+      // Only the computed split values survive. Prior advice and labels cannot verify a claim.
+      const reviews = Array.isArray(part.raceReviews) ? part.raceReviews : [];
+      const comparisons = reviews.flatMap((review) => Array.isArray(review?.comparisons) ? review.comparisons : []);
+      delete part.raceReviews;
+      if (comparisons.length) Object.assign(part, { splitEvidence: comparisons.map(({ differenceSeconds, earlierMeanSeconds }) =>
+        ({ differenceSeconds, earlierMeanSeconds })) });
     }
     for (const race of training?.weekly?.races ?? []) delete race.prior;
     for (const event of training?.weekly?.racePreparation ?? []) {

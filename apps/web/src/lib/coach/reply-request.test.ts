@@ -102,9 +102,10 @@ describe("requested assessments without changing goals", () => {
       roadmap: { revising: { athleteSaid: text, current: expect.any(Array) }, history: expect.any(Object) } });
     expect(brief.garmin.weeklyVolume.length).toBeGreaterThan(0);
     expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.priorities);
+    expect((await replies.says("1970-01-01", 1))[0]?.sections?.map((part) => part.text)).toEqual([findings.strengths, findings.priorities, findings.reasoning]);
     const proposalId = idOf(result);
     expect(await replies.seasonProposal(proposalId)).toMatchObject({ status: "pending", suggestion: findings.recommendation,
-      because: { athleteSaid: text }, preview: { ahead: expect.any(Array) } });
+      because: { athleteSaid: text }, preview: { ahead: expect.any(Array), differences: expect.arrayContaining([expect.objectContaining({ weekStart: first.from })]) } });
     expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([{ costUsd: 0.12, for: "reply" }]);
     expect((await store.state())!.roadmap).toEqual(roadmap);
     expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");

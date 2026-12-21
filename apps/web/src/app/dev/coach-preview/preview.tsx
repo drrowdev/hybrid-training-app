@@ -49,6 +49,8 @@ function initial(scenario: Scenario): State {
   switch (scenario) {
     case "revision": return { ...base, items: [{ kind: "preview", id: "revision-1", preview: previewViewOf({
       title: "Proposed change", blocked: null, fact: null,
+      differences: [4, 11, 18, 25].map((date, i) => ({ weekStart: `2027-01-${String(date).padStart(2, "0")}`,
+        lines: i < 3 ? ["Total: 150 → 165 min", "Swimming: 60 → 75 min"] : ["Total: 150 → 140 min", "Swimming: 60 → 50 min"] })),
       lines: [
         { tone: "ok", text: "Add a second swim from 2027-01-04 and keep Friday’s ride easy." },
         { tone: "ok", text: "4 weeks change, through 2027-01-31." },
@@ -57,7 +59,11 @@ function initial(scenario: Scenario): State {
       ],
       ahead: [4, 11, 18, 25].map((date, i) => ({ weekStart: `2027-01-${String(date).padStart(2, "0")}`, kind: i < 3 ? "build" : "deload",
         total: i < 3 ? 165 : 140, was: 150, minutes: { swim: i < 3 ? 75 : 50, bike: 90 } })),
-    }, "open", coachLabels(null).day) }] };
+    }, "open", coachLabels(null).day) }, { kind: "notice", id: "assessment", tone: "plain", coach: true, text: "", sections: [
+      { label: "Strengths", text: "You held a steady pace over longer repeats in your last three swims." },
+      { label: "Priorities", text: "Spread the pool work across two days so you can practise turns while fresh." },
+      { label: "Trade-offs", text: "Keep Friday’s ride easy so the second swim fits before the weekend." },
+    ] }] };
     case "activity": return { ...base, items: [{ kind: "preview", id: "activity-1", preview: {
       title: "Harbour relay", status: "open", blocked: null, ahead: null,
       lines: [{ tone: "ok", text: "Garmin · Today at 10:15 · Run → HYROX · Race" }],

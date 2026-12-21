@@ -204,7 +204,12 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
           <div className={`cp-card ${styles.plain}`} data-tone={item.tone}>
             {item.tone === "warn" && <IconWarn />}
             <div>
-              {item.text}
+              {item.sections ? item.sections.map((part) => (
+                <section className={styles.assessment} key={part.label}>
+                  <h3>{part.label}</h3>
+                  <p>{part.text}</p>
+                </section>
+              )) : item.text}
               {item.retryJob && handlers.retryJobs?.[item.retryJob] && (
                 <div className={styles.retry}>
                   <button type="button" className="cp-btn" onClick={handlers.retryJobs[item.retryJob]} disabled={handlers.retryJobs.busy}>
