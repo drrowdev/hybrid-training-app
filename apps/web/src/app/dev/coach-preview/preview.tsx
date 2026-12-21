@@ -47,7 +47,7 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 function initial(scenario: Scenario): State {
   const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, canPlan: false, planAgain: false, canPlanSwim: false, planning: false };
   switch (scenario) {
-    case "revision": return { ...base, items: [{ kind: "preview", id: "revision-1", preview: previewViewOf({
+    case "revision": return { ...base, items: [{ kind: "preview", id: "revision-1", preview: { reviewAgain: true, ...previewViewOf({
       title: "Proposed change", blocked: null, fact: null,
       differences: [4, 11, 18, 25].map((date, i) => ({ weekStart: `2027-01-${String(date).padStart(2, "0")}`,
         lines: i < 3 ? ["Total: 150 → 165 min", "Swimming: 60 → 75 min"] : ["Total: 150 → 140 min", "Swimming: 60 → 50 min"] })),
@@ -59,7 +59,7 @@ function initial(scenario: Scenario): State {
       ],
       ahead: [4, 11, 18, 25].map((date, i) => ({ weekStart: `2027-01-${String(date).padStart(2, "0")}`, kind: i < 3 ? "build" : "deload",
         total: i < 3 ? 165 : 140, was: 150, minutes: { swim: i < 3 ? 75 : 50, bike: 90 } })),
-    }, "open", coachLabels(null).day) }, { kind: "notice", id: "assessment", tone: "plain", coach: true, text: "", sections: [
+    }, "open", coachLabels(null).day) } }, { kind: "notice", id: "assessment", tone: "plain", coach: true, text: "", sections: [
       { label: "Strengths", text: "You held a steady pace over longer repeats in your last three swims." },
       { label: "Priorities", text: "Spread the pool work across two days so you can practise turns while fresh." },
       { label: "Trade-offs", text: "Keep Friday’s ride easy so the second swim fits before the weekend." },

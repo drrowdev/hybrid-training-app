@@ -7136,3 +7136,7 @@ An explicit assessment request can reach the planner without a goal edit. Season
 ## [2026-12-21] change | Preserve accepted weeks and verify the final prescription
 
 Revisions carry forward unaffected weeks, refresh reconciled corrections, and expose dated differences before approval. A new material conflict can return once to the writer, with unresolved trade-offs visible. Accepted race practice links to a session component or a deferral. Assessments distinguish strengths, priorities and trade-offs. Offline validation covers historical planning-rule changes, a constrained week, changed explanations, multiple objectives and stale previews. No production data or live model traffic was used for the automated cases (ADR 0096, DC-K4, DC-P4).
+
+## [2026-12-21] change | Refresh the assessment behind a proposal
+
+Chat proposal reviews use the original assessment tier and fresh evidence rather than attaching a previous recommendation to a new plan. The race decision must match the practice in the resulting phases. Mixed distance and volume changes use the same starting week in the chart and weekly comparison (ADR 0096, DC-K4).

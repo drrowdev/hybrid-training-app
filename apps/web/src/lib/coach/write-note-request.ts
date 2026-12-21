@@ -92,7 +92,7 @@ const WORDS_DAYS = 60;
 const WORDS_READ = ATHLETE_WORDS * 2;
 
 /** Page only statements that open or update a question, independently of the recent chat window. */
-async function followUps(replies: ReplyStore): Promise<StoredReply[]> {
+export async function followUps(replies: ReplyStore): Promise<StoredReply[]> {
   const rows: StoredReply[] = [];
   for (;;) {
     const before = rows[0];

@@ -9,6 +9,7 @@ import { assessmentRequest, type AssessmentRequest } from "./assessment";
 
 export type FollowUp = {
   assessment?: AssessmentRequest;
+  assessmentText?: string;
   performance?: PerformanceReply;
   symptom?: true;
   asked?: string[];
@@ -44,7 +45,8 @@ export function followUpOf(value: unknown, words: string, open?: readonly OpenRe
   const parsed = performanceReply.safeParse(data.performance);
   const assessment = assessmentRequest.safeParse(asked.length ? data.assessment : undefined);
   const performance = parsed.success && (parsed.data.decision === "ask" || words.includes(parsed.data.quote)) ? parsed.data : undefined;
-  return { ...(assessment.success ? { assessment: assessment.data } : {}), ...(performance ? { performance } : {}), ...(data.symptom === true ? { symptom: true } : {}), ...(asked.length ? { asked } : {}), ...(updates.length ? { updates } : {}) };
+  return { ...(assessment.success ? { assessment: assessment.data, ...(typeof data.assessmentText === "string" ? { assessmentText: data.assessmentText } : {}) } : {}),
+    ...(performance ? { performance } : {}), ...(data.symptom === true ? { symptom: true } : {}), ...(asked.length ? { asked } : {}), ...(updates.length ? { updates } : {}) };
 }
 
 /** Race references are derived from the confirmed result, never a watch ID or just the event name. */
@@ -93,9 +95,9 @@ export function openReportsOf(rows: readonly StoredReply[], day: DayOf): OpenRep
         report.coachAsked = follow.asked ?? [];
       }
     }
-    if (follow.updates?.some((item) => item.status === "clarified") || (!follow.symptom && !follow.asked?.length)) continue;
+    if ((!follow.assessment && follow.updates?.some((item) => item.status === "clarified")) || (!follow.symptom && !follow.asked?.length)) continue;
     const ref = reportRef(row.id);
-    open.set(ref, { ref, on, text, status: "open", symptom: !!follow.symptom, coachAsked: follow.asked ?? [], clarifications: [],
+    open.set(ref, { ref, on, text: follow.assessmentText ?? text, status: "open", symptom: !!follow.symptom, coachAsked: follow.asked ?? [], clarifications: [],
       ...(follow.assessment ? { assessment: follow.assessment } : {}) });
   }
   return [...open.values()];

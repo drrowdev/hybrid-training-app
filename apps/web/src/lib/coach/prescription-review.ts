@@ -19,7 +19,7 @@ export function scheduleKey(revision: Revision) {
 }
 
 /** A shortfall carried unchanged from an older plan is not a new trade-off. */
-export function prescriptionReview(before: Revision, after: Revision) {
+export function prescriptionReview(before: Revision, after: Revision, raceConflicts: string[] = []) {
   const changes = weekChanges(before.skeleton, after.skeleton, after.facts.start);
   const cuts = after.reconciled.filter((entry) => entry.proposed > entry.used
     && (entry.because === "weekly time" || entry.because === "session limit" || entry.because === "riding share")
@@ -41,8 +41,8 @@ export function prescriptionReview(before: Revision, after: Revision) {
         ? [{ event: leg.event, modality: leg.modality, before: old.plan, ...measure }] : [];
     });
   });
-  if (!cuts.length && !removed.length && !newGaps.length) return null;
-  return { changes, cuts, removed, newGaps, weeklyLimit: after.facts.maxWeeklyMinutes,
+  if (!cuts.length && !removed.length && !newGaps.length && !raceConflicts.length) return null;
+  return { changes, cuts, removed, newGaps, raceConflicts, weeklyLimit: after.facts.maxWeeklyMinutes,
     weeks: after.skeleton.weeks.map(({ weekStart, kind, minutes, total, longRide }) => ({ weekStart, kind, minutes, total, longRide })),
     preparation };
 }
@@ -55,7 +55,7 @@ export function withPrescription(brief: SpecialistBrief, repair?: PlanRepair): S
     prescription: repair.prescription, firstDraft: repair.previous } };
 }
 
-export const RESOLVE_PLAN = "The first proposal has material conflicts. training.prescription contains its calculated weeks, cuts, displaced sports, preparation and before/after changes. Reconsider competing goals and feasible alternatives within stated limits. Return the full replacement for the first response against the original plan, not a patch to the draft. Fix accidental losses. For deliberate trade-offs explain exactly what gives way, when, why and when to reassess. Do not claim lost work remains scheduled. Never change a reference merely to close a gap.";
+export const RESOLVE_PLAN = "The first proposal has material conflicts. training.prescription contains its calculated weeks, cuts, displaced sports, preparation and before/after changes. For raceConflicts, align assessment.raceActions, the new recommendation and the final phase raceFocus for each listed source. Reconsider competing goals and feasible alternatives within stated limits. Return the full replacement for the first response against the original plan, not a patch to the draft. Fix accidental losses. For deliberate trade-offs explain exactly what gives way, when, why and when to reassess. Do not claim lost work remains scheduled. Never change a reference merely to close a gap.";
 
 export function prescriptionWarnings(review: ReturnType<typeof prescriptionReview>) {
   if (!review) return [];
