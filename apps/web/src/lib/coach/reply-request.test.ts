@@ -66,6 +66,18 @@ describe("requested assessments without changing goals", () => {
   const review = (decision: string, phases: unknown[], extra = {}) =>
     answer(JSON.stringify({ assessment: { ...findings, decision, ...extra }, phases }), 0.1);
 
+  it("distinguishes a rate-limited correction from a failed send and keeps the original findings", async () => {
+    const { deps, ask, replies, tables } = await setup();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", []))
+      .mockRejectedValueOnce(new CoachProviderError("http", "private diagnostic", 429));
+    const result = await tellRequest(deps, { text });
+    expect(result.body).toEqual({ kind: "failed", code: "rate_limited", assessmentSaved: true });
+    expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "assessment", "correction"]);
+    expect(ask.mock.calls[2]![1].correction).toBe("decision");
+    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.strengths);
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
   it("corrects a malformed assessment once, counts both calls and logs only fixed diagnostics", async () => {
     const { deps, ask, tables, replies } = await setup();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -251,6 +263,10 @@ describe("requested assessments without changing goals", () => {
     expect(brief.training).toMatchObject({ plan: { weeks: expect.any(Array) }, assessment: { scope: "season", propose: true },
       roadmap: { revising: { athleteSaid: text, current: expect.any(Array) }, history: expect.any(Object) } });
     expect(brief.garmin.weeklyVolume.length).toBeGreaterThan(0);
+    expect(brief.garmin.progress.athleteProfile.periods.length).toBeGreaterThan(0);
+    expect(brief.garmin).not.toHaveProperty("athleteProfile");
+    expect(brief.training.roadmap.program.length).toBeGreaterThan(0);
+    expect(brief.training).not.toHaveProperty("programs");
     expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.priorities);
     expect((await replies.says("1970-01-01", 1))[0]?.sections?.map((part) => part.text)).toEqual([findings.strengths, findings.priorities, findings.reasoning]);
     const proposalId = idOf(result);
