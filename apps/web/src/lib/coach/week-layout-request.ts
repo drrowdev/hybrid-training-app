@@ -257,9 +257,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   // What the record shows they last did of each movement, for loads in kilograms to be worked out from: the coach is given the most recent of the movements it may choose from, and the checks read the whole of it.
   const lastDone = lastDoneFromExport(raw, today);
-  const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, athlete.events, today);
+  const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, athlete.events, today, state.roadmap.racePlans);
   const reviewRace = raceReviews.length > 0 && ((!underWay && newBlock.length >= MIN_BLOCK_WEEKS)
-    || raceReviews.some((race) => race.date >= addDaysToYmd(weekStart, -7)));
+    || raceReviews.some((race) => race.date >= addDaysToYmd(weekStart, -7) && race.date <= addDaysToYmd(weekStart, 6)));
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid, catalog: catalogLines(catalog),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],

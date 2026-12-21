@@ -129,7 +129,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
   const focusUntil = focusUntilOf(intake);
   const skeleton = withFocus(withAbsences(planned, unavailable), { focus, focusUntil }, held);
   return {
-    skeleton, events, start, ended, recent, returning, history, garminSummary, progress: modalityProgressFromExport(raw, rules), program: programFactsFromExport(raw), runner, commitments, held, externalPrograms, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
+    skeleton, events, start, ended, recent, returning, history, garminSummary, progress: modalityProgressFromExport(raw, rules, { history, asOf: options.asOf }), program: programFactsFromExport(raw), runner, commitments, held, externalPrograms, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare, focus, focusUntil, swimming,
   };

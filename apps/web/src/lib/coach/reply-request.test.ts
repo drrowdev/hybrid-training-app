@@ -119,6 +119,16 @@ describe("correcting a Garmin activity in chat", () => {
     expect(tables.coach_proposals).toHaveLength(0);
   });
 
+  it("asks before logging a split table when the watch omitted time from the result", async () => {
+    const { deps, readExport, ask, tables } = await setup();
+    readExport.mockResolvedValue({ ok: true, payload: record([{ ...watch, duration_s: 2250 }]) });
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], did: true })));
+    const report = "Today's run was my relay\nFinish: 48:10\nLeg 1: 20:10\nLeg 2: 28:00";
+    expect((await tellRequest(deps, { text: report })).body.kind).toBe("nothing");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
   it("keeps a full alternating race in source order, including transitions, with distinct totals and finish time", async () => {
     const { deps, readExport, ask, replies } = await setup();
     const stations = ["Ski erg", "Sled push", "Sled pull", "Burpee broad jump", "Row erg", "Farmers carry", "Sandbag lunge", "Wall ball"];
@@ -126,7 +136,7 @@ describe("correcting a Garmin activity in chat", () => {
     const details = [{ label: "Overall rank", value: "157" }, { label: "Total running", value: "48:00" }, { label: "Total functional", value: "24:00" }];
     const message = ["Today's Run was actually my Harbour doubles race", "Harbour doubles - 01:18:51",
       ...race.map((entry) => `${entry.label}: ${entry.time}`), ...details.map((entry) => `${entry.label}: ${entry.value}`)].join("\n");
-    readExport.mockResolvedValue({ ok: true, payload: record([{ ...watch, duration_s: 4741 }]) });
+    readExport.mockResolvedValue({ ok: true, payload: record([{ ...watch, duration_s: 4100 }]) });
     ask.mockResolvedValueOnce(response({ splits: race, details, finish: "01:18:51" }));
     const draft = await tellRequest(deps, { text: message });
     expect((await replies.proposal(idOf(draft)))?.preview).toMatchObject({

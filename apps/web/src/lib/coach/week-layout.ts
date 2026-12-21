@@ -52,7 +52,8 @@ export type LayoutSession = {
   /** Instructions for swimming and mobility, and for runs or rides saved before intervals were required. */
   steps?: string[];
 };
-export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[]; evidence?: Evidence[]; runBasis?: string };
+type RacePractice = { defer: true } | { day: Day; title: string };
+export type WeekLayout = { weekStart: string; days: Record<Day, LayoutSession[]>; reasons: string[]; evidence?: Evidence[]; runBasis?: string; racePractice?: RacePractice };
 type ExternalProgramFact = { modality: Modality; days?: readonly Day[]; minutesPerWeek?: number; basis: "stated" | "measured" | "unknown" };
 /** A layout as it is kept, with what has become of it: the readers of a week's layout take it from a list of these. */
 export type WeekScheduling = "accepted" | "scheduled" | "partial" | "off" | "not_scheduled" | "replayed";
@@ -272,7 +273,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
 
 /** A session as the coach wrote it, before its kind, length and hardness are checked: what is refused is named, and so it has to be kept to be named. */
 export type DraftSession = { modality: unknown; title: string; minutes: unknown; intensity: unknown; note?: string; held?: true; setBy?: "swim_plan"; brick?: true; parts?: CoachPart[]; steps?: string[] };
-export type DraftLayout = { days: Record<string, DraftSession[]>; reasons: string[]; evidence?: Evidence[]; /** Why the week departs from a guideline, by guideline; each is shown with the finding it answers. */ departures?: Departure[]; /** What the coach said rises across the block the week begins, as it was written: read by `readBlock`, and never a reason to refuse the layout. */ block?: unknown };
+export type DraftLayout = { days: Record<string, DraftSession[]>; reasons: string[]; evidence?: Evidence[]; racePractice?: RacePractice; /** Why the week departs from a guideline, by guideline; each is shown with the finding it answers. */ departures?: Departure[]; /** What the coach said rises across the block the week begins, as it was written: read by `readBlock`, and never a reason to refuse the layout. */ block?: unknown };
 
 /**
  * The coach's answer as far as it is a layout at all: a `days` object of lists of sessions each with a title, and a list of reasons. Keys it was not asked for are ignored. An answer that is not that is
@@ -313,6 +314,7 @@ export function parseWeekLayout(reply: string, brief?: SpecialistBrief): { draft
   const reasons = (Array.isArray(said) ? (said as string[]) : []).filter((reason) => reason.trim()).slice(0, MAX_REASONS_KEPT)
     .map((reason, i) => clip(render(reason.trim(), `reasons.${i}`, MAX_REASON_CHARS), MAX_REASON_CHARS));
   const week = isRow(brief?.training) ? brief.training.week : null;
+  let racePractice: RacePractice | undefined;
   if (isRow(week) && week.reviewRace === true) {
     const use = raw.raceApplication;
     const why = isRow(use) && textOf(use.why, MAX_REASON_CHARS);
@@ -323,14 +325,15 @@ export function parseWeekLayout(reply: string, brief?: SpecialistBrief): { draft
       const matching = day && days[day]?.filter((session) => session.title === use.title && !session.held && !(session.modality === "swim" && week.swims));
       if (!day || matching?.length !== 1) return { errors: ["Link raceApplication to one of your own sessions by day and exact title, or defer it."] };
       prefix = `${DAY_NAME[day]} · ${matching[0]!.title}: `;
-    }
+      racePractice = { day, title: matching[0]!.title };
+    } else racePractice = { defer: true };
     const explanation = `${prefix}${render(why, "raceApplication.why", MAX_REASON_CHARS)}`;
     if (explanation.length > MAX_REASON_CHARS || reasons.length >= MAX_REASONS_KEPT) return { errors: ["Shorten raceApplication and give at most two other reasons."] };
     reasons.push(explanation);
   }
   const departures = departuresOf(raw["departures"]).map((entry, i) => ({ ...entry, why: render(entry.why, `departures.${i}.why`, MAX_DEPARTURE_CHARS) }));
   if (errors.length) return { errors };
-  return { draft: { days, reasons, ...(evidence.length ? { evidence } : {}), ...(departures.length > 0 ? { departures } : {}), ...(raw["block"] !== undefined && raw["block"] !== null ? { block: raw["block"] } : {}) } };
+  return { draft: { days, reasons, ...(racePractice ? { racePractice } : {}), ...(evidence.length ? { evidence } : {}), ...(departures.length > 0 ? { departures } : {}), ...(raw["block"] !== undefined && raw["block"] !== null ? { block: raw["block"] } : {}) } };
 }
 
 /** The departures the coach gave: an entry for a guideline that exists with a reason in words. An entry that is neither is left out and not an error, since what it answers is then shown without a reason; a guideline has one. */
@@ -385,7 +388,14 @@ export function layoutOf(value: unknown): WeekLayout | null {
   }
   const reasons = value["reasons"].flatMap((reason) => textOf(reason, MAX_REASON_CHARS) ?? []).slice(0, MAX_REASONS_KEPT);
   const evidence = storedEvidence.safeParse(value.evidence);
-  return { weekStart: value["weekStart"], days, reasons, ...(evidence.success ? { evidence: evidence.data } : {}), ...(typeof value["runBasis"] === "string" ? { runBasis: value["runBasis"] } : {}) };
+  const use = value.racePractice;
+  let racePractice: RacePractice | undefined;
+  if (isRow(use)) {
+    const day = DAYS.find((key) => key === use.day);
+    if (use.defer === true) racePractice = { defer: true };
+    else if (day && typeof use.title === "string" && days[day].some((session) => session.title === use.title && !session.held)) racePractice = { day, title: use.title };
+  }
+  return { weekStart: value["weekStart"], days, reasons, ...(racePractice ? { racePractice } : {}), ...(evidence.success ? { evidence: evidence.data } : {}), ...(typeof value["runBasis"] === "string" ? { runBasis: value["runBasis"] } : {}) };
 }
 
 /* ─────────── what code holds the layout to ─────────── */
@@ -776,7 +786,7 @@ export function checkLayout(draft: DraftLayout, facts: LayoutFacts): LayoutCheck
   if (facts.explain && draft.reasons.length === 0 && reasons.length === 0) reasons.push("The week is not a plain build week or holds back some of what the season asked for, and the layout says nothing of what kind of week it is and why.");
   if (reasons.length === 0 && JSON.stringify(days).length > MAX_LAYOUT_BYTES) reasons.push("The layout is too long to keep.");
   if (reasons.length > 0) return { ok: false, reasons };
-  const layout: WeekLayout = { weekStart: facts.weekStart, days, reasons: draft.reasons, ...(draft.evidence ? { evidence: draft.evidence } : {}) };
+  const layout: WeekLayout = { weekStart: facts.weekStart, days, reasons: draft.reasons, ...(draft.racePractice ? { racePractice: draft.racePractice } : {}), ...(draft.evidence ? { evidence: draft.evidence } : {}) };
   return { ok: true, layout, warnings: [...layoutWarnings(layout, facts, draft.departures, anchored), ...counted] };
 }
 

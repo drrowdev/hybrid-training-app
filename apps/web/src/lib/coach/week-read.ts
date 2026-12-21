@@ -55,7 +55,7 @@ export type WeekRead = {
 };
 
 /** A week is far from its plan by the share and the minutes the plan's own checks call a failure. */
-const far = (did: number, planned: number) => Math.abs(did - planned) > planned * BUDGET_FAIL && Math.abs(did - planned) > BUDGET_FAIL_FLOOR_MINUTES;
+export const materialWeekGap = (did: number, planned: number) => Math.abs(did - planned) > planned * BUDGET_FAIL && Math.abs(did - planned) > BUDGET_FAIL_FLOOR_MINUTES;
 
 /** The kinds of work an event is done in, when the athlete said what kind it is: none for an event of no particular kind. */
 const workOf = (event: TrainingEvent): (keyof Row)[] => (event.kind === "general" ? [] : [...eventLegs(event)]);
@@ -98,7 +98,7 @@ export function weekRead(input: { lived: LivedAccount; history: readonly LoadWee
   const nearest = upcoming.find((event) => event.priority !== "C") ?? upcoming[0];
   const nextWork = nearest ? workOf(nearest) : [];
   const gaps = modalities
-    .filter((entry) => far(entry.did, entry.planned))
+    .filter((entry) => materialWeekGap(entry.did, entry.planned))
     .sort((a, b) => Math.abs(b.did - b.planned) - Math.abs(a.did - a.planned))
     .map((entry) => ({ modality: entry.modality, did: entry.did, planned: entry.planned, direction: entry.did < entry.planned ? ("under" as const) : ("over" as const), forNextEvent: nextWork.includes(entry.modality) }));
 

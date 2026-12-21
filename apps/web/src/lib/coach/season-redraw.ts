@@ -87,7 +87,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     };
   });
   const memory = intakeToLedger(told, today);
-  const raceReviews = racePlanning(state.roadmap.raceReviews, told, built.events, today);
+  const raceReviews = racePlanning(state.roadmap.raceReviews, told, built.events, today, state.roadmap.racePlans);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: built.avoid,

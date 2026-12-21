@@ -54,11 +54,17 @@ export function conversationOf(notes: readonly (CoachRunView & { note: StoredNot
  */
 export function withoutCoachsWords(body: string): string {
   try {
-    type Given = { blockReview?: unknown; openReports?: { coachAsked?: unknown; ref?: string }[]; yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] };
+    type Given = { blockReview?: unknown; races?: { prior?: unknown }[]; racePreparation?: { previous?: unknown; learning?: unknown }[];
+      openReports?: { coachAsked?: unknown; ref?: string }[]; yourEarlierNotes?: { asked?: { question?: unknown }[]; suggested?: unknown; proposed?: unknown }[] };
     const payload = JSON.parse(body) as { brief?: { training?: Record<string, Given & { conversation?: Given; block?: { intent?: unknown; levers?: unknown } }> } };
     const training = payload.brief?.training;
     for (const part of [training?.weekly, training?.week, training?.roadmap]) {
       if (part && "raceReviews" in part) delete part.raceReviews;
+    }
+    for (const race of training?.weekly?.races ?? []) delete race.prior;
+    for (const event of training?.weekly?.racePreparation ?? []) {
+      delete event.previous;
+      delete event.learning;
     }
     for (const block of [training?.weekly?.block, training?.week?.block]) {
       if (!block) continue;

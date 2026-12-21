@@ -9,6 +9,11 @@ const watched = (id: number, date: string, tens: unknown, over: Record<string, u
 const tapped = (id: number, date: string, rpe: number | null, over: Partial<StoredEffort> = {}): StoredEffort => ({ activityId: String(id), rpe, date, modality: "run", minutes: 50, recordedAt: `${date}T20:00:00.000Z`, ...over });
 
 describe("the efforts the athlete rated, as the coach reads them", () => {
+  it("keeps a reclassified race out of the original sport's effort history even without watch RPE", () => {
+    const mark = tapped(1, "2027-01-05", 9);
+    expect(effortRatingsOf(raw([]), [mark], [{ activityId: "1", sport: "running", classes: [], otherwise: "hyrox" }])).toBeNull();
+    expect(effortRatingsOf(raw([]), [mark], [{ activityId: "2", sport: "running", classes: [], otherwise: "hyrox" }])?.sessions[0]?.modality).toBe("run");
+  });
   it("draws on the watch alone: its rating in tens as out of 10, each with its date, sport, minutes and where it came from", () => {
     const ratings = effortRatingsOf(raw([watched(1, "2027-01-05", 50), watched(2, "2027-01-12", 70, { sport: "cycling", duration_s: 5400 })]), []);
     expect(ratings!.sessions).toEqual([

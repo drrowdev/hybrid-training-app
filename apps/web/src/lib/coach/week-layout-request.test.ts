@@ -81,6 +81,7 @@ it("connects a race to a real workout, correcting a nonexistent link without cha
   const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
   expect(proposal!.layout.days.Wed[0]?.parts?.[0]).toMatchObject({ kind: "cardio", intervals: [{ seconds: 2700 }] });
   expect(proposal!.layout.reasons[0]).toContain("run session");
+  expect(proposal!.layout.racePractice).toEqual({ day: "Wed", title: "run session" });
   expect((await context.store.state())!.roadmap).toEqual(roadmap);
 
   const deferred = await setup({ intake: { ...intake, activityResults: [race] }, reply: async () => result(JSON.stringify({
@@ -88,6 +89,7 @@ it("connects a race to a real workout, correcting a nonexistent link without cha
   })) });
   expect((await weekLayoutRequest(deferred.deps)).body.kind).toBe("made");
   expect((await deferred.replies.weekProposals("1970-01-01", 1))[0]!.layout.reasons).toHaveLength(1);
+  expect((await deferred.replies.weekProposals("1970-01-01", 1))[0]!.layout.racePractice).toEqual({ defer: true });
 });
 
 it.each([[2, "falling"], [4, "rising"]] as const)("passes %s m/s steady running response to the layout with the same minutes", async (speed, reading) => {
@@ -1484,6 +1486,7 @@ describe("what each session of the layout is", () => {
       expect(week.progress.lifts).toEqual([expect.objectContaining({ lift: "ohp-seated", reading: "falling", activeWeeks: 8 })]);
       expect(week.ahead.map((entry) => entry.weekStart)).toEqual(["2027-01-25", "2027-02-01", "2027-02-08"]);
       expect(context.briefOf().garmin?.progress).toEqual({
+        athleteProfile: expect.objectContaining({ lifts: [expect.objectContaining({ lift: "ohp-seated", reading: "falling", through: "2027-01-11" })] }),
         exposure: expect.objectContaining({ weeks: expect.arrayContaining([expect.objectContaining({ weekStart: "2027-01-11", workingSets: 24 })]) }),
       });
     });

@@ -180,6 +180,7 @@ export function remainingPlan(plan: Partial<Record<Modality, number>>, soFar: re
  * proposed and what happened, and nothing of why: what they did differently is read as what happened. The days after `asOf` are not lived yet and are left out, and so is a day with neither.
  */
 export type LayoutVsLived = {
+  racePractice?: WeekLayout["racePractice"];
   scheduling?: KeptLayout["scheduling"];
   calendar?: { date: string; modality: Modality; minutes?: number; status: string; fromLayout?: boolean }[];
   weekStart: string;
@@ -214,7 +215,7 @@ export function layoutVsLived(layout: WeekLayout, sessions: readonly FusedSource
     const did = Math.round(didTotal[modality] ?? 0);
     return had > 0 || did > 0 ? [[modality, { layout: had, did }]] : [];
   }));
-  return { weekStart: layout.weekStart, days, week };
+  return { weekStart: layout.weekStart, days, week, ...(layout.racePractice ? { racePractice: layout.racePractice } : {}) };
 }
 
 /** The accepted layout of a week against what they did, taking the layout as every reader does (`acceptedLayoutOf`); nothing when none was accepted for the week. */

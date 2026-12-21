@@ -182,7 +182,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
   };
   const lived = parent ? livedAgainstRoadmap(parent, built.history, today) : null;
-  const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, built.events, today);
+  const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, built.events, today, state.roadmap.racePlans);
   const evidence = roadmapBrief({
     today, facts: head.facts, acceptedWeeks: head.skeleton, raceReviews,
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },

@@ -14,6 +14,19 @@ export const SYNTHETIC_WEEKLY_MINUTES = 293;
 export const SYNTHETIC_STRENGTH_MINUTES = 123;
 export const SYNTHETIC_RACE = { name: "HYROX Open (single)", date: "2027-05-08" };
 
+/** Scripted model fields for the seasonal replay fixtures. */
+export function syntheticRaceReply(body: string) {
+  const { weekly, week } = JSON.parse(body).brief.training as {
+    weekly?: { racePreparation?: { ref: string }[] }; week?: { reviewRace?: boolean };
+  };
+  if (week?.reviewRace) return { raceApplication: { defer: true, why: "Keep the familiar schedule and review at the next block." } };
+  if (!weekly?.racePreparation) return {};
+  return { racePlans: weekly.racePreparation.map(({ ref }) => ({
+    ref, expectation: "Finish time unknown.", premise: "No comparable result supplied.", pacing: "Start with familiar efforts.",
+    nutrition: "Stick to practised choices.", taper: "Keep the lighter week.",
+  })) };
+}
+
 export type SyntheticOptions = {
   /** The Sunday the export is made on. */
   asOf: string;

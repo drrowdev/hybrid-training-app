@@ -9,7 +9,7 @@ import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate } from "./r
 import { syntheticExport } from "./synthetic-athlete";
 import { applyTell, type Tell } from "./tell";
 import { writeWeekNote, type Ask } from "./week-run";
-import { racePlanning } from "./competition-review";
+import { currentRacePlans, racePlanning, racePreparation } from "./competition-review";
 import { eventsFromIntake } from "./events";
 import { proposeSeason } from "./season-proposal";
 import { parseWeeklyNote } from "./weekly-note";
@@ -65,6 +65,50 @@ describe("competition follow-through", () => {
     development: "{{race0Difference0}} after the carry; the split alone cannot establish why.",
     next: "After recovery, practise a solo carry into an easy run.", check: "Compare equal-distance repeats at the same effort." };
   const report = { raceReviews: [review], change: "Plan a controlled transition practice." };
+  const strategy = { ref: "start0", expectation: "Aim to hold an even effort in the winter pairs.", premise: "Comparable solo station times are unknown.",
+    pacing: "Start at the effort you rehearsed.", nutrition: "Use your practised drinks.", taper: "Shorten the final practice." };
+
+  it("carries a dated race-week expectation into the result and retains the lesson for the next block (DC-K4)", async () => {
+    const told = { goals: { ...intake.goals, events: [
+      { name: race.title, date: SECOND, kind: "hyrox", priority: "A", provenance: "reported" }, ...intake.goals.events,
+    ] } };
+    const initial = "2027-01-10";
+    const prepare = asking(note({ racePlans: [strategy] }));
+    const first = await week(FIRST, prepare, { shared: true, intake: told, roadmap: kept(initial, told) });
+    if (first.status !== "done") throw new Error(JSON.stringify(first));
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(parseWeeklyNote(note(), prepare.mock.calls[0]![0].prepared.payload.brief)).toHaveProperty("errors");
+    expect(first.note.summary).toContain(strategy.pacing);
+    const restored = parseRoadmapState(JSON.parse(JSON.stringify(first.roadmap)))!;
+    expect(restored.racePlans).toMatchObject([{ writtenOn: FIRST, event: SECOND, stage: "race week", expectation: strategy.expectation }]);
+    const events = eventsFromIntake(told);
+    expect(racePreparation(events, restored.racePlans!, FIRST)).toEqual([]);
+    expect(currentRacePlans(restored.racePlans, events.map((entry) => ({ ...entry, target: "Changed" })), FIRST)).toEqual([]);
+    const lesson = "The finish was less even than expected; rehearse the transition again before increasing effort.";
+    const ask = asking(note({ raceReviews: [{ ...review, lesson }] }));
+    const result = await week(SECOND, ask, { shared: true, intake: { ...told, activityResults: [race] }, roadmap: restored });
+    if (result.status !== "done") throw new Error(JSON.stringify(result));
+    const brief = ask.mock.calls[0]![0].prepared.payload.brief;
+    expect(brief?.training).toMatchObject({ weekly: { races: [{ prior: { expectation: strategy.expectation, writtenOn: FIRST } }] } });
+    expect(parseWeeklyNote(note(report), brief)).toHaveProperty("errors");
+    expect(result.note.summary).toContain(lesson);
+    expect(result.roadmap.raceReviews?.[0]?.lesson).toBe(lesson);
+    const next = racePreparation(events, [], "2027-04-01", { activityResults: [race] }, result.roadmap.raceReviews);
+    expect(next).toMatchObject([{ learning: [{ lesson, reportedFinish: race.finish }] }]);
+    expect(racePreparation(events, [], "2027-04-01", {}, result.roadmap.raceReviews)[0]).not.toHaveProperty("learning");
+  });
+
+  it("held out: excludes fitness horizons and distant starts, then rechecks only in race week", () => {
+    const event = { date: "2027-02-07", kind: "ride" as const, priority: "A" as const, distanceKm: 90 };
+    expect(racePreparation([event], [], "2027-01-09")).toEqual([]);
+    expect(racePreparation([{ ...event, goal: true }], [], FIRST)).toEqual([]);
+    const [request] = racePreparation([event], [], FIRST);
+    expect(request?.stage).toBe("prepare");
+    const plans = [{ ...strategy, key: request!.key, event: event.date, writtenOn: FIRST, stage: "prepare" as const }];
+    expect(racePreparation([event], plans, SECOND)).toEqual([]);
+    expect(racePreparation([event], plans, "2027-01-31")).toMatchObject([{ stage: "race week", previous: { writtenOn: FIRST } }]);
+    expect(racePreparation([event], plans, event.date)).toEqual([]);
+  });
   const base = syntheticExport({ asOf: SECOND });
   const raw = { ...base, garmin_activities: [...base.garmin_activities as unknown[], {
     garmin_activity_id: Number(race.activityId), sport: race.originalSport, started_at: race.startedAt, duration_s: race.recordedSeconds,
@@ -75,7 +119,9 @@ describe("competition follow-through", () => {
     const before = await writeWeekNote({ raw, state: original, ask: asking() });
     const told = { ...intake, activityResults: [race] };
     const ask = asking(note(report));
-    const result = await writeWeekNote({ raw, state: { ...original, intake: told }, ask });
+    const result = await writeWeekNote({ raw, state: { ...original, intake: told }, ask, efforts: [
+      { date: SECOND, recordedAt: `${SECOND}T12:00:00Z`, activityId: race.activityId, modality: "run", minutes: 60, rpe: 9 },
+    ] });
     if (result.status !== "done" || before.status !== "done") throw new Error(JSON.stringify(result));
     const minutes = (rows: typeof result.note.last, sport: string) => rows!.rows.find((row) => row.modality === sport)!.did;
     expect(minutes(result.note.last, "run")).toBe(minutes(before.note.last, "run") - 60);
@@ -83,7 +129,7 @@ describe("competition follow-through", () => {
     const call = ask.mock.calls[0]![0];
     expect(call.prepared.body).not.toContain(race.activityId);
     const weekly = JSON.parse(call.prepared.body).brief.training.weekly;
-    expect(weekly.races).toMatchObject([{ recorded: { countedAs: "hyrox", minutes: 60 }, nextEvent: { date: "2027-04-16", kind: "hyrox" },
+    expect(weekly.races).toMatchObject([{ statedEffort: { rpe: 9, source: "tapped" }, recorded: { countedAs: "hyrox", minutes: 60 }, nextEvent: { date: "2027-04-16", kind: "hyrox" },
       comparisons: [{ earlierMeanSeconds: 335, differenceSeconds: 60, last: { after: "Carry" } }] }]);
     expect(weekly.season).not.toHaveProperty("preparation");
     expect(result.note.summary).toContain("Run 3 was 60 seconds longer");

@@ -7,7 +7,7 @@ import { MODALITIES } from "./progression-eval";
 import type { CoachResult } from "./provider";
 import { RISE_EVIDENCE } from "./rise";
 import { hasSwimProgression, type PhaseIntent, type RoadmapCandidate } from "./roadmap-candidate";
-import { syntheticExport } from "./synthetic-athlete";
+import { syntheticExport, syntheticRaceReply } from "./synthetic-athlete";
 import { writeWeekNote, type Ask } from "./week-run";
 
 // Athletes that no part of the coach was tuned on: each is invented here with its own sports, events and weeks, and is taken through every Sunday of
@@ -56,7 +56,7 @@ const intakeOf = (scenario: Scenario): Record<string, unknown> => ({
 });
 
 const answer = (text: string): CoachResult => ({ text, inputTokens: 1, outputTokens: 1, costUsd: 0.1, requestId: null, manifest: {} as CoachResult["manifest"] });
-const asking = () => vi.fn<Ask>(async () => answer(JSON.stringify({ summary: "You did what the weeks had in them.", questions: [], suggestion: null, change: null })));
+const asking = () => vi.fn<Ask>(async (call) => answer(JSON.stringify({ summary: "You did what the weeks had in them.", questions: [], suggestion: null, change: null, ...syntheticRaceReply(call.prepared.body) })));
 
 /** The season as the athlete accepts it on `asOf`: the application's own phases, which stand for a coach that proposes nothing of its own. */
 function acceptedOn(scenario: Scenario, asOf: string): RoadmapState {
