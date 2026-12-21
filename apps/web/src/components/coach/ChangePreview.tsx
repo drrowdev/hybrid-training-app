@@ -66,6 +66,17 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
           ))}
         </details>
       )}
+      {preview.differences?.length ? (
+        <details className={styles.phaseChanges}>
+          <summary>Weekly changes</summary>
+          {preview.differences.map(({ label, lines }) => (
+            <section key={label}>
+              <h4>Week of {label}</h4>
+              <ul>{lines.map((line) => <li key={line}>{line}</li>)}</ul>
+            </section>
+          ))}
+        </details>
+      ) : null}
       {preview.blocked && (
         <div className={styles.blocked}>
           <IconWarn />

@@ -65,8 +65,8 @@ export function decisionChecks(roadmap: AcceptedRoadmap, head: Revision, history
   if (recent.some((row) => !row)) return [];
   const covered = recent.filter((row) => row !== null);
   const builds = next.filter((week) => week.kind === "build" && !week.race);
-  const priority = head.facts.events.filter((event) => event.priority !== "C" && event.kind !== "general"
-    && event.date >= next[0]!.weekStart && (!event.from || event.from <= next[0]!.weekStart)).sort((a, b) => a.date.localeCompare(b.date))[0];
+  const priorities = head.facts.events.filter((event) => event.priority !== "C" && event.kind !== "general"
+    && event.date >= next[0]!.weekStart && (!event.from || event.from <= next[0]!.weekStart));
   return MODALITIES.flatMap((modality) => {
     const until = head.facts.focusUntil?.[modality];
     const focus = until && until < next[0]!.weekStart ? undefined : head.facts.focus?.[modality];
@@ -75,7 +75,8 @@ export function decisionChecks(roadmap: AcceptedRoadmap, head: Revision, history
     const planned = covered.map((row) => row.planned.minutes[modality]);
     const logged = covered.map((row) => row.logged[modality]);
     const future = builds.map((week) => week.minutes[modality]);
-    const relevant = focus === "build" || priority && eventLegs(priority).some((leg) => leg === modality);
+    const objectives = priorities.filter((event) => eventLegs(event).some((leg) => leg === modality));
+    const relevant = focus === "build" || objectives.length > 0;
     const missed = planned.every((minutes, i) => logged[i]! < minutes && materialWeekGap(logged[i]!, minutes));
     const met = planned.every((minutes, i) => minutes > 0 && logged[i]! >= minutes);
     const flat = future.every((minutes) => minutes <= logged.at(-1)!);
@@ -87,6 +88,7 @@ export function decisionChecks(roadmap: AcceptedRoadmap, head: Revision, history
         && Math.min(effort.efforts.recent, effort.efforts.before) >= MIN_BENCHMARK_ATTEMPTS));
     if (!missed && !noExposure && !performance && !(relevant && met && flat)) return [];
     return [{ modality, from, through: covered.at(-1)!.date, planned, logged, upcomingBuildMinutes: future,
+      objectives: objectives.map(({ name, date, goal }) => ({ name, date, goal })),
       reason: noExposure ? "priority absent from upcoming builds" : missed ? "repeated shortfall" :
         reduced ? "return level persists" : performance ? "completed volume without clear benchmark improvement" : "completed work with no volume progression",
       basis: "derived from accepted weeks and training log; check intensity, skill, response and constraints before changing" }];

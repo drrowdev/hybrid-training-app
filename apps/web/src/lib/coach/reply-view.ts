@@ -12,6 +12,7 @@ import { routineLoadComparison } from "./season-state";
 
 /** What the athlete is shown of a reading, as it is kept: the lines, why it cannot be applied, the weeks, and the one figure worth stating. The weeks are drawn from their minutes when the page is. */
 export type PreviewRecord = {
+  differences?: { weekStart: string; lines: string[] }[];
   activity?: PreviewView["activity"];
   healthOnly?: true;
   title: string;
@@ -165,6 +166,7 @@ export function previewRecordOf(considered: Considered, unclear: readonly string
   const onlyHealth = considered.taken.length > 0 && considered.taken.every((tell) => tell.kind === "no-restrictions");
   return {
     ...(considered.healthOnly ? { healthOnly: true } : {}),
+    ...(considered.differences?.length ? { differences: considered.differences } : {}),
     title: considered.effect === "blocked" ? "Can't apply yet" : onlyRuns ? "Runs" : onlyNotes ? "Note" : onlyPool ? "Pool" : onlySwimming ? "Swimming" : onlyInjuries ? "Injury" : onlyHealth || considered.healthOnly ? "Health" : "Plan change",
     lines: readingLines(considered, unclear, day),
     blocked: considered.blocked,
@@ -197,6 +199,7 @@ export function previewViewOf(record: PreviewRecord, status: PreviewView["status
     changes.push({ label: `${phase[1]}–${phase[2]}`, objective, targets: parts });
   }
   return { title: record.title, lines, ...(changes.length ? { phaseChanges: changes } : {}),
+    ...(record.differences?.length ? { differences: record.differences.map((row) => ({ label: day(row.weekStart), lines: row.lines })) } : {}),
     blocked: record.blocked && dated(record.blocked), ahead: record.ahead ? aheadView([...record.ahead], day) : null,
     fact: record.fact && { ...record.fact, label: dated(record.fact.label) }, status,
     ...(record.activity ? { activity: record.activity } : {}), ...(record.build ? { build: record.build } : {}),

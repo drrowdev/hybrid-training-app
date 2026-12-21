@@ -150,6 +150,8 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.revising ? {
           revising: {
             current: input.revising.current.map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}), ...(phase.longestSwimMetres !== undefined ? { longestSwimMetres: phase.longestSwimMetres } : {}), ...(phase.protect ? { protect: phase.protect } : {}), basis: phase.basis })),
+            ...(input.acceptedWeeks ? { acceptedWeeks: input.acceptedWeeks.weeks.map(({ weekStart, kind, minutes, total, longRide }) =>
+              ({ weekStart, kind, minutes, total, longRide })) } : {}),
             ...(input.revising.lived && input.revising.lived.weeks.length > 0 ? { lived: livedForBrief(input.revising.lived) } : {}),
             ...(input.revising.because?.athleteSaid ? { athleteSaid: input.revising.because.athleteSaid } : {}),
             ...(input.revising.because?.coachSuggested ? { coachSuggested: input.revising.because.coachSuggested } : {}),

@@ -1,14 +1,15 @@
 import { headOf, overwritePhases, phasesFrom, type Because } from "./accepted-roadmap";
-import { athleteSkeleton, roadmapFactsOf } from "./athlete-skeleton";
+import { athleteSkeleton, correctedPlanningFacts, roadmapFactsOf } from "./athlete-skeleton";
 import { assembleCoachContext } from "./context";
 import type { CoachState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
 import { intakeToLedger, isExternallyProgrammed } from "./intake";
-import { racePlanning, RACE_PLANNING } from "./competition-review";
+import { bindRaceFocus, racePlanning, RACE_PHASE, RACE_PLANNING } from "./competition-review";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
+import { RESOLVE_PLAN, withPrescription, type PlanRepair } from "./prescription-review";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { demandChanged, eventIdOf, eventsFromIntake } from "./events";
 import { readDoses, type EventDose, type RoadmapCandidate } from "./roadmap-candidate";
@@ -38,7 +39,7 @@ export type Redrawn =
  * every event that is still there, on whatever day it now is, whatever it writes of it now, and is the coach's to say only for an event that is new; nothing is kept for an event that is no longer there. What the
  * coach wrote is read only if it is whole in shape: anything else is an answer that could not be read. Nothing is kept here and nothing changes: the season it draws is the athlete's to accept.
  */
-export async function redrawSeason(input: { raw: Record<string, unknown>; state: CoachState; told: Record<string, unknown>; said: string; ask: Ask; conversation?: Conversation | null }): Promise<Redrawn> {
+export async function redrawSeason(input: { raw: Record<string, unknown>; state: CoachState; told: Record<string, unknown>; said: string; ask: Ask; conversation?: Conversation | null; repair?: PlanRepair }): Promise<Redrawn> {
   const { raw, state, told, ask } = input;
   // The athlete chose whether the model is sent their training data.
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
@@ -57,7 +58,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     if (error instanceof Error && /no reported event|needs a race/.test(error.message)) return { status: "stopped", reason: "no_event" };
     throw error;
   }
-  const facts = season.facts(roadmapFactsOf(built, { externalRuns }));
+  const facts = correctedPlanningFacts(season.facts(roadmapFactsOf(built, { externalRuns })), raw, told);
   const racing = facts.events.filter((event) => event.priority !== "C");
   const lastEvent = racing.map((event) => event.date).sort().at(-1);
   if (!lastEvent) return { status: "stopped", reason: "no_event" };
@@ -92,18 +93,18 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: built.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
-    brief: roadmapBrief({
+    brief: withPrescription(roadmapBrief({
       today, facts, raceReviews, ...(!season.fresh ? { acceptedWeeks: head.skeleton } : {}),
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses,
       revising: { current, lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}) },
-    }),
+    }), input.repair),
   }, { granted: true, garmin: true });
 
   let result: CoachResult;
   try {
-    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}${raceReviews.length ? ` ${RACE_PLANNING}` : ""}`, prepared, day: today });
+    result = await ask({ system: input.repair ? `${ROADMAP_SYSTEM}\n${RESOLVE_PLAN}` : ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: season.start, to: lastEvent })} ${season.fresh ? "Write all phases of the new season. The previous season is history only." : PROPOSAL_TASK_ADDENDUM}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
@@ -112,7 +113,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
   if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
   // A well-shaped answer is not always a season: what cannot be read as phases is an answer that was not read, and is paid for as one.
   const phases = phasesOf(read.candidate.phases);
-  if (!phases) return { status: "failed", code: "not_read", costUsd };
+  if (!phases || !bindRaceFocus(phases, raceReviews)) return { status: "failed", code: "not_read", costUsd };
   // No phase written is the season's phases standing as they are for the events as they now are. A season the coach never drew has no phases to stand in for, so what it writes is the whole of it.
   let written: ReturnType<typeof overwritePhases>;
   try {

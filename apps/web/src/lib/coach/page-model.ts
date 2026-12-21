@@ -251,7 +251,7 @@ function swimProposalItem(proposal: StoredSwimProposal, basis: string | null, la
 function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[]): ThreadItem | null {
   if (proposal.status === "approved") return { kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) };
   if (proposal.status === "rejected") return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) };
-  return { kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, canRetryProposal(proposal, siblings)) };
+  return { kind: "preview", id: proposal.id, preview: savedPreview(proposal.preview, !proposal.needsRefresh && proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, canRetryProposal(proposal, siblings)) };
 }
 
 /** What a workout is shown as: the card to look at and save, what was saved or declined, or in a line that it can no longer be saved. One that a newer card replaced is not shown. */
@@ -285,7 +285,8 @@ export function conversationGroups(conversation: Conversation, basis: string | n
     const proposal = conversation.proposals.find((entry) => entry.statementId === reply.id);
     // What the coach answered stands between what came of the words and the words: it is the reply to them, and the change it suggests is the card above it.
     const answer = (conversation.says ?? []).filter((entry) => entry.statementId === reply.id).flatMap((entry): ThreadItem[] => [
-      { kind: "notice", id: `says-${entry.id}`, tone: "plain", text: withDays(entry.text, labels.day), coach: true },
+      { kind: "notice", id: `says-${entry.id}`, tone: "plain", text: withDays(entry.text, labels.day), coach: true,
+        ...(entry.sections ? { sections: entry.sections.map((part) => ({ ...part, text: withDays(part.text, labels.day) })) } : {}) },
       ...(entry.unmatched && entry.unmatched.length > 0 ? [{ kind: "notice" as const, id: `says-unmatched-${entry.id}`, tone: "plain" as const, text: noRecordOf(entry.unmatched), coach: true as const }] : []),
     ]);
     const group = (came: ThreadItem[]) => ({ at: reply.recordedAt, items: [...came, ...answer, said] });

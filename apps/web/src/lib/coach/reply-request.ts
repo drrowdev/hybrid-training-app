@@ -18,6 +18,8 @@ import { previewRecordOf, readingLines, tellLines, withDays, type PreviewRecord 
 import { FORM_KINDS, isNoteTell, MAX_FORM_CHANGES, NOTE_MAX, WEEKLY_HOURS_RANGE, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
 import { proposeSeason, reviseFromProposal, stateWith } from "./season-proposal";
+import { scheduleKey } from "./prescription-review";
+import { resultsOf } from "./activity-result";
 import { sharedSeedCatalog } from "./seed-catalog";
 import type { SwimWriter } from "./swim-writer";
 import { COACH_SWIM_WRITER } from "./swim-block";
@@ -38,7 +40,7 @@ import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS } from "./write-not
 import { MIN_REVIEW_MS } from "./revision-review";
 import type { DayLabel } from "@/components/coach/coach-view";
 import type { Ask } from "./week-run";
-import { athleteSkeleton } from "./athlete-skeleton";
+import { athleteSkeleton, correctedPlanningFacts } from "./athlete-skeleton";
 import { maxWeeklyMinutesFromIntake } from "./events";
 import { baselineFrom } from "./progression-skeleton";
 import { PHASE_LABEL, trainingTime } from "@/components/coach/coach-view";
@@ -298,10 +300,10 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         if (result.status === "stopped") return reply(200, "stopped", { reason: result.reason });
         return reply(200, "failed", { code: result.status === "failed" ? result.code : "not_read" });
       }
-      const { text, question, evidence, unmatched } = result.assessment;
+      const { text, sections, question, evidence, unmatched } = result.assessment;
       const followUp = question ? { ...read.followUp, asked: [question], assessment: request } : read.followUp;
       const { statementId } = await billing.keep({ text: said, ...answers, quote, reading: "words", says: text,
-        followUp, evidence, saysUnmatched: unmatched, costUsd: owed });
+        followUp, sections, evidence, saysUnmatched: unmatched, costUsd: owed });
       owed = 0;
       if ("proposal" in result && result.proposal) {
         // Chat-originated season proposals belong to the request, not the most recent weekly note.
@@ -733,7 +735,7 @@ async function applySwim(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: 
  * Applies a change to the season the coach proposed in a note. It is worked out again from the season as it stands, with no model and no read of the athlete's export, by the same working that
  * made the preview, and it is kept only if the season and what the athlete had told the coach are as they were when it was proposed: otherwise it is stale and nothing is kept.
  */
-async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?: string }, proposal: StoredSeasonProposal): Promise<ReplyRequest> {
+async function applySeason(deps: ApplyDeps, proposal: StoredSeasonProposal): Promise<ReplyRequest> {
   // A change the checks refused when it was proposed is shown and never applied.
   if (proposal.preview.blocked !== null) return reply(200, "blocked", { reason: proposal.preview.blocked });
   if (proposal.status !== "pending") return reply(200, "decided", { status: proposal.status });
@@ -746,8 +748,16 @@ async function applySeason(deps: Pick<ReplyDeps, "store" | "replies"> & { today?
   if (deps.today && addDaysToYmd(headOf(state.roadmap.roadmap).facts.start, 6) <= deps.today) return stale();
 
   // The day it was proposed, and not today: what is kept is what was shown.
-  const revised = reviseFromProposal(state.roadmap, proposal, proposal.createdAt.slice(0, 10));
+  if (!proposal.scheduleKey) return stale();
+  let facts = headOf(state.roadmap.roadmap).facts;
+  if (resultsOf(state.intake).some((result) => result.date < facts.start)) {
+    const exported = await deps.readExport();
+    if (!exported.ok) return reply(503, "failed", { code: "export" });
+    facts = correctedPlanningFacts(facts, exported.payload, state.intake);
+  }
+  const revised = reviseFromProposal(state.roadmap, proposal, proposal.createdAt.slice(0, 10), facts);
   if (!revised.committed) return revised.reason === "stale" ? stale() : reply(200, "blocked", { reason: NOT_HELD });
+  if (scheduleKey(headOf(revised.roadmap)) !== proposal.scheduleKey) return stale();
   const next = stateWith(state.roadmap, revised.roadmap, proposal.candidate);
   const kept = await deps.replies.keepTold({ proposalId: proposal.id, intake: state.intake, roadmap: next, expectedUpdatedAt: state.updatedAt });
   // A write that lost to another one is not decided here: the other may be this same proposal applied from another tab.

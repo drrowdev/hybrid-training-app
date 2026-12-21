@@ -3,6 +3,7 @@ import { addDaysToYmd } from "../dates";
 import { resultEvidence, resultsOf, type ActivityResult } from "./activity-result";
 import { eventBrief, eventLegs, type TrainingEvent } from "./events";
 import type { Figure } from "./figure";
+import type { PhaseIntent } from "./roadmap-candidate";
 import { stableId } from "./roadmap-candidate";
 import { EVENT_SOON_DAYS } from "./week-read";
 import { performanceDecision, RACE_FORMAT, type PerformanceContext } from "./performance";
@@ -185,15 +186,18 @@ export function racePlanning(reviews: readonly RaceReview[] | undefined, intake:
   const current = reviewedWithAnswers(applicableReviews(reviews, intake, events, today), performance);
   const valid = currentRacePlans(plans, events, today);
   const pending = racesToReview(intake, events, addDaysToYmd(today, -EVENT_SOON_DAYS), today, reviews, valid);
+  const sources = new Map(resultsOf(intake).map((result) => [sourceOf(result), result]));
   return [...current.map(({ source, date, title, goal, strength, development, next, check, lesson, decision }) => {
     const context = performance?.find((entry) => entry.ref === source);
-    return { date, title, goal, strength, decision, answer: context?.answer,
+    const result = sources.get(source);
+    return { date, title, goal, strength, decision, answer: context?.answer, source,
+      ...(result ? { comparisons: splitComparisons(resultEvidence(result).splits) } : {}),
       ...(!context?.answer && decision !== "dismiss" ? { development, lesson, ...(decision === "act" ? { next, check } : {}) } : {}),
       basis: "prior coach assessment; verify against activity_result" };
   }),
   ...pending.map(({ source, date, title, nextEvent, comparisons, prior }) => {
     const context = performance?.find((entry) => entry.ref === source);
-    return { date, title, nextEvent, comparisons, prior, answer: context?.answer,
+    return { source, date, title, nextEvent, comparisons, prior, answer: context?.answer,
       decision: context?.answer?.decision ?? (context?.question ? "ask" : undefined), basis: "new reported race; assess activity_result before planning" };
   }),
   ...valid.filter((plan) => plan.event > today).map(({ event, writtenOn, pacing, nutrition, taper }) =>
@@ -201,6 +205,28 @@ export function racePlanning(reviews: readonly RaceReview[] | undefined, intake:
 }
 export type RacePlanning = ReturnType<typeof racePlanning>;
 
+/** A later answer or corrected recording supersedes a previously accepted focus. */
+export function phaseRaceFocus(phase: PhaseIntent | undefined, intake: Record<string, unknown>, performance?: readonly PerformanceContext[]) {
+  const focus = phase?.raceFocus;
+  if (!focus || !resultsOf(intake).some((result) => result.competition && sourceOf(result) === focus.source)) return undefined;
+  const answer = performance?.find((entry) => entry.ref === focus.source)?.answer;
+  return answer?.decision !== "dismiss" && answer?.quote === focus.quote ? focus : undefined;
+}
+
+export function bindRaceFocus(phases: PhaseIntent[], reviews: RacePlanning): boolean {
+  for (const phase of phases) {
+    const focus = phase.raceFocus;
+    if (focus === undefined) continue;
+    if (!focus || typeof focus.why !== "string" || !focus.why.trim() || focus.why.length > 300) return false;
+    const race = reviews.find((entry) => "source" in entry && entry.source === focus.source);
+    if (!race || !("decision" in race) || (race.decision !== "act" && !(race.decision === "monitor" && race.answer))) return false;
+    phase.raceFocus = { source: focus.source, why: focus.why, ...(race.answer ? { quote: race.answer.quote } : {}) };
+  }
+  return true;
+}
+
+export const RACE_PHASE = "When an athlete explanation supports specific practice in a phase, include raceFocus:{source,why} on that phase from raceReviews. Explain in why how the evidence warrants practice, especially if moving from monitor to act. Never promote an unanswered or dismissed finding. Do not imply a change unless the phase includes it.";
+
 export const RACE_TASK = `${RACE_FORMAT} Debrief each weekly.races result first. Return raceReviews:[{ref,strength,development,decision}], one per race. Name the event, what held up and what the evidence does or does not explain for nextEvent. If splits exist, cite a Split or Difference key using {{key}} in strength or development. A team result or rank alone is not an individual weakness. Compare only known targets. Follow disposition when supplied. Choose ask (add question, not in questions, only if not asked before), monitor (observe ordinary sessions), dismiss (no intervention), or act (only then add next and check: supported training and a measurable outcome). No workout, suggestion or change for an unresolved finding. Keep within the weekly question limit, prioritising health. Do not repeat the debrief in summary.`;
 
-export const RACE_PLANNING = `${RACE_FORMAT} Use raceReviews as hypotheses. Athlete answers supersede earlier interpretations. For ask, monitor, dismiss or an unassessed result, do not add corrective work or tests. Only translate supported act decisions into training, respecting recovery and external programming. Never add race splits as extra sessions.`;
+export const RACE_PLANNING = `${RACE_FORMAT} Use raceReviews as hypotheses. Athlete answers supersede earlier interpretations. Do not prescribe tests for unresolved findings. Only translate supported act decisions into training, respecting recovery and external programming. Never add race splits as extra sessions.`;

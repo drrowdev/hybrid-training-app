@@ -9,6 +9,12 @@ const run = (id: string, asOf: string, over: Partial<StoredNote> = {}): CoachRun
 const reply = (id: string, recordedAt: string, text: string, over: Partial<StoredReply> = {}): StoredReply => ({ id, recordedAt, text, noteId: null, questionId: null, quote: null, ...over });
 
 describe("the figures a note states that the record did not give", () => {
+  it("keeps calculated split differences but not the coach's earlier suggestions", () => {
+    const evidence = withoutCoachsWords(JSON.stringify({ brief: { training: { roadmap: {
+      raceReviews: [{ comparisons: [{ earlierMeanSeconds: 318, differenceSeconds: 67 }], next: "Add 987 minutes." }],
+    } } } }));
+    expect(numbersNotGiven({ summary: "67 seconds longer. Try 987 minutes.", questions: [], suggestion: null }, evidence)).toEqual(["987"]);
+  });
   const body = JSON.stringify({ brief: { training: { weekly: { conversation: { yourEarlierNotes: [{ writtenOn: "2027-01-24", asked: [{ question: "Is 300 minutes too much?", theyAnswered: [{ on: "2027-01-25", text: "I can do 275." }] }], suggested: "Cut to 190.", proposed: "Ease to 210." }], theyWrote: [{ on: "2027-01-26", text: "Away for 3 days." }] } } } } });
 
   it("are looked for without what the coach wrote before, and with what the athlete wrote", () => {

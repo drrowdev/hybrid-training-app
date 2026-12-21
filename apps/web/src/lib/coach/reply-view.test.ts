@@ -148,6 +148,8 @@ describe("what a reading shows", () => {
       { tone: "ok", text: "2026-12-28 to 2027-01-24 — swimming: 90 min." },
       { tone: "warn", text: "26 Apr: cycling 125 min, 150% above the larger of the two weeks before (50); the 15% guideline is a convention with no source." },
       { tone: "warn", text: "11 Jan: 365 min is 1.40 times the mean of the four weeks before (261); the 1.3 guideline reads the four weeks before it, more strictly than the team-sport studies it comes from, which put the week in the four." },
+      { tone: "warn", text: "deload is 5.25 h against 6.1 h before it, only 14% lighter; the 15% guideline is a convention with no source." },
+      { tone: "warn", text: "First week 200 min against the last weeks 320 min a week (63%). The 70% guideline is a convention with no source." },
       { tone: "warn", text: "2027-01-01: this conflicts with your session limit." },
       { tone: "ask", text: "Can you swim on 2027-01-02?" },
     ] }, "open", day);

@@ -18,6 +18,7 @@ export const ROLES: readonly SkeletonKind[] = ["build", "deload", "taper", "reco
  * proposal. How a week gets there, and what the athlete's own limits allow of it, is for code to work out and say.
  */
 export type PhaseIntent = {
+  raceFocus?: { source: string; why: string; quote?: string };
   id: string;
   role: SkeletonKind;
   /** A Monday. */
@@ -189,6 +190,9 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted
     if (!ROLES.includes(phase.role)) errors.push(`${at} has no role of ${ROLES.join(", ")}.`);
     if (!BASES.includes(phase.basis)) errors.push(`${at} does not say where its numbers come from (${BASES.join(", ")}).`);
     if (typeof phase.objective !== "string" || phase.objective.trim() === "") errors.push(`${at} does not say what it is for.`);
+    if (phase.raceFocus !== undefined && (!phase.raceFocus || typeof phase.raceFocus.source !== "string" ||
+      typeof phase.raceFocus.why !== "string" || !phase.raceFocus.why.trim() || phase.raceFocus.why.length > 300 ||
+      (phase.raceFocus.quote !== undefined && typeof phase.raceFocus.quote !== "string"))) errors.push(`${at} has no valid race focus.`);
     if (!isDate(phase.from) || !isDate(phase.until)) { errors.push(`${at} has no dates as YYYY-MM-DD.`); return; }
     if (phase.until < phase.from) errors.push(`${at} ends before it starts.`);
     if (weekday(phase.from) !== 1) errors.push(`${at} does not start on a Monday.`);
@@ -263,7 +267,8 @@ export function readDoses(doses: unknown, facts: RoadmapFacts): { doses: EventDo
  * for and what the week became are both kept. Pure and deterministic; assumes `checkCandidate` passes. `accepted` is the weeks the athlete was shown and kept for the
  * same dates: a week is never put above what it was, whatever they have done since, since doing more than the plan is no approval to plan more.
  */
-export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise?: RisePolicy, accepted?: ReadonlyMap<string, SkeletonWeek>): { skeleton: Skeleton; reconciled: Reconciliation[] } {
+export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFacts, rise?: RisePolicy, accepted?: ReadonlyMap<string, SkeletonWeek>,
+  revision?: { weeks: ReadonlyMap<string, SkeletonWeek>; phases: readonly PhaseIntent[]; reconciled: readonly Reconciliation[] }): { skeleton: Skeleton; reconciled: Reconciliation[] } {
   const races = racedDates(facts.events);
   const raced = racedEvents(facts.events).map((event) => event.date);
   const lastRace = races.at(-1)!;
@@ -290,17 +295,32 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
   const ceilingOf = (key: keyof ModalityMinutes, weekStart: string): number | undefined => stanceCeiling(key, weekStart, facts, held[key], started[key]);
 
   for (const phase of candidate.phases) {
+    const previous = revision?.phases.find((entry) => entry.from === phase.from && entry.until === phase.until && entry.role === phase.role);
+    // Wording and swim distance edits do not change the accepted minutes.
+    const keep = previous && previous.longRide === phase.longRide &&
+      MODALITIES.every((key) => external.has(key) || (previous.targets[key] === phase.targets[key]
+        && !!previous.protect?.includes(key) === !!phase.protect?.includes(key)));
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
     const from = { ...level };
     const target: ModalityMinutes = { ...level, ...Object.fromEntries(Object.entries(phase.targets).filter(([key]) => !external.has(key as keyof ModalityMinutes)).map(([key, value]) => [key, round5(value)])) } as ModalityMinutes;
     target.mobility = Math.min(target.mobility, classRoom);
     inPhase.forEach((weekStart, step) => {
-      const note = (key: keyof ModalityMinutes, wanted: number, used: number, because: Reconciliation["because"]) => { if (Math.abs(wanted - used) >= 10) reconciled.push({ weekStart, modality: key, proposed: wanted, used, because }); };
+      const original = revision?.weeks.get(weekStart);
+      const race = raced.some((date) => date >= weekStart && date <= addDaysISO(weekStart, 6));
+      if (revision && keep && original) {
+        weeks.push({ ...original, race, minutes: { ...original.minutes } });
+        reconciled.push(...revision.reconciled.filter((entry) => entry.weekStart === weekStart));
+        level = { ...original.minutes };
+        previousLong = original.longRide;
+        sequence.push(level);
+        return;
+      }
+      const note = (key: keyof ModalityMinutes, wanted: number, used: number, because: Reconciliation["because"]) => { if (Math.abs(wanted - used) >= 10 || (wanted > 0 && used === 0 && because === "weekly time")) reconciled.push({ weekStart, modality: key, proposed: wanted, used, because }); };
       // Each week of a phase is a step of the way from where the athlete was to where the phase ends, up or down.
       const proposed = zero();
       for (const key of MODALITIES) {
         const stepped = round5(from[key] + ((target[key] - from[key]) * (step + 1)) / inPhase.length);
-        proposed[key] = stepped;
+        proposed[key] = external.has(key) && original ? original.minutes[key] : stepped;
         const ceiling = ceilingOf(key, weekStart);
         if (ceiling !== undefined && proposed[key] > ceiling) { note(key, proposed[key], ceiling, "your focus"); proposed[key] = ceiling; }
         const kept = accepted?.get(weekStart)?.minutes[key];
@@ -313,7 +333,9 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       const minutes = { ...ramped };
       for (const key of heldKeys) minutes[key] = Math.max(minutes[key], held[key]);
       // The week is no bigger than the time they have; what is not held gives way, what the phase protects last.
-      const fitted = fitTo(minutes, held, phase.protect ?? [], Math.min(cap, total(ramped)));
+      const floors = { ...held };
+      if (original) for (const key of external) floors[key] = minutes[key];
+      const fitted = fitTo(minutes, floors, phase.protect ?? [], Math.min(cap, total(ramped)));
       for (const key of MODALITIES) minutes[key] = fitted[key];
       for (const key of MODALITIES) if (minutes[key] < Math.max(ramped[key], held[key])) note(key, Math.max(ramped[key], held[key]), minutes[key], total(ramped) > cap ? "weekly time" : "held");
       let longRide: number | undefined;
@@ -325,7 +347,6 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
         if (longRide < wanted - 9) reconciled.push({ weekStart, modality: "bike", proposed: wanted, used: longRide, of: "long ride", because: keptRide !== undefined && longRide === keptRide && keptRide < Math.min(limit, longRideRoom(minutes.bike, facts.longRideShare)) ? "accepted plan" : wanted > limit ? "session limit" : "riding share" });
         previousLong = longRide;
       }
-      const race = raced.some((date) => date >= weekStart && date <= addDaysISO(weekStart, 6));
       weeks.push({ weekStart, kind: phase.role, race, phase: 0, minutes, total: total(minutes), effort: total(minutes), ...(longRide !== undefined ? { longRide } : {}) });
       sequence.push(minutes);
       level = minutes;

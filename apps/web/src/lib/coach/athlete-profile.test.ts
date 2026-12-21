@@ -69,5 +69,10 @@ describe("revisable athlete evidence", () => {
     expect(check(60, 3)).toMatchObject([{ reason: "completed volume without clear benchmark improvement" }]);
     expect(check(60, 1)).toEqual([]);
     expect(next.skeleton.weeks[0]!.minutes.bike).toBe(90);
+    next.skeleton.weeks[0]!.minutes.bike = 0;
+    next.facts.events = [{ kind: "run", date: date(8), priority: "A" }, { kind: "ride", date: date(17), priority: "B" }];
+    expect(check(60, 1)).toMatchObject([{ reason: "priority absent from upcoming builds", objectives: [{ date: date(17) }] }]);
+    next.facts.events = [{ kind: "run", date: date(8), priority: "A" }];
+    expect(check(60, 1)).toHaveLength(0);
   });
 });

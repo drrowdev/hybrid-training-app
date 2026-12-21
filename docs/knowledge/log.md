@@ -7132,3 +7132,7 @@ Competition reviews can ask, monitor or dismiss without inventing a training int
 ## [2026-12-21] change | Reassess an accepted plan from chat
 
 An explicit assessment request can reach the planner without a goal edit. Season and block assessments use the plan tier; workout and sport assessments use the routine tier. The existing monthly cap applies. The Coach can explain why to keep the plan, ask for context or propose a checked revision for approval (ADR 0096, DC-K4). Scripted transport tests assess routing and persistence, not live model judgment.
+
+## [2026-12-21] change | Preserve accepted weeks and verify the final prescription
+
+Revisions carry forward unaffected weeks, refresh reconciled corrections, and expose dated differences before approval. A new material conflict can return once to the writer, with unresolved trade-offs visible. Accepted race practice links to a session component or a deferral. Assessments distinguish strengths, priorities and trade-offs. Offline validation covers historical planning-rule changes, a constrained week, changed explanations, multiple objectives and stale previews. No production data or live model traffic was used for the automated cases (ADR 0096, DC-K4, DC-P4).

@@ -41,6 +41,8 @@ export type ProposalStatus = "pending" | "approved" | "rejected" | "stale" | "su
 
 /** A change to the season the coach proposed in a note, as it is kept: what it said, its reasons and weeks, and the proposal itself for applying. */
 export type StoredSeasonProposal = {
+  scheduleKey?: string;
+  needsRefresh?: true;
   id: string; createdAt: string; status: ProposalStatus; basis: string; noteId: string; suggestion: string; because: Because; candidate: RoadmapCandidate; preview: PreviewRecord;
   replaces?: string;
 };
@@ -118,7 +120,7 @@ const WEEK_WRITE_TOPIC = "week-scheduling";
 
 export type StoredNothing = { id: string; statementId: string; recordedAt: string; lines: PreviewRecord["lines"] };
 /** What the coach said back to the athlete's words, in its own voice. */
-export type StoredSays = { id: string; statementId: string; recordedAt: string; text: string; evidence?: Evidence[]; /** The numbers in it that are nowhere in what the coach was given. */ unmatched?: string[] };
+export type StoredSays = { id: string; statementId: string; recordedAt: string; text: string; sections?: { label: string; text: string }[]; evidence?: Evidence[]; /** The numbers in it that are nowhere in what the coach was given. */ unmatched?: string[] };
 /** What the athlete said a little while ago and what the coach asked them and answered after it. */
 export type StoredEarlier = { said: string; at: string; asked: string[]; answered?: string };
 
@@ -182,6 +184,7 @@ export type KeptReply = {
   form?: true;
   /** What the coach answered, when they asked it something. */
   says?: string;
+  sections?: StoredSays["sections"];
   evidence?: Evidence[];
   /** The numbers in that answer that are nowhere in what the coach was given, as `numbersNotGiven` lists them. */
   saysUnmatched?: string[];
@@ -221,7 +224,11 @@ function previewOf(value: unknown): PreviewRecord | null {
   const fact = isRow(value["fact"]) && typeof value["fact"]["label"] === "string" && typeof value["fact"]["value"] === "string" ? { label: value["fact"]["label"], value: value["fact"]["value"] } : null;
   const build = value["build"];
   const phases = Array.isArray(value["phases"]) ? value["phases"].flatMap((phase) => isRow(phase) && typeof phase["label"] === "string" && typeof phase["objective"] === "string" ? [{ label: phase["label"], objective: phase["objective"] }] : []) : [];
+  const differences = Array.isArray(value.differences) ? value.differences.flatMap((entry) =>
+    isRow(entry) && typeof entry.weekStart === "string" && Array.isArray(entry.lines) && entry.lines.every((line) => typeof line === "string")
+      ? [{ weekStart: entry.weekStart, lines: entry.lines }] : []) : [];
   return { title: value["title"], lines: linesOf(value["lines"]), blocked: text(value["blocked"]), ahead: ahead.length > 0 ? ahead : null, fact,
+    ...(differences.length ? { differences } : {}),
     ...(value["healthOnly"] === true ? { healthOnly: true } : {}),
     ...(isRow(build) && (build["weeklyHours"] === null || typeof build["weeklyHours"] === "number") ? { build: { weeklyHours: build["weeklyHours"], ...(typeof build["weeks"] === "number" ? { weeks: build["weeks"] } : {}) } } : {}),
     ...(phases.length > 0 ? { phases } : {}),
@@ -279,6 +286,8 @@ export function parseSeasonProposal(row: unknown): StoredSeasonProposal | null {
   const replaces = text(item["replaces"]);
   return {
     id: row["id"], createdAt: row["created_at"], status: row["status"] as ProposalStatus, basis: row["basis"], noteId: item["noteId"], suggestion,
+    ...(typeof item.scheduleKey === "string" ? { scheduleKey: item.scheduleKey } :
+      row.status === "pending" && !preview.blocked ? { needsRefresh: true as const } : {}),
     because: becauseOf(item["because"]), candidate: item["candidate"] as unknown as RoadmapCandidate, preview, ...(replaces ? { replaces } : {}),
   };
 }
@@ -613,7 +622,11 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         const said = text(row["data"]["text"]);
         const unmatched = Array.isArray(row["data"]["unmatched"]) ? row["data"]["unmatched"].filter((entry): entry is string => typeof entry === "string") : [];
         const evidence = storedEvidence.safeParse(row.data.evidence);
-        return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said, ...(evidence.success ? { evidence: evidence.data } : {}), ...(unmatched.length > 0 ? { unmatched } : {}) }] : [];
+        const sections = Array.isArray(row.data.sections) ? row.data.sections.flatMap((entry) =>
+          isRow(entry) && typeof entry.label === "string" && typeof entry.text === "string" ? [{ label: entry.label, text: entry.text }] : []) : [];
+        return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said,
+          ...(sections.map((part) => part.text).join("\n\n") === said ? { sections } : {}),
+          ...(evidence.success ? { evidence: evidence.data } : {}), ...(unmatched.length > 0 ? { unmatched } : {}) }] : [];
       });
     },
 
@@ -652,7 +665,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
     },
 
     async keepSeason({ noteId, proposal, costUsd, replaces }) {
-      const items = [{ kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview, ...(replaces ? { replaces } : {}) }];
+      const items = [{ kind: "season", noteId, suggestion: proposal.suggestion, because: proposal.because, candidate: proposal.candidate, preview: proposal.preview, ...(proposal.scheduleKey ? { scheduleKey: proposal.scheduleKey } : {}), ...(replaces ? { replaces } : {}) }];
       if (JSON.stringify(items).length > MAX_SEASON_BYTES) return fail("proposal");
       // What the coach proposed before and the athlete has not answered is replaced by this.
       const open = await this.seasonProposals("1970-01-01T00:00:00Z", 50, ["pending"]);
@@ -909,7 +922,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : Object.keys(followUp).length ? { followUp } : {}) }, statementId);
       if (said.error) return fail("conversation");
       if (reply.says) {
-        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says, ...(reply.evidence ? { evidence: reply.evidence } : {}), ...(reply.saysUnmatched && reply.saysUnmatched.length > 0 ? { unmatched: reply.saysUnmatched } : {}) });
+        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says, ...(reply.sections ? { sections: reply.sections } : {}), ...(reply.evidence ? { evidence: reply.evidence } : {}), ...(reply.saysUnmatched && reply.saysUnmatched.length > 0 ? { unmatched: reply.saysUnmatched } : {}) });
         if (answered.error) return fail("conversation");
       }
       let proposalId: string | null = null;

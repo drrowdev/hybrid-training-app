@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { AheadWeekInput } from "@/components/coach/coach-view";
 import { headOf, patchRoadmap, reviseRoadmap, type Revision } from "./accepted-roadmap";
-import { athleteSkeleton, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
+import { athleteSkeleton, correctedPlanningFacts, roadmapChangeOf, roadmapFactsOf } from "./athlete-skeleton";
 import { noteWritable } from "./note-start";
 import { assembleCoachContext } from "./context";
 import type { CoachState, RoadmapState } from "./coach-state";
@@ -23,6 +23,7 @@ import type { AssessmentInput } from "./assessment";
 import { numbersNotGiven } from "./weekly-note";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
+import { prescriptionReview, prescriptionWarnings, scheduleKey, weeklyDifferences, type PlanRepair } from "./prescription-review";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
 import { redrawSeason, type Redraw } from "./season-redraw";
 import { CHECK_REASON, riseWarnings, seasonContext, scopeLine, stateWith } from "./season-state";
@@ -105,6 +106,7 @@ function canonical(value: unknown): string {
 export const basisOf = (headId: string, intake: Row): string => `${headId}:${createHash("sha256").update(canonical(intake)).digest("hex").slice(0, 32)}`;
 
 export type Considered = {
+  differences?: ReturnType<typeof weeklyDifferences>;
   healthOnly?: true;
   basis: string;
   taken: Tell[];
@@ -158,9 +160,6 @@ function labelled(tell: Tell, events: readonly Pick<TrainingEvent, "date" | "nam
   const own = events.find((event) => event.date === tell.date)?.name?.trim();
   return own ? { ...rest, label: own } : rest;
 }
-
-/** What the weeks of `now` are, by modality, from `from` on. */
-const weeksDigest = (now: Revision, from: string): string => stableId(now.skeleton.weeks.filter((week) => week.weekStart >= from).map((week) => [week.weekStart, week.kind, MODALITIES.map((key) => week.minutes[key])]));
 
 const minutesOf = (minutes: Record<string, number>): Record<string, number> => Object.fromEntries(MODALITIES.filter((key) => minutes[key]! > 0).map((key) => [key, minutes[key]!]));
 
@@ -269,7 +268,8 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
     const now = headOf(patched.roadmap);
     // A revision that moves no week, such as an event's new name, has no weeks to show.
     const moved = weekChanges(head.skeleton, now.skeleton, after.start);
-    return { ...intakeOnly, effect: "revision", warnings: [...warnings, ...riseWarnings(now, { before: head, until: addDaysToYmd(now.facts.start, NOTE_WEEKS * 7) })], revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
+    return { ...intakeOnly, effect: "revision", differences: weeklyDifferences(head, now, moved),
+      warnings: [...warnings, ...riseWarnings(now, { before: head, until: addDaysToYmd(now.facts.start, NOTE_WEEKS * 7) }), ...prescriptionWarnings(prescriptionReview(head, now))], revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
   }
   if (patched.reason === "unchanged") return intakeOnly;
   if (patched.reason !== "needs-candidate") return blocked(NOT_HELD, warnings);
@@ -281,7 +281,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   let drawn: ReturnType<typeof reviseRoadmap>;
   try {
     const ref = changedDemand ? [redraw.candidate.phases, change.facts.events] : redraw.candidate.phases;
-    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: season.facts(change.facts), id: `${change.id}-${stableId(ref)}`, candidate: redraw.candidate, because: redraw.because });
+    drawn = reviseRoadmap(roadmap.roadmap, { ...change, facts: correctedPlanningFacts(season.facts(change.facts), raw, told), id: `${change.id}-${stableId(ref)}`, candidate: redraw.candidate, because: redraw.because });
   } catch {
     return blocked(REDRAW_FAILED, warnings);
   }
@@ -292,9 +292,11 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   // it would be, and not against the weeks code builds, which are not the weeks the athlete would have.
   const moved = weekChanges(head.skeleton, now.skeleton, head.facts.start);
   const shown = moved[0]?.weekStart ?? after.start;
+  const differences = weeklyDifferences(head, now, moved);
   return {
-    ...intakeOnly, effect: "revision", warnings: [...(season.fresh ? [] : warningsOf(compareSkeletons(head.skeleton, now.skeleton))), ...riseWarnings(now, { before: head, until: addDaysToYmd(now.facts.start, NOTE_WEEKS * 7) }), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw)], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
-    reasons: redraw.candidate.tradeoffs ?? [], scope: scopeLine(head, now), digest: weeksDigest(now, shown),
+    ...intakeOnly, effect: "revision", differences,
+    warnings: [...(season.fresh ? [] : warningsOf(compareSkeletons(head.skeleton, now.skeleton))), ...riseWarnings(now, { before: head, until: addDaysToYmd(now.facts.start, NOTE_WEEKS * 7) }), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw), ...prescriptionWarnings(prescriptionReview(head, now))], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
+    reasons: redraw.candidate.tradeoffs ?? [], scope: scopeLine(head, now, differences), digest: scheduleKey(now),
   };
 }
 
@@ -419,6 +421,12 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
     report.assessment && followUp.updates?.some((update) => update.ref === report.ref));
   const request = resumed?.assessment ?? read.assessment;
   if (request && !input.revising && !read.did && !tells.length && !unclear.length && !followUp.symptom && followUp.performance?.decision !== "ask") {
+    // The current answer is not in the stored conversation until this request succeeds.
+    const conversation = evidence.training.pastConversation;
+    if (conversation?.performance && finding && finding.decision !== "ask" && followUp.performance) {
+      evidence.training.pastConversation = { ...conversation, performance: conversation.performance.map((entry) =>
+        entry.ref === finding.ref ? { ...entry, answer: { on: today, decision: finding.decision, quote: finding.quote } } : entry) };
+    }
     return { ...result, followUp, assessment: { request: { ...request, propose: request.propose && request.scope !== "workout" }, context: evidence } };
   }
   return { ...result, ...(Object.keys(followUp).length ? { followUp } : {}), ...(result.says && read.evidence ? { evidence: read.evidence } : {}) };
@@ -483,15 +491,22 @@ async function propose(input: { raw: Row; state: CoachState; tells: readonly Tel
   if (!considered.redraw || !input.askRedraw) return finish(considered);
 
   try {
-    const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, ...(input.conversation ? { conversation: input.conversation } : {}) });
-    if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
-    if (redrawn.status === "redrawn") {
+    let repair: PlanRepair | undefined;
+    for (;;) {
+      const redrawn = await redrawSeason({ raw, state, told: considered.told, said: input.said, ask: input.askRedraw, repair, conversation: input.conversation });
+      if ("costUsd" in redrawn) costUsd += redrawn.costUsd;
+      if (redrawn.status !== "redrawn") return finish(considered);
       const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });
+      const prescription = !repair && drawn.revised && prescriptionReview(headOf(roadmap.roadmap), headOf(drawn.revised.roadmap));
+      if (prescription) {
+        repair = { prescription, previous: redrawn.redraw.candidate };
+        continue;
+      }
       if (drawn.effect === "revision" && drawn.digest) return { status: "read", considered: drawn, unclear: input.unclear, costUsd, did: input.did, ...says, redraw: { ...redrawn.redraw, digest: drawn.digest } };
       return finish(drawn);
     }
   } catch {
-    // The reading stands as it is.
+    console.warn(JSON.stringify({ event: "coach_redraw_failed" }));
   }
   return finish(considered);
 }
