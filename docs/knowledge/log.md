@@ -7128,3 +7128,7 @@ Coach briefs now compare dated multisport training periods without treating volu
 ## [2026-12-21] change | Ask before prescribing a performance test
 
 Competition reviews can ask, monitor or dismiss without inventing a training intervention. A supported action still needs a measurable check. Chat links athlete explanations to the original question or confirmed result, separate from the Coach's interpretation. Offline cases vary the explanation for identical splits and cover an interrupted ride, unsupported quotes and withdrawn results (ADR 0096, DC-K4). No change to model routing.
+
+## [2026-12-21] change | Reassess an accepted plan from chat
+
+An explicit assessment request can reach the planner without a goal edit. Season and block assessments use the plan tier; workout and sport assessments use the routine tier. The existing monthly cap applies. The Coach can explain why to keep the plan, ask for context or propose a checked revision for approval (ADR 0096, DC-K4). Scripted transport tests assess routing and persistence, not live model judgment.

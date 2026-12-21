@@ -1,4 +1,5 @@
 import type { Because } from "./accepted-roadmap";
+import { readAssessment, type AssessmentRequest } from "./assessment";
 import { PLAN_FROM_EVIDENCE } from "./performance";
 import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
@@ -175,7 +176,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
  * The candidate in a reply, as written. Nothing is repaired: a phase that is not what a phase is stays so, and `checkCandidate` says what is wrong
  * with it. A longRide of null is a phase that does not ride.
  */
-export function parseCandidateReply(reply: string, brief?: SpecialistBrief): { candidate: RoadmapCandidate } | { errors: string[] } {
+export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest): { candidate: RoadmapCandidate; assessment?: NonNullable<ReturnType<typeof readAssessment>> } | { errors: string[] } {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end <= start) return { errors: ["The reply holds no answer."] };
@@ -189,9 +190,11 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief): { c
   const lines = (key: string) => strings(raw[key]).map((line, i) => render(line, `${key}.${i}`, key === "assumptions" ? MAX_ASSUMPTION_CHARS : MAX_SAYING_CHARS));
   const assumptions = lines("assumptions");
   const tradeoffs = lines("tradeoffs");
+  const assessment = request && readAssessment(raw.assessment, request, phases.length > 0, render);
+  if (request && !assessment) errors.push("Missing or inconsistent assessment.");
   if (JSON.stringify([phases, raw.doses]).includes("{{")) errors.push("References belong in the explanation.");
   if (errors.length) return { errors };
-  return { candidate: { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"], ...(raw["doses"] !== undefined ? { doses: raw["doses"] as RoadmapCandidate["doses"] } : {}), assumptions, tradeoffs, ...(evidence.length ? { evidence } : {}) } };
+  return { ...(assessment ? { assessment } : {}), candidate: { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"], ...(raw["doses"] !== undefined ? { doses: raw["doses"] as RoadmapCandidate["doses"] } : {}), assumptions, tradeoffs, ...(evidence.length ? { evidence } : {}) } };
 }
 
 /**

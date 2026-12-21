@@ -1,4 +1,8 @@
 import { addDaysToYmd } from "../dates";
+import { ASSESSMENT_SYSTEM, type AssessmentInput } from "./assessment";
+import { withoutCoachsWords, type Conversation } from "./conversation";
+import { numbersNotGiven } from "./weekly-note";
+import type { Evidence } from "./figure";
 import { headOf, overwritePhases, phasesFrom, reviseRoadmap, type Because, type Patched, type Revision } from "./accepted-roadmap";
 import { athleteSkeleton } from "./athlete-skeleton";
 import { racePlanning, RACE_PLANNING } from "./competition-review";
@@ -17,7 +21,6 @@ import { weekChanges } from "./revision-reader";
 import { stableId, type RoadmapCandidate } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
 import { reviewRevision } from "./revision-review";
-import type { Conversation } from "./conversation";
 import { CHECK_REASON, isRiseWarning, riseWarnings, scopeLine, stateWith } from "./season-state";
 import { SPORT } from "./focus";
 import { MODALITIES } from "./progression-eval";
@@ -37,14 +40,15 @@ export type SeasonProposal = {
   preview: PreviewRecord;
 };
 
-export type Proposed =
+export type Proposed = (
   | { status: "proposed"; proposal: SeasonProposal; costUsd: number }
   /** The coach changed neither the weeks nor the direction of any phase. */
   | { status: "none"; costUsd: number }
   /** The coach proposed a change that is not allowed, with the reasons. When a check of the weeks refused it the athlete is shown that, with the reason and nothing to apply; when what the coach wrote was not whole phases they are shown nothing, as it is not about their plan. */
   | { status: "refused"; reasons: string[]; proposal?: SeasonProposal; costUsd: number }
   | { status: "failed"; code: string; costUsd: number }
-  | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "no_event" };
+  | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "no_event" }
+) & { assessment?: { text: string; question?: string; evidence?: Evidence[]; unmatched: string[] } };
 
 export { CHECK_REASON, scopeLine, stateWith };
 export { PROPOSAL_TASK_ADDENDUM };
@@ -150,8 +154,12 @@ function previewOf(head: Revision, now: Revision, input: { suggestion: string; t
  * changed and why; the application checks the weeks and warns of fast rises. Nothing is kept here and nothing is changed: the
  * proposal is the athlete's to accept. The roadmap is read as it is after the week's carry-forward, so the weeks previewed are the weeks the athlete would have.
  */
-export async function proposeSeason(input: { raw: Record<string, unknown>; state: CoachState; suggestion: string; athleteSaid?: string; previousProposal?: RoadmapCandidate["phases"]; ask: Ask; review?: Ask; day: DayLabel; conversation?: Conversation | null }): Promise<Proposed> {
-  const { raw, state, suggestion, ask } = input;
+export async function proposeSeason(input: {
+  raw: Record<string, unknown>; state: CoachState; previousProposal?: RoadmapCandidate["phases"];
+  ask: Ask; review?: Ask; day: DayLabel; conversation?: Conversation | null;
+} & ({ suggestion: string; athleteSaid?: string; assessment?: never } |
+  { assessment: AssessmentInput; athleteSaid: string; suggestion?: never })): Promise<Proposed> {
+  const { raw, state, ask, assessment } = input;
   // The athlete chose whether the model is sent their training data, and may have turned it off since the note was asked for.
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
@@ -172,10 +180,10 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
 
   // What the athlete did is read against the revision the week was lived against, which is the one the carry-forward came from.
   const parent = state.roadmap.roadmap.revisions.find((revision) => revision.id === head.parent);
-  const because: Because = { coachSuggested: suggestion, ...(input.athleteSaid ? { athleteSaid: input.athleteSaid } : {}) };
+  const because: Because = { ...(!assessment ? { coachSuggested: input.suggestion } : {}), ...(input.athleteSaid ? { athleteSaid: input.athleteSaid } : {}) };
   const memory = intakeToLedger(state.intake, today);
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
-  const consent = { granted: true, garmin: true };
+  const consent = { granted: !assessment || assessment.request.propose, garmin: true };
   // What the coach and the second reader are both sent besides what each is asked: the athlete's record and what they told the coach.
   const base = {
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: built.avoid,
@@ -190,20 +198,36 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
     history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
     revising: { current: phasesFrom(head.intents, head.facts.start), lived, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}), ...(input.previousProposal ? { previousProposal: input.previousProposal } : {}) },
   });
+  if (assessment) {
+    const { training, garmin } = assessment.context;
+    const { phases: _phases, ...plan } = training.plan;
+    void _phases; // The complete phases are already in roadmap.revising.current.
+    evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan,
+      strengthAndHyrox: training.strengthAndHyrox, recentCardio: training.recentCardio, programs: training.programs };
+    evidence.garmin = { ...(typeof evidence.garmin === "object" && evidence.garmin), recentCardio: garmin.recentCardio, weeklyVolume: garmin.weeklyVolume,
+      athleteProfile: garmin.progress?.athleteProfile };
+  }
   const prepared = prepareModelPayload({ ...base, brief: evidence }, consent);
 
   let result: CoachResult;
   try {
     const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Keep its intent where it still fits, give the latest athlete feedback precedence, and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
     const block = input.conversation?.blockReview ? " Weigh revising.conversation.blockReview against its dated evidence and current phases. It is advice, not an athlete instruction. Propose only changes justified by that record." : "";
-    result = await ask({ system: ROADMAP_SYSTEM, task: `${roadmapTask({ today, start: head.facts.start, to: lastEvent })} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING}` : ""}`, prepared, day: today });
+    const task = assessment ? "Assess the athlete's request against the accepted plan. Return assessment and phases together." : roadmapTask({ today, start: head.facts.start, to: lastEvent });
+    result = await ask({ system: assessment ? `${ROADMAP_SYSTEM}\n${ASSESSMENT_SYSTEM}` : ROADMAP_SYSTEM, task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${DOSES_STAY}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING}` : ""}`, prepared, day: today });
   } catch (error) {
     return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: 0 };
   }
   const { costUsd } = result;
-  const read = parseCandidateReply(result.text, prepared.payload.brief);
+  const read = parseCandidateReply(result.text, prepared.payload.brief, assessment?.request);
   if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
-  if (read.candidate.phases.length === 0) return { status: "none", costUsd };
+  const suggestion = read.assessment?.recommendation ?? input.suggestion;
+  if (!suggestion) return { status: "failed", code: "not_read", costUsd };
+  if (read.assessment) because.coachSuggested = suggestion;
+  const report = read.assessment ? { assessment: { text: read.assessment.text, question: read.assessment.question,
+    evidence: read.candidate.evidence?.filter((entry) => entry.field.startsWith("assessment.")),
+    unmatched: numbersNotGiven({ summary: read.assessment.text, questions: [], suggestion, change: null }, withoutCoachsWords(prepared.body)) } } : {};
+  if (read.candidate.phases.length === 0) return { status: "none", costUsd, ...report };
   const written = overwritePhases(phasesFrom(head.intents, head.facts.start), read.candidate.phases);
   if ("errors" in written) return { status: "refused", reasons: written.errors, costUsd };
   // What each event asks is not what a change to the weeks is about: the doses the coach gave before stay as they were, for the events still to come, and any it writes here are not taken.
@@ -216,12 +240,12 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
   const revised = reviseFromProposal(state.roadmap, { candidate, because }, today);
   if (!revised.committed) {
     const proposal = refusedProposal({ basis, suggestion, because, candidate, reasons: revised.detail, day: input.day });
-    return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal } : {}) };
+    return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal, ...report } : {}) };
   }
   const now = headOf(revised.roadmap);
   const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
   const direction = phaseChanges(head, now);
-  if (!changes.length && !direction.length) return { status: "none", costUsd };
+  if (!changes.length && !direction.length) return assessment ? { status: "failed", code: "not_read", costUsd } : { status: "none", costUsd };
 
   // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
   const reviewed = input.review
@@ -229,7 +253,7 @@ export async function proposeSeason(input: { raw: Record<string, unknown>; state
     : undefined;
 
   return {
-    status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0),
+    status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report,
     proposal: { basis, suggestion, because, candidate, preview: previewOf(head, now, { suggestion, direction, first: changes[0]?.weekStart, tradeoffs: candidate.tradeoffs ?? [], day: input.day, ...(reviewed && reviewed.lines.length > 0 ? { reviewed: reviewed.lines } : {}) }) },
   };
 }
