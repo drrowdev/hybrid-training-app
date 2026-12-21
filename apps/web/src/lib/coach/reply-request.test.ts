@@ -17,6 +17,7 @@ import { applyRequest, changeRequest, tellRequest, type ReplyDeps } from "./repl
 import { events, hyroxRedraw, intake, intakeOf, moveHyrox, raw, REASON, roadmap, roadmapFor, unusableRedraws, weeks } from "./reply-fixtures";
 import { NO_MATCH, NO_MINUTES, NO_WORKOUT, WEEK_GONE_BY } from "./reply-text";
 import { replyStore } from "./reply-store";
+import { reviewJobs, reviewStatus } from "./review-jobs";
 import { ROADMAP_SYSTEM } from "./roadmap-ask";
 import { jsonbReordered, storedSwimPlan } from "./swim-proposal-fixtures";
 import { offlinePreview } from "./swim-offline";
@@ -65,6 +66,103 @@ describe("requested assessments without changing goals", () => {
   const change = { ...first, objective: "Rebuild consistency before adding intensity.", targets: { ...first.targets, strength: 65 } };
   const review = (decision: string, phases: unknown[], extra = {}) =>
     answer(JSON.stringify({ assessment: { ...findings, decision, ...extra }, phases }), 0.1);
+
+  async function background() {
+    const fixture = await setup();
+    const { client, tables, deps } = fixture;
+    tables.coach_reviews = [];
+    const deliveries: string[] = [];
+    const jobs = reviewJobs(client, A, async (id) => { deliveries.push(id); });
+    const deliver = (id: string) => jobs.run(id, (saved, enqueueReview) => {
+      const checkpoint = jsonbReordered(JSON.parse(JSON.stringify(saved))) as typeof saved;
+      return tellRequest({ ...deps, deadline: Date.now() + 280_000, enqueueReview }, checkpoint.input, { review: checkpoint });
+    });
+    return { ...fixture, jobs, deliveries, deliver, status: () => reviewStatus(client, A),
+      start: (input: object) => tellRequest({ ...deps, enqueueReview: jobs.start }, input) };
+  }
+
+  it("DC-K4: a slow assessment and displaced training correction get separate deadlines, charges and delivery claims", async () => {
+    const { start, deliver, deliveries, ask, tables, status } = await background();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      ask.mockResolvedValueOnce(route()).mockImplementationOnce(async () => {
+        clock.mockReturnValue(now + 192_000);
+        return review("revise", [{ ...change, targets: { ...change.targets, strength: 0 } }]);
+      }).mockResolvedValueOnce(review("revise", [change]));
+      expect((await start({ text })).status).toBe(202);
+      expect(ask).toHaveBeenCalledTimes(1);
+      await Promise.all([deliver(deliveries[0]!), deliver(deliveries[0]!)]);
+      expect(deliveries).toHaveLength(2);
+      expect(tables.coach_proposals).toHaveLength(0);
+      expect(ask).toHaveBeenCalledTimes(2);
+      await deliver(deliveries[1]!);
+      await deliver(deliveries[1]!);
+      expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "assessment", "correction"]);
+      const [config, correction] = ask.mock.calls[2]!;
+      expect(config.timeoutMs).toBe(280_000);
+      expect(correction.correction).toBe("removed_training");
+      expect(correction.prepared.payload.brief?.training).toMatchObject({ firstDraft: { phases: [expect.anything()] },
+        prescription: { removed: expect.arrayContaining([expect.objectContaining({ modality: "strength" })]) } });
+      expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([
+        { costUsd: 0.02, for: "reply" }, { costUsd: 0.1, for: "season" }, { costUsd: 0.1, for: "season" },
+      ]);
+      expect(tables.coach_proposals).toHaveLength(1);
+      expect(await status()).toBeNull();
+    } finally { clock.mockRestore(); }
+  });
+
+  it("resumes only the timed-out correction and preserves the pending proposal until success", async () => {
+    const { deps, jobs, start, deliver, deliveries, ask, replies, status } = await background();
+    ask.mockResolvedValueOnce(route("block")).mockResolvedValueOnce(review("revise", [change]));
+    const retryId = idOf(await tellRequest(deps, { text }));
+    ask.mockClear().mockResolvedValueOnce(review("revise", []))
+      .mockRejectedValueOnce(new CoachProviderError("timeout", "late"))
+      .mockRejectedValueOnce(new CoachProviderError("timeout", "late again")).mockResolvedValueOnce(review("revise", [change]));
+    await start({ retryId });
+    await deliver(deliveries[0]!);
+    await deliver(deliveries[1]!);
+    expect(await status()).toMatchObject({ resumable: true, outcome: { code: "timeout", assessmentSaved: true } });
+    expect((await replies.seasonProposal(retryId))?.status).toBe("pending");
+    expect((await jobs.resume(deliveries[1]!)).status).toBe(202);
+    expect((await jobs.resume(deliveries[1]!)).status).toBe(409);
+    const before = await replies.says("1970-01-01", 10);
+    await deliver(deliveries[2]!);
+    expect(await replies.says("1970-01-01", 10)).toEqual(before);
+    await jobs.resume(deliveries[2]!);
+    await deliver(deliveries[3]!);
+    expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["assessment", "correction", "correction", "correction"]);
+    expect((await replies.seasonProposal(retryId))?.status).toBe("superseded");
+    expect(await status()).toBeNull();
+  });
+
+  it("does not spend on a queued correction after the plan changes", async () => {
+    const { start, deliver, deliveries, ask, store, status } = await background();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", []));
+    await start({ text });
+    await deliver(deliveries[0]!);
+    await store.saveState({ intake: { ...intake, changed: true } });
+    await deliver(deliveries[1]!);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(await status()).toMatchObject({ resumable: false, outcome: { kind: "build_stale" } });
+  });
+
+  it("recovers a lost queue acknowledgement without processing the old delivery or sending training data", async () => {
+    const { client, deps, jobs, ask, status, deliver, deliveries } = await background();
+    const send = vi.fn(async (_id: string) => { throw new Error("offline"); });
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("keep", []));
+    const result = await tellRequest({ ...deps, enqueueReview: reviewJobs(client, A, send).start }, { text });
+    expect(result.body).toEqual({ kind: "review_paused" });
+    const paused = await status();
+    expect(send.mock.calls).toEqual([[paused!.id]]);
+    expect(JSON.stringify(paused)).not.toContain(text);
+    await jobs.resume(paused!.id);
+    await deliver(paused!.id);
+    expect(ask).toHaveBeenCalledTimes(1);
+    await deliver(deliveries[0]!);
+    expect(await status()).toBeNull();
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
 
   it("distinguishes a rate-limited correction from a failed send and keeps the original findings", async () => {
     const { deps, ask, replies, tables } = await setup();

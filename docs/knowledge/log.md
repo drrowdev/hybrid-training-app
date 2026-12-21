@@ -7148,3 +7148,7 @@ Assessments now share one correction attempt across response formatting, phase v
 ## [2026-12-21] change | Distinguish model failures from plan validation
 
 Provider diagnostics now distinguish assessment and correction, with fixed failure categories and numeric usage, duration and cost estimates. The Coach reports rate limits, input and output limits, connection failures and incomplete responses separately. Removed duplicate assessment evidence without changing the spending cap or adding retries. Offline transport cases do not identify the cause of past production failures (ADR 0096).
+
+## [2026-12-21] change | Resume a background plan review from its correction
+
+A production assessment succeeded but its correction exhausted the shared deadline. Season and block reviews now use separate queue deliveries with private checkpoints (ADR 0125, migration 0179). Offline replay covers displaced training, independent deadlines, duplicate delivery, manual recovery and stale plans. Disposable PostgreSQL verified claim exclusion, owner-only status access, checkpoint isolation and rollback. Live delivery requires the queue trigger and migration.

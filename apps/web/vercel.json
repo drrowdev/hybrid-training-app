@@ -1,5 +1,10 @@
 {
   "regions": ["dub1"],
+  "functions": {
+    "src/app/api/queues/coach-review/route.ts": {
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "coach-reviews" }]
+    }
+  },
   "crons": [
     {
       "path": "/api/cron/trash-cleanup",

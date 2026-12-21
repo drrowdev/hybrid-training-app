@@ -99,6 +99,15 @@ export const coachState = pgTable("coach_state", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).default(sql`now()`).notNull(),
 });
 
+export const coachReviews = pgTable("coach_reviews", {
+  userId: uuid("user_id").primaryKey().references(() => coachState.userId, { onDelete: "cascade" }),
+  id: uuid("id").notNull().unique().defaultRandom(),
+  status: text("status").$type<"queued" | "running" | "paused" | "failed">().notNull(),
+  checkpoint: jsonb("checkpoint").$type<Record<string, unknown>>(),
+  outcome: jsonb("outcome").$type<Record<string, unknown>>(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).default(sql`now()`).notNull(),
+});
+
 export const coachRuns = pgTable(
   "coach_runs",
   {

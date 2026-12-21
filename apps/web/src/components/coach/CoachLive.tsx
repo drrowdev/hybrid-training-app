@@ -9,6 +9,7 @@ import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import { CoachPage, type CoachPageProps } from "./CoachPage";
 import type { NoteAnswer } from "@/lib/coach/reply-store";
+import type { ReviewStatus } from "@/lib/coach/review-jobs";
 import { readImage } from "./coach-image";
 import { useReducedMotion } from "./coach-motion";
 import { applyOutcomeOf, changeOutcomeOf, editOutcomeOf, effortOutcomeOf, effortRequestOf, outcomeOf, planTheWeek, replyOutcomeOf, SWIM_OFFER_ID, swimAnswerOutcomeOf, swimProgressionOutcomeOf, swimProgressionRequestOf, swimResultOutcomeOf, swimResultRequestOf, undoOutcomeOf, type ChangeResult, type EditOutcome, type WeekReviewView, type WeekWrittenView } from "./coach-view";
@@ -35,7 +36,7 @@ const post = async (url: string, body?: unknown): Promise<{ status: number; body
  * The coach page on real data. The server works out what is shown; this holds only what is in flight: a request for a note or a reply, the one line that says how it went, and what the athlete has
  * just decided that the server has not yet shown back.
  */
-export function CoachLive({ model, history }: { model: CoachPageModel; history?: CoachPageProps["history"] }): ReactElement {
+export function CoachLive({ model, history, review }: { model: CoachPageModel; history?: CoachPageProps["history"]; review?: ReviewStatus | null }): ReactElement {
   const router = useRouter();
   const reduced = useReducedMotion();
   const [refreshing, startTransition] = useTransition();
@@ -65,6 +66,25 @@ export function CoachLive({ model, history }: { model: CoachPageModel; history?:
   }, [unreadNoteId]);
 
   const waiting = model.writing && !busy;
+  useEffect(() => {
+    if (!review?.active) return;
+    const controller = new AbortController();
+    let timer: number;
+    const check = async () => {
+      try {
+        const response = await fetch("/api/coach/tell", { cache: "no-store", signal: controller.signal });
+        if (response.status === 401 || (response.ok && (await response.json()).active === false)) {
+          startTransition(() => router.refresh());
+          return;
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+      timer = window.setTimeout(check, POLL_MS);
+    };
+    timer = window.setTimeout(check, POLL_MS);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [review?.active, router]);
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setInterval(() => startTransition(() => router.refresh()), POLL_MS);
@@ -265,10 +285,24 @@ export function CoachLive({ model, history }: { model: CoachPageModel; history?:
   };
 
   const thread = liveThread(model.thread, { sent, sending, refreshing, working: busy || planning, notice, dismissed, closed, undoable, reviews, written });
+  if (review?.outcome && !sending) {
+    const failure = replyOutcomeOf(200, review.outcome, model.resumes).notice;
+    if (failure) thread.splice(notice ? 1 : 0, 0, { kind: "notice", id: review.id, ...failure, ...(review.resumable ? { retryJob: "review" } : {}) });
+  }
+  const resumeReview = async () => {
+    if (!review?.resumable || sending || refreshing) return;
+    setNotice(null);
+    setSending(true);
+    const answer = await post("/api/coach/tell", { resumeReviewId: review.id });
+    setSending(false);
+    const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
+    if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
+    refresh();
+  };
   const writing = busy || model.writing;
   return (
     <CoachPage
-      status={busy ? { tone: "busy", text: "Writing note" } : model.status}
+      status={review?.active ? { tone: "busy", text: "Reviewing plan" } : busy ? { tone: "busy", text: "Writing note" } : model.status}
       writing={writing}
       planning={planning}
       thread={thread}
@@ -280,6 +314,7 @@ export function CoachLive({ model, history }: { model: CoachPageModel; history?:
       history={history}
       handlers={{
         onWrite: () => void write(),
+        onResumeReview: resumeReview,
         onPlan: () => void plan(),
         onSend: send,
         onAnswers: async (noteId, answers) => {

@@ -13,6 +13,7 @@ import { watchRulesFromIntake } from "@/lib/coach/intake";
 import { RECORD_WEEKS } from "@/lib/coach/overview-model";
 import { coachPageOf, firstOfNextMonth } from "@/lib/coach/page-model";
 import { scheduledFailure } from "@/lib/coach/scheduled-outcome";
+import { reviewStatus } from "@/lib/coach/review-jobs";
 import { readRecord } from "@/lib/coach/record-reader";
 import { seasonPageOf } from "@/lib/coach/season-page";
 import { basisOf } from "@/lib/coach/reply";
@@ -47,9 +48,10 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
   const { data: profile } = await supabase.from("profiles").select("timezone, time_format, date_format").eq("id", user.id).maybeSingle();
   const today = todayYmd(profile?.timezone ?? "UTC");
   const store = coachStore(supabase, user.id);
-  const [state, notes, latest, spentUsd, { seen, dismissed }, noteFailure, weekFailure] = await Promise.all([
+  const [state, notes, latest, spentUsd, { seen, dismissed }, noteFailure, weekFailure, review] = await Promise.all([
     store.state(), store.notes(8), store.latest(), store.spentInMonth(today), readCoachCookies(),
     scheduledFailure(supabase, user.id, "note"), scheduledFailure(supabase, user.id, "week"),
+    reviewStatus(supabase, user.id),
   ]);
 
   const since = "1970-01-01T00:00:00.000Z";
@@ -163,5 +165,5 @@ export default async function CoachRoute({ searchParams }: { searchParams: Promi
     ...(overview ? { overview } : {}),
   });
 
-  return <CoachLive model={model} history={{ earlier: conversation.earlier, older: before !== undefined, failed: conversation.failed }} />;
+  return <CoachLive model={model} review={state?.shared && !before ? review : null} history={{ earlier: conversation.earlier, older: before !== undefined, failed: conversation.failed }} />;
 }

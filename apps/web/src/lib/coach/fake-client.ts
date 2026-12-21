@@ -40,6 +40,9 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
       const matching = () => rows.filter((row) => filters.every((test) => test(row)));
       let out: Row[] = [];
       if (op === "insert") {
+        if (table === "coach_reviews" && rows.some((row) => row.user_id === payload.user_id)) {
+          return { data: null, error: { message: "duplicate", code: "23505" } };
+        }
         if (table === "coach_runs" && rows.some((row) => row["user_id"] === payload["user_id"] && row["kind"] === payload["kind"] && row["for_day"] === payload["for_day"] && ["running", "done"].includes(String(row["status"])))) {
           return { data: null, error: { message: "duplicate", code: "23505" } };
         }
@@ -51,13 +54,13 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
           : table === "coach_proposals" ? { status: "pending", created_at: at, decided_at: null }
           : table === "coach_memory" ? { recorded_at: at, standing: false, data: {} }
           : { created_at: at };
-        const row = { id: `run-${counter}`, ...defaults, ...payload, updated_at: stamp() };
+        const row = { id: `run-${counter}`, ...defaults, ...payload, updated_at: payload.updated_at ?? stamp() };
         rows.push(row); out = [row];
       } else if (op === "update") {
         out = matching();
         // A decided proposal is final, as the migration's trigger makes it.
         if (table === "coach_proposals" && out.some((row) => row["status"] !== "pending")) return { data: null, error: { message: "A decided proposal cannot change.", code: "55000" } };
-        for (const row of out) Object.assign(row, payload, { updated_at: stamp() });
+        for (const row of out) Object.assign(row, payload, { updated_at: payload.updated_at ?? stamp() });
       }
       else if (op === "upsert") {
         const existing = rows.find((row) => row[upsertKey] === payload[upsertKey]);

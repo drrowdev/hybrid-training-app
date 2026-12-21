@@ -15,6 +15,7 @@ import styles from "./CoachPage.module.css";
 export type CoachPageHandlers = {
   onAnswers?: ThreadHandlers["onAnswers"];
   onWrite: () => void;
+  onResumeReview?: () => void;
   /** Absent where the week cannot be laid out: there is then no button for it. */
   onPlan?: () => void;
   /** The athlete sent a message; `questionId` is the question it answers, if it answers one the coach kept with the note. `quote` is the text of a question that has no id of its own, the swimming plan's. Without it there is no field to write in and no Answer button. */
@@ -129,7 +130,7 @@ export function CoachPage({ status, writing, planning = false, thread, overview,
           <CoachThread
             listRef={list}
             items={thread}
-            handlers={{ retryJobs: { note: handlers.onWrite, week: handlers.onPlan, busy: writing || planning }, onAnswer: handlers.onSend ? onAnswer : undefined, onAnswers: handlers.onAnswers, onAnswerLine: handlers.onSend ? onAnswerLine : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onBuild: handlers.onBuild, onRetry: handlers.onRetry, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onRateEffort: handlers.onRateEffort, onSkipEffort: handlers.onSkipEffort, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
+            handlers={{ retryJobs: { note: handlers.onWrite, week: handlers.onPlan, review: handlers.onResumeReview, busy: writing || planning }, onAnswer: handlers.onSend ? onAnswer : undefined, onAnswers: handlers.onAnswers, onAnswerLine: handlers.onSend ? onAnswerLine : undefined, onDismissSuggestion: handlers.onDismissSuggestion, onApply: handlers.onApply, onBuild: handlers.onBuild, onRetry: handlers.onRetry, onNotNow: handlers.onNotNow, onUndo: handlers.onUndo, onEdit: handlers.onEdit, onRecordSwim: handlers.onRecordSwim, onDeclineSwim: handlers.onDeclineSwim, onSwimEffort: handlers.onSwimEffort, onSwimEffortSkip: handlers.onSwimEffortSkip, onSwimDecide: handlers.onSwimDecide, onRateEffort: handlers.onRateEffort, onSkipEffort: handlers.onSkipEffort, onSwimAnswer: handlers.onSwimAnswer, onPlanSwim: handlers.onPlanSwim }}
           />
           {history && <nav aria-label="Conversation history">
             {history.failed && <p role="alert">Couldn&apos;t load your messages. Reload to try again.</p>}
