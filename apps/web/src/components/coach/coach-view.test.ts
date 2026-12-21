@@ -315,6 +315,13 @@ describe("what the page does with the answer to a reply", () => {
     expect(out(200, { kind: "stopped", reason: "not_shared" })).toEqual({ sent: true, notice: null });
   });
 
+  it("refreshes saved findings with a warning, but keeps a failed assessment in the composer", () => {
+    const failed = { kind: "failed", code: "not_read", issue: "race" };
+    expect(out(200, failed)).toMatchObject({ sent: false, notice: { tone: "warn" } });
+    expect(out(200, { ...failed, assessmentSaved: true })).toMatchObject({ sent: true, notice: { tone: "warn" } });
+    expect(out(200, failed).notice).not.toEqual(out(200, { ...failed, issue: "evidence" }).notice);
+  });
+
   it("says in one line why it was not sent, and sends the words back to the field", () => {
     expect(out(200, { kind: "failed", code: "over_budget" })).toEqual(warn("Monthly limit reached. Replies resume 1 Dec."));
     expect(out(200, { kind: "failed", code: "timeout" })).toEqual(warn("That took too long. Try again."));

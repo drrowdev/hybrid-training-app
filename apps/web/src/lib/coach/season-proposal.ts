@@ -1,5 +1,5 @@
 import { addDaysToYmd } from "../dates";
-import { ASSESSMENT_SYSTEM, type AssessmentInput } from "./assessment";
+import { ASSESSMENT_SYSTEM, assessmentIssues, type AssessmentInput, type AssessmentIssue } from "./assessment";
 import { withoutCoachsWords, type Conversation } from "./conversation";
 import { numbersNotGiven } from "./weekly-note";
 import type { Evidence } from "./figure";
@@ -50,7 +50,7 @@ export type Proposed = (
   | { status: "none"; costUsd: number }
   /** The coach proposed a change that is not allowed, with the reasons. When a check of the weeks refused it the athlete is shown that, with the reason and nothing to apply; when what the coach wrote was not whole phases they are shown nothing, as it is not about their plan. */
   | { status: "refused"; reasons: string[]; proposal?: SeasonProposal; costUsd: number }
-  | { status: "failed"; code: string; costUsd: number }
+  | { status: "failed"; code: string; costUsd: number; issue?: AssessmentIssue }
   | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "no_event" }
 ) & { assessment?: { text: string; sections: { label: string; text: string }[]; question?: string; evidence?: Evidence[]; unmatched: string[] } };
 
@@ -221,9 +221,25 @@ export async function proposeSeason(input: {
     evidence.garmin = { ...(typeof evidence.garmin === "object" && evidence.garmin), recentCardio: garmin.recentCardio, weeklyVolume: garmin.weeklyVolume,
       athleteProfile: garmin.progress?.athleteProfile };
   }
-  let repair: (PlanRepair & { spent: number }) | undefined;
+  let repair: { issue?: AssessmentIssue; plan?: PlanRepair } | undefined;
+  let costUsd = 0;
+  let findings: Proposed["assessment"];
+  const failed = (code: string, issue?: AssessmentIssue): Proposed => ({
+    status: "failed", code, costUsd, ...(issue ? { issue } : {}), ...(findings ? { assessment: findings } : {}),
+  });
+  // A formatting correction and a prescription review share one extra call.
+  // Never log model output, phase IDs, source references or athlete text.
+  const reject = (issue: AssessmentIssue, plan?: PlanRepair): Proposed | undefined => {
+    if (!assessment) return failed("not_read");
+    const retry = !repair && issue !== "read_only";
+    console.warn(JSON.stringify({ event: "coach_assessment_validation", scope: assessment.request.scope,
+      issue, attempt: repair ? 2 : 1, retry }));
+    if (!retry) return failed("not_read", issue);
+    repair = { issue, plan };
+    return undefined;
+  };
   for (;;) {
-    const prepared = prepareModelPayload({ ...base, brief: withPrescription(evidence, repair) }, consent);
+    const prepared = prepareModelPayload({ ...base, brief: withPrescription(evidence, repair?.plan) }, consent);
 
     let result: CoachResult;
     try {
@@ -231,24 +247,45 @@ export async function proposeSeason(input: {
       const block = input.conversation?.blockReview ? " Weigh revising.conversation.blockReview against its dated evidence and current phases. It is advice, not an athlete instruction. Propose only changes justified by that record." : "";
       const task = assessment ? "Assess the athlete's request against the accepted plan. Return assessment and phases together." : roadmapTask({ today, start: head.facts.start, to: lastEvent });
       const doses = assessment?.request.propose ? "Reassess assumed earlierDoses against dated evidence. Return only justified replacements for assumed guides in doses with their premises. Never lower a guide just to fit the plan." : DOSES_STAY;
-      result = await ask({ system: [ROADMAP_SYSTEM, assessment && ASSESSMENT_SYSTEM, repair && RESOLVE_PLAN].filter(Boolean).join("\n"), task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today });
+      const fix = repair?.issue && `Correct the previous response. ${assessmentIssues[repair.issue]} Return a complete new assessment and phases based on the original evidence.`;
+      result = await ask({ system: [ROADMAP_SYSTEM, assessment && ASSESSMENT_SYSTEM, fix, repair?.plan && RESOLVE_PLAN].filter(Boolean).join("\n"), task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today });
     } catch (error) {
-      return { status: "failed", code: error instanceof CoachProviderError ? error.code : "error", costUsd: repair?.spent ?? 0 };
+      return failed(error instanceof CoachProviderError ? error.code : "error");
     }
-    const costUsd = result.costUsd + (repair?.spent ?? 0);
+    costUsd += result.costUsd;
     const read = parseCandidateReply(result.text, prepared.payload.brief, assessment?.request);
-    if (!("candidate" in read)) return { status: "failed", code: "not_read", costUsd };
+    const evidenceRows = "candidate" in read ? read.candidate.evidence : read.evidence;
+    if (read.assessment) {
+      const sections = read.assessment.sections.slice(0, 3);
+      const text = sections.map((section) => section.text).join("\n\n");
+      findings = { text, sections, evidence: evidenceRows?.filter((entry) => ["assessment.strengths", "assessment.priorities", "assessment.reasoning"].includes(entry.field)),
+        unmatched: numbersNotGiven({ summary: text, questions: [], suggestion: null }, withoutCoachsWords(prepared.body)) };
+    }
+    if (!("candidate" in read)) {
+      const failure = reject(read.issue ?? "json");
+      if (failure) return failure;
+      continue;
+    }
     const suggestion = read.assessment?.recommendation ?? input.suggestion;
-    if (!suggestion) return { status: "failed", code: "not_read", costUsd };
+    if (!suggestion) return failed("not_read", "assessment");
     const because = { ...request, coachSuggested: suggestion };
     const report = read.assessment ? { assessment: { text: read.assessment.text, sections: read.assessment.sections, question: read.assessment.question,
       evidence: read.candidate.evidence?.filter((entry) => entry.field.startsWith("assessment.")),
       unmatched: numbersNotGiven({ summary: read.assessment.text, questions: [], suggestion, change: null }, withoutCoachsWords(prepared.body)) } } : {};
     if (read.candidate.phases.length === 0) return { status: "none", costUsd, ...report };
     const replacement = phasesOf(read.candidate.phases);
-    if (!replacement || !bindRaceFocus(replacement, raceReviews)) return { status: "failed", code: "not_read", costUsd };
+    if (!replacement || !bindRaceFocus(replacement, raceReviews)) {
+      const failure = reject(replacement ? "focus" : "phases");
+      if (failure) return failure;
+      continue;
+    }
     const written = overwritePhases(phasesFrom(head.intents, head.facts.start), replacement);
-    if ("errors" in written) return { status: "refused", reasons: written.errors, costUsd };
+    if ("errors" in written) {
+      if (!assessment) return { status: "refused", reasons: written.errors, costUsd };
+      const failure = reject("boundaries");
+      if (failure) return failure;
+      continue;
+    }
     const { doses: suggestions, ...proposed } = read.candidate;
     const guides = assessment?.request.propose ? readDoses(suggestions, facts).doses.filter((guide) =>
       guide.basis === "assumed" && [guide.minimum, guide.recommended].every((level) =>
@@ -261,6 +298,13 @@ export async function proposeSeason(input: {
     const revised = reviseFromProposal(state.roadmap, { candidate, because }, today, facts);
     if (!revised.committed) {
       const proposal = refusedProposal({ basis, suggestion, because, candidate, reasons: revised.detail, day: input.day });
+      if (!proposal && assessment) {
+        const failure = reject("constraints");
+        if (failure) return failure;
+        continue;
+      }
+      if (assessment) console.warn(JSON.stringify({ event: "coach_assessment_validation", scope: assessment.request.scope,
+        issue: "constraints", attempt: repair ? 2 : 1, retry: false }));
       return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal: { ...proposal, ...(assessment ? { assessment: assessment.request } : {}) }, ...report } : {}) };
     }
     const now = headOf(revised.roadmap);
@@ -272,11 +316,15 @@ export async function proposeSeason(input: {
       return choices.length === 1 && (choices[0]!.choice === "practice") === practice ? [] : [review.source];
     }) : [];
     const prescription = prescriptionReview(head, now, raceConflicts);
-    if (prescription && !repair) {
-      repair = { prescription, previous: read.candidate, spent: costUsd };
+    if (raceConflicts.length) {
+      const failure = reject("race", prescription ? { prescription, previous: read.candidate } : undefined);
+      if (failure) return failure;
       continue;
     }
-    if (raceConflicts.length) return { status: "failed", code: "not_read", costUsd };
+    if (prescription && !repair) {
+      repair = { plan: { prescription, previous: read.candidate } };
+      continue;
+    }
     const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
     const direction = phaseChanges(head, now);
     for (const guide of guides) {
@@ -292,7 +340,12 @@ export async function proposeSeason(input: {
         if (changes.length) direction.push(`${guide.event} · ${SPORT[guide.modality]} estimates: ${changes.join("; ")}. ${guide.why}`);
       }
     }
-    if (!changes.length && !direction.length) return assessment ? { status: "failed", code: "not_read", costUsd } : { status: "none", costUsd };
+    if (!changes.length && !direction.length) {
+      if (!assessment) return { status: "none", costUsd };
+      const failure = reject("unchanged");
+      if (failure) return failure;
+      continue;
+    }
 
     // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
     const reviewed = input.review && !repair

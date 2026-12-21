@@ -1153,6 +1153,23 @@ function replyFailureText(code: string | null, resumes: string): string {
 
 export type ReplyOutcome = { sent: boolean; notice: { tone: "plain" | "warn"; text: string } | null };
 
+function assessmentFailureText(issue: unknown): string {
+  switch (issue) {
+    case "focus":
+    case "race": return "The race advice didn’t match the proposed training.";
+    case "boundaries": return "The proposed dates don’t fit your current training phases.";
+    case "phases":
+    case "constraints": return "The proposed training phases couldn’t be verified.";
+    case "unchanged": return "The Coach suggested a change, but the resulting plan was identical.";
+    case "decision": return "The recommendation didn’t match the proposed changes.";
+    case "question": return "The Coach’s follow-up question was incomplete or unexpected.";
+    case "length": return "The assessment was too long to save.";
+    case "read_only": return "The Coach proposed changes when you asked only for a review.";
+    case "evidence": return "The Coach couldn’t verify the figures in the assessment.";
+    default: return "The Coach returned an incomplete assessment.";
+  }
+}
+
 /** What the page does with the server's answer to a reply: it is shown from where it is kept, or it was not sent and the words go back in the field. */
 export function replyOutcomeOf(status: number, body: unknown, resumes: string): ReplyOutcome {
   const answer = record(body);
@@ -1169,7 +1186,12 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
       if (answer["reason"] === "not_shared") return { sent: true, notice: null };
       if (answer["reason"] === "week_gone_by") return warn(WEEK_GONE_BY);
       return warn(answer["reason"] === "no_history" ? "There isn't enough training recorded to reply from yet." : "There's no season to reply to yet.");
-    case "failed": return warn(replyFailureText(typeof answer["code"] === "string" ? answer["code"] : null, resumes));
+    case "failed": {
+      const saved = answer.assessmentSaved === true;
+      const message = answer.issue ? assessmentFailureText(answer.issue) :
+        replyFailureText(typeof answer.code === "string" ? answer.code : null, resumes);
+      return saved ? { sent: true, notice: { tone: "warn", text: `${message} Only the assessment findings were saved.` } } : warn(message);
+    }
     case "not_set_up": return warn("The coach isn't connected.");
     case "no_coach": return warn("There's no coach here.");
     default: return warn(replyFailureText(null, resumes));

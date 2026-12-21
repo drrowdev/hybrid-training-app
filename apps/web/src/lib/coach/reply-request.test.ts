@@ -66,6 +66,76 @@ describe("requested assessments without changing goals", () => {
   const review = (decision: string, phases: unknown[], extra = {}) =>
     answer(JSON.stringify({ assessment: { ...findings, decision, ...extra }, phases }), 0.1);
 
+  it("corrects a malformed assessment once, counts both calls and logs only fixed diagnostics", async () => {
+    const { deps, ask, tables, replies } = await setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer("{broken private output", 0.15))
+        .mockResolvedValueOnce(review("revise", [change]));
+      expect((await tellRequest(deps, { text })).body.kind).toBe("previewed");
+      expect(ask).toHaveBeenCalledTimes(3);
+      expect(warn.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+        { event: "coach_assessment_validation", scope: "season", issue: "json", attempt: 1, retry: true },
+      ]);
+      expect(JSON.stringify(ask.mock.calls[2]![1])).not.toContain("private output");
+      expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([{ costUsd: 0.27, for: "reply" }]);
+      expect(await replies.says("1970-01-01", 10)).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps verified findings when a broken replacement cannot be repaired, without accepting or retiring the old plan", async () => {
+    const { deps, ask, replies, store } = await setup();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [change]));
+    const retryId = idOf(await tellRequest(deps, { text }));
+    const strengths = "Your recent training was consistent.";
+    ask.mockResolvedValueOnce(review("revise", [{ ...change, from: "not a date" }], { strengths }))
+      .mockResolvedValueOnce(answer("{incomplete"));
+    const result = await tellRequest(deps, { retryId });
+    expect(result.body).toMatchObject({ kind: "failed", assessmentSaved: true, issue: "json" });
+    const saved = (await replies.says("1970-01-01", 10)).find((entry) => entry.text.includes(strengths));
+    expect(saved?.sections).toHaveLength(3);
+    expect(saved?.text).not.toContain(findings.recommendation);
+    expect((await replies.seasonProposal(retryId))?.status).toBe("pending");
+    expect((await store.state())!.roadmap).toEqual(roadmap);
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
+  it("held out: accepts an explicit keep without a phase array but does not treat a no-op revision as keep", async () => {
+    const { deps, ask, tables } = await setup();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(JSON.stringify({ assessment: {
+      ...findings, decision: "keep", recommendation: "Retain the current weeks.", question: "", raceActions: null,
+    } })));
+    expect((await tellRequest(deps, { text })).body.kind).toBe("nothing");
+    expect(ask).toHaveBeenCalledTimes(2);
+    ask.mockResolvedValueOnce(route()).mockResolvedValue(review("revise", [first]));
+    expect((await tellRequest(deps, { text })).body).toMatchObject({ kind: "failed", issue: "unchanged", assessmentSaved: true });
+    expect(ask).toHaveBeenCalledTimes(5);
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("does not start a third writer call when the formatting correction removes training", async () => {
+    const { deps, ask, tables } = await setup();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", []))
+      .mockResolvedValueOnce(review("revise", [{ ...change, targets: { ...change.targets, strength: 0 } }]));
+    const result = await tellRequest(deps, { text });
+    expect(result.body.kind).toBe("previewed");
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(tables.coach_proposals).toHaveLength(1);
+  });
+
+  it("keeps findings if the correction would exceed the monthly budget and charges only the completed calls", async () => {
+    const { deps, ask, tables, replies } = await setup();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [{ ...change, from: "2027-01-19" }]))
+      .mockRejectedValueOnce(new CoachProviderError("over_budget", "No room"));
+    const result = await tellRequest(deps, { text });
+    expect(result.body).toMatchObject({ kind: "failed", code: "over_budget", assessmentSaved: true });
+    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.strengths);
+    expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([{ costUsd: 0.12, for: "reply" }]);
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
   it.each(["season", "sport"])("regenerates a %s assessment on its original tier without copying draft advice (DC-K4)", async (scope) => {
     const { deps, ask, replies, store } = await setup();
     ask.mockResolvedValueOnce(route(scope)).mockResolvedValueOnce(review("revise", [change]));

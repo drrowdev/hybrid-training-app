@@ -342,19 +342,24 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         ...(revision && retrySeason ? { previousProposal: retrySeason.candidate.phases } : {}),
         assessment, conversation: context.training.pastConversation, ask: assess, day: deps.day });
       owed = Math.max(billed, firstCost + ("costUsd" in result ? result.costUsd : 0));
+      if (result.status === "failed" && result.code === "timeout") {
+        console.warn(JSON.stringify({ event: "coach_reply_timeout", stage: "assessment", scope: request.scope }));
+      }
+      const failure = result.status === "failed" ? { code: result.code, ...(result.issue ? { issue: result.issue } : {}) } : null;
       if (!result.assessment) {
-        if (result.status === "failed" && result.code === "timeout") {
-          console.warn(JSON.stringify({ event: "coach_reply_timeout", stage: "assessment", scope: request.scope }));
-        }
         await billing.keepCost(owed, "season");
         if (result.status === "stopped") return reply(200, "stopped", { reason: result.reason });
-        return reply(200, "failed", { code: result.status === "failed" ? result.code : "not_read" });
+        return reply(200, "failed", failure ?? { code: "not_read", issue: "assessment" });
       }
       const { text, sections, question, evidence, unmatched } = result.assessment;
       const followUp = question ? { ...updates, asked: [question], assessment: request, assessmentText: athleteSaid } : updates;
       const { statementId } = await billing.keep({ text: origin ? revision || "Review again" : said, ...answers, quote, reading: "words", says: text,
         followUp, sections, evidence, saysUnmatched: unmatched, costUsd: owed });
       owed = 0;
+      if (failure) return reply(200, "failed", { ...failure, assessmentSaved: true });
+      if (result.status === "refused" && retrySeason) {
+        return reply(200, "failed", { code: "not_read", issue: "constraints", assessmentSaved: true });
+      }
       if ("proposal" in result && result.proposal) {
         // Chat-originated season proposals belong to the request, not the most recent weekly note.
         const made = await billing.keepSeason({ noteId: statementId, proposal: result.proposal, costUsd: 0,
