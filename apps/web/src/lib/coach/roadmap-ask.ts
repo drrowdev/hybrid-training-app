@@ -1,5 +1,5 @@
 import type { Because } from "./accepted-roadmap";
-import { readAssessment, type AssessmentRequest } from "./assessment";
+import { readAssessment, type AssessmentIssue, type AssessmentRequest } from "./assessment";
 import { PLAN_FROM_EVIDENCE } from "./performance";
 import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
@@ -178,24 +178,38 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
  * The candidate in a reply, as written. Nothing is repaired: a phase that is not what a phase is stays so, and `checkCandidate` says what is wrong
  * with it. A longRide of null is a phase that does not ride.
  */
-export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest): { candidate: RoadmapCandidate; assessment?: NonNullable<ReturnType<typeof readAssessment>> } | { errors: string[] } {
+type Assessment = NonNullable<ReturnType<typeof readAssessment>["report"]>;
+export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest):
+  { candidate: RoadmapCandidate; assessment?: Assessment } |
+  { errors: string[]; issue?: AssessmentIssue; assessment?: Assessment; evidence?: ReturnType<typeof renderer>["evidence"] } {
+  const failure = (issue: AssessmentIssue, errors: string[]) => request ? { errors, issue } : { errors };
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
-  if (start < 0 || end <= start) return { errors: ["The reply holds no answer."] };
+  if (start < 0 || end <= start) return failure("json", ["The reply holds no answer."]);
   let raw: unknown;
-  try { raw = JSON.parse(reply.slice(start, end + 1)); } catch { return { errors: ["The reply is not valid JSON."] }; }
-  if (!isRow(raw) || !Array.isArray(raw["phases"])) return { errors: ["The reply has no list of phases."] };
-  const phases = raw["phases"].map((phase) => (isRow(phase)
-    ? Object.fromEntries(Object.entries(phase).filter(([key, value]) => !((key === "longRide" || key === "longestSwimMetres") && value === null)))
-    : phase));
+  try { raw = JSON.parse(reply.slice(start, end + 1)); } catch { return failure("json", ["The reply is not valid JSON."]); }
+  if (!isRow(raw)) return failure("json", ["The reply has no list of phases."]);
   const { render, evidence, errors } = renderer(brief);
+  const result = request && readAssessment(raw.assessment, render);
+  if (result?.issue) return failure(result.issue, ["Missing or inconsistent assessment."]);
+  const assessment = result?.report;
+  if (errors.length) return failure("evidence", errors);
+  const issue = (code: AssessmentIssue, reasons: string[]) => ({
+    ...failure(code, reasons), ...(assessment ? { assessment, evidence } : {}),
+  });
+  const supplied = raw.phases == null && assessment && assessment.decision !== "revise" ? [] : raw.phases;
+  if (!Array.isArray(supplied)) return issue("phases", ["The reply has no list of phases."]);
+  if (assessment && supplied.length && !request?.propose) return issue("read_only", ["This assessment is read-only."]);
+  if (assessment && (assessment.decision === "revise") !== (supplied.length > 0)) return issue("decision", ["Inconsistent assessment decision."]);
+  if (assessment?.decision === "revise" && !assessment.raceActions) return issue("race", ["Invalid race decisions."]);
+  const phases = supplied.map((phase) => (isRow(phase)
+    ? Object.fromEntries(Object.entries(phase).filter(([key, value]) => !(value === null && ["longRide", "longestSwimMetres", "raceFocus", "protect"].includes(key))))
+    : phase));
   const lines = (key: string) => strings(raw[key]).map((line, i) => render(line, `${key}.${i}`, key === "assumptions" ? MAX_ASSUMPTION_CHARS : MAX_SAYING_CHARS));
   const assumptions = lines("assumptions");
   const tradeoffs = lines("tradeoffs");
-  const assessment = request && readAssessment(raw.assessment, request, phases.length > 0, render);
-  if (request && !assessment) errors.push("Missing or inconsistent assessment.");
   if (JSON.stringify([phases, raw.doses]).includes("{{")) errors.push("References belong in the explanation.");
-  if (errors.length) return { errors };
+  if (errors.length) return issue("evidence", errors);
   return { ...(assessment ? { assessment } : {}), candidate: { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"], ...(raw["doses"] !== undefined ? { doses: raw["doses"] as RoadmapCandidate["doses"] } : {}), assumptions, tradeoffs, ...(evidence.length ? { evidence } : {}) } };
 }
 

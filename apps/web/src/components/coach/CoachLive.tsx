@@ -171,7 +171,7 @@ export function CoachLive({ model, history }: { model: CoachPageModel; history?:
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.sent) refresh();
-    return outcome.sent;
+    return outcome.sent && !outcome.notice;
   };
 
   const apply = async (proposalId: string, confirm?: WeekWriteConfirm): Promise<void> => {

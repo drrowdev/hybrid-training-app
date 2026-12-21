@@ -7140,3 +7140,7 @@ Revisions carry forward unaffected weeks, refresh reconciled corrections, and ex
 ## [2026-12-21] change | Refresh the assessment behind a proposal
 
 Chat proposal reviews use the original assessment tier and fresh evidence rather than attaching a previous recommendation to a new plan. The race decision must match the practice in the resulting phases. Mixed distance and volume changes use the same starting week in the chart and weekly comparison (ADR 0096, DC-K4).
+
+## [2026-12-21] change | Preserve assessment findings when a revision fails
+
+Assessments now share one correction attempt across response formatting, phase validation and prescription conflicts. A failed replacement can retain its findings without replacing the existing proposal. Validation logs use fixed categories rather than athlete or model text. Offline scenarios cover malformed replies, explicit keep, unchanged revisions, budget refusals and conflicting race decisions (ADR 0096, DC-K4).
