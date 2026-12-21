@@ -6,6 +6,7 @@ import { swimLimitationConflicts, swimWorkoutSafetyExposure } from "@/lib/swim/s
 import { addDaysToYmd } from "../dates";
 import { limitOn, unavailableOn, type SessionLimit, type Unavailable } from "./limits";
 import type { Conversation } from "./conversation";
+import { PLAN_FROM_EVIDENCE } from "./performance";
 import type { SpecialistBrief } from "./outbound";
 import { figurePrompt, figures, renderer, swimFigures, type Evidence } from "./figure";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
@@ -42,6 +43,7 @@ const BLOCK_TITLE = "Coach's swim plan";
 const REPEATS_SAYS = "Every week is the same swims, or many of the swims repeat another. Write them again with each swim its own, unless they asked you for the same swims.";
 
 export const SWIM_BLOCK_SYSTEM = [
+  PLAN_FROM_EVIDENCE,
   figurePrompt("reasons only"),
   "You are the athlete's swim coach, writing the next weeks of their swimming: every swim of them, in full. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.swim: start is the first Monday and weeks how many weeks to write; days are the weekdays they swim on, in the order a week's swims go on them (a week with fewer swims than days uses the first days of the list, and one week must have a swim on every day); poolM is the length of their pool in metres; goal is what the swimming is for. facts is what they told you about how they swim: comfortableMetres is how far they swim without stopping, level how they describe their swimming, strokes the strokes they swim and equipment all the equipment they have. week is each week from start: kind says what it is in the season (build, easier, taper and so on), swimMinutes the swimming that week holds, aboutMetres what that comes to in metres at their pace when known, and longestSwimMetres the season's total-distance target for the longest complete workout that week. recent is what their watch recorded of their pool swims lately: swims, medianMetres and medianMinutes, shortestMetres and longestMetres; metresPerMinute is the metres they swim to a minute, rests included, from their record; progress is their swimming by week with the pace the watch recorded. previous, when present, is the last weeks of swimming they were given and what they did of them. cannot is what they said they cannot train, with its dates; sessionLimits the longest a session may be. conversation is what has been said since your last notes: what they wrote is theirs, and a later statement overrides an earlier one.",

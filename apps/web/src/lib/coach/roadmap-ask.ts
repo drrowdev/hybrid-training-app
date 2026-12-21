@@ -1,4 +1,5 @@
 import type { Because } from "./accepted-roadmap";
+import { PLAN_FROM_EVIDENCE } from "./performance";
 import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
 import type { LongHistory } from "./history-brief";
@@ -29,6 +30,7 @@ import { livedForBrief } from "./weekly-note";
  * application does with the numbers is stated as it is, so that a proposal can be written to arrive.
  */
 export const ROADMAP_SYSTEM = [
+  PLAN_FROM_EVIDENCE,
   figurePrompt("tradeoffs and assumptions only"),
   RESPONSE_GUIDANCE,
   "A goal marked horizon is an ongoing fitness goal. Its date is only the end of the proposed training block, not a deadline, test, rehearsal or race. Do not plan a taper, race week, or lighter week merely because that block ends. Real races retain their own dates and preparation. Explain what would guide the next block, based on completed training and the athlete's feedback.",

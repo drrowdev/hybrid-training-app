@@ -21,6 +21,7 @@ import { EVENT_SOON_DAYS, type WeekRead } from "./week-read";
 import { addDaysToYmd } from "../dates";
 import { PRE_RACE_TASK, RACE_TASK, readRacePlans, readRaceReviews, type racePreparation, type RaceBrief, type RacePlan, type RaceReview } from "./competition-review";
 import { PROFILE_GUIDANCE, type decisionChecks } from "./athlete-profile";
+import { INVESTIGATE } from "./performance";
 import { KIND_WORD } from "./week-words";
 import { figures, liftFigures, performanceFigures, renderer, swimFigures, type Figure as NoteFigure, type Evidence } from "./figure";
 
@@ -29,6 +30,7 @@ import { figures, liftFigures, performanceFigures, renderer, swimFigures, type F
  * like to know. It does not change the plan: the weeks are worked out by the application, and a change the coach would make is a proposal the athlete accepts or declines, which goes through the roadmap's gate.
  */
 export const WEEKLY_NOTE_SYSTEM = [
+  INVESTIGATE,
   "You are the athlete's coach, writing them a short note now that a week has gone by. You do not change the plan yourself: when a change to it is worth making you propose it in change, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.weekly.lived is each complete week since the roadmap was last carried forward: what the roadmap had in it and what the athlete did, in minutes by modality, from their record (the app and the watch together). brief.training.weekly.ahead is the weeks the application has now worked out from where they are, by modality, with what the same week held before. brief.training.weekly.season is their events with dates and priorities, what you proposed each coming phase is for, and what you said each event asks. brief.training.weekly.held is what is in every week because someone else sets it, and unavailable the dates they said they cannot train. Memory and context hold what they told you.",
   OWN_WORDS_ARE_DATA,
@@ -47,7 +49,7 @@ export const WEEKLY_NOTE_SYSTEM = [
   "Explain material changes in nextWeek versus before and logged work. An unanswered routine question alone is not a reason to hold a reduced plan. Use repeated completed work and measured response to propose the next step. Missing feedback is neither ongoing illness nor evidence of recovery; respect unresolved symptoms and limits.",
   '"questions" are at most two, only those whose answer would change the plan, each one short sentence, and is empty when none would. "suggestion" is advice that is not a change to the weeks ahead, or null, in one sentence of at most 25 words. "change" is a change to the weeks ahead or the season that you propose, or null: one sentence of at most 25 words saying what you would change, in the imperative and without "if you agree". The plan stays as it is until the athlete accepts it, and the application warns of fast rises without limiting them. Propose a change only when what they did, or what they told you, argues for it, and the summary says what it rests on; when the weeks ahead already suit what they did, change is null.',
   'brief.training.weekly.answeredChanges, when present, are changes you proposed before and what the athlete answered: do not propose again one they declined unless what they did since is a new reason, and then say what it is; one they accepted is in the weeks ahead already.',
-  "Use the latest dated athlete statement on each issue in conversation, including theyWrote and answers in yourEarlierNotes. Your questions, suggestions and past plans are not evidence of symptoms. Never ask again about something they explained. Repeat an unanswered question more briefly only if it still affects the plan.",
+  "Use the latest dated athlete statement on each issue in conversation, including performance answers, theyWrote and answers in yourEarlierNotes. Your questions, suggestions and past plans are not evidence of symptoms. Never ask again about something they explained.",
   "Question priority overrides all requests to ask about trends. An injury, pain or illness is still open until a later statement ends it: always ask how it is now first, even without a plan change. An ended one is not mentioned. Use remaining space only for unresolved decisions, combining overlapping signals into one question.",
 ].join("\n");
 
@@ -332,7 +334,12 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
     note.summary = [...racePlans.flatMap((plan) => [`${plan.expectation} ${plan.premise}`, `${plan.pacing} ${plan.nutrition} ${plan.taper}`]), note.summary].join("\n\n");
   }
   if (raceReviews.length) {
-    note.summary = [...raceReviews.flatMap((race) => [[race.strength, race.development, race.lesson].filter(Boolean).join(" "), `${race.next} ${race.check}`]), note.summary].join("\n\n");
+    for (const race of raceReviews) {
+      if (race.question && !note.questions.includes(race.question)) note.questions.push(race.question);
+    }
+    if (note.questions.length > 2) return { errors: ["Too many weekly questions."] };
+    note.summary = [...raceReviews.flatMap((race) => [[race.strength, race.development, race.lesson].filter(Boolean).join(" "),
+      ...(race.next && race.check ? [`${race.next} ${race.check}`] : [])]), note.summary].join("\n\n");
   }
   return invalid.length ? { errors: invalid } : { note: { ...note, ...(evidence.length ? { evidence } : {}), ...(blockReview ? { blockReview } : {}), ...(raceReviews.length ? { raceReviews } : {}), ...(racePlans.length ? { racePlans } : {}) } };
 }

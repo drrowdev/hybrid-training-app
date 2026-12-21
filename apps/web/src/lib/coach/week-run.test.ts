@@ -61,7 +61,7 @@ describe("competition follow-through", () => {
     splits: [{ label: "Run 1", time: "5:30" }, { label: "Pull", time: "3:00" }, { label: "Run 2", time: "5:40" },
       { label: "Carry", time: "2:00" }, { label: "Run 3", time: "6:35" }],
   };
-  const review = { ref: "race0", strength: "You held your rhythm through {{race0Split2}}.",
+  const review = { ref: "race0", decision: "act", strength: "You held your rhythm through {{race0Split2}}.",
     development: "{{race0Difference0}} after the carry; the split alone cannot establish why.",
     next: "After recovery, practise a solo carry into an easy run.", check: "Compare equal-distance repeats at the same effort." };
   const report = { raceReviews: [review], change: "Plan a controlled transition practice." };
@@ -149,6 +149,33 @@ describe("competition follow-through", () => {
     const following = await week("2027-01-31", later, { ...original, intake: told, roadmap: restored });
     expect(following.status).toBe("done");
     expect(JSON.parse(later.mock.calls[0]![0].prepared.body).brief.training.weekly).not.toHaveProperty("races");
+  });
+
+  it("DC-K4: asks without prescribing, and keeps a later answer ahead of an older interpretation", async () => {
+    const told = { ...intake, activityResults: [race] };
+    const question = "What happened on the final run?";
+    const askReview = { ref: review.ref, strength: review.strength, development: review.development, decision: "ask", question };
+    const ask = asking(note({ questions: [], raceReviews: [askReview] }));
+    const result = await writeWeekNote({ raw, state: state({ intake: told }), ask });
+    if (result.status !== "done") throw new Error(JSON.stringify(result));
+    expect(result.note.questions).toEqual([question]);
+    expect(result.note.summary).not.toContain(question);
+    const stored = parseRoadmapState(JSON.parse(JSON.stringify(result.roadmap)))!.raceReviews!;
+    expect(stored[0]).not.toHaveProperty("next");
+    const brief = ask.mock.calls[0]![0].prepared.payload.brief;
+    expect(parseWeeklyNote(note({ raceReviews: [{ ...review, ...askReview }] }), brief)).toHaveProperty("errors");
+    const events = eventsFromIntake(told);
+    expect(racePlanning(stored, told, events, SECOND)).toMatchObject([{ decision: "ask" }]);
+    for (const [quote, decision] of [["I waited for my partner", "dismiss"], ["I'm unsure", "monitor"], ["I keep fading after carries", "act"]] as const) {
+      const context = [{ ref: stored[0]!.source, title: race.title, date: SECOND, question, answer: { on: SECOND, quote, decision } }];
+      expect(racePlanning(stored, told, events, SECOND, [], context)).toMatchObject([{ decision, answer: { quote } }]);
+      const nextAsk = asking(note({ questions: [], raceReviews: [{ ...review, decision: "act" }] }));
+      await writeWeekNote({ raw, state: state({ intake: told }), ask: nextAsk,
+        conversation: { yourEarlierNotes: [], theyWrote: [], performance: context } });
+      const nextBrief = nextAsk.mock.calls[0]![0].prepared.payload.brief;
+      expect(parseWeeklyNote(note(report), nextBrief)).toHaveProperty(decision === "act" ? "note" : "errors");
+      expect(parseWeeklyNote(note({ raceReviews: [askReview] }), nextBrief)).toHaveProperty("errors");
+    }
   });
 
   it("rejects an omitted debrief, an invented reference and another race's evidence", async () => {

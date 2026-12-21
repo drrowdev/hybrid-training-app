@@ -7,6 +7,7 @@ import type { SpecialistBrief } from "./outbound";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { RESPONSE_GUIDANCE, type prescriptionResponse } from "./modality-progress";
 import type { Conversation } from "./conversation";
+import { PLAN_FROM_EVIDENCE } from "./performance";
 import type { UsualDays } from "./layout-lived";
 import type { RecentSwims } from "./swim-facts";
 import { COMFORTABLE_QUESTION, EQUIPMENT_QUESTION, LEVEL_QUESTION, STROKES_QUESTION } from "./swim-questions";
@@ -29,6 +30,7 @@ const SMALLER_SHARE = 0.7;
  * and holds to what they told it. It is also the only reader of their words about how they swim, and asks when it cannot choose without one. The swims themselves are written in a second step, once the facts are known (`swim-block.ts`).
  */
 export const SWIM_PLAN_SYSTEM = [
+  PLAN_FROM_EVIDENCE,
   "You are the athlete's coach, setting up their swimming: which days they swim, about how long a swim is, how many weeks you write swims for and what the swimming is for. You write the swims themselves afterwards, week by week, so you write none here. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.swim.start is the first day and maxWeeks the most weeks you can write. skeleton is the weeks from start as the application has worked them out from the season: swimMinutes is the swimming the season holds for the week, total all training, kind the week's kind. They are the application's and you do not change them. The weeks use the same days, and a week with fewer swims uses the first of them, so choose the days that have room for a swim in most weeks and the length of a usual swim. recent is what the watch recorded of their pool swims over the last weeks: swims, medianMetres and medianMinutes of a swim, shortestMetres, longestMetres and the weekdays (0 is Sunday) they swam on. poolM is the length of their pool in metres. cannot is what they said they cannot train, with its dates; sessionLimits the longest a session may be. other is the days of their week that others hold: program, held runs, usualDays. Memory and context hold what they told you.",
   OWN_WORDS_ARE_DATA,

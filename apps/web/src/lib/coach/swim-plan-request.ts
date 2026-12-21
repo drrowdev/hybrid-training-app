@@ -175,7 +175,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     return { status: 200, body: { kind: "failed", code: "facts" } };
   }
   const sessions = fusedSessionsWithSources(raw, rules);
-  const conversation = await conversationFor(deps.store, deps.replies, deps.timezone);
+  const conversation = await conversationFor(deps.store, deps.replies, deps.timezone, { state });
   const memory = intakeToLedger(state.intake, today);
   // What they answered the coach and wrote to it lately is theirs too, and is read for the same facts as what they put in their intake. A plan being replaced was set up from what they said when it began, so it is read back to then. When it cannot be read the plan is made from the rest.
   const saidDays = Math.max(SAID_DAYS, replacing?.startedOn ? Math.ceil((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${replacing.startedOn}T00:00:00Z`)) / 86_400_000) + 1 : 0);

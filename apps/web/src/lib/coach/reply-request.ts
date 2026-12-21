@@ -222,7 +222,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     } : undefined;
     try {
       const athleteSaid = withProposalFeedback(retrySeason.because.athleteSaid, revision);
-      const conversation = await conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload));
+      const conversation = await conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload), { state });
       const rebuilt = await proposeSeason({ raw: exported.payload, state, suggestion: retrySeason.suggestion, ...(athleteSaid ? { athleteSaid, previousProposal: retrySeason.candidate.phases } : {}), ...(conversation ? { conversation } : {}), ask: askRedraw, ...(askReview ? { review: askReview } : {}), day: deps.day });
       if (rebuilt.status !== "proposed") {
         await billing.keepCost(Math.max(billed, "costUsd" in rebuilt ? rebuilt.costUsd : 0), "season");
@@ -243,7 +243,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         console.warn(JSON.stringify({ event: "coach_reply_layouts_unread" }));
         return null;
       }),
-      conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload), formChanges ? undefined : { interpreting: true }),
+      conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload), { state, interpreting: formChanges ? undefined : true }),
     ]).then(([layouts, conversation]) => ({ layouts, conversation })) : undefined;
     read = formChanges ? await readChanges({ raw: exported.payload, state, tells: formChanges, said: withProposalFeedback(priorRequest, said) ?? said, askRedraw, reviewGoals: retry !== null, conversation: history?.conversation }) : await readReply({
       raw: exported.payload, state, said, answering: grouped.length ? groupedQuestions.join("\n") : quote,

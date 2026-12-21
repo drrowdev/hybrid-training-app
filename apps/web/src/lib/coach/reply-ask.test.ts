@@ -186,6 +186,24 @@ describe("a list of exercises the athlete tells the coach", () => {
 describe("what the athlete said a little while ago, and what the coach asked after it", () => {
   const nothing = { noteId: null, questionId: null, quote: null, costUsd: 0, reading: "nothing" as const };
 
+  it("held out: remembers a mechanical interruption beyond recent chat without repeating the question", async () => {
+    const { store, replies, deps, next, ask } = await setup();
+    const question = "What ended the ride early?";
+    next.interpreter = reading({ performance: { ref: "new", decision: "ask", question } });
+    await tellRequest(deps, { text: "My ride was much shorter than planned" });
+    const memory = async () => (await conversationFor(store, replies, "UTC"))?.performance?.[0];
+    const ref = (await memory())!.ref;
+    const quote = "My chain broke";
+    next.interpreter = reading({ performance: { ref, decision: "dismiss", quote } });
+    await tellRequest(deps, { text: quote });
+    for (let i = 0; i < 65; i++) await replies.keep({ ...nothing, text: `Other ${i}`, lines: [] });
+    expect(await memory()).toMatchObject({ question, answer: { quote, decision: "dismiss" } });
+    next.interpreter = reading({ performance: { ref, decision: "ask", question } });
+    await tellRequest(deps, { text: "What about next week's ride?" });
+    expect(await replies.says("1970-01-01", 10)).toHaveLength(1);
+    expect(ask).toHaveBeenCalledTimes(3);
+  });
+
   it("keeps a held-out symptom through pagination and clarification until the athlete explicitly resolves that report", async () => {
     const { store, replies, deps, next, briefs, tables } = await setup();
     const text = "My fingers go numb when riding. What should I do?";
