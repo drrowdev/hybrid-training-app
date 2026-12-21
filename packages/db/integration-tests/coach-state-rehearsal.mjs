@@ -38,13 +38,29 @@ try {
       SET LOCAL ROLE coach_migrator;
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;`);
-    for (const tag of ["0171_coach_memory", "0175_coach_state", "0178_coach_state_transactions"]) await tx.unsafe(sql(`drizzle/${tag}`));
+    for (const tag of ["0171_coach_memory", "0175_coach_state", "0178_coach_state_transactions", "0179_coach_reviews"]) await tx.unsafe(sql(`drizzle/${tag}`));
     await tx`RESET ROLE`;
     await tx`INSERT INTO auth.users VALUES (${user})`;
     await tx`INSERT INTO coach_state(user_id) VALUES (${user})`;
     await tx`INSERT INTO coach_runs(id, user_id, kind, for_day) VALUES (${run}, ${user}, 'week_note', '2026-12-01')`;
     await tx`INSERT INTO coach_proposals(id, user_id, digest, basis, items) VALUES (${proposal}, ${user}, repeat('a',64), 'basis', '[]')`;
   });
+  await service((tx) => tx`INSERT INTO coach_reviews(user_id, status, checkpoint) VALUES (${user}, 'queued', '{}')`);
+  await db.begin(async (tx) => {
+    await tx`SET LOCAL ROLE authenticated`;
+    await tx`SELECT set_config('test.uid', ${randomUUID()}, true)`;
+    assert.equal((await tx`SELECT status FROM coach_reviews`).length, 0);
+    await tx`SELECT set_config('test.uid', ${user}, true)`;
+    assert.equal((await tx`SELECT status FROM coach_reviews`)[0].status, "queued");
+    assert.equal((await tx`SELECT has_column_privilege('coach_reviews','checkpoint','SELECT') AS allowed`)[0].allowed, false);
+    assert.equal((await tx`SELECT has_table_privilege('coach_reviews','UPDATE') AS allowed`)[0].allowed, false);
+  });
+  const claim = () => service((tx) => tx`UPDATE coach_reviews SET status = 'running' WHERE user_id = ${user} AND status = 'queued' RETURNING id`);
+  assert.equal((await Promise.all([claim(), claim()])).flat().length, 1);
+  const dropReviews = () => db.begin((tx) => tx.unsafe(sql("rollbacks/0179_coach_reviews.down")));
+  await assert.rejects(dropReviews(), { code: "P0001" });
+  await service((tx) => tx`DELETE FROM coach_reviews WHERE user_id = ${user}`);
+  await dropReviews();
   const grants = await db`SELECT proname, has_function_privilege('authenticated', oid, 'EXECUTE') AS athlete,
     has_function_privilege('anon', oid, 'EXECUTE') AS anon, has_function_privilege('service_role', oid, 'EXECUTE') AS server
     FROM pg_proc WHERE proname IN ('coach_finish_note','coach_keep_change','coach_replace_plan')`;

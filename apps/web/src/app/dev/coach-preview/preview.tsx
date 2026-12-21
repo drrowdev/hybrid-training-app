@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { CoachPage } from "@/components/coach/CoachPage";
 import { CoachSettingsCard } from "@/components/coach/CoachSettingsCard";
 import { CoachTeaser } from "@/components/coach/CoachTeaser";
-import type { StatusTone, ThreadItem } from "@/components/coach/coach-view";
+import { replyOutcomeOf, type StatusTone, type ThreadItem } from "@/components/coach/coach-view";
 import { CommandPaletteProvider } from "@/components/cmd-k/CommandPaletteProvider";
 import { AppShell } from "@/components/shell/AppShell";
 import { TodayPreview } from "../today-preview/preview";
@@ -47,6 +47,10 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 function initial(scenario: Scenario): State {
   const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, canPlan: false, planAgain: false, canPlanSwim: false, planning: false };
   switch (scenario) {
+    case "paused-review": {
+      const notice = replyOutcomeOf(200, { kind: "failed", code: "timeout", assessmentSaved: true }, "").notice!;
+      return { ...base, items: [{ kind: "notice", id: "paused", ...notice, retryJob: "review" }, ...initial("revision").items.slice(1)] };
+    }
     case "revision": return { ...base, items: [{ kind: "preview", id: "revision-1", preview: { reviewAgain: true, ...previewViewOf({
       title: "Proposed change", blocked: null, fact: null,
       differences: [4, 11, 18, 25].map((date, i) => ({ weekStart: `2027-01-${String(date).padStart(2, "0")}`,
@@ -295,6 +299,7 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
       planAgain={state.planAgain}
       handlers={{
         onWrite: write,
+        onResumeReview: () => setState((s) => ({ ...s, status: { tone: "busy", text: "Reviewing plan" }, items: s.items.slice(1) })),
         onPlan: plan,
         onSend: send,
         onAnswers: async (noteId, answers) => {

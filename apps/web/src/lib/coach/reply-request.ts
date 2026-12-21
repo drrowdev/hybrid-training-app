@@ -17,7 +17,7 @@ import type { CheckedLog } from "./workout-log";
 import { previewRecordOf, readingLines, tellLines, withDays, type PreviewRecord } from "./reply-view";
 import { FORM_KINDS, isNoteTell, MAX_FORM_CHANGES, NOTE_MAX, WEEKLY_HOURS_RANGE, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
-import { proposeSeason, reviseFromProposal, stateWith } from "./season-proposal";
+import { proposeSeason, reviseFromProposal, stateWith, type AssessmentRepair } from "./season-proposal";
 import { scheduleKey } from "./prescription-review";
 import { resultsOf } from "./activity-result";
 import { sharedSeedCatalog } from "./seed-catalog";
@@ -50,7 +50,21 @@ import { PHASE_LABEL, trainingTime } from "@/components/coach/coach-view";
 
 export type ReplyRequest = { status: number; body: { kind: string; [key: string]: unknown } };
 
+/** Server-only continuation. Never read this from a chat request. */
+export type ReviewCheckpoint = {
+  input: { text: string; noteId: string | null; questionId: string | null; answers?: { questionId: string; text: string }[] } | { retryId: string; revision?: string };
+  request: AssessmentRequest;
+  athleteSaid: string;
+  updates?: FollowUp;
+  version: string;
+  day: string;
+  pending: string | null;
+  repair?: AssessmentRepair;
+  findingsSaved?: boolean;
+};
+
 export type ReplyDeps = {
+  enqueueReview?: (checkpoint: ReviewCheckpoint) => Promise<ReplyRequest>;
   deadline?: number;
   /** The coach's state and spend, read for the athlete the request is for. */
   store: CoachStore;
@@ -144,7 +158,7 @@ export type SeenReading = { lines?: PreviewRecord["lines"]; preview?: PreviewRec
  * The browser is told what happened and which proposal was made, never what was said or what was read of it, which the page reads from where it is kept.
  * `form` marks the words as made with a form in the Coach view, which shows what came of them; `seen` is given what the reading came to, for the one who asked.
  */
-export async function tellRequest(deps: ReplyDeps, body: unknown, options: { form?: boolean; seen?: SeenReading } = {}): Promise<ReplyRequest> {
+export async function tellRequest(deps: ReplyDeps, body: unknown, options: { form?: boolean; seen?: SeenReading; review?: ReviewCheckpoint } = {}): Promise<ReplyRequest> {
   const deadline = Math.min(deps.deadline ?? Infinity, Date.now() + REQUEST_BUDGET_MS);
   const input = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const batch = input["answers"];
@@ -168,6 +182,9 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
   if (!state.shared) return reply(200, "stopped", { reason: "not_shared" });
+  const resume = options.review;
+  const pendingSeason = async () => (await deps.replies.seasonProposals("1970-01-01T00:00:00Z", 1, ["pending"]))[0]?.id ?? null;
+  if (resume && (!state.roadmap || state.updatedAt !== resume.version || await pendingSeason() !== resume.pending)) return reply(200, "build_stale");
   if (draft && (!state.roadmap || draft.basis !== basisOf(headOf(state.roadmap.roadmap).id, state.intake))) return reply(200, "build_stale");
   // A form gives the changes themselves, which are checked here as the model's are; what the athlete is shown of what they did is made of them, and is not what the browser says it is.
   const formChanges = draft ? [
@@ -222,6 +239,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
 
   const exported = await deps.readExport();
   if (!exported.ok) return reply(503, "failed", { code: "export" });
+  if (resume && exportDay(exported.payload) !== resume.day) return reply(200, "build_stale");
   // What they said a little while ago and what the coach asked after it, so that an answer is read with the question it answers. Without it the words are read as they always were.
   const earlier = formChanges || revision || retrySeason ? [] : await earlierWordsOf(deps.replies, (deps.now ?? (() => new Date()))(), exported.payload);
   // The questions the coach has open for a swimming plan: what they say next may answer them, and is then not asked what it refers to.
@@ -249,6 +267,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       return reply(503, "failed", { code: "error" });
     }
   }
+  if (resume && retrySeason && !origin) return reply(200, "build_stale");
   if (retrySeason && !origin) {
     // The second reader has what the request has left, and is not asked for when too little is.
     const askReview: Ask | undefined = reviewIsOn(deps.env) ? async (call) => {
@@ -282,11 +301,12 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       }),
       conversationFor(deps.store, deps.replies, profileTimeZone(exported.payload), { state, interpreting: formChanges ? undefined : true }),
     ]).then(([layouts, conversation]) => ({ layouts, conversation })) : undefined;
-    if (origin?.request && state.roadmap) {
+    const reassess = resume?.request ?? origin?.request;
+    if (reassess && state.roadmap) {
       const today = exportDay(exported.payload);
       if (!today) return reply(200, "build_failed");
       const context = replyContextOf(replyRecordAtExport(exported.payload), today, state.roadmap.roadmap, watchRulesFromIntake(state.intake), history);
-      read = { status: "reassess", costUsd: 0, assessment: { request: origin.request, context } };
+      read = { status: "reassess", costUsd: 0, assessment: { request: reassess, context } };
     } else if (formChanges) {
       read = await readChanges({ raw: exported.payload, state, tells: formChanges, said: withProposalFeedback(priorRequest, said) ?? said, askRedraw, reviewGoals: retry !== null, conversation: history?.conversation });
     } else {
@@ -340,15 +360,36 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     };
     let owed = firstCost;
     try {
-      const athleteSaid = origin ? withProposalFeedback(origin.words, revision)! : withProposalFeedback(assessment.originalRequest, said)!;
+      const athleteSaid = resume?.athleteSaid ?? (origin ? withProposalFeedback(origin.words, revision)! : withProposalFeedback(assessment.originalRequest, said)!);
+      if (planTier && deps.enqueueReview && !resume && state.roadmap && today) {
+        await billing.keepCost(firstCost);
+        owed = 0;
+        if (!state.updatedAt) return reply(503, "failed", { code: "not_kept" });
+        return await deps.enqueueReview({
+          input: retrySeason ? { retryId: retrySeason.id, ...(revision ? { revision } : {}) } : { text: said, ...answers },
+          request, athleteSaid, updates, version: state.updatedAt, day: today, pending: await pendingSeason(),
+        });
+      }
       const result = await proposeSeason({ raw: exported.payload, state, athleteSaid,
         ...(revision && retrySeason ? { previousProposal: retrySeason.candidate.phases } : {}),
+        ...(resume ? { background: { repair: resume.repair } } : {}),
         assessment, conversation: context.training.pastConversation, ask: assess, day: deps.day });
       owed = Math.max(billed, firstCost + ("costUsd" in result ? result.costUsd : 0));
+      if (resume) {
+        await billing.keepCost(owed, "season");
+        owed = 0;
+        const current = await deps.store.state();
+        if (!current?.shared || current.updatedAt !== resume.version || await pendingSeason() !== resume.pending) return reply(200, "build_stale");
+      }
+      if (result.status === "correction") {
+        if (!resume || !deps.enqueueReview) throw new Error("Missing review continuation");
+        return await deps.enqueueReview({ ...resume, repair: result.repair });
+      }
       if (result.status === "failed" && result.code === "timeout") {
         console.warn(JSON.stringify({ event: "coach_reply_timeout", stage: "assessment", scope: request.scope }));
       }
       const failure = result.status === "failed" ? { code: result.code, ...(result.issue ? { issue: result.issue } : {}) } : null;
+      if (failure && resume?.findingsSaved) return reply(200, "failed", { ...failure, assessmentSaved: true });
       if (!result.assessment) {
         await billing.keepCost(owed, "season");
         if (result.status === "stopped") return reply(200, "stopped", { reason: result.reason });
@@ -376,7 +417,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       return reply(503, "failed", { code: "not_kept" });
     }
   };
-  if (read.status === "reassess") return runAssessment(read.assessment);
+  if (read.status === "reassess") return runAssessment(read.assessment, resume?.updates);
   if (read.assessment && !source && !options.form) return runAssessment(read.assessment, read.followUp);
 
   const { considered, unclear } = read;

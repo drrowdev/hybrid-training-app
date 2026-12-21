@@ -44,6 +44,9 @@ export type SeasonProposal = {
   preview: PreviewRecord;
 };
 
+type Findings = { text: string; sections: { label: string; text: string }[]; question?: string; evidence?: Evidence[]; unmatched: string[] };
+export type AssessmentRepair = { issue?: AssessmentIssue; plan?: PlanRepair; findings?: Findings };
+
 export type Proposed = (
   | { status: "proposed"; proposal: SeasonProposal; costUsd: number }
   /** The coach changed neither the weeks nor the direction of any phase. */
@@ -52,7 +55,7 @@ export type Proposed = (
   | { status: "refused"; reasons: string[]; proposal?: SeasonProposal; costUsd: number }
   | { status: "failed"; code: string; costUsd: number; issue?: AssessmentIssue }
   | { status: "stopped"; reason: "not_shared" | "no_roadmap" | "no_date" | "no_history" | "no_event" }
-) & { assessment?: { text: string; sections: { label: string; text: string }[]; question?: string; evidence?: Evidence[]; unmatched: string[] } };
+) & { assessment?: Findings };
 
 export { CHECK_REASON, scopeLine, stateWith };
 export { PROPOSAL_TASK_ADDENDUM };
@@ -164,11 +167,16 @@ function previewOf(head: Revision, now: Revision, input: { suggestion?: string; 
  * changed and why; the application checks the weeks and warns of fast rises. Nothing is kept here and nothing is changed: the
  * proposal is the athlete's to accept. The roadmap is read as it is after the week's carry-forward, so the weeks previewed are the weeks the athlete would have.
  */
-export async function proposeSeason(input: {
+type SeasonInput = {
   raw: Record<string, unknown>; state: CoachState; previousProposal?: RoadmapCandidate["phases"]; refreshing?: boolean;
   ask: Ask; review?: Ask; day: DayLabel; conversation?: Conversation | null;
 } & ({ suggestion: string; athleteSaid?: string; assessment?: never } |
-  { assessment: AssessmentInput; athleteSaid: string; suggestion?: never })): Promise<Proposed> {
+  { assessment: AssessmentInput; athleteSaid: string; suggestion?: never; background?: { repair?: AssessmentRepair } });
+
+type ReviewStep = Proposed | { status: "correction"; repair: AssessmentRepair; costUsd: number };
+export function proposeSeason(input: SeasonInput & { background?: never }): Promise<Proposed>;
+export function proposeSeason(input: SeasonInput): Promise<ReviewStep>;
+export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   const { raw, state, ask, assessment } = input;
   // The athlete chose whether the model is sent their training data, and may have turned it off since the note was asked for.
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
@@ -222,9 +230,10 @@ export async function proposeSeason(input: {
     evidence.garmin = { ...(typeof evidence.garmin === "object" && evidence.garmin), recentCardio: garmin.recentCardio, weeklyVolume: garmin.weeklyVolume,
       ...(garmin.recordEndsOn ? { recordEndsOn: garmin.recordEndsOn } : {}) };
   }
-  let repair: { issue?: AssessmentIssue; plan?: PlanRepair } | undefined;
+  const background = input.assessment && input.background;
+  let repair = background?.repair;
   let costUsd = 0;
-  let findings: Proposed["assessment"];
+  let findings = repair?.findings;
   const failed = (code: string, issue?: AssessmentIssue): Proposed => ({
     status: "failed", code, costUsd, ...(issue ? { issue } : {}), ...(findings ? { assessment: findings } : {}),
   });
@@ -240,6 +249,9 @@ export async function proposeSeason(input: {
     return undefined;
   };
   for (;;) {
+    if (background && repair && !background.repair) {
+      return { status: "correction", costUsd, repair: { ...repair, findings } };
+    }
     const prepared = prepareModelPayload({ ...base, brief: withPrescription(evidence, repair?.plan) }, consent);
 
     let result: CoachResult;

@@ -47,6 +47,10 @@ export async function GET(req: Request): Promise<Response> {
 
   const cutoffIso = new Date(Date.now() - CUTOFF_DAYS * 86_400_000).toISOString();
   const supabase = createAdmin();
+  const expired = await supabase.from("coach_reviews").delete().lt("updated_at", new Date(Date.now() - 86_400_000).toISOString());
+  if (expired.error && !["PGRST205", "42P01"].includes(expired.error.code)) {
+    return NextResponse.json({ ok: false, error: "Review cleanup failed" }, { status: 500 });
+  }
 
   // Use service-role to bypass RLS — the cleanup must work even for
   // orphaned rows whose owning user has been removed (the FK cascade

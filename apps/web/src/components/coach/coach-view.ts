@@ -698,7 +698,7 @@ export type ThreadItem =
   | { kind: "swim-progression"; id: string; progression: SwimProgressionView }
   | { kind: "effort"; id: string; effort: EffortView }
   | { kind: "log"; id: string; log: WorkoutLogView }
-  | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string; sections?: { label: string; text: string }[]; retryJob?: "note" | "week"; /** The coach's own words in answer to the athlete: shown with the coach beside them. */ coach?: true }
+  | { kind: "notice"; id: string; tone: "plain" | "warn"; text: string; sections?: { label: string; text: string }[]; retryJob?: "note" | "week" | "review"; /** The coach's own words in answer to the athlete: shown with the coach beside them. */ coach?: true }
   | { kind: "off"; id: string };
 
 /* ─────────── the swimming plan the coach proposes ─────────── */
@@ -1142,6 +1142,7 @@ export function weekOutcomeOf(status: number, body: unknown, resumes: string): N
 /** What happened to a reply that was not read, in one line and with a way forward. */
 function replyFailureText(code: string | null, resumes: string): string {
   switch (code) {
+    case "review_interrupted": return "The plan review was interrupted.";
     case "rate_limited": return "The Coach service is busy. Try again in a few minutes.";
     case "context_limit": return "The Coach couldn’t fit the training data into one review.";
     case "output_limit": return "The review reached the response length limit before it was complete.";
@@ -1187,6 +1188,9 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
   const warn = (text: string): ReplyOutcome => ({ sent: false, notice: { tone: "warn", text } });
   if (status === 401) return warn("Sign in again.");
   switch (answer["kind"]) {
+    case "review_busy": return warn("A plan review is already in progress.");
+    case "review_paused":
+    case "review_queued": return { sent: true, notice: null };
     case "previewed":
     case "nothing": return { sent: true, notice: null };
     case "build_stale": return warn("This proposal can't be updated. Open the latest proposal.");
@@ -1199,7 +1203,8 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
       return warn(answer["reason"] === "no_history" ? "There isn't enough training recorded to reply from yet." : "There's no season to reply to yet.");
     case "failed": {
       const saved = answer.assessmentSaved === true;
-      const message = answer.issue ? assessmentFailureText(answer.issue) :
+      const message = saved && answer.code === "timeout" ? "The plan revision timed out." :
+        answer.issue ? assessmentFailureText(answer.issue) :
         saved && answer.code === "error" ? "The Coach couldn’t finish revising the plan." :
           replyFailureText(typeof answer.code === "string" ? answer.code : null, resumes);
       return saved ? { sent: true, notice: { tone: "warn", text: `${message} Only the assessment findings were saved.` } } : warn(message);

@@ -1,0 +1,106 @@
+import { randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { ReplyRequest, ReviewCheckpoint } from "./reply-request";
+
+const LEASE_MS = 6 * 60_000; // Longer than a worker can live.
+const EXPIRY_MS = 24 * 60 * 60_000;
+const queued: ReplyRequest = { status: 202, body: { kind: "review_queued" } };
+const stale: ReplyRequest = { status: 409, body: { kind: "build_stale" } };
+const failed: ReplyRequest = { status: 503, body: { kind: "failed", code: "review_interrupted" } };
+
+export type ReviewStatus = { id: string; active: boolean; resumable: boolean; outcome: ReplyRequest["body"] | null };
+
+/** The authenticated role cannot select checkpoint, even for its own review. */
+export async function reviewStatus(client: SupabaseClient, userId: string): Promise<ReviewStatus | null> {
+  const { data, error } = await client.from("coach_reviews").select("id,status,outcome,updated_at").eq("user_id", userId).maybeSingle();
+  if (error) {
+    if (error.code === "PGRST205" || error.code === "42P01") return null; // Deploy precedes migration.
+    throw new Error("Could not read review status.");
+  }
+  if (!data || Date.parse(data.updated_at) <= Date.now() - EXPIRY_MS) return null;
+  const active = ["queued", "running"].includes(data.status) && Date.parse(data.updated_at) > Date.now() - LEASE_MS;
+  return { id: data.id, active, resumable: !active && data.status !== "failed", outcome: active ? null : data.outcome ?? failed.body };
+}
+
+export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: string) => Promise<void>) {
+  const table = () => admin.from("coach_reviews");
+  const timestamp = () => new Date().toISOString();
+
+  async function dispatch(id: string): Promise<ReplyRequest> {
+    try {
+      await send(id);
+    } catch {
+      // A lost acknowledgement must not cancel a delivery already claimed.
+      const { data, error } = await table().update({ status: "paused", outcome: failed.body, updated_at: timestamp() })
+        .eq("user_id", userId).eq("id", id).eq("status", "queued").select("id").maybeSingle();
+      if (error) throw new Error("Could not pause review.");
+      if (data) return { status: 503, body: { kind: "review_paused" } };
+    }
+    return queued;
+  }
+
+  async function start(checkpoint: ReviewCheckpoint): Promise<ReplyRequest> {
+    const prior = await reviewStatus(admin, userId);
+    if (prior?.active) return { status: 409, body: { kind: "review_busy" } };
+    const id = randomUUID();
+    const row = { id, user_id: userId, status: "queued", checkpoint, outcome: null, updated_at: timestamp() };
+    const expired = await table().delete().eq("user_id", userId).lt("updated_at", new Date(Date.now() - EXPIRY_MS).toISOString());
+    if (expired.error) throw new Error("Could not expire review.");
+    const result = prior
+      ? await table().update(row).eq("user_id", userId).eq("id", prior.id).select("id").maybeSingle()
+      : await table().insert(row).select("id").single();
+    if (result.error && result.error.code !== "23505") throw new Error("Could not save review.");
+    if (!result.data) return { status: 409, body: { kind: "review_busy" } };
+    return dispatch(id);
+  }
+
+  async function resume(previous: string): Promise<ReplyRequest> {
+    const prior = await reviewStatus(admin, userId);
+    if (prior?.id !== previous || !prior.resumable) return stale;
+    const id = randomUUID();
+    const { data, error } = await table().update({ id, status: "queued", updated_at: timestamp(), outcome: null })
+      .eq("user_id", userId).eq("id", previous).select("id").maybeSingle();
+    if (error) throw new Error("Could not resume review.");
+    return data ? dispatch(id) : stale;
+  }
+
+  async function run(id: string, process: (checkpoint: ReviewCheckpoint, next: (value: ReviewCheckpoint) => Promise<ReplyRequest>) => Promise<ReplyRequest>) {
+    // Rotate the delivery ID between stages. Duplicates and late messages cannot spend again.
+    const { data, error } = await table().update({ status: "running", updated_at: timestamp() })
+      .eq("user_id", userId).eq("id", id).eq("status", "queued")
+      .gte("updated_at", new Date(Date.now() - LEASE_MS).toISOString()).select("checkpoint").maybeSingle();
+    if (error) throw new Error("Could not claim review.");
+    if (!data) return;
+    const checkpoint: ReviewCheckpoint = data.checkpoint;
+    let nextId: string | undefined;
+    let result: ReplyRequest;
+    try {
+      result = await process(checkpoint, async (next) => {
+        if (checkpoint.repair || !next.repair) throw new Error("Invalid review transition.");
+        const delivery = randomUUID();
+        const saved = await table().update({ checkpoint: next, status: "queued", id: delivery, updated_at: timestamp() })
+          .eq("user_id", userId).eq("id", id).eq("status", "running").select("id").single();
+        if (saved.error) throw new Error("Could not save correction.");
+        nextId = delivery;
+        return queued;
+      });
+    } catch {
+      console.error(JSON.stringify({ event: "coach_review_interrupted" }));
+      result = failed;
+    }
+    if (nextId) {
+      await dispatch(nextId);
+      return;
+    }
+    const { kind, code } = result.body;
+    const done = kind === "previewed" || kind === "nothing" || (kind === "stopped" && result.body.reason === "not_shared");
+    const retry = kind === "failed" && ["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code));
+    const write = done ? table().delete() : table().update({
+      status: retry ? "paused" : "failed", outcome: result.body, updated_at: timestamp(),
+      checkpoint: retry ? { ...checkpoint, ...(result.body.assessmentSaved ? { findingsSaved: true } : {}) } : null,
+    });
+    const finished = await write.eq("user_id", userId).eq("id", id).eq("status", "running");
+    if (finished.error) throw new Error("Could not finish review.");
+  }
+  return { start, resume, run };
+}

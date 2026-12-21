@@ -8,10 +8,10 @@
  * The response carries a status and a code only, and is not a success (500) unless the week is as it should be, so that Vercel shows a run that wrote nothing it should have.
  */
 import { NextResponse } from "next/server";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { coachStore } from "@/lib/coach/coach-store";
 import { coachLabels } from "@/lib/coach/labels";
-import { failureDetail, ownerIdFromEnv } from "@/lib/coach/owner-session";
+import { ownerIdFromEnv } from "@/lib/coach/owner-session";
+import { ownerSessionClient } from "@/lib/coach/owner-session-client";
 import { replyStore } from "@/lib/coach/reply-store";
 import { runScheduledNote } from "@/lib/coach/scheduled-note";
 import { recordSchedule } from "@/lib/coach/scheduled-outcome";
@@ -19,15 +19,12 @@ import { buildPersonalExport } from "@/lib/export/personal-export";
 import { garminClientFor } from "@/lib/garmin/relay";
 import { syncOwnerGarmin } from "@/lib/garmin/owner-sync";
 import { garminStore } from "@/lib/garmin/store";
-import { SUPABASE_GLOBAL_OPTIONS } from "@/lib/observability/logging";
 import { createAdmin } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 /** A note takes about half a minute; the model is given two minutes (`APP_CALL_TIMEOUT_MS`), as it is when the athlete asks for one. */
 export const maxDuration = 180;
-
-const AUTH = { autoRefreshToken: false, persistSession: false };
 
 export async function GET(req: Request): Promise<Response> {
   const deadline = Date.now() + (maxDuration - 10) * 1000;
@@ -38,26 +35,11 @@ export async function GET(req: Request): Promise<Response> {
   const userId = ownerIdFromEnv(process.env);
   if (!userId) return NextResponse.json({ ok: false, status: "no_owner" }, { status: 500 });
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
   const admin = createAdmin();
   const result = await runScheduledNote({
     deadline,
     userId,
-    session: {
-      admin: admin.auth.admin,
-      exchange: async (tokenHash) => {
-        const anon = createSupabaseClient(url, anonKey, { auth: AUTH, global: SUPABASE_GLOBAL_OPTIONS });
-        const { data, error } = await anon.auth.verifyOtp({ token_hash: tokenHash, type: "email" });
-        const token = error ? undefined : data.session?.access_token;
-        return token ? { token } : { detail: failureDetail(error) };
-      },
-      clientFor: (accessToken) =>
-        createSupabaseClient(url, anonKey, {
-          auth: AUTH,
-          global: { headers: { ...SUPABASE_GLOBAL_OPTIONS.headers, Authorization: `Bearer ${accessToken}` } },
-        }),
-    },
+    session: ownerSessionClient(admin),
     store: coachStore(admin, userId),
     freshen: () => syncOwnerGarmin({ env: process.env, userId, client: garminClientFor(process.env), store: garminStore(admin, userId) }),
     readExport: async (session) => {

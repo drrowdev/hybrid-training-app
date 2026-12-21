@@ -21,7 +21,7 @@ describe("normal command failure projection", () => {
       command: { exitCode: 1, signal: null, record: "parsed" },
     });
   });
-  it.each([record(179), `${record(158)}\n${record(158)}`])("refuses invalid or ambiguous attribution", (stderr) => {
+  it.each([record(MAX_MIGRATIONS), `${record(158)}\n${record(158)}`])("refuses invalid or ambiguous attribution", (stderr) => {
     expect(projectNormalCommandFailure({ code: 1, stderr })).toEqual({
       sqlstate: null, position: { status: "unmatched" },
       command: { exitCode: 1, signal: null, record: "invalid" },
@@ -64,9 +64,11 @@ describe("canonical migration file boundaries", () => {
   it("retains canonical error positions and leaves added boundary failures unmatched", () => {
     const migrations = readMigrationFiles({ migrationsFolder: "./drizzle" });
     const canonicalFailure = new DrizzleQueryError(migrations[155]!.sql[0]!, [], new Error("synthetic"));
-    const coachFailure = new DrizzleQueryError(migrations[178]!.sql[0]!, [], new Error("synthetic"));
-    expect(projectMigrationError(coachFailure, () => migrations).position)
-      .toEqual({ status: "matched", migrationIndex: 178, statementIndex: 0 });
+    for (const migrationIndex of [178, 179]) {
+      const coachFailure = new DrizzleQueryError(migrations[migrationIndex]!.sql[0]!, [], new Error("synthetic"));
+      expect(projectMigrationError(coachFailure, () => migrations).position)
+        .toEqual({ status: "matched", migrationIndex, statementIndex: 0 });
+    }
     expect(projectMigrationError(canonicalFailure, () => migrations).position)
       .toEqual({ status: "matched", migrationIndex: 155, statementIndex: 0 });
     const boundaryFailure = new DrizzleQueryError("SET LOCAL search_path = public", [], new Error("synthetic"));

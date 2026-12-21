@@ -1254,6 +1254,13 @@
       "when": 1792598400000,
       "tag": "0178_coach_state_transactions",
       "breakpoints": false
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1792684800000,
+      "tag": "0179_coach_reviews",
+      "breakpoints": false
     }
   ]
 }
