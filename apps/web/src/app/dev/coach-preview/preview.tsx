@@ -47,6 +47,13 @@ const readyItems = (unread: boolean): ThreadItem[] => [
 function initial(scenario: Scenario): State {
   const base: State = { items: readyItems(scenario === "ready"), writing: false, status: OK, enabled: true, hasNew: false, limit: false, canPlan: false, planAgain: false, canPlanSwim: false, planning: false };
   switch (scenario) {
+    case "long-review": return { ...base, items: [{ kind: "notice", id: "long", tone: "plain", coach: true, text: "", sections: [
+      { label: "Strengths", text: "You held a steady pace through the last repeats in both pool sessions. That gives us a useful baseline for the next swim." },
+      { label: "Priorities", text: "Practise turns while you’re fresh, then check how they hold up at the end of the set.\n\n- Start with relaxed push-offs and an easy first breath.\n- Compare your last repeat with the first at the same effort.\n- Note whether the turn or the swimming between walls changes first." },
+      { label: "Trade-offs", text: "A second swim gives you another chance to practise turns. The trade-off is less time on the bike before Saturday’s long ride.\n\n- Shortening Friday’s ride keeps the longer weekend session intact.\n- Adding the swim after strength work would keep the ride, but you’d be practising the skill when your shoulders may already be tired.\n\nIf Friday is your only chance to ride outside, keep that ride and move the turn practice into your existing pool session. Compare how the last few turns feel before deciding whether another swim is worth the time." },
+      { label: "Recommendation", text: "Split your pool time across two days and shorten Friday’s easy ride." },
+      { label: "Question", text: "Can you get to the pool on Friday morning?" },
+    ] }] };
     case "paused-review": {
       const notice = replyOutcomeOf(200, { kind: "failed", code: "timeout", assessmentSaved: true }, "").notice!;
       return { ...base, items: [{ kind: "notice", id: "paused", ...notice, retryJob: "review" }, ...initial("revision").items.slice(1)] };

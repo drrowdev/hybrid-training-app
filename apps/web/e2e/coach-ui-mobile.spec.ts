@@ -21,6 +21,24 @@ async function openReady(page: Page) {
 }
 
 test.describe("@mobile coach page", () => {
+  test("a long assessment keeps the decision and question visible while its detail expands", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=long-review`);
+    const sections = page.getByTestId("coach-page").locator("section:has(> h3)");
+    await expect(sections.nth(0).locator("h3")).toHaveText("Recommendation");
+    await expect(sections.nth(1).locator("h3")).toHaveText("Question");
+    const detail = sections.locator("details").first();
+    const toggle = detail.locator("summary");
+    const list = detail.getByRole("list");
+    await expect(toggle).toBeVisible();
+    await expect(list).toBeHidden();
+    await toggle.press("Enter");
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    await expect(list).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await toggle.click();
+    await expect(list).toBeHidden();
+  });
+
   test("the Coach tab sits between Programs and Stats, and the composer stays above the tab bar", async ({ page }) => {
     await openReady(page);
     const tabs = page.getByTestId("bottom-tabbar").locator("a");

@@ -55,6 +55,60 @@ export type ThreadHandlers = {
   onPlanSwim?: () => void | Promise<void>;
 };
 
+const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
+
+function assessmentBlocks(text: string) {
+  const blocks: ReactElement[] = [];
+  let bullets: string[] = [];
+  const flush = () => {
+    if (bullets.length) blocks.push(<ul key={blocks.length}>{bullets.map((line, i) => <li key={i}>{line}</li>)}</ul>);
+    bullets = [];
+  };
+  for (const line of text.split(/\r?\n/).map((line) => line.trim())) {
+    if (/^[-*•]\s+/.test(line)) {
+      if (bullets.length && !blocks.length && text.length > 480) flush();
+      bullets.push(line.slice(1).trim());
+      continue;
+    }
+    flush();
+    if (!line) continue;
+    let paragraph = "";
+    for (const { segment } of sentences.segment(line)) {
+      if (paragraph && paragraph.length + segment.length > 320) {
+        blocks.push(<p key={blocks.length}>{paragraph.trim()}</p>);
+        paragraph = "";
+      }
+      paragraph += segment;
+    }
+    if (paragraph) blocks.push(<p key={blocks.length}>{paragraph.trim()}</p>);
+  }
+  flush();
+  return blocks;
+}
+
+function AssessmentSections({ sections }: { sections: { label: string; text: string }[] }) {
+  const priority = (label: string) => label === "Recommendation" ? 0 : label === "Question" ? 1 : 2;
+  return [...sections].sort((a, b) => priority(a.label) - priority(b.label)).map(({ label, text }) => {
+    const blocks = assessmentBlocks(text);
+    const expandable = label !== "Question" && text.length > 480 && blocks.length > 1;
+    return (
+      <section className={styles.assessment} key={label}>
+        <h3>{label}</h3>
+        {expandable ? <>
+          {blocks[0]}
+          <details>
+            <summary>
+              <span>Read more</span><span>Show less</span>
+              <span className="sr-only">: {label}</span>
+            </summary>
+            {blocks.slice(1)}
+          </details>
+        </> : blocks}
+      </section>
+    );
+  });
+}
+
 function Row({ orb, children }: { orb: { state: OrbState; attention?: boolean } | null; children: ReactNode }): ReactElement {
   return (
     <div className={styles.row}>
@@ -204,12 +258,7 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
           <div className={`cp-card ${styles.plain}`} data-tone={item.tone}>
             {item.tone === "warn" && <IconWarn />}
             <div>
-              {item.sections ? item.sections.map((part) => (
-                <section className={styles.assessment} key={part.label}>
-                  <h3>{part.label}</h3>
-                  <p>{part.text}</p>
-                </section>
-              )) : item.text}
+              {item.sections ? <AssessmentSections sections={item.sections} /> : item.text}
               {item.retryJob && handlers.retryJobs?.[item.retryJob] && (
                 <div className={styles.retry}>
                   <button type="button" className="cp-btn" onClick={handlers.retryJobs[item.retryJob]} disabled={handlers.retryJobs.busy}>

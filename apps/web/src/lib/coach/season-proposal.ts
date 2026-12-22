@@ -282,12 +282,13 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       if (failure) return failure;
       continue;
     }
-    const suggestion = read.assessment?.recommendation ?? input.suggestion;
-    if (!suggestion) return failed("not_read", "assessment");
-    const because = { ...request, coachSuggested: suggestion };
+    const recommendation = read.assessment?.recommendation ?? input.suggestion;
+    if (!recommendation) return failed("not_read", "assessment");
+    const suggestion = read.assessment && !read.assessment.onCard ? undefined : recommendation;
+    const because = suggestion ? { ...request, coachSuggested: suggestion } : request;
     const report = read.assessment ? { assessment: { text: read.assessment.text, sections: read.assessment.sections, question: read.assessment.question,
       evidence: read.candidate.evidence?.filter((entry) => entry.field.startsWith("assessment.")),
-      unmatched: numbersNotGiven({ summary: read.assessment.text, questions: [], suggestion, change: null }, withoutCoachsWords(prepared.body)) } } : {};
+      unmatched: numbersNotGiven({ summary: read.assessment.text, questions: [], suggestion: suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } } : {};
     if (read.candidate.phases.length === 0) return { status: "none", costUsd, ...report };
     const replacement = phasesOf(read.candidate.phases);
     if (!replacement || !bindRaceFocus(replacement, raceReviews)) {
@@ -313,7 +314,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const basis = basisOf(head.id, state.intake);
     const revised = reviseFromProposal(state.roadmap, { candidate, because }, today, facts);
     if (!revised.committed) {
-      const proposal = refusedProposal({ basis, suggestion, because, candidate, reasons: revised.detail, day: input.day });
+      const proposal = refusedProposal({ basis, suggestion: suggestion ?? replacement[0]!.objective, because, candidate, reasons: revised.detail, day: input.day });
       if (!proposal && assessment) {
         const failure = reject("constraints");
         if (failure) return failure;
@@ -370,7 +371,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
 
     return {
       status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report,
-      proposal: { basis, scheduleKey: scheduleKey(now), suggestion, because, candidate, ...(assessment ? { assessment: assessment.request } : {}),
+      proposal: { basis, scheduleKey: scheduleKey(now), suggestion: suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because, candidate, ...(assessment ? { assessment: assessment.request } : {}),
         preview: previewOf(head, now, { suggestion: input.refreshing ? undefined : suggestion, direction,
           tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription), ...(reviewed?.lines ?? [])] }) },
     };
