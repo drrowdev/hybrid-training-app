@@ -4,6 +4,7 @@ import { PLAN_FROM_EVIDENCE } from "./performance";
 import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
 import type { LongHistory } from "./history-brief";
+import { RIDING_DAYS } from "./riding";
 import type { Unavailable, SessionLimit } from "./limits";
 import type { LivedAccount } from "./lived-vs-roadmap";
 import { prescriptionResponse, PROGRESS_PROMPT, progressForBrief, RESPONSE_GUIDANCE, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
@@ -40,6 +41,7 @@ export const ROADMAP_SYSTEM = [
   PLAN_FROM_EVIDENCE,
   figurePrompt("tradeoffs and assumptions only"),
   RESPONSE_GUIDANCE,
+  "Distinguish longestOnRecord (historical experience) from longest in the stated rideHistory window and recent sustained training. Name the period. Neither a past peak nor a reference is current readiness.",
   "A goal marked horizon is an ongoing fitness goal. Its date is only the end of the proposed training block, not a deadline, test, rehearsal or race. Do not plan a taper, race week, or lighter week merely because that block ends. Real races retain their own dates and preparation. Explain what would guide the next block, based on completed training and the athlete's feedback.",
   "You are the head coach in a training app, for one athlete. You write the roadmap: how the time from the start to the athlete's last event is divided into phases, what each phase is for, and where the athlete's typical week should be at the end of each. You do not write sessions; they are written inside the roadmap afterwards. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.roadmap holds the athlete's events, their recent weeks by modality (measured), the time limit they gave for a week if they gave one, what is in every week because someone else sets it (held), the longest single session they can fit in, and the dates they cannot train. Its swimming field, when present, gives the longest total distance of a recent complete pool workout (measured), the athlete's stated longest-workout goal, and the pool length. Memory and context hold what they told the coach. Nothing about their sleep, heart-rate variability, resting heart rate or stress is in what you were given: how they feel or recover is theirs to say. What the athlete tells you, and what they did (the minutes they trained and how sessions felt), are what move the plan. " + OWN_WORDS_ARE_DATA,
@@ -87,6 +89,7 @@ export type RoadmapBriefInput = {
   sessionLimits: readonly SessionLimit[];
   unavailable: readonly Unavailable[];
   athleteLongestRideMinutes: number | null;
+  rideHistory?: import("./athlete-skeleton").AthleteSkeleton["rideHistory"];
   /** What the athlete has done by modality over the last year and at their best, so that a recent gap is not read as never having done it. */
   history?: LongHistory | null;
   acceptedWeeks?: Skeleton;
@@ -173,12 +176,15 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
             ...(input.revising.conversation ? { conversation: input.revising.conversation } : {}),
           },
         } : {}),
-        ...(input.athleteLongestRideMinutes !== null ? { athleteLongestRideMinutes: { minutes: input.athleteLongestRideMinutes, basis: "measured" } } : {}),
+        ...(input.athleteLongestRideMinutes !== null ? { athleteLongestRideMinutes: { minutes: input.athleteLongestRideMinutes, windowDays: RIDING_DAYS, basis: "measured" } } : {}),
         ...(input.sessionLimits.length > 0 ? { sessionLimits: input.sessionLimits } : {}),
         ...(input.unavailable.length > 0 ? { unavailable: input.unavailable } : {}),
       },
     },
-    ...(shownProgress.garmin || response.garmin ? { garmin: { progress: { ...shownProgress.garmin, ...response.garmin }, ...figures([...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]) } } : {}),
+    ...(shownProgress.garmin || response.garmin || input.rideHistory?.longestOnRecord ? { garmin: {
+      ...(input.rideHistory?.longestOnRecord ? { rideHistory: { ...input.rideHistory, windowDays: RIDING_DAYS, basis: "measured" } } : {}),
+      progress: { ...shownProgress.garmin, ...response.garmin }, ...figures([...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]),
+    } } : {}),
     ...(shownProgress.health || response.health ? { health: { progress: { ...shownProgress.health, ...response.health }, ...figures(performance.health) } } : {}),
   };
 }

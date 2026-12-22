@@ -14,6 +14,7 @@ describe("the riding the athlete has done", () => {
   it("counts the rides of the last year up to the day, indoors and out, and names the longest", () => {
     const riding = ridingFromExport(raw, "2026-11-24");
     expect(riding).toMatchObject({ rides: 3, longRides: 1, typicalMinutes: 60 });
+    expect(riding.longestOnRecord).toEqual({ date: "2024-01-01", minutes: 500, km: 200 });
     expect(riding.longest).toEqual([{ date: "2026-07-04", minutes: 271, km: 108.4 }, { date: "2026-10-20", minutes: 60, km: null }, { date: "2026-09-01", minutes: 45, km: 18 }]);
   });
 

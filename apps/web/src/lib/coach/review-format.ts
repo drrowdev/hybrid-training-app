@@ -1,4 +1,4 @@
-import { decisionMetrics, decisionModalities } from "./coach-decisions";
+import { decisionModalities } from "./coach-decisions";
 import { DAYS } from "./plan-eval";
 import { BASES, ROLES } from "./roadmap-candidate";
 
@@ -15,11 +15,19 @@ const text = { type: "string" };
 const integer = { type: "integer" };
 const modality = choice(decisionModalities);
 const basis = choice(BASES);
-const decision = object({
-  modality, metric: choice(decisionMetrics), minimum: integer, timing: choice(["weekly", "phaseEnd"]),
-  why: text, expected: text, review: text, tradeoff: nullable(text), day: nullable(choice(DAYS)),
-  slug: nullable(text), then: nullable(text), sets: nullable(integer), reps: { anyOf: [integer, text, { type: "null" }] }, restSeconds: nullable(integer),
-});
+const rationale = object({ why: text, expected: text, review: text, tradeoff: nullable(text) });
+const common = { minimum: integer, timing: choice(["weekly", "phaseEnd"]), rationale: { $ref: "#/$defs/rationale" } };
+const day = nullable(choice(DAYS));
+const exercise = { modality, day, sets: nullable(integer), reps: { anyOf: [integer, text, { type: "null" }] }, restSeconds: nullable(integer) };
+// Distinct leading keys disambiguate strict anyOf branches. Omit inapplicable
+// fields entirely: a weekly frequency cannot carry a rest prescription.
+const decision = { anyOf: [
+  object({ metric: choice(["minutes", "sessions", "trainingDays", "longestMetres"]), modality, day, ...common }),
+  object({ day, metric: choice(["fullBodySessions"]), modality: choice(["strength"]), ...common }),
+  object({ modality: choice(["bike"]), metric: choice(["supportMinutes"]), ...common }),
+  object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...exercise, ...common }),
+  object({ then: text, metric: choice(["sequence"]), slug: text, ...exercise, ...common }),
+] };
 const dose = object({ peakWeekMinutes: nullable(integer), sessionsPerWeek: nullable(integer), longestSessionMinutes: nullable(integer) });
 const assessment = object({
   id: text,
@@ -45,5 +53,5 @@ const schemas = {
 export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
-  return { format: { type: "json_schema", name, strict: true, schema: schemas[name] } };
+  return { format: { type: "json_schema", name, strict: true, schema: { ...schemas[name], $defs: { rationale } } } };
 }

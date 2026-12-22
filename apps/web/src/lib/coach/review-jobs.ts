@@ -78,7 +78,7 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     let result: ReplyRequest;
     try {
       result = await process(checkpoint, async (next) => {
-        if (checkpoint.repair || !next.repair) throw new Error("Invalid review transition.");
+        if (!next.repair || (checkpoint.repair && (checkpoint.repair.draft || !next.repair.draft))) throw new Error("Invalid review transition.");
         const delivery = randomUUID();
         // Only the stage is public to the owner. Never expose the draft or checkpoint.
         const saved = await table().update({ checkpoint: next, status: "queued", outcome: { kind: "checking_plan" }, id: delivery, updated_at: timestamp() })
@@ -97,7 +97,10 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     }
     const { kind, code } = result.body;
     const done = kind === "previewed" || kind === "nothing" || (kind === "stopped" && result.body.reason === "not_shared");
-    const retry = kind === "failed" && ["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code));
+    const recoverable = checkpoint.repair?.draft || checkpoint.repair?.plan;
+    const retry = kind === "failed" && (["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code)) ||
+      (recoverable && (code === "over_budget" || code === "output_limit" ||
+        (code === "not_read" && (!checkpoint.repair?.draft || result.body.issue === "commitments")))));
     const write = done ? table().delete() : table().update({
       status: retry ? "paused" : "failed", outcome: result.body, updated_at: timestamp(),
       checkpoint: retry ? { ...checkpoint, ...(result.body.assessmentSaved ? { findingsSaved: true } : {}) } : null,

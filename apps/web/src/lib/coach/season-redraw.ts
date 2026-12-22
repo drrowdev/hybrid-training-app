@@ -99,6 +99,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
       postRace: postRaceContext(told, built.history, state.roadmap.roadmap, today, facts.start, raw),
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
+      rideHistory: built.rideHistory,
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses,
       revising: { current, lived: parent ? livedAgainstRoadmap(parent, built.history, today) : null, because, earlierTradeoffs: state.roadmap.tradeoffs, ...(input.conversation ? { conversation: input.conversation } : {}) },
     }), input.repair),

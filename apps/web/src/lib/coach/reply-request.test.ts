@@ -172,6 +172,36 @@ describe("requested assessments without changing goals", () => {
     } finally { warn.mockRestore(); }
   });
 
+  it("DC-K4: a new invalid field in a full correction gets only a private, resumable item repair", async () => {
+    const { start, deliver, deliveries, ask, replies, tables, status, jobs } = await background();
+    const item = { modality: "swim", metric: "sessions", minimum: 2, timing: "weekly",
+      why: "Keep frequency.", expected: "Maintain technique.", review: "Compare pace." };
+    const { why, expected, review: check, ...fields } = item;
+    const wire = { ...fields, rationale: { why, expected, review: check, tradeoff: null } };
+    const unsafe = "The proposed phase adds swimming.";
+    ask.mockResolvedValueOnce(route())
+      .mockResolvedValueOnce(review("revise", [{ ...change, targets: { ...change.targets, strength: 0 } }]))
+      .mockResolvedValueOnce(review("revise", [{ ...change, commitments: [{ ...wire, restSeconds: 30 }] }], { priorities: unsafe }))
+      .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", commitment: { ...wire, minimum: 1 } }] })))
+      .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", commitment: wire }] })));
+    await start({ text });
+    await deliver(deliveries[0]!);
+    await deliver(deliveries[1]!);
+    expect(deliveries).toHaveLength(3);
+    await deliver(deliveries[2]!);
+    expect(await status()).toMatchObject({ resumable: true, outcome: { issue: "commitments" } });
+    expect(JSON.stringify(await status())).not.toContain(unsafe);
+    expect(JSON.stringify(await replies.says("1970-01-01", 10))).not.toContain(unsafe);
+    expect(tables.coach_proposals).toHaveLength(0);
+    await jobs.resume(deliveries[2]!);
+    await deliver(deliveries[3]!);
+    expect(ask.mock.calls.slice(1).map(([, call]) => call.format)).toEqual(["assessment", "assessment", "commitment_repair", "commitment_repair"]);
+    expect(ask.mock.calls[3]![1].prepared.body).not.toContain("firstDraft");
+    expect(ask.mock.calls[3]![0].maxOutputTokens).toBeLessThan(ask.mock.calls[2]![0].maxOutputTokens);
+    expect((await replies.seasonProposals("1970-01-01", 1))[0]?.candidate.phases[0]?.commitments).toEqual([item]);
+    expect(await status()).toBeNull();
+  });
+
   it("never publishes a partial draft if a correction changes the original amount or supplies unrelated edits", async () => {
     const { ask, deps, tables } = await setup();
     const item = { modality: "bike", metric: "sessions", minimum: 3, timing: "weekly", why: "Distribute the riding.",
@@ -228,6 +258,25 @@ describe("requested assessments without changing goals", () => {
       expect(tables.coach_proposals).toHaveLength(1);
       expect(await status()).toBeNull();
     } finally { clock.mockRestore(); }
+  });
+
+  it("preserves a checked draft after an unreadable correction until explicit resume", async () => {
+    const { start, deliver, deliveries, ask, tables, status, jobs } = await background();
+    ask.mockResolvedValueOnce(route())
+      .mockResolvedValueOnce(review("revise", [{ ...change, targets: { ...change.targets, strength: 0 } }]))
+      .mockResolvedValueOnce(answer("{incomplete"))
+      .mockResolvedValueOnce(review("revise", [change]));
+    await start({ text });
+    await deliver(deliveries[0]!);
+    await deliver(deliveries[1]!);
+    expect(await status()).toMatchObject({ resumable: true, outcome: { issue: "json" } });
+    expect(deliveries).toHaveLength(2);
+    expect(tables.coach_proposals).toHaveLength(0);
+    await jobs.resume(deliveries[1]!);
+    await deliver(deliveries[2]!);
+    expect(ask.mock.calls[3]![1].prepared.payload.brief?.training).toMatchObject({ firstDraft: { phases: [{ targets: { strength: 0 } }] } });
+    expect(await status()).toBeNull();
+    expect(tables.coach_proposals).toHaveLength(1);
   });
 
   it("resumes only the timed-out correction and preserves the pending proposal until success", async () => {
@@ -324,7 +373,7 @@ describe("requested assessments without changing goals", () => {
     expect(result.body).toEqual({ kind: "failed", code: "rate_limited", assessmentSaved: true });
     expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "assessment", "correction"]);
     expect(ask.mock.calls[2]![1].correction).toBe("decision");
-    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.strengths);
+    expect((await replies.says("1970-01-01", 1))[0]?.evidence?.length).toBeGreaterThan(0);
     expect(tables.coach_proposals).toHaveLength(0);
   });
 
@@ -356,8 +405,9 @@ describe("requested assessments without changing goals", () => {
       .mockResolvedValueOnce(answer("{incomplete"));
     const result = await tellRequest(deps, { retryId });
     expect(result.body).toMatchObject({ kind: "failed", assessmentSaved: true, issue: "json" });
-    const saved = (await replies.says("1970-01-01", 10)).find((entry) => entry.text.includes(strengths));
-    expect(saved?.sections).toHaveLength(3);
+    const saved = (await replies.says("1970-01-01", 10)).find((entry) => entry.evidence?.length);
+    expect(saved?.sections).toHaveLength(1);
+    expect(saved?.text).toBe(saved?.evidence?.map(({ phrase }) => `- ${phrase}`).join("\n"));
     expect(saved?.text).not.toContain(findings.recommendation);
     expect((await replies.seasonProposal(retryId))?.status).toBe("pending");
     expect((await store.state())!.roadmap).toEqual(roadmap);
@@ -393,7 +443,7 @@ describe("requested assessments without changing goals", () => {
       .mockRejectedValueOnce(new CoachProviderError("over_budget", "No room"));
     const result = await tellRequest(deps, { text });
     expect(result.body).toMatchObject({ kind: "failed", code: "over_budget", assessmentSaved: true });
-    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.strengths);
+    expect((await replies.says("1970-01-01", 1))[0]?.evidence?.length).toBeGreaterThan(0);
     expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([{ costUsd: 0.12, for: "reply" }]);
     expect(tables.coach_proposals).toHaveLength(0);
   });

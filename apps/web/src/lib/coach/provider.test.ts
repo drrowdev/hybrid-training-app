@@ -64,6 +64,25 @@ describe("coach provider", () => {
     expect(seen[0]!.body).not.toHaveProperty("background");
   });
 
+  it.each(["assessment", "commitment_repair"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
+    const { send, seen } = fakeSend(ok());
+    await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
+    const variants: string[] = [];
+    let count = 0;
+    JSON.stringify(seen[0]!.body.text, (key, value) => {
+      if (key === "properties") {
+        count += Object.keys(value).length;
+        if (value.restSeconds) {
+          expect(value.slug).toEqual({ type: "string" });
+          variants.push(...value.metric.enum);
+        }
+      }
+      return value;
+    });
+    expect(variants).toEqual(["movement", "sequence"]);
+    expect(count).toBeLessThanOrEqual(100);
+  });
+
   it("falls back only for an explicit unsupported format, not schema errors or timeouts", async () => {
     const call = callWith({ format: "assessment" });
     const rejection = (code: string) => status(400, {}, { error: { code, param: "text.format" } });

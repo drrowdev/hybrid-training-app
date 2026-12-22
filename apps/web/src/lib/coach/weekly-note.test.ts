@@ -290,6 +290,15 @@ describe("the weekly note", () => {
     expect(parseWeeklyNote(JSON.stringify({ summary: "x", questions: [], suggestion: null, change: ["a"] }))).toEqual({ errors: ["The change is neither text nor null."] });
   });
 
+  it("checks rounded distances and paces from the same workout without accepting unrelated figures", () => {
+    const verify = (summary: string) => numbersNotGiven({ summary, questions: [], suggestion: null },
+      JSON.stringify({ sessions: [{ distanceM: 8779, seconds: 3118 }, { loggedDistanceM: 12345 }], total: 8850 }));
+    expect(verify("8.78 km at 5:55/km and 12,35 km")).toEqual([]);
+    expect(verify("8.77 km, 8.85 km, 8.78 kg, 8.78")).toEqual(["8.77", "8.85", "8.78"]);
+    expect(verify("8.780 km at 5:56/km")).toContain("56");
+    expect(verify("8.780 km")).toEqual(["8.78"]);
+  });
+
   it("counts a number in a proposed change with the others, and tells the coach what the athlete answered to the ones before", () => {
     expect(numbersNotGiven({ summary: "Fine.", questions: [], suggestion: null, change: "Hold the week to 412 minutes." }, JSON.stringify({ total: 400 }))).toEqual(["412"]);
     const brief = weeklyNoteBrief({ before, head, lived, answered: [{ proposedOn: "2026-11-29", change: "Hold the week.", answer: "declined" }] });
