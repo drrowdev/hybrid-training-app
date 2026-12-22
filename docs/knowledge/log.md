@@ -7200,3 +7200,7 @@ Review working sets by movement pattern, loads at matching reps, stated set effo
 Constrain recommendation fields by metric in both strict outputs. One full correction can hand off to one smaller, item-only repair; an unsuccessful repair can be resumed from the existing private review checkpoint, not applied as a partial plan. Keep proposed changes out of failure summaries by rendering recorded evidence instead of draft prose. Retain the approval and stale-state checks (DC-K4).
 
 Recognise kilometres rounded from recorded metres and pace derived from the same workout. Distinguish the longest ride in the available record from the rolling-year comparison; the older peak does not change current planning capacity.
+
+## [2026-12-22] change | Checkpoint the season assessment before writing the programme
+
+Queued season reviews assess the athlete, choose a strategy, generate changed phases only when needed and validate in separate deliveries. The existing private checkpoint carries the completed stages and the digest of the shared evidence. The queue carries a delivery ID only. A changed record invalidates the review; interruptions resume the unfinished stage. Each writer has a separate deadline and output budget. Validation is local, with at most one programme correction and one targeted commitment repair before approval (DC-K4). Shorter review scopes retain their existing paths.

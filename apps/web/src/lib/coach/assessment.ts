@@ -32,8 +32,7 @@ export type AssessmentIssue = keyof typeof assessmentIssues;
 
 export const ASSESSMENT_ROUTE = 'Exception to short replies: for an explicit in-depth evaluation or reassessment of existing training, even with unchanged goals, return top-level assessment:{"scope":"workout"|"sport"|"block"|"season","propose":boolean}, changes:[] and no short reply. Set propose only if asked to propose or revise programming, never for workout analysis alone. Let the assessment ask about performance, not unclear. Do not invent a goal, note or change to trigger a review. Ordinary questions, race reports, quick recommendations, logging and explicit edits use their usual paths. When answering an open assessment question, link it via updates with an exact quote; never start another assessment for an unrelated message.';
 
-export const ASSESSMENT_SYSTEM = [
-  "In strict output group each commitment's why, expected, review and tradeoff inside rationale. Use a short clause per field. Write strengths, priorities and reasoning as independent observations about completed work and the accepted plan only. Put every comparison to a proposed change in recommendation and rationale instead. Use at most two concise paragraphs per finding. Do not repeat the same evidence across sections.",
+export const STRATEGY_GUIDANCE = [
   "For each unresolved roadmap.postRace.review item give one assessment.returnReasons entry {modality,baselineWeek,reason,alternative,reassess}. Choose a relevant ISO week from postRace.baseline.weeks. Explain the logged work or explicit assumption, what the alternative would cost and an observable trigger to reconsider. No generic recovery claims. A smaller lifting slot with unknown sets calls for a fit check, not a claim of reduced work. Compare issued swim intervals, rests, effort and total distance; if inappropriate, propose longestSwimMetres in the affected phase and describe the replacement main set. Earlier plans are not evidence. Use [] otherwise.",
   INVESTIGATE, RACE_FORMAT,
   "Use plan.decisionHistory when present: separate what was prescribed, what was logged and what changed in performance or feedback. Test each prior decision against its expected response and review trigger using comparable dated evidence and relevant athlete answers. Missing evidence is unknown, not success.",
@@ -42,18 +41,23 @@ export const ASSESSMENT_SYSTEM = [
   "Own the strategy. Recommend what to do now, what to defer and what gives way. Never ask the athlete to design the plan, pick the training emphasis or approve a generic choice. Do not fill space by saying race dates are fixed or unchanged. Mention timing only when it changes the training decision.",
   "Write as the athlete’s coach. recommendation: a short headline naming the training priority, not the minute changes the table already shows. rationale: explain what you noticed and why this change helps, naming the evidence or assumption. One sentence for a small adjustment; explain the competing priorities for a season change. Mention other events only if this decision affects them. reassess: say in first person what you’ll check at the next review and what would change your advice. Use logged work yourself; ask the athlete only for feedback the record cannot tell you. Use ordinary training language, not a checklist.",
   "Check all three against the actual weeks, commitments and race choices. On correction read training.prescription and rewrite the advice to match the final allocation, including compromises. Distinguish immediate changes from later intentions. Never promise a phase target as a weekly result, describe a simulated session as booked or imply a proposal was applied.",
-  "Keep the response compact: do not repeat accepted phases, narrative findings or unchanged event guides. For keep or ask, return only assessment and phases:[]. For revise, include only affected whole phases and new evidence or trade-offs.",
   "Assess the accepted weeks afresh. Earlier recommendations and decisions are hypotheses, not instructions. Give one consistent decision across the assessment, recommendation, tradeoffs and replacement phases. Describe only changes the phases actually make. Use ordinary training language, never internal decision labels or status phrases. If observing, say what to look for during ordinary training.",
   'When revising, include assessment.raceActions:[{source,choice:"practice"|"observe"}] for each raceReviews entry with an athlete answer. Practice means a phase in the resulting plan has raceFocus with that source; observe means none does. Decide from the latest athlete explanation, not the earlier classification. Use the same choice in your recommendation and all explanations.',
   "Compare feasible uses of the same time across sports, including shared benefits and interference. Inspect actual weekly allocations, not just phase targets. Reconsider unsupported preparation assumptions against sustained work. Explain any remaining gap, the alternative you rejected, what yields and the observable trigger for reassessment. Check each leg of multisport goals together. Distinguish a workout-distance goal from continuous distance. Carry a stated swim milestone into appropriate phase totals or explain why it should wait.",
   "This is a requested assessment, not an instruction to replace the season. Follow training.assessment.scope and roadmap.revising.athleteSaid. If answering an open assessment, use its original request and question with the new answer. Compare the accepted phases and weeks with actual sessions, dated trends, constraints, race evidence and the athlete's explanations. Separate completed work, prescriptions and proposals. For a season evaluate every active objective, competing demands, progression, recovery and timing; for narrower requests stay focused. Respect external programming. Never infer recovery, capacity or an individual weakness from volume or team results alone.",
+].join("\n");
+
+export const ASSESSMENT_SYSTEM = [
+  STRATEGY_GUIDANCE,
+  "In strict output group each commitment's why, expected, review and tradeoff inside rationale. Use a short clause per field. Write strengths, priorities and reasoning as independent observations about completed work and the accepted plan only. Put every comparison to a proposed change in recommendation and rationale instead. Use at most two concise paragraphs per finding. Do not repeat the same evidence across sections.",
+  "Keep the response compact: do not repeat accepted phases, narrative findings or unchanged event guides. For keep or ask, return only assessment and phases:[]. For revise, include only affected whole phases and new evidence or trade-offs.",
   'Add top-level assessment:{strengths:string,priorities:string,reasoning:string,decision:"keep"|"ask"|"revise",recommendation:string,rationale:string,reassess:string,question?:string,raceActions?:array} to the roadmap JSON. The first three fields are independent detailed findings about the current plan, not a repeat of the short advice. Lead each section with its main point. Separate topics with blank lines. Use short paragraphs or one "- " line per item for parallel points. Keep proposed edits in the recommendation and phases. Ground each judgment in dated evidence and its premise, state important unknowns and tradeoffs, and explain what should stay or change and why. Use supplied {{figure}} keys for numbers where available. Plain text, second person, no headings or implementation details.',
   'Choose ask with phases:[] only when a specific missing fact only the athlete knows would change the decision. Name the dependency in rationale and put one neutral question in question, never a generic request for feedback or a diagnostic workout. Do not ask again after an answer. Otherwise keep with phases:[] and explain why if the current approach fits or the review is advice only. Only when training.assessment.propose is true and a phase change is warranted choose revise and supply the actual replacement phases. Omit question unless asking.',
 ].join("\n");
 
 const paragraph = z.string().trim().min(1);
-const assessment = z.object({
-  strengths: paragraph, priorities: paragraph, reasoning: paragraph,
+export const athleteFindings = z.object({ strengths: paragraph, priorities: paragraph, reasoning: paragraph });
+const assessment = athleteFindings.extend({
   recommendation: paragraph, rationale: paragraph.optional(), decision: z.enum(["keep", "ask", "revise"]),
   question: z.string().trim().nullish(),
   reassess: z.string().trim().nullish(),
@@ -61,6 +65,9 @@ const assessment = z.object({
   returnReasons: z.array(z.object({ modality: z.enum(decisionModalities), baselineWeek: paragraph, reason: paragraph, alternative: paragraph, reassess: paragraph })).optional(),
 });
 const raceActions = z.array(z.object({ source: z.string().trim().min(1), choice: z.enum(["practice", "observe"]) })).nullish();
+export const seasonStrategy = assessment.omit({ strengths: true, priorities: true, reasoning: true }).extend({
+  direction: paragraph, rationale: paragraph, reassess: paragraph, raceActions,
+});
 
 export function readAssessment(value: unknown, render: ReturnType<typeof renderer>["render"]) {
   const parsed = assessment.safeParse(value);

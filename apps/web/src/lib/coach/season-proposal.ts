@@ -31,6 +31,7 @@ import { CHECK_REASON, isRiseWarning, phasesOf, riseWarnings, scopeLine, stateWi
 import { SPORT } from "./focus";
 import { phaseDirection, planningHorizon, rangeLabel } from "./planning-horizon";
 import { NOTE_WEEKS, type Ask } from "./week-run";
+import { advanceSeason, type SeasonStage } from "./season-stages";
 import type { DayLabel } from "@/components/coach/coach-view";
 
 /** A change to the season the coach proposes, with its reason, for the athlete to accept or decline. Nothing about the season changes until they accept. */
@@ -193,9 +194,10 @@ type SeasonInput = {
   raw: Record<string, unknown>; state: CoachState; previousProposal?: RoadmapCandidate["phases"]; refreshing?: boolean;
   ask: Ask; review?: Ask; day: DayLabel; conversation?: Conversation | null;
 } & ({ suggestion: string; athleteSaid?: string; assessment?: never } |
-  { assessment: AssessmentInput; athleteSaid: string; suggestion?: never; background?: { repair?: AssessmentRepair } });
+  { assessment: AssessmentInput; athleteSaid: string; suggestion?: never; background?: { repair?: AssessmentRepair; stage?: SeasonStage } });
 
-type ReviewStep = Proposed | { status: "correction"; repair: AssessmentRepair; costUsd: number };
+type ReviewStep = Proposed | { status: "correction"; repair: AssessmentRepair; costUsd: number } |
+  { status: "advance"; stage: SeasonStage; costUsd: number } | { status: "stale"; costUsd: 0 };
 export function proposeSeason(input: SeasonInput & { background?: never }): Promise<Proposed>;
 export function proposeSeason(input: SeasonInput): Promise<ReviewStep>;
 export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
@@ -265,6 +267,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       ...(garmin.recordEndsOn ? { recordEndsOn: garmin.recordEndsOn } : {}) };
   }
   const background = input.assessment && input.background;
+  const stage = background?.stage;
+  const original = stage ? prepareModelPayload({ ...base, brief: evidence }, consent) : undefined;
+  if (stage && stage.step !== "athlete" && stage.digest !== original?.manifest.sha256) return { status: "stale", costUsd: 0 };
   let repair = background?.repair;
   let costUsd = 0;
   let findings = repair?.findings;
@@ -289,11 +294,12 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     if (background && repair && repair !== background.repair) {
       return { status: "correction", costUsd, repair: { ...repair, findings } };
     }
-    const prepared = prepareModelPayload({ ...base, brief: withPrescription(evidence, repair?.plan) }, consent);
+    const brief = withPrescription(evidence, repair?.plan);
+    const prepared = original && !repair?.plan ? original : prepareModelPayload({ ...base, brief }, consent);
     shared = prepared.payload.brief;
     const draft = repair?.draft;
 
-    let result: CoachResult;
+    let result: CoachResult | undefined;
     try {
       if (draft) {
         const items = draft.invalid.map(({ ref, fields, errors, phase }) => {
@@ -309,11 +315,18 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
           task: 'For each brief.training.items entry return exactly one repair with its ref. Return only {"repairs":[{"ref":string,"commitment":object}]}. Group why, expected, review and tradeoff inside rationale. Copy valid fields exactly. Fix only reported errors, omit unsupported keys, use null for inapplicable optional fields. Never invent evidence, change the training decision or return phases.',
           format: "commitment_repair", stage: "correction", correction: "commitments", day: today, prepared: patch,
         });
-      } else {
+      } else if (stage?.step !== "validation") {
         const feedback = input.previousProposal ? " The athlete is editing previousProposal, which was not accepted. Treat it as background only. Give the latest athlete feedback precedence and write phase replacements against current. If the feedback is unrelated or too unclear to revise the proposal, return no phases." : "";
         const block = input.conversation?.blockReview ? " Weigh revising.conversation.blockReview against its dated evidence and current phases. It is advice, not an athlete instruction. Propose only changes justified by that record." : "";
         const task = assessment ? "Assess the athlete's request against the accepted plan. Return assessment and phases together. Use null for omitted optional fields and targets, not zero. Use empty arrays for unused lists." : roadmapTask({ today, start: head.facts.start, to: lastEvent });
         const doses = assessment?.request.propose ? "Reassess assumed earlierDoses against dated evidence. Return only justified replacements for assumed guides in doses with their premises. Never lower a guide just to fit the plan." : DOSES_STAY;
+        if (stage && original && assessment) {
+          return await advanceSeason(stage, {
+            base, consent, evidence: brief, digest: original.manifest.sha256, ask, request: assessment.request,
+            task: `${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`,
+            correction: repair ? [repair.issue && assessmentIssues[repair.issue], repair.plan && RESOLVE_PLAN].filter(Boolean).join("\n") : undefined,
+          });
+        }
         const fix = repair?.issue && `Correct the previous response. ${assessmentIssues[repair.issue]} Return a complete new assessment and phases based on the original evidence.`;
         result = await ask({ system: [ROADMAP_SYSTEM, assessment && ASSESSMENT_SYSTEM, fix, repair?.plan && RESOLVE_PLAN].filter(Boolean).join("\n"),
           task: `${task} ${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`, prepared, day: today,
@@ -324,10 +337,19 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     } catch (error) {
       return failed(providerFailureCode(error));
     }
-    costUsd += result.costUsd;
+    costUsd += result?.costUsd ?? 0;
     let read: ReturnType<typeof parseCandidateReply>;
     let partial: CommitmentDraft | undefined;
-    if (draft) {
+    if (!result && stage?.step === "validation") {
+      // Generation was charged and checkpointed by the previous delivery.
+      read = stage.draft;
+      if (stage.draft.invalid.length) {
+        partial = stage.draft;
+        logInvalid(partial.invalid, repair ? 2 : 1);
+      }
+    } else if (!result) {
+      return failed("not_read");
+    } else if (draft) {
       const fixed = applyCommitmentRepair(draft.candidate, draft.invalid, result.text);
       if (!fixed) {
         console.warn(JSON.stringify({ event: "coach_assessment_validation", scope: assessment?.request.scope, issue: "commitments", attempt: 2, retry: false }));

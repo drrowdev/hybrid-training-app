@@ -29,14 +29,15 @@ const decision = { anyOf: [
   object({ then: text, metric: choice(["sequence"]), slug: text, ...exercise, ...common }),
 ] };
 const dose = object({ peakWeekMinutes: nullable(integer), sessionsPerWeek: nullable(integer), longestSessionMinutes: nullable(integer) });
-const assessment = object({
+const findings = { strengths: text, priorities: text, reasoning: text };
+const advice = {
+  decision: choice(["keep", "ask", "revise"]),
+  recommendation: text, rationale: text, reassess: text, question: nullable(text),
+  raceActions: list(object({ source: text, choice: choice(["practice", "observe"]) })),
+  returnReasons: list(object({ modality, baselineWeek: text, reason: text, alternative: text, reassess: text })),
+};
+const programme = {
   id: text,
-  assessment: object({
-    strengths: text, priorities: text, reasoning: text, decision: choice(["keep", "ask", "revise"]),
-    recommendation: text, rationale: text, reassess: text, question: nullable(text),
-    raceActions: list(object({ source: text, choice: choice(["practice", "observe"]) })),
-    returnReasons: list(object({ modality, baselineWeek: text, reason: text, alternative: text, reassess: text })),
-  }),
   phases: list(object({
     id: text, from: text, until: text, role: choice(ROLES), basis, objective: text,
     targets: object(Object.fromEntries(decisionModalities.map((key) => [key, nullable(integer)]))),
@@ -45,13 +46,18 @@ const assessment = object({
   })),
   doses: list(object({ event: text, modality, minimum: dose, recommended: dose, basis, why: text })),
   assumptions: list(text), tradeoffs: list(text),
-});
+};
 const schemas = {
-  assessment,
+  assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
+  athlete: object(findings),
+  strategy: object({ direction: text, ...advice }),
+  programme: object(programme),
+  programme_correction: object({ ...programme, assessment: object(advice) }),
   commitment_repair: object({ repairs: list(object({ ref: text, commitment: decision })) }),
 };
 export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
-  return { format: { type: "json_schema", name, strict: true, schema: { ...schemas[name], $defs: { rationale } } } };
+  const schema = name === "athlete" || name === "strategy" ? schemas[name] : { ...schemas[name], $defs: { rationale } };
+  return { format: { type: "json_schema", name, strict: true, schema } };
 }

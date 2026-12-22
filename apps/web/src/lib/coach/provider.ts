@@ -62,7 +62,7 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 export type CoachCall = {
   format?: ReviewFormat;
   /** Application metadata only. Never sent to the provider. */
-  stage?: "interpretation" | "assessment" | "proposal" | "correction";
+  stage?: "interpretation" | "assessment" | "proposal" | "correction" | "athlete" | "strategy" | "programme";
   correction?: AssessmentIssue | "allocation" | "removed_training" | "preparation_gap";
   /** Written by the application, never by the athlete. */
   system: string;

@@ -125,6 +125,119 @@ describe("requested assessments without changing goals", () => {
       start: (input: object) => tellRequest({ ...deps, enqueueReview: jobs.start }, input) };
   }
 
+  const observations = JSON.stringify({ strengths: findings.strengths, priorities: findings.priorities, reasoning: findings.reasoning });
+  const advice = { decision: "revise", recommendation: findings.recommendation, rationale: "Leave more room between hard days.",
+    reassess: "Compare effort at the next matching session.", question: null, raceActions: [], returnReasons: [] };
+  const strategy = (decision = "revise") => answer(JSON.stringify({ ...advice, decision, direction: "Keep two exposures and move hard work apart." }), 0.07);
+  const frequency = { modality: "strength", metric: "sessions", minimum: 2, timing: "weekly", why: "Keep frequency.",
+    expected: "Retain pressing strength.", review: "Compare effort at the same load." };
+  const programme = (phase = change, item: object = frequency, correction = false) => answer(JSON.stringify({ id: "staged", ...(correction ? { assessment: advice } : {}),
+    phases: [{ ...phase, commitments: [item] }], doses: [], assumptions: [], tradeoffs: [] }), 0.09);
+
+  it("DC-K4: resumes only the interrupted season stage and validates the saved programme without another model call", async () => {
+    const { start, deliver, deliveries, ask, replies, tables, status, jobs, store } = await background();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations, 0.05))
+      .mockRejectedValueOnce(new CoachProviderError("timeout", "late")).mockResolvedValueOnce(strategy())
+      .mockRejectedValueOnce(new CoachProviderError("timeout", "late")).mockResolvedValueOnce(programme());
+    await start({ text });
+    await Promise.all([deliver(deliveries[0]!), deliver(deliveries[0]!)]);
+    expect(JSON.stringify(await status())).not.toContain(findings.strengths);
+    await deliver(deliveries[1]!);
+    expect(await status()).toMatchObject({ resumable: true, outcome: { code: "timeout" } });
+    await jobs.resume(deliveries[1]!);
+    await deliver(deliveries[2]!);
+    await deliver(deliveries[3]!);
+    expect(await status()).toMatchObject({ resumable: true });
+    await jobs.resume(deliveries[3]!);
+    await deliver(deliveries[4]!);
+    expect(await status()).toMatchObject({ active: true, checking: true });
+    expect(tables.coach_proposals).toHaveLength(0);
+    expect(await replies.says("1970-01-01", 10)).toEqual([]);
+    await deliver(deliveries[5]!);
+    await deliver(deliveries[5]!);
+    expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "athlete", "strategy", "strategy", "programme", "programme"]);
+    expect(ask.mock.calls[2]![1].prepared.body).toContain(findings.strengths);
+    expect(ask.mock.calls[4]![1].prepared.body).toContain("Keep two exposures");
+    expect(ask.mock.calls.slice(1).every(([config]) => config.maxOutputTokens < 16000)).toBe(true);
+    expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([
+      { costUsd: 0.02, for: "reply" }, { costUsd: 0.05, for: "season" }, { costUsd: 0.07, for: "season" }, { costUsd: 0.09, for: "season" },
+    ]);
+    expect((await replies.seasonProposals("1970-01-01", 1))[0]?.candidate.phases[0]?.commitments).toEqual([frequency]);
+    expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.strengths);
+    expect((await store.state())?.roadmap).toEqual(roadmap);
+    expect(await status()).toBeNull();
+  });
+
+  it("gives each stage a fresh deadline and resumes interrupted validation without regenerating the programme", async () => {
+    const { start, deliver, deliveries, ask, status, jobs, tables, deps } = await background();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const slow = (result: CoachResult) => async () => {
+      vi.setSystemTime(Date.now() + 210_000);
+      return result;
+    };
+    try {
+      ask.mockResolvedValueOnce(route()).mockImplementationOnce(slow(answer(observations)))
+        .mockImplementationOnce(slow(strategy())).mockImplementationOnce(slow(programme()));
+      await start({ text });
+      for (let i = 0; i < 3; i++) await deliver(deliveries[i]!);
+      expect(ask.mock.calls.slice(1).map(([config]) => config.timeoutMs)).toEqual([280_000, 280_000, 280_000]);
+      const original = deps.readExport;
+      deps.readExport = async () => ({ ok: false });
+      await deliver(deliveries[3]!);
+      expect(await status()).toMatchObject({ resumable: true, outcome: { code: "export" } });
+      expect(tables.coach_proposals).toHaveLength(0);
+      deps.readExport = original;
+      await jobs.resume(deliveries[3]!);
+      await deliver(deliveries[4]!);
+      expect(ask).toHaveBeenCalledTimes(4);
+      expect(tables.coach_proposals).toHaveLength(1);
+      expect(await status()).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("stops before the strategy call when the training record changes on the same day", async () => {
+    const { start, deliver, deliveries, ask, readExport, status, tables } = await background();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations));
+    await start({ text });
+    await deliver(deliveries[0]!);
+    readExport.mockResolvedValueOnce({ ok: true, payload: { ...raw, garmin_activities: [] } });
+    await deliver(deliveries[1]!);
+    expect(await status()).toMatchObject({ resumable: false, outcome: { kind: "build_stale" } });
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("skips generation for a read-only season and refuses an attempted revision", async () => {
+    const { start, deliver, deliveries, ask, tables, jobs, status } = await background();
+    ask.mockResolvedValueOnce(route("season", false)).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(strategy()).mockResolvedValueOnce(strategy("keep"));
+    await start({ text });
+    await deliver(deliveries[0]!);
+    await deliver(deliveries[1]!);
+    expect(await status()).toMatchObject({ resumable: true });
+    await jobs.resume(deliveries[1]!);
+    await deliver(deliveries[2]!);
+    await deliver(deliveries[3]!);
+    expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "athlete", "strategy", "strategy"]);
+    expect(tables.coach_proposals).toHaveLength(0);
+    expect(await status()).toBeNull();
+  });
+
+  it("DC-K4: repairs only the invalid item after a staged programme correction", async () => {
+    const { start, deliver, deliveries, ask, tables, status } = await background();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+      .mockResolvedValueOnce(programme({ ...change, targets: { ...change.targets, strength: 0 } }))
+      .mockResolvedValueOnce(programme(change, { ...frequency, restSeconds: 30 }, true))
+      .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", commitment: frequency }] })));
+    await start({ text });
+    for (let i = 0; i < 7; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme", "programme_correction", "commitment_repair"]);
+    expect(ask.mock.calls[4]![1].prepared.body).toContain("firstDraft");
+    expect(ask.mock.calls[5]![1].prepared.body).not.toContain("firstDraft");
+    expect(tables.coach_proposals).toHaveLength(1);
+    expect(await status()).toBeNull();
+  });
+
   it("DC-K4: repairs just the malformed commitment across a queue restart and keeps the assessment, other checks and phase intact", async () => {
     const { start, deliver, deliveries, ask, replies, tables, status, jobs } = await background();
     const valid = { modality: "strength", metric: "sessions", minimum: 2, timing: "weekly",
@@ -134,7 +247,7 @@ describe("requested assessments without changing goals", () => {
     const phase = { ...change, commitments: [{ ...valid, day: null }, invalid, { ...valid, modality: "run" }] };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [phase]))
+      ask.mockResolvedValueOnce(route("block")).mockResolvedValueOnce(review("revise", [phase]))
         .mockRejectedValueOnce(new CoachProviderError("timeout", "late"))
         .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", commitment: { ...fixed, slug: null, tradeoff: null } }] }), 0.03));
       await start({ text });
@@ -179,7 +292,7 @@ describe("requested assessments without changing goals", () => {
     const { why, expected, review: check, ...fields } = item;
     const wire = { ...fields, rationale: { why, expected, review: check, tradeoff: null } };
     const unsafe = "The proposed phase adds swimming.";
-    ask.mockResolvedValueOnce(route())
+    ask.mockResolvedValueOnce(route("block"))
       .mockResolvedValueOnce(review("revise", [{ ...change, targets: { ...change.targets, strength: 0 } }]))
       .mockResolvedValueOnce(review("revise", [{ ...change, commitments: [{ ...wire, restSeconds: 30 }] }], { priorities: unsafe }))
       .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", commitment: { ...wire, minimum: 1 } }] })))
@@ -234,7 +347,7 @@ describe("requested assessments without changing goals", () => {
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     try {
-      ask.mockResolvedValueOnce(route()).mockImplementationOnce(async () => {
+      ask.mockResolvedValueOnce(route("block")).mockImplementationOnce(async () => {
         clock.mockReturnValue(now + 192_000);
         return review("revise", [{ ...change, targets: { ...change.targets, strength: 0 } }]);
       }).mockResolvedValueOnce(review("revise", [change]));
@@ -262,7 +375,7 @@ describe("requested assessments without changing goals", () => {
 
   it("preserves a checked draft after an unreadable correction until explicit resume", async () => {
     const { start, deliver, deliveries, ask, tables, status, jobs } = await background();
-    ask.mockResolvedValueOnce(route())
+    ask.mockResolvedValueOnce(route("block"))
       .mockResolvedValueOnce(review("revise", [{ ...change, targets: { ...change.targets, strength: 0 } }]))
       .mockResolvedValueOnce(answer("{incomplete"))
       .mockResolvedValueOnce(review("revise", [change]));
@@ -307,7 +420,7 @@ describe("requested assessments without changing goals", () => {
     const { start, deliver, deliveries, ask, replies, tables, deps, store } = await background();
     const reasoning = "Tarkista mäkivedot. 🏊 Compare the easy ride with the next run.\n\n".repeat(290).trim();
     const recommendation = "Keep the first ride easy.\n\n- Leave space for technique.\n- Review how the run felt.\n".repeat(45).trim();
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", []))
+    ask.mockResolvedValueOnce(route("block")).mockResolvedValueOnce(review("revise", []))
       .mockImplementationOnce(async (_, call) => {
         const key = Object.keys(JSON.parse(call.prepared.body).brief.training.figures)[0];
         return review("revise", [change], { strengths: `${"Consistent. ".repeat(80)}{{${key}}}`, reasoning, recommendation });
@@ -339,7 +452,7 @@ describe("requested assessments without changing goals", () => {
 
   it("does not spend on a queued correction after the plan changes", async () => {
     const { start, deliver, deliveries, ask, store, status } = await background();
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", []));
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations));
     await start({ text });
     await deliver(deliveries[0]!);
     await store.saveState({ intake: { ...intake, changed: true } });
@@ -351,7 +464,7 @@ describe("requested assessments without changing goals", () => {
   it("recovers a lost queue acknowledgement without processing the old delivery or sending training data", async () => {
     const { client, deps, jobs, ask, status, deliver, deliveries } = await background();
     const send = vi.fn(async (_id: string) => { throw new Error("offline"); });
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("keep", []));
+    ask.mockResolvedValueOnce(route("block")).mockResolvedValueOnce(review("keep", []));
     const result = await tellRequest({ ...deps, enqueueReview: reviewJobs(client, A, send).start }, { text });
     expect(result.body).toEqual({ kind: "review_paused" });
     const paused = await status();

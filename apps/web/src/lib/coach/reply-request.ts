@@ -18,6 +18,7 @@ import { previewRecordOf, readingLines, tellLines, withDays, type PreviewRecord 
 import { FORM_KINDS, isNoteTell, MAX_FORM_CHANGES, NOTE_MAX, WEEKLY_HOURS_RANGE, type Tell } from "./tell";
 import { readChange } from "./tell-interpret";
 import { proposeSeason, reviseFromProposal, stateWith, type AssessmentRepair } from "./season-proposal";
+import { STAGE_TOKENS, type SeasonStage } from "./season-stages";
 import { scheduleKey } from "./prescription-review";
 import { resultsOf } from "./activity-result";
 import { sharedSeedCatalog } from "./seed-catalog";
@@ -52,6 +53,7 @@ export type ReplyRequest = { status: number; body: { kind: string; [key: string]
 
 /** Server-only continuation. Never read this from a chat request. */
 export type ReviewCheckpoint = {
+  stage?: SeasonStage;
   input: { text: string; noteId: string | null; questionId: string | null; answers?: { questionId: string; text: string }[] } | { retryId: string; revision?: string };
   request: AssessmentRequest;
   athleteSaid: string;
@@ -398,7 +400,11 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       const tier = planTier
         ? { ...coachConfigForReview(deps.env, left), maxOutputTokens: PROPOSAL_OUTPUT_TOKENS }
         : coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left));
-      if (call.format === "commitment_repair") {
+      const format = call.format === "programme_correction" ? "programme" : call.format;
+      if (format === "athlete" || format === "strategy" || format === "programme") {
+        tier.maxOutputTokens = STAGE_TOKENS[format];
+        tier.reasoningEffort = format === "programme" ? "low" : "medium";
+      } else if (call.format === "commitment_repair") {
         tier.reasoningEffort = "low";
         // Reserve space for the affected rows and reasoning, not a new season.
         tier.maxOutputTokens = Math.min(tier.maxOutputTokens, 2048 + Buffer.byteLength(call.prepared.body));
@@ -415,11 +421,15 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         return await deps.enqueueReview({
           input: retrySeason ? { retryId: retrySeason.id, ...(revision ? { revision } : {}) } : { text: said, ...answers },
           request, athleteSaid, updates, version: state.updatedAt, day: today, pending: await pendingSeason(),
+          ...(request.scope === "season" ? { stage: { step: "athlete" as const } } : {}),
         });
       }
+      // A paused pre-split initial call has no draft to lose. Existing correction
+      // checkpoints continue on the contract under which they were created.
+      const stage = resume?.stage ?? (resume && !resume.repair && request.scope === "season" ? { step: "athlete" as const } : undefined);
       const result = await proposeSeason({ raw: exported.payload, state, athleteSaid,
         ...(revision && retrySeason ? { previousProposal: retrySeason.candidate.phases } : {}),
-        ...(resume ? { background: { repair: resume.repair } } : {}),
+        ...(resume ? { background: { repair: resume.repair, stage } } : {}),
         assessment, conversation: context.training.pastConversation, ask: assess, day: deps.day });
       owed = Math.max(billed, firstCost + ("costUsd" in result ? result.costUsd : 0));
       if (resume) {
@@ -428,14 +438,24 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
         const current = await deps.store.state();
         if (!current?.shared || current.updatedAt !== resume.version || await pendingSeason() !== resume.pending) return reply(200, "build_stale");
       }
+      if (result.status === "stale") return reply(200, "build_stale");
+      if (result.status === "advance") {
+        if (!resume || !deps.enqueueReview) throw new Error("Missing review continuation");
+        return await deps.enqueueReview({ ...resume, stage: result.stage });
+      }
       if (result.status === "correction") {
         if (!resume || !deps.enqueueReview) throw new Error("Missing review continuation");
-        return await deps.enqueueReview({ ...resume, repair: result.repair });
+        const next = stage?.step === "validation" ? {
+          step: "programme" as const, digest: stage.digest, findings: stage.findings, strategy: stage.strategy,
+        } : stage;
+        return await deps.enqueueReview({ ...resume, stage: next, repair: result.repair });
       }
       if (result.status === "failed" && result.code === "timeout") {
-        console.warn(JSON.stringify({ event: "coach_reply_timeout", stage: "assessment", scope: request.scope }));
+        console.warn(JSON.stringify({ event: "coach_reply_timeout", stage: resume?.repair ? "correction" : stage?.step ?? "assessment", scope: request.scope }));
       }
       const failure = result.status === "failed" ? { code: result.code, ...(result.issue ? { issue: result.issue } : {}) } : null;
+      // A partial chat entry would change the evidence digest on resume.
+      if (failure && stage) return reply(200, "failed", failure);
       if (failure && resume?.findingsSaved) return reply(200, "failed", { ...failure, assessmentSaved: true });
       if (!result.assessment) {
         await billing.keepCost(owed, "season");
