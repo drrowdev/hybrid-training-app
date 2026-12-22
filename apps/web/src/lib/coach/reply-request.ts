@@ -107,16 +107,43 @@ const workoutConfig = (env: ReplyDeps["env"]): AzureConfig => ({ ...coachConfigF
 /** The least of the request that is left for reading a workout: it is a short call, and is not asked for when less is left. */
 const MIN_WORKOUT_MS = 20_000;
 
+const REVIEW_AGAIN = "Review again";
+
+/** Old chat retries only recorded the button label. Follow the uninterrupted
+ * chain of review messages, never the text of a recommendation. */
+async function priorReview(replies: ReplyStore, basis: string, before?: string, request?: AssessmentRequest) {
+  const rows = await replies.replies("1970-01-01", 20, { chatOnly: true });
+  const end = before ? rows.findIndex((row) => row.id === before) : rows.length;
+  if (end < 1) return null;
+  const proposals = await replies.seasonProposals("1970-01-01", 20);
+  for (const row of rows.slice(0, end).reverse()) {
+    const prior = proposals.find((entry) => entry.noteId === row.id);
+    if (prior && prior.basis !== basis) return null;
+    const origin = row.reviewOrigin ?? (prior?.assessment && prior.because.athleteSaid
+      ? { request: prior.assessment, words: prior.because.athleteSaid } : null);
+    if (origin) {
+      if (request && (request.scope !== origin.request.scope || request.propose !== origin.request.propose)) return null;
+      if (origin.words !== REVIEW_AGAIN) return origin;
+    }
+    if (row.text !== REVIEW_AGAIN) return null;
+  }
+  return null;
+}
+
 /** Older assessments used the answering statement as their origin. Recover the
  * original question by its verified link, never by guessing from coach prose. */
 async function assessmentOrigin(proposal: StoredSeasonProposal, replies: ReplyStore): Promise<{
   request?: AssessmentRequest; words: string;
 } | null> {
   if (proposal.assessment && proposal.because.athleteSaid) {
+    if (proposal.because.athleteSaid === REVIEW_AGAIN) {
+      return priorReview(replies, proposal.basis, proposal.noteId, proposal.assessment);
+    }
     return { request: proposal.assessment, words: proposal.because.athleteSaid };
   }
   const statement = await replies.statement(proposal.noteId);
   if (!statement || statement.form) return null;
+  if (statement.reviewOrigin) return statement.reviewOrigin;
   const words = proposal.because.athleteSaid ?? statement.text;
   const links = statement.followUp?.updates;
   if (links?.length) {
@@ -257,12 +284,16 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     return askUntil(deadline, deps.ask)(coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
   };
   let origin: Awaited<ReturnType<typeof assessmentOrigin>> = null;
-  if (retrySeason) {
+  const chatRetry = !source && !retrySeason && !questionId && !options.form && !formChanges && !batch && said === REVIEW_AGAIN;
+  if (retrySeason || chatRetry) {
     const today = exportDay(exported.payload);
     if (!today || !state.roadmap) return reply(200, "build_failed");
     if (noteWritable(headOf(state.roadmap.roadmap), today)) return reply(200, "stopped", { reason: "week_gone_by" });
     try {
-      origin = await assessmentOrigin(retrySeason, deps.replies);
+      origin = resume ? { request: resume.request, words: resume.athleteSaid } : retrySeason
+        ? await assessmentOrigin(retrySeason, deps.replies)
+        : await priorReview(deps.replies, basisOf(headOf(state.roadmap.roadmap).id, state.intake));
+      if (!origin && (chatRetry || retrySeason?.because.athleteSaid === REVIEW_AGAIN)) return reply(409, "review_missing");
     } catch {
       return reply(503, "failed", { code: "error" });
     }
@@ -398,7 +429,8 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       }
       const { text, sections, question, evidence, unmatched } = result.assessment;
       const followUp = question ? { ...updates, asked: [question], assessment: request, assessmentText: athleteSaid } : updates;
-      const { statementId } = await billing.keep({ text: origin ? revision || "Review again" : said, ...answers, quote, reading: "words", says: text,
+      const { statementId } = await billing.keep({ text: origin ? revision || REVIEW_AGAIN : said, ...answers, quote, reading: "words", says: text,
+        reviewOrigin: { request, words: athleteSaid },
         followUp, sections, evidence, saysUnmatched: unmatched, costUsd: owed });
       owed = 0;
       if (failure) return reply(200, "failed", { ...failure, assessmentSaved: true });

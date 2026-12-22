@@ -9,11 +9,35 @@ import { weeklyNoteBrief } from "./weekly-note";
 import { pendingPreview } from "./page-model";
 import { coachLabels } from "./labels";
 import { previewViewOf } from "./reply-view";
+import { seasonSummary } from "./proposal-summary";
 
 const head = headOf(roadmap.roadmap);
 const weeks = head.skeleton.weeks;
 
 describe("rolling planning decisions", () => {
+  it("DC-K4: groups routine trade-offs on old cards while preserving actual conflicts, questions and time differences", () => {
+    const day = coachLabels(null).day;
+    const decision = { modality: "strength", metric: "sessions", timing: "weekly", minimum: 2,
+      why: "Keep lifting.", expected: "Maintain strength.", review: "Compare work sets.", tradeoff: "Reduce accessories." } as const;
+    const phases = head.intents.slice(0, 2).map((phase) => ({ ...phase, commitments: [decision] }));
+    const phase = phases[0]!;
+    const first = weeks[0]!;
+    const proposal = { id: "change", basis: "basis", status: "pending" as const, noteId: "n", createdAt: first.weekStart,
+      suggestion: "Keep lifting.", because: {}, candidate: { id: "a", phases },
+      preview: { title: "Change", blocked: null, fact: null, lines: [
+        { tone: "warn" as const, text: `${decision.why} ${decision.tradeoff} ${decision.review}` },
+        { tone: "ok" as const, text: `${day(phase.from)} to ${day(phase.until)} — ${phase.objective} ${decision.why} ${decision.expected} ${decision.review}` },
+        { tone: "warn" as const, text: "The weekly limit conflicts with the scheduled workouts." },
+        { tone: "ask" as const, text: "Is the pool available?" },
+      ], ahead: [{ ...first, was: first.total, total: first.total + 15, minutes: { ...first.minutes, strength: first.minutes.strength + 15 } }] } };
+    const { record, review } = seasonSummary(proposal, proposal.preview, head, day);
+    expect(record.lines.filter((line) => line.tone !== "ok")).toEqual(proposal.preview.lines.slice(2));
+    expect(record.lines[0]?.text).not.toContain(decision.review);
+    expect(review?.commitments).toHaveLength(1);
+    expect(review?.commitments[0]?.periods).toHaveLength(2);
+    expect(review?.changes.map((entry) => entry.amount)).toEqual(["+15 min", "+15 min"]);
+    expect(proposal.preview.lines).toHaveLength(4);
+  });
   it("reprojects a stored proposal without changing the candidate, warnings or approval basis", () => {
     const day = coachLabels(null).day;
     const last = head.intents.at(-1)!;

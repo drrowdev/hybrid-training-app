@@ -39,7 +39,7 @@ export function phaseDirection(old: PhaseIntent | undefined, phase: PhaseIntent,
   if (old?.objective.trim() !== phase.objective.trim() || old?.role !== phase.role) changes.push(phase.objective.trim());
   if (phase.raceFocus && old?.raceFocus?.why !== phase.raceFocus.why) changes.push(phase.raceFocus.why);
   if (JSON.stringify(commitments.parse(old?.commitments ?? [])) !== JSON.stringify(commitments.parse(phase.commitments ?? []))) {
-    for (const decision of phase.commitments ?? []) changes.push(`${decision.why} ${decision.expected} ${decision.review}`);
+    if (phase.commitments?.length && !changes.length) changes.push(phase.objective.trim());
     if (!phase.commitments?.length) changes.push("Previous training commitments removed.");
   }
   const priority = (keys: typeof phase.protect) => MODALITIES.filter((key) => keys?.includes(key)).map((key) => SPORT[key]).join(", ");

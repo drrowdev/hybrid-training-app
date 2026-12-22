@@ -1,4 +1,5 @@
 import { isSystemLoadMovementSlug } from "@hta/domain";
+import { strengthCoverage } from "./coach-decisions";
 import { DAYS, type CoachPlan, type Day, type PlanPhase, type PlanSession, type PlanWeek } from "./plan-eval";
 import { predictedRir, type LiftHistory } from "./lift-history";
 import { readParts, type CatalogMovement, type PartMovement } from "./session-parts";
@@ -244,8 +245,7 @@ function checkBalance(week: PlanWeek, context: QualityContext, out: QualityFindi
   const strength = sessionsOf(week).filter((entry) => entry.session.modality === "strength");
   if (strength.length < 2) return;
   const patterns = new Set(strength.flatMap((entry) => movementsOf(entry.session).map((movement) => context.catalog.find((item) => item.slug === movement.slug)?.pattern ?? "")));
-  const missing = [["lower body", ["squat", "hinge"]], ["a press", ["press"]], ["a pull", ["pull"]]] as const;
-  for (const [label, wanted] of missing) {
+  for (const [label, wanted] of strengthCoverage) {
     if (!wanted.some((pattern) => patterns.has(pattern))) out.push({ level: "warn", area: "balance", code: "pattern_missing", where: week.weekStart, detail: `${strength.length} strength sessions and none has ${label}.` });
   }
 }

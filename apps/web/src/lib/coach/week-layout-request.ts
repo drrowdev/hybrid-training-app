@@ -329,7 +329,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const failures = skipped.filter((entry) => entry.reason === "cannot_build" || (entry.reason === "no_parts" && entry.modality !== "mobility"));
     if (failures.length) return { ok: false as const, code: "refused" as const, reasons: failures.map((entry) => `${entry.date}: ${entry.modality} does not fit the calendar. Use at most two workouts per day.`) };
     const actual = [...loggedSessions(doneSoFar), ...scheduledSessions(checked.layout.days, pool)];
-    const checks = decisions.map((item) => sessionCheck(item, weekStart, actual, doneSoFar.length ? "mixed" : "scheduled"));
+    const checks = decisions.map((item) => sessionCheck(item, weekStart, actual, doneSoFar.length ? "mixed" : "scheduled", catalog));
     const missed = checks.flatMap((check, index) => shortfall(check) && !check.decision.tradeoff &&
       !(check.decision.modality === "swim" && swimmingForLayout) && !externalPrograms.some((p) => p.modality === check.decision.modality)
       ? [`Decision ${index + 1} in week.decisions: ${check.value} of ${check.decision.minimum} (${check.decision.metric})`] : []);

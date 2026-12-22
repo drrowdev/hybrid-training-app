@@ -297,6 +297,14 @@ export type NoteView = {
 };
 
 export type PreviewView = {
+  review?: {
+    lead?: string;
+    reassess?: string;
+    changes: { label: string; amount: string }[];
+    decisions: string[];
+    commitments: { label: string; periods: { dates: string; why: string; expected: string; tradeoff?: string; review: string }[] }[];
+    sections?: { label: string; text: string }[];
+  };
   differences?: { label: string; lines: string[] }[];
   phaseChanges?: { label: string; objective: string; targets: string[] }[];
   activity?: { details: { label: string; value: string }[]; splits: { label: string; time: string }[] };
@@ -1190,6 +1198,7 @@ export function replyOutcomeOf(status: number, body: unknown, resumes: string): 
   if (status === 401) return warn("Sign in again.");
   switch (answer["kind"]) {
     case "review_busy": return warn("A plan review is already in progress.");
+    case "review_missing": return warn("Couldn’t find the original request. Send the Coach what you’d like reviewed.");
     case "review_paused":
     case "review_queued": return { sent: true, notice: null };
     case "previewed":

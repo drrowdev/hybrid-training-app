@@ -144,7 +144,8 @@ export type StoredSwimPlan = {
 export type StoredSwimProposal = { id: string; createdAt: string; status: ProposalStatus; basis: string; ask: string[]; plan: StoredSwimPlan | null };
 
 export type NoteAnswer = { questionId: string; text: string };
-export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; answers?: NoteAnswer[]; followUp?: FollowUp; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
+export type ReviewOrigin = { request: AssessmentRequest; words: string };
+export type StoredReply = { id: string; recordedAt: string; text: string; noteId: string | null; questionId: string | null; quote: string | null; answers?: NoteAnswer[]; followUp?: FollowUp; reviewOrigin?: ReviewOrigin; /** Made with a form in the Coach view, which shows what came of it: the thread does not. */ form?: true };
 export type StoredProposal = {
   id: string; statementId: string | null; createdAt: string; status: ProposalStatus; basis: string; tells: Tell[]; preview: PreviewRecord;
   priorRequest?: string;
@@ -211,6 +212,7 @@ export type StoredUndone = { proposalId: string; statementId: string | null; ses
 
 /** What a reply is kept as: the words, and either what they come to or why they come to nothing. `words`: only the words, for a reply that is kept with a workout. */
 export type KeptReply = {
+  reviewOrigin?: ReviewOrigin;
   followUp?: FollowUp;
   text: string;
   noteId: string | null;
@@ -239,7 +241,12 @@ function statementOf(row: unknown): StoredReply | null {
   const kept = row["data"];
   const said = text(kept["text"]);
   const answers = Array.isArray(kept["answers"]) ? kept["answers"].flatMap((answer): NoteAnswer[] => isRow(answer) && typeof answer["questionId"] === "string" && typeof answer["text"] === "string" ? [{ questionId: answer["questionId"], text: answer["text"] }] : []) : [];
-  return said ? { id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]), ...(answers.length ? { answers } : {}), ...(kept["followUp"] ? { followUp: followUpOf(kept["followUp"], said) } : {}), ...(kept["form"] === true ? { form: true as const } : {}) } : null;
+  const origin = isRow(kept.reviewOrigin) ? kept.reviewOrigin : null;
+  const request = assessmentRequest.safeParse(origin?.request);
+  const words = text(origin?.words);
+  return said ? { id: row["id"], recordedAt: row["recorded_at"], text: said, noteId: text(kept["noteId"]), questionId: text(kept["questionId"]), quote: text(kept["quote"]),
+    ...(words && request.success ? { reviewOrigin: { words, request: request.data } } : {}),
+    ...(answers.length ? { answers } : {}), ...(kept["followUp"] ? { followUp: followUpOf(kept["followUp"], said) } : {}), ...(kept["form"] === true ? { form: true as const } : {}) } : null;
 }
 
 function lineOf(value: unknown): PreviewRecord["lines"][number] | null {
@@ -996,7 +1003,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         if (reply.sections.map((part) => part.text).join("\n\n") !== reply.says) return fail("assessment");
         // A single insert commits the entire assessment or none of it.
         const saved = await own.from("coach_memory").insert([
-          ...memoryRows(userId, REPLY_TOPIC, statementId, statement),
+          ...memoryRows(userId, REPLY_TOPIC, statementId, { ...statement, ...(reply.reviewOrigin ? { reviewOrigin: reply.reviewOrigin } : {}) }),
           ...memoryRows(userId, SAYS_TOPIC, randomUUID(), { ...attribution, sections: reply.sections }),
         ]);
         if (saved.error) return fail("conversation");
