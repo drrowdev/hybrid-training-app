@@ -23,7 +23,7 @@ import type { AssessmentInput } from "./assessment";
 import { numbersNotGiven } from "./weekly-note";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
-import { prescriptionReview, prescriptionWarnings, scheduleKey, weeklyDifferences, type PlanRepair } from "./prescription-review";
+import { detailedDifferences, needsCorrection, prescriptionReview, prescriptionWarnings, scheduleKey, weeklyDifferences, type PlanRepair } from "./prescription-review";
 import { stableId, type RoadmapFacts } from "./roadmap-candidate";
 import { redrawSeason, type Redraw } from "./season-redraw";
 import { CHECK_REASON, riseWarnings, seasonContext, scopeLine, stateWith } from "./season-state";
@@ -39,7 +39,7 @@ import { verifySwimFacts } from "./swim-facts-tell";
 import { focusFromIntake, unbuiltFocus } from "./focus";
 import type { EarlierWords } from "./earlier";
 import { NOTE_WEEKS, type Ask } from "./week-run";
-import { MAX_BLOCK_WEEKS } from "./block";
+import { planningHorizon } from "./planning-horizon";
 
 type Row = Record<string, unknown>;
 
@@ -167,16 +167,16 @@ const minutesOf = (minutes: Record<string, number>): Record<string, number> => O
 export const MAX_SHOWN_WEEKS = 60;
 
 /**
- * The weeks of a change as they are in `now` against what they were in `head`. The weeks of the next block (`MAX_BLOCK_WEEKS` from `current`, the athlete's week now) are shown as they are, from `first`, the first week
+ * The weeks of a change as they are in `now` against what they were in `head`. The weeks inside the rolling detail window are shown as they are, from `first`, the first week
  * the change moves: at least `NOTE_WEEKS` of them where the block has that many left, and through `last`, the last week the change moves. The weeks after the block are an outline, since a week that far ahead
  * is set again from what the athlete has done by the time it comes up: all that is kept of such a week is what kind of week it is, and none of its minutes. A change that starts after the block has nothing but an outline.
  */
 export function aheadOf(head: Revision, now: Revision, first: string, last: string | undefined, current: string): AheadWeekInput[] {
-  const blockEnd = addDaysToYmd(current, MAX_BLOCK_WEEKS * 7);
+  const blockEnd = addDaysToYmd(planningHorizon(current).detailUntil, 1);
   const weeksIn = (from: string, until: string): number => Math.floor(daysBetweenYmd(from, until) / 7) + 1;
   const near = first < blockEnd ? Math.min(Math.floor(daysBetweenYmd(first, blockEnd) / 7), Math.max(NOTE_WEEKS, last && last >= first ? weeksIn(first, last) : 0)) : 0;
   const outlineFrom = first < blockEnd ? blockEnd : first;
-  const outline = last && last >= outlineFrom ? Math.min(MAX_SHOWN_WEEKS, weeksIn(outlineFrom, last)) : 0;
+  const outline = last && last >= outlineFrom ? Math.min(MAX_SHOWN_WEEKS - near, weeksIn(outlineFrom, last)) : 0;
   const week = (weekStart: string, far: boolean): AheadWeekInput[] => {
     const is = now.skeleton.weeks.find((entry) => entry.weekStart === weekStart);
     if (!is) return [];
@@ -268,7 +268,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
     const now = headOf(patched.roadmap);
     // A revision that moves no week, such as an event's new name, has no weeks to show.
     const moved = weekChanges(head.skeleton, now.skeleton, after.start);
-    return { ...intakeOnly, effect: "revision", differences: weeklyDifferences(head, now, moved),
+    return { ...intakeOnly, effect: "revision", differences: detailedDifferences(after.start, weeklyDifferences(head, now, moved)),
       warnings: [...warnings, ...riseWarnings(now, { before: head, until: addDaysToYmd(now.facts.start, NOTE_WEEKS * 7) }), ...prescriptionWarnings(prescriptionReview(head, now))], revised: { ...roadmap, roadmap: patched.roadmap }, ahead: moved.length === 0 ? [] : aheadOf(head, now, after.start, moved.at(-1)?.weekStart, after.start) };
   }
   if (patched.reason === "unchanged") return intakeOnly;
@@ -294,7 +294,7 @@ export function consider(input: { raw: Row; intake: Row; roadmap: RoadmapState; 
   const shown = moved[0]?.weekStart ?? after.start;
   const differences = weeklyDifferences(head, now, moved);
   return {
-    ...intakeOnly, effect: "revision", differences,
+    ...intakeOnly, effect: "revision", differences: detailedDifferences(after.start, differences),
     warnings: [...(season.fresh ? [] : warningsOf(compareSkeletons(head.skeleton, now.skeleton))), ...riseWarnings(now, { before: head, until: addDaysToYmd(now.facts.start, NOTE_WEEKS * 7) }), ...unbuiltFocus(now.facts.focus, now.skeleton, after.start), ...stillSwimming(taken, raw), ...prescriptionWarnings(prescriptionReview(head, now))], revised: stateWith(roadmap, drawn.roadmap, redraw.candidate), ahead: aheadOf(head, now, shown, moved.at(-1)?.weekStart, after.start),
     reasons: redraw.candidate.tradeoffs ?? [], scope: scopeLine(head, now, differences), digest: scheduleKey(now),
   };
@@ -499,7 +499,7 @@ async function propose(input: { raw: Row; state: CoachState; tells: readonly Tel
       if (redrawn.status !== "redrawn") return finish(considered);
       const drawn = consider({ raw, intake: state.intake, roadmap, tells, today, redraw: redrawn.redraw });
       const prescription = !repair && drawn.revised && prescriptionReview(headOf(roadmap.roadmap), headOf(drawn.revised.roadmap));
-      if (prescription) {
+      if (prescription && needsCorrection(prescription)) {
         repair = { prescription, previous: redrawn.redraw.candidate };
         continue;
       }

@@ -1,4 +1,6 @@
 import type { Revision } from "./accepted-roadmap";
+import { DETAIL_WEEKS, HORIZON_GUIDANCE, phaseOutlook, planningHorizon } from "./planning-horizon";
+import type { planningChecks } from "./planning-checks";
 import { readBlockReview, type BlockRecord, type BlockReview } from "./block-review";
 import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
@@ -64,6 +66,8 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const health = isRow(brief?.health) && isRow(brief.health.progress) ? brief.health.progress : {};
   const system = [
     WEEKLY_NOTE_SYSTEM,
+    weekly.planningWindow && HORIZON_GUIDANCE,
+    weekly.reassess && "At this decision point use weekly.reassess and planningChecks. Compare completed training and comparable performances with the next block, the athlete's feedback and fixed commitments. If an assumption no longer holds, propose an adjustment for approval. Otherwise name the next observable trigger. Do not infer recovery or session frequency from minutes.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
     weekly.racePreparation && PRE_RACE_TASK,
     weekly.decisions && "Review weekly.decisions before writing. Compare repeated shortfalls, stalled builds and the current distribution with accepted sessions, performance and stated priorities. Check shared benefits and interference across active objectives, including all legs of multisport goals. A flat workload is not proof of a plateau. If a goal or previous race priority is genuinely underserved, compare feasible substitutions within the athlete's time. Propose a concrete change now or explain what protects the current plan and when to reassess. Never raise work solely to fill a gap. Respect rejected proposals and external ownership.",
@@ -91,6 +95,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
 export type AnsweredChange = { proposedOn: string; change: string; answer: "accepted" | "declined" };
 
 export type WeeklyNoteInput = {
+  planningChecks?: ReturnType<typeof planningChecks>;
   /** The revision before this carry-forward and the one after it. */
   before: Revision;
   head: Revision;
@@ -141,7 +146,10 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const garminProgress = shownProgress.garmin || shownResponse.garmin ? { ...shownProgress.garmin, ...shownResponse.garmin } : undefined;
   const healthProgress = shownProgress.health || shownResponse.health ? { ...shownProgress.health, ...shownResponse.health } : undefined;
   const start = head.facts.start;
-  const ahead = head.skeleton.weeks.slice(0, input.weeks ?? 4);
+  const ahead = head.skeleton.weeks.slice(0, Math.min(input.weeks ?? DETAIL_WEEKS, DETAIL_WEEKS));
+  const phase = head.intents.find((entry) => entry.from <= start && entry.until >= start);
+  const boundary = !!phase && before.intents.some((entry) => entry.until >= before.facts.start && entry.until < start);
+  const reassess = boundary || input.block || input.races?.length || input.decisions?.length || input.planningChecks?.some((week) => week.warnings.length);
   const gap = !input.recordEnds && ahead.length ? currentInterruption(head.facts.recent, head.facts.returning) : undefined;
   const horizon = addDaysToYmd(lived.asOf, EVENT_SOON_DAYS);
   const near = head.facts.events.filter((event) => event.date <= horizon);
@@ -160,6 +168,10 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
       ...figures(liftFigures(input.progress)),
       weekly: {
         today: lived.asOf,
+        planningWindow: planningHorizon(start),
+        ...(input.planningChecks?.length ? { planningChecks: input.planningChecks } : {}),
+        ...(reassess ? { reassess: { phaseBoundary: boundary, objective: phase?.objective, reviewBy: phase?.until,
+          raceReported: !!input.races?.length, blockReview: !!input.block, changedResponse: !!input.decisions?.length } } : {}),
         lived: livedForBrief(lived),
         ...(input.upcoming?.length ? { racePreparation: input.upcoming } : {}),
         ...(input.decisions?.length ? { decisions: input.decisions } : {}),
@@ -182,7 +194,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         season: {
           ...(preparation.length ? { preparation } : {}),
           events: head.facts.events.map((event) => ({ date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority })),
-          phases: head.intents.filter((phase) => phase.until >= start).slice(0, 4).map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}) })),
+          phases: phaseOutlook(head.intents.filter((phase) => phase.until >= start).slice(0, 4), start),
           ...(head.doses?.length ? { eventAsks: head.doses.filter((dose) => dose.event >= start && dose.event <= horizon).map((dose) => ({ event: dose.event, modality: dose.modality, minimum: dose.minimum, recommended: dose.recommended, basis: dose.basis, why: dose.why })) } : {}),
         },
         ...(head.facts.held && Object.values(head.facts.held).some((minutes) => (minutes ?? 0) > 0) ? { held: head.facts.held } : {}),

@@ -19,6 +19,7 @@ import { weekAccountOf } from "./week-account";
 import { KIND_WORD, minutesText } from "./week-words";
 import { seasonOver } from "./note-start";
 import { recordings } from "./activity-result";
+import { phaseOutlook, planningHorizon, planningWindow } from "./planning-horizon";
 
 type Row = Record<string, unknown>;
 
@@ -109,13 +110,14 @@ export function replyContextOf(
       plannedWeeks,
       ...figures([...plannedFigures(plannedWeeks), ...liftFigures(measured), ...distanceFigures(workoutEvidence.training.sessions, "app")]),
       plan: {
+        ...(!ended ? { planningWindow: planningHorizon(head.facts.start) } : {}),
         layoutHistoryAvailable: layouts != null,
         weeks,
         calendar: scheduledTrainingOf(raw, current, addDaysToYmd(next, 6)),
         block: block ? underWayOf(block, current) : null,
         ...(ended ? { previousSeason: { events: head.facts.events.map(({ date, name, kind }) => ({ date, name, kind })) } } : {}),
-        phases: ended ? [] : head.intents.map(({ role, from, until, objective, targets, longRide, longestSwimMetres }) => ({ role, from, until, objective, targets, longRide, longestSwimMetres })),
-        roadmap: ended ? [] : head.skeleton.weeks.map(({ weekStart, kind, minutes }) => ({ weekStart, kind, minutes })),
+        phases: ended ? [] : phaseOutlook(head.intents, head.facts.start),
+        roadmap: ended ? [] : planningWindow(head.facts.start, head.skeleton.weeks).weeks,
         recentAcceptedDecisions: roadmap.revisions.filter((revision) => revision.because).slice(-5)
           .map(({ at, because }) => ({ on: at.slice(0, 10), ...because })),
       },

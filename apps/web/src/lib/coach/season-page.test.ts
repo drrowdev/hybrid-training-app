@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDaysToYmd } from "../dates";
 import { headOf, type Revision } from "./accepted-roadmap";
-import { MAX_BLOCK_WEEKS } from "./block";
+import { DETAIL_WEEKS } from "./planning-horizon";
 import type { ActiveInjury } from "./injuries";
 import { intake as baseIntake, roadmap, roadmapFor } from "./reply-fixtures";
 import type { StoredWeekProposal } from "./reply-store";
@@ -108,7 +108,7 @@ describe("the season page", () => {
     expect(page({ today: "2099-01-01" }).now).toBe(model.weeks.length - 1);
   });
 
-  it("shows phase-end swim totals across the season and weekly targets only in the current block", () => {
+  it("shows upcoming swim milestones and rolls weekly detail forward with the athlete", () => {
     const state = structuredClone(roadmap);
     const head = headOf(state.roadmap);
     const skeleton = head.skeleton.weeks;
@@ -122,12 +122,14 @@ describe("the season page", () => {
     const model = page({ roadmap: state, today: skeleton[0]!.weekStart });
     expect(model.swimMilestones).toEqual([
       { id: "swim-build-1", label: "Build 1", dateLabel: day(endOf(7)), metres: 2000 },
-      { id: "swim-build-2", label: "Build 2", dateLabel: day(endOf(skeleton.length - 1)), metres: 2500 },
     ]);
-    expect(model.weeks.slice(0, MAX_BLOCK_WEEKS).every((week) => week.longestSwimMetres !== null)).toBe(true);
+    expect(model.weeks.slice(0, DETAIL_WEEKS).every((week) => week.longestSwimMetres !== null)).toBe(true);
     expect(model.weeks[0]!.longestSwimMetres).toBeGreaterThan(1700);
     expect(model.weeks[0]!.longestSwimMetres! % 25).toBe(0);
-    expect(model.weeks[MAX_BLOCK_WEEKS]!.longestSwimMetres).toBeNull();
+    expect(model.weeks[DETAIL_WEEKS]).toMatchObject({ longestSwimMetres: null, outline: true });
+    const later = page({ roadmap: state, today: skeleton[1]!.weekStart });
+    expect(later.weeks[DETAIL_WEEKS]!.longestSwimMetres).not.toBeNull();
+    expect(later.weeks[DETAIL_WEEKS + 1]?.outline).toBe(true);
   });
 
   it("omits swim targets when the athlete assigns swimming elsewhere", () => {
@@ -166,7 +168,8 @@ describe("the season page", () => {
     it("holds the sports the plan has minutes in, with where each starts and gets to, and no stance for what was not told", () => {
       const run = sport("run");
       expect(run).toMatchObject({ label: "Running", stance: null, misses: false });
-      expect(run.plan).toMatch(/^90 \u2192 \d+ min a week by /);
+      expect(run.plan).toContain("90");
+      expect(run.plan).not.toMatch(/\d+ min a week by /);
       expect(page().sports.map((entry) => entry.modality)).not.toContain("mobility");
     });
 

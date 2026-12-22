@@ -7156,3 +7156,7 @@ A production assessment succeeded but its correction exhausted the shared deadli
 ## [2026-12-22] change | Keep long assessments without rejecting valid plan changes
 
 Both background calls completed in production; the correction failed a prose limit. Assessment length now determines how the answer is stored and displayed, not whether the proposed phases are checked. Long sections expand independently, with the recommendation and question first. The existing Coach memory limit, evidence checks and explicit approval remain (ADR 0125, DC-K4).
+
+## [2026-12-22] decision | Distinguish weekly prescriptions from the season outlook
+
+Show four weeks of detail, approximate ranges through week twelve, then phase strategy. Keep the simulation for feasibility and approval, not distant weekly fine-tuning. Review changes against completed work, event and block feedback, and scheduled commitments. Replay of a saved comparison preserved its approval fingerprint while removing out-of-window weekly detail (ADR 0125, DC-K4).

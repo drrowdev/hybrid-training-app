@@ -8,6 +8,7 @@ import { MODALITIES } from "./progression-eval";
 import type { Skeleton } from "./progression-skeleton";
 import type { RoadmapFacts } from "./roadmap-candidate";
 import { livedForBrief } from "./weekly-note";
+import { planningHorizon } from "./planning-horizon";
 
 /**
  * A second reader for a revision of the roadmap. The coach that wrote it says what it changed and why; this reader is a different model that is shown what
@@ -58,7 +59,8 @@ export type RevisionReaderInput = {
 
 export function revisionReaderBrief(input: RevisionReaderInput): SpecialistBrief {
   const { facts } = input;
-  const changes = weekChanges(input.before, input.after, facts.start);
+  const { detailUntil } = planningHorizon(facts.start);
+  const changes = weekChanges(input.before, input.after, facts.start).filter((week) => week.weekStart <= detailUntil);
   return {
     ...input.evidence,
     kind: "revision-reader",

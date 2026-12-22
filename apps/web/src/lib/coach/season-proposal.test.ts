@@ -298,10 +298,10 @@ describe("a change to the season the coach proposes", () => {
     const result = await proposeSeason({ raw, state, suggestion: CHANGE, ask: askWith(JSON.stringify({ phases })), day: dayLabel });
     if (result.status !== "proposed") throw new Error(result.status);
     const { ahead, differences } = result.proposal.preview;
-    expect(differences).toHaveLength(5);
-    expect(ahead?.map((week) => week.weekStart)).toEqual(differences!.map((week) => week.weekStart));
+    expect(differences).toHaveLength(4);
+    expect(ahead?.filter((week) => !week.outline).map((week) => week.weekStart)).toEqual(differences!.map((week) => week.weekStart));
     expect(ahead![0]!.total).toBe(ahead![0]!.was);
-    expect(ahead![4]!.total).not.toBe(ahead![4]!.was);
+    expect(ahead![4]).toMatchObject({ outline: true, was: null, minutes: {} });
   });
 
   it("offers a distant change and previews the affected phase, not the unchanged weeks", async () => {
@@ -317,12 +317,14 @@ describe("a change to the season the coach proposes", () => {
     if (offered.status !== "proposed") throw new Error(offered.status);
     expect(offered.proposal.preview.lines.some(({ text }) => text.includes(dayLabel(last.from)) && text.includes("cycling"))).toBe(true);
     expect(offered.proposal.preview.ahead?.[0]).toMatchObject({ weekStart: last.from, outline: true });
+    expect(offered.proposal.preview.differences).toBeUndefined();
+    expect(offered.proposal.preview.lines.find(({ text }) => text.includes(dayLabel(last.from)))?.text).not.toMatch(/\d+ min/);
   });
 
   it.each([
     [{ objective: "Practise open water." }, "Practise open water."],
     [{ protect: ["bike"] }, "cycling"],
-    [{ longestSwimMetres: 2350 }, "2350"],
+    [{ longestSwimMetres: 2350 }, "Longest swim"],
   ] as const)("previews and applies a direction-only change in a seven-month season: %j", async (edit, shown) => {
     const goals = intakeOf([{ name: "Lake swim", date: "2027-08-21", kind: "swim", provenance: "reported" }]);
     const state = { intake: goals, roadmap: roadmapFor(goals), shared: true };

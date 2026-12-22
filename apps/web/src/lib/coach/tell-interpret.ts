@@ -17,6 +17,7 @@ import type { Tell, SwimFactKey, SwimFactsTell, TriathlonTell } from "./tell";
 import { isCalendarDay } from "./tell";
 import type { SwimExperienceFact } from "../settings/swim-profile";
 import type { Trigger } from "./triggers";
+import { HORIZON_GUIDANCE } from "./planning-horizon";
 
 /** What the coach says back when it is asked something: at most this many sentences, and this many characters. A bound on what is shown, not a statement of how long an answer should be. */
 export const REPLY_SENTENCES = 3;
@@ -24,6 +25,7 @@ export const REPLY_MAX_CHARS = 700;
 
 /** The athlete's own words, in the brief, as data. Nothing in them is an instruction to the interpreter. */
 export const TELL_SYSTEM = [
+  HORIZON_GUIDANCE,
   ASSESSMENT_ROUTE,
   figurePrompt("reply and performance.question only"),
   INVESTIGATE, RACE_FORMAT,

@@ -1636,7 +1636,8 @@ describe("a reply that moves an event", () => {
     expect(shown(result.body)).not.toContain(REASON);
     const item = itemOf(tables);
     expect(item.preview).toMatchObject({ title: "Plan change", blocked: null });
-    expect(item.preview.lines.filter((line) => line.tone === "ok").map((line) => line.text)).toEqual(["Remove the event on d:04-16", "Add HYROX Open on d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect(item.preview.lines.filter((line) => line.tone === "ok").map((line) => line.text)).toEqual(expect.arrayContaining(["Remove the event on d:04-16", "Add HYROX Open on d:04-23", REASON]));
+    expect(item.preview.ahead).toEqual(expect.arrayContaining([expect.objectContaining({ outline: true })]));
     expect(item.preview.lines).not.toContainEqual({ tone: "warn", text: expect.stringMatching(/d:05-03: running .*19%/) });
     expect(item.preview.ahead!.length).toBeGreaterThan(0);
     expect(item.redraw).toMatchObject({ because: { athleteSaid: MOVED } });
@@ -1676,7 +1677,8 @@ describe("a reply that moves an event", () => {
       return { ...context, proposalId: idOf(await tellRequest(context.deps, { text: MOVED })) };
     };
     const { deps, tables, store, proposalId } = await inPlace();
-    expect(itemOf(tables).preview.lines.filter((line) => line.tone === "ok").map((line) => line.text)).toEqual(["Move HYROX Open from d:04-16 to d:04-23", REASON, expect.stringMatching(/^\d+ weeks change, through d:\d\d-\d\d\.$/)]);
+    expect(itemOf(tables).preview.lines.filter((line) => line.tone === "ok").map((line) => line.text)).toEqual(expect.arrayContaining(["Move HYROX Open from d:04-16 to d:04-23", REASON]));
+    expect(itemOf(tables).preview.ahead).toEqual(expect.arrayContaining([expect.objectContaining({ outline: true })]));
     expect((tables["coach_proposals"]![0]!["items"] as { tells: Tell[] }[])[0]!.tells).toEqual([{ kind: "change-event", date: "2027-04-16", to: "2027-04-23", label: "HYROX Open" }]);
     expect(await applyRequest(deps, { proposalId })).toEqual({ status: 200, body: { kind: "applied", undoable: true } });
     const after = (await store.state())!;

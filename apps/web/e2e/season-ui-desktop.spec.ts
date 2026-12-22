@@ -41,22 +41,29 @@ test.describe("@desktop season page", () => {
     await expect(page.getByLabel("Message to your coach")).toHaveAttribute("placeholder", "Tell the coach what to change");
   });
 
-  test("picking a week picks its block, which opens to its weeks by sport with what rises marked, and a week opens to its days", async ({ page }) => {
+  test("a later block shows its range and priorities, not individual weekly prescriptions", async ({ page }) => {
     await page.goto(PREVIEW);
     const cycles = page.getByTestId("season-cycles");
     await until(() => cycles.getByRole("button", { name: /Week of 4 Jan/ }).click(), () => expect(cycles.getByTestId("block-summary")).toContainText("Build 2", { timeout: 1_000 }));
     await expect(cycles.getByTestId("block-summary")).toContainText("Building");
     await cycles.getByTestId("open-block").click();
-    await expect(cycles.getByTestId("block-grid")).toBeVisible();
-    await expect(cycles.locator('[data-testid="block-grid"] tr[data-raised="true"]')).not.toHaveCount(0);
-    await expect(cycles.locator('[data-testid="block-grid"] tbody tr')).not.toHaveCount(0);
+    await expect(cycles.getByTestId("block-grid")).toHaveCount(0);
+    await expect(cycles.getByTestId("block-summary")).toContainText(/\d+.*–.*\d+ h/);
     // A later block and an earlier one are a step away.
     await cycles.getByRole("button", { name: "Later block" }).click();
     await expect(cycles).toContainText("Build 3");
     await cycles.getByRole("button", { name: "Earlier block" }).click();
-    await cycles.getByRole("button", { name: /Open week of 11 Jan/ }).click();
+    await cycles.getByRole("button", { name: "Earlier block" }).click();
+    await expect(cycles.getByTestId("block-grid")).toBeVisible();
+    await expect(cycles.locator('[data-testid="block-grid"] tbody tr')).not.toHaveCount(0);
+    await cycles.getByRole("button", { name: /Open week of 28 Dec/ }).click();
     await expect(cycles.getByTestId("week-plain")).toContainText("The days are set when the week starts.");
     // The week in progress has its days, with who sets what is not the coach's.
+    await cycles.getByTestId("zoom-season").click();
+    await cycles.getByRole("button", { name: /Week of 7 Jun/ }).click();
+    await cycles.getByTestId("zoom-week").click();
+    await expect(cycles.getByTestId("block-summary")).toBeVisible();
+    await expect(cycles.getByTestId("block-summary")).not.toContainText(/\d+ (min|h)\b/);
     await cycles.getByTestId("zoom-season").click();
     await cycles.getByRole("button", { name: /Week of 7 Dec/ }).click();
     await cycles.getByTestId("zoom-week").click();

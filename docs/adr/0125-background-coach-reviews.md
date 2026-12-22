@@ -48,3 +48,25 @@ the pagination and lookup fields plus numbered `reply-part` rows of at most
 12 KiB of UTF-8 content under the same owner and author kind. Reassemble
 only complete sets. This respects the existing 16 KiB JSONB constraint
 without dropping paragraphs, questions or evidence.
+
+**2026-12-22 — rolling horizons.** Anchor the review to the first planning
+week, not the first proposed edit. The current week and next three show
+specific changes. Weeks 5–12 use approximate weekly volume by block, rounded
+outward in half-hour steps. Later phases show purpose, direction, priorities
+and a review point. These are replaceable planning conventions, not claims
+about adaptation or limits on what the athlete can do.
+
+Keep the full simulation for event readiness comparisons, explicit constraints,
+the approval fingerprint and weekly recalculation from completed training.
+Do not buy a rewrite for a projected weekly cut or a distant estimate gap
+alone. Still warn on worsening preparation gaps, review a sport disappearing
+for a whole phase, and retain race consistency, safety and approval checks.
+Reproject old pending comparisons against their matching accepted revision
+without rewriting a saved proposal or changing previously accepted training.
+
+Weekly reviews use phase transitions, event reports, block observations,
+changes in training response and near-term conflicts as decision points.
+Compare swim time with measured pace including rests and scheduled workouts,
+supporting rides with time outside the long ride, and accepted lifts with
+exercise and rest estimates. Missing sessions are unknown. These checks
+inform the Coach and warn the athlete, never silently change a week (DC-K4).

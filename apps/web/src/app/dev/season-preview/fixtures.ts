@@ -1,7 +1,8 @@
 import { seasonView, type SeasonInput } from "@/components/coach/coach-view";
 import { outcomeOf, sportPlanOf, type Stance } from "@/lib/coach/focus";
 import type { Skeleton, SkeletonKind } from "@/lib/coach/progression-skeleton";
-import { buildingOf } from "@/lib/coach/season-page";
+import { blockOutlook, buildingOf } from "@/lib/coach/season-page";
+import { planningHorizon } from "@/lib/coach/planning-horizon";
 import { SEASON_LABEL, type DetailEdit, type SeasonBlockView, type SeasonDayView, type SeasonModality, type SeasonPageModel, type SeasonSportView, type SeasonWeekView } from "@/lib/coach/season-view";
 
 /** Sample data for the season page: a made-up athlete, with the weeks and blocks as the coach's roadmap holds them. */
@@ -14,6 +15,7 @@ const weekdayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZ
 const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const day = (date: string): string => dayFormat.format(Date.parse(`${date}T00:00:00Z`));
 const weekStartOf = (index: number): string => ymd(FIRST + index * 7 * DAY_MS);
+const horizon = planningHorizon(weekStartOf(0));
 
 const KINDS: SkeletonKind[] = [
   "build", "taper", "recovery", "return",
@@ -36,7 +38,8 @@ const MINUTES: Record<Exclude<SeasonModality, "mobility">, number[]> = {
 
 const weeks: SeasonWeekView[] = KINDS.map((kind, i) => {
   const minutes = { strength: MINUTES.strength[i]!, run: MINUTES.run[i]!, hyrox: MINUTES.hyrox[i]!, swim: MINUTES.swim[i]!, bike: MINUTES.bike[i]!, mobility: 0 };
-  return { start: weekStartOf(i), startLabel: day(weekStartOf(i)), kind, minutes, total: Object.values(minutes).reduce((sum, value) => sum + value, 0), longestSwimMetres: i < 6 ? 1700 + i * 50 : null };
+  const outline = weekStartOf(i) > horizon.detailUntil;
+  return { start: weekStartOf(i), startLabel: day(weekStartOf(i)), kind, minutes, total: Object.values(minutes).reduce((sum, value) => sum + value, 0), outline, longestSwimMetres: outline ? null : 1700 + i * 50 };
 });
 
 const BLOCKS: { title: string; from: number; to: number; purpose: string; protects?: SeasonModality[] }[] = [
@@ -105,9 +108,7 @@ export function seasonFixture(over: Partial<SeasonPageModel> = {}): SeasonPageMo
     rangeLabel: `${day(weeks[0]!.start)} – ${day(ymd(Date.parse(`${weeks.at(-1)!.start}T00:00:00Z`) + 6 * DAY_MS))}`,
     weeks, now: 0, nowAt: placed.nowAt, swimMilestones: [
       { id: "swim-build-1", label: "Build 1", dateLabel: day(weekStartOf(7)), metres: 2000 },
-      { id: "swim-build-2", label: "Build 2", dateLabel: day(weekStartOf(15)), metres: 2400 },
-      { id: "swim-build-3", label: "Build 3", dateLabel: day(weekStartOf(28)), metres: 2800 },
-    ], blocks, events: placed.events,
+    ], blocks: blocks.map((block) => blockOutlook(weeks, block, horizon.outlookUntil, day)), events: placed.events,
     races: RACES.map((race, i) => ({ id: `race-${i}`, name: race.name, date: race.date, priority: race.priority, goal: race.goal === true, course: race.course ?? null, becomes: race.goal === true ? { eventKind: "triathlon" as const, triathlon: { distance: "half" as const } } : null, dateLabel: day(race.date) })),
     thisWeek: { startLabel: day(weeks[0]!.start), days },
     said: { text: "HYROX first until April, then the ride for the 300 km. Keep lifting twice a week and build up the swimming.", on: "24 Nov" },

@@ -12,20 +12,21 @@ import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
 import { seasonAccount } from "./season-account";
-import { intakeToLedger, isExternallyProgrammed } from "./intake";
+import { intakeToLedger, isExternallyProgrammed, watchRulesFromIntake } from "./intake";
+import { planningChecks } from "./planning-checks";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { providerFailureCode, type CoachResult } from "./provider";
 import { aheadOf, basisOf } from "./reply";
 import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
-import { correctionCause, prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
+import { correctionCause, detailedDifferences, needsCorrection, prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
 import { readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask } from "./roadmap-ask";
 import { reviewRevision } from "./revision-review";
 import { CHECK_REASON, isRiseWarning, phasesOf, riseWarnings, scopeLine, stateWith } from "./season-state";
 import { SPORT } from "./focus";
-import { MODALITIES } from "./progression-eval";
+import { phaseDirection, planningHorizon, rangeLabel } from "./planning-horizon";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import type { DayLabel } from "@/components/coach/coach-view";
 
@@ -96,20 +97,14 @@ function newFindings(head: Revision, now: Revision): string[] {
 /** Show the direction of a phase even when its weeks are still provisional or the minutes do not change. */
 export function phaseChanges(head: Revision, now: Revision): string[] {
   const previous = phasesFrom(head.intents, head.facts.start);
+  const { detailUntil, outlookUntil } = planningHorizon(now.facts.start);
   return now.intents.flatMap((phase) => {
     const old = previous.find((entry) => entry.from === phase.from && entry.until === phase.until);
-    const changes: string[] = [];
-    if (old?.objective.trim() !== phase.objective.trim() || old?.role !== phase.role) changes.push(phase.objective.trim());
-    if (phase.raceFocus && old?.raceFocus?.why !== phase.raceFocus.why) changes.push(phase.raceFocus.why);
-    if (old?.longestSwimMetres !== phase.longestSwimMetres) changes.push(phase.longestSwimMetres === undefined ? "No swim distance set." : `Longest swim: ${phase.longestSwimMetres} m.`);
-    const priority = (keys: typeof phase.protect) => MODALITIES.filter((key) => keys?.includes(key)).map((key) => SPORT[key]).join(", ");
-    if (priority(old?.protect) !== priority(phase.protect)) changes.push(`Priority: ${priority(phase.protect) || "none"}.`);
-    for (const key of MODALITIES) {
-      const target = phase.targets[key];
-      if (old?.targets[key] !== target) changes.push(`${SPORT[key]}: ${target === undefined ? "no target" : `${target} min`}.`);
-    }
-    if (old?.longRide !== phase.longRide) changes.push(phase.longRide === undefined ? "No long ride target." : `Long ride: ${phase.longRide} min.`);
-    return changes.length ? [`${phase.from} to ${phase.until} — ${changes.join(" ")}`] : [];
+    const changes = phaseDirection(old, phase, now.facts.start);
+    if (!changes) return [];
+    const range = phase.until > detailUntil && phase.until <= outlookUntil
+      ? rangeLabel(now.skeleton.weeks.filter((week) => week.weekStart >= phase.from && week.weekStart <= phase.until).map((week) => week.total)) : null;
+    return [`${phase.from} to ${phase.until} — ${range ? `${range}. ` : ""}${changes}`];
   });
 }
 
@@ -144,9 +139,10 @@ function previewOf(head: Revision, now: Revision, input: { suggestion?: string; 
   const first = volumes.length ? differences[0]?.weekStart : undefined;
   const ahead = first ? aheadOf(head, now, first, differences.at(-1)?.weekStart, head.facts.start) : [];
   const scope = scopeLine(head, now, differences);
+  const detail = detailedDifferences(now.facts.start, differences);
   return {
     title: "Proposed change",
-    ...(differences.length ? { differences } : {}),
+    ...(detail.length ? { differences: detail } : {}),
     lines: [
       ...(input.suggestion ? [line("ok", input.suggestion)] : []),
       ...input.tradeoffs.filter((text) => text.trim() !== input.suggestion?.trim()).map((text) => line("ok", text)),
@@ -210,6 +206,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   };
   const lived = parent ? livedAgainstRoadmap(parent, built.history, today) : null;
   const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, built.events, today, state.roadmap.racePlans, input.conversation?.performance);
+  const check = (revision: Revision) => planningChecks(revision, raw, today, watchRulesFromIntake(state.intake), (start) =>
+    assessment?.context.training.plan.weeks.find((week) => week.weekStart === start)?.acceptedLayout?.days.flatMap((day) => day.sessions) ?? []);
   const evidence = roadmapBrief({
     today, facts, acceptedWeeks: head.skeleton, raceReviews,
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
@@ -225,7 +223,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const feasibility = account.doses.flatMap((dose) => dose.time?.limit !== undefined && dose.time.minimum !== undefined && dose.time.minimum > dose.time.limit
       ? [{ event: dose.event.date, modality: dose.modality, basis: dose.basis, minimumWithFixedWork: dose.time.minimum, availableMinutes: dose.time.limit }] : []);
     // roadmap.program and garmin.progress.athleteProfile already carry the full records.
-    evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan, feasibility,
+    evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan, feasibility, planningChecks: check(head),
       strengthAndHyrox: training.strengthAndHyrox, recentCardio: training.recentCardio };
     evidence.garmin = { ...(typeof evidence.garmin === "object" && evidence.garmin), recentCardio: garmin.recentCardio, weeklyVolume: garmin.weeklyVolume,
       ...(garmin.recordEndsOn ? { recordEndsOn: garmin.recordEndsOn } : {}) };
@@ -338,7 +336,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       if (failure) return failure;
       continue;
     }
-    if (prescription && !repair) {
+    if (prescription && !repair && needsCorrection(prescription)) {
       repair = { plan: { prescription, previous: read.candidate } };
       continue;
     }
@@ -365,15 +363,18 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     }
 
     // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
-    const reviewed = input.review && !repair
-      ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: changes.length, reading: { evidence, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
+    const { detailUntil } = planningHorizon(facts.start);
+    const nearChanges = changes.filter((week) => week.weekStart <= detailUntil);
+    const reviewed = input.review && !repair && (nearChanges.length || direction.length)
+      ? await reviewRevision({ ask: input.review, today, base, consent, weeksChanged: nearChanges.length, reading: { evidence, facts, weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated }, because, lived, before: head.skeleton, after: now.skeleton, direction, coachAccount: candidate.tradeoffs ?? [] } })
       : undefined;
 
     return {
       status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report,
       proposal: { basis, scheduleKey: scheduleKey(now), suggestion: suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because, candidate, ...(assessment ? { assessment: assessment.request } : {}),
         preview: previewOf(head, now, { suggestion: input.refreshing ? undefined : suggestion, direction,
-          tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription), ...(reviewed?.lines ?? [])] }) },
+          tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription),
+            ...check(now).flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}: ${warning}`)), ...(reviewed?.lines ?? [])] }) },
     };
   }
 }
