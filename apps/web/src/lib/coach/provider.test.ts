@@ -56,6 +56,30 @@ const code = async (promise: Promise<unknown>): Promise<ProviderErrorCode> => (a
 const noSleep = async () => {};
 
 describe("coach provider", () => {
+  it.each(["assessment", "commitment_repair"] as const)("sends a closed %s schema to Responses without enabling retention", async (format) => {
+    const { send, seen } = fakeSend(ok());
+    await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
+    expect(seen[0]!.body).toMatchObject({ store: false, text: { format: { type: "json_schema", name: format, strict: true,
+      schema: { additionalProperties: false, required: expect.arrayContaining([format === "assessment" ? "phases" : "repairs"]) } } } });
+    expect(seen[0]!.body).not.toHaveProperty("background");
+  });
+
+  it("falls back only for an explicit unsupported format, not schema errors or timeouts", async () => {
+    const call = callWith({ format: "assessment" });
+    const rejection = (code: string) => status(400, {}, { error: { code, param: "text.format" } });
+    const supported = fakeSend(rejection("unsupported_parameter"), ok());
+    const one = { ...config, maxRetries: 0 };
+    await askCoach(one, call, { ledger: memoryLedger(), send: supported.send });
+    expect(supported.seen).toHaveLength(2);
+    expect(supported.seen[1]!.body).not.toHaveProperty("text");
+    expect(supported.seen[1]!.body.input).toEqual(supported.seen[0]!.body.input);
+    for (const response of [rejection("invalid_json_schema"), Object.assign(new Error(), { name: "TimeoutError" })]) {
+      const { send, seen } = fakeSend(response);
+      await expect(askCoach(one, call, { ledger: memoryLedger(), send })).rejects.toBeInstanceOf(CoachProviderError);
+      expect(seen).toHaveLength(1);
+    }
+  });
+
   it("records bounded operational data for successful and cut-off calls without logging content or identifiers", async () => {
     const log = vi.spyOn(console, "info").mockImplementation(() => {});
     try {

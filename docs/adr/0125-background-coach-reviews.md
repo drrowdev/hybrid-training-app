@@ -98,3 +98,29 @@ supplies its figures; model-written values do not replace them. Prior advice
 is context, not evidence. Completing the work does not establish improvement.
 Subsequent proposals and workout writers use the comparisons and the
 athlete's feedback; changing the plan still requires approval.
+
+**2026-12-22 — selective commitment repair.** A successful assessment
+contained invalid commitment data. Rewriting the entire answer exhausted
+the correction deadline. Assessment calls now request a closed JSON schema
+via [Responses `text.format`](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/structured-outputs).
+Unused optional fields and omitted modality targets use null, never an
+invented zero. The ledger reserves for the schema too. An explicit HTTP 400
+unsupported-format rejection permits one send without the schema within
+the same deadline. Other errors do not trigger this fallback.
+
+If only commitments need structural repair, validate the findings, evidence,
+phase boundaries, race focus and calculated revision independently. Save
+the typed draft, valid decisions and indexed repair items in the existing
+private checkpoint. Only the affected items, their phase objectives, roles
+and targets go into the repair brief. No second export or conversation is
+sent to the provider. The repair uses low reasoning effort, the original
+model tier, and the existing single correction slot. Require a one-to-one
+patch, preserve valid fields and recheck the assembled revision. No partial
+draft can be approved. Log only positions, allowlisted field names and fixed
+error codes. Old checkpoints without a draft cannot reconstruct one.
+
+[Azure background mode](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#background-mode)
+requires `store=true` and polling by response ID. The provider documents
+30-day default storage of responses. Keep `store=false` and the independent
+queue deadlines. Changing provider retention would require a separate
+privacy decision and a design for polling, deletion and spend reconciliation.

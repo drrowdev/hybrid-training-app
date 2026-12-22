@@ -4,6 +4,7 @@ import { commitments, phaseChecks, readDecisionReviews, sessionCheck, type Commi
 import { decisionHistory } from "./planning-checks";
 import { roadmap } from "./reply-fixtures";
 import { scheduleKey } from "./prescription-review";
+import { applyCommitmentRepair, splitCommitments, type RepairItem } from "./commitment-repair";
 
 const decision: Commitment = { modality: "bike", metric: "supportMinutes", minimum: 60, timing: "weekly",
   why: "Spread the rides.", expected: "Hold pace at the same effort.", review: "Compare similar rides." };
@@ -11,6 +12,24 @@ const week = "2027-01-18";
 const ride = (minutes: number): DecisionSession => ({ day: "Wed", modality: "bike", minutes });
 
 describe("commitment verification", () => {
+  it("binds repairs by reference across phases and rejects omissions, duplicates, new fields and phase edits", () => {
+    const invalid: RepairItem[] = [];
+    const phases = headOf(roadmap.roadmap).intents.slice(0, 2).map((phase, index) => ({
+      ...phase, commitments: splitCommitments([{ ...decision, minimum: index ? 75 : 60, timing: "week" }, decision], index, invalid),
+    }));
+    const candidate = { id: "draft", phases };
+    const apply = (repairs: unknown[], extra = {}) => applyCommitmentRepair(candidate, invalid, JSON.stringify({ repairs, ...extra }));
+    const first = { ref: "c0", commitment: decision };
+    const second = { ref: "c1", commitment: { ...decision, minimum: 75 } };
+    const fixed = apply([second, first])!;
+    expect(fixed.phases.map((phase) => phase.commitments?.map((item) => item.minimum))).toEqual([[60, 60], [75, 60]]);
+    expect(apply([first])).toBeNull();
+    expect(apply([first, first])).toBeNull();
+    expect(apply([first, { ...second, ref: "c2" }])).toBeNull();
+    expect(apply([first, second], { phases: [] })).toBeNull();
+    expect(apply([first, { ...second, commitment: { ...second.commitment, tradeoff: "Drop the target." } }])).toBeNull();
+    expect(candidate.phases.map((phase) => phase.commitments)).toEqual([[decision], [decision]]);
+  });
   it("distinguishes equal totals with different supporting work and never counts a long ride twice", () => {
     const check = (minutes: number[]) => sessionCheck(decision, week, minutes.map(ride), "scheduled");
     expect(check([60, 120])).toMatchObject({ value: 60, status: "fulfilled" });

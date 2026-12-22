@@ -104,6 +104,78 @@ describe("requested assessments without changing goals", () => {
       start: (input: object) => tellRequest({ ...deps, enqueueReview: jobs.start }, input) };
   }
 
+  it("DC-K4: repairs just the malformed commitment across a queue restart and keeps the assessment, other checks and phase intact", async () => {
+    const { start, deliver, deliveries, ask, replies, tables, status, jobs } = await background();
+    const valid = { modality: "strength", metric: "sessions", minimum: 2, timing: "weekly",
+      why: "Keep lifting.", expected: "Maintain strength.", review: "Review after the next block." };
+    const fixed = { ...valid, modality: "swim", minimum: 1, why: "Practise turns." };
+    const invalid = { ...fixed, timing: "private-invalid-value", privateUnknownKey: "private-unknown-value" };
+    const phase = { ...change, commitments: [{ ...valid, day: null }, invalid, { ...valid, modality: "run" }] };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [phase]))
+        .mockRejectedValueOnce(new CoachProviderError("timeout", "late"))
+        .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", commitment: { ...fixed, slug: null, tradeoff: null } }] }), 0.03));
+      await start({ text });
+      await deliver(deliveries[0]!);
+      expect(ask.mock.calls[1]![1].format).toBe("assessment");
+      expect(JSON.stringify(tables.coach_reviews)).not.toContain("private-unknown-value");
+      await deliver(deliveries[1]!);
+      expect(await status()).toMatchObject({ resumable: true, outcome: { assessmentSaved: true } });
+      expect(tables.coach_proposals).toHaveLength(0);
+      await jobs.resume(deliveries[1]!);
+      await deliver(deliveries[2]!);
+      expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "assessment", "correction", "correction"]);
+      for (const [config, call] of ask.mock.calls.slice(2)) {
+        expect(config.reasoningEffort).toBe("low");
+        expect(call.format).toBe("commitment_repair");
+        expect(call.prepared.payload.brief?.training).toMatchObject({ items: [{ ref: "c0", fields: { why: fixed.why } }] });
+        expect(call.prepared.body).not.toContain(findings.strengths);
+        expect(call.prepared.body).not.toContain("private-unknown-value");
+        expect(call.prepared.body).not.toContain("acceptedWeeks");
+        expect(call.prepared.body.length).toBeLessThan(ask.mock.calls[1]![1].prepared.body.length / 2);
+      }
+      const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+      expect(proposal?.candidate.phases[0]).toMatchObject({ objective: change.objective, targets: change.targets,
+        commitments: [valid, fixed, { ...valid, modality: "run" }] });
+      expect(proposal?.suggestion).toBe(findings.recommendation);
+      expect(await status()).toBeNull();
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private|Practise turns|Maintain strength/);
+      expect(JSON.parse(warn.mock.calls[0]![0])).toMatchObject({ event: "coach_commitment_validation",
+        failures: expect.arrayContaining([expect.objectContaining({ phase: 0, index: 1, field: "timing", code: "invalid_enum_value" })]) });
+      expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([
+        { costUsd: 0.02, for: "reply" }, { costUsd: 0.1, for: "season" }, { costUsd: 0.03, for: "season" },
+      ]);
+    } finally { warn.mockRestore(); }
+  });
+
+  it("never publishes a partial draft if a correction changes the original amount or supplies unrelated edits", async () => {
+    const { ask, deps, tables } = await setup();
+    const item = { modality: "bike", metric: "sessions", minimum: 3, timing: "weekly", why: "Distribute the riding.",
+      expected: "Consistent exposure.", review: "Compare rides." };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [{ ...change, commitments: [{ ...item, timing: "week" }] }]))
+      .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", commitment: { ...item, minimum: 1 } }] })));
+    const result = await tellRequest(deps, { text });
+    expect(result.body).toMatchObject({ kind: "failed", issue: "commitments", assessmentSaved: true });
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("accepts nullable strict-output fields without turning omissions into zero targets or buying a correction", async () => {
+    const { ask, deps, replies } = await setup();
+    const item = { modality: "swim", metric: "sessions", minimum: 1, timing: "weekly",
+      why: "Hold frequency.", expected: "Maintain technique.", review: "Check turns." };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [{ ...change,
+      targets: { ...change.targets, mobility: null }, protect: null, raceFocus: null,
+      commitments: [{ ...item, then: null, day: null, restSeconds: null, reps: null, sets: null, slug: null, tradeoff: null }] }]));
+    const result = await tellRequest(deps, { text });
+    expect(result.body.kind).toBe("previewed");
+    expect(ask).toHaveBeenCalledTimes(2);
+    const phase = (await replies.seasonProposal(idOf(result)))!.candidate.phases[0]!;
+    expect(phase.targets).not.toHaveProperty("mobility");
+    expect(phase.commitments).toEqual([item]);
+  });
+
   it("DC-K4: a slow assessment and displaced training correction get separate deadlines, charges and delivery claims", async () => {
     const { start, deliver, deliveries, ask, tables, status } = await background();
     const now = Date.now();

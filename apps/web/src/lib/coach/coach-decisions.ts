@@ -11,19 +11,29 @@ import type { PartMovement } from "./session-parts";
 const words = z.string().trim().min(1);
 const slug = words.regex(/^[a-z0-9][a-z0-9_-]*$/);
 const positive = z.number().int().positive().safe();
-const commitment = z.object({
-  modality: z.enum(["strength", "run", "hyrox", "swim", "bike", "mobility"]),
-  metric: z.enum(["minutes", "sessions", "supportMinutes", "longestMetres", "movement"]),
+export const decisionModalities = ["strength", "run", "hyrox", "swim", "bike", "mobility"] as const;
+export const decisionMetrics = ["minutes", "sessions", "supportMinutes", "longestMetres", "movement"] as const;
+export const decisionFields = z.object({
+  modality: z.enum(decisionModalities),
+  metric: z.enum(decisionMetrics),
   minimum: positive,
   timing: z.enum(["weekly", "phaseEnd"]),
   why: words, expected: words, review: words,
   tradeoff: words.optional(),
   day: z.enum(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]).optional(),
   slug: slug.optional(), then: slug.optional(), sets: positive.optional(), reps: positive.optional(), restSeconds: positive.optional(),
-}).strict().refine((item) => {
-  if (item.metric === "movement") return !!item.slug;
-  if (item.slug || item.then || item.sets || item.reps || item.restSeconds) return false;
-  return item.metric !== "supportMinutes" || (item.modality === "bike" && !item.day);
+}).strict();
+export const commitment = decisionFields.superRefine((item, ctx) => {
+  const invalid = (field: keyof typeof item) => ctx.addIssue({ code: "custom", path: [field], message: "Inconsistent commitment field." });
+  if (item.metric === "movement") {
+    if (!item.slug) invalid("slug");
+    return;
+  }
+  for (const field of ["slug", "then", "sets", "reps", "restSeconds"] as const) if (item[field] !== undefined) invalid(field);
+  if (item.metric === "supportMinutes") {
+    if (item.modality !== "bike") invalid("modality");
+    if (item.day) invalid("day");
+  }
 });
 export const commitments = commitment.array();
 export type Commitment = z.infer<typeof commitment>;
