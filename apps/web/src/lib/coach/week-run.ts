@@ -23,6 +23,8 @@ import { fallingModalities } from "./modality-progress";
 import { numbersNotGiven, parseWeeklyNote, weeklyNoteBrief, weeklyNotePrompt, type AnsweredChange } from "./weekly-note";
 import { acceptedLayoutOf, runDaysOf, type KeptLayout } from "./week-layout";
 import { decisionHistory, planningChecks } from "./planning-checks";
+import { postRaceContext } from "./post-race";
+import { completedWork } from "./strength-work";
 import type { WatchRecord } from "./garmin-health";
 import { unseenWeekLine } from "./note-record";
 import { toldRunsOf } from "./told-runs";
@@ -142,6 +144,8 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, races, raceReviews, upcoming, decisions,
+      postRace: closing ? undefined : postRaceContext(state.intake, athlete.history, roadmap, today, start, raw),
+      completedWork: completedWork(raw, sessions, account.weeks.map(({ weekStart }) => weekStart)),
       decisionHistory: decisionHistory(roadmap, start, covered ?? today, input.layouts ?? [], sessions, raw, marks),
       ...(!closing && !covered ? { planningChecks: planningChecks(now, raw, today, watchRulesFromIntake(state.intake), (date) =>
         Object.values(acceptedLayoutOf(input.layouts ?? [], date)?.layout.days ?? {}).flat()) } : {}),

@@ -27,6 +27,7 @@ const assessment = object({
     strengths: text, priorities: text, reasoning: text, decision: choice(["keep", "ask", "revise"]),
     recommendation: text, rationale: text, reassess: text, question: nullable(text),
     raceActions: list(object({ source: text, choice: choice(["practice", "observe"]) })),
+    returnReasons: list(object({ modality, baselineWeek: text, reason: text, alternative: text, reassess: text })),
   }),
   phases: list(object({
     id: text, from: text, until: text, role: choice(ROLES), basis, objective: text,

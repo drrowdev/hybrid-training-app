@@ -44,7 +44,8 @@ export function modalityProgressFromExport(raw: Record<string, unknown>, rules?:
     : { lifts, notRead, effort, swim, response, ...(ratings ? { ratings } : {}), ...(crossTraining ? { crossTraining } : {}), ...(profile ? { athleteProfile: profile } : {}) };
 }
 
-export const RESPONSE_GUIDANCE = `Use efficiency, bestEfforts and stated effortRatings within each sport (${EFFORT_RECENT_WEEKS} recent complete weeks vs ${EFFORT_WEEKS - EFFORT_RECENT_WEEKS} before; compare ratings only with ${EFFORT_MIN_SESSIONS}+ each). A fall invites a question, not a diagnosis or a rise; noise or missing data proves nothing. ${EXPOSURE_GUIDANCE} ${PROFILE_GUIDANCE}`;
+export const WORK_GUIDANCE = "Choose the work first, then fit time. For strength compare frequency, working sets by pattern, reps, same-lift loads against demonstrated strength and stated set RPE (n counts identical sets). Separate session RPE, prescribed RIR and actual effort. Missing values are unknown; minutes and tonnage are not progress. Check run distance and pace, bike power and duration, swim sets, rests and pace, station loads, distances and transitions. Consider adjacent hard runs, heavy legs and stations together. Restore frequency, volume, intensity and impact separately according to dated feedback. Change only what has a concrete training or scheduling consequence.";
+export const RESPONSE_GUIDANCE = `${WORK_GUIDANCE} Use efficiency, bestEfforts and stated effortRatings within each sport (${EFFORT_RECENT_WEEKS} recent complete weeks vs ${EFFORT_WEEKS - EFFORT_RECENT_WEEKS} before; compare ratings only with ${EFFORT_MIN_SESSIONS}+ each). A fall invites a question, not a diagnosis or a rise; noise or missing data proves nothing. ${EXPOSURE_GUIDANCE} ${PROFILE_GUIDANCE}`;
 
 export function responseEvidence(progress?: ModalityProgress | null) {
   const response = progress?.response ? responseForBrief(progress.response) : {};

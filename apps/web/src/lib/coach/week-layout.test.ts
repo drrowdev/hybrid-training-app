@@ -688,7 +688,7 @@ describe("what the coach is given of the week", () => {
   it("tells the coach to build the week from sessions: the plan's split is a guide, a lift is never cut to what is left of its minutes, and the reasons say nothing of how minutes were counted", () => {
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/The split by modality is where the season started from and is a guide, not a quota/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/A session is never cut down to what is left of its modality's minutes: a lifting session is a whole lifting session/);
-    expect(WEEK_LAYOUT_SYSTEM).toMatch(/a movement a physio prescribed, is one movement of a whole session and not a session of its own/);
+    expect(WEEK_LAYOUT_SYSTEM).toMatch(/a lift the athlete explicitly requires is one movement of a whole session and not a session of its own/i);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/usualSessions, when present, is measured from their record/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/never how many minutes were left/);
     expect(WEEK_LAYOUT_SYSTEM).toMatch(/Never describe how the week was worked out/);

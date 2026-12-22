@@ -28,12 +28,12 @@ import type { ReplyStore, StoredWeekProposal } from "./reply-store";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { catalogLines } from "./session-parts";
 import { strengthLoadingOf } from "./strength-loading";
-import { activeSwimsFit, currentSwimDraft, swimPlanWeek, proposedSwimWeek, usableLinkedSwim, withSwimPlan } from "./swim-plan";
+import { activeSwimsFit, currentSwimDraft, swimPlanWeek, proposedSwimWeek, swimRevisionOf, usableLinkedSwim, withSwimPlan } from "./swim-plan";
 import { swimAskAnswered } from "./swim-ask";
 import { basisOf } from "./reply";
 import { swimPlanRequest, type SwimPlanDeps } from "./swim-plan-request";
 import { acceptedLayoutOf, checkLayout, hasUnscheduledSwim, layoutFits, layoutSlugs, mergeUnavailable, parseWeekLayout, retryTask, runBasisOf, runDaysOf, WEEK_LAYOUT_SYSTEM, WEEK_LAYOUT_TASK, weekBasisOf, weekLayoutBrief } from "./week-layout";
-import { fallingLifts, hasHeavyLegs, recentFacts, type HistorySession } from "./plan-guidelines";
+import { fallingLifts, findingLine, hasHeavyLegs, recentFacts, type HistorySession } from "./plan-guidelines";
 import { practiceOf } from "./practice";
 import { observedRunsByDay, runsUsuallyHard } from "./run-kind";
 import { numbersNotGiven } from "./weekly-note";
@@ -42,6 +42,8 @@ import { keptWhyOf, weekAccountOf } from "./week-account";
 import { decisionWarning, decisionsFor, loggedSessions, scheduledSessions, sessionCheck, shortfall } from "./coach-decisions";
 import { metresOfTotal } from "./swim-choice";
 import { decisionHistory, strengthFit } from "./planning-checks";
+import { postRaceContext, RETURN_GUIDANCE } from "./post-race";
+import { completedWork, MIN_LIFT_WEEKS, scheduledStrength, strengthComparison } from "./strength-work";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 export type WeekRequestDeps = {
@@ -175,14 +177,15 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     return questions.length ? swimAskAnswered(deps.replies, questions).then((answered) => !answered) : false;
   };
   let standingSwim = pendingSwim(proposed ?? []);
-  if (!swimPlan && needsSwims) {
+  const reviseSwim = needsSwims && swimPlan && swimRevisionOf(state.roadmap.roadmap, raw, weekStart, today);
+  if ((!swimPlan || reviseSwim) && needsSwims) {
     if (!proposed) return { status: 503, body: { kind: "failed", code: "not_read" } };
     if (!standingSwim && await unanswered(proposed)) return { status: 200, body: { kind: "swim_questions" } };
-    if (!standingSwim && deps.scheduled && deps.scheduledSwim && (week.minutes.swim ?? 0) > 0) {
+    if (!standingSwim && (deps.scheduled || reviseSwim) && deps.scheduledSwim && (week.minutes.swim ?? 0) > 0) {
       const result = await swimPlanRequest({
         ...deps.scheduledSwim, store: deps.store, replies: deps.replies, env: deps.env,
         readExport: async () => ({ ok: true, payload: raw }),
-        deadline, scheduled: { weekStart, garminEndsOn },
+        deadline, ...(deps.scheduled ? { scheduled: { weekStart, garminEndsOn } } : {}),
         ...(deps.timezone ? { timezone: deps.timezone } : {}),
         ...(deps.ask ? { ask: deps.ask } : {}),
       });
@@ -267,10 +270,14 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const actionable = raceReviews.filter((race) => "writtenOn" in race || race.decision === "act");
   const reviewRace = !!focus || actionable.length > 0 && ((!underWay && newBlock.length >= MIN_BLOCK_WEEKS)
     || actionable.some((race) => race.date >= addDaysToYmd(weekStart, -7) && race.date <= addDaysToYmd(weekStart, 6)));
+  const postRace = postRaceContext(state.intake, athlete.history, state.roadmap.roadmap, today, weekStart, raw);
+  const recentWork = completedWork(raw, sessions, [1, 2, 3, 4].map((i) => addDaysToYmd(weekStart, -7 * i)));
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid, catalog: catalogLines(catalog),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weekLayoutBrief({
+      postRace,
+      completedWork: recentWork,
       decisionHistory: priorDecisions,
       head, weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, raceReviews, reviewRace, raceFocus: focus,
       ...(athlete.availability.stated ? { statedWeeklyMinutes: athlete.availability.weeklyMinutes } : {}),
@@ -306,7 +313,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     ? ' Include raceApplication:{day:weekday key,title:exact session title,why:one sentence linking the race evidence to a specific exercise or interval}. Select a session you prescribe. To defer instead, use raceApplication:{defer:true,why:reason and when to revisit}. This is shown separately; use at most two other reasons.'
     : "";
   const asked = (task: string, timeLeft: number): Promise<CoachResult> => askUntil(deadline, deps.ask)({ ...config, timeoutMs: Math.min(APP_CALL_TIMEOUT_MS, timeLeft) }, {
-    system: WEEK_LAYOUT_SYSTEM, task: `${task}${decisionTask}${raceReviews.length ? ` ${RACE_PLANNING} Only translate supported act decisions into training. Never use status labels in your explanation.` : ""}${raceTask}${focus ? " The accepted week.raceFocus is a deliberate change from the earlier assessment. Include partSlug in raceApplication naming the actual exercise or interval from that session, or defer." : ""}`, prepared, day: today,
+    system: postRace ? `${WEEK_LAYOUT_SYSTEM}\n${RETURN_GUIDANCE}` : WEEK_LAYOUT_SYSTEM,
+    task: `${task}${decisionTask}${raceReviews.length ? ` ${RACE_PLANNING} Only translate supported act decisions into training. Never use status labels in your explanation.` : ""}${raceTask}${focus ? " The accepted week.raceFocus is a deliberate change from the earlier assessment. Include partSlug in raceApplication naming the actual exercise or interval from that session, or defer." : ""}`, prepared, day: today,
   }, { ledger });
   // An answer as the application takes it: read, and held to what the athlete stated and to what can be built. The plan's minutes are for the whole week: from the middle of it the days that remain are read against what is left of them.
   const judge = (text: string) => {
@@ -337,6 +345,18 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
       !(check.decision.modality === "swim" && swimmingForLayout) && !externalPrograms.some((p) => p.modality === check.decision.modality)
       ? [`Decision ${index + 1} in week.decisions: ${check.value} of ${check.decision.minimum} (${check.decision.metric})`] : []);
     const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), remaining.strength ?? 0, catalog) : null;
+    if ((postRace || checkLifting) && !externalPrograms.some((program) => program.modality === "strength") && today <= weekStart &&
+      week.minutes.strength && !week.race && (week.kind === "return" || week.kind === "build")) {
+      const comparison = strengthComparison(postRace?.baseline.work ?? recentWork, scheduledStrength(Object.values(checked.layout.days).flat()));
+      if (comparison && comparison.weeks.length >= MIN_LIFT_WEEKS && comparison.comparisons.some((item) => item.fewer)) {
+        const reductions = comparison.comparisons.filter((item) => item.fewer).map((item) => `${item.pattern}: ${item.logged.join("/")} logged vs ${item.scheduled} scheduled`);
+        if (postRace && weekStart >= postRace.returnFrom && !read.draft.departures?.some((entry) => entry.guideline === "working-sets")) {
+          missed.push(`Reconsider working sets (${reductions.join("; ")}). Restore appropriate work or explain the deliberate trade-off in departures with guideline working-sets.`);
+        }
+        checked.warnings.push(findingLine({ id: "working-sets", held: false,
+          text: "This week has fewer sets for some lifts than most of your recent lifting weeks." }, read.draft.departures ?? []));
+      }
+    }
     if (fit?.repair) {
       missed.push(`Strength: ${fit.available} min available. Session minutes / estimated minutes including rests: ${fit.workouts.map((item) => `${item.minutes}/${item.estimate ?? "unknown"}`).join(", ")}. Fit the work inside each session and the available week while preserving the promised work.`);
     }

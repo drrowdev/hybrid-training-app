@@ -1,6 +1,6 @@
 import type { AcceptedRoadmap, Revision } from "./accepted-roadmap";
 import { DETAIL_WEEKS, planningWindow } from "./planning-horizon";
-import { addDaysToYmd, daysBetweenYmd } from "../dates";
+import { addDaysToYmd, daysBetweenYmd, mondayOfYmd } from "../dates";
 import { DAYS } from "./plan-eval";
 import { revisionForWeek } from "./lived-vs-roadmap";
 import { loggedSessionOf } from "./layout-lived";
@@ -8,13 +8,14 @@ import { decisionsFor, loggedSession, phaseChecks, scheduledSessions, sessionChe
 import { activityIdOf, watchRpeOf } from "./effort-ask";
 import { marksFromExport } from "./effort-ratings";
 import type { StoredEffort } from "./reply-store";
-import type { FusedSource } from "./load-fusion";
+import { fusedSessionsWithSources, type FusedSource } from "./load-fusion";
 import { longestSwimByWeek } from "./roadmap-candidate";
 import { swimPlanWeek } from "./swim-plan";
 import { metresPerMinuteOf } from "./swim-block";
 import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
 import { estimateMinutes, exceedsDurationEstimate, type CatalogMovement } from "./session-parts";
 import { sharedSeedCatalog } from "./seed-catalog";
+import { completedWork, scheduledStrength, strengthComparison } from "./strength-work";
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession } from "./week-layout";
 import type { WatchRule } from "./garmin-modality";
 
@@ -119,6 +120,8 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
   const targets = longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming);
   const pace = metresPerMinuteOf(recentSwimsFromExport(raw, rules), swimFromExport(raw, rules)?.weeks ?? []);
   const external = new Set(head.facts.externalPrograms?.map((program) => program.modality));
+  const past = [1, 2, 3, 4].map((i) => addDaysToYmd(mondayOfYmd(today), -7 * i));
+  let recent: ReturnType<typeof completedWork> | undefined;
   return weeks.map((week) => {
     const { weekStart, minutes, longRide } = week;
     const warnings: string[] = [];
@@ -132,6 +135,8 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
       warnings.push(`Your longest scheduled swim is ${Math.max(...issued)} m, below the ${swim} m workout goal.`);
     }
     const layout = sessions(weekStart);
+    const strength = !external.has("strength") && layout.length ? scheduledStrength(layout) : null;
+    if (strength && !recent) recent = completedWork(raw, fusedSessionsWithSources(raw, rules), past);
     const lifting = strengthFit(layout, minutes.strength, sharedSeedCatalog());
     if (!external.has("strength") && lifting.status === "short") {
       if (lifting.required > minutes.strength) {
@@ -150,6 +155,7 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
     }
     const checks = phaseChecks(head, week, swim ?? null);
     return { weekStart, warnings, ...(checks.length ? { commitments: checks } : {}), scheduledSwimsMetres: issued, strengthSessions: lifting.workouts.length || null,
+      ...(strength && recent ? { scheduledStrength: strength, versusRecent: strengthComparison(recent, strength) } : {}),
       ...(!external.has("strength") && minutes.strength ? { strengthFit: { status: lifting.status, workouts: lifting.workouts } } : {}),
       minutesBeyondLongRide: support, acceptedRideCount: rides.length || null };
   });

@@ -99,6 +99,9 @@ export function scrubText(text: string, identity: readonly string[], max = MAX_T
 
 const scrub = scrubText;
 
+// Older ledgers and embedded briefs can predate the intake projection.
+const sharedEntries = (value: object, limit: number) => Object.entries(value).filter(([key]) => key !== "mustKeep").slice(0, limit);
+
 function clean(value: unknown, identity: readonly string[], depth = 0): unknown {
   if (typeof value === "string") return scrub(value, identity);
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -108,7 +111,7 @@ function clean(value: unknown, identity: readonly string[], depth = 0): unknown 
     return value.slice(0, MAX_ITEMS).map((entry) => clean(entry, identity, depth + 1)).filter((entry) => entry !== undefined);
   }
   const entries: [string, unknown][] = [];
-  for (const [key, entry] of Object.entries(value).slice(0, MAX_ITEMS)) {
+  for (const [key, entry] of sharedEntries(value, MAX_ITEMS)) {
     const cleaned = clean(entry, identity, depth + 1);
     if (cleaned !== undefined) entries.push([scrub(key, identity), cleaned]);
   }
@@ -129,7 +132,7 @@ function sharePlan(value: unknown, identity: readonly string[], depth = 0): unkn
   if (depth >= PLAN_DEPTH || typeof value !== "object") return undefined;
   if (Array.isArray(value)) return value.slice(0, PLAN_ITEMS).map((entry) => sharePlan(entry, identity, depth + 1)).filter((entry) => entry !== undefined);
   const entries: [string, unknown][] = [];
-  for (const [key, entry] of Object.entries(value).slice(0, PLAN_ITEMS)) {
+  for (const [key, entry] of sharedEntries(value, PLAN_ITEMS)) {
     const shared = sharePlan(entry, identity, depth + 1);
     if (shared !== undefined) entries.push([scrub(key, identity), shared]);
   }

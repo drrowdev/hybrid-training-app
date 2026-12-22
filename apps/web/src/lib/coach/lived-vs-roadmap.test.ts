@@ -21,6 +21,11 @@ describe("what the athlete has done above the plan, week after week", () => {
   const done = (...rows: Partial<ModalityMinutes>[]) => rows.map((row, index) => loaded(["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23"][index]!, { run: row.run ?? 0, bike: row.bike ?? 0, strength: row.strength ?? 0 }));
   const above = { run: 85, bike: 130, strength: 90 };
 
+  it("DC-K4: longer lifting sessions do not trigger a proposal to increase strength work", () => {
+    const longer = { strength: 150 };
+    expect(aheadOfPlan(lineage(plan), done(longer, longer, longer, longer), "2026-11-29")).toBeNull();
+  });
+
   it("is the modalities above the plan in each of the last three complete weeks, with the plan's minutes a week and theirs as means, and not the one that was at the plan", () => {
     const found = aheadOfPlan(lineage(plan), done(above, above, above, above), "2026-11-29");
     expect(found).toEqual({ weeks: 3, since: "2026-11-09", modalities: [{ modality: "run", planned: 60, did: 85 }, { modality: "bike", planned: 100, did: 130 }] });

@@ -11,10 +11,10 @@ const num = (row: Row, key: string): number | null => {
   return typeof parsed === "number" && Number.isFinite(parsed) ? parsed : null;
 };
 
-const same = (a: DoneSet, b: DoneSet): boolean => a.reps === b.reps && a.kg === b.kg && a.seconds === b.seconds;
+const same = (a: DoneSet, b: DoneSet): boolean => a.reps === b.reps && a.kg === b.kg && a.seconds === b.seconds && a.rpe === b.rpe && a.metres === b.metres;
 
 /** The working sets a session holds, by movement in the order they were done, with consecutive sets that were the same counted together. Warm-up and skipped sets are left out, as in what they last did of a movement. */
-function exercisesOf(raw: Row, sessionId: string): DoneExercise[] {
+function exercisesOf(raw: Row, sessionId: string, forReview = false): DoneExercise[] {
   const bySlug = new Map<string, DoneSet[]>();
   for (const set of rowsOf(raw["set_logs"])) {
     if (text(set, "session_id") !== sessionId || set["skipped"] === true || set["set_kind"] === "warmup") continue;
@@ -25,13 +25,30 @@ function exercisesOf(raw: Row, sessionId: string): DoneExercise[] {
     const reps = num(set, "reps");
     const seconds = num(set, "duration_sec");
     const read: DoneSet = { ...(reps !== null && reps >= 1 ? { reps: Math.round(reps) } : {}), ...(kg !== null && kg > 0 ? { kg: Math.round(kg * 100) / 100 } : {}), ...(seconds !== null && seconds > 0 ? { seconds: Math.round(seconds) } : {}) };
-    if (read.reps === undefined && read.seconds === undefined) continue;
+    if (forReview) {
+      const rpe = num(set, "rpe");
+      const metres = num(set, "distance_m");
+      if (rpe !== null && rpe >= 0 && rpe <= 10) read.rpe = rpe;
+      if (metres !== null && metres > 0) read.metres = metres;
+      if (kg === 0) read.kg = 0;
+    }
+    if (read.reps === undefined && read.seconds === undefined && read.metres === undefined) continue;
     const mine = bySlug.get(slug) ?? bySlug.set(slug, []).get(slug)!;
     const last = mine.at(-1);
     if (last && same(last, read)) last.n = (last.n ?? 1) + 1;
     else mine.push(read);
   }
   return [...bySlug].map(([slug, sets]) => ({ slug, sets }));
+}
+
+export function loggedWork(raw: Row, source: FusedSource) {
+  const id = source.session?.id;
+  if (typeof id !== "string" || (source.modality !== "strength" && source.modality !== "hyrox")) return null;
+  const exercises = exercisesOf(raw, id, true);
+  if (!exercises.length) return null;
+  const effort = num(source.session!, "session_rpe");
+  return { date: source.day, modality: source.modality, exercises,
+    ...(effort !== null && effort >= 0 && effort <= 10 ? { sessionRpe: effort } : {}) };
 }
 
 /** The time and distance the watch measured; moving time takes precedence over recorded duration. */

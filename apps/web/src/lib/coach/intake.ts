@@ -1,3 +1,4 @@
+import { isISODate } from "@hta/domain";
 import { GARMIN_MODALITIES, WATCH_WEEKDAYS, type GarminModality, type WatchRule } from "./garmin-modality";
 import { appendMemory, type MemoryEntry, type MemoryLedger } from "./memory";
 import { describeFocus, focusFromIntake, SPORT } from "./focus";
@@ -186,7 +187,7 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
   // A fact is recorded on the day the athlete said it when the record has that day, and not on the day it is read: an old report of pain is not one made today.
   const said = (row: Row | undefined): string | undefined => {
     const on = row?.["reportedOn"];
-    return typeof on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(on) && on <= today ? on : undefined;
+    return typeof on === "string" && isISODate(on) && on <= today ? on : undefined;
   };
   const add = (topic: string, data: unknown, on?: string) => {
     const entry: MemoryEntry = { id: `intake-${ledger.length + 1}`, kind: "statement", topic, source: "athlete", recordedAt: on ?? today, standing: true, data };
@@ -199,20 +200,27 @@ export function intakeToLedger(intake: Row, today: string): MemoryLedger {
     // Only an age leaves, never the birth year; without the birthday it is one of two ages, so it is given as both.
     add("athlete", { ...pick(athlete, ["sex", "heightCm", "trainingYears", "trainingBackground"]), ...(birthYear !== null ? { age: `${year - birthYear - 1} to ${year - birthYear}` } : {}) }, said(athlete));
   }
-  for (const limitation of (intake["limitations"] as Row[] | undefined ?? []).filter(reported)) {
-    add("limitation", { ...pick(limitation, ["status", "aggravators", "tolerated", "mustKeep"]), area: region(limitation["area"]) }, said(limitation));
+  // Legacy mustKeep described a programme. Neither the limitation's date nor its provenance establishes an exercise order.
+  const limitations = (intake["limitations"] as Row[] | undefined ?? []).filter(reported);
+  for (const limitation of limitations) {
+    const reportedOn = said(limitation);
+    add("limitation", { ...pick(limitation, ["status", "aggravators", "tolerated"]), area: region(limitation["area"]), reportedOn: reportedOn ?? null }, reportedOn);
   }
   // The athlete's own report of whether anything restricts them now, with its date: it is what confirms the limitations are none. It stops confirming once they say they cannot do something that still holds, which they said after it.
   const restrictions = (intake["restrictions"] ?? {}) as Row;
-  if (reported(restrictions) && typeof restrictions["none"] === "boolean" && typeof restrictions["reportedOn"] === "string"
-    && !(restrictions["none"] && avoidedAfter(intake, today, restrictions["reportedOn"]))) {
-    add("limitation_status", { restricted: !restrictions["none"], reportedOn: restrictions["reportedOn"] });
+  const statusOn = said(restrictions);
+  if (reported(restrictions) && typeof restrictions["none"] === "boolean" && statusOn
+    && !(restrictions["none"] && (avoidedAfter(intake, today, statusOn) || limitations.some((row) => (said(row) ?? "") > statusOn)))) {
+    add("limitation_status", { restricted: !restrictions["none"], reportedOn: statusOn }, statusOn);
   }
   const goals = (intake["goals"] ?? {}) as Row;
   add("goal", pick(goals, ["main", "alsoWants"]));
   for (const event of (goals["events"] as Row[] | undefined ?? []).filter(reported)) add("race", pick(event, ["name", "date", "target", "kind", "priority", "distanceKm", "expectedHours"]));
   for (const result of resultsOf(intake)) add("activity_result", resultEvidence(result), result.date);
-  for (const note of notesFromIntake(intake)) add("preference", { text: note.text }, said(note));
+  for (const note of notesFromIntake(intake)) {
+    const reportedOn = said(note);
+    add("preference", { text: note.text, reportedOn: reportedOn ?? null }, reportedOn);
+  }
   for (const limit of sessionLimitsFromIntake(intake, today)) add("preference", { text: `the athlete can fit in ${describeLimit(limit)}` });
   const rowsOf = (key: string): Row[] => (Array.isArray(intake[key]) ? (intake[key] as unknown[]).filter((entry): entry is Row => typeof entry === "object" && entry !== null && !Array.isArray(entry)) : []);
   const absenceDays = new Map(rowsOf("unavailable").map((row) => [`${row["modality"] ?? ""}|${row["from"]}|${row["until"]}`, said(row)]));

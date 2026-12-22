@@ -82,14 +82,14 @@ export function decisionChecks(roadmap: AcceptedRoadmap, head: Revision, history
     const flat = future.every((minutes) => minutes <= logged.at(-1)!);
     const noExposure = relevant && !future.some(Boolean);
     const reduced = relevant && flat && covered.some((row) => row.planned.kind === "return") && met;
-    const performance = met && (modality === "strength"
-      ? progress?.lifts.some((lift) => lift.weeks.at(-1)?.weekStart === covered.at(-1)!.date && (lift.reading === "falling" || (relevant && lift.reading === "within scatter")))
-      : progress?.response?.bestEfforts.some((effort) => effort.modality === modality && effort.reading === "no better"
-        && Math.min(effort.efforts.recent, effort.efforts.before) >= MIN_BENCHMARK_ATTEMPTS));
-    if (!missed && !noExposure && !performance && !(relevant && met && flat)) return [];
+    const falling = modality === "strength" && progress?.lifts.some((lift) =>
+      lift.weeks.at(-1)?.weekStart === covered.at(-1)!.date && lift.reading === "falling");
+    const performance = met && progress?.response?.bestEfforts.some((effort) => effort.modality === modality && effort.reading === "no better"
+        && Math.min(effort.efforts.recent, effort.efforts.before) >= MIN_BENCHMARK_ATTEMPTS);
+    if (!noExposure && (modality === "strength" ? !falling : !missed && !performance && !(relevant && met && flat))) return [];
     return [{ modality, from, through: covered.at(-1)!.date, planned, logged, upcomingBuildMinutes: future,
       objectives: objectives.map(({ name, date, goal }) => ({ name, date, goal })),
-      reason: noExposure ? "priority absent from upcoming builds" : missed ? "repeated shortfall" :
+      reason: noExposure ? "priority absent from upcoming builds" : falling ? "falling lift estimate" : missed ? "repeated shortfall" :
         reduced ? "return level persists" : performance ? "completed volume without clear benchmark improvement" : "completed work with no volume progression",
       basis: "derived from accepted weeks and training log; check intensity, skill, response and constraints before changing" }];
   });

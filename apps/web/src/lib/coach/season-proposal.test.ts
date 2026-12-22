@@ -53,6 +53,46 @@ describe("assessment advice", () => {
     } };
   };
 
+  it("DC-K4: an unexplained post-race cut gets one reconsideration, not an automatic increase", async () => {
+    const request = await input();
+    const state = structuredClone(request.state);
+    state.intake = { ...state.intake, activityResults: [{ kind: "activity-result", activityId: "154323", date: "2027-01-17",
+      startedAt: "2027-01-17T10:00:00Z", time: "10:00", recordedSeconds: 3600, competition: true,
+      recordedAs: "run", originalSport: "running", modality: "hyrox", title: "Winter event" }] };
+    const head = headOf(state.roadmap!.roadmap);
+    for (const week of head.skeleton.weeks.slice(0, 2)) week.minutes.strength = 40;
+    const reason = "Keep the lifting light while your reported soreness settles.";
+    const reassess = "Return to usual sets if the warm-up feels normal.";
+    const keep = (returnReasons: object[]) => answer(JSON.stringify({ assessment: { ...findings, ...advice, decision: "keep", returnReasons }, phases: [] }));
+    const explanation = { modality: "strength", reason, alternative: "Extra leg work would compete with the next hard run.", reassess };
+    const ask = vi.fn<Ask>().mockResolvedValueOnce(keep([{ ...explanation, baselineWeek: "2030-01-07" }]))
+      .mockResolvedValueOnce(keep([{ ...explanation, baselineWeek: "2027-01-04" }]));
+    const result = await proposeSeason({ ...request, state, ask });
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[1]![0].correction).toBe("return_plan");
+    expect(result.status).toBe("none");
+    expect(result.assessment?.text).toContain(reason);
+    expect(result.assessment?.text).toContain(reassess);
+    expect(head.skeleton.weeks[0]!.minutes.strength).toBe(40);
+  });
+
+  it("DC-K4: asks for a concrete consequence instead of publishing a rounding-only edit", async () => {
+    const request = await input();
+    const head = headOf(request.state.roadmap!.roadmap);
+    const first = head.intents[0]!;
+    first.commitments = [{ modality: "strength", metric: "sessions", minimum: 1, timing: "weekly",
+      why: advice.rationale, expected: "Preserve strength.", review: advice.reassess }];
+    const draft = reply(request.state, { assessment: { decision: "revise", ...findings, ...advice } }, (phase) => ({
+      ...phase, targets: { ...phase.targets, strength: phase.targets.strength! + 5 },
+    }));
+    const ask = askWith(draft).mockResolvedValueOnce(answer(draft)).mockResolvedValueOnce(answer(JSON.stringify({
+      assessment: { decision: "keep", ...findings, ...advice }, phases: [],
+    })));
+    const result = await proposeSeason({ ...request, ask });
+    expect(ask.mock.calls[1]?.[0].correction).toBe("unchanged");
+    expect(result.status).toBe("none");
+  });
+
   it("DC-K4: corrects a new revision without a stored follow-up, and only approval makes the check due", async () => {
     const request = await input();
     const assessment = { decision: "revise", ...findings, ...advice };

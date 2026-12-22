@@ -34,6 +34,18 @@ const base: ModelInput = {
 };
 
 describe("coach outbound policy", () => {
+  it("strips legacy directives from restored memory and embedded history without losing exposure or safety evidence", () => {
+    const data = { mustKeep: "Thursday 5 sets of bridges", aggravators: ["hill sprints"], tolerated: ["cycling"] };
+    const memory = [entry({ id: "old", topic: "limitation", data })];
+    const { body, payload } = prepareModelPayload({
+      ...base, memory, brief: { kind: "review", training: { previous: [{ ...data, minutes: 42 }] } },
+    }, { granted: true });
+    expect(body).not.toMatch(/mustKeep|Thursday|bridges/);
+    expect(payload.memory[0]?.data).toEqual({ aggravators: ["hill sprints"], tolerated: ["cycling"] });
+    expect(payload.brief?.training).toMatchObject({ previous: [{ minutes: 42 }] });
+    expect(data.mustKeep).toContain("bridges");
+  });
+
   it("withholds health information without consent and keeps the coach from acting on limitations", () => {
     const { payload, body, manifest } = prepareModelPayload(base, { granted: false });
     expect(payload.limitations).toEqual({ shared: false });

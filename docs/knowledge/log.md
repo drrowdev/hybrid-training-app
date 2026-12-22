@@ -7184,3 +7184,13 @@ Show workout targets and race practice alongside time changes. The training over
 ## [2026-12-22] change | Check individual strength slots and carry dated review criteria
 
 Compare the estimated exercise and rest time with each scheduled strength slot as well as the weekly allocation. Missing detail is unknown. A material mismatch on committed work uses the existing correction opportunity, leaving unresolved estimates as warnings. Weekly notes can show one evidence-linked follow-up from the week reviewed and retain its next criterion only against a real upcoming week (DC-K4).
+
+## [2026-12-22] change | Reassess post-race volume and inherited exercise instructions
+
+Use the first week following a reported race as the default lighter week. Compare the return sport by sport against covered pre-race weeks, not the taper or recovery week. The six-week lookback, three active weeks, two materially reduced weeks and pool-distance comparison are review conventions, not readiness claims or automatic changes. Season and block assessments must explain sustained reductions or an unusually short issued swim and state when to reconsider. Use the existing correction opportunity, then warn rather than overriding the athlete (DC-K4, DC-P4).
+
+An imported `mustKeep` string is not proof of an ongoing exercise order. Preserve logged exposure, dated athlete requests, restrictions and active safety gates. Reconsider inherited exercise choices without rewriting accepted plans or stored history.
+
+## [2026-12-22] change | Compare the work before adjusting time
+
+Review working sets by movement pattern, loads at matching reps, stated set effort separately from session effort, and adjacent leg demands. A smaller slot with no exercises is a scheduling question, not a strength verdict. Fewer sets than most logged lifting weeks (at least three observed) invite explanation, not an automatic increase. A single rounding step alone is not a training change. Recheck scheduled swims against newly accepted distance targets through the existing preview and approval path; avoid replacing work already started. These are review conventions, not recovery or safety thresholds (DC-K4, DC-P4).

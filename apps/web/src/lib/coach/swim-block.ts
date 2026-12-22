@@ -43,6 +43,7 @@ const BLOCK_TITLE = "Coach's swim plan";
 const REPEATS_SAYS = "Every week is the same swims, or many of the swims repeat another. Write them again with each swim its own, unless they asked you for the same swims.";
 
 export const SWIM_BLOCK_SYSTEM = [
+  "When reconsider is present, compare issued sets, rest and intensity with the accepted workout target and recent pool performances. Write a replacement, explaining the benefit over the old session. Do not add distance solely to meet a number.",
   PLAN_FROM_EVIDENCE,
   figurePrompt("reasons only"),
   "You are the athlete's swim coach, writing the next weeks of their swimming: every swim of them, in full. Reply with one JSON object and nothing else.",
@@ -79,6 +80,7 @@ export type SwimBlockBriefInput = {
   metresPerMinute: number | null;
   progress?: { weeks: { weekStart: string; metres: number; swims: number; movingMinutes?: number | null; pacePer100m?: number | null }[]; pace?: unknown };
   previous?: readonly PreviousSwim[];
+  reconsider?: ReturnType<typeof import("./swim-plan").swimRevisionOf>;
   unavailable: readonly Unavailable[];
   sessionLimits: readonly SessionLimit[];
   conversation?: Conversation | null;
@@ -128,6 +130,7 @@ export function swimBlockBrief(input: SwimBlockBriefInput): SpecialistBrief {
         ...(input.metresPerMinute !== null ? { metresPerMinute: input.metresPerMinute } : {}),
         ...(input.progress ? { progress: input.progress } : {}),
         ...(input.previous && input.previous.length > 0 ? { previous: input.previous } : {}),
+        ...(input.reconsider ? { reconsider: input.reconsider } : {}),
         ...(cannot.length > 0 ? { cannot } : {}),
         ...(limits.length > 0 ? { sessionLimits: limits } : {}),
         ...(input.conversation ? { conversation: input.conversation } : {}),
