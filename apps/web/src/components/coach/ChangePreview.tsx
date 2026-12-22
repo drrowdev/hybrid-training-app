@@ -4,7 +4,7 @@ import { useState, type ReactElement } from "react";
 import { AheadBars, OutlineBands } from "./CoachFigures";
 import { IconAsk, IconCheck, IconWarn } from "./CoachIcons";
 import { useInView, useReducedMotion } from "./coach-motion";
-import { changeCaption, outlineCaption, type PreviewView } from "./coach-view";
+import { changeCaption, MODALITIES, outlineCaption, type PreviewView } from "./coach-view";
 import { UndoButton } from "./UndoButton";
 import { MAX_REPLY_CHARS } from "@/lib/coach/reply-limits";
 import { WEEKLY_HOURS_RANGE } from "@/lib/coach/tell";
@@ -72,7 +72,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
       <Comparison preview={preview} review={review} />
       {review.decisions.map((text) => <p key={text} className={styles.reviewDecision}>{text}</p>)}
       {notices}
-      {review.checkpoint && <p className={styles.checkpoint}><strong>Follow-up:</strong> {review.checkpoint}</p>}
+      {review.checkpoint && <p className={styles.checkpoint}>{review.checkpoint}</p>}
     </>
   );
 
@@ -145,7 +145,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
   );
 
   return (
-    <article className={`cp-card cp-card--bracket ${styles.preview}`} data-status={preview.status} data-review={review ? "true" : undefined} data-testid="coach-preview">
+    <article className={`cp-card ${review ? "" : "cp-card--bracket"} ${styles.preview}`} data-status={preview.status} data-review={review ? "true" : undefined} data-testid="coach-preview">
       {ordinary}
       {historical ? (
         <div className={styles.reviewHistory}>
@@ -224,13 +224,15 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
   );
 }
 
-function Minutes({ value, percent }: { value: number | null | undefined; percent: number | null }) {
-  return (
-    <td>
-      {value ?? "–"}
-      {percent !== null && <span aria-hidden="true" style={{ width: `${percent}%` }} />}
-    </td>
-  );
+function trainingTime(minutes: number | null | undefined) {
+  if (minutes == null) return "–";
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}`;
+}
+
+function Sport({ label }: { label: string }) {
+  const sport = MODALITIES.find((item) => item.label === label);
+  return <th scope="row">{sport && <i aria-hidden="true" style={{ background: `var(--m-${sport.key})` }} />}{label}</th>;
 }
 
 function Comparison({ preview, review }: { preview: PreviewView; review: NonNullable<PreviewView["review"]> }) {
@@ -239,8 +241,6 @@ function Comparison({ preview, review }: { preview: PreviewView; review: NonNull
   const sports = review.changes.filter((row) => row.label !== "Total");
   const total = review.changes.find((row) => row.label === "Total");
   const weekly = byWeek || !sports.length;
-  const scale = Math.max(1, ...(weekly ? weeks.flatMap((week) => [week.was ?? 0, week.total])
-    : sports.flatMap((row) => [row.before ?? 0, row.after ?? 0])));
   const details = preview.differences?.flatMap(({ label, lines }) => {
     const week = weeks.find((entry) => entry.dateLabel === label);
     const remaining = lines.filter((line) => {
@@ -262,35 +262,35 @@ function Comparison({ preview, review }: { preview: PreviewView; review: NonNull
             </button>}
           </caption>
           <thead>
-            <tr><th scope="col">{weekly ? "Week of" : "Minutes"}</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Net</th></tr>
+            <tr><th scope="col">{weekly ? "Week of" : "Training"}</th><th scope="col">Current</th><th scope="col">Proposed</th><th scope="col">Change</th></tr>
           </thead>
           {!weekly && <tbody>{sports.map(({ label, before, after, amount }) => (
             <tr key={label}>
-              <th scope="row">{label}</th>
-              <Minutes value={before} percent={before === undefined ? null : 100 * before / scale} />
-              <Minutes value={after} percent={after === undefined ? null : 100 * after / scale} />
-              <td>{amount.replace(/ min$/, "")}</td>
+              <Sport label={label} />
+              <td>{trainingTime(before)}</td>
+              <td>{trainingTime(after)}</td>
+              <td>{amount}</td>
             </tr>
           ))}</tbody>}
           {weekly && weeks.map((week) => (
             <tbody key={week.key}>
               <tr>
                 <th scope="rowgroup">{week.dateLabel}</th>
-                <Minutes value={week.was} percent={week.wasPct} />
-                <Minutes value={week.total} percent={week.heightPct} />
-                <td>{week.delta?.label ?? "–"}</td>
+                <td>{trainingTime(week.was)}</td>
+                <td>{trainingTime(week.total)}</td>
+                <td>{week.delta ? `${week.delta.label} min` : "–"}</td>
               </tr>
               {review.weekly?.[week.key]?.map(({ label, before, after, amount }) => (
                 <tr key={label} className={styles.sportChange}>
-                  <th scope="row">{label}</th>
-                  <Minutes value={before} percent={100 * before / scale} />
-                  <Minutes value={after} percent={100 * after / scale} />
-                  <td>{amount}</td>
+                  <Sport label={label} />
+                  <td>{trainingTime(before)}</td>
+                  <td>{trainingTime(after)}</td>
+                  <td>{amount} min</td>
                 </tr>
               ))}
             </tbody>
           ))}
-          {total && <tfoot><tr><th scope="row" colSpan={3}>Overall change</th><td>{total.amount}</td></tr></tfoot>}
+          {total && <tfoot><tr><th scope="row" colSpan={3}>{weeks.length > 1 ? `Total over ${weeks.length} weeks` : "Total change"}</th><td>{total.amount}</td></tr></tfoot>}
         </table>
       )}
       {weekly && details?.length ? <div className={styles.reviewDetails}>{details}</div> : null}

@@ -46,16 +46,32 @@ function comparison(record: PreviewRecord, head: Revision | null, day: DayLabel,
     const after = weeks.reduce((sum, week) => sum + week.total, 0);
     changes.push({ label: "Total", before, after, amount: `${deltaOf(after, before)!.label} min` });
   }
-  const summary = sports.slice(0, 2).map(({ key, delta }) => delta === 0
-    ? `redistribute ${SPORT[key]} between weeks`
-    : `${delta > 0 ? "add" : "cut"} ${Math.abs(delta)} min of ${SPORT[key]}`).join(" and ");
-  const matching = sports.slice(0, 2).flatMap(({ key, dates }) => phases.flatMap((phase) =>
-    dates.some((date) => date >= phase.from && date <= phase.until)
-      ? phase.commitments?.filter((item) => item.modality === key) ?? [] : []))[0];
+  const focus = sports.find(({ delta }) => delta > 0) ?? sports[0];
+  if (!focus) return { period, weekly, changes };
+  const sport = SPORT[focus.key];
+  const lead = focus.delta > 0 ? `More time for ${sport}` : focus.delta < 0 ? `Less time for ${sport}` : `A different weekly split for ${sport}`;
+  const matching = phases.flatMap((phase) => focus.dates.some((date) => date >= phase.from && date <= phase.until)
+    ? phase.commitments?.filter((item) => item.modality === focus.key) ?? [] : []);
+  const firstCheck = matching[0];
+  // Legacy drafts have no athlete-facing rationale. Only describe a recurring
+  // session target if the same one applies throughout the changed weeks.
+  const frequency = matching.find((check) => check.metric === "sessions" && check.timing === "weekly" && !check.day &&
+    focus.dates.every((date) => phases.some((phase) => phase.from <= date && phase.until >= date &&
+      phase.commitments?.some((item) => item.modality === focus.key && item.metric === "sessions" &&
+        item.timing === "weekly" && !item.day && item.minimum === check.minimum))));
+  if (focus.delta > 0 && frequency) {
+    const reduced = sports.find(({ key, delta }) => delta < 0 && pairs.some(({ old, week }) =>
+      (week.minutes[key] ?? 0) < old.minutes[key] && (week.minutes[focus.key] ?? 0) > old.minutes[focus.key]));
+    const sessions = `${frequency.minimum} ${sport} ${frequency.minimum === 1 ? "session" : "sessions"} a week`;
+    return {
+      period, weekly, changes, lead,
+      reason: reduced ? `I’d trim ${SPORT[reduced.key]} to give you more room for ${sessions}.` : `I’d set aside more time for ${sessions}.`,
+      checkpoint: `At your next review, I’ll compare the time you logged for ${sport} with the plan.`,
+    };
+  }
   return {
-    period, weekly, changes,
-    ...(summary ? { lead: `${summary[0]!.toUpperCase()}${summary.slice(1)}.` } : {}),
-    ...(matching ? { reason: withDays(`${matching.why} Aim: ${matching.expected}`, day), checkpoint: withDays(matching.review, day) } : {}),
+    period, weekly, changes, lead,
+    ...(firstCheck ? { reason: withDays(firstCheck.why, day) } : {}),
   };
 }
 
@@ -86,12 +102,19 @@ export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRec
   const cleaned = { ...record, lines: lines.filter((line) => line.tone !== "warn" || !notes.has(dated(line.text))) };
   const limit = head?.statedWeeklyMinutes;
   const outlook = head && planningHorizon(head.facts.start).outlookUntil;
-  const decisions = head && limit !== undefined && !record.blocked
-    ? seasonAccount({ ...head, doses: readDoses(proposal.candidate.doses ?? head.doses, head.facts).doses }).doses.flatMap(({ time, event, modality }) =>
-      time?.minimum !== undefined && time.minimum > limit
-        ? [`${event.name ?? sportLabel(modality)} · ${day(event.date)}: ${outlook && event.date > outlook
-          ? "Preparation alongside your other training may exceed your weekly limit."
-          : `Estimated preparation and fixed training total ${time.minimum} min a week, above your ${limit} min limit.`}`] : [])
-    : [];
+  const decisions: string[] = [];
+  if (head && limit !== undefined && !record.blocked) {
+    const accepted = seasonAccount(head).doses;
+    const doses = readDoses(proposal.candidate.doses ?? head.doses, head.facts).doses;
+    for (const { time, event, modality } of seasonAccount({ ...head, doses }).doses) {
+      if (time?.minimum === undefined || time.minimum <= limit) continue;
+      const previous = accepted.find((entry) => entry.event.date === event.date && entry.modality === modality)?.time?.minimum;
+      const reduced = data.changes.some((row) => row.label === sportLabel(modality) && row.before !== undefined && row.after !== undefined && row.after < row.before);
+      if (!reduced && previous !== undefined && previous >= time.minimum) continue;
+      decisions.push(`${event.name ?? sportLabel(modality)} · ${day(event.date)}: ${outlook && event.date > outlook
+        ? "Preparation alongside your other training may exceed your weekly limit."
+        : `Estimated preparation and fixed training total ${time.minimum} min a week, above your ${limit} min limit.`}`);
+    }
+  }
   return { record: cleaned, review: { ...data, decisions: [...new Set(decisions)] } satisfies Review };
 }

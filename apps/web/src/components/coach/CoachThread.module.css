@@ -291,16 +291,15 @@
 
 /* a change the coach proposes */
 .preview { padding: 16px 18px; }
-.preview[data-review] { overflow-wrap: anywhere; container-type: inline-size; font-size: 14.5px; line-height: 1.45; }
+.preview[data-review] { overflow-wrap: anywhere; container-type: inline-size; font-size: 14.5px; line-height: 1.45; max-width: 560px; width: 100%; }
 @media (max-width: 520px) {
   .row:has(.preview[data-review]) { grid-template-columns: minmax(0, 1fr); }
   .row:has(.preview[data-review]) .avatar { display: none; }
   .preview[data-review] { padding: 14px; }
 }
 .preview[data-review] .actions { flex-wrap: wrap; }
-.preview[data-review] .actions > button { flex: 1 0 auto; }
-.preview[data-review] > .actions { gap: 4px; }
-.preview[data-review] > .actions > button { min-width: 0; padding-inline: 6px; }
+.preview[data-review] > .actions { gap: 6px; margin-top: 12px; }
+.preview[data-review] > .actions > button { min-width: 0; padding-inline: 14px; }
 .reviewLead { font: 600 17px/1.4 var(--cp-font-sans); text-wrap: pretty; margin: 0; max-width: 60ch; }
 .reviewReason, .reviewDetails p { margin: 6px 0 0; color: var(--cp-text-soft); }
 .reviewDecision, .checkpoint, .preview[data-review] .lines { margin: 10px 0 0; }
@@ -316,17 +315,17 @@
 .comparison caption { text-align: left; font-weight: 600; }
 .comparison caption span { line-height: 44px; }
 .comparison caption button { float: right; min-height: 44px; padding-inline: 4px; background: none; color: var(--cp-accent); cursor: pointer; }
-.comparison :is(th, td) { padding: 5px 0 5px 8px; white-space: nowrap; font-weight: 400; }
+.comparison :is(th, td) { padding: 6px 0 6px 8px; white-space: nowrap; font-weight: 400; }
 .comparison th:first-child { text-align: left; padding-left: 0; }
+.comparison th i { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; }
+.comparison tbody td:nth-child(2) { color: var(--cp-text-soft); }
+.comparison tbody td:nth-child(3) { font-weight: 600; }
 .comparison thead, .comparison .sportChange { color: var(--cp-text-soft); font-size: 13px; }
 .comparison .sportChange :is(th, td) { padding-block: 0 6px; }
 .comparison .sportChange th { padding-left: 8px; }
 .comparison tfoot td { color: var(--cp-accent); }
 .comparison tbody, .comparison tfoot { border-top: 1px solid var(--cp-border); }
 .comparison tfoot :is(th, td) { font-weight: 600; padding-top: 8px; }
-.comparison td:is(:nth-child(2), :nth-child(3)) { width: 25%; padding-left: 5%; }
-.comparison td span { display: block; height: 3px; margin: 3px 0 0 auto; background: var(--cp-text-soft); }
-.comparison td:nth-child(3) span { background: var(--cp-accent); }
 .preview[data-review][data-status] { opacity: 1; }
 .preview[data-review]:has(.reviewHistory) { padding-block: 6px; }
 .reviewHistory { display: flex; gap: 10px; align-items: start; }
@@ -336,12 +335,15 @@
 .reviewHistory summary strong { color: var(--cp-text); }
 .reviewHistory summary:is(:hover, :focus-visible) { color: var(--cp-accent); }
 @container (max-width: 370px) {
-  .comparison :is(th, td), .comparison td:is(:nth-child(2), :nth-child(3)) { padding-left: 5px; }
+  .comparison :is(th, td) { padding-left: 4px; }
+  .comparison { font-size: 13px; }
+  .preview[data-review] > .actions > button { flex: 1 0 auto; padding-inline: 6px; }
   .reviewHistory { flex-wrap: wrap; }
   .reviewHistory details[open] { flex-basis: 100%; }
 }
 @container (max-width: 280px) {
-  .comparison th:first-child { white-space: normal; }
+  .comparison :is(th, td) { white-space: normal; }
+  .comparison th i { display: none; }
   .preview[data-review] > .actions > button { padding-inline: 4px; font-size: 13px; }
 }
 .previewTitle {
