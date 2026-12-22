@@ -58,12 +58,13 @@ const observation = z.object({
   logged: z.object({ status: z.enum(["fulfilled", "partial", "compromised", "unknown"]), value: z.number().nullable() }),
   evidence: response.array().optional(),
 });
-export const decisionReviews = observation.merge(advice).array();
+const nextCheck = z.object({ weekStart: date, criterion: words });
+export const decisionReviews = observation.merge(advice).extend({ nextCheck: nextCheck.optional() }).array();
 export type DecisionReview = z.infer<typeof decisionReviews>[number];
 
 /** Resolve advice against the latest due week, never against a model-supplied
  * result. A missing review must not erase the check from the weekly record. */
-export function readDecisionReviews(value: unknown, history: unknown, includeUnknown = false): DecisionReview[] {
+export function readDecisionReviews(value: unknown, history: unknown, includeUnknown = false, upcoming: readonly string[] = []): DecisionReview[] {
   if (!Array.isArray(history)) return [];
   const shared = observation.extend({ ref: words });
   const latest = new Map<string, z.infer<typeof shared>>();
@@ -73,8 +74,11 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
     const key = JSON.stringify(row.data.decision);
     if ((latest.get(key)?.weekStart ?? "") < row.data.weekStart) latest.set(key, row.data);
   }
-  const opinion = advice.extend({ ref: words, evidenceIndexes: z.number().int().nonnegative().array().max(8).optional() });
-  return [...latest.values()].flatMap<DecisionReview>(({ ref, evidence, ...source }) => {
+  const opinion = advice.extend({ ref: words, evidenceIndexes: z.number().int().nonnegative().array().max(8).optional(), nextCheck: z.unknown().optional() });
+  const priority = new Map<string, number>();
+  if (Array.isArray(value)) value.forEach((entry, index) => { if (typeof entry?.ref === "string") priority.set(entry.ref, index); });
+  const ordered = [...latest.values()].sort((a, b) => (priority.get(a.ref) ?? Infinity) - (priority.get(b.ref) ?? Infinity));
+  return ordered.flatMap<DecisionReview>(({ ref, evidence, ...source }) => {
     const rows = Array.isArray(value) ? value.filter((row) => row?.ref === ref) : [];
     const parsed = opinion.safeParse(rows.length === 1 ? rows[0] : undefined);
     if (parsed.success) {
@@ -82,7 +86,9 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
       const selected = [...new Set(evidenceIndexes)].map((index) => evidence?.[index]);
       if (selected.every((item) => item !== undefined) && (action === "unknown" ||
         (source.logged.status !== "unknown" && source.logged.value !== null && selected.length))) {
-        return [{ ...source, action, reason, ...(selected.length ? { evidence: selected } : {}) }];
+        const next = nextCheck.safeParse(parsed.data.nextCheck);
+        return [{ ...source, action, reason, ...(selected.length ? { evidence: selected } : {}),
+          ...(next.success && upcoming.includes(next.data.weekStart) && next.data.weekStart > source.weekStart ? { nextCheck: next.data } : {}) }];
       }
     }
     return includeUnknown ? [{ ...source, action: "unknown", reason: source.decision.review }] : [];

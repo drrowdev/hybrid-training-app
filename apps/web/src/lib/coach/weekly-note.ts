@@ -68,7 +68,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const system = [
     WEEKLY_NOTE_SYSTEM,
     weekly.planningWindow && HORIZON_GUIDANCE,
-    weekly.decisionHistory && 'Review each accepted commitment in weekly.decisionHistory against its expected benefit and timed review trigger. Compare scheduled and completed work separately from dated performance, stated effort and relevant athlete answers. Delivery is not improvement. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason,evidenceIndexes:number[]}] using each decision’s latest ref and up to eight zero-based indexes into that row’s evidence. Cite only comparable observations that test the trigger. Explain the result, decision and next measurable check with timing. If logs, a relevant comparison or required feedback are missing, use unknown, not success or failure. Summarise meaningful findings; use change for anything needing approval.',
+    weekly.decisionHistory && 'Review accepted commitments against their expected benefit and any prior nextCheck due in the week reviewed. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason,evidenceIndexes:number[],nextCheck:{weekStart,criterion}}] with the most important finding first. Use each decision’s latest ref and up to eight zero-based indexes into that row’s evidence. Completion alone is not improvement. Without comparable logs or required feedback use unknown. In reason tell the athlete what was tried, what the cited performance or stated effort showed and what you recommend. In criterion give one observable if/then condition for reconsidering it, relative to that evidence, not a new benchmark. Pick the weekStart from weekly.ahead, omit nextCheck if none. The main follow-up is displayed separately: avoid repeating it in summary. Use change for edits requiring approval.',
     weekly.reassess && "At this decision point use weekly.reassess and planningChecks. Compare completed training and comparable performances with the next block, the athlete's feedback and fixed commitments. If an assumption no longer holds, propose an adjustment for approval. Otherwise name the next observable trigger. Do not infer recovery or session frequency from minutes.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
     weekly.racePreparation && PRE_RACE_TASK,
@@ -341,7 +341,29 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
   };
   const note = { summary: render((raw["summary"] as string).trim(), "summary"), questions: (raw["questions"] as string[]).map((q, i) => render(q, `questions.${i}`)), suggestion: optional("suggestion"), change: optional("change") };
   const weekly = isRow(brief?.training) ? brief.training.weekly : undefined;
-  const reviews = readDecisionReviews(raw.decisionReviews, isRow(weekly) ? weekly.decisionHistory : undefined, true);
+  const upcoming = isRow(weekly) && Array.isArray(weekly.ahead)
+    ? weekly.ahead.flatMap((week) => isRow(week) && typeof week.weekStart === "string" ? [week.weekStart] : []) : [];
+  const reviews = readDecisionReviews(raw.decisionReviews, isRow(weekly) ? weekly.decisionHistory : undefined, true, upcoming)
+    .map((review): DecisionReview => {
+      if (!review.nextCheck) return review;
+      const summary = `${review.reason} ${review.nextCheck.criterion}`;
+      if (!summary.includes("{{") && !numbersNotGiven({ summary, suggestion: null, questions: [] },
+        JSON.stringify({ evidence: review.evidence, logged: review.logged.value })).length) return review;
+      return { weekStart: review.weekStart, decision: review.decision, logged: review.logged, action: "unknown", reason: review.decision.review };
+    });
+  // Only surface a follow-up for the week actually covered by this note.
+  // A prior opinion is not a source for a new measurement.
+  const last = isRow(weekly) && Array.isArray(weekly.lived) ? weekly.lived.at(-1) : null;
+  if (isRow(last)) {
+    const follow = reviews.find((item) => item.weekStart === last.weekStart && item.action !== "unknown" &&
+      item.evidence?.length && item.nextCheck);
+    if (follow?.nextCheck) {
+      const { criterion, weekStart } = follow.nextCheck;
+      const next = `Week of ${weekStart}: ${criterion}`;
+      if (!note.summary.includes(follow.reason)) note.summary = `${follow.reason}\n\n${note.summary}`;
+      if (!note.summary.includes(criterion)) note.summary = note.summary.replace(follow.reason, () => `${follow.reason} ${next}`);
+    }
+  }
   const blockReview = isRow(weekly) && weekly.block ? readBlockReview(raw.blockReview, weekly.block) : undefined;
   const raceReviews = isRow(weekly) && weekly.races ? readRaceReviews(raw.raceReviews, weekly.races, render) : [];
   if (!raceReviews) return { errors: ["Missing or ungrounded competition review."] };

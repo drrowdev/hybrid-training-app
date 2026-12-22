@@ -19,6 +19,29 @@ const lived: LivedAccount = {
 };
 
 describe("the weekly note", () => {
+  it("DC-K4: carries a dated success criterion into the note only for the reviewed week and cited evidence", () => {
+    const decision = { modality: "bike", metric: "sessions", minimum: 2, timing: "weekly", why: "Split the rides.",
+      expected: "Lower effort at the same pace.", review: "Compare the next easy ride." };
+    const reason = "After splitting the rides, you rated the shorter one 6. Keep the split.";
+    const criterion = "If effort rises on the same route at the same pace, I’ll shorten the ride.";
+    const review = (index: number, weekStart = "2026-11-23", result = reason, observed = "2026-11-16") => {
+      const parsed = parseWeeklyNote(JSON.stringify({ summary: "The rest of the week went to plan.", questions: [],
+        decisionReviews: [{ ref: "d0", action: "continue", reason: result, evidenceIndexes: [index], nextCheck: { weekStart, criterion } }] }),
+      { kind: "weekly-note", training: { weekly: { lived: lived.weeks, ahead: [{ weekStart: "2026-11-23" }],
+        decisionHistory: [{ ref: "d0", weekStart: observed, decision, logged: { status: "fulfilled", value: 2 },
+          evidence: [{ date: "2026-11-18", basis: "stated", rpe: 6, source: "tapped" }] }] } } });
+      if (!("note" in parsed)) throw new Error(parsed.errors.join());
+      return parsed.note;
+    };
+    expect(review(0).summary).toContain(reason);
+    expect(review(0).summary).toContain(criterion);
+    expect(review(0).decisionReviews?.[0]?.nextCheck).toEqual({ weekStart: "2026-11-23", criterion });
+    expect(review(1).summary).not.toContain(reason);
+    expect(review(0, "2027-06-07").summary).not.toContain(criterion);
+    expect(review(0, undefined, "You rated it 9.").summary).not.toContain(criterion);
+    expect(review(0, undefined, "You rated it 9.").decisionReviews?.[0]?.action).toBe("unknown");
+    expect(review(0, undefined, reason, "2026-11-09").summary).not.toContain(reason);
+  });
   it("keeps a block assessment only against shared observations, with gaps unknown and no extra authority for the model", () => {
     const row = { date: "2026-11-18", modality: "bike", minutes: 60, rpe: 6, basis: "stated" };
     const block = { from: "2026-11-09", through: "2026-11-22", complete: true,

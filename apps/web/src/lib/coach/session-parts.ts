@@ -198,6 +198,7 @@ export type PartFinding = { level: "fail" | "warn"; code: string; where: string;
 const LOAD_BEARING: ReadonlySet<PlanSession["modality"]> = new Set(["strength", "hyrox", "run"]);
 const LENGTH_LOW = 0.5;
 const LENGTH_HIGH = 1.35;
+export const exceedsDurationEstimate = (estimate: number, minutes: number) => estimate > minutes * LENGTH_HIGH;
 
 function slugsOf(parts: readonly CoachPart[]): string[] {
   return parts.flatMap((part) => part.kind === "movement" ? [part.slug] : part.kind === "circuit" ? part.movements.map((entry) => entry.slug) : [part.slug]);
@@ -239,7 +240,7 @@ export function checkSessionPartsOf(
     if (hit) add("fail", "limitation", `${slug} matches "${hit.label}".`, slug);
   }
   const estimate = estimateMinutes(read.parts, catalog);
-  if (estimate < session.minutes * LENGTH_LOW || estimate > session.minutes * LENGTH_HIGH) {
+  if (estimate < session.minutes * LENGTH_LOW || exceedsDurationEstimate(estimate, session.minutes)) {
     add("warn", "length_mismatch", `Parts add up to about ${estimate} min, the session says ${session.minutes}.`);
   }
   return findings;
