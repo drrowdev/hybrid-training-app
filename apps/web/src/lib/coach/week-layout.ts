@@ -1,4 +1,5 @@
 import { authoredRange } from "@hta/domain";
+import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
 import { PLAN_FROM_EVIDENCE } from "./performance";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
@@ -92,6 +93,7 @@ const textOf = (value: unknown, max: number): string | null => (typeof value ===
 /* ─────────── what the coach is asked ─────────── */
 
 export const WEEK_LAYOUT_SYSTEM = [
+  EXERCISE_AUTHORITY_RULE,
   PLAN_FROM_EVIDENCE,
   figurePrompt("reasons, departures.why and session notes only"),
   "You are the athlete's coach, laying out their coming week day by day: which sessions, on which day, how long and how hard. You do not change the plan or write to the athlete's programs: what you lay out is a proposal, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
@@ -107,7 +109,7 @@ export const WEEK_LAYOUT_SYSTEM = [
   "brief.training.week.usualSessions, when present, is measured from their record: for each kind of training they do, how many sessions a week they usually do (sessionsPerWeek) and how long one usually is (typicalMinutes), over their latest complete weeks. It says what they have done and is not a rule for this week. A kind that is missing has too few sessions in their record to say.",
   "brief.training.week.practice, when present, is what the events this week trains for ask of it, as the sport-frequency and quality-sessions guidelines say; lines say what changes as an event nears. A session serves every event it suits, so a ride is for a 70.3 and for a long ride alike: write each sport once for the week and not once for each goal.",
   "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached: what they did after it is not known, and is not skipped, so soFar and lastWeek stop there. Say so in reasons.",
-  "You decide which sessions go on which days, their titles, their order, how long and how hard each is, how hard days and easy days are spaced, and what each session is. Build the week a coach would build for this athlete, from the sessions and not from the minutes: what each day is for, what the event and the weeks ahead ask of this one, what they usually do, and what is fixed. Keep the week near the plan's total and let the minutes of each modality come out of the sessions. A session is never cut down to what is left of its modality's minutes: a lifting session is a whole lifting session, about as long as the ones they usually do (brief.training.week.usualSessions), and a short one is written only when you mean it (a taper, an injury, a day with little time) and the reasons say so. A lift they were given to keep, such as a movement a physio prescribed, is one movement of a whole session and not a session of its own. When a whole session does not fit in its modality's minutes, take the minutes from where this week can best spare them. No code gives the week a shape: code refuses only what they stated, which is a session on a day or of a kind they cannot train, one longer than a session limit, one before firstDay and a run when someone else sets their runs, and what cannot be read, which is minutes that are not a whole number from 5 to 480, more than six sessions in a day, a week with no session and no reason, a session with no detail as described below, and an exercise that is not in the catalog, that cannot be built, that is given as a percentage or that they said they cannot do, which includes a run or a ride in a session on a day they cannot do it. It warns when the week is far over the plan's total, on hard sessions on consecutive days, on a session of more than 240 minutes, on more than three sessions in a day, on a session whose exercises do not add up to its minutes and on a load in kilograms that their record does not back.",
+  "You decide which sessions go on which days, their titles, their order, how long and how hard each is, how hard days and easy days are spaced, and what each session is. Build the week a coach would build for this athlete, from the sessions and not from the minutes: what each day is for, what the event and the weeks ahead ask of this one, what they usually do, and what is fixed. Keep the week near the plan's total and let the minutes of each modality come out of the sessions. A session is never cut down to what is left of its modality's minutes: a lifting session is a whole lifting session, about as long as the ones they usually do (brief.training.week.usualSessions), and a short one is written only when you mean it (a taper, an injury, a day with little time) and the reasons say so. A lift the athlete explicitly requires is one movement of a whole session and not a session of its own. When a whole session does not fit in its modality's minutes, take the minutes from where this week can best spare them. No code gives the week a shape: code refuses only what they stated, which is a session on a day or of a kind they cannot train, one longer than a session limit, one before firstDay and a run when someone else sets their runs, and what cannot be read, which is minutes that are not a whole number from 5 to 480, more than six sessions in a day, a week with no session and no reason, a session with no detail as described below, and an exercise that is not in the catalog, that cannot be built, that is given as a percentage or that they said they cannot do, which includes a run or a ride in a session on a day they cannot do it. It warns when the week is far over the plan's total, on hard sessions on consecutive days, on a session of more than 240 minutes, on more than three sessions in a day, on a session whose exercises do not add up to its minutes and on a load in kilograms that their record does not back.",
   `Every session that is not held says what it is, because they read the week you lay out to decide whether to accept it. A strength or HYROX session has parts, at most ${MAX_PARTS} and at most ${MAX_STATIONS} movements in its circuits between them: its exercises in the order they are done, as the application records them, and no steps. A ride or a run of yours has one part and nothing else: a cardio part on a catalog movement whose modality is cycling for a ride and running for a run, with the warm-up, the work and the cool-down as its intervals (steady riding or running is one interval of the whole session), and the seconds of its intervals add up to the minutes of the session; it has no steps and no other part. A swim and a mobility session have steps: 1 to ${MAX_STEPS} short lines of at most ${STEP_CHARS} characters, such as "200 m easy" or "8 × 50 m smooth, 20 s rest", and no parts. A held session has neither parts nor steps: someone else sets it, you have not seen it, and you do not describe it.`,
   MOVEMENT_FORMAT,
   CIRCUIT_AND_CARDIO_FORMAT,
@@ -136,6 +138,8 @@ export function retryTask(reasons: readonly string[]): string {
 export type ExternalRuns = { source?: string; days: readonly Day[]; stated: readonly { day: Day; kind: string | null }[]; told?: readonly { day: Day; text: string }[]; /** The days among `days` that only their record suggests: neither said by the athlete nor a run they told of. */ guessed?: readonly Day[] };
 
 export type LayoutBriefInput = {
+  postRace?: import("./post-race").PostRace;
+  completedWork?: ReturnType<typeof import("./strength-work").completedWork>;
   decisionHistory?: ReturnType<typeof import("./planning-checks").decisionHistory>;
   raceReviews?: import("./competition-review").RacePlanning;
   reviewRace?: boolean;
@@ -230,7 +234,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   const progression = week?.kind === "build" && !week.race && last && last.weekStart === addDaysToYmd(weekStart, -7)
     && !input.garminEndsOn && today <= weekStart ? MODALITIES.flatMap((modality) => {
       const prior = last.week[modality];
-      if (!prior || !prior.layout || prior.did < prior.layout || week.minutes[modality] <= prior.did
+      if (modality === "strength" || !prior || !prior.layout || prior.did < prior.layout || week.minutes[modality] <= prior.did
         || (modality === "run" && runs) || (modality === "swim" && input.swimPlan)
         || input.externalPrograms?.some((program) => program.modality === modality)) return [];
       return [{ modality, previousWeek: last.weekStart, loggedMinutes: prior.did, previousLayoutMinutes: prior.layout,
@@ -242,6 +246,8 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
       ...figures([...plannedFigures(week ? [week] : []), ...liftFigures(input.progress)]),
       week: {
         today, weekStart, firstDay, days,
+        ...(input.postRace ? { postRace: input.postRace } : {}),
+        ...(input.completedWork?.length ? { completedWork: input.completedWork } : {}),
         ...(decisions.length ? { decisions } : {}),
         ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory } : {}),
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),

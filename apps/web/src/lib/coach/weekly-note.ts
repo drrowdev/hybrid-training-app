@@ -1,4 +1,6 @@
 import type { Revision } from "./accepted-roadmap";
+import { RETURN_GUIDANCE, returnReductions, type PostRace } from "./post-race";
+import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
 import { DETAIL_WEEKS, HORIZON_GUIDANCE, phaseOutlook, planningHorizon } from "./planning-horizon";
 import type { decisionHistory, planningChecks } from "./planning-checks";
 import { readDecisionReviews, type DecisionReview } from "./coach-decisions";
@@ -12,7 +14,8 @@ import { eventPreparation } from "./season-account";
 import type { LongHistory } from "./history-brief";
 import type { LayoutVsLived } from "./layout-lived";
 import { AHEAD_MIN_MINUTES, AHEAD_SHARE, AHEAD_WEEKS, type AheadOfPlan, type LivedAccount } from "./lived-vs-roadmap";
-import { PROGRESS_PROMPT, progressForBrief, responseEvidence, WATCH_EFFORT_PROMPT, type ModalityProgress } from "./modality-progress";
+import { PROGRESS_PROMPT, progressForBrief, responseEvidence, WATCH_EFFORT_PROMPT, WORK_GUIDANCE, type ModalityProgress } from "./modality-progress";
+import type { completedWork } from "./strength-work";
 import type { SpecialistBrief } from "./outbound";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
 import { PROGRAM_PROMPT, type ProgramFacts } from "./program-facts";
@@ -33,6 +36,7 @@ import { figures, liftFigures, performanceFigures, renderer, swimFigures, type F
  * like to know. It does not change the plan: the weeks are worked out by the application, and a change the coach would make is a proposal the athlete accepts or declines, which goes through the roadmap's gate.
  */
 export const WEEKLY_NOTE_SYSTEM = [
+  EXERCISE_AUTHORITY_RULE,
   INVESTIGATE,
   "You are the athlete's coach, writing them a short note now that a week has gone by. You do not change the plan yourself: when a change to it is worth making you propose it in change, and the athlete accepts or declines it. Reply with one JSON object and nothing else.",
   "What you know is in the payload. brief.training.weekly.lived is each complete week since the roadmap was last carried forward: what the roadmap had in it and what the athlete did, in minutes by modality, from their record (the app and the watch together). brief.training.weekly.ahead is the weeks the application has now worked out from where they are, by modality, with what the same week held before. brief.training.weekly.season is their events with dates and priorities, what you proposed each coming phase is for, and what you said each event asks. brief.training.weekly.held is what is in every week because someone else sets it, and unavailable the dates they said they cannot train. Memory and context hold what they told you.",
@@ -41,7 +45,7 @@ export const WEEKLY_NOTE_SYSTEM = [
   "brief.training.weekly.aheadOfPlan, when present, is measured: in each of the last weeks complete weeks, all building weeks, the athlete's minutes in each modality listed were above the plan's, with the plan's minutes and theirs as means a week; rule says how the application decides it, and that it is a convention. A modality whose efficiency has fallen is not listed. More than the plan is what they took on and is no evidence that they are ahead: how they responded is in efficiency and the lifts. The application does not raise the weeks ahead for it: they stay at or below the accepted weeks, so what they do above the plan earns nothing until you propose it. Say it in the summary in one clause, as what they did against the plan, with no verdict on how they are. Unless the weeks ahead hold less of that modality for a reason the plan states (an easier week, a taper, an event, a limit they gave, a day they cannot train), put in change a proposal to raise the weeks ahead for it towards what they now do, naming the modality and saying that it rests on the minutes they have taken on and, when efficiency is rising or within noise, on that: the athlete decides, and the application warns of fast rises. When answeredChanges shows they declined such a change and what they did since is no new reason, leave it.",
   "For falling efficiency or lifts, ask one question about what else changed in those weeks only if unresolved and consequential; propose easing that modality only when what they told you or did since argues for it, and raise nothing in it. Better efficiency alone is not a reason to add work. A week they did less than the plan with efficiency rising is kept and not made up.",
   "weekly.interruption means no work logged in the tracked sports, not confirmed inactivity or detraining. Its restart estimate is assumed. A gap in one sport is not a break from all training.",
-  "What the record shows beyond minutes, in the lifts, the program, the watch's effort and the swims, goes in the note only if it clearly moved and there are words left after the rest; leave out what did not move, a pace with nothing to compare it to, what the watch cannot say and a figure that is the same as before. Advice about a training max or a test goes in suggestion, which is not applied, and only when you have no load to hold.",
+  "Prioritize what changed in comparable work and performance over time differences. A lifting time gap is a scheduling observation only. Never infer a missed set or a need to progress from it. Advice about a training max or a test goes in suggestion, which is not applied, and only when you have no load to hold.",
   "The record says what happened and never why. Do not infer illness, tiredness, motivation or recovery from minutes. Ask only to resolve an uncertainty whose answer could change a specific current or upcoming planning decision: the work, its dose, timing, feasibility or safety. Before including a question, identify that decision and check that the record and conversation do not already answer it. A gap, even one marked forNextEvent, is a clue, not an instruction to ask. Do not audit attendance, ask about every underfilled modality, chase minor minute differences or question work the athlete excluded from planning. A one-off missed session with no remaining consequence needs no explanation. Prioritize consequential repeated patterns and information needed to plan the next sessions. Ask zero questions when nothing material is missing; never fill a quota. brief.training.weekly.runs, when present, identifies externally programmed runs and those already described in told. Ask for a particular upcoming run only if its unknown content affects a ride or brick you need to place around it, naming the day and date. Do not ask for a whole calendar or information already available.",
   "brief.garmin.endsOn, when present, is the day their watch's record ends, because Garmin could not be reached. brief.garmin.lastTried, when present, is the day and time the app last tried to reach Garmin, and why it could not. lived holds only the weeks the record covers to their last day, and the week after the last of them is not in it: what they did in it, apart from what they logged in the app, is not known and is not a week in which they did little. Give no verdict on a week the record does not cover, never say they skipped or missed a session in it, say in the first paragraph where the record ends and, when lastTried is given, when the app last tried to reach Garmin and why it could not, and say that the weeks ahead start from the last week the record does cover. A note that has no week to read says only that, and what the weeks ahead are.",
   "Write plainly in the second person, without jargon or filler. They see the latest minutes by modality against plan and the weeks ahead before and now. Interpret rather than repeat them. Use only figures in the payload, preserving the direction of each comparison. Say what is unknown where it limits your advice.",
@@ -67,7 +71,9 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const health = isRow(brief?.health) && isRow(brief.health.progress) ? brief.health.progress : {};
   const system = [
     WEEKLY_NOTE_SYSTEM,
+    weekly.completedWork && WORK_GUIDANCE,
     weekly.planningWindow && HORIZON_GUIDANCE,
+    weekly.postRace && RETURN_GUIDANCE,
     weekly.decisionHistory && 'Review accepted commitments against their expected benefit and any prior nextCheck due in the week reviewed. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason,evidenceIndexes:number[],nextCheck:{weekStart,criterion}}] with the most important finding first. Use each decision’s latest ref and up to eight zero-based indexes into that row’s evidence. Completion alone is not improvement. Without comparable logs or required feedback use unknown. In reason tell the athlete what was tried, what the cited performance or stated effort showed and what you recommend. In criterion give one observable if/then condition for reconsidering it, relative to that evidence, not a new benchmark. Pick the weekStart from weekly.ahead, omit nextCheck if none. The main follow-up is displayed separately: avoid repeating it in summary. Use change for edits requiring approval.',
     weekly.reassess && "At this decision point use weekly.reassess and planningChecks. Compare completed training and comparable performances with the next block, the athlete's feedback and fixed commitments. If an assumption no longer holds, propose an adjustment for approval. Otherwise name the next observable trigger. Do not infer recovery or session frequency from minutes.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
@@ -97,6 +103,8 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
 export type AnsweredChange = { proposedOn: string; change: string; answer: "accepted" | "declined" };
 
 export type WeeklyNoteInput = {
+  postRace?: PostRace;
+  completedWork?: ReturnType<typeof completedWork>;
   decisionHistory?: ReturnType<typeof decisionHistory>;
   planningChecks?: ReturnType<typeof planningChecks>;
   /** The revision before this carry-forward and the one after it. */
@@ -152,7 +160,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const ahead = head.skeleton.weeks.slice(0, Math.min(input.weeks ?? DETAIL_WEEKS, DETAIL_WEEKS));
   const phase = head.intents.find((entry) => entry.from <= start && entry.until >= start);
   const boundary = !!phase && before.intents.some((entry) => entry.until >= before.facts.start && entry.until < start);
-  const reassess = boundary || input.block || input.races?.length || input.decisions?.length || input.decisionHistory?.length ||
+  const reassess = input.postRace || boundary || input.block || input.races?.length || input.decisions?.length || input.decisionHistory?.length ||
     input.planningChecks?.some((week) => week.warnings.length || week.commitments?.some((item) => item.status === "partial" || item.status === "compromised"));
   const gap = !input.recordEnds && ahead.length ? currentInterruption(head.facts.recent, head.facts.returning) : undefined;
   const horizon = addDaysToYmd(lived.asOf, EVENT_SOON_DAYS);
@@ -173,6 +181,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
       weekly: {
         today: lived.asOf,
         planningWindow: planningHorizon(start),
+        ...(input.completedWork?.length ? { completedWork: input.completedWork } : {}),
+        ...(input.postRace ? { postRace: { ...input.postRace, review: returnReductions(input.postRace, head, input.planningChecks) } } : {}),
         ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory.map((row, i) => ({ ...row, ref: `d${i}` })) } : {}),
         ...(input.planningChecks?.length ? { planningChecks: input.planningChecks } : {}),
         ...(reassess ? { reassess: { phaseBoundary: boundary, objective: phase?.objective, reviewBy: phase?.until,

@@ -261,6 +261,13 @@ describe("guidelines: heavy leg work next to a hard run", () => {
     expect(findings({ Mon: [squat(), session("run", 45, { intensity: "hard" })] })[0]!.text).toContain("Monday has heavy leg work and a hard run, and nothing says which comes first");
   });
 
+  it("DC-K4: checks both orders of leg loading, distinguishing station content from its title", () => {
+    const stations = (parts: CoachPart[]) => session("hyrox", 35, { intensity: "hard", parts });
+    expect(findings({ Mon: [stations(heavy)], Tue: [squat()] })).toHaveLength(1);
+    expect(findings({ Mon: [stations(upper)], Tue: [squat()] })).toEqual([]);
+    expect(findings({ Mon: [session("run", 45, { intensity: "hard" })], Tue: [squat()] })).toHaveLength(1);
+  });
+
   it("reads a quality run someone else sets as hard on the days the athlete called quality, and Monday against the Sunday that closed last week", () => {
     const held = session("run", 45, { held: true, intensity: "moderate" });
     expect(findings({ Mon: [squat()], Tue: [held] }, { practice: { sessions: {}, quality: 1, heldQualityDays: ["Tue"] } })).toHaveLength(1);
@@ -367,7 +374,7 @@ describe("guidelines: what the athlete is shown", () => {
   });
 
   it("tells the coach every guideline with the id its departure is given under", () => {
-    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "rest-day", "sport-frequency", "quality-sessions", "heavy-legs", "leg-spacing", "falling-lift", "block-lifts"]);
+    expect(GUIDELINES.map((guideline) => guideline.id)).toEqual(["week-rise", "long-run", "lighter-week", "rest-day", "sport-frequency", "quality-sessions", "heavy-legs", "leg-spacing", "falling-lift", "block-lifts", "working-sets"]);
     for (const guideline of GUIDELINES) expect(guideline.source.length).toBeGreaterThan(20);
   });
 

@@ -8,11 +8,38 @@ import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
 import { DAYS, type Day, type Intensity } from "./plan-eval";
 import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftSession, type WeekLayout } from "./week-layout";
 import type { StoredSwimPlan, StoredSwimProposal } from "./reply-store";
+import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
+import { longestSwimByWeek } from "./roadmap-candidate";
 
 /** A swim the athlete's swimming plan has on a day of the week: the swimming module wrote it, and the coach places the rest of the week around it. */
 export type PlanSwim = { day: Day; date: string; title: string; minutes: number; metres?: number; intensity: Intensity; lines: string[] };
 /** The swims of a week that a swimming plan covers. Null when no plan covers the week. */
 export type SwimPlanWeek = { sessions: PlanSwim[] } | null;
+
+/** An unchanged distance preference does not invalidate an accepted workout. */
+export function swimRevisionOf(roadmap: AcceptedRoadmap, raw: Record<string, unknown>, start: string, today: string) {
+  const head = headOf(roadmap);
+  if (start < today || head.facts.externalPrograms?.some((program) => program.modality === "swim")) return null;
+  const target = longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming).get(start);
+  if (!target) return null;
+  // Rolling the calendar forward must neither create nor erase an accepted change.
+  const index = roadmap.revisions.findLastIndex((revision) => revision.cause.kind === "candidate");
+  const accepted = roadmap.revisions[index];
+  const previous = roadmap.revisions[index - 1];
+  if (!accepted || !previous || !previous.skeleton.weeks.some((week) => week.weekStart === start)) return null;
+  const revised = longestSwimByWeek(accepted.intents, accepted.skeleton.weeks, accepted.facts.swimming).get(start);
+  const before = longestSwimByWeek(previous.intents, previous.skeleton.weeks, previous.facts.swimming).get(start);
+  if (!revised || (before != null && (target <= before || revised <= before))) return null;
+  const issued = swimPlanWeek(raw, start, today)?.sessions;
+  if (!issued?.length || issued.some((swim) => !swim.metres || swim.metres >= target)) return null;
+  const active = rowsOf(raw.swim_plans).filter((plan) => plan.status === "active");
+  if (active.length !== 1 || !active[0]?.id) return null;
+  const remaining = rowsOf(raw.swim_workouts).filter((row) => row.plan_id === active[0]!.id &&
+    typeof row.scheduled_date === "string" && row.scheduled_date >= today);
+  if (remaining.some((row) => row.status !== "scheduled" || row.session_id || String(row.scheduled_date) < start)) return null;
+  if (remaining.filter((row) => String(row.scheduled_date) <= addDaysToYmd(start, 6)).length !== issued.length) return null;
+  return { weekStart: start, targetMetres: target, issued };
+}
 
 /** An unaccepted plan cannot be saved after its first day or with an obsolete preview generator. */
 export function currentSwimDraft(plan: StoredSwimPlan, today: string): boolean {

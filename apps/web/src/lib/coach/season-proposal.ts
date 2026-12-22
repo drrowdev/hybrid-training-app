@@ -14,6 +14,7 @@ import { longHistory } from "./history-brief";
 import { seasonAccount } from "./season-account";
 import { intakeToLedger, isExternallyProgrammed, watchRulesFromIntake } from "./intake";
 import { planningChecks, scheduledChecks } from "./planning-checks";
+import { postRaceContext, returnReductions, returnWarnings } from "./post-race";
 import { DECISION_GUIDANCE, decisionWarnings, missingDecisions, shortfall } from "./coach-decisions";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
@@ -22,7 +23,7 @@ import { aheadOf, basisOf } from "./reply";
 import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
 import { correctionCause, detailedDifferences, needsCorrection, prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
-import { readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
+import { PLAN_STEP_MINUTES, readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask, type CommitmentDraft } from "./roadmap-ask";
 import { applyCommitmentRepair, logInvalid } from "./commitment-repair";
 import { reviewRevision } from "./revision-review";
@@ -211,8 +212,11 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   const check = (revision: Revision) => planningChecks(revision, raw, today, watchRulesFromIntake(state.intake), (start) =>
     assessment?.context.training.plan.weeks.find((week) => week.weekStart === start)?.acceptedLayout?.days.flatMap((day) => day.sessions) ?? []);
   const acceptedChecks = check(head);
+  const postRace = postRaceContext(state.intake, built.history, state.roadmap.roadmap, today, facts.start, raw);
+  const reviewReturn = assessment?.request.scope === "season" || assessment?.request.scope === "block";
+  const returnReview = reviewReturn ? returnReductions(postRace, head, acceptedChecks) : [];
   const evidence = roadmapBrief({
-    today, facts, acceptedWeeks: head.skeleton, raceReviews,
+    today, facts, acceptedWeeks: head.skeleton, raceReviews, postRace, returnReview,
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
     sessionLimits: built.sessionLimits, unavailable: head.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
     history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses: head.doses ?? [],
@@ -322,10 +326,32 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     if (!recommendation) return failed("not_read", "assessment");
     const suggestion = read.assessment && !read.assessment.onCard ? undefined : recommendation;
     const because = suggestion ? { ...request, coachSuggested: suggestion } : request;
-    const report = read.assessment ? { assessment: { text: read.assessment.text, sections: read.assessment.sections, question: read.assessment.question,
-      evidence: read.candidate.evidence?.filter((entry) => entry.field.startsWith("assessment.")),
-      unmatched: numbersNotGiven({ summary: read.assessment.text, questions: [], suggestion: suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } } : {};
-    if (read.candidate.phases.length === 0) return { status: "none", costUsd, ...report };
+    const advice = read.assessment;
+    const grounded = advice?.returnReasons?.filter(({ baselineWeek, reason, alternative, reassess }) =>
+      postRace?.baseline.weeks.includes(baselineWeek) && new Set([reason, alternative, reassess]).size === 3);
+    const report = (reductions: typeof returnReview = [], warnings: string[] = []) => {
+      if (!advice) return {};
+      const reasons = reductions.flatMap(({ modality }) => {
+        const rows = grounded?.filter((entry) => entry.modality === modality) ?? [];
+        return rows.length === 1 ? [`${rows[0]!.reason} ${rows[0]!.alternative} ${rows[0]!.reassess}`] : [];
+      });
+      const explanation = advice.sections.some((section) => section.label === "Why") ? "Why" : "Trade-offs";
+      const sections = advice.sections.map((section) => section.label === explanation && (reasons.length || warnings.length)
+        ? { ...section, text: [...new Set([section.text, ...reasons, ...warnings])].join("\n\n") } : section);
+      const text = sections.map((section) => section.text).join("\n\n");
+      return { assessment: { text, sections, question: advice.question,
+        evidence: evidenceRows?.filter((entry) => entry.field.startsWith("assessment.")),
+        unmatched: numbersNotGiven({ summary: text, questions: [], suggestion: suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } };
+    };
+    if (read.candidate.phases.length === 0) {
+      const held = advice?.decision === "keep" ? returnReview : [];
+      const missing = returnWarnings(held, grounded);
+      if (missing.length && !repair) {
+        repair = { issue: "return_plan" };
+        continue;
+      }
+      return { status: "none", costUsd, ...report(held, missing.map((entry) => entry.warning)) };
+    }
     const replacement = phasesOf(read.candidate.phases);
     if (!replacement || !bindRaceFocus(replacement, raceReviews)) {
       const failure = reject(replacement ? "focus" : "phases");
@@ -358,7 +384,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       }
       if (assessment) console.warn(JSON.stringify({ event: "coach_assessment_validation", scope: assessment.request.scope,
         issue: "constraints", attempt: repair ? 2 : 1, retry: false }));
-      return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal: { ...proposal, ...(assessment ? { assessment: assessment.request } : {}) }, ...report } : {}) };
+      return { status: "refused", reasons: revised.detail, costUsd, ...(proposal ? { proposal: { ...proposal, ...(assessment ? { assessment: assessment.request } : {}) }, ...report() } : {}) };
     }
     const now = headOf(revised.roadmap);
     const raceActions = read.assessment?.raceActions;
@@ -373,7 +399,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const earlierWarnings = new Set(acceptedChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}:${warning}`)));
     const introduced = finalChecks.flatMap(({ weekStart, warnings }) =>
       warnings.filter((warning) => !earlierWarnings.has(`${weekStart}:${warning}`)).map((warning) => ({ weekStart, warning })));
-    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), introduced);
+    const reduced = reviewReturn ? returnReductions(postRace, now, finalChecks) : [];
+    const reductions = returnWarnings(reduced, grounded);
+    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), [...introduced, ...reductions]);
     if (raceConflicts.length) {
       const failure = reject("race", prescription ? { prescription, previous: read.candidate } : undefined);
       if (failure) return failure;
@@ -396,6 +424,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const direction = phaseChanges(head, now);
     const lost = missingDecisions([...phasesFrom(head.intents, today), ...(repair?.plan?.previous.phases ?? [])], now.intents);
     const tradeoffs = [
+      ...reductions.map(({ weekStart, warning }) => `${weekStart}: ${warning}`),
       ...new Set(lost.map((decision) => `No longer fully covered: ${decision.why} ${decision.review}`)),
       ...decisionWarnings(scheduled.filter((item) => item.status === "unknown")),
     ];
@@ -415,7 +444,16 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         if (changes.length) direction.push(`${guide.event} · ${SPORT[guide.modality]} estimates: ${changes.join("; ")}. ${guide.why}`);
       }
     }
-    if (!changes.length && !direction.length) {
+    const timeOnly = assessment && changes.length > 0 && !introduced.length && !guides.length &&
+      !acceptedChecks.some(({ weekStart, warnings }) => warnings.length > (finalChecks.find((week) => week.weekStart === weekStart)?.warnings.length ?? 0)) &&
+      changes.every((change) => change.kind[0] === change.kind[1] && !change.longRide &&
+        Math.abs(change.total[1] - change.total[0]) <= PLAN_STEP_MINUTES &&
+        Object.values(change.minutes).every(([before, after]) => before > 0 && after > 0 && Math.abs(after - before) <= PLAN_STEP_MINUTES)) &&
+      replacement.every((phase) => {
+        const old = head.intents.find((entry) => entry.from === phase.from && entry.until === phase.until);
+        return old && !phaseDirection(old, { ...phase, targets: old.targets, objective: old.objective }, facts.start);
+      });
+    if ((!changes.length && !direction.length) || timeOnly) {
       if (!assessment) return { status: "none", costUsd };
       const failure = reject("unchanged");
       if (failure) return failure;
@@ -430,7 +468,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       : undefined;
 
     return {
-      status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report,
+      status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report(reduced),
       proposal: { basis, scheduleKey: scheduleKey(now), suggestion: suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because, candidate, ...(assessment ? { assessment: assessment.request } : {}),
         preview: previewOf(head, now, { suggestion: input.refreshing || read.assessment?.sections.some(({ label }) => label === "Recommendation") ? undefined : suggestion, direction,
           tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription),

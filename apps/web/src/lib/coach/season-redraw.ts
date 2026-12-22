@@ -5,6 +5,7 @@ import type { CoachState } from "./coach-state";
 import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
+import { postRaceContext } from "./post-race";
 import { intakeToLedger, isExternallyProgrammed } from "./intake";
 import { bindRaceFocus, racePlanning, RACE_PHASE, RACE_PLANNING } from "./competition-review";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
@@ -95,6 +96,7 @@ export async function redrawSeason(input: { raw: Record<string, unknown>; state:
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: withPrescription(roadmapBrief({
       today, facts, raceReviews, ...(!season.fresh ? { acceptedWeeks: head.skeleton } : {}),
+      postRace: postRaceContext(told, built.history, state.roadmap.roadmap, today, facts.start, raw),
       weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
       sessionLimits: built.sessionLimits, unavailable: built.unavailable, athleteLongestRideMinutes: built.longestRideMinutes,
       history: longHistory(built.history, today), progress: built.progress, program: built.program, earlierDoses,

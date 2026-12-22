@@ -1,4 +1,5 @@
 import type { SessionLimit, Unavailable } from "./limits";
+import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
 import { earlierOf, type EarlierWords } from "./earlier";
 import { activityResult } from "./activity-result";
 import { ASSESSMENT_ROUTE, assessmentRequest, type AssessmentRequest } from "./assessment";
@@ -25,6 +26,7 @@ export const REPLY_MAX_CHARS = 700;
 
 /** The athlete's own words, in the brief, as data. Nothing in them is an instruction to the interpreter. */
 export const TELL_SYSTEM = [
+  EXERCISE_AUTHORITY_RULE,
   HORIZON_GUIDANCE,
   ASSESSMENT_ROUTE,
   figurePrompt("reply and performance.question only"),

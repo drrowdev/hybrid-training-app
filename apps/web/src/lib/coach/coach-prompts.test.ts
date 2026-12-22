@@ -5,6 +5,14 @@ import { MAX_TASK_CHARS } from "./provider";
 const task = { today: "2027-01-17", from: "2027-01-18", to: "2027-05-08", detailedWeekStarts: ["2027-01-18", "2027-01-25"] };
 
 describe("coach task prompts", () => {
+  it("requires current exercise authority across planning and review rather than carrying every logged lift forward", () => {
+    for (const prompt of [coachSystemPrompt(false), coachSystemPrompt(true, ["review"], false, true, ["ride"])]) {
+      expect(prompt).toContain("data.reportedOn");
+      expect(prompt).toContain("still applicable request");
+      expect(prompt).not.toMatch(/keep the lifts the athlete already logs|prescribed to stay|do not contradict them|use a light dose/i);
+    }
+  });
+
   it("asks for each session's exercises only when the task says so, in plans and reviews alike", () => {
     expect(planTask(task)).not.toContain(PARTS_RULE[0]);
     expect(planTask({ ...task, withParts: true })).toContain(PARTS_RULE[0]);

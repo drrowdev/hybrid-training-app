@@ -179,6 +179,24 @@ describe("setting up a swimming plan on request", () => {
       await stoppedFor(await setup({ export: { ...pool(2500), swim_plans: [{ ...rows.swim_plans[0], ends_on: undefined }], swim_workouts: [] } }), "has_plan");
     });
 
+    it("DC-K4: previews a replacement for a short issued week only against an accepted workout target", async () => {
+      const season = structuredClone(roadmap);
+      season.roadmap.revisions.push(structuredClone(headOf(season.roadmap)));
+      const head = headOf(season.roadmap);
+      const phase = head.intents.find((entry) => entry.from <= "2027-01-18" && entry.until >= "2027-01-18")!;
+      phase.longestSwimMetres = 1800;
+      const rows = swimPlanRows({ start: "2027-01-18", weeks: 2 });
+      const payload = { ...pool(2500), ...rows };
+      const context = await setup({ intake: statedPool(25, "2027-01-17"), export: payload, roadmap: season });
+      expect((await swimPlanRequest(context.deps)).body.kind).toBe("made");
+      expect(context.blockSwimOf()).toMatchObject({ reconsider: { targetMetres: 1600, issued: expect.any(Array) } });
+      expect(context.blockCalls).toHaveLength(2);
+      expect(itemOf(context.tables).plan?.form.replacePlanId).toBe(SWIM_PLAN_ID);
+      expect(rows.swim_plans[0]?.status).toBe("active");
+      rows.swim_workouts[0]!.status = "started";
+      await stoppedFor(await setup({ export: payload, roadmap: season }), "has_plan");
+    });
+
     describe("a swimming plan that is running, written for another pool than the one they said they swim in now", () => {
       const running = (over: Partial<Parameters<typeof swimPlanRows>[0]> = {}) => swimPlanRows({ start: "2027-01-11", weeks: 2, ...over });
       /** The pool they said on the 17th, with the watch's last swim (the 12th, in 50 m) before it. */

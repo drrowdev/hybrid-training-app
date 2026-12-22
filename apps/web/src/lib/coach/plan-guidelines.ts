@@ -14,7 +14,7 @@ import { DAY_NAME, listOf } from "./week-words";
  * is overridden and warned of, never silently overruled). Nothing here refuses a layout. Each guideline says what it rests on: `practice` is what named coaches write and agree on, `research` is a study, and `convention` is a
  * figure with no source that is a named default. The numbers are defaults and not facts about the athlete: every one is measured against the athlete's own record, and one that cannot be measured is said to be unknown.
  */
-export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts";
+export type GuidelineId = "week-rise" | "long-run" | "lighter-week" | "rest-day" | "sport-frequency" | "quality-sessions" | "heavy-legs" | "leg-spacing" | "falling-lift" | "block-lifts" | "working-sets";
 export type Guideline = { id: GuidelineId; basis: "practice" | "research" | "convention"; rule: string; source: string };
 
 /** A week may come to this multiple of the biggest of the `WEEK_RISE_WEEKS` complete weeks before it. Coaches build about 10% a week; it is read against the athlete's biggest recent week and not their average, which a break pulls down far enough that a return to their usual weeks would read as a rise. Not checked until the record goes back `WEEK_RISE_MIN_RECORD_WEEKS` weeks. */
@@ -73,7 +73,7 @@ export const GUIDELINES: readonly Guideline[] = [
   },
   {
     id: "leg-spacing", basis: "convention",
-    rule: "Heavy leg work is not on the day before a hard run, or on the day of one.",
+    rule: "Check heavy legs against hard runs and hard station sessions on the same or adjacent days.",
     source: "No study or published plan reviewed fixes this. It is the Coach's rule for athletes whose runs someone else sets (the day before a run day), kept as a named default, and it is read only where the run is known to be hard: one the layout writes as hard, or a quality run someone else sets.",
   },
   {
@@ -85,6 +85,11 @@ export const GUIDELINES: readonly Guideline[] = [
     id: "block-lifts", basis: "practice",
     rule: "The main lifts of a block's strength sessions stay the same through the block.",
     source: "Wendler (5/3/1) and Tactical Barbell keep a block's main lifts so that their loads can be compared from week to week; Westside rotates its max-effort lifts every week or two, so this is a default and not a rule.",
+  },
+  {
+    id: "working-sets", basis: "convention",
+    rule: "In a build or return, explain fewer working sets by movement pattern than in most recent lifting weeks. Consider load, reps, effort and competing sessions.",
+    source: "Review convention using the athlete's own logged sets, not a minimum dose.",
   },
 ];
 
@@ -347,14 +352,21 @@ function legSpacingFindings(layout: WeekLayout, input: GuidelineInput): Finding[
   const catalog = input.catalog;
   if (!catalog) return [];
   const heavy = (day: Day): boolean => layout.days[day].some((session) => (session.modality === "strength" || session.modality === "hyrox") && session.parts !== undefined && hasHeavyLegs(session.parts, catalog));
+  const lifting = (d: Day) => layout.days[d].some((s) => s.modality === "strength" && s.parts && hasHeavyLegs(s.parts, catalog));
+  const stations = (d: Day) => layout.days[d].some((s) => s.modality === "hyrox" && s.intensity === "hard" && s.parts && hasHeavyLegs(s.parts, catalog));
   const lines: string[] = [];
   DAYS.forEach((day, index) => {
     const next = DAYS[index + 1];
     if (heavy(day) && hardRunOn(layout, day, input)) lines.push(`${DAY_NAME[day]} has heavy leg work and a hard run, and nothing says which comes first.`);
     if (next !== undefined && heavy(day) && hardRunOn(layout, next, input)) lines.push(`${DAY_NAME[day]}'s heavy leg work is the day before ${DAY_NAME[next]}'s hard run.`);
+    if (next && hardRunOn(layout, day, input) && heavy(next)) lines.push(`${DAY_NAME[next]}'s heavy leg work follows ${DAY_NAME[day]}'s hard run.`);
+    if (lifting(day) && stations(day)) lines.push(`${DAY_NAME[day]} combines heavy lifting and hard leg stations.`);
+    if (next && ((lifting(day) && stations(next)) || (stations(day) && lifting(next)))) {
+      lines.push(`${DAY_NAME[day]} and ${DAY_NAME[next]} put heavy lifting and hard leg stations back to back.`);
+    }
   });
   if (input.lastWeekEndedHeavyLegs === true && hardRunOn(layout, "Mon", input)) lines.push("Sunday's heavy leg work, which closed last week, is the day before Monday's hard run.");
-  return lines.length === 0 ? [] : [{ id: "leg-spacing", held: false, text: `${lines.join(" ")} I usually keep heavy leg work off the day before a hard run and off the day of one.` }];
+  return lines.length === 0 ? [] : [{ id: "leg-spacing", held: false, text: lines.join(" ") }];
 }
 
 /** A finding as the athlete is shown it: the sentence and, unless someone else sets the session, the coach's reason for the departure when it gave one. A departure with no reason is shown without one. */

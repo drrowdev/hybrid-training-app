@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { renderer } from "./figure";
 import type { replyContextOf } from "./reply-context";
 import { INVESTIGATE, RACE_FORMAT } from "./performance";
+import { decisionModalities } from "./coach-decisions";
 
 export const assessmentRequest = z.object({
   scope: z.enum(["workout", "sport", "block", "season"]),
@@ -12,6 +13,7 @@ export type AssessmentInput = { request: AssessmentRequest; context: ReturnType<
 
 // Only these fixed categories may reach the log or the correction instructions.
 export const assessmentIssues = {
+  return_plan: "Reconsider roadmap.postRace.review against the athlete’s current feedback. Restore appropriate work or supply returnReasons with the evidence and reassessment trigger for each affected sport.",
   commitments: "Return checkable commitments for each substantive recommendation in the changed phases. Correct the allocation or explain the compromise and when to reassess.",
   json: "Return a single complete JSON object, with assessment and phases at the top level.",
   assessment: "Include all assessment fields. Give a distinct recommendation, rationale and reassess, each one short statement. Put detail in the findings.",
@@ -23,7 +25,7 @@ export const assessmentIssues = {
   constraints: "Respect the accepted calendar, stated limits, swim distance requirements and external programming. Omit externally owned targets.",
   focus: "Use only a supplied race source with supporting evidence and a short reason for practice. Otherwise omit raceFocus.",
   race: "Match each answered race's choice to the resulting phase practice.",
-  unchanged: "The proposal has no effective changes. Return keep with a reason and phases:[] if the plan should stand.",
+  unchanged: "The proposal has no effective change beyond small time adjustments. Specify the training consequence in a changed commitment or return keep with a reason and phases:[].",
   read_only: "This assessment does not permit a change.",
 } as const;
 export type AssessmentIssue = keyof typeof assessmentIssues;
@@ -31,6 +33,7 @@ export type AssessmentIssue = keyof typeof assessmentIssues;
 export const ASSESSMENT_ROUTE = 'Exception to short replies: for an explicit in-depth evaluation or reassessment of existing training, even with unchanged goals, return top-level assessment:{"scope":"workout"|"sport"|"block"|"season","propose":boolean}, changes:[] and no short reply. Set propose only if asked to propose or revise programming, never for workout analysis alone. Let the assessment ask about performance, not unclear. Do not invent a goal, note or change to trigger a review. Ordinary questions, race reports, quick recommendations, logging and explicit edits use their usual paths. When answering an open assessment question, link it via updates with an exact quote; never start another assessment for an unrelated message.';
 
 export const ASSESSMENT_SYSTEM = [
+  "For each unresolved roadmap.postRace.review item give one assessment.returnReasons entry {modality,baselineWeek,reason,alternative,reassess}. Choose a relevant ISO week from postRace.baseline.weeks. Explain the logged work or explicit assumption, what the alternative would cost and an observable trigger to reconsider. No generic recovery claims. A smaller lifting slot with unknown sets calls for a fit check, not a claim of reduced work. Compare issued swim intervals, rests, effort and total distance; if inappropriate, propose longestSwimMetres in the affected phase and describe the replacement main set. Earlier plans are not evidence. Use [] otherwise.",
   INVESTIGATE, RACE_FORMAT,
   "Use plan.decisionHistory when present: separate what was prescribed, what was logged and what changed in performance or feedback. Test each prior decision against its expected response and review trigger using comparable dated evidence and relevant athlete answers. Missing evidence is unknown, not success.",
   "Connect the dated observation or explicit assumption to the decision and its expected benefit. For revise, store each follow-up in the affected phase’s commitments. Match reassess to its review and timing: name the comparable measure, the result or change from baseline that would alter your advice, and exactly when you will check. Logged time alone cannot show that training worked.",
@@ -54,6 +57,7 @@ const assessment = z.object({
   question: z.string().trim().nullish(),
   reassess: z.string().trim().nullish(),
   raceActions: z.unknown().optional(),
+  returnReasons: z.array(z.object({ modality: z.enum(decisionModalities), baselineWeek: paragraph, reason: paragraph, alternative: paragraph, reassess: paragraph })).optional(),
 });
 const raceActions = z.array(z.object({ source: z.string().trim().min(1), choice: z.enum(["practice", "observe"]) })).nullish();
 
@@ -86,6 +90,10 @@ export function readAssessment(value: unknown, render: ReturnType<typeof rendere
     ? [lead, { label: "Why", text: rationale }, ...checkpoint, ...findings]
     : [...findings, ...(onCard ? [] : [lead]), ...checkpoint];
   if (question) sections.push({ label: "Question", text: question });
-  return { report: { decision: item.decision, recommendation, onCard, question, sections,
+  const returnReasons = item.returnReasons?.map(({ modality, baselineWeek, reason, alternative, reassess }, i) => ({
+    modality, baselineWeek, reason: render(reason, `assessment.returnReasons.${i}.reason`),
+    alternative: render(alternative, `assessment.returnReasons.${i}.alternative`), reassess: render(reassess, `assessment.returnReasons.${i}.reassess`),
+  }));
+  return { report: { decision: item.decision, recommendation, onCard, question, sections, returnReasons,
     raceActions: actions.success ? actions.data ?? [] : null, text: sections.map((section) => section.text).join("\n\n") } };
 }

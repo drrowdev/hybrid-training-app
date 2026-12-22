@@ -58,8 +58,37 @@ describe("intake to memory", () => {
     const limitation = intakeToLedger(intake, "2026-11-22").find((entry) => entry.topic === "limitation");
     expect(limitation?.data).toEqual({
       area: "left knee", status: "ongoing; cleared for full workouts", aggravators: ["deep squats"], tolerated: ["cycling"],
-      mustKeep: "physio-prescribed step-downs",
+      reportedOn: null,
     });
+  });
+
+  it("does not promote a legacy programme even when its limitation was reported today", () => {
+    const today = "2026-11-22";
+    for (const reportedOn of [undefined, today]) {
+      const limitations = [{ ...intake.limitations[0], reportedOn }];
+      const ledger = intakeToLedger({ limitations }, today);
+      expect(JSON.stringify(ledger)).not.toMatch(/mustKeep|step-downs/);
+      expect(ledger[0]?.data).toMatchObject({ aggravators: ["deep squats"], tolerated: ["cycling"], reportedOn: reportedOn ?? null });
+    }
+  });
+
+  it("distinguishes a dated request from a preference with no usable report date, regardless of ledger creation date", () => {
+    const today = "2026-11-22";
+    const constraints = [today, undefined, "2026-02-30", "2026-11-23"].map((reportedOn) => ({
+      text: "Include a row at my next session", provenance: "reported", reportedOn,
+    }));
+    const ledger = intakeToLedger({ goals: { constraints } }, today);
+    const notes = ledger.filter((entry) => entry.topic === "preference");
+    expect(notes.map((entry) => entry.data)).toEqual([today, null, null, null].map((reportedOn) => ({ text: constraints[0]!.text, reportedOn })));
+  });
+
+  it("held out: keeps newer functional restrictions ahead of an earlier all-clear without reviving an old drill", () => {
+    const restrictions = { none: true, provenance: "reported", reportedOn: "2026-11-19" };
+    const limitations = [{ area: "wrist", aggravators: ["loaded extension"], mustKeep: "Friday 4 rounds of finger curls", provenance: "reported", reportedOn: "2026-11-21" }];
+    const ledger = intakeToLedger({ restrictions, limitations }, "2026-11-22");
+    expect(ledger.some((entry) => entry.topic === "limitation_status")).toBe(false);
+    expect(JSON.stringify(ledger)).toContain("loaded extension");
+    expect(JSON.stringify(ledger)).not.toMatch(/Friday|rounds|finger curls/);
   });
 
   it("keeps the athlete's statement that two sessions in a day are allowed as a structured fact, and not the assistant's preference", () => {

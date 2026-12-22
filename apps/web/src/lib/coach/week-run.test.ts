@@ -114,6 +114,7 @@ describe("competition follow-through", () => {
     if (result.status !== "done") throw new Error(JSON.stringify(result));
     const brief = ask.mock.calls[0]![0].prepared.payload.brief;
     expect(brief?.training).toMatchObject({ weekly: { races: [{ prior: { expectation: strategy.expectation, writtenOn: FIRST } }] } });
+    expect(brief?.training).toMatchObject({ weekly: { postRace: { recoveryFrom: "2027-01-25", returnFrom: "2027-02-01" } } });
     expect(parseWeeklyNote(note(report), brief)).toHaveProperty("errors");
     expect(result.note.summary).toContain(lesson);
     expect(result.roadmap.raceReviews?.[0]?.lesson).toBe(lesson);

@@ -27,9 +27,6 @@ function numbersIn(value: unknown, out: number[] = []): number[] {
 const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** "heavy barbell rows" -> barbell row; "squats" -> squat. */
 const termFromAggravator = (text: string): AuditTerm => ({ label: text, pattern: escape(text.replace(/^heavy\s+/i, "").replace(/s$/i, "")) });
-/** "physio-prescribed single-leg barbell RDL" -> RDL: a plan names the exercise in its own words, so only its last word is matched. Anything after a comma, colon or bracket is detail about the dose. */
-const termFromMustKeep = (text: string): AuditTerm => ({ label: text, pattern: escape(text.split(/[,:(]/)[0]!.trim().split(/\s+/).at(-1) ?? text) });
-
 function main(): void {
   const parsed = parsePlan(readFileSync(planPath!, "utf8"));
   if (!("plan" in parsed)) { console.error(`The plan does not parse: ${parsed.errors.join(", ")}`); process.exit(1); }
@@ -60,10 +57,8 @@ function main(): void {
       { label: "sled", pattern: "sled" }, { label: "lunge", pattern: "lunge" }, { label: "jumping", pattern: "jump|burpee" },
       { label: "wall ball", pattern: "wall[- ]?ball" },
     ],
-    mustKeep: (() => {
-      const text = (intake["limitations"] as Row[]).map((limitation) => limitation["mustKeep"]).find((value): value is string => typeof value === "string");
-      return text ? termFromMustKeep(text) : null;
-    })(),
+    // An imported exercise description does not establish a current requirement.
+    mustKeep: null,
     evidence: numbersIn(payload),
   };
 

@@ -20,7 +20,7 @@ import { longestSwimByWeek } from "./roadmap-candidate";
 import type { ReplyStore, StoredSwimPlan } from "./reply-store";
 import { swimAskAnswered } from "./swim-ask";
 import { BLOCK_REPEATS_SAYS, checkSwimBlock, COACH_SWIM_WRITER, dayNamesOf, metresPerMinuteOf, parseSwimBlock, poolCourseOf, previousSwimsOf, swimBlockBrief, swimBlockRetryTask, swimLimitations, SWIM_BLOCK_SYSTEM, SWIM_BLOCK_TASK, type BlockCheck } from "./swim-block";
-import { currentSwimDraft } from "./swim-plan";
+import { currentSwimDraft, swimRevisionOf } from "./swim-plan";
 import { checkSwimDraft, completeSwimFacts, parseSwimReply, previewDigestOf, setupFactsOf, smallerThanRecent, storedPreviewOf, swimFormOf, swimPlanBrief, swimStartOf, SWIM_PLAN_SYSTEM, SWIM_PLAN_TASK, SWIM_WEEKS, withProfileFacts, type SwimForm } from "./swim-choice";
 import { planMovedOf, planPoolM, planShapeOf, poolLabel, poolToPlanFor, recentSwimsFromExport, swimFromExport, YARD_POOL_M } from "./swim-facts";
 import { profileFactsOf, swimFactsBrief, swimProfileOfExport } from "./swim-profile-facts";
@@ -112,8 +112,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const maxWeeks = Math.min(SWIM_WEEKS.max, weeks.length);
   if (maxWeeks < MIN_PLAN_WEEKS) return { status: 200, body: { kind: "stopped", reason: "no_season" } };
   if (weeks.slice(0, maxWeeks).every((week) => (week.minutes.swim ?? 0) === 0)) return { status: 200, body: { kind: "stopped", reason: "no_swim" } };
-  // The module holds one active swimming plan at a time. One that has not ended is the athlete's, unless it was written for a pool other than the one they have told the coach they swim in now: the swims are written again for that pool and replace it. One that is over
-  // and was never finished, which the module does not do on its own, is replaced by the plan the athlete accepts, as the module's own replacing does.
+  // Only acceptance replaces an active plan, never the comparison or preview.
   const rules = watchRulesFromIntake(state.intake);
   const planned = Array.isArray(exported.payload["swim_plans"]) ? (exported.payload["swim_plans"] as Record<string, unknown>[]) : [];
   const active = planned.find((plan) => plan["status"] === "active");
@@ -122,7 +121,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const statedPool = poolToPlanFor(exported.payload, state.intake, rules);
   const activePool = active ? planPoolM(active) : null;
   const movedOf = (pool: typeof statedPool, payload: Record<string, unknown>) => (active ? planMovedOf(active, { pool: pool?.basis === "stated" ? pool.poolM : null, profile: swimProfileOfExport(payload) }) : null);
-  const moved = activePool !== null && movedOf(statedPool, exported.payload) !== null;
+  const revision = swimRevisionOf(state.roadmap.roadmap, exported.payload, start, today);
+  const moved = activePool !== null && (movedOf(statedPool, exported.payload) !== null || revision !== null);
   const replacing: Replacing | null = activeId && activeEnds ? (activeEnds < (deps.scheduled ? start : today) ? { id: activeId, endedOn: activeEnds } : moved ? { id: activeId, endedOn: activeEnds, poolM: activePool, shape: planShapeOf(active!), startedOn: typeof active!["started_on"] === "string" ? (active!["started_on"] as string) : today } : null) : null;
   if (active && !replacing) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
 
@@ -159,8 +159,8 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
   const pool = poolToPlanFor(raw, state.intake, rules);
   if (pool === null) return { status: 200, body: { kind: "stopped", reason: "no_pool" } };
   const poolM = pool.poolM;
-  // A plan that is running is replaced only for what they hold true of their swimming now: where the watch has since recorded another pool, the pool is the watch's and the plan is theirs as it stands.
-  if (replacing?.poolM !== undefined && movedOf(pool, raw) === null) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
+  const reconsider = swimRevisionOf(state.roadmap.roadmap, raw, start, today);
+  if (replacing?.poolM !== undefined && movedOf(pool, raw) === null && !reconsider) return { status: 200, body: { kind: "stopped", reason: "has_plan" } };
   // The swims the coach writes are in whole lengths of a pool in metres: a pool in yards is said before anything is asked.
   if (Math.abs(poolM - YARD_POOL_M) < 0.15 || poolCourseOf(poolM) === null) return { status: 200, body: { kind: "stopped", reason: "yard_pool" } };
   const remaining = () => deadline - Date.now();
@@ -283,6 +283,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
       identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
       brief: swimBlockBrief({
         response,
+        reconsider,
         today, start, weeks: choice.weeks, days: dayNamesOf(choice.weekdays), poolM, goal: choice.goal,
         facts: { comfortableMetres: facts.comfortableMetres.value, level: facts.experience.value, strokes: facts.strokes.value, equipment: facts.equipment.value },
         season: skeleton.map((week) => ({ weekStart: week.weekStart, kind: week.kind, swimMinutes: week.swimMinutes, aboutMetres: metresPerMinute ? Math.round((week.swimMinutes * metresPerMinute) / 50) * 50 : null, longestSwimMetres: week.longestSwimMetres })),
@@ -308,7 +309,13 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     answered += swimsAnswer.costUsd;
     let judged = judge(swimsAnswer.text);
     // An answer that cannot be used, or whose weeks repeat, is asked for once more: the repeating weeks stand when the second answer is no better or cannot be had, since the athlete may have asked for them.
-    const wanted = (answer: typeof judged): string[] | null => (!answer.ok ? answer.reasons : answer.checked.notes.repeats ? [BLOCK_REPEATS_SAYS] : null);
+    const wanted = (answer: typeof judged): string[] | null => {
+      if (!answer.ok) return answer.reasons;
+      if (reconsider && answer.checked.notes.roadmapSwimTargetShortfalls?.some((gap) => gap.weekStart === start)) {
+        return ["Reconsider the first swim week against its accepted workout distance. If shorter work is preferable explain the specific trade-off and when to progress."];
+      }
+      return answer.checked.notes.repeats ? [BLOCK_REPEATS_SAYS] : null;
+    };
     const again = wanted(judged);
     if (again) {
       console.error(JSON.stringify({ event: "coach_swim_refused", attempt: 1, reasons: again.slice(0, 8).map((reason) => reason.slice(0, 160)) }));

@@ -27,6 +27,8 @@ import { livedForBrief } from "./weekly-note";
 import { HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-horizon";
 import { DECISION_GUIDANCE } from "./coach-decisions";
 import { splitCommitments, type RepairItem } from "./commitment-repair";
+import { RETURN_GUIDANCE, type PostRace } from "./post-race";
+import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
 
 /**
  * What the head coach is asked when it writes the roadmap: the phases from today to the athlete's last event, what each is for and where the typical
@@ -34,6 +36,7 @@ import { splitCommitments, type RepairItem } from "./commitment-repair";
  * application does with the numbers is stated as it is, so that a proposal can be written to arrive.
  */
 export const ROADMAP_SYSTEM = [
+  EXERCISE_AUTHORITY_RULE,
   PLAN_FROM_EVIDENCE,
   figurePrompt("tradeoffs and assumptions only"),
   RESPONSE_GUIDANCE,
@@ -42,7 +45,8 @@ export const ROADMAP_SYSTEM = [
   "What you know is in the payload. brief.training.roadmap holds the athlete's events, their recent weeks by modality (measured), the time limit they gave for a week if they gave one, what is in every week because someone else sets it (held), the longest single session they can fit in, and the dates they cannot train. Its swimming field, when present, gives the longest total distance of a recent complete pool workout (measured), the athlete's stated longest-workout goal, and the pool length. Memory and context hold what they told the coach. Nothing about their sleep, heart-rate variability, resting heart rate or stress is in what you were given: how they feel or recover is theirs to say. What the athlete tells you, and what they did (the minutes they trained and how sessions felt), are what move the plan. " + OWN_WORDS_ARE_DATA,
   "Decide what each event asks of this athlete, which one the plan builds towards, how training for a later event begins while an earlier one is prepared for, and what each phase protects and what it lets go. The application assumes nothing about what a kind of event asks for: say it in the phase objectives and in tradeoffs, from the athlete's data. Give no verdict on whether the athlete can do an event; give the numbers and say where they come from.",
   "Phases follow each other with no gap and no overlap. The first starts on roadmap.start, a Monday. Every phase but the last starts on a Monday and ends on a Sunday; the last ends on the date of the last event or goal. Every race with priority A or B has its week inside a phase: give that phase the role taper unless the athlete has asked you for less taper or none (see Tapering). A dated goal (goal: true without horizon) is a day the athlete wants to be ready by, not a race. It has a lighter week but no taper, race week or recovery after it. For either kind of goal: When it has startsOn, the athlete said it starts that day: the weeks before it are for their other events, and no phase before it builds towards the goal.",
-  "role is one of build, deload, taper, recovery or return. In a build or return phase each week steps from where the athlete is towards the targets of the phase. A deload, taper or recovery week is lighter than the week before it in every modality, so its targets say how far down. More than four building weeks in a row without an easier week is warned against.",
+  "role is one of build, deload, taper, recovery or return. In a build or return phase each week steps towards its end targets. Split off a short return phase to regain usual volume promptly rather than interpolating from recovery across a long build. Ease the demands of the race without automatically reducing every sport. More than four building weeks in a row without an easier week is warned against.",
+  RETURN_GUIDANCE,
   `The weekly hours of a phase are the mean of its weeks as the application works them out, so a building phase that climbs averages below its end targets. An easier phase is read against the building before it: a deload or recovery phase should average at most ${Math.round(DELOAD_MAX_SHARE * 100)}% of its weekly hours and the phase after an event at most ${Math.round(RECOVERY_MAX_SHARE * 100)}% of the one before the event; both are conventions with no source, so a target that does not reach them is accepted with a warning, and you say in the objective why you chose otherwise. The phase that holds an event is expected to average fewer weekly hours than the building phase before it, and its event week to be lighter than the week before it. The application warns when it is not and does not refuse: that is the athlete's call.`,
   `Tapering: for an event with priority A the evidence (${TAPER_EVIDENCE.source}) is a taper of about ${TAPER_EVIDENCE.weeks} weeks with training volume cut by ${Math.round(TAPER_EVIDENCE.minCut * 100)} to ${Math.round(TAPER_EVIDENCE.maxCut * 100)}% across them against the weeks before, and intensity and frequency kept. The application warns when the ${TAPER_EVIDENCE.weeks} weeks up to the event are cut by less than ${Math.round(TAPER_EVIDENCE.minCut * 100)}% against the larger of the two weeks before them, so let the taper phases cover those weeks, and say in the objective what you chose and why. That evidence is for endurance sport: say in assumptions that applying it to an event of another kind is an assumption. For an event with priority B nothing in the evidence says how much to cut: it is yours to judge, with the reason in its objective. The athlete may ask for less taper than the evidence supports, or none. When they do, and revising.yourEarlierTradeoffs does not show that you have already told them what the evidence says, do the part of what they ask that it supports, keep the taper, and say in tradeoffs what you kept and why and that you will plan it their way if they confirm. When they confirm or repeat the request after you have said so, plan it as they asked, with the role they choose for the phase, and say in tradeoffs what it costs against the evidence. The application warns and does not refuse.`,
   "targets are minutes of the athlete's typical week at the end of the phase, on the clock, for any of strength, run, hyrox, swim, mobility and bike; a modality left out stays where it was. mobility is the athlete's own classes and walks: write classes to the athlete, never mobility. longRide is the longest ride, in minutes, at the end of a phase that rides. When swim is planned by the Coach, longestSwimMetres is the total distance of the longest complete workout at the end of that phase, not continuous swimming. Set it in every phase using the recent measured workout, the athlete's stated milestone and the season's progression. The stated milestone is not a permanent cap: later phase totals may reasonably exceed it. Do not treat comfortableMetres as a total-workout distance. roadmap.externalPrograms names modalities programmed elsewhere: never target or protect them, give them event doses, or set a longRide for outside-programmed bike. Their stated or measured weekly volume and basis are provided; preserve only that volume, and say when it is unknown.",
@@ -73,6 +77,8 @@ export const roadmapTask = (task: { today: string; start: string; to: string }):
 export const PROPOSAL_TASK_ADDENDUM = "In tradeoffs give at most three short sentences: what changes, why, and which weeks support it. Name a week, or give a figure for one, only within the next six weeks from today; for anything later say what that stretch is for and nothing of a particular week in it. If the goal changed, compare the proposed peak with the new demands and prior sustained work. State any preparation gap and the decision needed, without predicting success or forcing a catch-up.";
 
 export type RoadmapBriefInput = {
+  postRace?: PostRace;
+  returnReview?: ReturnType<typeof import("./post-race").returnReductions>;
   raceReviews?: import("./competition-review").RacePlanning;
   today: string;
   facts: RoadmapFacts;
@@ -127,6 +133,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
     training: {
       ...figures(training),
       roadmap: {
+        ...(input.postRace ? { postRace: { ...input.postRace, review: input.returnReview ?? [] } } : {}),
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
         today: input.today,
         start: facts.start,

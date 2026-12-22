@@ -2,7 +2,7 @@ import type { Modality } from "./plan-eval";
 import { MODALITIES } from "./progression-eval";
 
 /** Consecutive sets of a movement that were the same, `n` of them: the reps, the load in kilograms and the seconds each had, when it had them. */
-export type DoneSet = { reps?: number; kg?: number; seconds?: number; n?: number };
+export type DoneSet = { reps?: number; kg?: number; seconds?: number; n?: number; rpe?: number; metres?: number };
 export type DoneExercise = { slug: string; sets: DoneSet[] };
 /** What the record holds of a run, a ride or a swim: its distance in metres, the seconds it moved for and the heart rate it averaged. */
 export type DoneCardio = { distanceM?: number; seconds?: number; avgHr?: number };

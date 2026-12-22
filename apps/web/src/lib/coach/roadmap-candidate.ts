@@ -109,7 +109,8 @@ export type Reconciliation = { weekStart: string; modality: keyof ModalityMinute
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
 const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
-const round5 = (value: number) => Math.round(value / 5) * 5;
+export const PLAN_STEP_MINUTES = 5;
+const round5 = (value: number) => Math.round(value / PLAN_STEP_MINUTES) * PLAN_STEP_MINUTES;
 const total = (minutes: ModalityMinutes) => MODALITIES.reduce((sum, key) => sum + minutes[key], 0);
 const zero = (): ModalityMinutes => ({ strength: 0, run: 0, hyrox: 0, swim: 0, mobility: 0, bike: 0 });
 const filled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, round5(Math.max(0, minutes[key] ?? 0))])) as ModalityMinutes;

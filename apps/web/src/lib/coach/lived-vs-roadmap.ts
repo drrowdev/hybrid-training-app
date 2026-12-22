@@ -65,7 +65,7 @@ export function aheadOfPlan(roadmap: Pick<AcceptedRoadmap, "revisions">, load: r
   const did = weeks.map((week) => lived.get(week.weekStart));
   if (did.some((minutes) => minutes === undefined)) return null;
   const mean = (values: readonly number[]) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
-  const modalities = MODALITIES.filter((modality) => !except.has(modality)).flatMap((modality) => {
+  const modalities = MODALITIES.filter((modality) => modality !== "strength" && !except.has(modality)).flatMap((modality) => {
     const planned = weeks.map((week) => week.minutes[modality]);
     const done = did.map((minutes) => minutes![modality]);
     const ahead = planned.every((minutes, index) => minutes > 0 && done[index]! >= minutes * (1 + AHEAD_SHARE) && done[index]! - minutes >= AHEAD_MIN_MINUTES);

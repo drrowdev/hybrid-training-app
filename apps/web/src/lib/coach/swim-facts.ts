@@ -232,10 +232,16 @@ export function planMovedOf(plan: Record<string, unknown>, held: { pool: number 
   return Object.keys(moved).length > 0 ? moved : null;
 }
 
-/**
- * What the watch recorded of the athlete's recent pool swims, for choosing the size of a swimming plan against: the metres and minutes of a typical swim (the median of the swims of the last weeks), how many there were,
- * and the weekdays they were on. Null with no swim in the weeks. Open water is left out, as in `swimFromExport`.
- */
+/** Completed pool workouts only. Never substitute an issued swim or moving pace for a recorded workout total. */
+export function poolWorkoutsInWeeks(raw: Row, rules: readonly WatchRule[], weeks: readonly string[]) {
+  if (!weeks.length) return [];
+  return swims(raw, rules, weeks[0]!, addDaysToYmd(weeks.at(-1)!, 6))
+    .filter((swim) => !swim.open && swim.metres > 0 && weeks.includes(mondayOfYmd(swim.date)))
+    .sort((a, b) => a.at - b.at)
+    .map(({ date, metres, seconds }) => ({ date, metres: Math.round(metres), elapsedMinutes: Math.round(seconds / 60) }));
+}
+
+/** Recent pool-workout totals and attendance, excluding open water. */
 export type RecentSwims = { swims: number; weeks: number; medianMetres: number | null; medianMinutes: number | null; shortestMetres: number | null; longestMetres: number | null; weekdays: number[] };
 export function recentSwimsFromExport(raw: Record<string, unknown>, rules?: readonly WatchRule[]): RecentSwims | null {
   const today = exportDay(raw);

@@ -121,6 +121,7 @@ it("connects a race to a real workout, correcting a nonexistent link without cha
   expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
   expect(context.calls).toHaveLength(2);
   expect(context.briefOf().training.week.raceReviews).toMatchObject([{ comparisons: [{ differenceSeconds: 50 }] }]);
+  expect(context.briefOf().training.week.postRace).toMatchObject({ recoveryFrom: WEEK, returnFrom: "2027-01-25" });
   const [proposal] = await context.replies.weekProposals("1970-01-01", 1);
   expect(proposal!.layout.days.Wed[0]?.parts?.[0]).toMatchObject({ kind: "cardio", intervals: [{ seconds: 2700 }] });
   expect(proposal!.layout.reasons[0]).toContain("run session");

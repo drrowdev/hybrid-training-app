@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { courseSwimActions, swimPreviewer } from "@/lib/coach/swim-writer";
+import { importPrivateSwimCourse, previewPrivateSwimCourse } from "@/lib/swim/course-actions";
+import { privateSwimCourseAvailable } from "@/lib/swim/course-capability";
 import { coachStore } from "@/lib/coach/coach-store";
 import { replyStore } from "@/lib/coach/reply-store";
 import { weekLayoutRequest } from "@/lib/coach/week-layout-request";
@@ -36,6 +39,10 @@ export async function POST() {
       return built.ok ? { ok: true, payload: built.payload } : { ok: false };
     },
     env: process.env,
+    scheduledSwim: {
+      previewSwim: swimPreviewer(courseSwimActions({ preview: previewPrivateSwimCourse, import: importPrivateSwimCourse })),
+      swimAvailable: async () => privateSwimCourseAvailable(own),
+    },
     again: true,
     ...(typeof profile?.timezone === "string" ? { timezone: profile.timezone } : {}),
   });

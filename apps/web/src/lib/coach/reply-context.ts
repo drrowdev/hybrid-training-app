@@ -3,9 +3,9 @@ import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
 import { activeBlock, underWayOf } from "./block";
 import type { Conversation } from "./conversation";
 import { distanceFigures, figures, liftFigures, performanceFigures, plannedFigures, swimFigures, type Figure } from "./figure";
-import { coachSessionOf, doneDetailOf } from "./done-detail";
+import { loggedWork } from "./done-detail";
 import type { WatchRule } from "./garmin-modality";
-import { PLANNED, programDaysFromExport } from "./layout-lived";
+import { programDaysFromExport } from "./layout-lived";
 import { fusedSessionsWithSources, fusedWeeklyLoad } from "./load-fusion";
 import { modalityProgressFromExport, progressForBrief } from "./modality-progress";
 import { programFactsFromExport } from "./program-facts";
@@ -62,13 +62,8 @@ export function replyContextOf(
       && session && (modality === "strength" || modality === "hyrox"))
     .toSorted((a, b) => b.day.localeCompare(a.day))
     .flatMap((source) => {
-      const modality = PLANNED[source.modality];
-      const detail = doneDetailOf(raw, source);
-      if (!modality || !detail?.exercises?.length) return [];
-      const { exercises } = coachSessionOf({ modality, minutes: source.minutes, detail });
-      const effort = source.session?.["session_rpe"];
-      const sessionRpe = typeof effort === "string" && effort.trim() !== "" ? Number(effort) : effort;
-      return [{ date: source.day, modality, exercises, ...(typeof sessionRpe === "number" && sessionRpe >= 0 && sessionRpe <= 10 ? { sessionRpe } : {}) }];
+      const work = loggedWork(raw, source);
+      return work ? [work] : [];
     }).slice(0, 20);
   const historyWeeks = fusedWeeklyLoad(raw, 110, rules);
   const measured = modalityProgressFromExport(raw, rules, { history: historyWeeks, asOf: today });
