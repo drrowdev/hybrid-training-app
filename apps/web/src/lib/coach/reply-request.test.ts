@@ -136,6 +136,40 @@ describe("requested assessments without changing goals", () => {
     expect(await status()).toBeNull();
   });
 
+  it("DC-K4: keeps a long corrected assessment intact and offers its validated phases without buying another rewrite", async () => {
+    const { start, deliver, deliveries, ask, replies, tables, deps, store } = await background();
+    const reasoning = "Tarkista mäkivedot. 🏊 Compare the easy ride with the next run.\n\n".repeat(290).trim();
+    const recommendation = "Keep the first ride easy.\n\n- Leave space for technique.\n- Review how the run felt.\n".repeat(45).trim();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", []))
+      .mockImplementationOnce(async (_, call) => {
+        const key = Object.keys(JSON.parse(call.prepared.body).brief.training.figures)[0];
+        return review("revise", [change], { strengths: `${"Consistent. ".repeat(80)}{{${key}}}`, reasoning, recommendation });
+      });
+    await start({ text });
+    await deliver(deliveries[0]!);
+    await deliver(deliveries[1]!);
+    expect(ask).toHaveBeenCalledTimes(3);
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1, ["pending"]);
+    expect(proposal?.candidate.phases[0]?.objective).toBe(change.objective);
+    expect(JSON.stringify(proposal)).not.toContain("Leave space for technique");
+    expect((await store.state())?.roadmap).toEqual(roadmap);
+    tables.coach_memory!.reverse();
+    const [report] = await replies.says("1970-01-01", 1, [proposal!.noteId]);
+    expect(report?.sections?.slice(-2).map((part) => part.text)).toEqual([reasoning, recommendation]);
+    expect(report?.evidence).toMatchObject([{ field: "assessment.strengths" }]);
+    expect(report?.text).not.toContain("{{");
+    for (const row of tables.coach_memory!) expect(Buffer.byteLength(JSON.stringify(row.data))).toBeLessThan(16_384);
+    expect((await applyRequest(deps, { proposalId: proposal!.id })).body.kind).toBe("applied");
+  });
+
+  it("still refuses invalid evidence in a long revision", async () => {
+    const { deps, ask, tables } = await setup();
+    const invalid = review("revise", [change], { reasoning: `${"More detail. ".repeat(100)}{{invented}}` });
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(invalid).mockResolvedValueOnce(invalid);
+    expect((await tellRequest(deps, { text })).body).toMatchObject({ kind: "failed", issue: "evidence" });
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
   it("does not spend on a queued correction after the plan changes", async () => {
     const { start, deliver, deliveries, ask, store, status } = await background();
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", []));

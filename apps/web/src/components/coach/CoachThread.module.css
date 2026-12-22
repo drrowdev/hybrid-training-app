@@ -78,9 +78,18 @@
   margin-top: 2px;
   color: var(--cp-warning);
 }
-.assessment + .assessment { margin-top: 18px; }
-.assessment h3 { margin: 0 0 4px; font: 600 15px/1.4 var(--cp-font-sans); color: var(--cp-text); }
-.assessment p { margin: 0; max-width: 70ch; }
+.assessment { max-width: 68ch; line-height: 1.6; white-space: normal; }
+.assessment + .assessment { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--cp-border); }
+.assessment h3 { margin: 0 0 6px; font: 600 15px/1.4 var(--cp-font-sans); color: var(--cp-text); }
+.assessment :is(p, ul) { margin: 0; }
+.assessment :is(p, ul) + :is(p, ul) { margin-top: 12px; }
+.assessment ul { padding-left: 1.3em; list-style: disc; }
+.assessment li + li { margin-top: 6px; }
+.assessment li::marker { color: var(--cp-accent); }
+.assessment summary { width: fit-content; cursor: pointer; color: var(--cp-accent); font-weight: 600; line-height: 44px; }
+.assessment details:not([open]) summary span:nth-child(2),
+.assessment details[open] summary span:first-child { display: none; }
+.assessment:has(details:not([open])) + .assessment { margin-top: 4px; }
 .retry { margin-top: 8px; }
 .typing {
   display: flex;

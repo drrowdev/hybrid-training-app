@@ -7152,3 +7152,7 @@ Provider diagnostics now distinguish assessment and correction, with fixed failu
 ## [2026-12-21] change | Resume a background plan review from its correction
 
 A production assessment succeeded but its correction exhausted the shared deadline. Season and block reviews now use separate queue deliveries with private checkpoints (ADR 0125, migration 0179). Offline replay covers displaced training, independent deadlines, duplicate delivery, manual recovery and stale plans. Disposable PostgreSQL verified claim exclusion, owner-only status access, checkpoint isolation and rollback. Live delivery requires the queue trigger and migration.
+
+## [2026-12-22] change | Keep long assessments without rejecting valid plan changes
+
+Both background calls completed in production; the correction failed a prose limit. Assessment length now determines how the answer is stored and displayed, not whether the proposed phases are checked. Long sections expand independently, with the recommendation and question first. The existing Coach memory limit, evidence checks and explicit approval remain (ADR 0125, DC-K4).

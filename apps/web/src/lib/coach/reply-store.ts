@@ -37,6 +37,42 @@ export const REPLY_TOPIC = "reply";
 export const READING_TOPIC = "reply-reading";
 /** What the coach answered the athlete when they asked it something: the words, for the statement they answer. */
 export const SAYS_TOPIC = "reply-says";
+const PART_TOPIC = "reply-part";
+
+// Migration 0171 limits each JSONB value to 16 KiB. Leave space for JSONB
+// headers and keep continuation rows out of the paginated conversation.
+const INLINE_BYTES = 8 * 1024;
+const PART_BYTES = 12 * 1024;
+
+type MemoryRow = { user_id: string; kind: string; source: string; topic: string; id: string; data: Row };
+function memoryRows(userId: string, topic: typeof REPLY_TOPIC | typeof SAYS_TOPIC, id: string, data: Row): MemoryRow[] {
+  const author = topic === REPLY_TOPIC ? { kind: "statement", source: "athlete" } : { kind: "observation", source: "app" };
+  const row = { user_id: userId, ...author, topic, id, data };
+  const serialized = JSON.stringify(data);
+  if (Buffer.byteLength(serialized) <= INLINE_BYTES) return [row];
+
+  const pieces: string[] = [];
+  let start = 0;
+  let bytes = 0;
+  let offset = 0;
+  for (const char of serialized) {
+    const size = Buffer.byteLength(char);
+    if (bytes + size > PART_BYTES) {
+      pieces.push(serialized.slice(start, offset));
+      start = offset;
+      bytes = 0;
+    }
+    bytes += size;
+    offset += char.length;
+  }
+  pieces.push(serialized.slice(start));
+  const index = topic === SAYS_TOPIC ? { statementId: data.statementId } :
+    { noteId: data.noteId, form: data.form, ...(data.followUp ? { followUp: true } : {}) };
+  return [
+    { ...row, data: { ...index, parts: pieces.length } },
+    ...pieces.map((piece, part) => ({ ...row, id: randomUUID(), topic: PART_TOPIC, data: { parent: id, part, piece } })),
+  ];
+}
 
 export type ProposalStatus = "pending" | "approved" | "rejected" | "stale" | "superseded";
 
@@ -523,6 +559,30 @@ async function spokenSince(store: Pick<ReplyStore, "replies" | "nothings" | "pro
  * The athlete's client writes the conversation (ADR 0088). A change to the server's state commits its approval or undo marker in the same transaction (ADR 0124).
  */
 export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: string, sealKey?: string): ReplyStore {
+  async function hydrate(rows: Row[], kind: "observation" | "statement") {
+    const split = rows.filter((row) => isRow(row.data) && typeof row.data.parts === "number");
+    for (let i = 0; i < split.length; i += 20) {
+      const batch = split.slice(i, i + 20);
+      const { data, error } = await own.from("coach_memory").select("data").eq("user_id", userId)
+        .eq("kind", kind).eq("topic", PART_TOPIC).in("data->>parent", batch.map((row) => row.id));
+      if (error) return fail("conversation");
+      for (const row of batch) {
+        const parts = (data ?? []).map((part) => part.data).filter((part) => part.parent === row.id)
+          .sort((a, b) => a.part - b.part);
+        if (!isRow(row.data) || parts.length !== row.data.parts ||
+          parts.some((part, index) => part.part !== index || typeof part.piece !== "string")) return fail("conversation");
+        let restored: unknown;
+        try {
+          restored = JSON.parse(parts.map((part) => part.piece).join(""));
+        } catch {
+          return fail("conversation");
+        }
+        if (!isRow(restored) || restored.statementId !== row.data.statementId) return fail("conversation");
+        row.data = restored;
+      }
+    }
+  }
+
   const entry = (kind: "statement" | "observation" | "action", topic: string, data: Row, id?: string) =>
     own.from("coach_memory").insert({ ...(id ? { id } : {}), user_id: userId, kind, topic, source: kind === "statement" ? "athlete" : "app", data });
 
@@ -572,6 +632,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       if (before) query.or(`recorded_at.lt.${before.recordedAt},and(recorded_at.eq.${before.recordedAt},id.lt.${before.id})`);
       const { data, error } = await query.order("recorded_at", { ascending: false }).order("id", { ascending: false }).limit(limit);
       if (error) return fail("conversation");
+      await hydrate(data ?? [], "statement");
       return [...(data ?? [])].reverse().flatMap((row) => { const statement = statementOf(row); return statement ? [statement] : []; });
     },
 
@@ -579,6 +640,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
         .eq("user_id", userId).eq("kind", "statement").eq("topic", REPLY_TOPIC).eq("id", id).maybeSingle();
       if (error) return fail("conversation");
+      if (data) await hydrate([data], "statement");
       return statementOf(data);
     },
 
@@ -586,6 +648,7 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const { data, error } = await own.from("coach_memory").select("id, recorded_at, data")
         .eq("user_id", userId).eq("kind", "statement").eq("topic", REPLY_TOPIC).eq("data->>noteId", noteId);
       if (error) return fail("answers");
+      await hydrate(data ?? [], "statement");
       return [...new Set((data ?? []).flatMap((row) => {
         const reply = statementOf(row);
         return reply ? [...(reply.questionId ? [reply.questionId] : []), ...(reply.answers ?? []).map((answer) => answer.questionId)] : [];
@@ -621,16 +684,18 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
         .eq("user_id", userId).eq("kind", "observation").eq("topic", SAYS_TOPIC).gte("recorded_at", since);
       const { data, error } = await (statementIds ? query.in("data->>statementId", [...statementIds]) : query.limit(limit)).order("recorded_at", { ascending: false });
       if (error) return fail("conversation");
+      await hydrate(data ?? [], "observation");
       return [...(data ?? [])].reverse().flatMap((row): StoredSays[] => {
         if (!isRow(row) || typeof row["id"] !== "string" || typeof row["recorded_at"] !== "string" || !isRow(row["data"])) return [];
         const statementId = text(row["data"]["statementId"]);
-        const said = text(row["data"]["text"]);
         const unmatched = Array.isArray(row["data"]["unmatched"]) ? row["data"]["unmatched"].filter((entry): entry is string => typeof entry === "string") : [];
         const evidence = storedEvidence.safeParse(row.data.evidence);
         const sections = Array.isArray(row.data.sections) ? row.data.sections.flatMap((entry) =>
           isRow(entry) && typeof entry.label === "string" && typeof entry.text === "string" ? [{ label: entry.label, text: entry.text }] : []) : [];
+        const joined = sections.map((part) => part.text).join("\n\n");
+        const said = text(row.data.text) ?? text(joined);
         return statementId && said ? [{ id: row["id"], statementId, recordedAt: row["recorded_at"], text: said,
-          ...(sections.map((part) => part.text).join("\n\n") === said ? { sections } : {}),
+          ...(joined === said ? { sections } : {}),
           ...(evidence.success ? { evidence: evidence.data } : {}), ...(unmatched.length > 0 ? { unmatched } : {}) }] : [];
       });
     },
@@ -925,11 +990,23 @@ export function replyStore(own: SupabaseClient, admin: SupabaseClient, userId: s
       const lines = reply.reading === "proposal" ? reply.preview.lines : reply.reading === "nothing" ? reply.lines : [];
       const asked = lines.filter((line) => line.tone === "ask").map((line) => line.text);
       const followUp = { ...reply.followUp, ...(asked.length ? { asked } : {}) };
-      const said = await entry("statement", REPLY_TOPIC, { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : Object.keys(followUp).length ? { followUp } : {}) }, statementId);
-      if (said.error) return fail("conversation");
-      if (reply.says) {
-        const answered = await entry("observation", SAYS_TOPIC, { statementId, text: reply.says, ...(reply.sections ? { sections: reply.sections } : {}), ...(reply.evidence ? { evidence: reply.evidence } : {}), ...(reply.saysUnmatched && reply.saysUnmatched.length > 0 ? { unmatched: reply.saysUnmatched } : {}) });
-        if (answered.error) return fail("conversation");
+      const statement = { text: reply.text, ...(reply.noteId ? { noteId: reply.noteId } : {}), ...(reply.questionId ? { questionId: reply.questionId } : {}), ...(reply.answers ? { answers: reply.answers } : {}), ...(reply.quote ? { quote: reply.quote } : {}), ...(reply.form ? { form: true } : Object.keys(followUp).length ? { followUp } : {}) };
+      const attribution = { statementId, ...(reply.evidence ? { evidence: reply.evidence } : {}), ...(reply.saysUnmatched?.length ? { unmatched: reply.saysUnmatched } : {}) };
+      if (reply.sections && reply.says) {
+        if (reply.sections.map((part) => part.text).join("\n\n") !== reply.says) return fail("assessment");
+        // A single insert commits the entire assessment or none of it.
+        const saved = await own.from("coach_memory").insert([
+          ...memoryRows(userId, REPLY_TOPIC, statementId, statement),
+          ...memoryRows(userId, SAYS_TOPIC, randomUUID(), { ...attribution, sections: reply.sections }),
+        ]);
+        if (saved.error) return fail("conversation");
+      } else {
+        const said = await entry("statement", REPLY_TOPIC, statement, statementId);
+        if (said.error) return fail("conversation");
+        if (reply.says) {
+          const answered = await entry("observation", SAYS_TOPIC, { ...attribution, text: reply.says });
+          if (answered.error) return fail("conversation");
+        }
       }
       let proposalId: string | null = null;
       if (reply.reading === "proposal") {

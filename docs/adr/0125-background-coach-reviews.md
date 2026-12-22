@@ -33,3 +33,18 @@ cleanup removes it. Deleting the Coach state cascades immediately.
 Deploy the queue trigger and application before applying 0179. For rollback,
 stop new dispatches, let active work finish and allow paused work to expire
 before running `0179_coach_reviews.down.sql`. It refuses outstanding work.
+
+**2026-12-22 — assessment length.** A completed correction was rejected for
+the length of its prose before phase validation. Prose length now controls
+presentation and storage, not whether proposed training can be evaluated.
+Keep short recommendations on the change card and longer ones with the
+assessment. The plan still needs valid evidence, a matching decision and
+all the normal phase, race, prescription and approval checks.
+
+Store assessment sections once. Reconstruct the plain answer for history,
+including older rows with both representations. Write the statement and
+answer together in one insert. Above the inline budget, keep a parent with
+the pagination and lookup fields plus numbered `reply-part` rows of at most
+12 KiB of UTF-8 content under the same owner and author kind. Reassemble
+only complete sets. This respects the existing 16 KiB JSONB constraint
+without dropping paragraphs, questions or evidence.

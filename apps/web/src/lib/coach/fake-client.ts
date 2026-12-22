@@ -28,6 +28,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
   const builder = (table: string) => {
     let op: "select" | "insert" | "update" | "upsert" | "delete" = "select";
     let payload: Row = {};
+    let batch: Row[] | undefined;
     let upsertKey = "";
     const filters: ((row: Row) => boolean)[] = [];
     const orders: { column: string; ascending: boolean }[] = [];
@@ -39,6 +40,11 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
       const rows = tables[table]!;
       const matching = () => rows.filter((row) => filters.every((test) => test(row)));
       let out: Row[] = [];
+      if (op === "insert" && batch) {
+        const at = new Date(Date.UTC(2026, 11, 1, 0, ++counter)).toISOString();
+        rows.push(...batch.map((row) => ({ recorded_at: at, standing: false, ...structuredClone(row) })));
+        return { data: null, error: null };
+      }
       if (op === "insert") {
         if (table === "coach_reviews" && rows.some((row) => row.user_id === payload.user_id)) {
           return { data: null, error: { message: "duplicate", code: "23505" } };
@@ -68,7 +74,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
         out = [];
       } else if (op === "delete") { out = matching(); for (const row of out) rows.splice(rows.indexOf(row), 1); }
       else {
-        out = matching();
+        out = matching().map((row) => ({ ...row }));
         if (orders.length) out = [...out].sort((a, b) => {
           for (const order of orders) {
             const compared = String(a[order.column]).localeCompare(String(b[order.column])) * (order.ascending ? 1 : -1);
@@ -84,7 +90,7 @@ export function fakeClient(extra: Record<string, Row[]> = {}) {
     };
     const api = {
       select() { if (op !== "select") wantsRows = true; return api; },
-      insert(row: Row) { op = "insert"; payload = row; return api; },
+      insert(row: Row | Row[]) { op = "insert"; if (Array.isArray(row)) batch = row; else payload = row; return api; },
       update(patch: Row) { op = "update"; payload = patch; return api; },
       upsert(row: Row, options: { onConflict: string }) { op = "upsert"; payload = row; upsertKey = options.onConflict; return api; },
       delete() { op = "delete"; return api; },

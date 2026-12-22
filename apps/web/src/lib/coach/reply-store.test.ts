@@ -28,6 +28,20 @@ function setup() {
 }
 
 describe("what the coach keeps of the conversation", () => {
+  it("round-trips a long follow-up and never presents partial or foreign reply fragments", async () => {
+    const { store, tables } = setup();
+    const question = `${"水泳 🏊 ".repeat(2300)}How did it feel?`;
+    const followUp = { asked: [question], assessment: { scope: "season" as const, propose: true } };
+    const { statementId } = await store.keep({ ...base, reading: "words", followUp, says: question, sections: [{ label: "Question", text: question }] });
+    expect((await store.statement(statementId))?.followUp).toEqual(followUp);
+    expect((await store.replies(SINCE, 1, { followUpsOnly: true }))[0]?.followUp).toEqual(followUp);
+    expect((await store.says(SINCE, 1))[0]?.text).toBe(question);
+    expect(await store.answered("run-1")).toEqual(["q0"]);
+    const part = tables.coach_memory!.find((row) => row.kind === "observation" && row.topic === "reply-part")!;
+    part.user_id = B;
+    await expect(store.says(SINCE, 1)).rejects.toThrow();
+  });
+
   it("keeps the words as what the athlete said and the changes as a proposal still to be decided, with what the call cost as what the app did", async () => {
     const { store, tables } = setup();
     const kept = await store.keep({ ...base, ...proposal });
