@@ -302,6 +302,32 @@
 .preview[data-review] > .actions > button { min-width: 0; padding-inline: 14px; }
 .reviewLead { font: 600 17px/1.4 var(--cp-font-sans); text-wrap: pretty; margin: 0; max-width: 60ch; }
 .reviewReason, .reviewDetails p { margin: 6px 0 0; color: var(--cp-text-soft); }
+.reviewDetail {
+  margin-top: 12px;
+  border-top: 1px solid var(--cp-border);
+  color: var(--cp-text-soft);
+  white-space: normal;
+}
+.reviewDetail + .reviewDetail { margin-top: 0; }
+.reviewDetail > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  min-height: 44px;
+  list-style: none;
+  font-weight: 600;
+  color: var(--cp-accent);
+}
+.reviewDetail > summary::-webkit-details-marker { display: none; }
+.reviewDetail > summary:hover { color: var(--cp-text); }
+.reviewDetail > summary:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 2px; }
+.reviewDetail[open] > summary svg { transform: rotate(90deg); }
+.reviewDetail[open] { padding-bottom: 16px; }
+.reviewDetail .assessment { font-size: 15px; line-height: 1.6; }
+.reviewDetail .assessment + .assessment { margin-top: 18px; }
+.reviewDetail + .comparison { margin-top: 0; }
 .reviewDecision, .checkpoint, .preview[data-review] .lines { margin: 10px 0 0; }
 .reviewDecision { color: var(--cp-text-soft); }
 .contentChanges { list-style: none; margin: 12px 0 0; padding: 0; color: var(--cp-text-soft); }
@@ -336,9 +362,9 @@
 .reviewHistory { display: flex; gap: 10px; align-items: start; }
 .reviewHistory details { min-width: 0; flex: 1; }
 .reviewHistory details[open] { padding-bottom: 10px; }
-.reviewHistory summary { cursor: pointer; padding-block: 12px; color: var(--cp-text-soft); }
-.reviewHistory summary strong { color: var(--cp-text); }
-.reviewHistory summary:is(:hover, :focus-visible) { color: var(--cp-accent); }
+.reviewHistory > details > summary { cursor: pointer; padding-block: 12px; color: var(--cp-text-soft); }
+.reviewHistory > details > summary strong { color: var(--cp-text); }
+.reviewHistory > details > summary:is(:hover, :focus-visible) { color: var(--cp-accent); }
 @container (max-width: 370px) {
   .timeChange span[aria-hidden] { margin-inline: 4px; }
   .comparison :is(th, td) { padding-left: 4px; }

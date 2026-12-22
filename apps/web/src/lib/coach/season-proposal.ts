@@ -28,7 +28,7 @@ import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBri
 import { applyCommitmentRepair, logInvalid, onlyMinima } from "./commitment-repair";
 import { reviewRevision } from "./revision-review";
 import { CHECK_REASON, isRiseWarning, phasesOf, riseWarnings, scopeLine, stateWith } from "./season-state";
-import { SPORT } from "./focus";
+import { SPORT, sportLabel } from "./focus";
 import { phaseDirection, planningHorizon, rangeLabel } from "./planning-horizon";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import { advanceSeason, type SeasonStage } from "./season-stages";
@@ -392,11 +392,13 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       if (!advice) return {};
       const reasons = reductions.flatMap(({ modality }) => {
         const rows = grounded?.filter((entry) => entry.modality === modality) ?? [];
-        return rows.length === 1 ? [`${rows[0]!.reason} ${rows[0]!.alternative} ${rows[0]!.reassess}`] : [];
+        if (rows.length !== 1) return [];
+        const { baselineWeek, reason, alternative, reassess } = rows[0]!;
+        return [{ label: `${sportLabel(modality)} · week of ${input.day(baselineWeek)}`, text: [reason, alternative, reassess].join("\n\n") }];
       });
       const explanation = advice.sections.some((section) => section.label === "Why") ? "Why" : "Trade-offs";
-      const sections = advice.sections.map((section) => section.label === explanation && (reasons.length || warnings.length)
-        ? { ...section, text: [...new Set([section.text, ...reasons, ...warnings])].join("\n\n") } : section);
+      const sections = advice.sections.flatMap((section) => section.label === explanation
+        ? [{ ...section, text: [...new Set([section.text, ...warnings])].join("\n\n") }, ...reasons] : [section]);
       const text = sections.map((section) => section.text).join("\n\n");
       return { assessment: { text, sections, question: advice.question,
         evidence: evidenceRows?.filter((entry) => entry.field.startsWith("assessment.")),

@@ -548,6 +548,8 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     const parts = new Map(answer.sections.map(({ label, text }) => [label, withDays(text, labels.day)]));
     const reason = parts.get("Why");
     const recommendation = parts.get("Recommendation");
+    review.findings = [...(review.findings ?? []), ...answer.sections.flatMap(({ label, text }) =>
+      ["Recommendation", "Why", "When to reassess", "Question"].includes(label) ? [] : [{ label, text: withDays(text, labels.day) }])];
     if (reason && recommendation) {
       review.lead = recommendation;
       review.reason = reason;

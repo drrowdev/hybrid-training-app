@@ -7,6 +7,7 @@ import { shortDay } from "@/lib/coach/labels";
 import { useInView, useReducedMotion } from "./coach-motion";
 import { changeCaption, MODALITIES, outlineCaption, type PreviewView } from "./coach-view";
 import { UndoButton } from "./UndoButton";
+import { ReviewCheckpoint, ReviewDetail, ReviewReason } from "./ReviewText";
 import { MAX_REPLY_CHARS } from "@/lib/coach/reply-limits";
 import { WEEKLY_HOURS_RANGE } from "@/lib/coach/tell";
 import styles from "./CoachThread.module.css";
@@ -69,14 +70,15 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
   const lead = review?.lead || preview.lines.find((line) => line.tone === "ok")?.text || preview.title;
   const decision = review && (
     <>
-      {review.reason && review.reason !== lead && <p className={styles.reviewReason}>{review.reason}</p>}
+      {review.reason && review.reason !== lead && <ReviewReason text={review.reason} />}
       <Comparison preview={preview} review={review} />
       {!!review.content?.length && <ul className={styles.contentChanges}>
         {review.content.map(({ label, text }) => <li key={label}><strong>{label}</strong> {text}</li>)}
       </ul>}
       {review.decisions.map((text) => <p key={text} className={styles.reviewDecision}>{text}</p>)}
       {notices}
-      {review.checkpoint && <p className={styles.checkpoint}>{review.checkpoint}</p>}
+      {!!review.findings?.length && <ReviewDetail label="Training assessment" sections={review.findings} />}
+      {review.checkpoint && <ReviewCheckpoint text={review.checkpoint} />}
     </>
   );
 

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactElement, type ReactNode, type Ref } from "react";
 import { ChangePreview } from "./ChangePreview";
+import { assessmentBlocks, ReviewCheckpoint, ReviewDetail, ReviewReason } from "./ReviewText";
 import { CoachNote } from "./CoachNote";
 import { CoachOrb, type OrbState } from "./CoachOrb";
 import { IconChevron, IconWarn } from "./CoachIcons";
@@ -57,44 +58,19 @@ export type ThreadHandlers = {
   onPlanSwim?: () => void | Promise<void>;
 };
 
-const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
-
-function assessmentBlocks(text: string) {
-  const blocks: ReactElement[] = [];
-  let bullets: string[] = [];
-  const flush = () => {
-    if (bullets.length) blocks.push(<ul key={blocks.length}>{bullets.map((line, i) => <li key={i}>{line}</li>)}</ul>);
-    bullets = [];
-  };
-  for (const line of text.split(/\r?\n/).map((line) => line.trim())) {
-    if (/^[-*•]\s+/.test(line)) {
-      if (bullets.length && !blocks.length && text.length > 480) flush();
-      bullets.push(line.slice(1).trim());
-      continue;
-    }
-    flush();
-    if (!line) continue;
-    let paragraph = "";
-    for (const { segment } of sentences.segment(line)) {
-      if (paragraph && paragraph.length + segment.length > 320) {
-        blocks.push(<p key={blocks.length}>{paragraph.trim()}</p>);
-        paragraph = "";
-      }
-      paragraph += segment;
-    }
-    if (paragraph) blocks.push(<p key={blocks.length}>{paragraph.trim()}</p>);
-  }
-  flush();
-  return blocks;
-}
-
 function AssessmentSections({ sections }: { sections: { label: string; text: string }[] }) {
   if (sections.some(({ label }) => label === "Why")) {
-    const advice = sections.filter(({ label }) => ["Recommendation", "Why", "When to reassess", "Question"].includes(label));
-    return <>{advice.map(({ label, text }) => <p key={label}>
-      {label === "When to reassess" && <strong>Next check: </strong>}
-      {label === "Recommendation" ? <strong>{text}</strong> : text}
-    </p>)}</>;
+    const findings = sections.filter(({ label }) => !["Recommendation", "Why", "When to reassess", "Question"].includes(label));
+    return <>
+      {sections.map(({ label, text }) => {
+        if (label === "Why") return <ReviewReason key={label} label="Why" text={text} />;
+        if (label === "When to reassess") return <ReviewCheckpoint key={label} text={text} />;
+        if (label === "Recommendation") return <p key={label}><strong>{text}</strong></p>;
+        if (label === "Question") return <p key={label}>{text}</p>;
+        return null;
+      })}
+      {!!findings.length && <ReviewDetail label="Training assessment" sections={findings} />}
+    </>;
   }
   const priority = (label: string) => label === "Recommendation" ? 0 : label === "Question" ? 1 : 2;
   return [...sections].sort((a, b) => priority(a.label) - priority(b.label)).map(({ label, text }) => {

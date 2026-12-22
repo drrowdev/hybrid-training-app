@@ -73,6 +73,8 @@ describe("assessment advice", () => {
     expect(result.status).toBe("none");
     expect(result.assessment?.text).toContain(reason);
     expect(result.assessment?.text).toContain(reassess);
+    expect(result.assessment?.sections.find((section) => section.label === "Why")?.text).toBe(advice.rationale);
+    expect(result.assessment?.sections.find((section) => section.text.includes(reason))?.text).toBe([reason, explanation.alternative, reassess].join("\n\n"));
     expect(head.skeleton.weeks[0]!.minutes.strength).toBe(40);
   });
 
