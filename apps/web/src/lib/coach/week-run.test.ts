@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { acceptCandidate, headOf, patchRoadmap } from "./accepted-roadmap";
 import { athleteSkeleton, correctedPlanningFacts, roadmapChangeOf, roadmapFactsOf, type AthleteSkeleton } from "./athlete-skeleton";
-import { parseRoadmapState, type CoachState, type RoadmapState } from "./coach-state";
+import { parseRoadmapState, parseStoredNote, type CoachState, type RoadmapState } from "./coach-state";
 import { recordEndsOf } from "./note-record";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { MODALITIES } from "./progression-eval";
@@ -14,6 +14,7 @@ import { eventsFromIntake } from "./events";
 import { proposeSeason } from "./season-proposal";
 import { parseWeeklyNote } from "./weekly-note";
 import type { ActivityResult } from "./activity-result";
+import { conversationOf, withoutCoachsWords } from "./conversation";
 
 const FIRST = "2027-01-17";
 const SECOND = "2027-01-24";
@@ -52,6 +53,29 @@ const answer = (text: string, costUsd = 0.3): CoachResult => ({ text, inputToken
 const asking = (text = note(), costUsd = 0.3) => vi.fn<Ask>(async () => answer(text, costUsd));
 const state = (extra: Partial<CoachState> = {}): CoachState => ({ intake, roadmap: kept(FIRST), shared: true, ...extra });
 const week = (asOf: string, ask: Ask, s: CoachState = state()) => writeWeekNote({ raw: syntheticExport({ asOf }), state: s, ask });
+
+it("DC-K4: carries only observation-linked decision advice into later planning without changing the plan", async () => {
+  const initial = state();
+  const decision = { modality: "strength", metric: "sessions", timing: "weekly", minimum: 2,
+    why: "Space the lifts.", expected: "Repeat the main lifts comfortably.", review: "Compare working sets." } as const;
+  headOf(initial.roadmap!.roadmap).intents[0]!.commitments = [decision];
+  const reason = "Compare the next comparable session before changing the load.";
+  const ask = asking(note({ decisionReviews: [
+    { ref: "d0", action: "unknown", reason, logged: { value: 777 } },
+    { ref: "invented", action: "progress", reason: "Unsupported." },
+  ] }));
+  const result = await week(SECOND, ask, initial);
+  expect(JSON.parse(ask.mock.calls[0]![0].prepared.body).brief.training.weekly.decisionHistory)
+    .toContainEqual(expect.objectContaining({ ref: "d0", decision, weekStart: "2027-01-18" }));
+  if (result.status !== "done") throw new Error(result.status);
+  const stored = parseStoredNote(JSON.parse(JSON.stringify(result.note)))!;
+  expect(stored.decisionReviews).toHaveLength(1);
+  expect(stored.decisionReviews![0]!.logged.value).not.toBe(777);
+  const conversation = conversationOf([{ id: "n", createdAt: SECOND, status: "done", forDay: SECOND, error: null, costUsd: 0, note: stored }], []);
+  expect(conversation?.yourEarlierNotes[0]?.decisionReviews?.[0]).toMatchObject({ reason, decision, action: "unknown" });
+  expect(withoutCoachsWords(JSON.stringify({ brief: { training: { weekly: { conversation } } } }))).not.toContain(reason);
+  expect(headOf(result.roadmap.roadmap).intents[0]!.commitments).toEqual([decision]);
+});
 
 describe("competition follow-through", () => {
   const race: ActivityResult = {

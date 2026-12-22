@@ -1,4 +1,5 @@
 import { addDaysISO } from "@hta/domain";
+import { commitments, type Commitment } from "./coach-decisions";
 import { eventIdOf, racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
@@ -18,6 +19,7 @@ export const ROLES: readonly SkeletonKind[] = ["build", "deload", "taper", "reco
  * proposal. How a week gets there, and what the athlete's own limits allow of it, is for code to work out and say.
  */
 export type PhaseIntent = {
+  commitments?: Commitment[];
   raceFocus?: { source: string; why: string; quote?: string };
   id: string;
   role: SkeletonKind;
@@ -185,6 +187,7 @@ export function checkCandidate(candidate: unknown, facts: RoadmapFacts, accepted
   phases.forEach((phase, index) => {
     const at = `Phase ${index + 1}`;
     if (typeof phase !== "object" || phase === null) { errors.push(`${at} is not a phase.`); return; }
+    if (phase.commitments !== undefined && !commitments.safeParse(phase.commitments).success) errors.push(`${at} has invalid training commitments.`);
     if (typeof phase.id !== "string" || phase.id === "" || ids.has(phase.id)) errors.push(`${at} has no unique id.`);
     ids.add(String(phase.id));
     if (!ROLES.includes(phase.role)) errors.push(`${at} has no role of ${ROLES.join(", ")}.`);

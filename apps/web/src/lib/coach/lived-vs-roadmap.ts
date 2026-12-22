@@ -78,10 +78,13 @@ export function aheadOfPlan(roadmap: Pick<AcceptedRoadmap, "revisions">, load: r
  * The week the roadmap held for a week of the plan when it was lived: from the last revision that began on or before the week and was made by the end of it. A revision made later does not change what the athlete was
  * shown then. Undefined when no revision held the week.
  */
-export function prescribedFor(roadmap: Pick<AcceptedRoadmap, "revisions">, weekStart: string): SkeletonWeek | undefined {
+export function revisionForWeek(roadmap: Pick<AcceptedRoadmap, "revisions">, weekStart: string) {
   const end = addDaysISO(weekStart, 6);
-  const inForce = roadmap.revisions.filter((revision) => revision.facts.start <= weekStart && revision.at <= end).at(-1);
-  return inForce?.skeleton.weeks.find((week) => week.weekStart === weekStart);
+  return roadmap.revisions.filter((revision) => revision.facts.start <= weekStart && revision.at <= end).at(-1);
+}
+
+export function prescribedFor(roadmap: Pick<AcceptedRoadmap, "revisions">, weekStart: string): SkeletonWeek | undefined {
+  return revisionForWeek(roadmap, weekStart)?.skeleton.weeks.find((week) => week.weekStart === weekStart);
 }
 
 /** The account as lines for the athlete: each week, what was planned and what they did, and the modalities that differ. */

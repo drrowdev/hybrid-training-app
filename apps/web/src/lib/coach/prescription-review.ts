@@ -8,6 +8,7 @@ import { PHASE_LABEL } from "@/components/coach/coach-view";
 import { unavailableShare } from "./limits";
 import type { SpecialistBrief } from "./outbound";
 import { planningHorizon, planningWindow } from "./planning-horizon";
+import { commitments, decisionWarnings, phaseChecks, shortfall, type DecisionCheck } from "./coach-decisions";
 
 /** JSONB can reorder object keys. Compare an ordered projection of the actual prescription. */
 export function scheduleKey(revision: Revision) {
@@ -16,12 +17,18 @@ export function scheduleKey(revision: Revision) {
     [week.weekStart, week.kind, week.race, week.longRide, swims.get(week.weekStart), ...MODALITIES.map((key) => week.minutes[key])]);
   const direction = revision.intents.map(({ from, until, objective, raceFocus }) =>
     [from, until, objective, raceFocus?.source, raceFocus?.quote, raceFocus?.why]);
-  return stableId([weeks, direction]);
+  const checks = revision.intents.map((phase) => commitments.parse(phase.commitments ?? []));
+  return stableId(checks.some((items) => items.length) ? [weeks, direction, checks] : [weeks, direction]);
 }
 
 /** A shortfall carried unchanged from an older plan is not a new trade-off. */
-export function prescriptionReview(before: Revision, after: Revision, raceConflicts: string[] = []) {
+export function prescriptionReview(before: Revision, after: Revision, raceConflicts: string[] = [], conflicts: DecisionCheck[] = [],
+  feasibility: { weekStart: string; warning: string }[] = []) {
   const window = planningWindow(after.facts.start, after.skeleton.weeks);
+  const targets = longestSwimByWeek(after.intents, after.skeleton.weeks, after.facts.swimming);
+  const decisions = after.skeleton.weeks.filter((week) => week.weekStart <= window.detailUntil).flatMap((week) =>
+    phaseChecks(after, week, targets.get(week.weekStart) ?? null));
+  const gaps = [...decisions.filter(shortfall), ...conflicts];
   const changes = weekChanges(before.skeleton, after.skeleton, after.facts.start).filter((week) => week.weekStart <= window.detailUntil);
   const cuts = after.reconciled.filter((entry) => entry.weekStart <= window.detailUntil && entry.proposed > entry.used
     && (entry.because === "weekly time" || entry.because === "session limit" || entry.because === "riding share")
@@ -55,15 +62,16 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
         ? [{ from: phase.from, until: phase.until, modality }] : [];
     });
   });
-  if (!cuts.length && !removed.length && !newGaps.length && !raceConflicts.length && !displaced.length) return null;
+  if (!cuts.length && !removed.length && !newGaps.length && !raceConflicts.length && !displaced.length && !gaps.length && !feasibility.length) return null;
   return { changes, cuts, removed, newGaps, raceConflicts, weeklyLimit: after.facts.maxWeeklyMinutes, detailUntil: window.detailUntil,
-    weeks: window.weeks, displaced, blocks: window.blocks,
+    weeks: window.weeks, displaced, blocks: window.blocks, commitments: gaps, feasibility,
     preparation };
 }
 
 export function needsCorrection(review: ReturnType<typeof prescriptionReview>) {
   if (!review) return false;
   return !!(review.raceConflicts.length || review.cuts.length || review.removed.length || review.displaced.length ||
+    review.feasibility.length || review.commitments.some((check) => !check.decision.tradeoff) ||
     review.newGaps.some((gap) => gap.event <= review.detailUntil));
 }
 
@@ -73,6 +81,7 @@ export function correctionCause({ prescription }: PlanRepair) {
   if (prescription.raceConflicts.length) return "race";
   if (prescription.removed.length || prescription.displaced?.length) return "removed_training";
   if (prescription.cuts.length) return "allocation";
+  if (prescription.commitments?.length || prescription.feasibility?.length) return "commitments";
   return "preparation_gap";
 }
 
@@ -82,11 +91,11 @@ export function withPrescription(brief: SpecialistBrief, repair?: PlanRepair): S
     prescription: repair.prescription, firstDraft: repair.previous } };
 }
 
-export const RESOLVE_PLAN = "The first proposal has material conflicts. training.prescription contains its calculated weeks, cuts, displaced sports, preparation and before/after changes. For raceConflicts, align assessment.raceActions, the new recommendation and the final phase raceFocus for each listed source. Reconsider competing goals and feasible alternatives within stated limits. Return the full replacement for the first response against the original plan, not a patch to the draft. Fix accidental losses. For deliberate trade-offs explain exactly what gives way, when, why and when to reassess. Do not claim lost work remains scheduled. Never change a reference merely to close a gap.";
+export const RESOLVE_PLAN = "The first proposal has material conflicts. training.prescription contains calculated weeks, cuts, displaced sports, preparation, commitments and feasibility. Correct mismatches against the actual allocation. Retain commitments; if one cannot fit, include its tradeoff and review trigger rather than deleting it or lowering its minimum. For raceConflicts, align assessment.raceActions, the new recommendation and the final phase raceFocus for each listed source. Reconsider competing goals and feasible alternatives within stated limits. Return the full replacement for the first response against the original plan, not a patch to the draft. Fix accidental losses. For deliberate trade-offs explain exactly what gives way, when, why and when to reassess. Do not claim lost work remains scheduled. Never change a reference merely to close a gap.";
 
 export function prescriptionWarnings(review: ReturnType<typeof prescriptionReview>) {
   if (!review) return [];
-  return [...review.newGaps.map((gap) => {
+  return [...decisionWarnings(review.commitments), ...review.newGaps.map((gap) => {
     const measure = gap.measure === "longestSessionMinutes" ? "Longest ride" : `${sportLabel(gap.modality)} peak week`;
     return gap.event <= review.detailUntil
       ? `${gap.event}: ${measure} drops from ${gap.before} to ${gap.plan} min, below the ${gap.minimum} min estimate.`

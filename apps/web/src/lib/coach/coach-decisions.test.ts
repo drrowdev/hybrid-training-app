@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { headOf } from "./accepted-roadmap";
+import { commitments, phaseChecks, readDecisionReviews, sessionCheck, type Commitment, type DecisionSession } from "./coach-decisions";
+import { decisionHistory } from "./planning-checks";
+import { roadmap } from "./reply-fixtures";
+import { scheduleKey } from "./prescription-review";
+
+const decision: Commitment = { modality: "bike", metric: "supportMinutes", minimum: 60, timing: "weekly",
+  why: "Spread the rides.", expected: "Hold pace at the same effort.", review: "Compare similar rides." };
+const week = "2027-01-18";
+const ride = (minutes: number): DecisionSession => ({ day: "Wed", modality: "bike", minutes });
+
+describe("commitment verification", () => {
+  it("distinguishes equal totals with different supporting work and never counts a long ride twice", () => {
+    const check = (minutes: number[]) => sessionCheck(decision, week, minutes.map(ride), "scheduled");
+    expect(check([60, 120])).toMatchObject({ value: 60, status: "fulfilled" });
+    expect(check([150, 30])).toMatchObject({ value: 30, status: "partial" });
+    expect(check([180])).toMatchObject({ value: 0, status: "compromised" });
+    expect(sessionCheck(decision, week, [], "logged").status).toBe("unknown");
+  });
+
+  it("checks exercise order, dose and rest from parts, not titles or missing log fields", () => {
+    const practice: Commitment = { ...decision, modality: "hyrox", metric: "movement", slug: "carry", then: "row", sets: 3, restSeconds: 75, minimum: 1 };
+    const session: DecisionSession = { day: "Fri", modality: "hyrox", minutes: 30, parts: [
+      { kind: "movement", slug: "carry", sets: 3, restSeconds: 75 },
+      { kind: "cardio", slug: "row", intensity: "z2", intervals: [] },
+    ] };
+    expect(sessionCheck(practice, week, [session], "scheduled").status).toBe("fulfilled");
+    expect(sessionCheck({ ...practice, restSeconds: 90 }, week, [session], "scheduled").status).toBe("compromised");
+    expect(sessionCheck(practice, week, [{ ...session, parts: [...session.parts!].reverse() }], "scheduled").status).toBe("compromised");
+    expect(sessionCheck(practice, week, [{ ...session, logged: true, exercises: [{ slug: "carry", sets: [{ reps: 5, n: 3 }] }] }], "logged").status).toBe("unknown");
+    expect(commitments.safeParse([{ ...practice, slug: undefined }]).success).toBe(false);
+  });
+
+  it("defers phase-end work, includes it in the approval fingerprint and distinguishes missing swim distances", () => {
+    const head = structuredClone(headOf(roadmap.roadmap));
+    const before = scheduleKey(head);
+    const swim: Commitment = { ...decision, metric: "longestMetres", modality: "swim", timing: "phaseEnd", minimum: 1800 };
+    head.intents[0]!.commitments = [swim];
+    expect(scheduleKey(head)).not.toBe(before);
+    expect(phaseChecks(head, head.skeleton.weeks[0]!, 1200)[0]?.status).toBe("deferred");
+    const scheduled = { day: "Wed", modality: "swim", minutes: 50 } as const;
+    expect(sessionCheck(swim, week, [scheduled], "scheduled").status).toBe("unknown");
+    expect(sessionCheck(swim, week, [{ ...scheduled, metres: 1600 }], "scheduled").status).toBe("partial");
+  });
+
+  it("uses the decision in force for each week, separates delivery from exposure and respects sync gaps", () => {
+    const before = structuredClone(headOf(roadmap.roadmap));
+    before.intents[0]!.commitments = [decision];
+    const after = structuredClone(before);
+    after.at = "2027-01-25";
+    after.intents[0]!.commitments = [{ ...decision, minimum: 100 }];
+    const history = (covered: string) => decisionHistory({ revisions: [before, after] }, "2027-02-01", covered, [],
+      ["2027-01-18", "2027-01-25"].flatMap((day) => [120, 65].map((minutes) => ({ day, date: day, modality: "bike" as const, minutes }))), {});
+    expect(history("2027-01-31").map((row) => [row.weekStart, row.scheduled, row.logged.status])).toEqual([
+      [week, null, "fulfilled"], ["2027-01-25", null, "partial"],
+    ]);
+    expect(history("2027-01-29").at(-1)?.logged.status).toBe("unknown");
+    expect(readDecisionReviews([{ ref: "d0", action: "progress", reason: "Assume improvement." }],
+      [{ ...history("2027-01-29").at(-1), ref: "d0" }])).toEqual([]);
+  });
+});

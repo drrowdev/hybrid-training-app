@@ -11,6 +11,7 @@ export type Conversation = {
   rejectedProposals?: { on: string; request: string }[];
   yourEarlierNotes: {
     writtenOn: string;
+    decisionReviews?: StoredNote["decisionReviews"];
     asked: { question: string; theyAnswered: { on: string; text: string }[] }[];
     suggested: string | null;
     proposed: string | null;
@@ -44,8 +45,9 @@ export function conversationOf(notes: readonly (CoachRunView & { note: StoredNot
       for (const reply of mine) answering.add(reply.id);
       return { question, theyAnswered: mine.slice(-ANSWERS_PER_QUESTION).map((reply) => ({ on: day(reply.recordedAt), text: clip(reply.answers?.find((answer) => answer.questionId === `q${index}`)?.text ?? reply.text) })) };
     });
-    return { writtenOn: run.note.asOf, asked, suggested: run.note.suggestion, proposed: run.note.change ?? null };
-  }).filter((entry) => entry.asked.length > 0 || entry.suggested !== null || entry.proposed !== null);
+    return { writtenOn: run.note.asOf, asked, suggested: run.note.suggestion, proposed: run.note.change ?? null,
+      ...(run.note.decisionReviews?.length ? { decisionReviews: run.note.decisionReviews } : {}) };
+  }).filter((entry) => entry.asked.length > 0 || entry.suggested !== null || entry.proposed !== null || entry.decisionReviews?.length);
   const wrote = replies.filter((reply) => !answering.has(reply.id)).slice(-ATHLETE_WORDS).map((reply) => ({ on: day(reply.recordedAt), text: clip(reply.text) }));
   return earlier.length === 0 && wrote.length === 0 ? null : { yourEarlierNotes: earlier, theyWrote: wrote };
 }
@@ -100,7 +102,15 @@ export function withoutCoachsWords(body: string): string {
         for (const asked of note.asked ?? []) delete asked.question;
       }
     }
-    return JSON.stringify(payload);
+    // Only the measured/scheduled comparison is evidence, not the Coach's
+    // own explanation or the minimum it hoped to reach.
+    return JSON.stringify(payload, (key, value: unknown) => {
+      if (key === "decisionReviews") return undefined;
+      if (key === "decisions" && Array.isArray(value) && value.some((entry) => entry?.metric && entry?.expected)) return undefined;
+      if (key === "commitments" && Array.isArray(value) && value.some((entry) => entry?.expected || entry?.decision?.metric)) return undefined;
+      if (key === "decision" && value && typeof value === "object" && "metric" in value) return undefined;
+      return value;
+    });
   } catch {
     return body;
   }

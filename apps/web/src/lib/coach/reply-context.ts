@@ -20,6 +20,7 @@ import { KIND_WORD, minutesText } from "./week-words";
 import { seasonOver } from "./note-start";
 import { recordings } from "./activity-result";
 import { phaseOutlook, planningHorizon, planningWindow } from "./planning-horizon";
+import { decisionHistory } from "./planning-checks";
 
 type Row = Record<string, unknown>;
 
@@ -53,7 +54,10 @@ export function replyContextOf(
   const activities = recordings(raw, rules, workoutEvidence.training.from)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 48)
     .map(({ date, time, recordedAs, modality, recordedSeconds }) => ({ date, time, recordedAs, modality, recordedSeconds }));
-  const strengthAndHyrox = fusedSessionsWithSources(raw, rules)
+  const sessions = fusedSessionsWithSources(raw, rules);
+  const recordEnd = workoutEvidence.garmin?.recordEndsOn;
+  const decisions = decisionHistory(roadmap, current, addDaysToYmd(recordEnd && recordEnd < current ? recordEnd : current, -1), layouts ?? [], sessions, raw);
+  const strengthAndHyrox = sessions
     .filter(({ day, session, modality }) => day >= workoutEvidence.training.from && day <= today
       && session && (modality === "strength" || modality === "hyrox"))
     .toSorted((a, b) => b.day.localeCompare(a.day))
@@ -110,6 +114,7 @@ export function replyContextOf(
       plannedWeeks,
       ...figures([...plannedFigures(plannedWeeks), ...liftFigures(measured), ...distanceFigures(workoutEvidence.training.sessions, "app")]),
       plan: {
+        ...(decisions.length ? { decisionHistory: decisions } : {}),
         ...(!ended ? { planningWindow: planningHorizon(head.facts.start) } : {}),
         layoutHistoryAvailable: layouts != null,
         weeks,

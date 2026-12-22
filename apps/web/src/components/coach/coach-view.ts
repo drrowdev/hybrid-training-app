@@ -1174,6 +1174,7 @@ function assessmentFailureText(issue: unknown): string {
     case "constraints": return "The proposed training phases couldn’t be verified.";
     case "unchanged": return "The Coach suggested a change, but the resulting plan was identical.";
     case "decision": return "The recommendation didn’t match the proposed changes.";
+    case "commitments": return "The Coach couldn’t verify its recommendations against the plan.";
     case "question": return "The Coach’s follow-up question was incomplete or unexpected.";
     case "length": return "The assessment was too long to save.";
     case "read_only": return "The Coach proposed changes when you asked only for a review.";

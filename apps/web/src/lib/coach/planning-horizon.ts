@@ -3,6 +3,7 @@ import type { SkeletonWeek } from "./progression-skeleton";
 import type { PhaseIntent } from "./roadmap-candidate";
 import { MODALITIES } from "./progression-eval";
 import { SPORT } from "./focus";
+import { commitments } from "./coach-decisions";
 
 // Planning conventions, not physiological limits. Roll with the first week
 // still being planned, never with the first week a proposed edit happens to touch.
@@ -37,6 +38,10 @@ export function phaseDirection(old: PhaseIntent | undefined, phase: PhaseIntent,
   const changes: string[] = [];
   if (old?.objective.trim() !== phase.objective.trim() || old?.role !== phase.role) changes.push(phase.objective.trim());
   if (phase.raceFocus && old?.raceFocus?.why !== phase.raceFocus.why) changes.push(phase.raceFocus.why);
+  if (JSON.stringify(commitments.parse(old?.commitments ?? [])) !== JSON.stringify(commitments.parse(phase.commitments ?? []))) {
+    for (const decision of phase.commitments ?? []) changes.push(`${decision.why} ${decision.expected} ${decision.review}`);
+    if (!phase.commitments?.length) changes.push("Previous training commitments removed.");
+  }
   const priority = (keys: typeof phase.protect) => MODALITIES.filter((key) => keys?.includes(key)).map((key) => SPORT[key]).join(", ");
   if (priority(old?.protect) !== priority(phase.protect)) changes.push(`Priority: ${priority(phase.protect) || "none"}.`);
   function target(label: string, before: number | undefined, next: number | undefined, unit: string) {
@@ -68,8 +73,9 @@ export const HORIZON_GUIDANCE = "Use planningWindow. Give specific weekly change
 
 export function phaseOutlook(phases: readonly PhaseIntent[], start: string) {
   const { detailUntil } = planningHorizon(start);
-  return phases.map(({ role, from, until, objective, protect, targets, longRide, longestSwimMetres }) => ({
+  return phases.map(({ role, from, until, objective, protect, targets, longRide, longestSwimMetres, commitments }) => ({
     role, from, until, objective, protect,
+    ...(commitments?.length && from <= detailUntil ? { commitments } : {}),
     ...(until <= detailUntil ? { targets, longRide, longestSwimMetres } : {}),
   }));
 }

@@ -13,7 +13,8 @@ import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
 import { seasonAccount } from "./season-account";
 import { intakeToLedger, isExternallyProgrammed, watchRulesFromIntake } from "./intake";
-import { planningChecks } from "./planning-checks";
+import { planningChecks, scheduledChecks } from "./planning-checks";
+import { decisionWarnings, missingDecisions, shortfall } from "./coach-decisions";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
 import { providerFailureCode, type CoachResult } from "./provider";
@@ -208,6 +209,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, built.events, today, state.roadmap.racePlans, input.conversation?.performance);
   const check = (revision: Revision) => planningChecks(revision, raw, today, watchRulesFromIntake(state.intake), (start) =>
     assessment?.context.training.plan.weeks.find((week) => week.weekStart === start)?.acceptedLayout?.days.flatMap((day) => day.sessions) ?? []);
+  const acceptedChecks = check(head);
   const evidence = roadmapBrief({
     today, facts, acceptedWeeks: head.skeleton, raceReviews,
     weeklyTime: { minutes: built.availability.weeklyMinutes, stated: built.availability.stated, ...(built.availability.sustainedMinutes !== undefined ? { bestFourWeeksInARowMinutes: built.availability.sustainedMinutes } : {}) },
@@ -223,7 +225,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const feasibility = account.doses.flatMap((dose) => dose.time?.limit !== undefined && dose.time.minimum !== undefined && dose.time.minimum > dose.time.limit
       ? [{ event: dose.event.date, modality: dose.modality, basis: dose.basis, minimumWithFixedWork: dose.time.minimum, availableMinutes: dose.time.limit }] : []);
     // roadmap.program and garmin.progress.athleteProfile already carry the full records.
-    evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan, feasibility, planningChecks: check(head),
+    evidence.training = { ...(typeof evidence.training === "object" && evidence.training), assessment: assessment.request, plan, feasibility, planningChecks: acceptedChecks,
       strengthAndHyrox: training.strengthAndHyrox, recentCardio: training.recentCardio };
     evidence.garmin = { ...(typeof evidence.garmin === "object" && evidence.garmin), recentCardio: garmin.recentCardio, weeklyVolume: garmin.weeklyVolume,
       ...(garmin.recordEndsOn ? { recordEndsOn: garmin.recordEndsOn } : {}) };
@@ -330,7 +332,12 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       const practice = now.intents.some((phase) => phaseRaceFocus(phase, state.intake, input.conversation?.performance)?.source === review.source);
       return choices.length === 1 && (choices[0]!.choice === "practice") === practice ? [] : [review.source];
     }) : [];
-    const prescription = prescriptionReview(head, now, raceConflicts);
+    const scheduled = scheduledChecks(now, today, assessment?.context.training.plan.weeks ?? []);
+    const finalChecks = check(now);
+    const earlierWarnings = new Set(acceptedChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}:${warning}`)));
+    const introduced = finalChecks.flatMap(({ weekStart, warnings }) =>
+      warnings.filter((warning) => !earlierWarnings.has(`${weekStart}:${warning}`)).map((warning) => ({ weekStart, warning })));
+    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), introduced);
     if (raceConflicts.length) {
       const failure = reject("race", prescription ? { prescription, previous: read.candidate } : undefined);
       if (failure) return failure;
@@ -342,6 +349,17 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     }
     const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
     const direction = phaseChanges(head, now);
+    const lost = missingDecisions([...phasesFrom(head.intents, today), ...(repair?.plan?.previous.phases ?? [])], now.intents);
+    const tradeoffs = [
+      ...new Set(lost.map((decision) => `No longer fully covered: ${decision.why} ${decision.review}`)),
+      ...decisionWarnings(scheduled.filter((item) => item.status === "unknown")),
+      ...new Set(replacement.flatMap((phase) => (phase.commitments ?? []).flatMap((item) =>
+        item.tradeoff && !prescription?.commitments.some((gap) => gap.decision === item)
+          ? [`${item.why} ${item.tradeoff} ${item.review}`] : []))),
+    ];
+    if (assessment && !replacement.some((phase) => phase.commitments?.length)) {
+      tradeoffs.push("Session frequency and exercise details still need checking.");
+    }
     for (const guide of guides) {
       const old = head.doses?.find((dose) => dose.event === guide.event && dose.modality === guide.modality);
       if (old?.basis === "assumed" && doses.includes(guide)) {
@@ -374,7 +392,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       proposal: { basis, scheduleKey: scheduleKey(now), suggestion: suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because, candidate, ...(assessment ? { assessment: assessment.request } : {}),
         preview: previewOf(head, now, { suggestion: input.refreshing ? undefined : suggestion, direction,
           tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription),
-            ...check(now).flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}: ${warning}`)), ...(reviewed?.lines ?? [])] }) },
+            ...tradeoffs, ...finalChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}: ${warning}`)), ...(reviewed?.lines ?? [])] }) },
     };
   }
 }

@@ -12,6 +12,7 @@ export type AssessmentInput = { request: AssessmentRequest; context: ReturnType<
 
 // Only these fixed categories may reach the log or the correction instructions.
 export const assessmentIssues = {
+  commitments: "Return checkable commitments for each substantive recommendation in the changed phases. Correct the allocation or explain the compromise and when to reassess.",
   json: "Return a single complete JSON object, with assessment and phases at the top level.",
   assessment: "Include all assessment fields. Ask requires one question; keep and revise omit it.",
   question: "Provide one nonempty question only for ask; omit it for keep or revise.",
@@ -31,6 +32,7 @@ export const ASSESSMENT_ROUTE = 'Exception to short replies: for an explicit in-
 
 export const ASSESSMENT_SYSTEM = [
   INVESTIGATE, RACE_FORMAT,
+  "Use plan.decisionHistory when present: separate what was prescribed, what was logged and what changed in performance or feedback. Revisit prior decisions against their expected response; missing evidence is unknown.",
   "Check planningChecks against the weeks you propose. Compare pool minutes with pace including rests and already issued workouts. For cycling compare the longest ride with time left for supporting rides; a weekly total does not guarantee frequency. Check lifting time against accepted exercises and rests. When detail is unknown say what to verify at the next review.",
   "For a season or block review distinguish immediate changes, later strategy and decision points. Add assessment.reassess: state when to revisit the strategy and what observed training, event outcome or athlete feedback would change it. Do not claim a simulated week or a session count is booked.",
   "Keep the response compact: do not repeat accepted phases, narrative findings or unchanged event guides. For keep or ask, return only assessment and phases:[]. For revise, include only affected whole phases and new evidence or trade-offs.",
