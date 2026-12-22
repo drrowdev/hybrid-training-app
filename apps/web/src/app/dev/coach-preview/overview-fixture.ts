@@ -130,7 +130,7 @@ const roadmapOf = (): RoadmapState => ({
 } as unknown as RoadmapState);
 
 /** The Coach view for one state of the sample athlete: the watch up to date, the watch stopped syncing three days ago, or a season with nothing recorded yet. */
-export function overviewFixture(variant: OverviewVariant, options: { enabled?: boolean; answered?: boolean; grouped?: boolean } = {}): OverviewModel {
+export function overviewFixture(variant: OverviewVariant, options: { enabled?: boolean; answered?: boolean; grouped?: boolean; earlierAnswer?: boolean } = {}): OverviewModel {
   const enabled = options.enabled ?? true;
   const { sessions, setLogs } = history();
   const monday = mondayOfYmd(TODAY);
@@ -152,7 +152,7 @@ export function overviewFixture(variant: OverviewVariant, options: { enabled?: b
     garmin: variant === "garmin" ? `Garmin hasn't synced since ${day(addDaysToYmd(TODAY, -3))}. Last tried ${day(TODAY)}, 09:36: Garmin couldn't be reached.` : null,
     record: { raw: { set_logs: setLogs }, sessions: all },
     layouts: variant === "empty" ? [] : [layout],
-    note: variant === "empty" ? null : { id: "note-1", asOf: TODAY, questions: note.questions.map(({ id, text }) => ({ id, text })), suggestion: note.suggestion },
+    note: variant === "empty" ? null : { id: "note-1", asOf: TODAY, questions: note.questions.map(({ id, text }) => ({ id, text, answered: options.earlierAnswer && id === "q1" })), suggestion: note.suggestion },
     replies: options.grouped ? [{ noteId: "note-1", questionId: null, text: "Both answers",
       answers: [{ questionId: "q1", text: "One-off" }, { questionId: "q2", text: "Normal hours" }] }]
       : options.answered ? [{ noteId: "note-1", questionId: "q1", text: "One-off" }] : [],

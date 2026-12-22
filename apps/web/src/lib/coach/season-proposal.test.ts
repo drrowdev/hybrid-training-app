@@ -53,6 +53,24 @@ describe("assessment advice", () => {
     } };
   };
 
+  it("DC-K4: corrects a new revision without a stored follow-up, and only approval makes the check due", async () => {
+    const request = await input();
+    const assessment = { decision: "revise", ...findings, ...advice };
+    const decision = { modality: "strength", metric: "sessions", minimum: 1, timing: "weekly",
+      why: advice.rationale, expected: "Preserve the working load.", review: "Each week compare load at the same reps before restoring accessories." };
+    const ask = vi.fn<Ask>().mockResolvedValueOnce(answer(reply(request.state, { assessment })))
+      .mockResolvedValueOnce(answer(reply(request.state, { assessment }, (phase) => ({ ...phase, commitments: [decision] }))));
+    const made = await proposeSeason({ ...request, ask });
+    expect(ask.mock.calls[1]?.[0].correction).toBe("commitments");
+    if (made.status !== "proposed") throw new Error(made.status);
+    const { keep, deps, store } = await kept();
+    const { proposalId } = await keep("follow-up", made.proposal);
+    const first = async () => headOf((await store.state())!.roadmap!.roadmap).intents[0]!.commitments;
+    expect(await first()).toBeUndefined();
+    expect((await applyRequest(deps, { proposalId })).body.kind).toBe("applied");
+    expect(await first()).toEqual([decision]);
+  });
+
   it("DC-K4: publishes only corrected advice alongside the checked weeks and keeps independent analysis during repair", async () => {
     const request = await input();
     const decision = { modality: "strength", metric: "minutes", minimum: 120, timing: "phaseEnd",

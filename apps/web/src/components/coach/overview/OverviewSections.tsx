@@ -83,7 +83,7 @@ function QuestionItem({ question, onAnswer }: { question: QuestionView; onAnswer
       <p className={s.qText}>{question.text}</p>
       {question.answer !== null && <div className={s.said}><div className={s.mine}>{question.answer}</div></div>}
       {onAnswer && <button type="button" className={s.link} onClick={() => onAnswer(question.text, question.id)}>
-        {question.answer === null ? "Answer in chat" : "Change answer"}
+        {question.answered ? "Change answer" : "Answer in chat"}
       </button>}
     </li>
   );
@@ -91,7 +91,7 @@ function QuestionItem({ question, onAnswer }: { question: QuestionView; onAnswer
 
 export function NextSection({ model, handlers }: { model: OverviewModel; handlers: OverviewHandlers }): ReactElement {
   const { next } = model;
-  const open = next.questions.filter((question) => question.answer === null).length;
+  const open = model.card.questions;
   return (
     <div className={s.order}>
       <div className={s.block}>

@@ -32,14 +32,20 @@ export function livedByDay(sessions: readonly FusedSession[], from: string, to: 
   return out;
 }
 
+export function loggedSessionOf(session: FusedSource, raw?: Row): DoneSession | null {
+  const modality = PLANNED[session.modality];
+  if (!modality || !(session.minutes >= 0.5)) return null;
+  const detail = raw ? doneDetailOf(raw, session) : undefined;
+  return { modality, minutes: Math.round(session.minutes), ...(detail ? { detail } : {}) };
+}
+
 /** Each session of the days from `from` to `to`, by day: by kind and then the longest first (the record holds no start time), with what the record holds of it when `raw` is given. */
 function sessionsByDay(sessions: readonly FusedSource[], from: string, to: string, raw?: Row): Map<string, DoneSession[]> {
   const each = new Map<string, DoneSession[]>();
   for (const session of sessions) {
-    const modality = PLANNED[session.modality];
-    if (!modality || !(session.minutes >= 0.5) || session.day < from || session.day > to) continue;
-    const detail = raw ? doneDetailOf(raw, session) : undefined;
-    (each.get(session.day) ?? each.set(session.day, []).get(session.day)!).push({ modality, minutes: Math.round(session.minutes), ...(detail ? { detail } : {}) });
+    if (session.day < from || session.day > to) continue;
+    const logged = loggedSessionOf(session, raw);
+    if (logged) (each.get(session.day) ?? each.set(session.day, []).get(session.day)!).push(logged);
   }
   const order = (modality: Modality): number => MODALITIES.indexOf(modality);
   for (const list of each.values()) list.sort((a, b) => order(a.modality) - order(b.modality) || b.minutes - a.minutes);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { commitments, phaseChecks, readDecisionReviews, sessionCheck, type Commitment, type DecisionSession } from "./coach-decisions";
 import { decisionHistory } from "./planning-checks";
+import { parseWeeklyNote } from "./weekly-note";
 import { roadmap } from "./reply-fixtures";
 import { scheduleKey } from "./prescription-review";
 import { sharedSeedCatalog } from "./seed-catalog";
@@ -102,5 +103,49 @@ describe("commitment verification", () => {
     expect(history("2027-01-29").at(-1)?.logged.status).toBe("unknown");
     expect(readDecisionReviews([{ ref: "d0", action: "progress", reason: "Assume improvement." }],
       [{ ...history("2027-01-29").at(-1), ref: "d0" }])).toEqual([]);
+  });
+
+  it("DC-K4: the same completed dose needs matching feedback, not an unrelated rating or the model's own evidence", () => {
+    const head = structuredClone(headOf(roadmap.roadmap));
+    head.intents[0]!.commitments = [{ ...decision, expected: "Comfortable supporting rides.", review: "Each week adjust if supporting rides feel harder than usual." }];
+    const mark = { activityId: "12", date: week, modality: "bike" as const, minutes: 60, recordedAt: week, rpe: 8 };
+    const review = (activityId: string, covered = "2027-01-24", index = 0) => {
+      const rows = decisionHistory({ revisions: [head] }, "2027-01-25", covered, [], [
+        { date: week, day: week, modality: "bike", minutes: 120, activity: { summary: { directWorkoutRpe: 30 } } },
+        { date: week, day: week, modality: "bike", minutes: 60, activity: { garmin_activity_id: 12 } },
+      ], {}, [{ ...mark, activityId }]);
+      const parsed = parseWeeklyNote(JSON.stringify({ summary: "Review.", questions: [], decisionReviews: [
+        { ref: "d0", action: "adjust", reason: "The shorter ride felt hard.", evidenceIndexes: [index], evidence: [{ rpe: 1 }] },
+      ] }), { kind: "weekly-note", training: { weekly: { decisionHistory: [{ ...rows[0], ref: "d0" }] } } });
+      if (!("note" in parsed)) throw new Error(parsed.errors.join());
+      return parsed.note.decisionReviews?.[0];
+    };
+    expect(review("11")).toMatchObject({ logged: { status: "fulfilled" }, action: "unknown" });
+    expect(review("12")).toMatchObject({ logged: { status: "fulfilled" }, action: "adjust",
+      evidence: [{ date: week, basis: "stated", source: "tapped", rpe: 8 }] });
+    expect(review("12", "2027-01-23")).toMatchObject({ logged: { status: "unknown" }, action: "unknown" });
+    expect(review("12", undefined, 5)?.action).toBe("unknown");
+  });
+
+  it("keeps fractional measurements from completed activities when resolving a review", () => {
+    const measured = { date: week, basis: "measured", distanceM: 1512.5, seconds: 1250.3 };
+    const history = [{ ref: "swim", weekStart: week, decision: { ...decision, modality: "swim", metric: "longestMetres" },
+      logged: { status: "fulfilled", value: measured.distanceM }, evidence: [measured] }];
+    expect(readDecisionReviews([{ ref: "swim", action: "continue", reason: "Comparable distance.", evidenceIndexes: [0] }], history))
+      .toMatchObject([{ action: "continue", evidence: [measured] }]);
+  });
+
+  it("held out: isolates the named lift and day and keeps the latest unanswered review unknown", () => {
+    const head = structuredClone(headOf(roadmap.roadmap));
+    head.intents[0]!.commitments = [{ ...decision, modality: "strength", metric: "movement", slug: "press", day: "Mon", minimum: 1 }];
+    const sessions = [week, "2027-01-19", "2027-01-25"].map((day) =>
+      ({ day, date: day, modality: "strength" as const, minutes: 25, session: { id: day, session_rpe: day === week ? "6" : null } }));
+    const history = decisionHistory({ revisions: [head] }, "2027-02-01", "2027-01-31", [], sessions, {
+      set_logs: ["press", "row"].map((slug) => ({ session_id: week, movement: { slug }, reps: 7, weight_kg: 32 })),
+    }).map((row, i) => ({ ...row, ref: `d${i}` }));
+    expect(history[0]?.evidence).toEqual([{ date: week, basis: "stated", source: "session", rpe: 6 },
+      { date: week, basis: "measured", lift: "press", reps: 7, kg: 32 }]);
+    expect(readDecisionReviews([{ ref: "d0", action: "progress", reason: "Earlier work.", evidenceIndexes: [1] }], history, true))
+      .toMatchObject([{ weekStart: "2027-01-25", action: "unknown", logged: { status: "unknown" } }]);
   });
 });

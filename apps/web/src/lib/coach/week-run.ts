@@ -142,7 +142,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, races, raceReviews, upcoming, decisions,
-      decisionHistory: decisionHistory(roadmap, start, covered ?? today, input.layouts ?? [], sessions, raw),
+      decisionHistory: decisionHistory(roadmap, start, covered ?? today, input.layouts ?? [], sessions, raw, marks),
       ...(!closing && !covered ? { planningChecks: planningChecks(now, raw, today, watchRulesFromIntake(state.intake), (date) =>
         Object.values(acceptedLayoutOf(input.layouts ?? [], date)?.layout.days ?? {}).flat()) } : {}),
       history: longHistory(athlete.history, covered ?? today), ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}),

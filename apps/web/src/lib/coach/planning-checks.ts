@@ -3,8 +3,11 @@ import { DETAIL_WEEKS, planningWindow } from "./planning-horizon";
 import { addDaysToYmd, daysBetweenYmd } from "../dates";
 import { DAYS } from "./plan-eval";
 import { revisionForWeek } from "./lived-vs-roadmap";
-import { livedSoFar } from "./layout-lived";
-import { decisionsFor, loggedSessions, phaseChecks, scheduledSessions, sessionCheck, type DecisionSession } from "./coach-decisions";
+import { loggedSessionOf } from "./layout-lived";
+import { decisionsFor, loggedSession, phaseChecks, scheduledSessions, sessionCheck, type Commitment, type DecisionEvidence, type DecisionSession } from "./coach-decisions";
+import { activityIdOf, watchRpeOf } from "./effort-ask";
+import { marksFromExport } from "./effort-ratings";
+import type { StoredEffort } from "./reply-store";
 import type { FusedSource } from "./load-fusion";
 import { longestSwimByWeek } from "./roadmap-candidate";
 import { swimPlanWeek } from "./swim-plan";
@@ -15,10 +18,43 @@ import { sharedSeedCatalog } from "./seed-catalog";
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession } from "./week-layout";
 import type { WatchRule } from "./garmin-modality";
 
+function statedEffort(source: FusedSource, marks: readonly StoredEffort[]): DecisionEvidence | undefined {
+  const date = source.day;
+  const watch = watchRpeOf(source.activity?.summary);
+  if (watch !== null) return { date, basis: "stated", source: "watch", rpe: watch };
+  const id = source.activity && activityIdOf(source.activity);
+  const tapped = id && marks.find((mark) => mark.activityId === id && mark.date === date && mark.modality === source.modality);
+  if (tapped && tapped.rpe !== null) return { date, basis: "stated", source: "tapped", rpe: tapped.rpe };
+  const value = source.session?.session_rpe;
+  const rpe = typeof value === "string" && value.trim() ? Number(value) : value;
+  if (typeof rpe === "number" && rpe >= 0 && rpe <= 10) return { date, basis: "stated", source: "session", rpe };
+}
+
+type Completed = DecisionSession & { date: string; seconds?: number; effort?: DecisionEvidence };
+
+function responseFor(decision: Commitment, logged: Completed[]) {
+  const mine = logged.filter((session) => session.modality === decision.modality && (!decision.day || decision.day === session.day));
+  const longest = decision.metric === "supportMinutes" ? mine.toSorted((a, b) => b.minutes - a.minutes)[0] : undefined;
+  return mine.flatMap<DecisionEvidence>((session) => {
+    const { date, metres, seconds, exercises, effort } = session;
+    if (session === longest || (decision.slug && !exercises?.some((exercise) => exercise.slug === decision.slug))) return [];
+    const evidence: DecisionEvidence[] = effort ? [effort] : [];
+    if (metres && seconds) evidence.push({ date, basis: "measured", distanceM: metres, seconds });
+    for (const { slug, sets } of exercises ?? []) {
+      if (decision.slug && decision.slug !== slug) continue;
+      for (const { reps, kg, n } of sets) {
+        if (reps && kg) evidence.push({ date, basis: "measured", lift: slug, reps, kg, ...(n ? { n } : {}) });
+      }
+    }
+    return evidence;
+  });
+}
+
 /** Recompute against the revision that governed each completed week.
  * Delivery is evidence of exposure, not evidence the intervention worked. */
 export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, covered: string,
-  layouts: readonly KeptLayout[], sessions: readonly FusedSource[], raw: Record<string, unknown>) {
+  layouts: readonly KeptLayout[], sessions: readonly FusedSource[], raw: Record<string, unknown>, marks: readonly StoredEffort[] = marksFromExport(raw)) {
+  const latest = marks.toSorted((a, b) => b.recordedAt.localeCompare(a.recordedAt));
   return Array.from({ length: DETAIL_WEEKS }, (_, i) => addDaysToYmd(nextWeek, -(DETAIL_WEEKS - i) * 7)).flatMap((weekStart) => {
     const revision = revisionForWeek(roadmap, weekStart);
     if (!revision) return [];
@@ -27,12 +63,19 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
     const end = addDaysToYmd(weekStart, 6);
     const layout = acceptedLayoutOf(layouts, weekStart)?.layout;
     const scheduled = layout && scheduledSessions(layout.days);
-    const logged = end <= covered ? loggedSessions(livedSoFar(sessions, weekStart, addDaysToYmd(end, 1), raw)) : [];
+    const logged = end <= covered ? sessions.flatMap<Completed>((source) => {
+      if (source.day < weekStart || source.day > end) return [];
+      const done = loggedSessionOf(source, raw);
+      if (!done) return [];
+      const day = DAYS[daysBetweenYmd(weekStart, source.day)]!;
+      return [{ ...loggedSession(day, done), date: source.day,
+        seconds: done.detail?.cardio?.seconds, effort: statedEffort(source, latest) }];
+    }) : [];
     return decisions.map((decision) => {
       const { status, value } = sessionCheck(decision, weekStart, logged, "logged", sharedSeedCatalog());
       const planned = scheduled && sessionCheck(decision, weekStart, scheduled, "scheduled", sharedSeedCatalog());
       return { weekStart, decision, scheduled: planned ? { status: planned.status, value: planned.value } : null,
-        logged: { status, value }, coverage: end <= covered ? "complete" : "incomplete" };
+        logged: { status, value }, evidence: responseFor(decision, logged), coverage: end <= covered ? "complete" : "incomplete" };
     });
   });
 }

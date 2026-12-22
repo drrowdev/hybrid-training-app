@@ -7176,3 +7176,7 @@ Show the recommendation, near-term changes and unresolved decisions together. Gr
 ## [2026-12-22] change | Coach conversation and athlete-facing decisions
 
 Separate the recommendation, rationale and checkpoint from detailed findings. The proposal compares calculated changes by sport or week; existing drafts use their saved targets and explanations. Discuss reads the linked draft and findings without proposing edits. Request changes uses the original review context. Chronological messages, a shared input and a separate mobile overview replace the newest-first feed. Review progress uses actual job transitions without exposing private checkpoints. Approval, safety warnings and the rolling horizon remain in force (ADR 0125, DC-K4).
+
+## [2026-12-22] change | Show what changes beyond minutes and revisit accepted decisions
+
+Show workout targets and race practice alongside time changes. The training overview distinguishes completed, upcoming, missed and unknown sessions and counts outstanding questions across history pages. Weekly reviews retain the accepted check and resolve supporting observations against dated logs and effort ratings. Completion alone is not evidence of improvement. Unsupported or missing follow-ups remain unknown (DC-K4).

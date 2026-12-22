@@ -6,6 +6,7 @@ import { STALE_RUN_MS } from "./coach-store";
 import { eventName } from "./events";
 import { isExternallyProgrammed, noteKey, notesFromIntake, watchRulesFromIntake } from "./intake";
 import { resultsOf } from "./activity-result";
+import { sourceOf } from "./competition-review";
 import { datedWeeksByModality } from "./skeleton-plan";
 import { garminNotice, type GarminHealth } from "./garmin-health";
 import { recordEndsOf } from "./note-record";
@@ -43,6 +44,7 @@ const isKind = (kind: string): kind is SkeletonKind => KINDS.includes(kind);
 const isModality = (key: string): key is Modality => MODALITY_KEYS.includes(key);
 
 export type CoachLabels = {
+  messageDay?: (iso: string) => string;
   /** "30 Nov", in the athlete's own date format. */
   day: DayLabel;
   /** "Tue 24 Nov". */
@@ -275,10 +277,10 @@ export function pendingPreview(proposal: StoredSeasonProposal, head: Revision, d
 }
 
 /** Keep the proposal readable after the note or its basis changes. */
-function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[], head: Revision | null): ThreadItem | null {
+function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[], head: Revision | null, raceSports: ReadonlyMap<string, string>): ThreadItem | null {
   const current = !proposal.needsRefresh && proposal.status === "pending" && basis !== null && proposal.basis === basis;
   const { record, review } = seasonSummary(proposal, current && head ? pendingPreview(proposal, head, labels.day) : proposal.preview,
-    current ? head : null, labels.day);
+    current ? head : null, labels.day, raceSports);
   const preview = proposal.status === "approved" ? appliedView(record, proposal.id, labels.day, undos) :
     proposal.status === "rejected" ? previewViewOf(record, "dismissed", labels.day) :
       savedPreview(record, current, labels, canRetryProposal(proposal, siblings));
@@ -307,7 +309,8 @@ export function conversationGroups(conversation: Conversation, basis: string | n
   const undos = undosOf(conversation);
   const notes = context.intake && new Set(notesFromIntake(context.intake).map((note) => noteKey(note.text)));
   return conversation.replies.filter((reply) => reply.form !== true).map((reply): { at: string; items: ThreadItem[] } => {
-    const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote };
+    const said: ThreadItem = { kind: "athlete", id: `reply-${reply.id}`, text: reply.text, quote: reply.quote,
+      ...(labels.messageDay && Number.isFinite(Date.parse(reply.recordedAt)) ? { day: labels.messageDay(reply.recordedAt) } : {}) };
     const mine = (conversation.logProposals ?? []).filter((entry) => entry.statementId === reply.id);
     // A workout put back comes back as a card of its own, which stands in its place: the one put back is shown only while there is none. A message can come to more than one workout, and a later card for another of them is not that card.
     const workout = mine.flatMap((entry, index) => {
@@ -443,13 +446,15 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   }
   let newestNote: NoteView | null = null;
   const seasonProposals = input.conversation?.seasonProposals ?? [];
+  const raceSports = new Map(resultsOf(input.state.intake ?? {}).filter((result) => result.competition)
+    .map((result) => [sourceOf(result), result.modality]));
   if (newest) {
     const unread = input.seen !== newest.id;
     const items: ThreadItem[] = [{ kind: "divider", id: `day-${newest.id}`, label: labels.weekday(newest.note.asOf) }];
     // A question the athlete has answered since is shown as answered.
     const answered = new Set([...(input.conversation?.answered ?? []), ...(input.conversation?.replies ?? []).flatMap((reply) => reply.noteId === newest.id ? [...(reply.questionId ? [reply.questionId] : []), ...(reply.answers ?? []).map((answer) => answer.questionId)] : [])]);
     const proposals = seasonProposals.filter((entry) => entry.noteId === newest.id);
-    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), proposals, head) ?? []);
+    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), proposals, head, raceSports) ?? []);
     newestNote = noteViewOf(newest, labels, input.dismissed, answered, proposals.some((proposal) => proposal.status !== "superseded"));
     items.push({ kind: "note", id: newest.id, note: newestNote, reveal: unread, unread });
     items.push(...proposed.reverse());
@@ -457,7 +462,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   }
   for (const proposal of seasonProposals) {
     if (proposal.noteId === newest?.id) continue;
-    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), seasonProposals, head);
+    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), seasonProposals, head, raceSports);
     if (item) groups.push({ at: proposal.createdAt, items: [item] });
   }
   // The layout of the week that follows the note. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for. One the athlete
@@ -567,7 +572,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     ? overviewOf({
         roadmap: input.state.roadmap, intake: input.state.intake ?? {}, today: input.today, labels: { day: labels.day, weekday: labels.weekday }, health: input.garmin ?? null, garmin,
         record: input.overview.record, layouts: input.overview.layouts, page: input.overview.page, replies: input.conversation?.replies ?? [],
-        note: newest && newestNote ? { id: newest.id, asOf: newest.note.asOf, questions: newestNote.questions.map(({ id, text }) => ({ id, text })), suggestion: newestNote.suggestion } : null,
+        note: newest && newestNote ? { id: newest.id, asOf: newest.note.asOf, questions: newestNote.questions, suggestion: newestNote.suggestion } : null,
       })
     : null;
   return { status, writing, thread, overview, enabled, latestNoteId: newest?.id ?? null, unreadNoteId: newest && input.seen !== newest.id ? newest.id : null, resumes, canPlan, planWeekLabel, planAgain, canPlanSwim };

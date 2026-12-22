@@ -230,6 +230,11 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
     ...(doses ? { doses } : {}), assumptions, tradeoffs, ...(evidence.length ? { evidence } : {}) };
   if (invalid.length) return { ...issue("commitments", ["Invalid training commitments."]),
     ...(assessment ? { draft: { candidate, assessment, invalid } } : {}) };
+  // Legacy assessments predate both the short rationale and commitment checks.
+  if (assessment?.decision === "revise" && isRow(raw.assessment) && raw.assessment.rationale !== undefined &&
+    !candidate.phases.some((phase) => phase?.commitments?.length)) {
+    return issue("commitments", ["Missing training commitments."]);
+  }
   return { ...(assessment ? { assessment } : {}), candidate };
 }
 

@@ -46,31 +46,50 @@ export const commitments = commitment.array();
 export type Commitment = z.infer<typeof commitment>;
 
 const advice = z.object({ action: z.enum(["continue", "progress", "adjust", "stop", "unknown"]), reason: words });
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const response = z.union([
+  z.object({ date, basis: z.literal("stated"), rpe: z.number().min(0).max(10), source: z.enum(["watch", "tapped", "session"]) }),
+  z.object({ date, basis: z.literal("measured"), distanceM: z.number().positive(), seconds: z.number().positive() }),
+  z.object({ date, basis: z.literal("measured"), lift: words, reps: positive, kg: z.number().positive(), n: positive.optional() }),
+]);
+export type DecisionEvidence = z.infer<typeof response>;
 const observation = z.object({
-  weekStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), decision: commitment,
+  weekStart: date, decision: commitment,
   logged: z.object({ status: z.enum(["fulfilled", "partial", "compromised", "unknown"]), value: z.number().nullable() }),
+  evidence: response.array().optional(),
 });
 export const decisionReviews = observation.merge(advice).array();
 export type DecisionReview = z.infer<typeof decisionReviews>[number];
 
-/** An opinion can refer to a supplied observation, never supply its own
- * results. A week with no comparable record cannot justify progression. */
-export function readDecisionReviews(value: unknown, history: unknown): DecisionReview[] {
+/** Resolve advice against the latest due week, never against a model-supplied
+ * result. A missing review must not erase the check from the weekly record. */
+export function readDecisionReviews(value: unknown, history: unknown, includeUnknown = false): DecisionReview[] {
   if (!Array.isArray(history)) return [];
-  const rows = advice.extend({ ref: words }).array().safeParse(value);
-  if (!rows.success) return [];
-  return rows.data.flatMap(({ ref, action, reason }) => {
-    const match = history.find((row) => row?.ref === ref);
-    const source = observation.safeParse(match);
-    if (!source.success || rows.data.filter((row) => row.ref === ref).length !== 1) return [];
-    if (history.some((row) => row?.weekStart > source.data.weekStart &&
-      JSON.stringify(commitment.safeParse(row?.decision).data) === JSON.stringify(source.data.decision))) return [];
-    if (source.data.logged.status === "unknown" && action !== "unknown") return [];
-    return [{ ...source.data, action, reason }];
+  const shared = observation.extend({ ref: words });
+  const latest = new Map<string, z.infer<typeof shared>>();
+  for (const item of history) {
+    const row = shared.safeParse(item);
+    if (!row.success) continue;
+    const key = JSON.stringify(row.data.decision);
+    if ((latest.get(key)?.weekStart ?? "") < row.data.weekStart) latest.set(key, row.data);
+  }
+  const opinion = advice.extend({ ref: words, evidenceIndexes: z.number().int().nonnegative().array().max(8).optional() });
+  return [...latest.values()].flatMap<DecisionReview>(({ ref, evidence, ...source }) => {
+    const rows = Array.isArray(value) ? value.filter((row) => row?.ref === ref) : [];
+    const parsed = opinion.safeParse(rows.length === 1 ? rows[0] : undefined);
+    if (parsed.success) {
+      const { action, reason, evidenceIndexes = [] } = parsed.data;
+      const selected = [...new Set(evidenceIndexes)].map((index) => evidence?.[index]);
+      if (selected.every((item) => item !== undefined) && (action === "unknown" ||
+        (source.logged.status !== "unknown" && source.logged.value !== null && selected.length))) {
+        return [{ ...source, action, reason, ...(selected.length ? { evidence: selected } : {}) }];
+      }
+    }
+    return includeUnknown ? [{ ...source, action: "unknown", reason: source.decision.review }] : [];
   });
 }
 
-export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. Match the claim: fullBodySessions requires lower body, press and pull in each session. For frequency use trainingDays (distinct days) or sessions, not minutes. supportMinutes counts cycling outside the longest ride, not frequency. For transitions use sequence with slug and then (immediately following exercise or interval slug) in one session. For movement and sequence, minimum counts matching sessions. Use supplied exercise slugs and include all known constraints: day (Mon..Sun), sets, reps (integer minimum or exact range like "6-8"), restSeconds. Never infer an unsupported dose. In why name the action and its premise. Give expected response and observable reassessment trigger in plain language. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
+export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. Match the claim: fullBodySessions requires lower body, press and pull in each session. For frequency use trainingDays (distinct days) or sessions, not minutes. supportMinutes counts cycling outside the longest ride, not frequency. For transitions use sequence with slug and then (immediately following exercise or interval slug) in one session. For movement and sequence, minimum counts matching sessions. Use supplied exercise slugs and include all known constraints: day (Mon..Sun), sets, reps (integer minimum or exact range like "6-8"), restSeconds. Never infer an unsupported dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit, not just completion. In review say when (each weekly review or the phase's final week, matching timing), what comparable performance or athlete feedback to check and which measurable result would change the decision. Use a supported threshold or direction against a named baseline, never generic logged time or an invented benchmark. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
 
 export function decisionsFor(phases: readonly PhaseIntent[], weekStart: string) {
   const phase = phases.find((entry) => entry.from <= weekStart && weekStart <= entry.until);
@@ -191,9 +210,12 @@ export function sessionCheck(decision: Commitment, weekStart: string, sessions: 
   return result(decision, weekStart, value, basis);
 }
 
+export function loggedSession(day: Day, { modality, minutes, detail }: DoneSession): DecisionSession {
+  return { day, modality, minutes, logged: true, metres: detail?.cardio?.distanceM, exercises: detail?.exercises };
+}
+
 export function loggedSessions(days: readonly { day: Day; sessions: DoneSession[] }[]): DecisionSession[] {
-  return days.flatMap(({ day, sessions }) => sessions.map(({ modality, minutes, detail }) =>
-    ({ day, modality, minutes, logged: true, metres: detail?.cardio?.distanceM, exercises: detail?.exercises })));
+  return days.flatMap(({ day, sessions }) => sessions.map((session) => loggedSession(day, session)));
 }
 
 export function scheduledSessions(days: Record<Day, LayoutSession[]>, swims: readonly { day: Day; metres?: number }[] = []): DecisionSession[] {

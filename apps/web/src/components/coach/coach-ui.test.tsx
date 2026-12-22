@@ -189,6 +189,16 @@ describe("ChangePreview", () => {
 
 describe("CoachThread", () => {
   const handlers = { onAnswer: noop, onDismissSuggestion: noop, onApply: noop, onNotNow: noop };
+  it("separates messages on different local days without splitting the same day's replies", () => {
+    const html = renderToStaticMarkup(<CoachThread handlers={handlers} items={[
+      { kind: "athlete", id: "third", text: "Third", quote: null, day: "2027-01-10" },
+      { kind: "athlete", id: "second", text: "Second", quote: null, day: "2027-01-10" },
+      { kind: "athlete", id: "first", text: "First", quote: null, day: "2027-01-09" },
+    ]} />);
+    expect(count(html, "10 Jan")).toBe(1);
+    expect(html.indexOf("First")).toBeLessThan(html.indexOf("10 Jan"));
+    expect(html.indexOf("10 Jan")).toBeLessThan(html.indexOf("Second"));
+  });
   it("renders each kind of entry, and a link to Settings when the coach is off", () => {
     const html = renderToStaticMarkup(
       <CoachThread

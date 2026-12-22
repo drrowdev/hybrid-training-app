@@ -6,14 +6,13 @@ import type { GarminHealth } from "./garmin-health";
 import { usualSessionsOf, usualTrainingDays } from "./layout-lived";
 import type { FusedSource } from "./load-fusion";
 import { SUMMARY_WEEKS } from "./training-summary";
-import type { Day } from "./plan-eval";
 import type { SkeletonKind, SkeletonWeek } from "./progression-skeleton";
 import { watchRulesFromIntake, runSourceFromIntake } from "./intake";
 import type { SeasonPageModel, SeasonRaceView } from "./season-view";
 import type { Tell } from "./tell";
 import type { KeptLayout } from "./week-layout";
 import {
-  layoutOfWeek, matrixOf, plannedFor, recordEndsOf, SPORTS, sportShort, standingsOf, standoutsOf, lastDoneOf, TREND_WEEKS, trendsOf, usualTiles, verdictOf, weekFacts, weekStanding, weekTiles, weeksEndingAt,
+  layoutOfWeek, matrixOf, plannedFor, recordEndsOf, SPORTS, sportShort, standoutsOf, lastDoneOf, TREND_WEEKS, trendsOf, usualTiles, verdictOf, weekFacts, weekStanding, weekTiles, weeksEndingAt,
   type DayTile, type MatrixRow, type PillState, type SportKey, type Standout, type TrendView, type UsualTile, type Verdict, type WeekFacts,
 } from "./overview";
 
@@ -30,9 +29,6 @@ export const PHASE_NAME: Record<SkeletonKind, string> = { build: "Build", deload
 
 /** How many weeks of the record the season ribbon colours by what was done: older weeks are drawn as plan only. The weeks the coach's own summary of the record reaches back, which is as far as the app's own sessions are read. */
 export const RECORD_WEEKS = SUMMARY_WEEKS;
-/** The weeks the card's ribbon shows: some behind the week the athlete is in and the rest ahead of it. */
-export const CARD_WEEKS_BEHIND = 4;
-export const CARD_WEEKS_AHEAD = 7;
 /** How many weeks the Next section shows, the week the athlete is in first. */
 export const NEXT_WEEKS = 5;
 /** An event this far away or nearer is said to stand out. */
@@ -112,7 +108,7 @@ function ribbonOf(input: {
 
 /* ─────────── the whole ─────────── */
 
-export type QuestionView = { id: string; text: string; /** What the athlete answered, when they have. */ answer: string | null };
+export type QuestionView = { id: string; text: string; answered: boolean; answer: string | null };
 export type NextWeek = { weekStart: string; label: string; kind: SkeletonKind; kindLabel: string; current: boolean; counts: Record<SportKey, number | null>; flag: string | null };
 export type PhaseView = { id: string; title: string; kind: SkeletonKind; rangeLabel: string; purpose: string; current: boolean };
 /** What an edit of an event keeps of the event it replaces, so that changing its date or priority loses nothing the athlete told. */
@@ -125,7 +121,6 @@ export type EventCard = {
   lines: { label: string; value: string }[];
   keeps: EventKeeps;
 };
-export type MiniDay = { weekday: Day; letter: string; today: boolean; dots: { sport: SportKey | "class"; state: PillState }[] };
 
 export type OverviewModel = {
   /** The athlete's own day. */
@@ -134,7 +129,12 @@ export type OverviewModel = {
   asOf: string;
   /** The Garmin line, when the sync has failed and nothing has been stored since an earlier day. */
   garmin: string | null;
-  card: { lead: string | null; sub: string | null; ribbon: RibbonView; week: MiniDay[]; questions: number };
+  card: {
+    phase: PhaseView | null;
+    event: { name: string; dateLabel: string; away: number } | null;
+    sessions: { state: PillState; count: number }[];
+    questions: number;
+  };
   now: {
     verdict: Verdict;
     week: DayTile[];
@@ -161,7 +161,7 @@ export type OverviewInput = {
   record: { raw: Row; sessions: readonly FusedSource[] } | null;
   layouts: readonly KeptLayout[];
   /** The newest note: the day it is as of, its questions, and its suggestion. */
-  note: { id: string; asOf: string; questions: { id: string; text: string }[]; suggestion: { text: string; dismissed: boolean } | null } | null;
+  note: { id: string; asOf: string; questions: { id: string; text: string; answered?: boolean }[]; suggestion: { text: string; dismissed: boolean } | null } | null;
   replies: readonly { noteId: string | null; questionId: string | null; text: string; answers?: readonly { questionId: string; text: string }[] }[];
   page: SeasonPageModel;
 };
@@ -195,13 +195,12 @@ export function planNowOf(weeks: readonly Pick<SkeletonWeek, "weekStart" | "kind
   return `${PHASE_NAME[weeks[at]!.kind]} week`;
 }
 
-/** What the card leads with: when the kind of week the athlete is in next changes, or when the plan ends. Null when the weeks the plan holds do not include this one. */
-export function leadOf(weeks: readonly Pick<SkeletonWeek, "weekStart" | "kind">[], today: string, day: DayLabel): string | null {
-  const at = weeks.findIndex((week) => week.weekStart <= today && today <= addDaysToYmd(week.weekStart, 6));
-  if (at < 0) return null;
-  const change = weeks.slice(at + 1).find((week) => week.kind !== weeks[at]!.kind);
-  if (change) return `${PHASE_NAME[change.kind]} starts ${day(change.weekStart)}`;
-  return `${PHASE_NAME[weeks[at]!.kind]} until ${day(addDaysToYmd(weeks.at(-1)!.weekStart, 6))}`;
+export function sessionCounts(week: readonly DayTile[]): OverviewModel["card"]["sessions"] {
+  const counts: Record<PillState, number> = { done: 0, plan: 0, missed: 0, unknown: 0 };
+  for (const day of week) for (const pill of day.pills) counts[pill.state]++;
+  return (["done", "plan", "missed", "unknown"] as const)
+    .filter((state) => counts[state] > 0)
+    .map((state) => ({ state, count: counts[state] }));
 }
 
 const timeText = (minutes: number): string => (minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`);
@@ -221,10 +220,9 @@ export function overviewOf(input: OverviewInput): OverviewModel {
   const facts = weekFacts({ raw, sessions, weeks: weeksEndingAt(today, RECORD_WEEKS), today, recordEnds, plan });
   const trendWeeks = facts.slice(-TREND_WEEKS);
   const verdict = verdictOf(trendWeeks, day);
-  const standing = standingsOf(trendWeeks);
   const events = [...head.facts.events].sort((a, b) => a.date.localeCompare(b.date));
   const upcoming = events.filter((event) => event.date >= today && !event.horizon);
-  const nextEvent: TrainingEvent | undefined = upcoming.find((event) => event.priority !== "C") ?? upcoming[0];
+  const nextEvent: TrainingEvent | undefined = upcoming[0];
   const eventAway = nextEvent ? daysBetweenYmd(today, nextEvent.date) : null;
 
   const standouts = standoutsOf({ weeks: trendWeeks, lastDone: lastDoneOf(sessions), day });
@@ -232,11 +230,6 @@ export function overviewOf(input: OverviewInput): OverviewModel {
     standouts.push({ sport: null, head: `${eventName(nextEvent)} is ${eventAway === 0 ? "today" : eventAway === 1 ? "tomorrow" : `${eventAway} days away`}.`, detail: planNowOf(skeleton, nextEvent.date, day) });
   }
   const stands = standouts.slice(0, 4);
-
-  const behind = SPORTS.filter((sport) => standing[sport] === "behind");
-  const lead = leadOf(skeleton, today, day);
-  const away = nextEvent && eventAway !== null ? `${eventName(nextEvent)} ${eventAway === 0 ? "is today" : eventAway === 1 ? "is tomorrow" : `in ${eventAway} days`}.` : null;
-  const sub = [away, behind.length > 0 ? `Behind on ${listOf(behind.map((sport) => SHORT_LABEL[sport]))}.` : null].filter((part): part is string => part !== null).join(" ") || null;
 
   const classes = watchRulesFromIntake(intake).flatMap((rule) => rule.classes.filter((slot) => slot.ignored !== true).map((slot) => ({ name: slot.name, weekday: slot.weekday })));
   const layout = layoutOfWeek(input.layouts, currentWeek, currentWeek);
@@ -246,16 +239,13 @@ export function overviewOf(input: OverviewInput): OverviewModel {
   const factsByWeek = new Map(facts.map((entry) => [entry.weekStart, entry]));
   const ribbonEvents = events.map((event, index) => ({ key: `${event.date}:${index}`, name: eventName(event), date: event.date }));
   const nowIndex = skeleton.findIndex((entry) => entry.weekStart === currentWeek);
-  const around = nowIndex >= 0 ? skeleton.slice(Math.max(0, nowIndex - CARD_WEEKS_BEHIND), Math.max(0, nowIndex - CARD_WEEKS_BEHIND) + CARD_WEEKS_BEHIND + CARD_WEEKS_AHEAD + 1) : skeleton.slice(0, CARD_WEEKS_BEHIND + CARD_WEEKS_AHEAD + 1);
-  const cardEvents = nextEvent ? ribbonEvents.filter((event) => event.date === nextEvent.date) : [];
-  const shown = (list: readonly SkeletonWeek[], among: typeof ribbonEvents) => ribbonOf({ weeks: list, facts: factsByWeek, today, recordEnds, day, events: among, purposeOf });
 
-  const questions = (input.note?.questions ?? []).map((question): QuestionView => ({
-    id: question.id, text: question.text,
-    answer: input.replies.flatMap((reply) => reply.noteId !== input.note!.id ? [] : reply.questionId === question.id
-      ? [reply.text] : reply.answers?.filter((answer) => answer.questionId === question.id).map((answer) => answer.text) ?? []).at(-1) ?? null,
-  }));
-  const open = questions.filter((question) => question.answer === null).length;
+  const questions = (input.note?.questions ?? []).map((question): QuestionView => {
+    const answer = input.replies.flatMap((reply) => reply.noteId !== input.note!.id ? [] : reply.questionId === question.id
+      ? [reply.text] : reply.answers?.filter((entry) => entry.questionId === question.id).map((entry) => entry.text) ?? []).at(-1) ?? null;
+    return { id: question.id, text: question.text, answer, answered: !!question.answered || answer !== null };
+  });
+  const open = questions.filter((question) => !question.answered).length;
 
   const nextWeeks = skeleton.filter((entry) => entry.weekStart >= currentWeek).slice(0, NEXT_WEEKS).map((entry): NextWeek => {
     const flagged = events.filter((event) => entry.weekStart <= event.date && event.date <= addDaysToYmd(entry.weekStart, 6)).map((event) => `${eventName(event)} ${labels.weekday(event.date)}`);
@@ -294,9 +284,9 @@ export function overviewOf(input: OverviewInput): OverviewModel {
     asOf: asOfDay === null ? "No record yet" : `As of ${day(asOfDay)}`,
     garmin: input.garmin,
     card: {
-      lead, sub,
-      ribbon: shown(around, cardEvents),
-      week: week.map((entry): MiniDay => ({ weekday: entry.weekday, letter: entry.weekday[0]!, today: entry.today, dots: entry.pills.map((pill) => ({ sport: pill.sport, state: pill.state })) })),
+      phase: phases.find((phase) => phase.current) ?? null,
+      event: nextEvent && eventAway !== null ? { name: eventName(nextEvent), dateLabel: day(nextEvent.date), away: eventAway } : null,
+      sessions: sessionCounts(week),
       questions: open,
     },
     now: {
@@ -308,7 +298,7 @@ export function overviewOf(input: OverviewInput): OverviewModel {
       suggestion: input.note?.suggestion && !input.note.suggestion.dismissed ? { text: input.note.suggestion.text, on: day(input.note.asOf) } : null,
     },
     next: { weeks: nextWeeks, questions, noteId: input.note?.id ?? null },
-    season: { ribbon: shown(skeleton, ribbonEvents), phases, events: cards, canEdit: input.page.enabled },
+    season: { ribbon: ribbonOf({ weeks: skeleton, facts: factsByWeek, today, recordEnds, day, events: ribbonEvents, purposeOf }), phases, events: cards, canEdit: input.page.enabled },
     you: { usual: usualTiles(usualTrainingDays(sessions, currentWeek), classes) },
     page: input.page,
   };
