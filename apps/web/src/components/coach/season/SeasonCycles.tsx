@@ -62,12 +62,12 @@ export function SeasonCycles({ model }: { model: SeasonPageModel }): ReactElemen
                   type="button"
                   className={styles.col}
                   data-edge={blocks.some((b) => b.from === i && i > 0)}
-                  aria-label={`Week of ${entry.startLabel}, ${hours(entry.total)}`}
+                  aria-label={`Week of ${entry.startLabel}, ${entry.outline ? PHASE_LABEL[entry.kind] : hours(entry.total)}`}
                   aria-pressed={blockOfWeek(blocks, i) === blockIx}
                   onClick={() => pick(i)}
                 >
                   <span className={styles.plot}>
-                    <span className={styles.stack} style={{ height: `${(entry.total / scaleMax) * 100}%` }}>
+                    <span className={styles.stack} style={{ height: `${(entry.total / scaleMax) * 100}%`, opacity: entry.outline ? 0.5 : 1 }}>
                       {MODALITIES.map((modality) => <i key={modality} style={style({ flexGrow: entry.minutes[modality], "--c": `var(--m-${modality})` })} />)}
                     </span>
                   </span>
@@ -133,6 +133,7 @@ function BlockSummary({ block, weeks, onOpen, showTitle = false }: { block: Seas
         <span>{block.rangeLabel} · {plural(block.to - block.from + 1, "week")}</span>
       </div>
       {block.purpose && <p>{block.purpose}</p>}
+      {block.outlook && <p>{block.outlook}</p>}
       <Chips label="Building" modalities={block.building} />
       <Chips label="Protecting" modalities={block.protects} />
       {onOpen && weeks.length > 0 && <button type="button" className={`cp-btn ${styles.open}`} data-testid="open-block" onClick={onOpen}>Open block</button>}
@@ -151,8 +152,9 @@ export function Chips({ label, modalities }: { label: string; modalities: readon
 }
 
 /** A block's weeks by sport, as the plan holds them, shaded by how much each week holds against the most that sport holds in any week of the season. */
-export function BlockGrid({ block, weeks, now, picked, onPick }: { block: SeasonBlockView; weeks: readonly SeasonWeekView[]; now: number; picked: number; onPick: (index: number) => void }): ReactElement {
-  const held = weeks.slice(block.from, block.to + 1);
+export function BlockGrid({ block, weeks, now, picked, onPick }: { block: SeasonBlockView; weeks: readonly SeasonWeekView[]; now: number; picked: number; onPick: (index: number) => void }): ReactElement | null {
+  const held = weeks.slice(block.from, block.to + 1).filter((week) => !week.outline);
+  if (!held.length) return null;
   const most = Object.fromEntries(MODALITIES.map((modality) => [modality, Math.max(1, ...weeks.map((week) => week.minutes[modality]))])) as Record<SeasonModality, number>;
   const shown = MODALITIES.filter((modality) => weeks.some((week) => week.minutes[modality] > 0));
   const hasSwimTargets = held.some((week) => week.longestSwimMetres !== null);
@@ -219,6 +221,7 @@ function WeekDays({ model, week, index }: { model: SeasonPageModel; week: Season
       </ol>
     );
   }
+  if (week.outline) return <BlockSummary block={model.blocks[blockOfWeek(model.blocks, index)]!} weeks={model.weeks} />;
   const says = index > model.now ? "The days are set when the week starts." : index === model.now ? "No days are planned for this week yet." : "This week is over.";
   return (
     <div className={styles.weekPlain} data-testid="week-plain">

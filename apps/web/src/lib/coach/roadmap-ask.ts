@@ -24,6 +24,7 @@ import { MAX_ASSUMPTION_CHARS, MAX_SAYING_CHARS } from "./season-state";
 import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
+import { HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-horizon";
 
 /**
  * What the head coach is asked when it writes the roadmap: the phases from today to the athlete's last event, what each is for and where the typical
@@ -56,6 +57,7 @@ export const ROADMAP_SYSTEM = [
   "objective is what the phase is for, in one or two plain sentences the athlete will read: what changes and why. Write it the way you would tell them out loud what this stretch is for, in terms of their goals, their events and what they did lately, and never describe the data or the application: no \"the watch shows\", \"the record\", plan, ramp, split or target. State no minutes or hours in it: the application changes any number it cannot reach, and the athlete reads the weeks it works out. No encouragement, no promise of results, no marketing words.",
   "When brief.training.roadmap.revising.current is empty, write a complete new season from roadmap.start. Use the previous season only as history. Otherwise replace only affected whole phases, preserving their outer dates even when splitting or combining them. Omit unchanged phases. Compare revising.lived with current, athleteSaid, coachSuggested and yourEarlierTradeoffs. In revising.conversation the athlete’s latest statement on each issue wins; symptoms stay open until they say otherwise. Your own questions are not symptoms. Do not extrapolate a temporary reduction across the season without supporting evidence. Address new event demands from startsOn or the first remaining week, preserving other events and tapers. Explain changes, evidence duration and compromises in tradeoffs, including any gap between progression and event demands. Do not infer recovery or change earlierDoses to fit.",
   'Reply {"id":string,"phases":[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":number,"run":number,"hyrox":number,"swim":number,"mobility":number,"bike":number},"longRide":number,"longestSwimMetres":number,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Leave out longRide in a phase that does not ride, longestSwimMetres when swim is programmed elsewhere, and protect in a phase with no priority.',
+  HORIZON_GUIDANCE,
 ].join("\n");
 
 export const roadmapTask = (task: { today: string; start: string; to: string }): string =>
@@ -116,6 +118,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
   const baseline = baselineFrom(recentAsRead(facts.recent, facts.returning));
   const gap = currentInterruption(facts.recent, facts.returning);
   const preparation = input.acceptedWeeks ? eventPreparation(input.acceptedWeeks, facts.events, input.earlierDoses ?? [], input.history) : [];
+  const window = planningWindow(facts.start, input.acceptedWeeks?.weeks ?? []);
   return {
     kind: "roadmap",
     training: {
@@ -124,6 +127,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
         today: input.today,
         start: facts.start,
+        planningWindow: { ...planningHorizon(facts.start), blocks: window.blocks },
         ...(last ? { weeks: weeksBetween(facts.start, mondayOf(last.date)) + 1, lastEvent: last.date } : {}),
         events: facts.events.map((event) => ({
           date: event.date, ...(event.name !== undefined ? { name: event.name } : {}), kind: event.kind, ...eventBrief(event), priority: event.priority, ...(event.buildTo !== undefined ? { buildTo: event.buildTo } : {}),
@@ -150,8 +154,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.revising ? {
           revising: {
             current: input.revising.current.map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}), ...(phase.longestSwimMetres !== undefined ? { longestSwimMetres: phase.longestSwimMetres } : {}), ...(phase.protect ? { protect: phase.protect } : {}), basis: phase.basis })),
-            ...(input.acceptedWeeks ? { acceptedWeeks: input.acceptedWeeks.weeks.map(({ weekStart, kind, minutes, total, longRide }) =>
-              ({ weekStart, kind, minutes, total, longRide })) } : {}),
+            ...(input.acceptedWeeks ? { acceptedWeeks: window.weeks } : {}),
             ...(input.revising.lived && input.revising.lived.weeks.length > 0 ? { lived: livedForBrief(input.revising.lived) } : {}),
             ...(input.revising.because?.athleteSaid ? { athleteSaid: input.revising.because.athleteSaid } : {}),
             ...(input.revising.because?.coachSuggested ? { coachSuggested: input.revising.because.coachSuggested } : {}),

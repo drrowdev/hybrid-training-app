@@ -10,7 +10,7 @@ import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftS
 import type { StoredSwimPlan, StoredSwimProposal } from "./reply-store";
 
 /** A swim the athlete's swimming plan has on a day of the week: the swimming module wrote it, and the coach places the rest of the week around it. */
-export type PlanSwim = { day: Day; date: string; title: string; minutes: number; intensity: Intensity; lines: string[] };
+export type PlanSwim = { day: Day; date: string; title: string; minutes: number; metres?: number; intensity: Intensity; lines: string[] };
 /** The swims of a week that a swimming plan covers. Null when no plan covers the week. */
 export type SwimPlanWeek = { sessions: PlanSwim[] } | null;
 
@@ -98,8 +98,10 @@ function swimOf(row: Row, weekStart: string, metresPerMinute: number | null): Pl
   const day = DAYS[index];
   if (!day) return null;
   const total = formatSwimDistance(workout.totalLengths, workout.snapshot.course);
+  const pool = workout.snapshot.course;
   return {
     day, date, title: `${source || swimFocusTitle(workout.focus)} · ${total}`, minutes: minutesOf(workout, metresPerMinute),
+    ...(pool.unit === "m" ? { metres: Math.round(workout.totalLengths * pool.numerator / pool.denominator) } : {}),
     intensity: INTENT[String(definition["intent"])] ?? intensityOfSwim(workout), lines,
   };
 }

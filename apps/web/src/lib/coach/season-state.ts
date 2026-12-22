@@ -7,6 +7,7 @@ import { isCalendarDay } from "./tell";
 import { seasonOver, weekAheadStart } from "./note-start";
 import { SPORT } from "./focus";
 import { MODALITIES } from "./progression-eval";
+import { planningHorizon } from "./planning-horizon";
 
 /** How many of what the coach said it changed, and what it assumed, the season keeps: the latest, so that what it said before is still in front of it without the list growing for ever. */
 const KEPT_SAYINGS = 30;
@@ -17,11 +18,18 @@ export const stateWith = (state: RoadmapState, roadmap: AcceptedRoadmap, candida
   ...state, roadmap, assumptions: latest(state.assumptions, candidate.assumptions), tradeoffs: latest(state.tradeoffs, candidate.tradeoffs),
 });
 
-/** How many weeks a change moves and through which day, which is more than the weeks drawn: working the weeks out again moves the ones after them too. */
+/** Count only detailed weeks, not every difference between two simulations. */
 export function scopeLine(head: Revision, now: Revision, moved: readonly { weekStart: string }[] = weekChanges(head.skeleton, now.skeleton, head.facts.start)): string | null {
-  const last = moved.at(-1);
-  if (!last) return null;
-  return `${moved.length} ${moved.length === 1 ? "week changes" : "weeks change"}, through ${addDaysToYmd(last.weekStart, 6)}.`;
+  return changeScope(now.facts.start, moved);
+}
+
+export function changeScope(start: string, moved: readonly { weekStart: string }[]) {
+  const { detailUntil } = planningHorizon(start);
+  const near = moved.filter((week) => week.weekStart >= start && week.weekStart <= detailUntil);
+  const last = near.at(-1);
+  const later = moved.some((week) => week.weekStart > detailUntil);
+  if (!last) return later ? "Only the longer-term outlook changes." : null;
+  return `${near.length} ${near.length === 1 ? "week changes" : "weeks change"}, through ${addDaysToYmd(last.weekStart, 6)}.${later ? " Later phases are provisional." : ""}`;
 }
 
 /** What a check of the weeks says begins with its name, as `progression/acute: `; what is said of phases that are not whole does not, and is addressed to the coach. */

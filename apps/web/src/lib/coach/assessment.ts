@@ -31,6 +31,8 @@ export const ASSESSMENT_ROUTE = 'Exception to short replies: for an explicit in-
 
 export const ASSESSMENT_SYSTEM = [
   INVESTIGATE, RACE_FORMAT,
+  "Check planningChecks against the weeks you propose. Compare pool minutes with pace including rests and already issued workouts. For cycling compare the longest ride with time left for supporting rides; a weekly total does not guarantee frequency. Check lifting time against accepted exercises and rests. When detail is unknown say what to verify at the next review.",
+  "For a season or block review distinguish immediate changes, later strategy and decision points. Add assessment.reassess: state when to revisit the strategy and what observed training, event outcome or athlete feedback would change it. Do not claim a simulated week or a session count is booked.",
   "Keep the response compact: do not repeat accepted phases, narrative findings or unchanged event guides. For keep or ask, return only assessment and phases:[]. For revise, include only affected whole phases and new evidence or trade-offs.",
   "Assess the accepted weeks afresh. Earlier recommendations and decisions are hypotheses, not instructions. Give one consistent decision across the assessment, recommendation, tradeoffs and replacement phases. Describe only changes the phases actually make. Use ordinary training language, never internal decision labels or status phrases. If observing, say what to look for during ordinary training.",
   'When revising, include assessment.raceActions:[{source,choice:"practice"|"observe"}] for each raceReviews entry with an athlete answer. Practice means a phase in the resulting plan has raceFocus with that source; observe means none does. Decide from the latest athlete explanation, not the earlier classification. Use the same choice in your recommendation and all explanations.',
@@ -45,6 +47,7 @@ const assessment = z.object({
   strengths: paragraph, priorities: paragraph, reasoning: paragraph,
   recommendation: paragraph, decision: z.enum(["keep", "ask", "revise"]),
   question: z.string().trim().nullish(),
+  reassess: z.string().trim().nullish(),
   raceActions: z.unknown().optional(),
 });
 const raceActions = z.array(z.object({ source: z.string().trim().min(1), choice: z.enum(["practice", "observe"]) })).nullish();
@@ -65,6 +68,7 @@ export function readAssessment(value: unknown, render: ReturnType<typeof rendere
     { label: "Priorities", text: render(item.priorities, "assessment.priorities") },
     { label: "Trade-offs", text: render(item.reasoning, "assessment.reasoning") },
     ...(onCard ? [] : [{ label: "Recommendation", text: recommendation }]),
+    ...(item.reassess ? [{ label: "When to reassess", text: render(item.reassess, "assessment.reassess") }] : []),
     ...(question ? [{ label: "Question", text: question }] : []),
   ];
   return { report: { decision: item.decision, recommendation, onCard, question, sections,

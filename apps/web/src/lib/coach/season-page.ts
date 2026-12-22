@@ -8,7 +8,7 @@ import { injuryName, type ActiveInjury } from "./injuries";
 import { commitmentListFromIntake, isExternallyProgrammed, notesFromIntake, runScheduleFromIntake, runSourceFromIntake, watchRulesFromIntake } from "./intake";
 import { avoidFromIntake, sessionLimitsFromIntake, unavailableFromIntake } from "./limits";
 import { seasonInputOf } from "./page-model";
-import { MAX_BLOCK_WEEKS } from "./block";
+import { planningHorizon, rangeLabel } from "./planning-horizon";
 import { DAYS, type Day } from "./plan-eval";
 import { MODALITIES, type ModalityMinutes } from "./progression-eval";
 import type { SkeletonKind } from "./progression-skeleton";
@@ -110,7 +110,15 @@ const sentence = (value: string): string => (value === "" ? value : `${value[0]!
 const listOf = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 const dayNames: Record<number, string> = { 0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat" };
 
-/** The season page as the athlete sees it, from what the coach keeps: the weeks in blocks, the races, the week in progress, what they said they are training for and what the coach works from. Null while there is no season. */
+export function blockOutlook(weeks: readonly SeasonWeekView[], block: SeasonBlockView, outlookUntil: string, day: (date: string) => string) {
+  const future = weeks.slice(block.from, block.to + 1).filter((week) => week.outline);
+  if (!future.length) return block;
+  const range = rangeLabel(future.filter((week) => week.start <= outlookUntil).map((week) => week.total));
+  const review = day(addDaysToYmd(future[0]!.start, -7));
+  return { ...block, outlook: range ?? `Review the workload the week of ${review}.` };
+}
+
+/** The season page as the athlete sees it, from what the coach keeps. */
 export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   if (!input.roadmap) return null;
   const head = headOf(input.roadmap.roadmap);
@@ -120,16 +128,19 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   const found = skeleton.findIndex((week) => week.weekStart <= today && today <= addDaysToYmd(week.weekStart, 6));
   const now = found >= 0 ? found : today < skeleton[0]!.weekStart ? 0 : skeleton.length - 1;
   const swimOwned = !isExternallyProgrammed(intake, "swim");
+  const { detailUntil, outlookUntil } = planningHorizon(skeleton[now]!.weekStart);
   const swimTargets = swimOwned ? longestSwimByWeek(head.intents, skeleton, head.facts.swimming) : new Map<string, number | null>();
   const weeks = skeleton.map((week, index): SeasonWeekView => ({
     start: week.weekStart, startLabel: day(week.weekStart), kind: week.kind, minutes: week.minutes, total: week.total,
-    longestSwimMetres: swimOwned && index >= now && index < now + MAX_BLOCK_WEEKS ? swimTargets.get(week.weekStart) ?? null : null,
+    ...(week.weekStart > detailUntil ? { outline: true } : {}),
+    longestSwimMetres: swimOwned && index >= now && week.weekStart <= detailUntil ? swimTargets.get(week.weekStart) ?? null : null,
   }));
+  const blocks = blocksOf(head, day).map((block) => blockOutlook(weeks, block, outlookUntil, day));
   const roleCounts = new Map<SkeletonKind, number>();
   const roleNumbers = new Map<SkeletonKind, number>();
   for (const intent of head.intents) roleCounts.set(intent.role, (roleCounts.get(intent.role) ?? 0) + 1);
   const swimMilestones = swimOwned ? head.intents.flatMap((intent) => {
-    if (intent.longestSwimMetres === undefined) return [];
+    if (intent.longestSwimMetres === undefined || intent.until > outlookUntil) return [];
     const number = (roleNumbers.get(intent.role) ?? 0) + 1;
     roleNumbers.set(intent.role, number);
     return [{
@@ -169,7 +180,7 @@ export function seasonPageOf(input: SeasonPageInput): SeasonPageModel | null {
   const main = typeof goals["main"] === "string" && goals["provenance"] === "reported" && goals["main"].trim() !== "" ? goals["main"].trim() : null;
   const saidOn = typeof goals["reportedOn"] === "string" ? goals["reportedOn"] : typeof intake["receivedOn"] === "string" ? intake["receivedOn"] : null;
 
-  return { rangeLabel: `${day(skeleton[0]!.weekStart)} – ${day(addDaysToYmd(skeleton.at(-1)!.weekStart, 6))}`, weeks, now, nowAt: placed?.nowAt ?? 0, swimMilestones, blocks: blocksOf(head, day), events: placed?.events ?? [], races, thisWeek, said: main ? { text: main, on: saidOn ? day(saidOn) : null } : null, sports: sportsOf(head, intake, skeleton[now]!.weekStart, day), details: detailsOf(input, head), resumes: input.resumes, enabled: input.enabled };
+  return { rangeLabel: `${day(skeleton[0]!.weekStart)} – ${day(addDaysToYmd(skeleton.at(-1)!.weekStart, 6))}`, weeks, now, nowAt: placed?.nowAt ?? 0, swimMilestones, blocks, events: placed?.events ?? [], races, thisWeek, said: main ? { text: main, on: saidOn ? day(saidOn) : null } : null, sports: sportsOf(head, intake, skeleton[now]!.weekStart, day), details: detailsOf(input, head), resumes: input.resumes, enabled: input.enabled };
 }
 
 /** The sports the season holds and the ones the athlete said something of, with what the plan does with each from the week they are in; the ones they said something of first. */
@@ -182,7 +193,9 @@ export function sportsOf(head: Revision, intake: Row, from: string, day: (ymd: s
     const plan = sportPlanOf(head.skeleton, modality, from, stance?.until);
     if (!stance && plan.peak <= 0) return [];
     const outcome = outcomeOf(stance?.stance ?? null, plan, head.facts.held?.[modality] ?? 0, day, stance?.until);
-    return [{ modality, label: SEASON_LABEL[modality], stance: stance?.stance ?? null, plan: outcome.text, misses: outcome.misses }];
+    const later = plan.peakWeek && plan.peakWeek > planningHorizon(from).detailUntil && stance?.stance !== "pause";
+    return [{ modality, label: SEASON_LABEL[modality], stance: stance?.stance ?? null,
+      plan: later ? `${plan.now} min this week, building later in the season` : outcome.text, misses: outcome.misses }];
   });
   return [...rows.filter((row) => row.stance), ...rows.filter((row) => !row.stance)];
 }

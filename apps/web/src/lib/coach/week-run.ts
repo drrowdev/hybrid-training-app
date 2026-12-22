@@ -21,7 +21,8 @@ import { MODALITIES } from "./progression-eval";
 import { CoachProviderError, type CoachCall, type CoachResult } from "./provider";
 import { fallingModalities } from "./modality-progress";
 import { numbersNotGiven, parseWeeklyNote, weeklyNoteBrief, weeklyNotePrompt, type AnsweredChange } from "./weekly-note";
-import { runDaysOf, type KeptLayout } from "./week-layout";
+import { acceptedLayoutOf, runDaysOf, type KeptLayout } from "./week-layout";
+import { planningChecks } from "./planning-checks";
 import type { WatchRecord } from "./garmin-health";
 import { unseenWeekLine } from "./note-record";
 import { toldRunsOf } from "./told-runs";
@@ -29,9 +30,10 @@ import { EVENT_SOON_DAYS, weekRead } from "./week-read";
 import { applicableReviews, currentRacePlans, racePreparation, racesToReview, reviewedWithAnswers, sourcedReviews, type RaceBrief } from "./competition-review";
 import { decisionChecks } from "./athlete-profile";
 import { riseWarnings } from "./season-state";
+import { DETAIL_WEEKS } from "./planning-horizon";
 
 /** How many of the weeks ahead the note shows. */
-export const NOTE_WEEKS = 4;
+export const NOTE_WEEKS = DETAIL_WEEKS;
 
 /** The model call, with its configuration and its spend limit already applied. */
 export type Ask = (call: Pick<CoachCall, "system" | "task" | "prepared" | "day" | "image" | "stage" | "correction">) => Promise<CoachResult>;
@@ -140,6 +142,8 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, races, raceReviews, upcoming, decisions,
+      ...(!closing && !covered ? { planningChecks: planningChecks(now, raw, today, watchRulesFromIntake(state.intake), (date) =>
+        Object.values(acceptedLayoutOf(input.layouts ?? [], date)?.layout.days ?? {}).flat()) } : {}),
       history: longHistory(athlete.history, covered ?? today), ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}),
       progress: athlete.progress, program: athlete.program, ...(runs ? { runs } : {}),
       ...(input.record ? { recordEnds: input.record.endsOn, ...(input.record.tried ? { lastTried: input.record.tried } : {}) } : {}),

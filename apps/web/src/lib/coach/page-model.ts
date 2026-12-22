@@ -1,6 +1,6 @@
 import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
 import { aheadView, effortView, failureText, lastWeekView, MODALITIES, SWIM_OFFER_ID, swimAskView, swimOfferOf, swimPlanView, swimProgressionView, swimResultView, weekLayoutView, workoutLogView, type AheadWeekInput, type DayLabel, type MovementName, type NoteView, type SeasonInput, type StatusTone, type SwimPlanView, type ThreadItem, type WorkoutLogView } from "@/components/coach/coach-view";
-import { headOf } from "./accepted-roadmap";
+import { headOf, type Revision } from "./accepted-roadmap";
 import type { CoachRunView, RoadmapState, StoredNote } from "./coach-state";
 import { STALE_RUN_MS } from "./coach-store";
 import { eventName } from "./events";
@@ -14,8 +14,9 @@ import type { ScheduledFailure } from "./scheduled-outcome";
 import { fusedWeeklyLoad, type FusedSource } from "./load-fusion";
 import { overviewOf, RECORD_WEEKS, type OverviewModel } from "./overview-model";
 import type { StoredLogProposal, StoredNothing, StoredProposal, StoredReply, StoredSaved, StoredSays, StoredSeasonProposal, StoredSwimProposal, StoredUndone, StoredWeekProposal } from "./reply-store";
-import { NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
-import { routineLoadComparison } from "./season-state";
+import { factOf, NOTHING_CHANGES, previewViewOf, withDays } from "./reply-view";
+import { changeScope, phasesOf, routineLoadComparison } from "./season-state";
+import { phaseDirection, planningHorizon } from "./planning-horizon";
 import { WEEK_GONE_BY } from "./reply-text";
 import type { SeasonPageModel } from "./season-view";
 import { currentSwimDraft, usableLinkedSwim } from "./swim-plan";
@@ -247,11 +248,37 @@ function swimProposalItem(proposal: StoredSwimProposal, basis: string | null, la
   return { kind: "notice", id: `stale-${proposal.id}`, tone: "plain", text: STALE_SWIM };
 }
 
+/** Previously saved comparisons included simulated weeks. Reproject only a
+ * pending comparison against its original basis; leave the approval intact. */
+export function pendingPreview(proposal: StoredSeasonProposal, head: Revision, day: DayLabel) {
+  const { preview } = proposal;
+  const start = head.facts.start;
+  const { detailUntil } = planningHorizon(start);
+  if (!preview.differences?.some((week) => week.weekStart > detailUntil) &&
+    !preview.ahead?.some((week) => !week.outline && week.weekStart > detailUntil)) return preview;
+  const differences = preview.differences?.filter((week) => week.weekStart <= detailUntil);
+  const ahead = preview.ahead?.map((week) => week.weekStart <= detailUntil ? week :
+    { weekStart: week.weekStart, kind: week.kind, total: 0, minutes: {}, was: null, outline: true as const }) ?? null;
+  const phases = phasesOf(proposal.candidate.phases) ?? [];
+  const lines = preview.lines.map((line) => {
+    if (line.tone !== "ok") return line;
+    if (/^\d+ weeks? changes?, through /.test(line.text) && preview.differences?.length) {
+      return { ...line, text: changeScope(start, preview.differences) ?? line.text };
+    }
+    const phase = phases.find((entry) => entry.until > detailUntil && line.text.startsWith(`${day(entry.from)} to ${day(entry.until)} — `));
+    if (!phase) return line;
+    const old = head.intents.find((entry) => entry.from === phase.from && entry.until === phase.until);
+    return { ...line, text: `${phase.from} to ${phase.until} — ${phaseDirection(old, phase, start) || phase.objective}` };
+  });
+  return { ...preview, differences, ahead, lines, fact: factOf(ahead ?? [], day) };
+}
+
 /** Keep the proposal readable after the note or its basis changes. */
-function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[]): ThreadItem | null {
+function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[], head: Revision | null): ThreadItem | null {
   if (proposal.status === "approved") return { kind: "preview", id: proposal.id, preview: appliedView(proposal.preview, proposal.id, labels.day, undos) };
   if (proposal.status === "rejected") return { kind: "preview", id: proposal.id, preview: previewViewOf(proposal.preview, "dismissed", labels.day) };
-  const preview = savedPreview(proposal.preview, !proposal.needsRefresh && proposal.status === "pending" && basis !== null && proposal.basis === basis, labels, canRetryProposal(proposal, siblings));
+  const current = !proposal.needsRefresh && proposal.status === "pending" && basis !== null && proposal.basis === basis;
+  const preview = savedPreview(current && head ? pendingPreview(proposal, head, labels.day) : proposal.preview, current, labels, canRetryProposal(proposal, siblings));
   if (preview.status === "open" && !preview.blocked && (proposal.assessment || proposal.because.athleteSaid)) preview.reviewAgain = true;
   return { kind: "preview", id: proposal.id, preview };
 }
@@ -418,7 +445,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     // A question the athlete has answered since is shown as answered.
     const answered = new Set([...(input.conversation?.answered ?? []), ...(input.conversation?.replies ?? []).flatMap((reply) => reply.noteId === newest.id ? [...(reply.questionId ? [reply.questionId] : []), ...(reply.answers ?? []).map((answer) => answer.questionId)] : [])]);
     const proposals = seasonProposals.filter((entry) => entry.noteId === newest.id);
-    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), proposals) ?? []);
+    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), proposals, head) ?? []);
     newestNote = noteViewOf(newest, labels, input.dismissed, answered, proposals.some((proposal) => proposal.status !== "superseded"));
     items.push({ kind: "note", id: newest.id, note: newestNote, reveal: unread, unread });
     items.push(...proposed.reverse());
@@ -426,7 +453,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   }
   for (const proposal of seasonProposals) {
     if (proposal.noteId === newest?.id) continue;
-    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), seasonProposals);
+    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), seasonProposals, head);
     if (item) groups.push({ at: proposal.createdAt, items: [item] });
   }
   // The layout of the week that follows the note. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for. One the athlete

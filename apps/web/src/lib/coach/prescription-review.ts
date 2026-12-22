@@ -7,6 +7,7 @@ import { longestSwimByWeek, stableId, type RoadmapCandidate } from "./roadmap-ca
 import { PHASE_LABEL } from "@/components/coach/coach-view";
 import { unavailableShare } from "./limits";
 import type { SpecialistBrief } from "./outbound";
+import { planningHorizon, planningWindow } from "./planning-horizon";
 
 /** JSONB can reorder object keys. Compare an ordered projection of the actual prescription. */
 export function scheduleKey(revision: Revision) {
@@ -20,8 +21,9 @@ export function scheduleKey(revision: Revision) {
 
 /** A shortfall carried unchanged from an older plan is not a new trade-off. */
 export function prescriptionReview(before: Revision, after: Revision, raceConflicts: string[] = []) {
-  const changes = weekChanges(before.skeleton, after.skeleton, after.facts.start);
-  const cuts = after.reconciled.filter((entry) => entry.proposed > entry.used
+  const window = planningWindow(after.facts.start, after.skeleton.weeks);
+  const changes = weekChanges(before.skeleton, after.skeleton, after.facts.start).filter((week) => week.weekStart <= window.detailUntil);
+  const cuts = after.reconciled.filter((entry) => entry.weekStart <= window.detailUntil && entry.proposed > entry.used
     && (entry.because === "weekly time" || entry.because === "session limit" || entry.because === "riding share")
     && !before.reconciled.some((prior) => prior.weekStart === entry.weekStart && prior.modality === entry.modality
       && prior.of === entry.of && prior.proposed === entry.proposed && prior.used === entry.used && prior.because === entry.because));
@@ -41,17 +43,35 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
         ? [{ event: leg.event, modality: leg.modality, before: old.plan, ...measure }] : [];
     });
   });
-  if (!cuts.length && !removed.length && !newGaps.length && !raceConflicts.length) return null;
-  return { changes, cuts, removed, newGaps, raceConflicts, weeklyLimit: after.facts.maxWeeklyMinutes,
-    weeks: after.skeleton.weeks.map(({ weekStart, kind, minutes, total, longRide }) => ({ weekStart, kind, minutes, total, longRide })),
+  // Losing a sport for a whole future phase matters; shifting it between
+  // simulated weeks within that phase does not warrant another model call.
+  const displaced = after.intents.flatMap((phase) => {
+    if (phase.from <= window.detailUntil) return [];
+    const dates = after.skeleton.weeks.filter((week) => week.weekStart >= phase.from && week.weekStart <= phase.until);
+    return MODALITIES.flatMap((modality) => {
+      if (!dates.length || after.facts.focus?.[modality] === "pause" || after.facts.externalPrograms?.some((p) => p.modality === modality)) return [];
+      const had = before.skeleton.weeks.some((week) => week.weekStart >= phase.from && week.weekStart <= phase.until && week.minutes[modality] > 0);
+      return had && dates.every((week) => !week.minutes[modality]) && dates.some((week) => unavailableShare(after.unavailable, modality, week.weekStart) < 1)
+        ? [{ from: phase.from, until: phase.until, modality }] : [];
+    });
+  });
+  if (!cuts.length && !removed.length && !newGaps.length && !raceConflicts.length && !displaced.length) return null;
+  return { changes, cuts, removed, newGaps, raceConflicts, weeklyLimit: after.facts.maxWeeklyMinutes, detailUntil: window.detailUntil,
+    weeks: window.weeks, displaced, blocks: window.blocks,
     preparation };
+}
+
+export function needsCorrection(review: ReturnType<typeof prescriptionReview>) {
+  if (!review) return false;
+  return !!(review.raceConflicts.length || review.cuts.length || review.removed.length || review.displaced.length ||
+    review.newGaps.some((gap) => gap.event <= review.detailUntil));
 }
 
 export type PlanRepair = { prescription: NonNullable<ReturnType<typeof prescriptionReview>>; previous: RoadmapCandidate };
 
 export function correctionCause({ prescription }: PlanRepair) {
   if (prescription.raceConflicts.length) return "race";
-  if (prescription.removed.length) return "removed_training";
+  if (prescription.removed.length || prescription.displaced?.length) return "removed_training";
   if (prescription.cuts.length) return "allocation";
   return "preparation_gap";
 }
@@ -66,10 +86,21 @@ export const RESOLVE_PLAN = "The first proposal has material conflicts. training
 
 export function prescriptionWarnings(review: ReturnType<typeof prescriptionReview>) {
   if (!review) return [];
-  return [...review.newGaps.map((gap) => `${gap.event}: ${gap.measure === "longestSessionMinutes" ? "Longest ride" : sportLabel(gap.modality) + " peak week"} drops from ${gap.before} to ${gap.plan} min, below the ${gap.minimum} min estimate.`),
+  return [...review.newGaps.map((gap) => {
+    const measure = gap.measure === "longestSessionMinutes" ? "Longest ride" : `${sportLabel(gap.modality)} peak week`;
+    return gap.event <= review.detailUntil
+      ? `${gap.event}: ${measure} drops from ${gap.before} to ${gap.plan} min, below the ${gap.minimum} min estimate.`
+      : `${gap.event}: ${measure} decreases and is below the preparation estimate.`;
+  }),
+    ...review.displaced.map(({ from, until, modality }) => `${from} to ${until}: ${sportLabel(modality)} drops out of this phase.`),
     ...review.removed.map(({ weekStart, modality, before }) => `${weekStart}: ${sportLabel(modality)} drops from ${before} min to zero.`),
     ...review.cuts.filter((cut) => cut.used || !review.removed.some((item) => item.weekStart === cut.weekStart && item.modality === cut.modality))
       .map((cut) => `${cut.weekStart}: ${cut.of ? "Long ride" : sportLabel(cut.modality)} drops from ${cut.proposed} to ${cut.used} min to fit ${cut.because === "weekly time" ? "your weekly limit" : cut.because === "session limit" ? "your session limit" : "the planned cycling time"}.`)];
+}
+
+export function detailedDifferences(start: string, differences: ReturnType<typeof weeklyDifferences>) {
+  const { detailUntil } = planningHorizon(start);
+  return differences.filter((week) => week.weekStart >= start && week.weekStart <= detailUntil);
 }
 
 export function weeklyDifferences(before: Revision, after: Revision, changes: readonly WeekChange[]) {
