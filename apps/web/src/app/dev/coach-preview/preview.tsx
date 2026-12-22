@@ -1,6 +1,7 @@
 "use client";
 
 import { coachLabels } from "@/lib/coach/labels";
+import { decisionWarning } from "@/lib/coach/coach-decisions";
 import { previewViewOf } from "@/lib/coach/reply-view";
 
 import Link from "next/link";
@@ -65,6 +66,9 @@ function initial(scenario: Scenario): State {
       lines: [
         { tone: "ok", text: "Add a second swim from 2027-01-04 and keep Friday’s ride easy." },
         { tone: "ok", text: "4 weeks change, through 2027-01-31." },
+        { tone: "warn", text: `2027-01-04: ${decisionWarning({ weekStart: "2027-01-04", status: "compromised", value: 1, basis: "scheduled",
+          decision: { modality: "swim", metric: "sessions", minimum: 2, timing: "weekly", why: "Practise turns twice a week.",
+            expected: "Hold your rhythm after turns.", tradeoff: "Friday’s ride takes the second pool slot.", review: "Revisit this after the next swim." } })}` },
         { tone: "ok", text: "2027-01-04 to 2027-01-24 — Build up the longer swim before adding speed. Longest swim: 1600 m. cycling: 90 min. swimming: 75 min." },
         { tone: "ok", text: "2027-01-25 to 2027-01-31 — Shorten both swims before the next block. Longest swim: 1200 m. swimming: 50 min." },
       ],

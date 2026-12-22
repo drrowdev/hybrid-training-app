@@ -70,3 +70,31 @@ Compare swim time with measured pace including rests and scheduled workouts,
 supporting rides with time outside the long ride, and accepted lifts with
 exercise and rest estimates. Missing sessions are unknown. These checks
 inform the Coach and warn the athlete, never silently change a week (DC-K4).
+
+**2026-12-22 — following decisions through to the record.** Phase
+`commitments` describe the intended action and premise, expected response,
+review trigger and any deliberate compromise. They are proposals, not new
+athlete limits. A check can cover minutes, frequency, riding outside the
+longest ride, workout distance or a movement, including a specific day,
+sequence, sets, reps and rest. They travel with the phase through approval,
+carry and undo. The approval fingerprint includes them in stable key order;
+older plans without them retain their original fingerprint.
+
+Only compare within the rolling detail window. A phase-end check waits
+until the last week. A weekly budget cannot establish exercise selection
+or frequency. Compare the calculated plan with available accepted sessions
+and pool workouts, then check the final calendar-ready week including work
+already done. Use the existing single correction opportunity, deadline
+and spend ledger. An invalid replacement for a usable week does not
+discard that week. Surface shortfalls, lost decisions, unknown evidence
+and deliberate trade-offs before approval. Free prose is not proof that
+a target was specified, scheduled or met.
+
+Reconstruct the previous four weeks from the revisions in force at the
+time, accepted workouts and dated, deduplicated logs. An incomplete week,
+absent record, or unavailable exercise order or rests cannot prove delivery.
+Weekly advice links to the latest matching observation. The application
+supplies its figures; model-written values do not replace them. Prior advice
+is context, not evidence. Completing the work does not establish improvement.
+Subsequent proposals and workout writers use the comparisons and the
+athlete's feedback; changing the plan still requires approval.

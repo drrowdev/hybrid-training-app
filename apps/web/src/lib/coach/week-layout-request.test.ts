@@ -69,6 +69,27 @@ const validLayout = (weekStart = WEEK): WeekLayout => ({ weekStart, reasons: [],
 
 afterEach(() => vi.restoreAllMocks());
 
+it("DC-K4: a buildable week missing a promised movement gets one repair, with the original available if repair fails", async () => {
+  for (const repaired of [true, false]) {
+    const context = await setup();
+    const accepted = structuredClone(roadmap);
+    const decision = { metric: "movement", modality: "strength", minimum: 1, timing: "weekly", day: "Thu",
+      slug: "bench-press-flat", sets: 4, reps: 5, restSeconds: 120, why: "Keep the Thursday press.", expected: "Maintain pressing strength.", review: "Check the next press." } as const;
+    headOf(accepted.roadmap).intents[0]!.commitments = [decision];
+    await context.store.saveState({ roadmap: accepted });
+    const moved = answer({ Thu: [], Sat: [session("strength", 65), session("swim", 40, "easy")] });
+    let count = 0;
+    context.answer(async () => result(++count === 1 ? moved : repaired ? answer() : "invalid"));
+    expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+    expect(context.briefOf().training.week.decisions).toEqual([decision]);
+    expect(context.calls).toHaveLength(2);
+    const [stored] = await context.replies.weekProposals("1970-01-01", 1);
+    expect(stored!.layout.days.Thu.length).toBe(repaired ? 1 : 0);
+    expect(stored!.warnings.some((line) => line.includes(decision.why))).toBe(!repaired);
+    expect(spent(context.tables)).toEqual([{ costUsd: 0.16, for: "week" }]);
+  }
+});
+
 it("connects a race to a real workout, correcting a nonexistent link without changing the accepted season (DC-K4)", async () => {
   const race = { kind: "activity-result", activityId: "7654321", date: "2027-01-16", time: "12:00", startedAt: "2027-01-16T12:00:00.000Z",
     originalSport: "running", recordedAs: "run", modality: "hyrox", title: "Pairs", competition: true, recordedSeconds: 4000,

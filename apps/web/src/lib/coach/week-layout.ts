@@ -27,6 +27,7 @@ import { MODALITIES } from "./progression-eval";
 import { prescriptionResponse, progressForBrief, RESPONSE_GUIDANCE, type ModalityProgress } from "./modality-progress";
 import { RIDE_LONG_MAX_MINUTES } from "./progression-skeleton";
 import { cardioModality, checkSessionPartsOf, estimateMinutes, intensityOfCardioParts, readParts, sportRuledOut, type CatalogMovement, type CoachPart, type PartMovement } from "./session-parts";
+import { decisionsFor } from "./coach-decisions";
 import type { StrengthLoading } from "./strength-loading";
 import type { SwimPlanWeek } from "./swim-plan";
 import type { Trigger } from "./triggers";
@@ -135,6 +136,7 @@ export function retryTask(reasons: readonly string[]): string {
 export type ExternalRuns = { source?: string; days: readonly Day[]; stated: readonly { day: Day; kind: string | null }[]; told?: readonly { day: Day; text: string }[]; /** The days among `days` that only their record suggests: neither said by the athlete nor a run they told of. */ guessed?: readonly Day[] };
 
 export type LayoutBriefInput = {
+  decisionHistory?: ReturnType<typeof import("./planning-checks").decisionHistory>;
   raceReviews?: import("./competition-review").RacePlanning;
   reviewRace?: boolean;
   raceFocus?: import("./roadmap-candidate").PhaseIntent["raceFocus"];
@@ -223,6 +225,7 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
   const underWay = input.block ? underWayOf(input.block, weekStart) : null;
   // What the season drew for the phase this week is in: its aim and what it keeps over the others. The coach's own earlier statement, and not a quota.
   const phase = head.intents.find((intent) => intent.from <= weekStart && weekStart <= intent.until);
+  const decisions = decisionsFor(head.intents, weekStart);
   const last = input.lastWeek;
   const progression = week?.kind === "build" && !week.race && last && last.weekStart === addDaysToYmd(weekStart, -7)
     && !input.garminEndsOn && today <= weekStart ? MODALITIES.flatMap((modality) => {
@@ -239,6 +242,8 @@ export function weekLayoutBrief(input: LayoutBriefInput): SpecialistBrief {
       ...figures([...plannedFigures(week ? [week] : []), ...liftFigures(input.progress)]),
       week: {
         today, weekStart, firstDay, days,
+        ...(decisions.length ? { decisions } : {}),
+        ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory } : {}),
         ...(input.raceReviews?.length ? { raceReviews: input.raceReviews } : {}),
         ...(input.reviewRace ? { reviewRace: true } : {}),
         ...(input.raceFocus ? { raceFocus: input.raceFocus } : {}),

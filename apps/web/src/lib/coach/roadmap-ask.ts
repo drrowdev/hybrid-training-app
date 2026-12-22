@@ -25,6 +25,7 @@ import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./r
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
 import { HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-horizon";
+import { commitments, DECISION_GUIDANCE } from "./coach-decisions";
 
 /**
  * What the head coach is asked when it writes the roadmap: the phases from today to the athlete's last event, what each is for and where the typical
@@ -58,6 +59,7 @@ export const ROADMAP_SYSTEM = [
   "When brief.training.roadmap.revising.current is empty, write a complete new season from roadmap.start. Use the previous season only as history. Otherwise replace only affected whole phases, preserving their outer dates even when splitting or combining them. Omit unchanged phases. Compare revising.lived with current, athleteSaid, coachSuggested and yourEarlierTradeoffs. In revising.conversation the athlete’s latest statement on each issue wins; symptoms stay open until they say otherwise. Your own questions are not symptoms. Do not extrapolate a temporary reduction across the season without supporting evidence. Address new event demands from startsOn or the first remaining week, preserving other events and tapers. Explain changes, evidence duration and compromises in tradeoffs, including any gap between progression and event demands. Do not infer recovery or change earlierDoses to fit.",
   'Reply {"id":string,"phases":[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":number,"run":number,"hyrox":number,"swim":number,"mobility":number,"bike":number},"longRide":number,"longestSwimMetres":number,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Leave out longRide in a phase that does not ride, longestSwimMetres when swim is programmed elsewhere, and protect in a phase with no priority.',
   HORIZON_GUIDANCE,
+  DECISION_GUIDANCE,
 ].join("\n");
 
 export const roadmapTask = (task: { today: string; start: string; to: string }): string =>
@@ -153,7 +155,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
         ...(input.program && input.program.length > 0 ? { program: input.program } : {}),
         ...(input.revising ? {
           revising: {
-            current: input.revising.current.map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}), ...(phase.longestSwimMetres !== undefined ? { longestSwimMetres: phase.longestSwimMetres } : {}), ...(phase.protect ? { protect: phase.protect } : {}), basis: phase.basis })),
+            current: input.revising.current.map((phase) => ({ role: phase.role, from: phase.from, until: phase.until, objective: phase.objective, targets: phase.targets, ...(phase.longRide !== undefined ? { longRide: phase.longRide } : {}), ...(phase.longestSwimMetres !== undefined ? { longestSwimMetres: phase.longestSwimMetres } : {}), ...(phase.protect ? { protect: phase.protect } : {}), ...(phase.commitments?.length ? { commitments: phase.commitments } : {}), basis: phase.basis })),
             ...(input.acceptedWeeks ? { acceptedWeeks: window.weeks } : {}),
             ...(input.revising.lived && input.revising.lived.weeks.length > 0 ? { lived: livedForBrief(input.revising.lived) } : {}),
             ...(input.revising.because?.athleteSaid ? { athleteSaid: input.revising.because.athleteSaid } : {}),
@@ -208,6 +210,9 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
   const phases = supplied.map((phase) => (isRow(phase)
     ? Object.fromEntries(Object.entries(phase).filter(([key, value]) => !(value === null && ["longRide", "longestSwimMetres", "raceFocus", "protect"].includes(key))))
     : phase));
+  if (phases.some((phase) => isRow(phase) && phase.commitments !== undefined && !commitments.safeParse(phase.commitments).success)) {
+    return issue("commitments", ["Invalid training commitments."]);
+  }
   const lines = (key: string) => strings(raw[key]).map((line, i) => render(line, `${key}.${i}`, key === "assumptions" ? MAX_ASSUMPTION_CHARS : MAX_SAYING_CHARS));
   const assumptions = lines("assumptions");
   const tradeoffs = lines("tradeoffs");

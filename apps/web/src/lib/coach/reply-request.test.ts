@@ -67,6 +67,29 @@ describe("requested assessments without changing goals", () => {
   const review = (decision: string, phases: unknown[], extra = {}) =>
     answer(JSON.stringify({ assessment: { ...findings, decision, ...extra }, phases }), 0.1);
 
+  it("DC-K4: checks the reconciled allocation, preserves a deliberate compromise and activates it only on approval", async () => {
+    const { deps, ask, store, replies, tables } = await setup();
+    const decision = { metric: "minutes", modality: "strength", minimum: 120, timing: "phaseEnd",
+      why: "Protect time for the main lifts.", expected: "Hold the working loads.", review: "Compare the next two sessions." };
+    const compromise = { ...decision, tradeoff: "Shorten accessory work to keep the pool sessions." };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [{ ...change, commitments: [decision] }]))
+      .mockResolvedValueOnce(review("revise", [{ ...change, commitments: [compromise] }]));
+    const result = await tellRequest(deps, { text });
+    expect(result.body.kind).toBe("previewed");
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(ask.mock.calls[2]![1].correction).toBe("commitments");
+    expect(JSON.parse(ask.mock.calls[2]![1].prepared.body).brief.training.prescription.commitments)
+      .toContainEqual(expect.objectContaining({ decision, status: "partial", value: 65 }));
+    const proposal = await replies.seasonProposal(idOf(result));
+    expect(proposal?.preview.lines.some((line) => line.tone === "warn" && line.text.includes(compromise.tradeoff))).toBe(true);
+    expect(headOf((await store.state())!.roadmap!.roadmap).intents[0]?.commitments).toBeUndefined();
+    for (const row of tables.coach_proposals!) row.items = jsonbReordered(row.items);
+    expect((await applyRequest(deps, { proposalId: idOf(result) })).body.kind).toBe("applied");
+    expect(headOf((await store.state())!.roadmap!.roadmap).intents[0]?.commitments).toEqual([compromise]);
+    expect((await undoRequest({ store, replies, removeSession: vi.fn() }, { proposalId: idOf(result) })).body.kind).toBe("undone");
+    expect(headOf((await store.state())!.roadmap!.roadmap).intents[0]?.commitments).toBeUndefined();
+  });
+
   async function background() {
     const fixture = await setup();
     const { client, tables, deps } = fixture;

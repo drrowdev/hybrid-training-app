@@ -22,7 +22,7 @@ import { CoachProviderError, type CoachCall, type CoachResult } from "./provider
 import { fallingModalities } from "./modality-progress";
 import { numbersNotGiven, parseWeeklyNote, weeklyNoteBrief, weeklyNotePrompt, type AnsweredChange } from "./weekly-note";
 import { acceptedLayoutOf, runDaysOf, type KeptLayout } from "./week-layout";
-import { planningChecks } from "./planning-checks";
+import { decisionHistory, planningChecks } from "./planning-checks";
 import type { WatchRecord } from "./garmin-health";
 import { unseenWeekLine } from "./note-record";
 import { toldRunsOf } from "./told-runs";
@@ -142,6 +142,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: athlete.avoid,
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
     brief: weeklyNoteBrief({ before: head, head: now, lived: account, block, races, raceReviews, upcoming, decisions,
+      decisionHistory: decisionHistory(roadmap, start, covered ?? today, input.layouts ?? [], sessions, raw),
       ...(!closing && !covered ? { planningChecks: planningChecks(now, raw, today, watchRulesFromIntake(state.intake), (date) =>
         Object.values(acceptedLayoutOf(input.layouts ?? [], date)?.layout.days ?? {}).flat()) } : {}),
       history: longHistory(athlete.history, covered ?? today), ...(aboveThePlan ? { ahead: aboveThePlan } : {}), ...(efforts ? { efforts } : {}),
@@ -181,6 +182,7 @@ export async function writeWeekNote(input: { raw: Record<string, unknown>; state
     ahead, ...(warnings.length ? { warnings } : {}),
     ...(read.note.evidence ? { evidence: read.note.evidence } : {}),
     ...(read.note.blockReview ? { blockReview: read.note.blockReview } : {}),
+    ...(read.note.decisionReviews ? { decisionReviews: read.note.decisionReviews } : {}),
     summary: read.note.summary, questions: read.note.questions, suggestion: closing ? null : read.note.suggestion, ...(!closing && read.note.change ? { change: read.note.change } : {}),
     numbersNotGiven: numbersNotGiven(read.note, withoutCoachsWords(prepared.body)),
   };

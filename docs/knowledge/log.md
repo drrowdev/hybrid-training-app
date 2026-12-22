@@ -7160,3 +7160,7 @@ Both background calls completed in production; the correction failed a prose lim
 ## [2026-12-22] decision | Distinguish weekly prescriptions from the season outlook
 
 Show four weeks of detail, approximate ranges through week twelve, then phase strategy. Keep the simulation for feasibility and approval, not distant weekly fine-tuning. Review changes against completed work, event and block feedback, and scheduled commitments. Replay of a saved comparison preserved its approval fingerprint while removing out-of-window weekly detail (ADR 0125, DC-K4).
+
+## [2026-12-22] change | Check coaching decisions against plans, workouts and logs
+
+Structured decisions now follow the phase through approval and weekly review. Calculated budgets, scheduled work and logged exposure are separate evidence. Reuse the bounded correction pass, warn on unresolved compromises and keep missing evidence unknown. Offline cases include mismatched allocations, movement order and dose, a failed workout repair, undo, and a held-out cycling distribution comparison. Existing proposals are not retroactively assigned decisions (ADR 0125, DC-K4).

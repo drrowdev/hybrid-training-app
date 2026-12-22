@@ -1,6 +1,7 @@
 import type { Revision } from "./accepted-roadmap";
 import { DETAIL_WEEKS, HORIZON_GUIDANCE, phaseOutlook, planningHorizon } from "./planning-horizon";
-import type { planningChecks } from "./planning-checks";
+import type { decisionHistory, planningChecks } from "./planning-checks";
+import { readDecisionReviews, type DecisionReview } from "./coach-decisions";
 import { readBlockReview, type BlockRecord, type BlockReview } from "./block-review";
 import type { Conversation } from "./conversation";
 import { eventBrief } from "./events";
@@ -67,6 +68,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const system = [
     WEEKLY_NOTE_SYSTEM,
     weekly.planningWindow && HORIZON_GUIDANCE,
+    weekly.decisionHistory && 'Review weekly.decisionHistory. Compare scheduled work with dated logs, feedback and performance against the expected response and review trigger. Delivery is not improvement. Unknown is not missed. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason}] using the latest relevant observation ref for each decision. Name the evidence in words. If evidence is insufficient use unknown and say what to observe. Summarise meaningful findings; use change for anything needing approval.',
     weekly.reassess && "At this decision point use weekly.reassess and planningChecks. Compare completed training and comparable performances with the next block, the athlete's feedback and fixed commitments. If an assumption no longer holds, propose an adjustment for approval. Otherwise name the next observable trigger. Do not infer recovery or session frequency from minutes.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
     weekly.racePreparation && PRE_RACE_TASK,
@@ -95,6 +97,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
 export type AnsweredChange = { proposedOn: string; change: string; answer: "accepted" | "declined" };
 
 export type WeeklyNoteInput = {
+  decisionHistory?: ReturnType<typeof decisionHistory>;
   planningChecks?: ReturnType<typeof planningChecks>;
   /** The revision before this carry-forward and the one after it. */
   before: Revision;
@@ -149,7 +152,8 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const ahead = head.skeleton.weeks.slice(0, Math.min(input.weeks ?? DETAIL_WEEKS, DETAIL_WEEKS));
   const phase = head.intents.find((entry) => entry.from <= start && entry.until >= start);
   const boundary = !!phase && before.intents.some((entry) => entry.until >= before.facts.start && entry.until < start);
-  const reassess = boundary || input.block || input.races?.length || input.decisions?.length || input.planningChecks?.some((week) => week.warnings.length);
+  const reassess = boundary || input.block || input.races?.length || input.decisions?.length || input.decisionHistory?.length ||
+    input.planningChecks?.some((week) => week.warnings.length || week.commitments?.some((item) => item.status === "partial" || item.status === "compromised"));
   const gap = !input.recordEnds && ahead.length ? currentInterruption(head.facts.recent, head.facts.returning) : undefined;
   const horizon = addDaysToYmd(lived.asOf, EVENT_SOON_DAYS);
   const near = head.facts.events.filter((event) => event.date <= horizon);
@@ -169,6 +173,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
       weekly: {
         today: lived.asOf,
         planningWindow: planningHorizon(start),
+        ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory.map((row, i) => ({ ...row, ref: `d${i}` })) } : {}),
         ...(input.planningChecks?.length ? { planningChecks: input.planningChecks } : {}),
         ...(reassess ? { reassess: { phaseBoundary: boundary, objective: phase?.objective, reviewBy: phase?.until,
           raceReported: !!input.races?.length, blockReview: !!input.block, changedResponse: !!input.decisions?.length } } : {}),
@@ -211,7 +216,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
 }
 
 export type NoteEvidence = Evidence;
-export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; evidence?: NoteEvidence[]; blockReview?: BlockReview; raceReviews?: RaceReview[]; racePlans?: RacePlan[] };
+export type WeeklyNote = { summary: string; questions: string[]; suggestion: string | null; change: string | null; evidence?: NoteEvidence[]; blockReview?: BlockReview; raceReviews?: RaceReview[]; racePlans?: RacePlan[]; decisionReviews?: DecisionReview[] };
 
 /** Only computed facts can be referenced. Never resolve arbitrary paths in the athlete's payload. */
 function noteFigures(read: WeekRead, preparation: ReturnType<typeof eventPreparation>): Record<string, NoteFigure> {
@@ -336,6 +341,7 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
   };
   const note = { summary: render((raw["summary"] as string).trim(), "summary"), questions: (raw["questions"] as string[]).map((q, i) => render(q, `questions.${i}`)), suggestion: optional("suggestion"), change: optional("change") };
   const weekly = isRow(brief?.training) ? brief.training.weekly : undefined;
+  const reviews = readDecisionReviews(raw.decisionReviews, isRow(weekly) ? weekly.decisionHistory : undefined);
   const blockReview = isRow(weekly) && weekly.block ? readBlockReview(raw.blockReview, weekly.block) : undefined;
   const raceReviews = isRow(weekly) && weekly.races ? readRaceReviews(raw.raceReviews, weekly.races, render) : [];
   if (!raceReviews) return { errors: ["Missing or ungrounded competition review."] };
@@ -353,5 +359,5 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
     note.summary = [...raceReviews.flatMap((race) => [[race.strength, race.development, race.lesson].filter(Boolean).join(" "),
       ...(race.next && race.check ? [`${race.next} ${race.check}`] : [])]), note.summary].join("\n\n");
   }
-  return invalid.length ? { errors: invalid } : { note: { ...note, ...(evidence.length ? { evidence } : {}), ...(blockReview ? { blockReview } : {}), ...(raceReviews.length ? { raceReviews } : {}), ...(racePlans.length ? { racePlans } : {}) } };
+  return invalid.length ? { errors: invalid } : { note: { ...note, ...(reviews.length ? { decisionReviews: reviews } : {}), ...(evidence.length ? { evidence } : {}), ...(blockReview ? { blockReview } : {}), ...(raceReviews.length ? { raceReviews } : {}), ...(racePlans.length ? { racePlans } : {}) } };
 }
