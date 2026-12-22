@@ -87,8 +87,9 @@ export function correctionCause({ prescription }: PlanRepair) {
 
 export function withPrescription(brief: SpecialistBrief, repair?: PlanRepair): SpecialistBrief {
   if (!repair) return brief;
+  const { phases, doses, assumptions, tradeoffs } = repair.previous;
   return { ...brief, training: { ...(typeof brief.training === "object" && brief.training),
-    prescription: repair.prescription, firstDraft: repair.previous } };
+    prescription: repair.prescription, firstDraft: { phases, doses, assumptions, tradeoffs } } };
 }
 
 export const RESOLVE_PLAN = "The first proposal has material conflicts. training.prescription contains calculated weeks, cuts, displaced sports, preparation, commitments and feasibility. Correct mismatches against the actual allocation. Retain commitments; if one cannot fit, include its tradeoff and review trigger rather than deleting it or lowering its minimum. For raceConflicts, align assessment.raceActions, the new recommendation and the final phase raceFocus for each listed source. Reconsider competing goals and feasible alternatives within stated limits. Return the full replacement for the first response against the original plan, not a patch to the draft. Fix accidental losses. For deliberate trade-offs explain exactly what gives way, when, why and when to reassess. Do not claim lost work remains scheduled. Never change a reference merely to close a gap.";

@@ -25,6 +25,7 @@ export type RidingHistory = {
   longRides: number;
   /** The longest rides of the last year, longest first. */
   longest: Ride[];
+  longestOnRecord?: Ride;
   /** The middle of the rides' lengths in minutes. */
   typicalMinutes: number | null;
   /** Kilometres an hour over their long rides with a distance, all of them together; null with fewer than MIN_PACE_RIDES, since a pace from one ride says little. */
@@ -50,7 +51,10 @@ function recordedRides(raw: Row, from: string, asOf: string, rules?: readonly Wa
 
 /** What the athlete's own recorded rides, indoors and out, say about their riding in the last year. Pure; reads a personal export and sends nothing. */
 export function ridingFromExport(raw: Row, asOf: string, rules?: readonly WatchRule[]): RidingHistory {
-  const rides = recordedRides(raw, addDaysISO(asOf, -RIDING_DAYS), asOf, rules);
+  const all = recordedRides(raw, "0000-01-01", asOf, rules);
+  const from = addDaysISO(asOf, -RIDING_DAYS);
+  const rides = all.filter(({ date }) => date >= from);
+  const longestOnRecord = all.reduce<Ride | undefined>((best, ride) => !best || ride.minutes > best.minutes ? ride : best, undefined);
   const measured = rides.filter((ride) => ride.minutes >= LONG_RIDE_MINUTES && ride.km !== null);
   const hours = measured.reduce((sum, ride) => sum + ride.minutes / 60, 0);
   const lengths = rides.map((ride) => ride.minutes).sort((a, b) => a - b);
@@ -60,6 +64,7 @@ export function ridingFromExport(raw: Row, asOf: string, rules?: readonly WatchR
     rides: rides.length,
     longRides: rides.filter((ride) => ride.minutes >= LONG_RIDE_MINUTES).length,
     longest: [...rides].sort((a, b) => b.minutes - a.minutes).slice(0, LONGEST),
+    ...(longestOnRecord ? { longestOnRecord } : {}),
     typicalMinutes: lengths.length === 0 ? null : lengths.length % 2 ? lengths[mid]! : Math.round((lengths[mid - 1]! + lengths[mid]!) / 2),
     longRidePaceKmh: measured.length >= MIN_PACE_RIDES && hours > 0 ? Math.round((measured.reduce((sum, ride) => sum + ride.km!, 0) / hours) * 10) / 10 : null,
   };

@@ -6,6 +6,15 @@ type Row = Record<string, unknown>;
 const row = (value: unknown): value is Row => !!value && typeof value === "object" && !Array.isArray(value);
 const keys = decisionFields.keyof().options;
 
+// The wire schema shares these fields across variants to stay within Azure's
+// property limit. Stored commitments and older checkpoints remain flat.
+function flatDecision(value: unknown) {
+  if (!row(value) || !row(value.rationale)) return value;
+  const { rationale, ...fields } = value;
+  if (Object.keys(rationale).some((key) => !["why", "expected", "review", "tradeoff"].includes(key) || key in fields)) return value;
+  return { ...fields, ...rationale };
+}
+
 function read(value: unknown) {
   if (!row(value)) return commitment.safeParse(value);
   const fields = Object.entries(value).filter(([key, field]) => field !== null ||
@@ -30,7 +39,8 @@ export type RepairItem = {
 export function splitCommitments(value: unknown, phase: number, invalid: RepairItem[]) {
   const valid: Commitment[] = [];
   const items = Array.isArray(value) ? value : [value];
-  items.forEach((item, index) => {
+  items.forEach((wire, index) => {
+    const item = flatDecision(wire);
     const parsed = read(item);
     if (parsed.success) {
       valid.push(parsed.data);

@@ -305,10 +305,13 @@ export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: st
     const direction = unit === "%" ? percentDirection(match.input.slice(0, match.index), match.input.slice(match.index + match[0].length)) : 0;
     const sign = match[1] ? (match[1] === "+" ? 1 : -1) : direction || 1;
     const value = String(sign * Number(magnitude));
-    return { value, unit, display: match[1] ? value : magnitude, conflicting: direction !== 0 && direction !== sign && magnitude !== "0" };
+    const precision = THOUSANDS.test(match[2]!) ? match[2]!.split(".")[1]?.length : match[2]!.split(/[.,]/)[1]?.length;
+    return { value, unit, precision, display: match[1] ? value : magnitude, conflicting: direction !== 0 && direction !== sign && magnitude !== "0" };
   });
   // The payload is JSON, where a comma only separates two values: its numbers are the numbers it holds, and only the text inside it is read as a person writes. A payload that is not JSON is read as text.
   const given = new Set<string>();
+  const distances = new Set<number>();
+  const paces = new Set<number>();
   const inUnit: Record<Unit, Set<string>> = { kg: new Set(), km: new Set(), "%": new Set() };
   const addNumber = (value: string, unit?: Unit) => { given.add(value); if (unit) inUnit[unit].add(value); };
   const collect = (value: unknown, key = ""): void => {
@@ -316,17 +319,32 @@ export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: st
     if (typeof value === "number") { if (Number.isFinite(value)) addNumber(String(value), unit); }
     else if (typeof value === "string") numbers(value).forEach((entry) => { if (!entry.conflicting) addNumber(entry.value, entry.unit ?? unit); });
     else if (Array.isArray(value)) value.forEach((entry) => collect(entry, key));
-    else if (isRow(value)) Object.entries(value).forEach(([name, entry]) => {
-      // An index in a reference name is not an observed quantity.
-      if (name !== "metric" || !("phrase" in value)) collect(entry, name);
-    });
+    else if (isRow(value)) {
+      const metres = value.distanceM ?? value.loggedDistanceM;
+      if (typeof metres === "number" && metres > 0 && Number.isFinite(metres)) {
+        distances.add(metres);
+        if (typeof value.seconds === "number" && value.seconds > 0) paces.add(Math.round(value.seconds * 1000 / metres));
+      }
+      if (value.unit === "m" && typeof value.value === "number" && value.value > 0) distances.add(value.value);
+      Object.entries(value).forEach(([name, entry]) => {
+        // An index in a reference name is not an observed quantity.
+        if (name !== "metric" || !("phrase" in value)) collect(entry, name);
+      });
+    }
   };
   let parsed: unknown;
   try { parsed = JSON.parse(payload); } catch { parsed = payload; }
   collect(parsed);
-  const stated = [note.summary, ...note.questions, note.suggestion ?? "", note.change ?? ""].flatMap(numbers);
-  return [...new Set(stated.flatMap(({ value, unit, display, conflicting }) =>
-    conflicting || !given.has(value) ? [display] : unit && !inUnit[unit].has(value) ? [`${display} ${unit}`] : []))];
+  const stated = [note.summary, ...note.questions, note.suggestion ?? "", note.change ?? ""].flatMap((text) =>
+    numbers(text.replace(/\b(\d+):([0-5]\d)\s*\/\s*km\b/gi, (match, minutes, seconds) =>
+      paces.has(Number(minutes) * 60 + Number(seconds)) ? " " : match)));
+  return [...new Set(stated.flatMap(({ value, unit, display, precision, conflicting }) => {
+    if (unit === "km" && !conflicting && Number(value) > 0 && (precision ?? 0) <= 3) {
+      const scale = 10 ** (3 - (precision ?? 0));
+      if ([...distances].some((metres) => Math.round(metres / scale) * scale / 1000 === Number(value))) return [];
+    }
+    return conflicting || !given.has(value) ? [display] : unit && !inUnit[unit].has(value) ? [`${display} ${unit}`] : [];
+  }))];
 }
 
 /** The note as written; one that is not what was asked for is reported and not repaired. */

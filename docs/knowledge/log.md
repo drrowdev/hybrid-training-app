@@ -7194,3 +7194,9 @@ An imported `mustKeep` string is not proof of an ongoing exercise order. Preserv
 ## [2026-12-22] change | Compare the work before adjusting time
 
 Review working sets by movement pattern, loads at matching reps, stated set effort separately from session effort, and adjacent leg demands. A smaller slot with no exercises is a scheduling question, not a strength verdict. Fewer sets than most logged lifting weeks (at least three observed) invite explanation, not an automatic increase. A single rounding step alone is not a training change. Recheck scheduled swims against newly accepted distance targets through the existing preview and approval path; avoid replacing work already started. These are review conventions, not recovery or safety thresholds (DC-K4, DC-P4).
+
+## [2026-12-22] change | Recover individual season review recommendations
+
+Constrain recommendation fields by metric in both strict outputs. One full correction can hand off to one smaller, item-only repair; an unsuccessful repair can be resumed from the existing private review checkpoint, not applied as a partial plan. Keep proposed changes out of failure summaries by rendering recorded evidence instead of draft prose. Retain the approval and stale-state checks (DC-K4).
+
+Recognise kilometres rounded from recorded metres and pace derived from the same workout. Distinguish the longest ride in the available record from the rolling-year comparison; the older peak does not change current planning capacity.

@@ -76,6 +76,7 @@ export type AthleteSkeleton = {
   availability: { weeklyMinutes: number; stated: boolean; sustainedMinutes?: number };
   /** The longest ride they have recorded in the last year, in minutes. */
   longestRideMinutes: number | null;
+  rideHistory: Pick<ReturnType<typeof ridingFromExport>, "longestOnRecord" | "longest" | "asOf">;
   /** What the athlete said they want of each sport across the season, and the last day of a stance they gave one for. */
   focus: FocusFacts;
   focusUntil: FocusUntil;
@@ -155,6 +156,7 @@ export function athleteSkeleton(raw: Row, intake: Row, options: { asOf: string; 
     skeleton, events, start, ended, recent, returning, history, garminSummary, progress: modalityProgressFromExport(raw, rules, { history, asOf: options.asOf }), program: programFactsFromExport(raw), runner, commitments, held, externalPrograms, sessionLimits, avoid: [...avoidFromIntake(intake, options.asOf), ...avoidFromInjuries(activeInjuriesOf(raw))], unavailable,
     availability: { weeklyMinutes: weeklyCap(events, maxWeeklyMinutes), stated: stated !== undefined, ...(sustained !== null ? { sustainedMinutes: sustained } : {}) },
     longestRideMinutes: riding.longest[0]?.minutes ?? null, longRideShare, focus, focusUntil, swimming,
+    rideHistory: { asOf: riding.asOf, longest: riding.longest, longestOnRecord: riding.longestOnRecord },
   };
 }
 
