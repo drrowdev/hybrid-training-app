@@ -162,7 +162,7 @@ export type OverviewInput = {
   layouts: readonly KeptLayout[];
   /** The newest note: the day it is as of, its questions, and its suggestion. */
   note: { id: string; asOf: string; questions: { id: string; text: string }[]; suggestion: { text: string; dismissed: boolean } | null } | null;
-  replies: readonly { noteId: string | null; questionId: string | null; text: string }[];
+  replies: readonly { noteId: string | null; questionId: string | null; text: string; answers?: readonly { questionId: string; text: string }[] }[];
   page: SeasonPageModel;
 };
 
@@ -252,7 +252,8 @@ export function overviewOf(input: OverviewInput): OverviewModel {
 
   const questions = (input.note?.questions ?? []).map((question): QuestionView => ({
     id: question.id, text: question.text,
-    answer: input.replies.filter((reply) => reply.noteId === input.note!.id && reply.questionId === question.id).at(-1)?.text ?? null,
+    answer: input.replies.flatMap((reply) => reply.noteId !== input.note!.id ? [] : reply.questionId === question.id
+      ? [reply.text] : reply.answers?.filter((answer) => answer.questionId === question.id).map((answer) => answer.text) ?? []).at(-1) ?? null,
   }));
   const open = questions.filter((question) => question.answer === null).length;
 

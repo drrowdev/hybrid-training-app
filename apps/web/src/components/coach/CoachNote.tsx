@@ -38,10 +38,11 @@ export function Figure({ active, delay, caption, sub, gone = false, children }: 
 }
 
 /** The weekly note: the text appears word by word the first time it is read; tapping skips that. Then what they did last week, the weeks ahead, the questions and one suggestion. */
-export function CoachNote({ note, revealing, onSkip, onAnswers, onDismissSuggestion }: {
+export function CoachNote({ note, revealing, onSkip, onAnswer, onAnswers, onDismissSuggestion }: {
   note: NoteView;
   revealing: boolean;
   onSkip: () => void;
+  onAnswer?: (id: string) => void;
   /** Absent where the athlete cannot reply: a question is then shown without a button. */
   onAnswers?: (answers: NoteAnswer[]) => Promise<boolean>;
   onDismissSuggestion: () => void;
@@ -52,6 +53,7 @@ export function CoachNote({ note, revealing, onSkip, onAnswers, onDismissSuggest
   const settled = !revealing;
   const article = useRef<HTMLElement | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [together, setTogether] = useState(false);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const unanswered = note.questions.filter((question) => !question.answered);
@@ -119,6 +121,10 @@ export function CoachNote({ note, revealing, onSkip, onAnswers, onDismissSuggest
                 <div key={question.id} className={styles.question} data-answered={question.answered}>
                   {question.answered ? (
                     <><div>{question.text}</div><span className={styles.answered}><IconCheck />Answered</span></>
+                  ) : onAnswer && !together ? (
+                    <><span>{question.text}</span>
+                      <button type="button" className={`cp-btn ghost ${styles.small}`} data-testid="coach-answer" onClick={() => onAnswer(question.id)}>Answer</button>
+                    </>
                   ) : onAnswers ? (
                     <label className={styles.questionLabel}>{question.text}
                       <textarea className={styles.answerField} rows={2} maxLength={MAX_REPLY_CHARS} value={drafts[question.id] ?? ""} disabled={sending} onChange={(event) => setDrafts((current) => ({ ...current, [question.id]: event.target.value }))} />
@@ -126,7 +132,9 @@ export function CoachNote({ note, revealing, onSkip, onAnswers, onDismissSuggest
                   ) : <div>{question.text}</div>}
                 </div>
               ))}
-              {onAnswers && unanswered.length > 0 && <button className={`cp-btn primary ${styles.small}`} type="submit" disabled={sending || answers.length === 0 || tooLong}>{sending ? "Sending…" : "Send answers"}</button>}
+              {onAnswer && onAnswers && unanswered.length > 1 && <button type="button" className={`cp-btn ghost ${styles.small}`} disabled={sending}
+                aria-expanded={together} onClick={() => setTogether(!together)}>{together ? "Answer separately" : "Answer together"}</button>}
+              {onAnswers && (!onAnswer || together) && unanswered.length > 0 && <button className={`cp-btn primary ${styles.small}`} type="submit" disabled={sending || answers.length === 0 || tooLong}>{sending ? "Sending…" : "Send answers"}</button>}
               {tooLong && <p role="alert">Shorten the answers before sending.</p>}
               {failed && <p role="alert">Couldn&apos;t send your answers. Try again.</p>}
             </form>

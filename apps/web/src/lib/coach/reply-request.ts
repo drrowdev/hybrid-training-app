@@ -193,6 +193,9 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   const buildId = isRunId(input["buildId"]) ? input["buildId"] : null;
   if (input["buildId"] !== undefined && !buildId) return reply(400, "invalid");
   const retryId = isRunId(input["retryId"]) ? input["retryId"] : null;
+  const discussId = isRunId(input["discussId"]) ? input["discussId"] : null;
+  if (input["discussId"] !== undefined && (!discussId || options.form || options.review ||
+    Object.keys(input).some((key) => key !== "discussId" && key !== "text"))) return reply(400, "invalid");
   if ((input["retryId"] !== undefined && !retryId) || (retryId && buildId)) return reply(400, "invalid");
   const revision = typeof input["revision"] === "string" ? input["revision"].trim() : "";
   if (input["revision"] !== undefined && (!retryId || !revision || revision.length > MAX_REPLY_CHARS || input["tells"] !== undefined || input["text"] !== undefined || input["noteId"] !== undefined || input["questionId"] !== undefined || options.form)) return reply(400, "invalid");
@@ -209,6 +212,9 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   const state = await deps.store.state();
   if (!state) return reply(404, "no_coach");
   if (!state.shared) return reply(200, "stopped", { reason: "not_shared" });
+  const discussion = discussId ? await deps.replies.seasonProposal(discussId) : null;
+  if (discussId && (!discussion || discussion.status !== "pending" || discussion.needsRefresh || discussion.preview.blocked ||
+    !state.roadmap || discussion.basis !== basisOf(headOf(state.roadmap.roadmap).id, state.intake))) return reply(409, "build_stale");
   const resume = options.review;
   const pendingSeason = async () => (await deps.replies.seasonProposals("1970-01-01T00:00:00Z", 1, ["pending"]))[0]?.id ?? null;
   if (resume && (!state.roadmap || state.updatedAt !== resume.version || await pendingSeason() !== resume.pending)) return reply(200, "build_stale");
@@ -240,7 +246,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
   }
 
   // The question an answer answers is the one the coach asked, as it was kept: what the browser says it was is not taken.
-  let quote: string | null = null;
+  let quote: string | null = discussion?.preview.title ?? null;
   const grouped: { questionId: string; text: string }[] = [];
   const groupedQuestions: string[] = [];
   if (Array.isArray(batch)) {
@@ -284,7 +290,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     return askUntil(deadline, deps.ask)(coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left)), call, { ledger });
   };
   let origin: Awaited<ReturnType<typeof assessmentOrigin>> = null;
-  const chatRetry = !source && !retrySeason && !questionId && !options.form && !formChanges && !batch && said === REVIEW_AGAIN;
+  const chatRetry = !discussion && !source && !retrySeason && !questionId && !options.form && !formChanges && !batch && said === REVIEW_AGAIN;
   if (retrySeason || chatRetry) {
     const today = exportDay(exported.payload);
     if (!today || !state.roadmap) return reply(200, "build_failed");
@@ -341,8 +347,13 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
     } else if (formChanges) {
       read = await readChanges({ raw: exported.payload, state, tells: formChanges, said: withProposalFeedback(priorRequest, said) ?? said, askRedraw, reviewGoals: retry !== null, conversation: history?.conversation });
     } else {
+      const findings = discussion?.assessment
+        ? (await deps.replies.says("1970-01-01T00:00:00Z", 1, [discussion.noteId]))[0]?.sections
+        : undefined;
       read = await readReply({
-        raw: exported.payload, state, said: origin?.words ?? said, answering: grouped.length ? groupedQuestions.join("\n") : quote,
+        raw: exported.payload, state, said: origin?.words ?? said, answering: discussion ? null : grouped.length ? groupedQuestions.join("\n") : quote,
+        ...(discussion ? { discussion: { phases: discussion.candidate.phases, differences: discussion.preview.differences ?? [],
+          recommendation: discussion.suggestion, findings, warnings: discussion.preview.lines.filter((line) => line.tone === "warn").map((line) => line.text) } } : {}),
         ...(grouped.length ? { athleteWords: grouped.map((answer) => answer.text).join("\n") } : {}),
         ...(open ? { open } : {}), earlier, ...(history ? { history } : {}), ask, askRedraw: origin ? undefined : askRedraw, reviewGoals: true,
         ...(retry && revision ? { revising: { request: priorRequest ?? null, changes: retry.tells } } : {}),

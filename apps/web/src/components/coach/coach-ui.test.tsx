@@ -1102,10 +1102,10 @@ describe("the button that lays out the week", () => {
     expect(button(page({ canPlan: true }), "coach-write")).not.toContain("disabled");
   });
 
-  it("is a secondary button next to the note's primary one", () => {
+  it("groups weekly actions behind a single menu trigger", () => {
     const html = page({ canPlan: true });
-    expect(button(html, "coach-plan")).not.toContain("primary");
-    expect(button(html, "coach-write")).toContain("primary");
+    expect(html).toContain('data-testid="coach-actions"');
+    expect(html).toContain('popover="auto"');
     expect(html.indexOf('data-testid="coach-plan"')).toBeLessThan(html.indexOf('data-testid="coach-write"'));
   });
 });
@@ -1122,8 +1122,8 @@ describe("planning the swims", () => {
     const html = page({ canPlan: true });
     expect(html).not.toContain("coach-plan-swim");
     expect(html).not.toContain("Plan swims");
-    expect(html).toContain('data-count="2"');
-    expect(page()).toContain('data-count="1"');
+    expect(html).toContain('data-testid="coach-plan"');
+    expect(page()).not.toContain('data-testid="coach-plan"');
   });
 
   it("is held, with the note's, while the week is being planned, whatever the plan is asking for first", () => {
@@ -1214,9 +1214,10 @@ describe("CoachPage where the athlete cannot reply yet", () => {
     expect(html).toContain('data-testid="coach-write"');
   });
 
-  it("has a composer and grouped question fields once it can send", () => {
+  it("uses the main composer for individual question replies", () => {
     const html = render({ onWrite: noop, onSend: noop, onAnswers: async () => true, onDismissSuggestion: noop });
-    expect(count(html, "<textarea")).toBe(1 + noteView().questions.length);
+    expect(count(html, "<textarea")).toBe(1);
+    expect(count(html, 'data-testid="coach-answer"')).toBe(noteView().questions.length);
   });
 });
 
@@ -1228,12 +1229,13 @@ describe("CoachLive", () => {
   });
   const live = (over: Partial<CoachPageModel> = {}) => renderToStaticMarkup(<CoachLive model={model(over)} />);
 
-  it("shows what the server kept, with the composer and grouped answer fields", () => {
+  it("shows what the server kept with one composer and contextual answers", () => {
     const html = live();
     expect(html).toContain('data-testid="coach-page"');
     expect(html).toContain('data-testid="coach-overview"');
     expect(html).toContain("<textarea");
-    expect(count(html, "<textarea")).toBe(1 + noteView().questions.length);
+    expect(count(html, "<textarea")).toBe(1);
+    expect(count(html, 'data-testid="coach-answer"')).toBe(noteView().questions.length);
   });
 
   it("shows the button only when the server says the week can be laid out, including when an accepted layout can be replaced", () => {

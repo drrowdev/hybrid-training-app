@@ -4,7 +4,7 @@
   gap: 14px;
   min-width: 0;
 }
-.thread > * { scroll-margin: 72px 0 180px; }
+.thread > * { scroll-margin-block: 12px; }
 .thread:focus { outline: none; }
 
 .divider {
@@ -13,7 +13,7 @@
   border: 1px solid var(--cp-border);
   border-radius: 999px;
   background: var(--cp-bg);
-  font: 500 10.5px var(--cp-font-mono);
+  font: 500 12px var(--cp-font-mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--cp-text-muted);
@@ -191,7 +191,7 @@
   border-top: 1px solid var(--cp-border);
   opacity: 0;
   transform: translateY(10px);
-  transition: opacity 0.5s ease, transform 0.6s var(--coach-ease), max-height 0.4s, padding 0.4s, margin 0.4s;
+  transition: opacity 0.5s ease, transform 0.6s var(--coach-ease);
   transition-delay: var(--d, 0s);
 }
 .figure[data-in="true"] {
@@ -226,15 +226,13 @@
 .questions { display: grid; gap: 10px; }
 .question {
   display: grid;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--cp-border);
-  border-radius: 10px;
-  background: var(--cp-bg-elevated);
+  gap: 4px;
+  padding-block: 4px;
   font-size: 14.5px;
   line-height: 1.5;
   transition: opacity 0.3s, border-color 0.3s;
 }
+.question > button { justify-self: start; }
 .question[data-answered="true"] {
   opacity: 0.6;
 }
@@ -293,25 +291,59 @@
 
 /* a change the coach proposes */
 .preview { padding: 16px 18px; }
-.preview[data-review] { overflow-wrap: anywhere; }
+.preview[data-review] { overflow-wrap: anywhere; container-type: inline-size; font-size: 14.5px; line-height: 1.45; }
+@media (max-width: 520px) {
+  .row:has(.preview[data-review]) { grid-template-columns: minmax(0, 1fr); }
+  .row:has(.preview[data-review]) .avatar { display: none; }
+  .preview[data-review] { padding: 14px; }
+}
 .preview[data-review] .actions { flex-wrap: wrap; }
 .preview[data-review] .actions > button { flex: 1 0 auto; }
 .preview[data-review] > .actions { gap: 4px; }
 .preview[data-review] > .actions > button { min-width: 0; padding-inline: 6px; }
-.preview[data-review] > .phaseChanges[open] { padding-bottom: 12px; }
-.reviewLead { font: 600 17px/1.4 var(--cp-font-sans); text-wrap: pretty; margin: 0 0 6px; max-width: 60ch; }
-.reviewTotals { display: flex; flex-wrap: wrap; gap: 12px 30px; margin: 16px 0; }
-.reviewTotals dt { color: var(--cp-text-soft); font-size: 13px; }
-.reviewTotals dd { margin: 3px 0 0; font: 600 16px/1.4 var(--cp-font-sans); font-variant-numeric: tabular-nums; }
-.reviewTotals div:last-child dd { color: var(--cp-accent); }
-.reviewDecision { margin: 14px 0; padding: 12px 14px; background: var(--cp-surface-soft); border-radius: 10px; }
-.reviewDecision h4 { margin: 0; font-size: 14px; }
-.reviewDecision p { margin: 4px 0 0; font-size: 14px; line-height: 1.5; }
-.preview[data-review] > .phaseChanges { margin-top: 0; border-top: 1px solid var(--cp-border); }
-.preview[data-review] > .phaseChanges:first-of-type { margin-top: 14px; }
-.preview[data-review] .phaseChanges summary { padding-block: 11px; }
-.preview[data-review] .commitment summary { color: var(--cp-text); }
-.preview[data-review] .phaseChanges .assessment { padding-top: 12px; margin: 0; }
+.reviewLead { font: 600 17px/1.4 var(--cp-font-sans); text-wrap: pretty; margin: 0; max-width: 60ch; }
+.reviewReason, .reviewDetails p { margin: 6px 0 0; color: var(--cp-text-soft); }
+.reviewDecision, .checkpoint, .preview[data-review] .lines { margin: 10px 0 0; }
+.reviewDecision { color: var(--cp-text-soft); }
+.comparison {
+  width: 100%;
+  margin-top: 8px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  border-collapse: collapse;
+}
+.comparison caption { text-align: left; font-weight: 600; }
+.comparison caption span { line-height: 44px; }
+.comparison caption button { float: right; min-height: 44px; padding-inline: 4px; background: none; color: var(--cp-accent); cursor: pointer; }
+.comparison :is(th, td) { padding: 5px 0 5px 8px; white-space: nowrap; font-weight: 400; }
+.comparison th:first-child { text-align: left; padding-left: 0; }
+.comparison thead, .comparison .sportChange { color: var(--cp-text-soft); font-size: 13px; }
+.comparison .sportChange :is(th, td) { padding-block: 0 6px; }
+.comparison .sportChange th { padding-left: 8px; }
+.comparison tfoot td { color: var(--cp-accent); }
+.comparison tbody, .comparison tfoot { border-top: 1px solid var(--cp-border); }
+.comparison tfoot :is(th, td) { font-weight: 600; padding-top: 8px; }
+.comparison td:is(:nth-child(2), :nth-child(3)) { width: 25%; padding-left: 5%; }
+.comparison td span { display: block; height: 3px; margin: 3px 0 0 auto; background: var(--cp-text-soft); }
+.comparison td:nth-child(3) span { background: var(--cp-accent); }
+.preview[data-review][data-status] { opacity: 1; }
+.preview[data-review]:has(.reviewHistory) { padding-block: 6px; }
+.reviewHistory { display: flex; gap: 10px; align-items: start; }
+.reviewHistory details { min-width: 0; flex: 1; }
+.reviewHistory details[open] { padding-bottom: 10px; }
+.reviewHistory summary { cursor: pointer; padding-block: 12px; color: var(--cp-text-soft); }
+.reviewHistory summary strong { color: var(--cp-text); }
+.reviewHistory summary:is(:hover, :focus-visible) { color: var(--cp-accent); }
+@container (max-width: 370px) {
+  .comparison :is(th, td), .comparison td:is(:nth-child(2), :nth-child(3)) { padding-left: 5px; }
+  .reviewHistory { flex-wrap: wrap; }
+  .reviewHistory details[open] { flex-basis: 100%; }
+}
+@container (max-width: 280px) {
+  .comparison th:first-child { white-space: normal; }
+  .preview[data-review] > .actions > button { padding-inline: 4px; font-size: 13px; }
+}
 .previewTitle {
   margin: 0 0 12px;
   font: 600 15px var(--cp-font-sans);

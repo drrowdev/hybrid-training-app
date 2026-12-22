@@ -7172,3 +7172,7 @@ Request structured assessment responses and retain validated phases in the exist
 ## [2026-12-22] change | Separate season decisions from coaching explanations
 
 Show the recommendation, near-term changes and unresolved decisions together. Group repeated commitments by target and period, retaining genuine warnings and the underlying assessment. Check distinct days, full-body coverage per session, exercise order and repetition ranges. Keep the original request across revisions; recover older label-only retries only from a matching review chain. Offline replay preserved the pending schedule and recovered the request without a provider call (ADR 0125, DC-K4).
+
+## [2026-12-22] change | Coach conversation and athlete-facing decisions
+
+Separate the recommendation, rationale and checkpoint from detailed findings. The proposal compares calculated changes by sport or week; existing drafts use their saved targets and explanations. Discuss reads the linked draft and findings without proposing edits. Request changes uses the original review context. Chronological messages, a shared input and a separate mobile overview replace the newest-first feed. Review progress uses actual job transitions without exposing private checkpoints. Approval, safety warnings and the rolling horizon remain in force (ADR 0125, DC-K4).

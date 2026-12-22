@@ -9,12 +9,12 @@ import type { EventCard, OverviewModel, QuestionView } from "@/lib/coach/overvie
 import { SPORTS, SPORT_LABEL } from "@/lib/coach/overview-sports";
 import { EVENT_NAME_MAX, type Tell } from "@/lib/coach/tell";
 import { cellsOfUsual, cellsOfWeek, Days, Matrix, Ribbon, TrendChart } from "./OverviewFigures";
-import { Dot, IconIdea, IconPen, IconSend, style } from "./OverviewMarks";
+import { Dot, IconIdea, IconPen, style } from "./OverviewMarks";
 import s from "./overview.module.css";
 
 export type OverviewHandlers = {
   /** Absent where the athlete cannot write to the coach: the questions are then only read. `questionId` is the question the answer is for. */
-  onAnswer?: (text: string, questionId: string) => Promise<boolean>;
+  onAnswer?: (question: string, questionId: string) => void;
   /** Absent where nothing can be changed: what a form made, applied, with what came of it. */
   onChange?: (tells: Tell[]) => Promise<ChangeResult>;
   /** Puts back the last change, by the id `onChange` gave. */
@@ -78,41 +78,13 @@ export function NowSection({ model, wide }: { model: OverviewModel; wide: boolea
 /* ───────── next ───────── */
 
 function QuestionItem({ question, onAnswer }: { question: QuestionView; onAnswer?: OverviewHandlers["onAnswer"] }): ReactElement {
-  const [text, setText] = useState("");
-  const [sent, setSent] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [changing, setChanging] = useState(false);
-  const answer = sent ?? question.answer;
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const value = text.trim();
-    if (value === "" || busy || !onAnswer) return;
-    setBusy(true);
-    setFailed(false);
-    const ok = await onAnswer(value, question.id);
-    setBusy(false);
-    if (ok) { setSent(value); setChanging(false); setText(""); } else setFailed(true);
-  };
-
   return (
     <li className={s.q} data-testid="overview-question">
       <p className={s.qText}>{question.text}</p>
-      {answer !== null && !changing ? (
-        <div className={s.said}>
-          <div className={s.mine}>{answer}</div>
-          {onAnswer && <button type="button" className={s.link} onClick={() => { setChanging(true); setText(answer); }}>Change answer</button>}
-        </div>
-      ) : onAnswer ? (
-        <>
-          <form className={s.qForm} autoComplete="off" onSubmit={submit}>
-            <input aria-label="Your answer" placeholder="Your answer" value={text} onChange={(event) => setText(event.target.value)} disabled={busy} />
-            <button type="submit" aria-label="Send answer" disabled={text.trim() === "" || busy}><IconSend /></button>
-          </form>
-          {failed && <p className={s.problem} role="alert">Couldn&apos;t send. Try again.</p>}
-        </>
-      ) : null}
+      {question.answer !== null && <div className={s.said}><div className={s.mine}>{question.answer}</div></div>}
+      {onAnswer && <button type="button" className={s.link} onClick={() => onAnswer(question.text, question.id)}>
+        {question.answer === null ? "Answer in chat" : "Change answer"}
+      </button>}
     </li>
   );
 }

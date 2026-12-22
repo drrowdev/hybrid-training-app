@@ -6,6 +6,7 @@ import { coachStore } from "./coach-store";
 import { fakeClient } from "./fake-client";
 import { CoachProviderError, type CoachResult } from "./provider";
 import { applyRequest, tellRequest, type ReplyDeps } from "./reply-request";
+import { replyContextOf } from "./reply-context";
 import { aheadOf, basisOf } from "./reply";
 import { intake, intakeOf, roadmap, roadmapFor, withResponse } from "./reply-fixtures";
 import { OWN_WORDS_ARE_DATA } from "./own-words";
@@ -40,6 +41,59 @@ function reply(state: CoachState, extra: Record<string, unknown> = {}, change: (
 
 const dayLabel = (ymd: string) => `d:${ymd.slice(5)}`;
 const askWith = (text: string, costUsd = 0.1) => vi.fn<Ask>(async () => answer(text, costUsd));
+
+describe("assessment advice", () => {
+  const findings = { strengths: "Regular runs.", priorities: "Protect consistency.", reasoning: "The main lifts take priority.\n\nAccessories can wait." };
+  const advice = { recommendation: "Shorten the lifting sessions.", rationale: "Accessory work competes with your pool time.",
+    reassess: "After the next swim, restore accessories if the main lifts still feel steady." };
+  const input = async () => {
+    const state = await carried();
+    return { raw, state, athleteSaid: "Review the season.", day: dayLabel, assessment: {
+      request: { scope: "season" as const, propose: true }, context: replyContextOf(raw, SUNDAY, state.roadmap!.roadmap, []),
+    } };
+  };
+
+  it("DC-K4: publishes only corrected advice alongside the checked weeks and keeps independent analysis during repair", async () => {
+    const request = await input();
+    const decision = { modality: "strength", metric: "minutes", minimum: 120, timing: "phaseEnd",
+      why: "Keep all lifts.", expected: "Maintain load.", review: "Check the next lift." };
+    const draft = (corrected: boolean) => reply(request.state, { assessment: { decision: "revise", ...findings, ...advice,
+      ...(!corrected && { recommendation: "Keep all the lifting time." }) } }, (phase) => ({
+      ...phase, targets: { ...phase.targets, strength: 65 }, commitments: [{ ...decision,
+        ...(corrected && { tradeoff: "Drop accessory sets to make time for swimming." }) }],
+    }));
+    const first = await proposeSeason({ ...request, background: {}, ask: askWith(draft(false)) });
+    if (first.status !== "correction") throw new Error(first.status);
+    expect(first.repair.findings?.sections.map(({ text }) => text)).toEqual(Object.values(findings));
+    expect(first.repair.plan?.prescription.commitments.some(({ value }) => value === 65)).toBe(true);
+    const final = await proposeSeason({ ...request, background: { repair: first.repair }, ask: askWith(draft(true)) });
+    if (final.status !== "proposed") throw new Error(final.status);
+    expect(final.proposal.suggestion).toBe(advice.recommendation);
+    expect(final.proposal.preview.lines.some(({ text }) => text === advice.recommendation)).toBe(false);
+    expect(final.assessment?.sections.map(({ text }) => text)).toEqual([...Object.values(advice), ...Object.values(findings)]);
+    expect(final.assessment?.text).toBe(final.assessment?.sections.map(({ text }) => text).join("\n\n"));
+  });
+
+  it("keeps the evidence for a short rationale and a specific follow-up separate from the advice", async () => {
+    const request = await input();
+    const question = "What stopped your last swim?";
+    const ask = vi.fn<Ask>(async ({ prepared }) => {
+      const [key] = Object.keys(JSON.parse(prepared.body).brief.training.figures);
+      return answer(JSON.stringify({ assessment: { ...findings, ...advice, decision: "ask", question, rationale: `Allow room for {{${key}}}.` }, phases: [] }));
+    });
+    const result = await proposeSeason({ ...request, ask });
+    expect(result).toMatchObject({ status: "none", assessment: { question, evidence: [{ field: "assessment.rationale" }] } });
+    expect(result.assessment?.sections.find(({ label }) => label === "Why")?.text).toContain(result.assessment?.evidence?.[0]?.phrase);
+  });
+
+  it("repairs missing checkpoints and questions offered instead of recommendations without publishing either", async () => {
+    const request = await input();
+    const review = (over: Partial<typeof advice>) => answer(JSON.stringify({ assessment: { ...findings, ...advice, ...over, decision: "keep" }, phases: [] }));
+    const ask = vi.fn<Ask>().mockResolvedValueOnce(review({ reassess: "" })).mockResolvedValueOnce(review({ recommendation: "Which plan do you prefer?" }));
+    expect(await proposeSeason({ ...request, ask })).toMatchObject({ status: "failed", issue: "assessment" });
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("a change a check of the weeks refused", () => {
   const input = { basis: "r1:x", suggestion: CHANGE, because: { coachSuggested: CHANGE }, candidate: { id: "c", phases: [{ id: "p", role: "build" as const, from: "2027-01-25", until: "2027-02-21", objective: "o", basis: "assumed" as const, targets: {} }], tradeoffs: ["Because."] }, day: dayLabel };

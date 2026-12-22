@@ -33,7 +33,7 @@ export function OverviewCard({ model, onOpen }: { model: OverviewModel; onOpen: 
       onClick={(event) => onOpen(event.target instanceof Element && event.target.closest("[data-go-next]") ? "next" : "now")}
     >
       <span className={s.cardHead}>
-        <span className={s.cardTitle}>Coach view</span>
+        <span className={s.cardTitle}>Training overview</span>
         <span className={s.cardAsOf}>{model.asOf}<IconOut /></span>
       </span>
       {card.lead && <span className={s.cardLead}>{card.lead}</span>}
@@ -107,7 +107,7 @@ export function OverviewDialog({ model, section, onSection, onClose, handlers }:
     >
       <header className={s.top}>
         <div className={s.topText}>
-          <h2 id={titleId}>Coach view</h2>
+          <h2 id={titleId}>Training overview</h2>
           <div className={s.asof}>
             {model.asOf}
             {model.garmin && <div className={s.warn}><IconWarn /><span>{model.garmin}</span></div>}

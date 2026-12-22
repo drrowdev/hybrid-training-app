@@ -10,16 +10,18 @@ import { pendingPreview } from "./page-model";
 import { coachLabels } from "./labels";
 import { previewViewOf } from "./reply-view";
 import { seasonSummary } from "./proposal-summary";
+import { addDaysToYmd } from "../dates";
 
 const head = headOf(roadmap.roadmap);
 const weeks = head.skeleton.weeks;
 
 describe("rolling planning decisions", () => {
-  it("DC-K4: groups routine trade-offs on old cards while preserving actual conflicts, questions and time differences", () => {
+  const decision = { modality: "strength", metric: "sessions", timing: "weekly", minimum: 2,
+    why: "Keep lifting.", expected: "Maintain strength.", review: "Compare work sets.", tradeoff: "Reduce accessories." } as const;
+  const phases = head.intents.slice(0, 2).map((phase) => ({ ...phase, commitments: [decision] }));
+
+  it("DC-K4: summarises old cards from changed minutes and a matching rationale while preserving conflicts and questions", () => {
     const day = coachLabels(null).day;
-    const decision = { modality: "strength", metric: "sessions", timing: "weekly", minimum: 2,
-      why: "Keep lifting.", expected: "Maintain strength.", review: "Compare work sets.", tradeoff: "Reduce accessories." } as const;
-    const phases = head.intents.slice(0, 2).map((phase) => ({ ...phase, commitments: [decision] }));
     const phase = phases[0]!;
     const first = weeks[0]!;
     const proposal = { id: "change", basis: "basis", status: "pending" as const, noteId: "n", createdAt: first.weekStart,
@@ -33,10 +35,48 @@ describe("rolling planning decisions", () => {
     const { record, review } = seasonSummary(proposal, proposal.preview, head, day);
     expect(record.lines.filter((line) => line.tone !== "ok")).toEqual(proposal.preview.lines.slice(2));
     expect(record.lines[0]?.text).not.toContain(decision.review);
-    expect(review?.commitments).toHaveLength(1);
-    expect(review?.commitments[0]?.periods).toHaveLength(2);
-    expect(review?.changes.map((entry) => entry.amount)).toEqual(["+15 min", "+15 min"]);
+    expect(review?.reason).toContain(decision.why);
+    expect(review?.reason).toContain(decision.expected);
+    expect(review?.checkpoint).toBe(decision.review);
+    expect(review?.lead).toMatch(/15 min.*strength/i);
+    expect(review?.period).toBe(`${day(first.weekStart)}–${day(addDaysToYmd(first.weekStart, 6))}`);
+    expect(review?.changes).toEqual([
+      { label: "Strength", before: first.minutes.strength, after: first.minutes.strength + 15, amount: "+15 min" },
+      { label: "Total", before: first.total, after: first.total + 15, amount: "+15 min" },
+    ]);
+    const cycling = { ...proposal.preview, ahead: [{ ...first, was: first.total, total: first.total + 25, minutes: { ...first.minutes, bike: first.minutes.bike + 25 } }] };
+    const alternative = seasonSummary(proposal, cycling, head, day).review;
+    expect(alternative?.lead).toMatch(/25 min.*cycling/i);
+    expect(alternative?.reason).toBe(phase.objective);
+    expect(alternative?.checkpoint).toBeUndefined();
     expect(proposal.preview.lines).toHaveLength(4);
+  });
+  it("keeps a redistribution visible even when the sport nets to zero, without guessing a historical breakdown", () => {
+    const day = coachLabels(null).day;
+    const first = weeks[0]!;
+    const second = weeks[1]!;
+    const moved = Math.min(10, second.minutes.strength);
+    expect(moved).toBeGreaterThan(0);
+    const ahead = [first, second].map((week, index) => {
+      const delta = index ? -moved : moved;
+      return { ...week, was: week.total, total: week.total + delta, minutes: { ...week.minutes, strength: week.minutes.strength + delta } };
+    });
+    const preview = { title: "Change", blocked: null, fact: null, lines: [],
+      ahead: [...ahead, { ...weeks[2]!, outline: true as const, was: null }] };
+    const proposal = { id: "change", basis: "basis", status: "pending" as const, noteId: "n", createdAt: first.weekStart,
+      suggestion: "Move strength.", because: {}, candidate: { id: "a", phases }, preview };
+    const summary = seasonSummary(proposal, preview, head, day).review;
+    expect(summary?.period).toBe(`${day(first.weekStart)}–${day(addDaysToYmd(second.weekStart, 6))}`);
+    const total = first.total + second.total;
+    const strength = first.minutes.strength + second.minutes.strength;
+    expect(summary?.changes).toEqual([
+      { label: "Strength", before: strength, after: strength, amount: "±0 min" },
+      { label: "Total", before: total, after: total, amount: "±0 min" },
+    ]);
+    expect(summary?.weekly?.[first.weekStart]).toEqual([{ label: "Strength", before: first.minutes.strength, after: first.minutes.strength + moved, amount: `+${moved}` }]);
+    expect(summary?.weekly?.[second.weekStart]).toEqual([{ label: "Strength", before: second.minutes.strength, after: second.minutes.strength - moved, amount: `−${moved}` }]);
+    expect(seasonSummary(proposal, preview, null, day).review?.changes).toEqual([summary?.changes[1]]);
+    expect(seasonSummary(proposal, { ...preview, ahead: [{ ...ahead[0]!, was: null }] }, head, day).review?.changes).toEqual([]);
   });
   it("reprojects a stored proposal without changing the candidate, warnings or approval basis", () => {
     const day = coachLabels(null).day;

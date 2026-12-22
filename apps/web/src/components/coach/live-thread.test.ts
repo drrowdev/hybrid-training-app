@@ -7,6 +7,16 @@ describe("the thread as it is drawn while something is in flight", () => {
   const base: LiveState = { sent: null, sending: false, refreshing: false, working: false, notice: null, dismissed: new Set(), closed: new Map() };
   const ids = (items: ThreadItem[]) => items.map((item) => item.id);
 
+  it("keeps one progress row alongside the request while the review advances", () => {
+    const sent = { text: "Review my plan", quote: null };
+    const start = liveThread([note], { ...base, sent, reviewing: "reviewing" });
+    const check = liveThread([note], { ...base, sent, reviewing: "checking" });
+    expect(ids(start)).toEqual(["review-progress", "sending", "n"]);
+    expect(ids(check)).toEqual(ids(start));
+    expect(check[0]).not.toEqual(start[0]);
+    expect(ids(liveThread([note], { ...base, reviewing: "checking" }))).toEqual(["review-progress", "n"]);
+  });
+
   it("shows what is in flight above what the server shows, the line about the last attempt first, the coach at work next and the words just sent after", () => {
     const state: LiveState = { ...base, sent: { text: "hi", quote: null }, sending: true, notice: { id: 3, tone: "warn", text: "Couldn't." } };
     expect(ids(liveThread([note], state))).toEqual(["notice-3", "typing", "sending", "n"]);

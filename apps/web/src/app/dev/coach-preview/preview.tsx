@@ -40,9 +40,9 @@ const unavailable = async (): Promise<void> => { throw new Error("Actions are un
 const indices = { pages: [], movements: [], blocks: [], sessions: [], events: [] };
 
 const readyItems = (unread: boolean): ThreadItem[] => [
-  ...earlier(),
   { kind: "divider", id: "d-note", label: "Tue 24 Nov" },
   { kind: "note", id: "note-1", note: noteView(), reveal: false, unread },
+  ...earlier().reverse(),
 ];
 
 function initial(scenario: Scenario): State {
@@ -75,16 +75,13 @@ function initial(scenario: Scenario): State {
         total: i < 3 ? 165 : 140, was: 150, minutes: { swim: i < 3 ? 75 : 50, bike: 90 } })),
     }, "open", coachLabels(null).day), review: {
       lead: "Build pool time gradually and keep Friday’s ride easy.",
-      changes: [{ label: "Swimming", amount: "+35 min" }, { label: "Total", amount: "+35 min" }],
-      decisions: ["Summer ride · 9.7.2027: Estimated preparation and fixed training exceed your weekly limit. Revisit your available time, other commitments or the preparation goal."],
-      commitments: [{ label: "Swimming · 2 sessions per week", periods: [
-        { dates: "4.1.2027–24.1.2027", why: "Practise turns while fresh.", expected: "Hold your rhythm after turns.", review: "Compare your final repeats." },
-      ] }],
-      reassess: "After the next swim, compare your breathing and rhythm across repeats.",
-      sections: [
-        { label: "Strengths", text: "You held a steady pace over longer repeats in your last three swims." },
-        { label: "Priorities", text: "Spread the pool work across two days so you can practise turns while fresh." },
-      ],
+      reason: "You held a steady pace on longer repeats in your last three swims. Extra pool time gives you more chances to practise turns.",
+      period: "4–31 Jan",
+      weekly: Object.fromEntries([4, 11, 18, 25].map((date, i) => [`2027-01-${String(date).padStart(2, "0")}`,
+        [{ label: "Swimming", before: 60, after: i < 3 ? 75 : 50, amount: i < 3 ? "+15" : "−10" }]])),
+      changes: [{ label: "Swimming", amount: "+35 min", before: 240, after: 275 }, { label: "Total", amount: "+35 min", before: 600, after: 635 }],
+      decisions: [],
+      checkpoint: "After the next swim, compare your breathing and rhythm across repeats.",
     } } }] };
     case "activity": return { ...base, items: [{ kind: "preview", id: "activity-1", preview: {
       title: "Harbour relay", status: "open", blocked: null, ahead: null,
@@ -96,31 +93,31 @@ function initial(scenario: Scenario): State {
     case "missed-note": return { ...base, hasNew: true, items: [{ kind: "notice", id: "scheduled-note", tone: "warn", text: "The weekly note couldn’t be written.", retryJob: "note" }, ...readyItems(false)] };
     case "missed-week": return { ...base, canPlan: true, items: [{ kind: "notice", id: "scheduled-week", tone: "warn", text: "The weekly workouts couldn’t be planned.", retryJob: "week" }, ...readyItems(false)] };
     case "arriving": return { ...base, items: earlier(), hasNew: true, status: { tone: "ok", text: "Ready to write" } };
-    case "thinking": return { ...base, items: [...earlier(), { kind: "typing", id: "typing-0" }], writing: true, status: { tone: "busy", text: "Writing note" } };
-    case "off": return { ...base, items: [...earlier(), { kind: "off", id: "off-0" }], enabled: false, canPlanSwim: false, status: { tone: "off", text: "Coach is off" } };
-    case "limit": return { ...base, items: [...readyItems(false), { kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }], limit: true, status: { tone: "limit", text: "Limit reached" } };
-    case "garmin": return { ...base, items: [...readyItems(false), { kind: "notice", id: "garmin-0", tone: "warn", text: garminNotice({ status: "unavailable", savedOn: "2026-11-21", triedAt: "2026-11-24T09:36:00.000Z", triedOn: TODAY }, TODAY, day, (iso) => iso.slice(11, 16)) ?? "" }] };
-    case "week": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
-    case "week-runs": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }] };
-    case "week-swim": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }] };
-    case "week-swim-replace": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("open", false, true), swim: swimPlanFixture("open", { replaces: { endedOn: "2026-12-20", poolM: 50 } }) } }] };
-    case "week-block": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, true) }] };
-    case "week-why": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, false, true) }] };
-    case "week-accepted": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture(), undoable: true } }], canPlan: true, planAgain: true };
-    case "week-review": return { ...base, items: [...readyItems(false), { kind: "week", id: "week-0", week: weekLayoutFixture() }] };
-    case "swim": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: swimPlanFixture() }], canPlanSwim: false };
-    case "swim-ask": return { ...base, items: [...readyItems(false), { kind: "swim-ask", id: "swim-ask-0", ask: swimAskFixture() }], canPlanSwim: false };
-    case "swim-offer": return { ...base, items: [...readyItems(false), { kind: "swim-offer", id: "swim-offer", offer: { was: "a 50 m pool", now: "25 m" } }], canPlan: true, canPlanSwim: true };
-    case "swim-offer-kit": return { ...base, items: [...readyItems(false), { kind: "swim-offer", id: "swim-offer", offer: { was: "fins", now: "fins and paddles" } }], canPlan: true, canPlanSwim: true };
-    case "swim-accepted": return { ...base, items: [...readyItems(false), { kind: "swim", id: "swim-0", swim: { ...swimPlanFixture("accepted"), undoable: true } }], canPlanSwim: false };
-    case "swim-result": return { ...base, items: [...readyItems(false), ...swimResultFixtures().map((result): ThreadItem => ({ kind: "swim-result", id: `swim-result-${result.activityId}`, result }))], canPlanSwim: false };
-    case "swim-effort": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().effort }], canPlanSwim: false };
-    case "swim-progress": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().progress }], canPlanSwim: false };
-    case "swim-hold": return { ...base, items: [...readyItems(false), { kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().hold }], canPlanSwim: false };
+    case "thinking": return { ...base, items: [{ kind: "typing", id: "typing-0" }, ...earlier().reverse()], writing: true, status: { tone: "busy", text: "Writing note" } };
+    case "off": return { ...base, items: [{ kind: "off", id: "off-0" }, ...earlier().reverse()], enabled: false, canPlanSwim: false, status: { tone: "off", text: "Coach is off" } };
+    case "limit": return { ...base, items: [{ kind: "notice", id: "limit-0", tone: "warn", text: "Monthly limit reached. Notes resume 1 Dec." }, ...readyItems(false)], limit: true, status: { tone: "limit", text: "Limit reached" } };
+    case "garmin": return { ...base, items: [{ kind: "notice", id: "garmin-0", tone: "warn", text: garminNotice({ status: "unavailable", savedOn: "2026-11-21", triedAt: "2026-11-24T09:36:00.000Z", triedOn: TODAY }, TODAY, day, (iso) => iso.slice(11, 16)) ?? "" }, ...readyItems(false)] };
+    case "week": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture() }, ...readyItems(false)] };
+    case "week-runs": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", true) }, ...readyItems(false)] };
+    case "week-swim": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", false, true) }, ...readyItems(false)] };
+    case "week-swim-replace": return { ...base, items: [{ kind: "week", id: "week-0", week: { ...weekLayoutFixture("open", false, true), swim: swimPlanFixture("open", { replaces: { endedOn: "2026-12-20", poolM: 50 } }) } }, ...readyItems(false)] };
+    case "week-block": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, true) }, ...readyItems(false)] };
+    case "week-why": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture("open", false, false, false, true) }, ...readyItems(false)] };
+    case "week-accepted": return { ...base, items: [{ kind: "week", id: "week-0", week: { ...weekLayoutFixture("accepted"), written: weekWrittenFixture(), undoable: true } }, ...readyItems(false)], canPlan: true, planAgain: true };
+    case "week-review": return { ...base, items: [{ kind: "week", id: "week-0", week: weekLayoutFixture() }, ...readyItems(false)] };
+    case "swim": return { ...base, items: [{ kind: "swim", id: "swim-0", swim: swimPlanFixture() }, ...readyItems(false)], canPlanSwim: false };
+    case "swim-ask": return { ...base, items: [{ kind: "swim-ask", id: "swim-ask-0", ask: swimAskFixture() }, ...readyItems(false)], canPlanSwim: false };
+    case "swim-offer": return { ...base, items: [{ kind: "swim-offer", id: "swim-offer", offer: { was: "a 50 m pool", now: "25 m" } }, ...readyItems(false)], canPlan: true, canPlanSwim: true };
+    case "swim-offer-kit": return { ...base, items: [{ kind: "swim-offer", id: "swim-offer", offer: { was: "fins", now: "fins and paddles" } }, ...readyItems(false)], canPlan: true, canPlanSwim: true };
+    case "swim-accepted": return { ...base, items: [{ kind: "swim", id: "swim-0", swim: { ...swimPlanFixture("accepted"), undoable: true } }, ...readyItems(false)], canPlanSwim: false };
+    case "swim-result": return { ...base, items: [...swimResultFixtures().map((result): ThreadItem => ({ kind: "swim-result", id: `swim-result-${result.activityId}`, result })), ...readyItems(false)], canPlanSwim: false };
+    case "swim-effort": return { ...base, items: [{ kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().effort }, ...readyItems(false)], canPlanSwim: false };
+    case "swim-progress": return { ...base, items: [{ kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().progress }, ...readyItems(false)], canPlanSwim: false };
+    case "swim-hold": return { ...base, items: [{ kind: "swim-progression", id: "swim-progression-0", progression: swimProgressionFixtures().hold }, ...readyItems(false)], canPlanSwim: false };
     case "effort": return { ...base, items: [{ kind: "effort", id: "effort", effort: effortFixture() }, ...readyItems(false)] };
     case "effort-one": return { ...base, items: [{ kind: "effort", id: "effort", effort: effortFixture(1) }, ...readyItems(false)] };
-    case "log": return { ...base, items: [...readyItems(false), { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, { kind: "log", id: "log-0", log: workoutLogFixture() }] };
-    case "log-saved": return { ...base, items: [...readyItems(false), { kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }] };
+    case "log": return { ...base, items: [{ kind: "log", id: "log-0", log: workoutLogFixture() }, { kind: "athlete", id: "me-0", text: "Squats 3x5 at 100, hip thrusts, lunges, pull-ups, a Zercher squat and 20 minutes easy on the bike.", quote: null }, ...readyItems(false)] };
+    case "log-saved": return { ...base, items: [{ kind: "log", id: "log-0", log: workoutLogFixture("saved", true) }, ...readyItems(false)] };
     case "answer": return { ...base, items: [{ kind: "preview", id: "preview-0", preview: goalPreview() }, { kind: "notice", id: "says-0", tone: "plain", coach: true, text: "I'd suggest 40 weeks from this week, so the April HYROX and the July ride stay first and there's a block for triathlon after the ride." }, { kind: "athlete", id: "me-0", text: "What do you recommend? I want 2 full body strength days included in the program", quote: null }, ...readyItems(false)] };
     case "answer-near": return { ...base, items: [{ kind: "preview", id: "preview-0", preview: goalPreview(true) }, ...readyItems(false)] };
     case "fitness-plan": return { ...base, items: [{ kind: "preview", id: "fitness-draft", preview: {
@@ -154,7 +151,7 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
   const checkInAttempt = useRef(0);
   const id = (prefix: string) => `${prefix}-${++ids.current}`;
   const later = (ms: number, run: () => void) => { timers.current.push(window.setTimeout(run, ms)); };
-  const add = (...items: ThreadItem[]) => setState((s) => ({ ...s, items: [...s.items, ...items] }));
+  const add = (...items: ThreadItem[]) => setState((s) => ({ ...s, items: [...items, ...s.items] }));
   useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
 
   const write = () => {
@@ -165,17 +162,17 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
     const typing = id("typing");
     const divider = id("d");
     const note = id("note");
-    setState((s) => ({ ...s, writing: true, status: { tone: "busy", text: "Writing note" }, items: [...s.items, { kind: "typing", id: typing }] }));
+    setState((s) => ({ ...s, writing: true, status: { tone: "busy", text: "Writing note" }, items: [{ kind: "typing", id: typing }, ...s.items] }));
     later(3500, () => setState((s) => ({
       ...s,
       writing: false,
       hasNew: false,
       status: OK,
-      items: [...s.items.filter((item) => item.id !== typing && item.id !== "scheduled-note"), { kind: "divider", id: divider, label: "Tue 24 Nov" }, { kind: "note", id: note, note: noteView(), reveal: true, unread: false }],
+      items: [{ kind: "divider", id: divider, label: "Tue 24 Nov" }, { kind: "note", id: note, note: noteView(), reveal: true, unread: false }, ...s.items.filter((item) => item.id !== typing && item.id !== "scheduled-note")],
     })));
   };
 
-  const send = ({ text, questionId, quote: asked }: { text: string; questionId: string | null; quote?: string }) => {
+  const send = ({ text, questionId, quote: asked, proposalId }: { text: string; questionId: string | null; quote?: string; proposalId?: string }) => {
     const me = id("me");
     const typing = id("typing");
     const preview = id("preview");
@@ -187,12 +184,14 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
       // What they said of the swims changes what the coach knows: the swims can be planned again.
       ...(asked ? { canPlanSwim: true } : {}),
       items: [
-        ...s.items.map((item) => item.kind === "note" && questionId ? { ...item, note: { ...item.note, questions: item.note.questions.map((q) => (q.id === questionId ? { ...q, answered: true } : q)) } } : item),
-        { kind: "athlete", id: me, text, quote },
         { kind: "typing", id: typing },
+        { kind: "athlete", id: me, text, quote: proposalId ? "Proposed change" : quote },
+        ...s.items.map((item) => item.kind === "note" && questionId ? { ...item, note: { ...item.note, questions: item.note.questions.map((q) => (q.id === questionId ? { ...q, answered: true } : q)) } } : item),
       ],
     }));
-    later(1900, () => setState((s) => ({ ...s, items: [...s.items.filter((item) => item.id !== typing), workout ? { kind: "log", id: preview, log: workoutLogFixture() } : { kind: "preview", id: preview, preview: previewView(kind) }] })));
+    later(1900, () => setState((s) => ({ ...s, items: s.items.map((item): ThreadItem => item.id !== typing ? item :
+      proposalId ? { kind: "notice", id: preview, coach: true, tone: "plain", text: "The shorter ride leaves Friday morning free for turn practice." } :
+        workout ? { kind: "log", id: preview, log: workoutLogFixture() } : { kind: "preview", id: preview, preview: previewView(kind) }) })));
   };
 
   const setPreview = (previewId: string, status: "applied" | "dismissed") =>
@@ -231,8 +230,8 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
   const layOutWeek = (withSwimPlan = false) => {
     const typing = id("typing");
     const week = id("week");
-    setState((s) => ({ ...s, planning: true, items: [...s.items, { kind: "typing", id: typing }] }));
-    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, canPlanSwim: false, items: [...s.items.filter((item) => item.id !== typing && item.id !== "scheduled-week" && !(s.planAgain && item.kind === "week")), { kind: "week", id: week, week: weekLayoutFixture("open", false, withSwimPlan) }] })));
+    setState((s) => ({ ...s, planning: true, items: [{ kind: "typing", id: typing }, ...s.items] }));
+    later(2400, () => setState((s) => ({ ...s, planning: false, canPlan: false, planAgain: false, canPlanSwim: false, items: [{ kind: "week", id: week, week: weekLayoutFixture("open", false, withSwimPlan) }, ...s.items.filter((item) => item.id !== typing && item.id !== "scheduled-week" && !(s.planAgain && item.kind === "week"))] })));
   };
 
   // With swimming in the week and no swimming plan, the plan is made with the week and is shown in its card.
@@ -246,9 +245,9 @@ function CoachScenario({ scenario, overview }: { scenario: Scenario; overview: O
     if (state.planning || state.writing) return;
     const typing = id("typing");
     const week = id("week");
-    setState((s) => ({ ...s, planning: true, items: [...s.items.filter((item) => item.kind !== "swim-offer"), { kind: "typing", id: typing }] }));
+    setState((s) => ({ ...s, planning: true, items: [{ kind: "typing", id: typing }, ...s.items.filter((item) => item.kind !== "swim-offer")] }));
     await new Promise((resolve) => later(2400, () => resolve(null)));
-    setState((s) => ({ ...s, planning: false, canPlan: false, canPlanSwim: false, items: [...s.items.filter((item) => item.id !== typing), { kind: "week", id: week, week: { ...weekLayoutFixture("open", false, true), swim: swimPlanFixture("open", { replaces: { endedOn: "2026-12-20", poolM: 50 } }) } }] }));
+    setState((s) => ({ ...s, planning: false, canPlan: false, canPlanSwim: false, items: [{ kind: "week", id: week, week: { ...weekLayoutFixture("open", false, true), swim: swimPlanFixture("open", { replaces: { endedOn: "2026-12-20", poolM: 50 } }) } }, ...s.items.filter((item) => item.id !== typing)] }));
   };
 
   // A swim recorded or put aside is out of the thread, as it is when the page is read back; recording one says so.
@@ -404,7 +403,10 @@ export function CoachPreview({ scenario, overview }: { scenario: Scenario; overv
   return (
     <CommandPaletteProvider indices={indices}>
       <AppShell signOutAction={unavailable} displayName="Preview" email="preview@example.com" hapticsEnabled={false} coach={{ unread: scenario === "ready" }}>
-        <DevBar scenario={scenario} />
+        <details style={{ position: "fixed", zIndex: 50, top: 0, right: 0, maxWidth: "100%", background: "var(--cp-bg)" }}>
+          <summary style={{ fontSize: 11 }}>Fixtures</summary>
+          <DevBar scenario={scenario} />
+        </details>
         {scenario === "settings" ? <SettingsScenario /> : <CoachScenario key={scenario} scenario={scenario} overview={overview} />}
       </AppShell>
     </CommandPaletteProvider>

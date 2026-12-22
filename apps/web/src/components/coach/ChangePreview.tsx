@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useState, type ReactElement } from "react";
 import { AheadBars, OutlineBands } from "./CoachFigures";
 import { IconAsk, IconCheck, IconWarn } from "./CoachIcons";
 import { useInView, useReducedMotion } from "./coach-motion";
@@ -11,8 +11,7 @@ import { WEEKLY_HOURS_RANGE } from "@/lib/coach/tell";
 import styles from "./CoachThread.module.css";
 
 /** A change the coach would make: what it understood, what it still needs to know, the weeks before and after, and the choice to apply it. Without `onAnswer`, a question it needs answered has no button. */
-export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, onBuild, onRetry, children }: {
-  children?: ReactNode;
+export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, onBuild, onRetry, onDiscuss }: {
   preview: PreviewView;
   onApply: () => void | Promise<void>;
   onNotNow: () => void;
@@ -20,10 +19,10 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
   onAnswer?: (question: string) => void;
   onBuild?: (hours: number | null, weeks?: number) => Promise<void>;
   onRetry?: (revision?: string) => Promise<boolean | void>;
+  onDiscuss?: () => void;
 }): ReactElement {
   const [pending, setPending] = useState(false);
   const [revision, setRevision] = useState("");
-  const [editing, setEditing] = useState(false);
   const { review } = preview;
   const [hours, setHours] = useState(preview.build?.weeklyHours?.toString() ?? "");
   const [weeks, setWeeks] = useState(preview.build?.weeks?.toString() ?? "");
@@ -39,12 +38,11 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
     }
   };
 
-  return (
-    <article className={`cp-card cp-card--bracket ${styles.preview}`} data-status={preview.status} data-review={review ? "true" : undefined} data-testid="coach-preview">
-      <h3 className={styles.previewTitle}>{preview.title}</h3>
-      {review?.lead && <p className={styles.reviewLead}>{review.lead}</p>}
-      <ul className={styles.lines}>
-        {preview.lines.map((line, i) => (
+  const lines = review ? preview.lines.filter((line) => line.tone !== "ok") : preview.lines;
+  const notices = (
+    <>
+      {!!lines.length && <ul className={styles.lines}>
+        {lines.map((line, i) => (
           <li key={i} className={styles.line} data-tone={line.tone}>
             {line.tone === "ask" ? <IconAsk /> : line.tone === "warn" ? <IconWarn /> : null}
             {line.tone === "ask" && onAnswer && preview.status === "open" ? (
@@ -57,22 +55,31 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
             )}
           </li>
         ))}
-      </ul>
-      {!!review?.changes.length && (
-        <dl className={styles.reviewTotals}>
-          {review.changes.map(({ label, amount }) => <div key={label}><dt>{label}</dt><dd>{amount}</dd></div>)}
-        </dl>
-      )}
-      {!!review?.decisions.length && <section className={styles.reviewDecision}>
-        <h4>To decide</h4>
-        {review.decisions.map((text) => <p key={text}>{text}</p>)}
-      </section>}
+      </ul>}
       {preview.blocked && (
         <div className={styles.blocked}>
           <IconWarn />
           <div>{preview.blocked}</div>
         </div>
       )}
+    </>
+  );
+  const historical = review && preview.status !== "open" && !preview.retry;
+  const lead = review?.lead || preview.lines.find((line) => line.tone === "ok")?.text || preview.title;
+  const decision = review && (
+    <>
+      {review.reason && review.reason !== lead && <p className={styles.reviewReason}>{review.reason}</p>}
+      <Comparison preview={preview} review={review} />
+      {review.decisions.map((text) => <p key={text} className={styles.reviewDecision}>{text}</p>)}
+      {notices}
+      {review.checkpoint && <p className={styles.checkpoint}><strong>Follow-up:</strong> {review.checkpoint}</p>}
+    </>
+  );
+
+  const ordinary = !review && (
+    <>
+      <h3 className={styles.previewTitle}>{preview.title}</h3>
+      {notices}
       {preview.differences?.length ? (
         <details className={styles.phaseChanges}>
           <summary>Weekly changes</summary>
@@ -86,7 +93,7 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
       ) : null}
       {preview.phaseChanges && (
         <details className={styles.phaseChanges}>
-          <summary>{review ? "Season strategy" : preview.phaseChanges.length === 1 ? "1 phase change" : `${preview.phaseChanges.length} phase changes`}</summary>
+          <summary>{preview.phaseChanges.length === 1 ? "1 phase change" : `${preview.phaseChanges.length} phase changes`}</summary>
           {preview.phaseChanges.map(({ label, objective, targets }) => (
             <section key={label}>
               <h4>{label}</h4>
@@ -96,32 +103,12 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
           ))}
         </details>
       )}
-      {!!review?.commitments.length && (
-        <details className={styles.phaseChanges}>
-          <summary>Training commitments</summary>
-          {review.commitments.map(({ label, periods }, index) => (
-            <details className={styles.commitment} key={index}>
-              <summary>{label}</summary>
-              {periods.map((period, i) => <section key={i}>
-                <h4>{period.dates}</h4>
-                <p>{period.why}</p>
-                <p>{period.expected}</p>
-                {period.tradeoff && <p>{period.tradeoff}</p>}
-                <p>{period.review}</p>
-              </section>)}
-            </details>
-          ))}
-        </details>
-      )}
-      {children && <details className={styles.phaseChanges}><summary>Coach’s assessment</summary>{children}</details>}
-      {review?.reassess && <details className={styles.phaseChanges}><summary>When to reassess</summary><p>{review.reassess}</p></details>}
       {preview.ahead && (
-        <Volume expanded={!review}>
           <div ref={ref} className={styles.previewFigure}>
             {preview.ahead.weeks.length > 0 && (
               <>
                 <div className={styles.caption}><span className={styles.eyebrow}>{changeCaption(preview.ahead)}</span></div>
-                <AheadBars view={preview.ahead} active={!!review || seen || reduced} showWas={preview.status !== "applied"} details />
+                <AheadBars view={preview.ahead} active={seen || reduced} showWas={preview.status !== "applied"} details />
               </>
             )}
             {preview.ahead.outline && (
@@ -139,10 +126,9 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
               </details>
             )}
           </div>
-        </Volume>
       )}
       {preview.phases && preview.status === "open" && <p className={styles.planDetail}>Review individual workouts and days with two sessions when you plan each week.</p>}
-      {!review && preview.fact && <div className={styles.fact}>{preview.fact.label} <b>{preview.fact.value}</b></div>}
+      {preview.fact && <div className={styles.fact}>{preview.fact.label} <b>{preview.fact.value}</b></div>}
       {preview.activity && (preview.activity.details.length > 0 || preview.activity.splits.length > 0) && (
         <details className={styles.planDetail}>
           <summary>{preview.activity.splits.length ? `Results and splits (${preview.activity.splits.length})` : "Activity details"}</summary>
@@ -155,12 +141,36 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
           </dl>
         </details>
       )}
-      {(!review || editing || preview.retry) && (preview.retry || (preview.status === "open" && (preview.reviewAgain || preview.build || preview.phases || preview.ahead))) && onRetry && <form className={styles.planDetail} onSubmit={async (event) => {
+    </>
+  );
+
+  return (
+    <article className={`cp-card cp-card--bracket ${styles.preview}`} data-status={preview.status} data-review={review ? "true" : undefined} data-testid="coach-preview">
+      {ordinary}
+      {historical ? (
+        <div className={styles.reviewHistory}>
+          <details>
+            <summary>
+              <strong data-testid={preview.status === "undone" ? "coach-undone" : undefined}>
+                {preview.status === "applied" ? "Applied" : preview.status === "dismissed" ? "Declined" : preview.status === "undone" ? "Undone" : "Out of date"}
+              </strong> · {lead}
+            </summary>
+            {decision}
+          </details>
+          {preview.status === "applied" && preview.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-undo" />}
+        </div>
+      ) : review && (
+        <>
+          <h2 className={styles.reviewLead}>{lead}</h2>
+          {decision}
+        </>
+      )}
+      {(preview.retry || (!review && preview.status === "open" && (preview.reviewAgain || preview.build || preview.phases || preview.ahead))) && onRetry && <form className={styles.planDetail} onSubmit={async (event) => {
         event.preventDefault();
         if (pending || !revision.trim()) return;
         setPending(true);
         try {
-          if (await onRetry(revision.trim())) { setRevision(""); setEditing(false); }
+          if (await onRetry(revision.trim())) setRevision("");
         } finally { setPending(false); }
       }}>
         <label>
@@ -194,26 +204,96 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
           </form>
         ) : <div className={styles.actions}>
           {!preview.blocked && (
-            <button type="button" className={`cp-btn primary ${styles.apply}`} data-testid="coach-apply" onClick={apply} disabled={pending || (!!review && editing)}>
+            <button type="button" className={`cp-btn primary ${styles.apply}`} data-testid="coach-apply" onClick={apply} disabled={pending}>
               {pending ? <span className={styles.spin} role="status" aria-label="Applying" /> : review ? "Apply changes" : preview.activity ? "Update activity" : preview.phases ? "Save season plan" : "Apply"}
             </button>
           )}
-          {review && onRetry && !preview.blocked && <button type="button" className="cp-btn ghost" disabled={pending} aria-expanded={editing} onClick={() => setEditing(!editing)}>{editing ? "Cancel" : "Revise"}</button>}
-          <button type="button" className="cp-btn ghost" data-testid="coach-not-now" onClick={onNotNow} disabled={pending || (!!review && editing)}>{preview.blocked ? "Dismiss" : "Not now"}</button>
+          {review && onDiscuss && !preview.blocked && <button type="button" className="cp-btn ghost" disabled={pending} onClick={onDiscuss}>Discuss</button>}
+          <button type="button" className="cp-btn ghost" data-testid="coach-not-now" onClick={onNotNow} disabled={pending}>{review ? "Decline" : preview.blocked ? "Dismiss" : "Not now"}</button>
         </div>
       )}
-      {preview.status === "applied" && (
+      {!review && preview.status === "applied" && (
         <div className={styles.done}>
           <span className={styles.tick}><IconCheck /></span>
           <span>Applied</span>
           {preview.undoable && onUndo && <UndoButton onUndo={onUndo} testId="coach-undo" />}
         </div>
       )}
-      {preview.status === "undone" && <div className={styles.undone} data-testid="coach-undone">Undone</div>}
+      {!review && preview.status === "undone" && <div className={styles.undone} data-testid="coach-undone">Undone</div>}
     </article>
   );
 }
 
-function Volume({ expanded, children }: { expanded: boolean; children: ReactNode }) {
-  return expanded ? <>{children}</> : <details className={styles.phaseChanges}><summary>Training volume</summary>{children}</details>;
+function Minutes({ value, percent }: { value: number | null | undefined; percent: number | null }) {
+  return (
+    <td>
+      {value ?? "–"}
+      {percent !== null && <span aria-hidden="true" style={{ width: `${percent}%` }} />}
+    </td>
+  );
+}
+
+function Comparison({ preview, review }: { preview: PreviewView; review: NonNullable<PreviewView["review"]> }) {
+  const [byWeek, setByWeek] = useState(false);
+  const weeks = preview.ahead?.weeks ?? [];
+  const sports = review.changes.filter((row) => row.label !== "Total");
+  const total = review.changes.find((row) => row.label === "Total");
+  const weekly = byWeek || !sports.length;
+  const scale = Math.max(1, ...(weekly ? weeks.flatMap((week) => [week.was ?? 0, week.total])
+    : sports.flatMap((row) => [row.before ?? 0, row.after ?? 0])));
+  const details = preview.differences?.flatMap(({ label, lines }) => {
+    const week = weeks.find((entry) => entry.dateLabel === label);
+    const remaining = lines.filter((line) => {
+      if (!week) return true;
+      if (line.startsWith("Total: ")) return false;
+      return !review.weekly?.[week.key]?.some((sport) => line.startsWith(`${sport.label}: `));
+    });
+    return remaining.length ? [<p key={label}>{label} · {remaining.join(" · ")}</p>] : [];
+  });
+
+  return (
+    <>
+      {(weeks.length > 0 || review.changes.length > 0) && (
+        <table className={styles.comparison}>
+          <caption>
+            {review.period && <span>{review.period}</span>}
+            {!!weeks.length && !!sports.length && <button type="button" onClick={() => setByWeek(!byWeek)}>
+              {weekly ? "Show totals" : "By week"}
+            </button>}
+          </caption>
+          <thead>
+            <tr><th scope="col">{weekly ? "Week of" : "Minutes"}</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Net</th></tr>
+          </thead>
+          {!weekly && <tbody>{sports.map(({ label, before, after, amount }) => (
+            <tr key={label}>
+              <th scope="row">{label}</th>
+              <Minutes value={before} percent={before === undefined ? null : 100 * before / scale} />
+              <Minutes value={after} percent={after === undefined ? null : 100 * after / scale} />
+              <td>{amount.replace(/ min$/, "")}</td>
+            </tr>
+          ))}</tbody>}
+          {weekly && weeks.map((week) => (
+            <tbody key={week.key}>
+              <tr>
+                <th scope="rowgroup">{week.dateLabel}</th>
+                <Minutes value={week.was} percent={week.wasPct} />
+                <Minutes value={week.total} percent={week.heightPct} />
+                <td>{week.delta?.label ?? "–"}</td>
+              </tr>
+              {review.weekly?.[week.key]?.map(({ label, before, after, amount }) => (
+                <tr key={label} className={styles.sportChange}>
+                  <th scope="row">{label}</th>
+                  <Minutes value={before} percent={100 * before / scale} />
+                  <Minutes value={after} percent={100 * after / scale} />
+                  <td>{amount}</td>
+                </tr>
+              ))}
+            </tbody>
+          ))}
+          {total && <tfoot><tr><th scope="row" colSpan={3}>Overall change</th><td>{total.amount}</td></tr></tfoot>}
+        </table>
+      )}
+      {weekly && details?.length ? <div className={styles.reviewDetails}>{details}</div> : null}
+    </>
+  );
 }

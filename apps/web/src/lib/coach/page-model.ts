@@ -275,10 +275,10 @@ export function pendingPreview(proposal: StoredSeasonProposal, head: Revision, d
 }
 
 /** Keep the proposal readable after the note or its basis changes. */
-function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[], head: Revision | null, name?: MovementName): ThreadItem | null {
+function seasonItem(proposal: StoredSeasonProposal, basis: string | null, labels: CoachLabels, undos: Undos, siblings: readonly StoredSeasonProposal[], head: Revision | null): ThreadItem | null {
   const current = !proposal.needsRefresh && proposal.status === "pending" && basis !== null && proposal.basis === basis;
   const { record, review } = seasonSummary(proposal, current && head ? pendingPreview(proposal, head, labels.day) : proposal.preview,
-    current ? head : null, labels.day, name);
+    current ? head : null, labels.day);
   const preview = proposal.status === "approved" ? appliedView(record, proposal.id, labels.day, undos) :
     proposal.status === "rejected" ? previewViewOf(record, "dismissed", labels.day) :
       savedPreview(record, current, labels, canRetryProposal(proposal, siblings));
@@ -449,7 +449,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
     // A question the athlete has answered since is shown as answered.
     const answered = new Set([...(input.conversation?.answered ?? []), ...(input.conversation?.replies ?? []).flatMap((reply) => reply.noteId === newest.id ? [...(reply.questionId ? [reply.questionId] : []), ...(reply.answers ?? []).map((answer) => answer.questionId)] : [])]);
     const proposals = seasonProposals.filter((entry) => entry.noteId === newest.id);
-    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), proposals, head, input.movementName) ?? []);
+    const proposed = proposals.flatMap((proposal) => seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), proposals, head) ?? []);
     newestNote = noteViewOf(newest, labels, input.dismissed, answered, proposals.some((proposal) => proposal.status !== "superseded"));
     items.push({ kind: "note", id: newest.id, note: newestNote, reveal: unread, unread });
     items.push(...proposed.reverse());
@@ -457,7 +457,7 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   }
   for (const proposal of seasonProposals) {
     if (proposal.noteId === newest?.id) continue;
-    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), seasonProposals, head, input.movementName);
+    const item = seasonItem(proposal, input.basis ?? null, labels, undosOf(input.conversation), seasonProposals, head);
     if (item) groups.push({ at: proposal.createdAt, items: [item] });
   }
   // The layout of the week that follows the note. A week has one layout, as every reader takes it: the one the athlete accepted, and else the newest made since the note was kept, for the week the newest is for. One the athlete
@@ -533,35 +533,27 @@ export function coachPageOf(input: CoachPageInput): CoachPageModel {
   if (canPlan && canPlanSwim && swimMoved) groups.push({ at: NOW, items: [{ kind: "swim-offer", id: SWIM_OFFER_ID, offer: swimOfferOf(swimMoved) }] });
   const thread = newestFirst(groups);
   for (const proposal of seasonProposals) {
-    if (proposal.status !== "pending" || !proposal.assessment) continue;
+    if (!proposal.assessment) continue;
     const card = thread.find((item) => item.kind === "preview" && item.id === proposal.id);
     const answer = input.conversation?.says?.find((entry) => entry.statementId === proposal.noteId);
     if (card?.kind !== "preview" || !card.preview.review || !answer?.sections?.length) continue;
     const index = thread.findIndex((item) => item.id === `says-${answer.id}`);
     if (index < 0) continue;
     const review = card.preview.review;
-    const suggestion = proposal.because.coachSuggested;
-    if (suggestion && card.preview.lines[0]?.tone === "ok" && card.preview.lines[0].text === withDays(suggestion, labels.day)
-      && !answer.sections.some((section) => section.label === "Recommendation")) {
-      review.lead = card.preview.lines.shift()!.text;
+    const parts = new Map(answer.sections.map(({ label, text }) => [label, withDays(text, labels.day)]));
+    const reason = parts.get("Why");
+    const recommendation = parts.get("Recommendation");
+    if (reason && recommendation) {
+      review.lead = recommendation;
+      review.reason = reason;
+      review.checkpoint = parts.get("When to reassess");
+    } else if (!review.lead) {
+      review.lead = proposal.because.coachSuggested ?? (recommendation && !recommendation.includes("\n") ? recommendation : undefined);
     }
-    review.sections = answer.sections.flatMap((section) => {
-      const text = withDays(section.text, labels.day);
-      if (section.label === "Question") {
-        if (!card.preview.lines.some((line) => line.text === text)) card.preview.lines.unshift({ tone: "ask", text });
-        return [];
-      }
-      if (section.label === "When to reassess") {
-        review.reassess = text;
-        return [];
-      }
-      if (section.label !== "Recommendation") return [{ ...section, text }];
-      card.preview.lines = card.preview.lines.filter((line) => line.tone !== "ok" || line.text !== text);
-      const [lead, ...rest] = text.split(/\n\s*\n/);
-      review.lead = lead!.split(/(?<=[.!?])\s+(?=[A-Z])/)[0]!;
-      const remaining = [lead!.slice(review.lead.length).trim(), ...rest].filter(Boolean).join("\n\n");
-      return remaining ? [{ ...section, text: remaining }] : [];
-    });
+    const question = parts.get("Question");
+    if (question && card.preview.status === "open" && !card.preview.lines.some((line) => line.text === question)) {
+      card.preview.lines.unshift({ tone: "ask", text: question });
+    }
     thread.splice(index, 1);
   }
 

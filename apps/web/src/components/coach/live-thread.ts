@@ -10,6 +10,7 @@ export type LiveState = {
   refreshing: boolean;
   /** A note is being written, or the week or the swims are being planned. */
   working: boolean;
+  reviewing?: "reviewing" | "checking";
   /** The line that says how the last attempt went. */
   notice: LiveNotice | null;
   /** Suggestions the athlete dismissed, and cards they have just answered, which the server has not yet shown back. */
@@ -64,6 +65,8 @@ export function liveThread(base: readonly ThreadItem[], state: LiveState): Threa
   const { notice, sent } = state;
   if (notice && !shown.some((item) => item.kind === "notice" && item.text === notice.text)) top.push({ kind: "notice", id: `notice-${notice.id}`, tone: notice.tone, text: notice.text });
   if ((state.working || state.sending) && !shown.some((item) => item.kind === "typing")) top.push({ kind: "typing", id: "typing" });
-  if (sent && (state.sending || state.refreshing)) top.push({ kind: "athlete", id: "sending", text: sent.text, quote: sent.quote });
+  if (state.reviewing && !state.sending) top.push({ kind: "notice", id: "review-progress", tone: "plain", coach: true,
+    text: state.reviewing === "checking" ? "Checking the proposed changes…" : "Reviewing your training and plan…" });
+  if (sent && (state.sending || state.refreshing || state.reviewing)) top.push({ kind: "athlete", id: "sending", text: sent.text, quote: sent.quote });
   return [...top, ...shown];
 }

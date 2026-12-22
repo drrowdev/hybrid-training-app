@@ -17,24 +17,58 @@ async function until(act: () => Promise<unknown>, done: () => Promise<unknown>) 
 
 async function openReady(page: Page) {
   await page.goto(`${PREVIEW}?state=ready`);
+  await expect(page.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
   await expect(page.getByTestId("coach-note")).toBeVisible();
 }
 
 test.describe("@mobile coach page", () => {
-  test("a proposal exposes the conflict before approval and keeps the workouts, reasoning and revision controls accessible", async ({ page }) => {
+  test("a reply respects the reader’s position and stays above the composer when they return", async ({ page }) => {
+    await openReady(page);
+    const viewport = page.getByTestId("coach-viewport");
+    const field = page.getByLabel("Message to your coach");
+    await field.fill("I am travelling next week.");
+    await field.press("Enter");
+    await expect(page.getByRole("status", { name: "Writing" })).toBeVisible();
+    await viewport.evaluate((node) => node.scrollTop = 0);
+    const jump = page.getByTestId("coach-jump-latest");
+    await expect(jump).toBeVisible();
+    await expect(page.getByTestId("coach-preview")).toBeAttached();
+    expect(await viewport.evaluate((node) => node.scrollTop)).toBe(0);
+    await jump.tap();
+    await expect(jump).toBeHidden();
+    const bottom = await viewport.evaluate((node) => node.getBoundingClientRect().bottom);
+    expect(bottom).toBeLessThanOrEqual((await page.getByTestId("coach-composer").boundingBox())!.y);
+    await expect(page.getByTestId("coach-apply")).toBeInViewport();
+  });
+
+  test("discussion and revision share one input and keep the proposal available", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=revision`);
     const card = page.getByTestId("coach-preview");
     await expect(card.locator('[data-tone="warn"]')).toHaveCount(1);
     await expect(card.getByTestId("coach-apply")).toBeVisible();
     await expect(card.getByRole("textbox")).toHaveCount(0);
-    await card.locator("summary").filter({ hasText: "Training commitments" }).press("Enter");
-    await card.locator("details[open] details summary").tap();
-    await expect(card.locator("details[open] details section")).toBeVisible();
-    await card.getByRole("button", { name: "Revise", exact: true }).tap();
-    await expect(card.getByTestId("coach-apply")).toBeDisabled();
-    await card.getByRole("textbox").fill("Keep the longer swim.");
-    await expect(card.getByRole("button", { name: "Review again" })).toBeDisabled();
-    await expect(card.getByRole("button", { name: "Update proposal" })).toBeEnabled();
+    await expect(card.locator("details")).toHaveCount(0);
+    await card.getByRole("button", { name: "By week" }).click();
+    await expect(card.locator("tbody")).toHaveCount(4);
+    await card.getByRole("button", { name: "Show totals" }).click();
+    await expect(card.locator("tbody")).toHaveCount(1);
+    const discuss = card.getByRole("button", { name: "Discuss" });
+    await discuss.tap();
+    const field = page.getByTestId("coach-composer").getByRole("textbox");
+    await expect(field).toBeFocused();
+    await expect(page.getByTestId("coach-ask")).toHaveAttribute("aria-pressed", "true");
+    await field.fill("Why Friday?");
+    await field.press("Enter");
+    const messages = page.getByTestId("coach-thread").locator(":scope > *");
+    await expect(messages.last()).toContainText("Friday morning");
+    await expect(messages.nth(-2)).toContainText("Why Friday?");
+    await expect(messages.last()).toBeInViewport();
+    await expect(card).toHaveAttribute("data-status", "open");
+    await discuss.tap();
+    await page.getByTestId("coach-request-changes").tap();
+    await field.fill("Keep the longer swim.");
+    await field.press("Enter");
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("coach-preview-revision"))).toContain("Keep the longer swim.");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
@@ -73,7 +107,7 @@ test.describe("@mobile coach page", () => {
   test("answers the weekly questions together without a separate note for each", async ({ page }) => {
     await openReady(page);
     const fields = page.getByTestId("coach-note").locator("textarea");
-    await expect(fields).toHaveCount(2);
+    await until(() => page.getByRole("button", { name: "Answer together" }).click(), () => expect(fields).toHaveCount(2, { timeout: 1000 }));
     await fields.nth(0).fill("A one-off appointment.");
     await fields.nth(1).fill("Normal hours next week.");
     expect(await page.evaluate(() => sessionStorage.getItem("coach-preview-answers"))).toBeNull();
@@ -87,6 +121,7 @@ test.describe("@mobile coach page", () => {
   test("keeps every check-in answer after a send failure", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=check-in-error`);
     const fields = page.getByTestId("coach-note").locator("textarea");
+    await until(() => page.getByRole("button", { name: "Answer together" }).click(), () => expect(fields).toHaveCount(2, { timeout: 1000 }));
     await fields.nth(0).fill("A one-off appointment.");
     await fields.nth(1).fill("Normal hours next week.");
     await page.getByRole("button", { name: "Send answers", exact: true }).click();
@@ -99,6 +134,7 @@ test.describe("@mobile coach page", () => {
 
   test("retains the request and stale plan while a replacement is reviewed", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=stale-plan`);
+    await expect(page.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
     const stale = page.getByTestId("coach-preview").filter({ has: page.getByRole("button", { name: "Review again" }) });
     await expect(stale).toBeVisible();
     await expect(stale.getByTestId("coach-apply")).toHaveCount(0);
@@ -111,6 +147,7 @@ test.describe("@mobile coach page", () => {
 
   test("sends edits from the proposal card and shows a replacement to review", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=stale-plan`);
+    await expect(page.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
     const stale = page.getByTestId("coach-preview").filter({ has: page.getByRole("button", { name: "Review again" }) });
     const update = stale.getByRole("button", { name: "Update proposal" });
     await expect(update).toBeDisabled();
@@ -125,6 +162,7 @@ test.describe("@mobile coach page", () => {
 
   test("an accepted change can still be undone", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=answer-near`);
+    await expect(page.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
     const preview = page.getByTestId("coach-preview");
     await page.getByTestId("coach-apply").click();
     await expect(preview).toHaveAttribute("data-status", "applied");
@@ -182,7 +220,7 @@ test.describe("@mobile coach page", () => {
 
   test("the Coach view opens from its card as a sheet, a day is touched to see what it holds, and Escape puts it away", async ({ page }) => {
     await openReady(page);
-    const card = page.getByTestId("coach-overview");
+    const card = page.getByRole("button", { name: "Overview", exact: true });
     const dialog = page.getByTestId("coach-overview-dialog");
     await card.scrollIntoViewIfNeeded();
     await until(() => card.click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
@@ -205,7 +243,7 @@ test.describe("@mobile coach page", () => {
 
   test("a change saved in the Coach view is told at the foot of the sheet, within the screen, and every button in it can be hit with a thumb", async ({ page }) => {
     await openReady(page);
-    const card = page.getByTestId("coach-overview");
+    const card = page.getByRole("button", { name: "Overview", exact: true });
     const dialog = page.getByTestId("coach-overview-dialog");
     await card.scrollIntoViewIfNeeded();
     await until(() => card.click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
@@ -231,7 +269,7 @@ test.describe("@mobile coach page", () => {
   test("a bar of a trend names its week when it is tapped, and the tip goes when it is tapped again", async ({ page }) => {
     await openReady(page);
     const dialog = page.getByTestId("coach-overview-dialog");
-    await page.getByTestId("coach-overview").scrollIntoViewIfNeeded();
+    await expect(page.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
     await until(() => page.getByTestId("coach-overview").click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
     const bar = dialog.locator('[role="img"][aria-label^="16 Nov"]').first();
     await bar.scrollIntoViewIfNeeded();
@@ -241,7 +279,7 @@ test.describe("@mobile coach page", () => {
   test("the cycling chart labels this week's two rides rather than the previous week's zero", async ({ page }) => {
     await openReady(page);
     const dialog = page.getByTestId("coach-overview-dialog");
-    await page.getByTestId("coach-overview").scrollIntoViewIfNeeded();
+    await expect(page.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
     await until(() => page.getByTestId("coach-overview").click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
     const cycling = dialog.getByRole("heading", { name: "Cycling", exact: true }).locator("..");
     await cycling.scrollIntoViewIfNeeded();
@@ -329,6 +367,7 @@ test.describe("@mobile coach page", () => {
     await page.goto(`${PREVIEW}?state=week-accepted`);
     const layout = page.getByTestId("coach-layout");
     await expect(layout).toHaveAttribute("data-status", "accepted");
+    await page.getByTestId("coach-actions").click();
     const plan = page.getByTestId("coach-plan");
     await expect(plan).toBeEnabled();
     await plan.scrollIntoViewIfNeeded();
@@ -642,21 +681,22 @@ test.describe("@mobile coach page", () => {
     }
   });
 
-  test("the week's button and the note's sit in one row on a small phone, and the week it makes holds the swim plan, which opens without running off the side", async ({ page }) => {
+  test("weekly actions fit in the phone menu and the resulting week holds the swim plan", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto(`${PREVIEW}?state=plan-swim`);
+    await page.getByTestId("coach-actions").click();
     const ids = ["coach-plan", "coach-write"];
     await expect(async () => {
       const boxes = await Promise.all(ids.map((id) => page.getByTestId(id).boundingBox()));
       expect(boxes.every((box) => box !== null)).toBe(true);
       const row = boxes as NonNullable<(typeof boxes)[number]>[];
       for (const box of row) {
-        expect(Math.abs(box.y - row[0]!.y)).toBeLessThanOrEqual(1);
+        expect(box.y).toBeGreaterThanOrEqual(0);
         expect(box.height).toBeGreaterThanOrEqual(43.5);
         expect(box.x).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width).toBeLessThanOrEqual(360);
       }
-      row.slice(1).forEach((box, i) => expect(box.x).toBeGreaterThanOrEqual(row[i]!.x + row[i]!.width));
+      row.slice(1).forEach((box, i) => expect(box.y).toBeGreaterThanOrEqual(row[i]!.y + row[i]!.height));
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     }).toPass({ timeout: 5_000 });
 

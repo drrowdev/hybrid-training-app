@@ -1,4 +1,16 @@
+:global(.cp-shell):has(.shell) {
+  height: 100dvh;
+}
+:global(.cp-main):has(.shell) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-block: 16px 0;
+}
 .shell {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: calc(max(var(--keyboard, 0px), var(--cp-bottomnav-h) + env(safe-area-inset-bottom)) + 12px);
   --coach-ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* modality colours: the ones Today uses, plus mobility and riding */
   --m-strength: var(--cp-accent);
@@ -17,20 +29,22 @@
 
 .page {
   display: grid;
-  gap: 16px;
+  height: 100%;
+  gap: 12px;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "head" "thread" "season";
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "head" "thread" "dock";
 }
 .head {
   grid-area: head;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
 }
 .heading { min-width: 0; flex: 1; }
 .title {
   margin: 0;
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.02em;
@@ -53,22 +67,42 @@
 .status[data-tone="busy"] i { animation: blink 1s ease-in-out infinite; }
 .status[data-tone="off"] i,
 .status[data-tone="limit"] i { background: var(--cp-warning); }
-.write { white-space: nowrap; }
-.plan { white-space: nowrap; }
-.actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.head .overview,
+.head .more {
+  min-height: 44px;
+  padding: 8px 12px;
 }
-.short { display: none; }
-.spin {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--cp-accent-fg) 30%, transparent);
-  border-top-color: var(--cp-accent-fg);
-  animation: spin 0.7s linear infinite;
+.head .more {
+  anchor-name: --coach-actions;
+  width: 44px;
+  padding: 0;
+}
+.actions {
+  margin: auto;
+  padding: 4px;
+  max-width: calc(100vw - 32px);
+  color: var(--cp-text);
+  background: var(--cp-surface);
+  border: 1px solid var(--cp-border-strong);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
+}
+@supports (position-area: bottom) {
+  .actions {
+    position-anchor: --coach-actions;
+    position-area: bottom span-left;
+    justify-self: end;
+    margin: 4px 0 0;
+  }
+}
+.actions .plan,
+.actions .write {
+  display: flex;
+  justify-content: start;
+  width: 100%;
+  min-height: 44px;
+  border: none;
+  text-align: left;
 }
 .spinSoft {
   width: 14px;
@@ -78,40 +112,94 @@
   border-top-color: var(--cp-text);
   animation: spin 0.7s linear infinite;
 }
-.threadArea { grid-area: thread; min-width: 0; }
-.rail { grid-area: season; min-width: 0; }
-
-@media (max-width: 520px) {
-  .write,
-  .plan { min-height: 44px; padding: 6px 14px; font-size: 13px; }
-  .long { display: none; }
-  .short { display: inline; }
-  /* two buttons share a row of their own under the title */
-  .head { flex-wrap: wrap; }
-  .actions[data-count="2"] { flex: 1 1 100%; }
-  .actions[data-count="2"] > button { flex: 1 1 0; }
+.threadArea {
+  grid-area: thread;
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  border-top: 1px solid var(--cp-border);
 }
-@media (min-width: 900px) {
-  .page {
-    grid-template-columns: minmax(0, 1fr) 340px;
-    grid-template-areas: "head head" "thread season";
-    column-gap: 24px;
-    align-items: start;
-  }
-  .rail { position: sticky; top: 72px; }
-}
-
-/* the composer stays above the tab bar while the thread scrolls */
+.viewport,
+.rail,
 .dock {
-  position: sticky;
-  bottom: calc(var(--cp-bottomnav-h) + env(safe-area-inset-bottom) + 12px);
-  z-index: 20;
-  margin-top: 8px;
-  padding-top: 14px;
-  background: linear-gradient(to top, var(--cp-bg) 72%, transparent);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cp-border-strong) transparent;
+}
+.viewport {
+  position: relative;
+  height: 100%;
+  padding: 12px 0 8px;
+  scroll-padding-block: 12px 64px;
+}
+.history {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+.threadArea .jump {
+  position: absolute;
+  inset: auto 50% 8px auto;
+  transform: translateX(50%);
+  min-height: 44px;
+  padding: 8px 16px;
+  white-space: nowrap;
+  border-color: var(--cp-border-strong);
+  border-radius: 24px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
+}
+.jump svg { transform: rotate(90deg); }
+.rail { display: none; }
+@media (max-width: 430px) {
+  .head > span { display: none; }
 }
 @media (min-width: 900px) {
-  .dockInner { width: calc(100% - 340px - 24px); }
+  .page:has(.rail) {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-areas: "head season" "thread season" "dock season";
+    column-gap: 24px;
+  }
+  .rail {
+    display: block;
+    grid-area: season;
+    position: sticky;
+    top: 0;
+    min-width: 0;
+    padding: 4px;
+  }
+}
+
+.dock {
+  grid-area: dock;
+  max-height: min(36dvh, 280px);
+  padding-block: 4px;
+  margin-block: -4px;
+}
+.intent {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.intent button {
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--cp-text-soft);
+  cursor: pointer;
+  border-radius: 10px;
+}
+.intent button:hover { background: var(--cp-surface-soft); }
+.intent button[aria-pressed="true"] {
+  background: var(--cp-accent-soft);
+  color: var(--cp-accent);
+}
+@media (max-height: 520px) {
+  :global(.cp-main):has(.shell) { padding-top: 4px; }
+  .page { gap: 4px; }
 }
 
 .quoteChip {
@@ -121,7 +209,6 @@
   margin-bottom: 8px;
   padding: 0 0 0 12px;
   border: 1px solid var(--cp-border);
-  border-left: 2px solid var(--cp-accent);
   border-radius: 10px;
   background: var(--cp-surface);
   font-size: 12.5px;
@@ -202,7 +289,7 @@
   animation: rise 0.3s var(--coach-ease);
 }
 .imageChip[data-tone="warn"] {
-  border-left: 2px solid var(--cp-warning);
+  border-color: var(--cp-warning);
   color: var(--cp-text);
 }
 .imageChip img {
@@ -244,11 +331,13 @@
   border: 0;
   background: transparent;
   resize: none;
-  font-size: 15px;
+  font-size: 16px;
+  caret-color: var(--cp-accent);
   line-height: 1.4;
   color: var(--cp-text);
   outline: none;
 }
+.composer textarea::placeholder { color: var(--cp-text-soft); opacity: 1; }
 .send {
   flex: none;
   width: 44px;
@@ -280,6 +369,5 @@
   .status[data-tone="busy"] i,
   .quoteChip,
   .imageChip { animation: none; }
-  .spin,
   .spinSoft { animation-duration: 1.6s; }
 }
