@@ -57,7 +57,7 @@ const noSleep = async () => {};
 
 describe("coach provider", () => {
   it.each([
-    ["assessment", "phases"], ["commitment_repair", "repairs"], ["athlete", "strengths"],
+    ["assessment", "phases"], ["commitment_repair", "repairs"], ["minimum_repair", "repairs"], ["athlete", "strengths"],
     ["strategy", "direction"], ["programme", "phases"], ["programme_correction", "assessment"],
   ] as const)("sends a closed %s schema to Responses without enabling retention", async (format, field) => {
     const { send, seen } = fakeSend(ok());

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { commitment, decisionFields, type Commitment } from "./coach-decisions";
+import { sportLabel } from "./focus";
 import type { RoadmapCandidate } from "./roadmap-candidate";
 
 type Row = Record<string, unknown>;
@@ -66,11 +67,52 @@ export function logInvalid(items: RepairItem[], attempt: number) {
 
 const patch = z.object({ repairs: z.array(z.object({ ref: z.string(), commitment: z.unknown() }).strict()) }).strict();
 
+export function onlyMinima(items: RepairItem[]) {
+  return items.length > 0 && items.every(({ errors }) => errors.length > 0 && errors.every(({ field }) => field === "minimum"));
+}
+
+const minima = z.object({ repairs: z.array(z.object({
+  ref: z.string(), minimum: decisionFields.shape.minimum.nullable(),
+}).strict()) }).strict();
+
+/** Never round a zero up to one session. A confirmed absence of a floor
+ * stays visible as a tradeoff, not a check that always passes. */
+function repairMinima(candidate: RoadmapCandidate, items: RepairItem[], raw: unknown): RoadmapCandidate | null {
+  const parsed = minima.safeParse(raw);
+  if (!parsed.success || parsed.data.repairs.length !== items.length) return invalidPatch("shape");
+  const byRef = new Map(parsed.data.repairs.map(({ ref, minimum }) => [ref, minimum]));
+  if (byRef.size !== items.length) return invalidPatch("reference");
+  const phases = structuredClone(candidate.phases);
+  const notes: string[] = [];
+  const omitted = new Map<number, number>();
+  for (const item of items) {
+    const phase = phases[item.phase];
+    const minimum = byRef.get(item.ref);
+    if (!phase || minimum === undefined) return invalidPatch("reference", item);
+    const skipped = omitted.get(item.phase) ?? 0;
+    if (minimum === null) {
+      const { minimum: original, ...fields } = item.fields;
+      const rest = decisionFields.omit({ minimum: true }).safeParse(fields);
+      if (original !== 0 || !rest.success) return invalidPatch("shape", item, "minimum");
+      const { modality, why, expected, review, tradeoff } = rest.data;
+      notes.push([`${phase.from} · ${sportLabel(modality)}:`, why, expected, tradeoff, review].filter(Boolean).join(" "));
+      omitted.set(item.phase, skipped + 1);
+      continue;
+    }
+    const fixed = commitment.safeParse({ ...item.fields, minimum });
+    if (!fixed.success) return invalidPatch("shape", item, "minimum");
+    (phase.commitments ??= []).splice(item.index - skipped, 0, fixed.data);
+  }
+  if (!phases.some((phase) => phase.commitments?.length)) return invalidPatch("shape");
+  return { ...candidate, phases, ...(notes.length ? { tradeoffs: [...(candidate.tradeoffs ?? []), ...notes] } : {}) };
+}
+
 /** Insert by original position, never model-supplied phase indices. No partial
  * patch, duplicate reference, extra edit or arbitrary phase replacement. */
 export function applyCommitmentRepair(candidate: RoadmapCandidate, items: RepairItem[], text: string): RoadmapCandidate | null {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return invalidPatch("json"); }
+  if (onlyMinima(items)) return repairMinima(candidate, items, raw);
   const parsed = patch.safeParse(raw);
   if (!parsed.success || parsed.data.repairs.length !== items.length || JSON.stringify(parsed.data).includes("{{")) return invalidPatch("shape");
   const byRef = new Map(parsed.data.repairs.map((entry) => [entry.ref, entry.commitment]));

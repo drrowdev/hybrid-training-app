@@ -4,6 +4,7 @@ import type { ReplyRequest, ReviewCheckpoint } from "./reply-request";
 
 const LEASE_MS = 6 * 60_000; // Longer than a worker can live.
 const EXPIRY_MS = 24 * 60 * 60_000;
+const MAX_FAILED_REPAIRS = 2;
 const queued: ReplyRequest = { status: 202, body: { kind: "review_queued" } };
 const stale: ReplyRequest = { status: 409, body: { kind: "build_stale" } };
 const failed: ReplyRequest = { status: 503, body: { kind: "failed", code: "review_interrupted" } };
@@ -20,7 +21,7 @@ export async function reviewStatus(client: SupabaseClient, userId: string): Prom
   if (!data || Date.parse(data.updated_at) <= Date.now() - EXPIRY_MS) return null;
   const active = ["queued", "running"].includes(data.status) && Date.parse(data.updated_at) > Date.now() - LEASE_MS;
   const checking = data.outcome?.kind === "checking_plan";
-  return { id: data.id, active, resumable: !active && data.status !== "failed",
+  return { id: data.id, active, resumable: !active && data.status !== "failed" && !data.outcome?.repairExhausted,
     ...(active && checking ? { checking: true } : {}), outcome: active ? null : checking ? failed.body : data.outcome ?? failed.body };
 }
 
@@ -109,9 +110,14 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     const retry = kind === "failed" && (["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code)) ||
       (recoverable && (code === "over_budget" || code === "output_limit" ||
         (code === "not_read" && (!checkpoint.repair?.draft || result.body.issue === "commitments")))));
+    // A transport failure says nothing about the repair. Bound repeated
+    // invalid replies for this draft without deleting its private checkpoint.
+    const rejected = checkpoint.repair?.draft && code === "not_read" && result.body.issue === "commitments";
+    const failedRepairs = (checkpoint.failedRepairs ?? 0) + (rejected ? 1 : 0);
     const write = done ? table().delete() : table().update({
-      status: retry ? "paused" : "failed", outcome: result.body, updated_at: timestamp(),
-      checkpoint: retry ? { ...checkpoint, ...(result.body.assessmentSaved ? { findingsSaved: true } : {}) } : null,
+      status: retry ? "paused" : "failed",
+      outcome: failedRepairs >= MAX_FAILED_REPAIRS ? { ...result.body, repairExhausted: true } : result.body, updated_at: timestamp(),
+      checkpoint: retry ? { ...checkpoint, failedRepairs, ...(result.body.assessmentSaved ? { findingsSaved: true } : {}) } : null,
     });
     const finished = await write.eq("user_id", userId).eq("id", id).eq("status", "running");
     if (finished.error) throw new Error("Could not finish review.");
