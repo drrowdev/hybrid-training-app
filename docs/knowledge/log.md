@@ -7164,3 +7164,7 @@ Show four weeks of detail, approximate ranges through week twelve, then phase st
 ## [2026-12-22] change | Check coaching decisions against plans, workouts and logs
 
 Structured decisions now follow the phase through approval and weekly review. Calculated budgets, scheduled work and logged exposure are separate evidence. Reuse the bounded correction pass, warn on unresolved compromises and keep missing evidence unknown. Offline cases include mismatched allocations, movement order and dose, a failed workout repair, undo, and a held-out cycling distribution comparison. Existing proposals are not retroactively assigned decisions (ADR 0125, DC-K4).
+
+## [2026-12-22] change | Repair malformed commitments without rewriting the season
+
+Request structured assessment responses and retain validated phases in the existing private checkpoint. Repair only invalid commitments and recheck the resulting proposal before offering it. Offline queue replay covered timeout, resume, field preservation, duplicate and unrelated edits, and billing. Azure background mode remains off because it requires provider-side response storage (ADR 0125, DC-K4).

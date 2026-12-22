@@ -25,7 +25,8 @@ import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./r
 import { TAPER_EVIDENCE } from "./taper";
 import { livedForBrief } from "./weekly-note";
 import { HORIZON_GUIDANCE, planningHorizon, planningWindow } from "./planning-horizon";
-import { commitments, DECISION_GUIDANCE } from "./coach-decisions";
+import { DECISION_GUIDANCE } from "./coach-decisions";
+import { splitCommitments, type RepairItem } from "./commitment-repair";
 
 /**
  * What the head coach is asked when it writes the roadmap: the phases from today to the athlete's last event, what each is for and where the typical
@@ -184,9 +185,11 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
  * with it. A longRide of null is a phase that does not ride.
  */
 type Assessment = NonNullable<ReturnType<typeof readAssessment>["report"]>;
+export type CommitmentDraft = { candidate: RoadmapCandidate; assessment: Assessment; invalid: RepairItem[] };
+const omitNulls = (value: unknown) => isRow(value) ? Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null)) : value;
 export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest):
   { candidate: RoadmapCandidate; assessment?: Assessment } |
-  { errors: string[]; issue?: AssessmentIssue; assessment?: Assessment; evidence?: ReturnType<typeof renderer>["evidence"] } {
+  { errors: string[]; issue?: AssessmentIssue; assessment?: Assessment; evidence?: ReturnType<typeof renderer>["evidence"]; draft?: CommitmentDraft } {
   const failure = (issue: AssessmentIssue, errors: string[]) => request ? { errors, issue } : { errors };
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
@@ -207,18 +210,27 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
   if (assessment && supplied.length && !request?.propose) return issue("read_only", ["This assessment is read-only."]);
   if (assessment && (assessment.decision === "revise") !== (supplied.length > 0)) return issue("decision", ["Inconsistent assessment decision."]);
   if (assessment?.decision === "revise" && !assessment.raceActions) return issue("race", ["Invalid race decisions."]);
-  const phases = supplied.map((phase) => (isRow(phase)
-    ? Object.fromEntries(Object.entries(phase).filter(([key, value]) => !(value === null && ["longRide", "longestSwimMetres", "raceFocus", "protect"].includes(key))))
-    : phase));
-  if (phases.some((phase) => isRow(phase) && phase.commitments !== undefined && !commitments.safeParse(phase.commitments).success)) {
-    return issue("commitments", ["Invalid training commitments."]);
-  }
+  const invalid: RepairItem[] = [];
+  const phases = supplied.map((phase, index) => {
+    if (!isRow(phase)) return phase;
+    const clean = Object.fromEntries(Object.entries(phase).filter(([key, value]) =>
+      !(value === null && ["longRide", "longestSwimMetres", "raceFocus", "protect", "commitments"].includes(key))));
+    if (clean.targets) clean.targets = omitNulls(clean.targets);
+    if (clean.commitments !== undefined) clean.commitments = splitCommitments(clean.commitments, index, invalid);
+    return clean;
+  });
+  const doses = Array.isArray(raw.doses) ? raw.doses.map((dose) => isRow(dose)
+    ? { ...dose, minimum: omitNulls(dose.minimum), recommended: omitNulls(dose.recommended) } : dose) : undefined;
   const lines = (key: string) => strings(raw[key]).map((line, i) => render(line, `${key}.${i}`, key === "assumptions" ? MAX_ASSUMPTION_CHARS : MAX_SAYING_CHARS));
   const assumptions = lines("assumptions");
   const tradeoffs = lines("tradeoffs");
-  if (JSON.stringify([phases, raw.doses]).includes("{{")) errors.push("References belong in the explanation.");
+  if (JSON.stringify([supplied, raw.doses]).includes("{{")) errors.push("References belong in the explanation.");
   if (errors.length) return issue("evidence", errors);
-  return { ...(assessment ? { assessment } : {}), candidate: { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"], ...(raw["doses"] !== undefined ? { doses: raw["doses"] as RoadmapCandidate["doses"] } : {}), assumptions, tradeoffs, ...(evidence.length ? { evidence } : {}) } };
+  const candidate: RoadmapCandidate = { id: typeof raw["id"] === "string" && raw["id"] !== "" ? raw["id"] : "model", phases: phases as RoadmapCandidate["phases"],
+    ...(doses ? { doses } : {}), assumptions, tradeoffs, ...(evidence.length ? { evidence } : {}) };
+  if (invalid.length) return { ...issue("commitments", ["Invalid training commitments."]),
+    ...(assessment ? { draft: { candidate, assessment, invalid } } : {}) };
+  return { ...(assessment ? { assessment } : {}), candidate };
 }
 
 /**

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import https from "node:https";
 import { isPrepared, scrubText, type OutboundManifest, type PreparedPayload } from "./outbound";
 import type { AssessmentIssue } from "./assessment";
+import { reviewFormat, type ReviewFormat } from "./review-format";
 
 export type SpendLedger = {
   spentUsd(day: string): Promise<number>;
@@ -59,6 +60,7 @@ export const MAX_IMAGE_BASE64_CHARS = 5 * 1024 * 1024;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export type CoachCall = {
+  format?: ReviewFormat;
   /** Application metadata only. Never sent to the provider. */
   stage?: "interpretation" | "assessment" | "proposal" | "correction";
   correction?: AssessmentIssue | "allocation" | "removed_training" | "preparation_gap";
@@ -190,7 +192,7 @@ export async function askCoach(config: AzureConfig, call: CoachCall, deps: Provi
     // Do not include request IDs, model names, error messages, headers, or payload content.
     const kind = call.prepared?.payload?.brief?.kind;
     const stage = call.stage ?? (call.image ? "image" : kind && stages.has(kind) ? kind : "other");
-    console.info(JSON.stringify({ event: "coach_model_call", stage, correction: call.correction ?? null,
+    console.info(JSON.stringify({ event: "coach_model_call", stage, correction: call.correction ?? null, format: call.format ?? null,
       outcome, durationMs: Math.round(performance.now() - started), timeoutMs: config.timeoutMs,
       maxOutputTokens: config.maxOutputTokens, ...stats }));
   }
@@ -212,7 +214,8 @@ async function requestCoach(config: AzureConfig, call: CoachCall, deps: Provider
   }
   const task = scrubText(call.task, call.identity ?? [], MAX_TASK_CHARS);
   const input = `${task}\n\nAthlete context:\n${prepared.body}`;
-  const estimatedInput = Math.ceil((Buffer.byteLength(input) + Buffer.byteLength(system)) / BYTES_PER_TOKEN) + (image ? IMAGE_TOKEN_ESTIMATE : 0);
+  const formatBytes = call.format ? Buffer.byteLength(JSON.stringify(reviewFormat(call.format))) : 0;
+  const estimatedInput = Math.ceil((Buffer.byteLength(input) + Buffer.byteLength(system) + formatBytes) / BYTES_PER_TOKEN) + (image ? IMAGE_TOKEN_ESTIMATE : 0);
   const worstCase = cost(config, estimatedInput, config.maxOutputTokens);
   stats.estimatedInputTokens = estimatedInput;
   stats.estimatedMaxUsd = worstCase;
@@ -235,10 +238,12 @@ async function sendEstimated({ config, call, deps, system, input, estimatedInput
   const modelInput = image
     ? [{ role: "user", content: [{ type: "input_text", text: input }, { type: "input_image", image_url: `data:${image.mime};base64,${image.base64}` }] }]
     : input;
-  const body = JSON.stringify({
+  const request = {
     model: config.deployment, instructions: system, input: modelInput, store: false, max_output_tokens: config.maxOutputTokens,
     ...(config.reasoningEffort ? { reasoning: { effort: config.reasoningEffort } } : {}),
-  });
+  };
+  let structured = call.format;
+  let body = JSON.stringify({ ...request, ...(structured ? { text: reviewFormat(structured) } : {}) });
   const attempts = (config.maxRetries ?? 2) + 1;
   stats.requestBytes = Buffer.byteLength(body);
   const remaining = () => deps.deadline === undefined ? Infinity : deps.deadline - Date.now();
@@ -283,8 +288,18 @@ async function sendEstimated({ config, call, deps, system, input, estimatedInput
       }
       let code: string | undefined;
       try {
-        const parsed = JSON.parse(response.text) as { error?: { code?: unknown } };
+        const parsed = JSON.parse(response.text) as { error?: { code?: unknown; param?: unknown } };
         if (typeof parsed.error?.code === "string" && /^[a-z0-9_.-]{1,64}$/i.test(parsed.error.code)) code = parsed.error.code;
+        // Only an explicit pre-inference rejection of the format permits
+        // one unstructured send. Never replay a timeout or a bad schema.
+        if (structured && response.status === 400 && (code === "unsupported_parameter" || code === "unsupported_value") &&
+          ["text", "text.format", "text.format.type"].includes(String(parsed.error?.param))) {
+          structured = undefined;
+          stats.retries.push(response.status);
+          body = JSON.stringify(request);
+          stats.requestBytes = Buffer.byteLength(body);
+          continue;
+        }
       } catch { /* the body is not needed */ }
       throw new CoachProviderError("http", `The model returned HTTP ${response.status}${code ? ` (${code})` : ""}.`, response.status, httpFailure(response.status, code));
     }

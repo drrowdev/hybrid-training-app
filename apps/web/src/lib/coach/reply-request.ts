@@ -356,6 +356,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       const tier = planTier
         ? { ...coachConfigForReview(deps.env, left), maxOutputTokens: PROPOSAL_OUTPUT_TOKENS }
         : coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left));
+      if (call.format === "commitment_repair") tier.reasoningEffort = "low";
       return askUntil(assessmentDeadline, deps.ask)(tier, call, { ledger });
     };
     let owed = firstCost;
