@@ -41,7 +41,7 @@ import { carriedToThisWeek } from "./week-in-progress";
 import { keptWhyOf, weekAccountOf } from "./week-account";
 import { decisionWarning, decisionsFor, loggedSessions, scheduledSessions, sessionCheck, shortfall } from "./coach-decisions";
 import { metresOfTotal } from "./swim-choice";
-import { decisionHistory } from "./planning-checks";
+import { decisionHistory, strengthFit } from "./planning-checks";
 import { conversationFor, MIN_PROPOSAL_MS, REQUEST_BUDGET_MS, type NoteRequest, type NoteRequestDeps } from "./write-note-request";
 
 export type WeekRequestDeps = {
@@ -294,6 +294,9 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
   const ledger = storedLedger(deps.store, (amount) => { billed += amount; });
   const billing = billingReplies(deps.replies, ledger);
   const decisions = decisionsFor(head.intents, weekStart);
+  const checkLifting = decisions.some((item) => item.modality === "strength") &&
+    !externalPrograms.some((program) => program.modality === "strength");
+  const remaining = remainingPlan(week.minutes, soFar);
   const decisionTask = decisions.length || priorDecisions.length ? " Compare week.decisionHistory with progress and feedback; delivery alone is not improvement. Check week.decisions against completed work and the sessions you write. Protect fixed workouts, external programming and limitations. Explain any remaining compromise and when to reassess in reasons." : "";
   const pool = swimmingForLayout?.sessions.map(({ day, date, metres }) => {
     const linked = swimProposalId && standingSwim?.plan?.preview.weeks.flatMap((entry) => entry.swims).find((entry) => entry.date === date);
@@ -310,7 +313,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const read = parseWeekLayout(text, prepared.payload.brief);
     if (!("draft" in read)) return { ok: false as const, code: "not_read" as const, reasons: read.errors };
     const checked = checkLayout(withSwimPlan(read.draft, swimmingForLayout), {
-      weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remainingPlan(week.minutes, soFar), avoid: athlete.avoid,
+      weekStart, today, unavailable, sessionLimits: athlete.sessionLimits, externalRuns, externalPrograms, held: head.facts.held ?? {}, planned: remaining, avoid: athlete.avoid,
       ...(week.longRide !== undefined ? { longRide: week.longRide } : {}),
       catalog, requireDetail: true, lastDone, history, fallingLifts: fallingLifts(athlete.progress?.lifts ?? []),
       doneMinutes: Object.fromEntries(MODALITIES.map((kind) => [kind, soFar.reduce((sum, day) => sum + (day.did[kind] ?? 0), 0)])),
@@ -333,7 +336,11 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const missed = checks.flatMap((check, index) => shortfall(check) && !check.decision.tradeoff &&
       !(check.decision.modality === "swim" && swimmingForLayout) && !externalPrograms.some((p) => p.modality === check.decision.modality)
       ? [`Decision ${index + 1} in week.decisions: ${check.value} of ${check.decision.minimum} (${check.decision.metric})`] : []);
-    return { ok: true as const, draft: read.draft, checked, checks, missed };
+    const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), remaining.strength ?? 0, catalog) : null;
+    if (fit?.repair) {
+      missed.push(`Strength: ${fit.available} min available. Session minutes / estimated minutes including rests: ${fit.workouts.map((item) => `${item.minutes}/${item.estimate ?? "unknown"}`).join(", ")}. Fit the work inside each session and the available week while preserving the promised work.`);
+    }
+    return { ok: true as const, draft: read.draft, checked, checks, missed, fit };
   };
   // What an answer was not used for is the one thing the athlete is not told, so it is the record: the days and causes, never the athlete's words.
   const record = (reasons: readonly string[], attempt: number) => console.error(JSON.stringify({ event: "coach_week_refused", attempt, reasons: reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
@@ -359,6 +366,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
           const corrected = judge(result.text);
           if (!corrected.ok) record(corrected.reasons, 2);
           if (!judged.ok || (corrected.ok && corrected.missed.length < judged.missed.length &&
+            (!judged.fit || judged.fit.status === "unknown" || (corrected.fit && corrected.fit.status !== "unknown" && corrected.fit.excess <= judged.fit.excess)) &&
             judged.checks.every((item, index) => {
               const replacement = corrected.checks[index];
               return replacement && (item.value === null || (replacement.value !== null &&
@@ -398,6 +406,13 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const warnings = swimsMissing && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
       ? [...checked.warnings, "Swims aren't scheduled."] : checked.warnings;
     warnings.push(...judged.checks.filter((check) => check.status !== "fulfilled").map(decisionWarning));
+    if (judged.fit?.status === "short" && judged.fit.required > judged.fit.available) {
+      warnings.push(`Strength work and rests need about ${judged.fit.required} min. The plan has ${judged.fit.available} min left for strength this week.`);
+    } else if (judged.fit?.status === "short" && !judged.fit.repair) {
+      for (const { estimate, minutes } of judged.fit.overruns) {
+        warnings.push(`The exercises and rests in a ${minutes} min strength session may take about ${estimate} min.`);
+      }
+    }
     const stored = await billing.keepWeek({
       layout: checked.layout, basis, warnings, unmatched, detail: true, costUsd, ...(again ? { again: true } : {}), ...(done ? { done } : {}), ...(block ? { block } : {}),
       ...(swimProposalId ? { swimProposalId } : {}),

@@ -13,7 +13,7 @@ import { longestSwimByWeek } from "./roadmap-candidate";
 import { swimPlanWeek } from "./swim-plan";
 import { metresPerMinuteOf } from "./swim-block";
 import { recentSwimsFromExport, swimFromExport } from "./swim-facts";
-import { estimateMinutes } from "./session-parts";
+import { estimateMinutes, exceedsDurationEstimate, type CatalogMovement } from "./session-parts";
 import { sharedSeedCatalog } from "./seed-catalog";
 import { acceptedLayoutOf, type KeptLayout, type LayoutSession } from "./week-layout";
 import type { WatchRule } from "./garmin-modality";
@@ -94,6 +94,23 @@ export function scheduledChecks(head: Revision, today: string,
   });
 }
 
+/** A surplus in one workout cannot pay for the rests in another. */
+export function strengthFit(sessions: readonly LayoutSession[], available: number, catalog: readonly CatalogMovement[]) {
+  const workouts = sessions.filter((session) => session.modality === "strength").map(({ minutes, parts }) => ({
+    minutes, estimate: parts?.length ? estimateMinutes(parts, catalog) : null,
+  }));
+  const required = workouts.reduce((sum, item) => sum + Math.max(item.minutes, item.estimate ?? 0), 0);
+  const overruns = workouts.filter((item) => item.estimate !== null && item.estimate > item.minutes);
+  const status = required > available || overruns.length ? "short" :
+    !workouts.length || workouts.some((item) => item.estimate === null) ? "unknown" : "estimated_fit";
+  const excess = Math.max(0, required - available, ...overruns.map(({ minutes, estimate }) => estimate! - minutes));
+  // The estimate is rough. Reserve the repair call for the same discrepancies
+  // the workout checker flags, or more booked minutes than the plan allows.
+  const repair = workouts.reduce((sum, item) => sum + item.minutes, 0) > available ||
+    overruns.some(({ minutes, estimate }) => exceedsDurationEstimate(estimate!, minutes));
+  return { workouts, required, available, overruns, status, excess, repair } as const;
+}
+
 /** Compare the simulated budgets with actual commitments, not a presumed
  * number of sessions. These comparisons prompt review, never a hard cut. */
 export function planningChecks(head: Revision, raw: Record<string, unknown>, today: string, rules: readonly WatchRule[],
@@ -115,11 +132,15 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
       warnings.push(`Your longest scheduled swim is ${Math.max(...issued)} m, below the ${swim} m workout goal.`);
     }
     const layout = sessions(weekStart);
-    const strength = layout.filter((entry) => entry.modality === "strength");
-    const lifting = strength.reduce((sum, entry) => sum + Math.max(entry.minutes,
-      entry.parts?.length ? estimateMinutes(entry.parts, sharedSeedCatalog()) : 0), 0);
-    if (!external.has("strength") && lifting > minutes.strength) {
-      warnings.push(`Your accepted strength sessions need about ${lifting} min including rests; the week allows ${minutes.strength} min.`);
+    const lifting = strengthFit(layout, minutes.strength, sharedSeedCatalog());
+    if (!external.has("strength") && lifting.status === "short") {
+      if (lifting.required > minutes.strength) {
+        warnings.push(`Your accepted strength sessions need about ${lifting.required} min including rests; the week allows ${minutes.strength} min.`);
+      } else {
+        for (const { minutes: slot, estimate } of lifting.overruns) {
+          warnings.push(`The exercises and rests in a ${slot} min strength session take about ${estimate} min. The extra weekly time needs to go to that session.`);
+        }
+      }
     }
     const rides = layout.filter((entry) => entry.modality === "bike").map((entry) => entry.minutes);
     const support = longRide ? minutes.bike - longRide : null;
@@ -128,7 +149,8 @@ export function planningChecks(head: Revision, raw: Record<string, unknown>, tod
       warnings.push(`The long ride leaves ${support} min for other rides; your other scheduled rides total ${supportingRides} min.`);
     }
     const checks = phaseChecks(head, week, swim ?? null);
-    return { weekStart, warnings, ...(checks.length ? { commitments: checks } : {}), scheduledSwimsMetres: issued, strengthSessions: strength.length || null,
+    return { weekStart, warnings, ...(checks.length ? { commitments: checks } : {}), scheduledSwimsMetres: issued, strengthSessions: lifting.workouts.length || null,
+      ...(!external.has("strength") && minutes.strength ? { strengthFit: { status: lifting.status, workouts: lifting.workouts } } : {}),
       minutesBeyondLongRide: support, acceptedRideCount: rides.length || null };
   });
 }

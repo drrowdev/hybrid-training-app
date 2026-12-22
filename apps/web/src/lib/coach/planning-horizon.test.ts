@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
-import { planningChecks } from "./planning-checks";
+import { planningChecks, strengthFit } from "./planning-checks";
 import { planningWindow } from "./planning-horizon";
 import { needsCorrection, prescriptionReview } from "./prescription-review";
 import { raw, roadmap } from "./reply-fixtures";
@@ -16,6 +16,16 @@ const head = headOf(roadmap.roadmap);
 const weeks = head.skeleton.weeks;
 
 describe("rolling planning decisions", () => {
+  it("holds workout duration against each slot, not just the total, and leaves missing details unknown", () => {
+    const lift = { title: "Press", modality: "strength", intensity: "moderate", minutes: 10 } as const;
+    const fit = (restSeconds: number) => strengthFit([{ ...lift, parts: [
+      { kind: "movement", slug: "press", sets: 5, reps: 5, restSeconds },
+    ] }], 60, []);
+    expect(fit(60).status).toBe("estimated_fit");
+    expect(fit(180)).toMatchObject({ status: "short", repair: true });
+    expect(strengthFit([lift], 60, []).status).toBe("unknown");
+    expect(strengthFit([], 60, []).status).toBe("unknown");
+  });
   const decision = { modality: "strength", metric: "sessions", timing: "weekly", minimum: 2,
     why: "Keep lifting.", expected: "Maintain strength.", review: "Compare work sets.", tradeoff: "Reduce accessories." } as const;
   const phases = head.intents.slice(0, 2).map((phase) => ({ ...phase, commitments: [decision] }));

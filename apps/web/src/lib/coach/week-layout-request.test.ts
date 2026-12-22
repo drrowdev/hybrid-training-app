@@ -69,6 +69,21 @@ const validLayout = (weekStart = WEEK): WeekLayout => ({ weekStart, reasons: [],
 
 afterEach(() => vi.restoreAllMocks());
 
+it("DC-K4: fixes an overfull strength slot even when session count and total weekly time fit", async () => {
+  const context = await setup();
+  const accepted = structuredClone(roadmap);
+  headOf(accepted.roadmap).intents[0]!.commitments = [{ metric: "sessions", modality: "strength", minimum: 2,
+    timing: "weekly", why: "Separate the lifts.", expected: "Keep the working sets.", review: "Compare the presses." }];
+  await context.store.saveState({ roadmap: accepted });
+  const tooShort = answer({ Mon: [{ ...session("strength", 60), minutes: 25 }], Thu: [session("strength", 45)] });
+  let count = 0;
+  context.answer(async () => result(++count === 1 ? tooShort : answer({ Mon: [session("strength", 55)], Thu: [session("strength", 55)] })));
+  expect((await weekLayoutRequest(context.deps)).body.kind).toBe("made");
+  expect(context.calls).toHaveLength(2);
+  const [stored] = await context.replies.weekProposals("1970-01-01", 1);
+  expect(stored!.layout.days.Mon[0]?.minutes).toBe(55);
+});
+
 it("DC-K4: a buildable week missing a promised movement gets one repair, with the original available if repair fails", async () => {
   for (const repaired of [true, false]) {
     const context = await setup();

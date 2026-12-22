@@ -7180,3 +7180,7 @@ Separate the recommendation, rationale and checkpoint from detailed findings. Th
 ## [2026-12-22] change | Show what changes beyond minutes and revisit accepted decisions
 
 Show workout targets and race practice alongside time changes. The training overview distinguishes completed, upcoming, missed and unknown sessions and counts outstanding questions across history pages. Weekly reviews retain the accepted check and resolve supporting observations against dated logs and effort ratings. Completion alone is not evidence of improvement. Unsupported or missing follow-ups remain unknown (DC-K4).
+
+## [2026-12-22] change | Check individual strength slots and carry dated review criteria
+
+Compare the estimated exercise and rest time with each scheduled strength slot as well as the weekly allocation. Missing detail is unknown. A material mismatch on committed work uses the existing correction opportunity, leaving unresolved estimates as warnings. Weekly notes can show one evidence-linked follow-up from the week reviewed and retain its next criterion only against a real upcoming week (DC-K4).
