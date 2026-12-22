@@ -223,6 +223,43 @@ describe("requested assessments without changing goals", () => {
     expect(await status()).toBeNull();
   });
 
+  it("DC-K4: resumes two rejected minima from the saved programme without rewriting either metric", async () => {
+    const { start, deliver, deliveries, ask, replies, status, jobs, tables } = await background();
+    const items = [{ ...frequency, minimum: 0, why: "Maintain two sessions." },
+      { ...frequency, metric: "trainingDays", modality: "swim", minimum: 0, why: "Pool work is optional this week." }];
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+      .mockResolvedValueOnce(answer(JSON.stringify({ id: "d", phases: [{ ...change, commitments: items }], doses: [], assumptions: [], tradeoffs: [] })))
+      .mockResolvedValueOnce(answer(JSON.stringify({ repairs: items.map((item, i) => ({ ref: `c${i}`, commitment: { ...item, metric: "minutes", minimum: 10 } })) })))
+      .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c1", minimum: null }, { ref: "c0", minimum: 2 }] })));
+    await start({ text });
+    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
+    expect(await status()).toMatchObject({ resumable: true });
+    expect(tables.coach_proposals).toHaveLength(0);
+    await jobs.resume(deliveries[4]!);
+    await deliver(deliveries[5]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme", "minimum_repair", "minimum_repair"]);
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    expect(proposal?.candidate.phases[0]?.commitments).toEqual([{ ...items[0], minimum: 2 }]);
+    expect(proposal?.preview.lines.some(({ text }) => text.includes(items[1]!.why))).toBe(true);
+    expect(await status()).toBeNull();
+  });
+
+  it("stops offering paid retries after repeated invalid repairs, retaining the private checkpoint", async () => {
+    const { start, deliver, deliveries, ask, jobs, status, tables } = await background();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+      .mockResolvedValueOnce(programme(change, { ...frequency, minimum: 0 }))
+      .mockResolvedValue(answer(JSON.stringify({ repairs: [{ ref: "c0", minimum: null }] })));
+    await start({ text });
+    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
+    await jobs.resume(deliveries[4]!);
+    await deliver(deliveries[5]!);
+    expect(await status()).toMatchObject({ resumable: false });
+    expect(await jobs.resume(deliveries[5]!)).toMatchObject({ status: 409 });
+    expect(tables.coach_reviews![0]!.checkpoint).toBeTruthy();
+    expect(tables.coach_proposals).toHaveLength(0);
+    expect(deliveries).toHaveLength(6);
+  });
+
   it("DC-K4: repairs only the invalid item after a staged programme correction", async () => {
     const { start, deliver, deliveries, ask, tables, status } = await background();
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())

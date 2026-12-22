@@ -56,6 +56,25 @@ describe("commitment verification", () => {
     expect(apply([first, { ...second, commitment: { ...second.commitment, tradeoff: "Drop the target." } }])).toBeNull();
     expect(candidate.phases.map((phase) => phase.commitments)).toEqual([[decision], [decision]]);
   });
+  it("DC-K4: minimum-only repairs cannot rewrite a metric, invent a zero check or lose neighbours", () => {
+    const invalid: RepairItem[] = [];
+    const phase = headOf(roadmap.roadmap).intents[0]!;
+    const optional = { ...decision, minimum: 0, why: "Supporting rides are optional during recovery." };
+    const swim = { ...decision, metric: "sessions", modality: "swim", minimum: 0, why: "Keep two swims." };
+    const candidate = { id: "d", phases: [{ ...phase, commitments: splitCommitments([optional, swim, decision], 0, invalid) }] };
+    const apply = (repairs: object[]) => applyCommitmentRepair(candidate, invalid, JSON.stringify({ repairs }));
+    const a = { ref: "c0", minimum: null };
+    const b = { ref: "c1", minimum: 2 };
+    const repaired = apply([b, a])!;
+    expect(repaired.phases[0]!.commitments).toEqual([{ ...swim, minimum: 2 }, decision]);
+    expect(repaired.tradeoffs?.[0]).toContain(optional.why);
+    expect(apply([a, { ...b, metric: "minutes" }])).toBeNull();
+    expect(apply([a, { ...b, minimum: 0 }])).toBeNull();
+    expect(apply([a, a])).toBeNull();
+    expect(apply([a])).toBeNull();
+    expect(candidate.phases[0]!.commitments).toEqual([decision]);
+  });
+
   it("distinguishes equal totals with different supporting work and never counts a long ride twice", () => {
     const check = (minutes: number[]) => sessionCheck(decision, week, minutes.map(ride), "scheduled");
     expect(check([60, 120])).toMatchObject({ value: 60, status: "fulfilled" });

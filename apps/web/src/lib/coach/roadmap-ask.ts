@@ -67,6 +67,7 @@ export const ROADMAP_SYSTEM = [
   'Reply {"id":string,"phases":[{"id":string,"role":"build|deload|taper|recovery|return","from":"YYYY-MM-DD","until":"YYYY-MM-DD","objective":string,"targets":{"strength":number,"run":number,"hyrox":number,"swim":number,"mobility":number,"bike":number},"longRide":number,"longestSwimMetres":number,"protect":["strength|run|hyrox|swim|mobility|bike"],"basis":"stated|measured|derived|assumed|unknown"}],"doses":[{"event":"YYYY-MM-DD","modality":"strength|run|hyrox|swim|mobility|bike","minimum":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"recommended":{"longestSessionMinutes":number,"peakWeekMinutes":number,"sessionsPerWeek":number},"basis":"stated|measured|derived|assumed|unknown","why":string}],"assumptions":[string],"tradeoffs":[string]}. Leave out longRide in a phase that does not ride, longestSwimMetres when swim is programmed elsewhere, and protect in a phase with no priority.',
   HORIZON_GUIDANCE,
   DECISION_GUIDANCE,
+  "Commitments are positive minimums only. For recovery, optional work or a temporary omission with no minimum, leave that check out and explain the decision and review trigger in the objective or tradeoffs. A zero phase target is distinct from a commitment. Never add a session to satisfy the format.",
 ].join("\n");
 
 export const roadmapTask = (task: { today: string; start: string; to: string }): string =>

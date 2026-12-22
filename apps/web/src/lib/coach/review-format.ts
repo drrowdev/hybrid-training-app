@@ -16,7 +16,10 @@ const integer = { type: "integer" };
 const modality = choice(decisionModalities);
 const basis = choice(BASES);
 const rationale = object({ why: text, expected: text, review: text, tradeoff: nullable(text) });
-const common = { minimum: integer, timing: choice(["weekly", "phaseEnd"]), rationale: { $ref: "#/$defs/rationale" } };
+// Azure's strict schema subset does not support numeric minimum. Keep the
+// runtime check authoritative and distinguish no floor from a positive dose.
+const floor = { ...integer, description: "Positive whole number, at least 1. For no minimum omit the commitment, not a zero." };
+const common = { minimum: floor, timing: choice(["weekly", "phaseEnd"]), rationale: { $ref: "#/$defs/rationale" } };
 const day = nullable(choice(DAYS));
 const exercise = { modality, day, sets: nullable(integer), reps: { anyOf: [integer, text, { type: "null" }] }, restSeconds: nullable(integer) };
 // Distinct leading keys disambiguate strict anyOf branches. Omit inapplicable
@@ -53,11 +56,12 @@ const schemas = {
   strategy: object({ direction: text, ...advice }),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),
+  minimum_repair: object({ repairs: list(object({ ref: text, minimum: nullable(floor) })) }),
   commitment_repair: object({ repairs: list(object({ ref: text, commitment: decision })) }),
 };
 export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
-  const schema = name === "athlete" || name === "strategy" ? schemas[name] : { ...schemas[name], $defs: { rationale } };
+  const schema = name === "athlete" || name === "strategy" || name === "minimum_repair" ? schemas[name] : { ...schemas[name], $defs: { rationale } };
   return { format: { type: "json_schema", name, strict: true, schema } };
 }

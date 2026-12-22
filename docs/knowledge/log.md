@@ -7204,3 +7204,7 @@ Recognise kilometres rounded from recorded metres and pace derived from the same
 ## [2026-12-22] change | Checkpoint the season assessment before writing the programme
 
 Queued season reviews assess the athlete, choose a strategy, generate changed phases only when needed and validate in separate deliveries. The existing private checkpoint carries the completed stages and the digest of the shared evidence. The queue carries a delivery ID only. A changed record invalidates the review; interruptions resume the unfinished stage. Each writer has a separate deadline and output budget. Validation is local, with at most one programme correction and one targeted commitment repair before approval (DC-K4). Shorter review scopes retain their existing paths.
+
+## [2026-12-22] fix | Keep valid training decisions immutable during minimum repair
+
+When only minima failed, request only reference and minimum. A confirmed zero with no required work remains a visible trade-off rather than an always-fulfilled check. Never create a positive floor by rounding, accept an empty set of checks or let a repair rewrite the metric. After two rejected repairs stop offering the same paid retry; transport failures do not count (DC-K4).

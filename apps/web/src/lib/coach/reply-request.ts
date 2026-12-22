@@ -53,6 +53,7 @@ export type ReplyRequest = { status: number; body: { kind: string; [key: string]
 
 /** Server-only continuation. Never read this from a chat request. */
 export type ReviewCheckpoint = {
+  failedRepairs?: number;
   stage?: SeasonStage;
   input: { text: string; noteId: string | null; questionId: string | null; answers?: { questionId: string; text: string }[] } | { retryId: string; revision?: string };
   request: AssessmentRequest;
@@ -404,7 +405,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       if (format === "athlete" || format === "strategy" || format === "programme") {
         tier.maxOutputTokens = STAGE_TOKENS[format];
         tier.reasoningEffort = format === "programme" ? "low" : "medium";
-      } else if (call.format === "commitment_repair") {
+      } else if (call.format === "commitment_repair" || call.format === "minimum_repair") {
         tier.reasoningEffort = "low";
         // Reserve space for the affected rows and reasoning, not a new season.
         tier.maxOutputTokens = Math.min(tier.maxOutputTokens, 2048 + Buffer.byteLength(call.prepared.body));
