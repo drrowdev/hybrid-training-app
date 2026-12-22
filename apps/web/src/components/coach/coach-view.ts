@@ -301,6 +301,7 @@ export type PreviewView = {
     lead?: string;
     reason?: string;
     checkpoint?: string;
+    findings?: { label: string; text: string }[];
     content?: { label: string; text: string }[];
     period?: string;
     weekly?: Record<string, { label: string; before: number; after: number; amount: string }[]>;

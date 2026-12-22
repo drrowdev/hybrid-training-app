@@ -10,6 +10,7 @@ import { pendingPreview } from "./page-model";
 import { coachLabels } from "./labels";
 import { previewViewOf } from "./reply-view";
 import { seasonSummary } from "./proposal-summary";
+import { decisionWarning } from "./coach-decisions";
 import { addDaysToYmd } from "../dates";
 
 const head = headOf(roadmap.roadmap);
@@ -62,6 +63,22 @@ describe("rolling planning decisions", () => {
     expect(alternative?.checkpoint).toBeUndefined();
     expect(proposal.preview.lines).toHaveLength(4);
   });
+  it("groups identical planned gaps by date and sport without losing explanations or other warnings", () => {
+    const day = coachLabels(null).day;
+    const phase = phases[0]!;
+    const checks = ["Space the sessions.", "Maintain pressing."].map((why) => ({ ...decision, tradeoff: undefined, why }));
+    const warn = (date: string, index: number) => ({ tone: "warn" as const, text: `${day(date)}: ${decisionWarning({
+      decision: checks[index]!, weekStart: date, basis: "calculated", status: "partial", value: 1,
+    })}` });
+    const other = [warn(weeks[1]!.weekStart, 0), { tone: "warn" as const, text: "Check the scheduled session." }];
+    const preview = { title: "Change", blocked: null, fact: null, ahead: null, lines: [warn(phase.from, 0), warn(phase.from, 1), ...other] };
+    const { record, review } = seasonSummary({ id: "p", basis: "b", status: "pending", noteId: "n", createdAt: phase.from,
+      suggestion: "Hold.", because: {}, preview, candidate: { id: "c", phases: [{ ...phase, commitments: checks }] } }, preview, head, day);
+    expect(record.lines).toHaveLength(3);
+    expect(record.lines.slice(1)).toEqual(other);
+    for (const check of checks) expect(review?.findings?.[0]?.text).toContain(check.why);
+  });
+
   it("shows distance and race practice changes before approval even without a change of minutes", () => {
     const original = head.intents[0]!;
     const phase = { ...original, raceFocus: { source: "event-a", why: "Practise the transition after the final station." } };

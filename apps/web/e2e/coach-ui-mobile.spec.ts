@@ -72,6 +72,25 @@ test.describe("@mobile coach page", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
+  test("a long proposal keeps the comparison and warnings outside its expandable explanations", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=long-revision`);
+    const card = page.getByTestId("coach-preview");
+    await expect(card.getByRole("table")).toBeInViewport();
+    await expect(card.locator('[data-tone="warn"]')).toBeVisible();
+    await expect(card.locator("details[open]")).toHaveCount(0);
+    const details = card.locator("details");
+    await expect(details).toHaveCount(3);
+    for (const item of await details.all()) {
+      const toggle = item.locator("summary");
+      await toggle.press("Enter");
+      await expect(item.locator("p").first()).toBeVisible();
+      expect(await item.locator("p,li").count()).toBeGreaterThan(1);
+      expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await toggle.click();
+    }
+    await expect(card.getByTestId("coach-apply")).toBeEnabled();
+  });
+
   test("a long assessment keeps the decision and question visible while its detail expands", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=long-review`);
     const sections = page.getByTestId("coach-page").locator("section:has(> h3)");

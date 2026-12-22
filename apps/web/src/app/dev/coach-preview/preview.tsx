@@ -59,6 +59,7 @@ function initial(scenario: Scenario): State {
       const notice = replyOutcomeOf(200, { kind: "failed", code: "timeout", assessmentSaved: true }, "").notice!;
       return { ...base, items: [{ kind: "notice", id: "paused", ...notice, retryJob: "review" }, ...initial("long-review").items] };
     }
+    case "long-revision":
     case "revision": return { ...base, items: [{ kind: "preview", id: "revision-1", preview: { reviewAgain: true, ...previewViewOf({
       title: "Proposed change", blocked: null, fact: null,
       differences: [4, 11, 18, 25].map((date, i) => ({ weekStart: `2027-01-${String(date).padStart(2, "0")}`,
@@ -82,6 +83,11 @@ function initial(scenario: Scenario): State {
       changes: [{ label: "Swimming", amount: "+35 min", before: 240, after: 275 }, { label: "Total", amount: "+35 min", before: 600, after: 635 }],
       decisions: [],
       checkpoint: "After the next swim, compare your breathing and rhythm across repeats.",
+      ...(scenario === "long-revision" ? {
+        reason: "You held a steady pace on longer repeats in your last three swims. Extra pool time gives you more chances to practise turns. Your stroke stayed smooth early in the session, but by the last few lengths you were taking an extra breath before each turn. Keep the first repeats easy so you can practise the same approach each time.\n\nKeep the long ride on Saturday. An easier Friday leaves room for the pool without putting two hard sessions back to back.",
+        checkpoint: "After the next swim, compare your breathing and rhythm across repeats. If you can hold your pace without extra rest, extend the final repeat.\n\nAt the end of this block I’ll compare the longer rides at the same effort before adding more time on the bike.",
+        findings: [{ label: "Swimming", text: "Compare the first and last turns.\n\n- Check your breathing.\n- Note any extra rest." }],
+      } : {}),
     } } }] };
     case "activity": return { ...base, items: [{ kind: "preview", id: "activity-1", preview: {
       title: "Harbour relay", status: "open", blocked: null, ahead: null,
