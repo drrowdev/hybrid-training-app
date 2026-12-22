@@ -78,12 +78,20 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     let result: ReplyRequest;
     try {
       result = await process(checkpoint, async (next) => {
-        if (!next.repair || (checkpoint.repair && (checkpoint.repair.draft || !next.repair.draft))) throw new Error("Invalid review transition.");
+        const before = checkpoint.stage?.step;
+        const after = next.stage?.step;
+        const advance = ((!before || before === "athlete") && !checkpoint.repair && after === "strategy") ||
+          (before === "strategy" && (after === "programme" || after === "validation")) ||
+          (before === "programme" && !checkpoint.repair?.draft && after === "validation");
+        const correct = next.repair && (!checkpoint.repair || (!checkpoint.repair.draft && next.repair.draft)) &&
+          ((!before && !after) || (before === "validation" && after === "programme"));
+        if (!advance && !correct) throw new Error("Invalid review transition.");
         const delivery = randomUUID();
         // Only the stage is public to the owner. Never expose the draft or checkpoint.
-        const saved = await table().update({ checkpoint: next, status: "queued", outcome: { kind: "checking_plan" }, id: delivery, updated_at: timestamp() })
+        const outcome = next.repair || after === "validation" ? { kind: "checking_plan" } : null;
+        const saved = await table().update({ checkpoint: next, status: "queued", outcome, id: delivery, updated_at: timestamp() })
           .eq("user_id", userId).eq("id", id).eq("status", "running").select("id").single();
-        if (saved.error) throw new Error("Could not save correction.");
+        if (saved.error) throw new Error("Could not save review stage.");
         nextId = delivery;
         return queued;
       });
@@ -97,7 +105,7 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     }
     const { kind, code } = result.body;
     const done = kind === "previewed" || kind === "nothing" || (kind === "stopped" && result.body.reason === "not_shared");
-    const recoverable = checkpoint.repair?.draft || checkpoint.repair?.plan;
+    const recoverable = checkpoint.repair?.draft || checkpoint.repair?.plan || (checkpoint.stage && checkpoint.stage.step !== "validation");
     const retry = kind === "failed" && (["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code)) ||
       (recoverable && (code === "over_budget" || code === "output_limit" ||
         (code === "not_read" && (!checkpoint.repair?.draft || result.body.issue === "commitments")))));

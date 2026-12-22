@@ -56,15 +56,18 @@ const code = async (promise: Promise<unknown>): Promise<ProviderErrorCode> => (a
 const noSleep = async () => {};
 
 describe("coach provider", () => {
-  it.each(["assessment", "commitment_repair"] as const)("sends a closed %s schema to Responses without enabling retention", async (format) => {
+  it.each([
+    ["assessment", "phases"], ["commitment_repair", "repairs"], ["athlete", "strengths"],
+    ["strategy", "direction"], ["programme", "phases"], ["programme_correction", "assessment"],
+  ] as const)("sends a closed %s schema to Responses without enabling retention", async (format, field) => {
     const { send, seen } = fakeSend(ok());
     await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
     expect(seen[0]!.body).toMatchObject({ store: false, text: { format: { type: "json_schema", name: format, strict: true,
-      schema: { additionalProperties: false, required: expect.arrayContaining([format === "assessment" ? "phases" : "repairs"]) } } } });
+      schema: { additionalProperties: false, required: expect.arrayContaining([field]) } } } });
     expect(seen[0]!.body).not.toHaveProperty("background");
   });
 
-  it.each(["assessment", "commitment_repair"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
+  it.each(["assessment", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
     const { send, seen } = fakeSend(ok());
     await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
     const variants: string[] = [];
