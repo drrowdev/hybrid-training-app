@@ -8,7 +8,7 @@ const queued: ReplyRequest = { status: 202, body: { kind: "review_queued" } };
 const stale: ReplyRequest = { status: 409, body: { kind: "build_stale" } };
 const failed: ReplyRequest = { status: 503, body: { kind: "failed", code: "review_interrupted" } };
 
-export type ReviewStatus = { id: string; active: boolean; resumable: boolean; outcome: ReplyRequest["body"] | null };
+export type ReviewStatus = { id: string; active: boolean; resumable: boolean; outcome: ReplyRequest["body"] | null; checking?: boolean };
 
 /** The authenticated role cannot select checkpoint, even for its own review. */
 export async function reviewStatus(client: SupabaseClient, userId: string): Promise<ReviewStatus | null> {
@@ -19,7 +19,9 @@ export async function reviewStatus(client: SupabaseClient, userId: string): Prom
   }
   if (!data || Date.parse(data.updated_at) <= Date.now() - EXPIRY_MS) return null;
   const active = ["queued", "running"].includes(data.status) && Date.parse(data.updated_at) > Date.now() - LEASE_MS;
-  return { id: data.id, active, resumable: !active && data.status !== "failed", outcome: active ? null : data.outcome ?? failed.body };
+  const checking = data.outcome?.kind === "checking_plan";
+  return { id: data.id, active, resumable: !active && data.status !== "failed",
+    ...(active && checking ? { checking: true } : {}), outcome: active ? null : checking ? failed.body : data.outcome ?? failed.body };
 }
 
 export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: string) => Promise<void>) {
@@ -78,7 +80,8 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
       result = await process(checkpoint, async (next) => {
         if (checkpoint.repair || !next.repair) throw new Error("Invalid review transition.");
         const delivery = randomUUID();
-        const saved = await table().update({ checkpoint: next, status: "queued", id: delivery, updated_at: timestamp() })
+        // Only the stage is public to the owner. Never expose the draft or checkpoint.
+        const saved = await table().update({ checkpoint: next, status: "queued", outcome: { kind: "checking_plan" }, id: delivery, updated_at: timestamp() })
           .eq("user_id", userId).eq("id", id).eq("status", "running").select("id").single();
         if (saved.error) throw new Error("Could not save correction.");
         nextId = delivery;

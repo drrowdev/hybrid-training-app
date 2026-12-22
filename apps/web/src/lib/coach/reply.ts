@@ -24,7 +24,7 @@ import { numbersNotGiven } from "./weekly-note";
 import { WEEK_GONE_BY } from "./reply-text";
 import { weekChanges } from "./revision-reader";
 import { detailedDifferences, needsCorrection, prescriptionReview, prescriptionWarnings, scheduleKey, weeklyDifferences, type PlanRepair } from "./prescription-review";
-import { stableId, type RoadmapFacts } from "./roadmap-candidate";
+import { stableId, type PhaseIntent, type RoadmapFacts } from "./roadmap-candidate";
 import { redrawSeason, type Redraw } from "./season-redraw";
 import { CHECK_REASON, riseWarnings, seasonContext, scopeLine, stateWith } from "./season-state";
 import { seedCatalog } from "./seed-catalog";
@@ -328,7 +328,10 @@ export function withProposalFeedback(prior: string | null | undefined, latest: s
  * Once a week of the season is over its note carries the season forward first, and a change is not worked out until then: the words are still read, since a workout they did changes nothing in the season.
  * Blocked changes retain their tells so the request can be saved and reviewed after the note.
  */
-export async function readReply(input: { raw: Row; state: CoachState; said: string; athleteWords?: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; history?: ReplyHistory; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean; revising?: { request: string | null; changes: readonly Tell[] } }): Promise<ReplyRead> {
+export async function readReply(input: { raw: Row; state: CoachState; said: string; athleteWords?: string; answering: string | null; open?: string; earlier?: readonly EarlierWords[]; history?: ReplyHistory; ask: Ask; askRedraw?: Ask; reviewGoals?: boolean; revising?: { request: string | null; changes: readonly Tell[] };
+  discussion?: { phases: readonly PhaseIntent[]; differences: { weekStart: string; lines: string[] }[]; recommendation: string;
+    findings?: { label: string; text: string }[]; warnings: string[] };
+}): Promise<ReplyRead> {
   const { raw, state, ask } = input;
   if (!state.shared) return { status: "stopped", reason: "not_shared" };
   if (!state.roadmap) return { status: "stopped", reason: "no_roadmap" };
@@ -343,6 +346,7 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
   const profile = (raw["profile"] ?? {}) as Record<string, unknown>;
   const swimSessionGoal = swimSessionGoalFromIntake(state.intake);
   const evidence = replyContextOf(record, today, state.roadmap.roadmap, watchRules, input.history);
+  const context = input.discussion ? { ...evidence, training: { ...evidence.training, pendingProposal: input.discussion } } : evidence;
   const prepared = prepareModelPayload({
     today, context: assembleCoachContext(contextInputFromExport(raw), memory), memory, limitations: [], catalog: catalogLines(movementCatalog()),
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
@@ -362,17 +366,28 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
         const index = activeInjuriesOf(raw).findIndex((injury) => injury.id === tell.id);
         return index < 0 ? [] : [{ ...tell, id: injuryRef(index) }];
       }),
-    }, evidence),
+    }, context),
   }, { granted: false, garmin: state.shared });
 
   let reply: Awaited<ReturnType<Ask>>;
   try {
-    reply = await ask({ system: TELL_SYSTEM, task: TELL_TASK, prepared, day: today, stage: "interpretation" });
+    const task = input.discussion
+      ? "Answer the athlete’s question about training.pendingProposal in reply. It is a draft, not accepted training or evidence of performance. Explain the choice from their record and the calculated differences. Return changes:[], unclear:[] and no other actions. For edits direct them to Request changes."
+      : TELL_TASK;
+    reply = await ask({ system: TELL_SYSTEM, task, prepared, day: today, stage: "interpretation" });
   } catch (error) {
     return { status: "failed", code: providerFailureCode(error), costUsd: 0 };
   }
   const read = parseTells(reply.text, today, prepared.payload.brief);
   if ("errors" in read) return { status: "failed", code: "not_read", costUsd: reply.costUsd };
+  if (input.discussion) {
+    if (!read.says || read.tells.length || read.did || read.activity || read.assessment || read.unclear.length) {
+      return { status: "failed", code: "not_read", costUsd: reply.costUsd };
+    }
+    const saysUnmatched = numbersNotGiven({ summary: read.says, questions: [], suggestion: null }, withoutCoachsQuestions(prepared.body));
+    return propose({ raw, state, tells: [], today, said: input.said, unclear: [], did: false,
+      costUsd: reply.costUsd, says: read.says, saysUnmatched });
+  }
   // An injury the model names by the ref it was given is the row of the list that ref stood for; a ref that stands for none is left as it is and is refused as an injury that is not on the list.
   const injuries = activeInjuriesOf(raw);
   const named = read.tells.map((tell) => {
@@ -436,11 +451,12 @@ export async function readReply(input: { raw: Row; state: CoachState; said: stri
 /** The payload of a reading without the coach's own earlier words: the questions it asked and what it answered, which are no more a source of a figure than the athlete's record is of what the coach said. */
 function withoutCoachsQuestions(body: string): string {
   try {
-    const payload = JSON.parse(withoutCoachsWords(body)) as { brief?: { training?: { answering?: unknown; open?: unknown; earlier?: { coachAsked?: unknown; coachAnswered?: unknown }[] } } };
+    const payload = JSON.parse(withoutCoachsWords(body)) as { brief?: { training?: { answering?: unknown; open?: unknown; pendingProposal?: { differences?: unknown }; earlier?: { coachAsked?: unknown; coachAnswered?: unknown }[] } } };
     const training = payload.brief?.training;
     if (!training) return body;
     delete training.answering;
     delete training.open;
+    if (training.pendingProposal) training.pendingProposal = { differences: training.pendingProposal.differences };
     for (const entry of Array.isArray(training.earlier) ? training.earlier : []) { delete entry.coachAsked; delete entry.coachAnswered; }
     return JSON.stringify(payload);
   } catch {

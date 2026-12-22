@@ -467,15 +467,15 @@ describe("a change the coach proposed in its note", () => {
 
   it("joins only the matching assessment to the proposal, keeping the question and unmatched evidence visible", () => {
     const request = { id: "ask", recordedAt: "2027-01-26T18:00:00Z", text: "Review my plan.", noteId: null, questionId: null, quote: null };
-    const sections = [{ label: "Recommendation", text: "Keep both swims. Move the ride." },
+    const sections = [{ label: "Recommendation", text: "Keep both swims. Move the ride." }, { label: "Why", text: "The pool closes early." },
       { label: "When to reassess", text: "After the race." }, { label: "Question", text: "Can you swim Friday?" }];
     const answer = { id: "answer", statementId: request.id, recordedAt: request.recordedAt, sections,
       text: sections.map((section) => section.text).join("\n\n"), unmatched: ["42 min"] };
     const model = page([], { conversation: { replies: [request], proposals: [], nothings: [], says: [answer],
       seasonProposals: [season({ noteId: request.id, assessment: { scope: "season", propose: true } })] } });
     const card = model.thread.find((item) => item.kind === "preview");
-    expect(card).toMatchObject({ preview: { review: { lead: "Keep both swims.", reassess: "After the race.",
-      sections: [{ label: "Recommendation", text: "Move the ride." }] } } });
+    expect(card).toMatchObject({ preview: { review: { lead: "Keep both swims. Move the ride.", checkpoint: "After the race.",
+      reason: "The pool closes early." } } });
     expect(card?.kind === "preview" && card.preview.lines[0]).toEqual({ tone: "ask", text: "Can you swim Friday?" });
     expect(model.thread.some((item) => item.id === "says-answer")).toBe(false);
     expect(model.thread.some((item) => item.id === "says-unmatched-answer")).toBe(true);

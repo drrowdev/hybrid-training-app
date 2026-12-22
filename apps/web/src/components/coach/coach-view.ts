@@ -299,11 +299,12 @@ export type NoteView = {
 export type PreviewView = {
   review?: {
     lead?: string;
-    reassess?: string;
-    changes: { label: string; amount: string }[];
+    reason?: string;
+    checkpoint?: string;
+    period?: string;
+    weekly?: Record<string, { label: string; before: number; after: number; amount: string }[]>;
+    changes: { label: string; amount: string; before?: number; after?: number }[];
     decisions: string[];
-    commitments: { label: string; periods: { dates: string; why: string; expected: string; tradeoff?: string; review: string }[] }[];
-    sections?: { label: string; text: string }[];
   };
   differences?: { label: string; lines: string[] }[];
   phaseChanges?: { label: string; objective: string; targets: string[] }[];

@@ -130,7 +130,7 @@ const roadmapOf = (): RoadmapState => ({
 } as unknown as RoadmapState);
 
 /** The Coach view for one state of the sample athlete: the watch up to date, the watch stopped syncing three days ago, or a season with nothing recorded yet. */
-export function overviewFixture(variant: OverviewVariant, options: { enabled?: boolean; answered?: boolean } = {}): OverviewModel {
+export function overviewFixture(variant: OverviewVariant, options: { enabled?: boolean; answered?: boolean; grouped?: boolean } = {}): OverviewModel {
   const enabled = options.enabled ?? true;
   const { sessions, setLogs } = history();
   const monday = mondayOfYmd(TODAY);
@@ -153,7 +153,9 @@ export function overviewFixture(variant: OverviewVariant, options: { enabled?: b
     record: { raw: { set_logs: setLogs }, sessions: all },
     layouts: variant === "empty" ? [] : [layout],
     note: variant === "empty" ? null : { id: "note-1", asOf: TODAY, questions: note.questions.map(({ id, text }) => ({ id, text })), suggestion: note.suggestion },
-    replies: options.answered ? [{ noteId: "note-1", questionId: "q1", text: "One-off" }] : [],
+    replies: options.grouped ? [{ noteId: "note-1", questionId: null, text: "Both answers",
+      answers: [{ questionId: "q1", text: "One-off" }, { questionId: "q2", text: "Normal hours" }] }]
+      : options.answered ? [{ noteId: "note-1", questionId: "q1", text: "One-off" }] : [],
     page: pageOf(enabled),
   });
 }

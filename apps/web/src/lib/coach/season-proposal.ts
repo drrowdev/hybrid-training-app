@@ -307,7 +307,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     }
     const evidenceRows = "candidate" in read ? read.candidate.evidence : read.evidence;
     if (read.assessment) {
-      const sections = read.assessment.sections.slice(0, 3);
+      // Keep independent analysis, never advice from a rejected or unfinished draft.
+      const sections = read.assessment.sections.filter(({ label }) => ["Strengths", "Priorities", "Trade-offs"].includes(label));
       const text = sections.map((section) => section.text).join("\n\n");
       findings = { text, sections, evidence: evidenceRows?.filter((entry) => ["assessment.strengths", "assessment.priorities", "assessment.reasoning"].includes(entry.field)),
         unmatched: numbersNotGiven({ summary: text, questions: [], suggestion: null }, withoutCoachsWords(prepared.body)) };
@@ -431,7 +432,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     return {
       status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report,
       proposal: { basis, scheduleKey: scheduleKey(now), suggestion: suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because, candidate, ...(assessment ? { assessment: assessment.request } : {}),
-        preview: previewOf(head, now, { suggestion: input.refreshing ? undefined : suggestion, direction,
+        preview: previewOf(head, now, { suggestion: input.refreshing || read.assessment?.sections.some(({ label }) => label === "Recommendation") ? undefined : suggestion, direction,
           tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription),
             ...tradeoffs, ...finalChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}: ${warning}`)), ...(reviewed?.lines ?? [])] }) },
     };

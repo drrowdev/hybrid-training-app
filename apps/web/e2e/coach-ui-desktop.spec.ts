@@ -27,7 +27,7 @@ test.describe("@desktop coach page", () => {
       expect(view.x).toBeGreaterThanOrEqual(thread.x + thread.width);
       expect(composer.x + composer.width).toBeLessThanOrEqual(thread.x + thread.width + 1);
     }).toPass({ timeout: 5_000 });
-    await page.evaluate(() => window.scrollTo(0, 700));
+    await page.getByTestId("coach-viewport").evaluate((node) => node.scrollTo(0, 0));
     await expect(async () => {
       const moved = (await page.getByTestId("coach-overview").boundingBox())!;
       expect(moved.y).toBeGreaterThanOrEqual(0);
@@ -62,20 +62,21 @@ test.describe("@desktop coach page", () => {
     await expect(card).toBeFocused();
   });
 
-  test("a question is answered where it is asked, and its answer can be changed", async ({ page }) => {
+  test("overview questions open the shared composer with the question in context", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=ready`);
     const dialog = page.getByTestId("coach-overview-dialog");
     await until(() => page.getByTestId("coach-overview").click(), () => expect(dialog).toBeVisible({ timeout: 1_000 }));
     await dialog.getByRole("tab", { name: /^Next/ }).click();
     const question = dialog.getByTestId("overview-question").first();
-    const send = question.getByRole("button", { name: "Send answer" });
-    await expect(send).toBeDisabled();
-    await question.getByLabel("Your answer").fill("A one-off, it was a good week.");
-    await send.click();
-    await expect(question.getByText("A one-off, it was a good week.")).toBeVisible();
-    await expect(question.getByLabel("Your answer")).toHaveCount(0);
-    await question.getByRole("button", { name: "Change answer" }).click();
-    await expect(question.getByLabel("Your answer")).toHaveValue("A one-off, it was a good week.");
+    const prompt = await question.locator("p").first().innerText();
+    await question.getByRole("button", { name: "Answer in chat" }).click();
+    await expect(dialog).toBeHidden();
+    const field = page.getByLabel("Message to your coach");
+    await expect(field).toBeFocused();
+    await expect(page.getByTestId("coach-page").getByText(prompt, { exact: true }).last()).toBeVisible();
+    await field.fill("A one-off, it was a good week.");
+    await field.press("Enter");
+    await expect(page.getByTestId("coach-thread").getByText("A one-off, it was a good week.")).toBeVisible();
   });
 
   test("an event's date and priority are changed in place, and what is sent replaces the event and keeps what the athlete told of it", async ({ page }) => {
@@ -146,15 +147,13 @@ test.describe("@desktop coach page", () => {
     await expect(card.getByTestId("coach-layout-session-place")).toHaveCount(0);
     await expect(card).not.toContainText(/than planned|No warnings|No hard days|on your schedule|Not scheduled|Set elsewhere/);
     // Accept is at the head of the card, above the days.
-    const accept = (await card.getByTestId("coach-layout-accept").boundingBox())!;
-    const firstDay = (await card.getByTestId("coach-layout-day").first().boundingBox())!;
-    expect(accept.y).toBeLessThan(firstDay.y);
-
-    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
-
     await expect(card.getByTestId("coach-layout-warning").first()).toBeVisible();
-    const warnings = (await card.getByTestId("coach-layout-warnings").boundingBox())!;
-    expect(warnings.y + warnings.height).toBeLessThanOrEqual(firstDay.y + 0.5);
+    await expect(card.getByTestId("coach-layout-accept")).toBeInViewport();
+    const [accept, firstDay, warnings] = await Promise.all(["coach-layout-accept", "coach-layout-day", "coach-layout-warnings"]
+      .map((id) => card.getByTestId(id).first().boundingBox()));
+    expect(accept!.y).toBeLessThan(firstDay!.y);
+    expect(warnings!.y + warnings!.height).toBeLessThanOrEqual(firstDay!.y + 0.5);
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
   });
 
   test("a week accepted links to the schedule and says nothing of where its sessions are", async ({ page }) => {
@@ -237,7 +236,7 @@ test.describe("@desktop coach page", () => {
     await page.goto(`${PREVIEW}?state=plan-swim`);
     await expect(page.getByTestId("coach-plan-swim")).toHaveCount(0);
     const button = page.getByTestId("coach-plan");
-    await expect(button).toBeVisible();
+    await until(() => page.getByTestId("coach-actions").click(), () => expect(button).toBeVisible({ timeout: 1_000 }));
     await expect(page.getByTestId("coach-layout")).toHaveCount(0);
     await until(() => button.click(), () => expect(button).toBeDisabled({ timeout: 1_000 }));
     await expect(page.getByTestId("coach-write")).toBeDisabled();
@@ -393,6 +392,7 @@ test.describe("@desktop coach page", () => {
     await expect(why.getByTestId("coach-layout-reason").first()).toContainText("race is on Sunday");
     await expect(page.getByTestId("coach-week-why-rows")).toHaveCount(0);
     await expect(page.getByTestId("coach-layout-reason")).toHaveCount(3);
+    await expect(why).toBeInViewport();
     const a = (await why.boundingBox())!;
     const b = (await page.getByTestId("coach-layout-day").first().boundingBox())!;
     expect(a.y + a.height).toBeLessThanOrEqual(b.y + 0.5);
@@ -410,11 +410,10 @@ test.describe("@desktop coach page", () => {
     await expect(block.locator('li[data-current="true"]')).toHaveCount(1);
     await expect(block.getByTestId("coach-layout-block-levers").locator("li")).toHaveCount(2);
     await expect(block.getByTestId("coach-layout-block-lifts")).toContainText("Bench press, High-bar back squat");
-    const above = async (first: string, second: string) => {
-      const a = (await page.locator(first).last().boundingBox())!;
-      const b = (await page.locator(second).first().boundingBox())!;
-      return a.y + a.height <= b.y + 0.5;
-    };
+    const above = (first: string, second: string) => page.evaluate(([a, b]) => {
+      const upper = [...document.querySelectorAll(a!)].at(-1)!.getBoundingClientRect();
+      return upper.bottom <= document.querySelector(b!)!.getBoundingClientRect().top + 0.5;
+    }, [first, second]);
     expect(await above('[data-testid="coach-layout-day"]', '[data-testid="coach-layout-block"]')).toBe(true);
     expect(await above('[data-testid="coach-layout-block"]', '[data-testid="coach-layout-reason"]')).toBe(true);
     await page.goto(`${PREVIEW}?state=week`);
@@ -440,8 +439,8 @@ test.describe("@desktop coach page", () => {
     await expect(card).toContainText("Outline, 5 Jul to 12 Sep");
     await expect(card.getByTestId("coach-week")).toHaveCount(0);
     await expect(card.getByTestId("coach-outline-band").first()).toBeVisible();
-    await card.getByTestId("coach-preview-answer").click();
-    await expect(page.getByTestId("coach-quote")).toContainText("Which days can you get to the pool?");
+    await until(() => card.getByTestId("coach-preview-answer").click(),
+      () => expect(page.getByTestId("coach-quote")).toContainText("Which days can you get to the pool?", { timeout: 1_000 }));
     await expect(page.getByPlaceholder("Your answer")).toBeFocused();
   });
 

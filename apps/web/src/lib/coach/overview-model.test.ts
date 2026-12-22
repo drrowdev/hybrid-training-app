@@ -80,6 +80,9 @@ describe("the Coach view", () => {
     const answered = overviewFixture("synced", { answered: true });
     expect(answered.next.questions.map((question) => question.answer)).toEqual(["One-off", null]);
     expect(answered.card.questions).toBe(1);
+    const together = overviewFixture("synced", { grouped: true });
+    expect(together.next.questions.map((question) => question.answer)).toEqual(["One-off", "Normal hours"]);
+    expect(together.card.questions).toBe(0);
   });
 
   it("holds a week's sessions by sport from the layout the athlete accepted, with what someone else sets named as they named it", () => {

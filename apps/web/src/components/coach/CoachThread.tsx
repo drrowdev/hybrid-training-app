@@ -23,6 +23,7 @@ import { WeekLayoutCard } from "./WeekLayoutCard";
 import { WorkoutLogCard } from "./WorkoutLogCard";
 
 export type ThreadHandlers = {
+  onDiscuss?: (id: string, label: string) => void;
   retryJobs?: { note: () => void; week: (() => void) | undefined; review?: () => void; busy: boolean };
   /** Absent where the athlete cannot reply. `itemId` is the note, or the swimming proposal, the question is in. */
   onAnswer?: (itemId: string, questionId: string) => void;
@@ -87,6 +88,13 @@ function assessmentBlocks(text: string) {
 }
 
 function AssessmentSections({ sections }: { sections: { label: string; text: string }[] }) {
+  if (sections.some(({ label }) => label === "Why")) {
+    const advice = sections.filter(({ label }) => ["Recommendation", "Why", "When to reassess", "Question"].includes(label));
+    return <>{advice.map(({ label, text }) => <p key={label}>
+      {label === "When to reassess" && <strong>Next check: </strong>}
+      {label === "Recommendation" ? <strong>{text}</strong> : text}
+    </p>)}</>;
+  }
   const priority = (label: string) => label === "Recommendation" ? 0 : label === "Question" ? 1 : 2;
   return [...sections].sort((a, b) => priority(a.label) - priority(b.label)).map(({ label, text }) => {
     const blocks = assessmentBlocks(text);
@@ -138,6 +146,7 @@ function NoteRow({ item, handlers }: { item: Extract<ThreadItem, { kind: "note" 
     <Row orb={{ state: revealing ? "speaking" : "idle", attention: unread }}>
       <CoachNote
         note={item.note}
+        onAnswer={handlers.onAnswer ? (id) => handlers.onAnswer!(item.id, id) : undefined}
         revealing={revealing}
         onSkip={() => setDone(true)}
         onAnswers={handlers.onAnswers ? (answers) => handlers.onAnswers!(item.id, answers) : undefined}
@@ -186,9 +195,12 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "preview":
       return (
         <Row orb={{ state: "idle" }}>
-          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onBuild ? { onBuild: (hours: number | null, weeks?: number) => handlers.onBuild!(item.id, hours, weeks) } : {})} {...(handlers.onRetry ? { onRetry: (revision?: string) => handlers.onRetry!(item.id, revision) } : {})} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} {...(handlers.onAnswerLine ? { onAnswer: handlers.onAnswerLine } : {})}>
-            {item.preview.review?.sections?.length ? <AssessmentSections sections={item.preview.review.sections} /> : null}
-          </ChangePreview>
+          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)}
+            {...(handlers.onDiscuss ? { onDiscuss: () => handlers.onDiscuss!(item.id, item.preview.review?.lead ?? item.preview.title) } : {})}
+            {...(handlers.onBuild ? { onBuild: (hours: number | null, weeks?: number) => handlers.onBuild!(item.id, hours, weeks) } : {})}
+            {...(handlers.onRetry ? { onRetry: (revision?: string) => handlers.onRetry!(item.id, revision) } : {})}
+            {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})}
+            {...(handlers.onAnswerLine ? { onAnswer: handlers.onAnswerLine } : {})} />
         </Row>
       );
     case "week":
@@ -287,11 +299,22 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
   }
 }
 
-/** The conversation, newest first: notes, what the athlete said, and the changes the coach proposes. */
+/** The server pages newest first. Render oldest first, including in the accessibility tree. */
 export function CoachThread({ items, handlers, listRef }: { items: ThreadItem[]; handlers: ThreadHandlers; listRef?: Ref<HTMLDivElement> }): ReactElement {
   return (
     <div ref={listRef} className={styles.thread} role="log" aria-live="polite" aria-label="Conversation with your coach" data-testid="coach-thread">
-      {items.map((item) => <Entry key={item.id} item={item} handlers={handlers} />)}
+      {chronological(items).map((item) => <Entry key={item.id} item={item} handlers={handlers} />)}
     </div>
   );
+}
+
+function chronological(items: ThreadItem[]) {
+  const ordered: ThreadItem[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === "note" && items[i - 1]?.kind === "divider") ordered.push(items[--i]!);
+    if (item.kind === "divider" && item.id === "earlier") ordered.unshift(item);
+    else ordered.push(item);
+  }
+  return ordered;
 }

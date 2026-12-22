@@ -21,6 +21,7 @@ const POLL_MS = 6000;
 
 type Notice = LiveNotice;
 type Sent = { text: string; quote: string | null };
+const isQueued = (body: unknown) => typeof body === "object" && body !== null && "kind" in body && body.kind === "review_queued";
 
 const post = async (url: string, body?: unknown): Promise<{ status: number; body: unknown }> => {
   try {
@@ -44,6 +45,8 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
   const [planning, setPlanning] = useState(false);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<Sent | null>(null);
+  const [reviewMessage, setReviewMessage] = useState<Sent | null>(null);
+  if (!review?.active && !sending && !refreshing && reviewMessage) setReviewMessage(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [closed, setClosed] = useState<ReadonlyMap<string, "applied" | "dismissed" | "undone" | "returned">>(new Map());
@@ -73,7 +76,8 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
     const check = async () => {
       try {
         const response = await fetch("/api/coach/tell", { cache: "no-store", signal: controller.signal });
-        if (response.status === 401 || (response.ok && (await response.json()).active === false)) {
+        const status = response.ok ? await response.json() : null;
+        if (response.status === 401 || status?.active === false || (status?.active && !!status.checking !== !!review?.checking)) {
           startTransition(() => router.refresh());
           return;
         }
@@ -84,7 +88,7 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
     };
     timer = window.setTimeout(check, POLL_MS);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [review?.active, router]);
+  }, [review?.active, review?.checking, router]);
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setInterval(() => startTransition(() => router.refresh()), POLL_MS);
@@ -147,12 +151,15 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
   };
 
   /** Resolves to whether the words were sent, so that when they were not they go back in the field. */
-  const send = async ({ text, questionId, quote, answers, noteId }: { text: string; questionId: string | null; quote?: string; answers?: NoteAnswer[]; noteId?: string }): Promise<boolean> => {
+  const send = async ({ text, questionId, quote, answers, noteId, proposalId }: { text: string; questionId: string | null; quote?: string; answers?: NoteAnswer[]; noteId?: string; proposalId?: string }): Promise<boolean> => {
     setNotice(null);
-    setSent({ text, quote: quote ?? questionText(questionId) });
+    const message = { text, quote: quote ?? questionText(questionId) };
+    setSent(message);
     setSending(true);
-    const answer = await post("/api/coach/tell", { text, noteId: noteId ?? model.latestNoteId, questionId, ...(answers ? { answers } : {}) });
+    const answer = await post("/api/coach/tell", proposalId ? { text, discussId: proposalId } :
+      { text, noteId: noteId ?? model.latestNoteId, ...(answers ? { answers } : { questionId }) });
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
+    if (outcome.sent && isQueued(answer.body)) setReviewMessage(message);
     setSending(false);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.sent) refresh();
@@ -187,10 +194,15 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
 
   const retry = async (retryId: string, revision?: string): Promise<boolean> => {
     setNotice(null);
+    if (revision) setSent({ text: revision, quote: null });
+    setSending(true);
     const answer = await post("/api/coach/tell", { retryId, ...(revision ? { revision } : {}) });
+    setSending(false);
+    if (revision && isQueued(answer.body)) setReviewMessage({ text: revision, quote: null });
     const outcome = replyOutcomeOf(answer.status, answer.body, model.resumes);
     if (outcome.notice) say(outcome.notice.tone, outcome.notice.text);
     if (outcome.sent) refresh();
+    else setSent(null);
     return outcome.sent && !outcome.notice;
   };
 
@@ -284,10 +296,11 @@ export function CoachLive({ model, history, review }: { model: CoachPageModel; h
     });
   };
 
-  const thread = liveThread(model.thread, { sent, sending, refreshing, working: busy || planning, notice, dismissed, closed, undoable, reviews, written });
+  const thread = liveThread(model.thread, { sent: sent ?? (review?.active ? reviewMessage : null), sending, refreshing, working: busy || planning, notice, dismissed, closed, undoable, reviews, written,
+    ...(review?.active ? { reviewing: review.checking ? "checking" : "reviewing" } : {}) });
   if (review?.outcome && !sending) {
     const failure = replyOutcomeOf(200, review.outcome, model.resumes).notice;
-    if (failure) thread.splice(notice ? 1 : 0, 0, { kind: "notice", id: review.id, ...failure, ...(review.resumable ? { retryJob: "review" } : {}) });
+    if (failure && notice?.text !== failure.text) thread.splice(notice ? 1 : 0, 0, { kind: "notice", id: review.id, ...failure, ...(review.resumable ? { retryJob: "review" } : {}) });
   }
   const resumeReview = async () => {
     if (!review?.resumable || sending || refreshing) return;

@@ -16,7 +16,7 @@ export async function GET() {
   const { data: { user } } = await getAuthUser();
   if (!user) return NextResponse.json({ kind: "signed_out" }, { status: 401 });
   const review = await reviewStatus(await createClient(), user.id);
-  return NextResponse.json({ active: review?.active ?? false }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ active: review?.active ?? false, checking: !!review?.checking }, { headers: { "Cache-Control": "no-store" } });
 }
 
 /**

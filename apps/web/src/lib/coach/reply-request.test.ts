@@ -90,6 +90,27 @@ describe("requested assessments without changing goals", () => {
     expect(headOf((await store.state())!.roadmap!.roadmap).intents[0]?.commitments).toBeUndefined();
   });
 
+  it("discusses the stored draft without revising it or accepting changes from the answer", async () => {
+    const { deps, ask, replies, store } = await setup();
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(review("revise", [change]));
+    const discussId = idOf(await tellRequest(deps, { text }));
+    const draft = await replies.seasonProposal(discussId);
+    const question = { discussId, text: "Why this allocation?" };
+    ask.mockResolvedValueOnce(answer(JSON.stringify({ changes: [], unclear: [], reply: "This gives you time for the main lifts." })));
+    expect((await tellRequest(deps, question)).body.kind).toBe("nothing");
+    expect(JSON.parse(ask.mock.calls[2]![1].prepared.body).brief.training.pendingProposal)
+      .toMatchObject({ recommendation: draft!.suggestion, differences: draft!.preview.differences ?? [],
+        findings: expect.arrayContaining([expect.objectContaining({ text: findings.strengths })]) });
+    expect((await replies.replies("1970-01-01", 1))[0]).toMatchObject({ text: question.text, quote: draft!.preview.title });
+    ask.mockResolvedValueOnce(answer(reading([trip])));
+    expect((await tellRequest(deps, question)).body.kind).toBe("failed");
+    expect(await replies.seasonProposal(discussId)).toEqual(draft);
+    expect((await store.state())!.roadmap).toEqual(roadmap);
+    await replies.decide(discussId, "rejected");
+    expect((await tellRequest(deps, question)).body.kind).toBe("build_stale");
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
   async function background() {
     const fixture = await setup();
     const { client, tables, deps } = fixture;
@@ -117,7 +138,9 @@ describe("requested assessments without changing goals", () => {
         .mockRejectedValueOnce(new CoachProviderError("timeout", "late"))
         .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", commitment: { ...fixed, slug: null, tradeoff: null } }] }), 0.03));
       await start({ text });
+      expect((await status())?.checking).not.toBe(true);
       await deliver(deliveries[0]!);
+      expect(await status()).toMatchObject({ active: true, checking: true, outcome: null });
       expect(ask.mock.calls[1]![1].format).toBe("assessment");
       expect(JSON.stringify(tables.coach_reviews)).not.toContain("private-unknown-value");
       await deliver(deliveries[1]!);

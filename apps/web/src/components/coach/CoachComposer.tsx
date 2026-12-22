@@ -44,6 +44,7 @@ export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend, 
 }): ReactElement {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [reading, setReading] = useState<{ id: number; preview: string } | null>(null);
   const [imageNotice, setImageNotice] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement | null>(null);
@@ -65,10 +66,14 @@ export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend, 
     event?.preventDefault();
     if (!enabled || !text || sending || reading) return;
     setDraft("");
+    setFailed(false);
     setSending(true);
     try {
       const sent = await onSend(text);
-      if (sent === false) setDraft((current) => current || text);
+      if (sent === false) setDraft((current) => current || draft);
+    } catch {
+      setDraft((current) => current || draft);
+      setFailed(true);
     } finally {
       setSending(false);
     }
@@ -123,6 +128,7 @@ export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend, 
         </div>
       )}
       <ImageChip reading={reading} notice={imageNotice} onClose={reading ? stopReading : () => setImageNotice(null)} />
+      {failed && <p role="alert">Couldn&apos;t send your message. Try again.</p>}
       <form className={styles.composer} data-off={!enabled} data-attach={onReadImage !== undefined} data-testid="coach-composer" onSubmit={submit} autoComplete="off">
         {onReadImage && (
           <>
@@ -146,9 +152,9 @@ export function CoachComposer({ enabled, quote, focusKey, onClearQuote, onSend, 
           rows={1}
           value={draft}
           disabled={!enabled}
-          placeholder={!enabled ? "Coach is off" : quote ? "Your answer" : placeholder ?? "Message your coach"}
+          placeholder={!enabled ? "Coach is off" : placeholder ?? (quote ? "Your answer" : "Message your coach")}
           aria-label="Message to your coach"
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => { setFailed(false); setDraft(event.target.value); }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
         />
