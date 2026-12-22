@@ -36,10 +36,11 @@ describe("rolling planning decisions", () => {
     expect(record.lines.filter((line) => line.tone !== "ok")).toEqual(proposal.preview.lines.slice(2));
     expect(record.lines[0]?.text).not.toContain(decision.review);
     expect(review?.reason).toContain("2 strength sessions");
-    expect(review?.checkpoint).not.toBe(decision.review);
+    expect(review?.reason).toContain(`${first.minutes.strength} min`);
+    expect(review?.checkpoint).toBeTruthy();
     expect(review?.lead).toMatch(/strength/i);
     expect(review?.lead).not.toContain("15");
-    expect(review?.period).toBe(`${day(first.weekStart)}–${day(addDaysToYmd(first.weekStart, 6))}`);
+    expect(review?.period).toBe("18 Jan – 24 Jan");
     expect(review?.changes).toEqual([
       { label: "Strength", before: first.minutes.strength, after: first.minutes.strength + 15, amount: "+15 min" },
       { label: "Total", before: first.total, after: first.total + 15, amount: "+15 min" },
@@ -50,6 +51,23 @@ describe("rolling planning decisions", () => {
     expect(alternative?.reason).toBe(phase.objective);
     expect(alternative?.checkpoint).toBeUndefined();
     expect(proposal.preview.lines).toHaveLength(4);
+  });
+  it("shows distance and race practice changes before approval even without a change of minutes", () => {
+    const original = head.intents[0]!;
+    const phase = { ...original, raceFocus: { source: "event-a", why: "Practise the transition after the final station." } };
+    const preview = { title: "Plan", blocked: null, lines: [], fact: null, ahead: null,
+      differences: [{ weekStart: original.from, lines: ["Longest swim: 800 → 1250 m"] }] };
+    const proposal = { id: "p", noteId: "n", status: "pending" as const, basis: "b", createdAt: original.from, because: {},
+      assessment: { scope: "season" as const, propose: true }, suggestion: "Change the sessions", candidate: { id: "c", phases: [phase] }, preview };
+    const { review } = seasonSummary(proposal, preview, head, coachLabels(null).day);
+    expect(review?.changes).toEqual([]);
+    expect(review?.content?.map(({ text }) => text)).toEqual([expect.stringContaining("1,250 m"), phase.raceFocus.why]);
+    expect(seasonSummary(proposal, { ...preview, differences: [] }, { ...head, intents: [phase] }, coachLabels(null).day).review?.content).toEqual([]);
+    const check = { ...decision, why: "Practise the lift under race conditions." };
+    const linked = { ...proposal, candidate: { ...proposal.candidate, phases: [{ ...phase, commitments: [check] }] } };
+    const practice = (sport: string) => seasonSummary(linked, preview, head, coachLabels(null).day, new Map([["event-a", sport]])).review?.content;
+    expect(practice("strength")?.at(-1)?.text).toBe(check.why);
+    expect(practice("run")?.at(-1)?.text).toBe(phase.raceFocus.why);
   });
   it("DC-K4: surfaces new or worsened event gaps but not an unrelated standing estimate", () => {
     const event = addDaysToYmd(head.facts.start, 150);
@@ -83,7 +101,7 @@ describe("rolling planning decisions", () => {
     const proposal = { id: "change", basis: "basis", status: "pending" as const, noteId: "n", createdAt: first.weekStart,
       suggestion: "Move strength.", because: {}, candidate: { id: "a", phases }, preview };
     const summary = seasonSummary(proposal, preview, head, day).review;
-    expect(summary?.period).toBe(`${day(first.weekStart)}–${day(addDaysToYmd(second.weekStart, 6))}`);
+    expect(summary?.period).toBe("18 Jan – 31 Jan");
     const total = first.total + second.total;
     const strength = first.minutes.strength + second.minutes.strength;
     expect(summary?.changes).toEqual([

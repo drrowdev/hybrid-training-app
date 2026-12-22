@@ -68,7 +68,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
   const system = [
     WEEKLY_NOTE_SYSTEM,
     weekly.planningWindow && HORIZON_GUIDANCE,
-    weekly.decisionHistory && 'Review weekly.decisionHistory. Compare scheduled work with dated logs, feedback and performance against the expected response and review trigger. Delivery is not improvement. Unknown is not missed. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason}] using the latest relevant observation ref for each decision. Name the evidence in words. If evidence is insufficient use unknown and say what to observe. Summarise meaningful findings; use change for anything needing approval.',
+    weekly.decisionHistory && 'Review each accepted commitment in weekly.decisionHistory against its expected benefit and timed review trigger. Compare scheduled and completed work separately from dated performance, stated effort and relevant athlete answers. Delivery is not improvement. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason,evidenceIndexes:number[]}] using each decision’s latest ref and up to eight zero-based indexes into that row’s evidence. Cite only comparable observations that test the trigger. Explain the result, decision and next measurable check with timing. If logs, a relevant comparison or required feedback are missing, use unknown, not success or failure. Summarise meaningful findings; use change for anything needing approval.',
     weekly.reassess && "At this decision point use weekly.reassess and planningChecks. Compare completed training and comparable performances with the next block, the athlete's feedback and fixed commitments. If an assumption no longer holds, propose an adjustment for approval. Otherwise name the next observable trigger. Do not infer recovery or session frequency from minutes.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
     weekly.racePreparation && PRE_RACE_TASK,
@@ -341,7 +341,7 @@ export function parseWeeklyNote(reply: string, brief?: SpecialistBrief): { note:
   };
   const note = { summary: render((raw["summary"] as string).trim(), "summary"), questions: (raw["questions"] as string[]).map((q, i) => render(q, `questions.${i}`)), suggestion: optional("suggestion"), change: optional("change") };
   const weekly = isRow(brief?.training) ? brief.training.weekly : undefined;
-  const reviews = readDecisionReviews(raw.decisionReviews, isRow(weekly) ? weekly.decisionHistory : undefined);
+  const reviews = readDecisionReviews(raw.decisionReviews, isRow(weekly) ? weekly.decisionHistory : undefined, true);
   const blockReview = isRow(weekly) && weekly.block ? readBlockReview(raw.blockReview, weekly.block) : undefined;
   const raceReviews = isRow(weekly) && weekly.races ? readRaceReviews(raw.raceReviews, weekly.races, render) : [];
   if (!raceReviews) return { errors: ["Missing or ungrounded competition review."] };

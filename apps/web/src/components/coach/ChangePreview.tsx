@@ -2,7 +2,8 @@
 
 import { useState, type ReactElement } from "react";
 import { AheadBars, OutlineBands } from "./CoachFigures";
-import { IconAsk, IconCheck, IconWarn } from "./CoachIcons";
+import { IconAsk, IconCheck, IconChevron, IconWarn } from "./CoachIcons";
+import { shortDay } from "@/lib/coach/labels";
 import { useInView, useReducedMotion } from "./coach-motion";
 import { changeCaption, MODALITIES, outlineCaption, type PreviewView } from "./coach-view";
 import { UndoButton } from "./UndoButton";
@@ -70,6 +71,9 @@ export function ChangePreview({ preview, onApply, onNotNow, onUndo, onAnswer, on
     <>
       {review.reason && review.reason !== lead && <p className={styles.reviewReason}>{review.reason}</p>}
       <Comparison preview={preview} review={review} />
+      {!!review.content?.length && <ul className={styles.contentChanges}>
+        {review.content.map(({ label, text }) => <li key={label}><strong>{label}</strong> {text}</li>)}
+      </ul>}
       {review.decisions.map((text) => <p key={text} className={styles.reviewDecision}>{text}</p>)}
       {notices}
       {review.checkpoint && <p className={styles.checkpoint}>{review.checkpoint}</p>}
@@ -235,6 +239,14 @@ function Sport({ label }: { label: string }) {
   return <th scope="row">{sport && <i aria-hidden="true" style={{ background: `var(--m-${sport.key})` }} />}{label}</th>;
 }
 
+function TimeChange({ before, after }: { before?: number | null; after?: number }) {
+  return <td className={styles.timeChange}>
+    <span>{trainingTime(before)}</span>
+    <span aria-hidden="true">→</span><span className="sr-only"> to </span>
+    <strong>{trainingTime(after)}</strong>
+  </td>;
+}
+
 function Comparison({ preview, review }: { preview: PreviewView; review: NonNullable<PreviewView["review"]> }) {
   const [byWeek, setByWeek] = useState(false);
   const weeks = preview.ahead?.weeks ?? [];
@@ -257,40 +269,37 @@ function Comparison({ preview, review }: { preview: PreviewView; review: NonNull
         <table className={styles.comparison}>
           <caption>
             {review.period && <span>{review.period}</span>}
-            {!!weeks.length && !!sports.length && <button type="button" onClick={() => setByWeek(!byWeek)}>
-              {weekly ? "Show totals" : "By week"}
+            {!!weeks.length && !!sports.length && <button type="button" aria-pressed={byWeek} onClick={() => setByWeek(!byWeek)}>
+              {weekly ? "Show totals" : "By week"} <IconChevron size={14} />
             </button>}
           </caption>
           <thead>
-            <tr><th scope="col">{weekly ? "Week of" : "Training"}</th><th scope="col">Current</th><th scope="col">Proposed</th><th scope="col">Change</th></tr>
+            <tr><th scope="col">{weekly ? "Week of" : "Training"}</th><th scope="col">Current → Proposed</th><th scope="col">Change</th></tr>
           </thead>
           {!weekly && <tbody>{sports.map(({ label, before, after, amount }) => (
             <tr key={label}>
               <Sport label={label} />
-              <td>{trainingTime(before)}</td>
-              <td>{trainingTime(after)}</td>
+              <TimeChange before={before} after={after} />
               <td>{amount}</td>
             </tr>
           ))}</tbody>}
           {weekly && weeks.map((week) => (
             <tbody key={week.key}>
               <tr>
-                <th scope="rowgroup">{week.dateLabel}</th>
-                <td>{trainingTime(week.was)}</td>
-                <td>{trainingTime(week.total)}</td>
+                <th scope="rowgroup">{shortDay(week.key)}</th>
+                <TimeChange before={week.was} after={week.total} />
                 <td>{week.delta ? `${week.delta.label} min` : "–"}</td>
               </tr>
               {review.weekly?.[week.key]?.map(({ label, before, after, amount }) => (
                 <tr key={label} className={styles.sportChange}>
                   <Sport label={label} />
-                  <td>{trainingTime(before)}</td>
-                  <td>{trainingTime(after)}</td>
+                  <TimeChange before={before} after={after} />
                   <td>{amount} min</td>
                 </tr>
               ))}
             </tbody>
           ))}
-          {total && <tfoot><tr><th scope="row" colSpan={3}>{weeks.length > 1 ? `Total over ${weeks.length} weeks` : "Total change"}</th><td>{total.amount}</td></tr></tfoot>}
+          {total && <tfoot><tr><th scope="row" colSpan={2}>{weeks.length > 1 ? `Total over ${weeks.length} weeks` : "Total change"}</th><td>{total.amount}</td></tr></tfoot>}
         </table>
       )}
       {weekly && details?.length ? <div className={styles.reviewDetails}>{details}</div> : null}

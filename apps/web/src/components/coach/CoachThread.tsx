@@ -12,6 +12,7 @@ import type { WorkoutEdit } from "@/lib/coach/workout-edit";
 import type { SwimAnswer } from "@/lib/coach/swim-questions";
 import type { WeekWriteConfirm } from "@/lib/coach/week-write";
 import type { NoteAnswer } from "@/lib/coach/reply-store";
+import { shortDay } from "@/lib/coach/labels";
 import styles from "./CoachThread.module.css";
 import { SwimAskCard } from "./SwimAskCard";
 import { SwimOfferCard } from "./SwimOfferCard";
@@ -310,8 +311,13 @@ export function CoachThread({ items, handlers, listRef }: { items: ThreadItem[];
 
 function chronological(items: ThreadItem[]) {
   const ordered: ThreadItem[] = [];
+  let previousDay: string | undefined;
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;
+    if (item.kind === "athlete" && item.day) {
+      if (previousDay && previousDay !== item.day) ordered.push({ kind: "divider", id: `date-${item.id}`, label: shortDay(item.day) });
+      previousDay = item.day;
+    }
     if (item.kind === "note" && items[i - 1]?.kind === "divider") ordered.push(items[--i]!);
     if (item.kind === "divider" && item.id === "earlier") ordered.unshift(item);
     else ordered.push(item);

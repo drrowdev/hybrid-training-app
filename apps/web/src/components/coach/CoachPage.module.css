@@ -159,6 +159,9 @@
   .head > span { display: none; }
 }
 @media (min-width: 900px) {
+  .viewport { display: flex; flex-direction: column; }
+  .viewport > [role="log"] { flex: none; margin-top: auto; }
+  .history { flex: none; }
   .page:has(.rail) {
     grid-template-columns: minmax(0, 1fr) 340px;
     grid-template-areas: "head season" "thread season" "dock season";

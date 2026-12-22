@@ -1,32 +1,32 @@
 .view { font-variant-numeric: tabular-nums; }
 
 /* ───────── the card on the Coach page ───────── */
-.card {
-  display: block;
+.card { overflow-wrap: anywhere; }
+.cardOpen, .cardQuestions {
   width: 100%;
-  padding: 16px 16px 14px;
+  padding: 16px;
   text-align: left;
   color: inherit;
   font: inherit;
   cursor: pointer;
-  background: var(--cp-surface);
-  border: 1px solid var(--cp-border);
-  border-radius: 16px;
-  transition: border-color 0.2s;
+  background: transparent;
+  border: 0;
 }
-.card:hover { border-color: var(--cp-border-strong); }
-.card:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 2px; }
-.cardHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.cardTitle { display: block; margin: 0; font: 600 14px var(--cp-font-sans); }
-.cardAsOf { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--cp-text-muted); }
-.cardAsOf svg { transition: transform 0.2s var(--coach-ease), color 0.2s; }
-.card:hover .cardAsOf svg { transform: translate(2px, -2px); color: var(--cp-accent); }
-.cardLead { display: block; margin: 12px 0 0; font-size: 19px; font-weight: 600; line-height: 1.25; letter-spacing: -0.015em; }
-.cardSub { display: block; margin: 5px 0 0; font-size: 13px; line-height: 1.45; color: var(--cp-text-soft); }
-.cardRibbon { display: block; margin-top: 14px; }
-.cardQuestions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--cp-border); font-size: 13px; }
+.cardOpen { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.cardOpen:focus-visible, .cardQuestions:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: -3px; }
+.cardHead, .summaryLine, .cardQuestions { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.cardHead svg, .cardOpen:hover .cardHead { color: var(--cp-accent); }
+.summaryLine { flex-wrap: wrap; gap: 2px 10px; color: var(--cp-text); }
+.summaryLine > span { font-size: 12px; font-weight: 400; color: var(--cp-text-muted); }
+.focus, .eventSummary, .weekSummary { display: grid; gap: 5px; min-width: 0; }
+.focus { color: var(--cp-text-soft); font-size: 14px; line-height: 1.45; }
+.focus strong { font-size: 21px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; }
+.eventSummary, .weekSummary { border-top: 1px solid var(--cp-border); padding-top: 13px; }
+.eventSummary strong { font-size: 16px; font-weight: 600; }
+.eventSummary .summaryLine:last-child > span { color: var(--cp-accent); font-size: 13px; font-weight: 500; }
+.cardQuestions { border-top: 1px solid var(--cp-border); min-height: 48px; padding-block: 10px; font-size: 13px; font-weight: 400; }
+.cardQuestions:hover { background: var(--cp-accent-soft); }
 .cardQuestions > span:last-child { display: inline-flex; align-items: center; gap: 6px; color: var(--cp-accent); font-weight: 500; }
-.cardHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
 /* ───────── marks: one dot for every session ───────── */
 .dot {
@@ -45,20 +45,71 @@
   box-shadow: inset 0 0 0 1px var(--cp-border-strong);
 }
 
-.mini { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 14px; }
+.mini { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin-block: 3px; }
 .mini > span {
   display: grid;
+  align-content: start;
   justify-items: center;
-  gap: 5px;
-  padding: 7px 0 8px;
-  border-radius: 10px;
-  border: 1px solid var(--cp-border);
-  font-size: 11px;
+  gap: 6px;
+  padding: 6px 0 8px;
+  border-radius: 8px;
+  font-size: 12px;
   color: var(--cp-text-muted);
 }
-.mini > span[data-today="true"] { border-color: var(--cp-accent); background: var(--cp-accent-soft); color: var(--cp-accent); }
-.miniDots { display: flex; flex-direction: column; gap: 3px; min-height: 22px; align-items: center; }
-.mini .dot { --d: 7px; }
+.mini > span[data-today="true"] { background: var(--cp-accent-soft); color: var(--cp-accent); font-weight: 600; }
+.weekKey { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--cp-text-soft); }
+.weekKey > span { display: inline-flex; align-items: center; gap: 5px; }
+.mark, .now .dd .dot {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 50%;
+  color: var(--cp-text-muted);
+}
+:is(.mark, .now .dd .dot)[data-state="plan"] { border: 1.5px solid currentColor; }
+:is(.mark, .now .dd .dot)[data-state="done"] { background: var(--cp-accent); color: var(--cp-accent-fg); }
+:is(.mark, .now .dd .dot)[data-state="done"]::before {
+  content: "";
+  width: 7px;
+  height: 4px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+:is(.mark, .now .dd .dot)[data-state="missed"] { color: var(--cp-warning); }
+:is(.mark, .now .dd .dot)[data-state="missed"]::before,
+:is(.mark, .now .dd .dot)[data-state="missed"]::after {
+  content: "";
+  grid-area: 1 / 1;
+  width: 13px;
+  height: 2px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+:is(.mark, .now .dd .dot)[data-state="missed"]::after { transform: rotate(-45deg); }
+:is(.mark, .now .dd .dot)[data-state="unknown"] { background: repeating-linear-gradient(135deg, transparent 0 2px, currentColor 2px 3px); }
+.mark[data-state="rest"]::before { content: ""; width: 8px; height: 1px; background: currentColor; }
+
+/* The dialog replaces the sidebar on narrower screens. Keep its interactive week. */
+@media (min-width: 900px) {
+  .now > :is(.focus, .eventSummary, .weekKey) { display: none; }
+}
+@media (max-width: 899px) {
+  .now { gap: 12px; overflow-wrap: anywhere; }
+  .now > .block:first-of-type { display: contents; }
+  .now > .focus { order: -6; }
+  .now > .block:first-of-type > h3 { order: -5; margin: 6px 0 0; }
+  .now .days { order: -4; }
+  .now > .weekKey { order: -3; }
+  .now .picked { order: -2; margin: 0; }
+  .now > .eventSummary { order: -1; margin-block: 4px; }
+  .now .lead { font-size: 16px; max-width: none; margin-top: 6px; }
+  .now .lede { margin: -6px 0 4px; }
+}
 
 /* ───────── the season ribbon: events above the bars, phases under them ───────── */
 .ribbon { position: relative; display: block; }

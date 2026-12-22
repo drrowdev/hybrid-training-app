@@ -15,6 +15,21 @@ async function until(act: () => Promise<unknown>, done: () => Promise<unknown>) 
 const overflowOf = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 test.describe("@desktop coach page", () => {
+  test("a short proposal sits next to the composer and the overview links directly to open questions", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=revision`);
+    const card = page.getByTestId("coach-preview");
+    const composer = page.getByTestId("coach-composer");
+    await expect(async () => {
+      const box = (await card.boundingBox())!;
+      const input = (await composer.boundingBox())!;
+      const gap = input.y - box.y - box.height;
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThan(40);
+      expect(box.x + box.width).toBeCloseTo(input.x + input.width, 0);
+    }).toPass();
+    await page.getByRole("button", { name: /questions waiting/ }).click();
+    await expect(page.getByRole("tab", { name: /^Next/ })).toHaveAttribute("aria-selected", "true");
+  });
   test("the Coach view sits beside the conversation and stays in view while it scrolls", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=ready`);
     await expect(page.getByTestId("coach-note")).toBeVisible();

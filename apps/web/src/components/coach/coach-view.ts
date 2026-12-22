@@ -301,6 +301,7 @@ export type PreviewView = {
     lead?: string;
     reason?: string;
     checkpoint?: string;
+    content?: { label: string; text: string }[];
     period?: string;
     weekly?: Record<string, { label: string; before: number; after: number; amount: string }[]>;
     changes: { label: string; amount: string; before?: number; after?: number }[];
@@ -696,7 +697,7 @@ export type ThreadItem =
   | { kind: "divider"; id: string; label: string; tone?: "accent" }
   | { kind: "earlier"; id: string; eyebrow: string; answered: number; text: string }
   | { kind: "note"; id: string; note: NoteView; reveal: boolean; unread: boolean }
-  | { kind: "athlete"; id: string; text: string; quote: string | null }
+  | { kind: "athlete"; id: string; text: string; quote: string | null; day?: string }
   | { kind: "typing"; id: string }
   | { kind: "preview"; id: string; preview: PreviewView }
   | { kind: "week"; id: string; week: WeekLayoutView }

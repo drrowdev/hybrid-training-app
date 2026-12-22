@@ -2,9 +2,9 @@
 
 import { useEffect, useId, useRef, useSyncExternalStore, type KeyboardEvent, type ReactElement } from "react";
 import type { OverviewModel } from "@/lib/coach/overview-model";
+import type { PillState } from "@/lib/coach/overview";
 import { useChanges } from "../ChangeReport";
-import { Dot, IconArrow, IconClose, IconOut, IconWarn, TipLayer } from "./OverviewMarks";
-import { Ribbon } from "./OverviewFigures";
+import { IconArrow, IconClose, IconOut, IconWarn, TipLayer } from "./OverviewMarks";
 import { NextSection, NowSection, SeasonSection, YouSection, type OverviewHandlers } from "./OverviewSections";
 import s from "./overview.module.css";
 
@@ -21,39 +21,73 @@ function useWide(): boolean {
   );
 }
 
-/** The card that replaces the season on the Coach page: where the plan is, what is next and how the weeks have gone against it. Opens the dialog. */
+const SESSION_LABEL: Record<PillState, string> = { done: "completed", plan: "upcoming", missed: "missed", unknown: "unknown" };
+
+function Focus({ card }: { card: OverviewModel["card"] }): ReactElement | null {
+  const { phase } = card;
+  return phase && (
+    <span className={s.focus}>
+      <span className={s.summaryLine}><strong>{phase.title}</strong><span>{phase.rangeLabel}</span></span>
+      {phase.purpose && <span>{phase.purpose}</span>}
+    </span>
+  );
+}
+
+function NextEvent({ card }: { card: OverviewModel["card"] }): ReactElement | null {
+  const { event } = card;
+  return event && (
+    <span className={s.eventSummary}>
+      <span className={s.summaryLine}>Next event<span>{event.dateLabel}</span></span>
+      <span className={s.summaryLine}>
+        <strong>{event.name}</strong>
+        <span>{event.away === 0 ? "Today" : event.away === 1 ? "Tomorrow" : `In ${event.away} days`}</span>
+      </span>
+    </span>
+  );
+}
+
+function WeekKey({ card }: { card: OverviewModel["card"] }): ReactElement | null {
+  if (!card.sessions.length) return null;
+  return (
+    <span className={s.weekKey}>
+      {card.sessions.map(({ state, count }) => (
+        <span key={state}><span className={s.mark} data-state={state} aria-hidden="true" />{count} {SESSION_LABEL[state]}</span>
+      ))}
+    </span>
+  );
+}
+
 export function OverviewCard({ model, onOpen }: { model: OverviewModel; onOpen: (section: OverviewSection) => void }): ReactElement {
   const { card } = model;
   return (
-    <button
-      type="button"
-      className={`cp-card cp-card--bracket ${s.card} ${s.view}`}
-      aria-haspopup="dialog"
-      data-testid="coach-overview"
-      onClick={(event) => onOpen(event.target instanceof Element && event.target.closest("[data-go-next]") ? "next" : "now")}
-    >
-      <span className={s.cardHead}>
-        <span className={s.cardTitle}>Training overview</span>
-        <span className={s.cardAsOf}>{model.asOf}<IconOut /></span>
-      </span>
-      {card.lead && <span className={s.cardLead}>{card.lead}</span>}
-      {card.sub && <span className={s.cardSub}>{card.sub}</span>}
-      <span className={s.cardRibbon}><Ribbon view={card.ribbon} height={52} names endAt={0.4} /></span>
-      <span className={s.mini} aria-label="This week">
-        {card.week.map((day) => (
-          <span key={day.weekday} data-today={day.today}>
-            <span>{day.letter}</span>
-            <span className={s.miniDots}>{day.dots.map((dot, index) => <Dot key={index} sport={dot.sport} state={dot.state} />)}</span>
+    <div className={`cp-card cp-card--bracket ${s.card} ${s.view}`}>
+      <button type="button" className={s.cardOpen} aria-haspopup="dialog" data-testid="coach-overview" onClick={() => onOpen("now")}>
+        <span className={s.cardHead}>Training overview<IconOut /></span>
+        <Focus card={card} />
+        <span className={s.weekSummary}>
+          <span className={s.summaryLine}>This week<span>{model.asOf}</span></span>
+          <span className={s.mini}>
+            {model.now.week.map((day) => (
+              <span key={day.date} data-today={day.today} aria-current={day.today ? "date" : undefined}>
+                <span>{day.weekday}</span>
+                {day.pills.map((pill, index) => (
+                  <span key={index} className={s.mark} data-state={pill.state} role="img" aria-label={`${pill.label}, ${SESSION_LABEL[pill.state]}`} />
+                ))}
+                {day.note && <span className={s.mark} data-state={day.note === "Rest" ? "rest" : "unknown"} role="img" aria-label={day.note} />}
+              </span>
+            ))}
           </span>
-        ))}
-      </span>
+          <WeekKey card={card} />
+        </span>
+        <NextEvent card={card} />
+      </button>
       {card.questions > 0 && (
-        <span className={s.cardQuestions}>
+        <button type="button" aria-haspopup="dialog" className={s.cardQuestions} onClick={() => onOpen("next")}>
           <span>{card.questions} {card.questions === 1 ? "question" : "questions"} waiting</span>
           <span data-go-next>Answer<IconArrow /></span>
-        </span>
+        </button>
       )}
-    </button>
+    </div>
   );
 }
 
@@ -80,7 +114,7 @@ export function OverviewDialog({ model, section, onSection, onClose, handlers }:
   useEffect(() => { document.getElementById("overview-body")?.scrollTo({ top: 0 }); }, [section]);
 
   const { submit, report } = useChanges(handlers.onChange, handlers.onUndoChange);
-  const open = model.next.questions.filter((question) => question.answer === null).length;
+  const open = model.card.questions;
 
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const at = SECTIONS.findIndex((entry) => entry.id === section);
@@ -134,7 +168,12 @@ export function OverviewDialog({ model, section, onSection, onClose, handlers }:
         ))}
       </div>
       <TipLayer id="overview-body" className={s.body}>
-        <div className={s.section} role="tabpanel" id="overview-panel-now" aria-labelledby="overview-tab-now" hidden={section !== "now"}><NowSection model={model} wide={wide} /></div>
+        <div className={`${s.section} ${s.now}`} role="tabpanel" id="overview-panel-now" aria-labelledby="overview-tab-now" hidden={section !== "now"}>
+          <Focus card={model.card} />
+          <NextEvent card={model.card} />
+          <WeekKey card={model.card} />
+          <NowSection model={model} wide={wide} />
+        </div>
         <div className={s.section} role="tabpanel" id="overview-panel-next" aria-labelledby="overview-tab-next" hidden={section !== "next"}><NextSection model={model} handlers={handlers} /></div>
         <div className={s.section} role="tabpanel" id="overview-panel-season" aria-labelledby="overview-tab-season" hidden={section !== "season"}><SeasonSection model={model} {...(submit ? { submit } : {})} /></div>
         <div className={s.section} role="tabpanel" id="overview-panel-you" aria-labelledby="overview-tab-you" hidden={section !== "you"}><YouSection model={model} wide={wide} {...(submit ? { submit } : {})} /></div>
