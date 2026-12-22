@@ -21,6 +21,23 @@ async function openReady(page: Page) {
 }
 
 test.describe("@mobile coach page", () => {
+  test("a proposal exposes the conflict before approval and keeps the workouts, reasoning and revision controls accessible", async ({ page }) => {
+    await page.goto(`${PREVIEW}?state=revision`);
+    const card = page.getByTestId("coach-preview");
+    await expect(card.locator('[data-tone="warn"]')).toHaveCount(1);
+    await expect(card.getByTestId("coach-apply")).toBeVisible();
+    await expect(card.getByRole("textbox")).toHaveCount(0);
+    await card.locator("summary").filter({ hasText: "Training commitments" }).press("Enter");
+    await card.locator("details[open] details summary").tap();
+    await expect(card.locator("details[open] details section")).toBeVisible();
+    await card.getByRole("button", { name: "Revise", exact: true }).tap();
+    await expect(card.getByTestId("coach-apply")).toBeDisabled();
+    await card.getByRole("textbox").fill("Keep the longer swim.");
+    await expect(card.getByRole("button", { name: "Review again" })).toBeDisabled();
+    await expect(card.getByRole("button", { name: "Update proposal" })).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
   test("a long assessment keeps the decision and question visible while its detail expands", async ({ page }) => {
     await page.goto(`${PREVIEW}?state=long-review`);
     const sections = page.getByTestId("coach-page").locator("section:has(> h3)");

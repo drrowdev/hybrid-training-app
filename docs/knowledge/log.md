@@ -7168,3 +7168,7 @@ Structured decisions now follow the phase through approval and weekly review. Ca
 ## [2026-12-22] change | Repair malformed commitments without rewriting the season
 
 Request structured assessment responses and retain validated phases in the existing private checkpoint. Repair only invalid commitments and recheck the resulting proposal before offering it. Offline queue replay covered timeout, resume, field preservation, duplicate and unrelated edits, and billing. Azure background mode remains off because it requires provider-side response storage (ADR 0125, DC-K4).
+
+## [2026-12-22] change | Separate season decisions from coaching explanations
+
+Show the recommendation, near-term changes and unresolved decisions together. Group repeated commitments by target and period, retaining genuine warnings and the underlying assessment. Check distinct days, full-body coverage per session, exercise order and repetition ranges. Keep the original request across revisions; recover older label-only retries only from a matching review chain. Offline replay preserved the pending schedule and recovered the request without a provider call (ADR 0125, DC-K4).

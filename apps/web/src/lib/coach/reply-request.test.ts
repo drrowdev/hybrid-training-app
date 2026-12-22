@@ -396,6 +396,39 @@ describe("requested assessments without changing goals", () => {
     expect((await store.state())!.roadmap).toEqual(roadmap);
   });
 
+  it("carries the request and feedback across a dismissed proposal, a plain chat retry and a subsequent edit", async () => {
+    const { deps, ask, replies } = await setup();
+    ask.mockResolvedValueOnce(route()).mockResolvedValue(review("revise", [change]));
+    const firstId = idOf(await tellRequest(deps, { text }));
+    const revision = "Preserve both lifting days.";
+    const edited = idOf(await tellRequest(deps, { retryId: firstId, revision }));
+    await replies.decide(edited, "rejected");
+    const retry = idOf(await tellRequest(deps, { text: "Review again" }));
+    const next = await tellRequest(deps, { retryId: retry, revision: "Keep the ride easy." });
+    const words = (await replies.seasonProposal(idOf(next)))?.because.athleteSaid;
+    expect(words).toContain(text);
+    expect(words).toContain(revision);
+    expect(words).toContain("Keep the ride easy.");
+    expect(words).not.toContain("Review again");
+    expect(ask.mock.calls.map(([, call]) => call.stage)).toEqual(["interpretation", "assessment", "assessment", "assessment", "assessment"]);
+  });
+
+  it("recovers a legacy label-only retry from the same review chain but never crosses unrelated chat", async () => {
+    const { deps, ask, replies, tables } = await setup();
+    ask.mockResolvedValueOnce(route()).mockResolvedValue(review("revise", [change]));
+    const original = idOf(await tellRequest(deps, { text }));
+    const retry = idOf(await tellRequest(deps, { retryId: original }));
+    for (const row of tables.coach_memory!) if (row.kind === "statement") delete (row.data as Record<string, unknown>).reviewOrigin;
+    const saved = tables.coach_proposals!.find((row) => row.id === retry)!;
+    (saved.items as { because: { athleteSaid: string } }[])[0]!.because.athleteSaid = "Review again";
+    const updated = await tellRequest(deps, { retryId: retry });
+    expect((await replies.seasonProposal(idOf(updated)))?.because.athleteSaid).toBe(text);
+    await replies.keep({ reading: "words", text: "Unrelated", costUsd: 0, noteId: null, questionId: null, quote: null });
+    ask.mockClear();
+    expect((await tellRequest(deps, { text: "Review again" })).body.kind).toBe("review_missing");
+    expect(ask).not.toHaveBeenCalled();
+  });
+
   it("recovers a legacy clarification's original request and resolves a conflicting race decision before showing it", async () => {
     const { deps, replies, ask, store, tables } = await setup();
     const race = { kind: "activity-result", activityId: "5781", date: "2027-01-16", startedAt: "2027-01-16T10:00:00.000Z",

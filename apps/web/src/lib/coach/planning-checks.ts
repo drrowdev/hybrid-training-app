@@ -29,8 +29,8 @@ export function decisionHistory(roadmap: AcceptedRoadmap, nextWeek: string, cove
     const scheduled = layout && scheduledSessions(layout.days);
     const logged = end <= covered ? loggedSessions(livedSoFar(sessions, weekStart, addDaysToYmd(end, 1), raw)) : [];
     return decisions.map((decision) => {
-      const { status, value } = sessionCheck(decision, weekStart, logged, "logged");
-      const planned = scheduled && sessionCheck(decision, weekStart, scheduled, "scheduled");
+      const { status, value } = sessionCheck(decision, weekStart, logged, "logged", sharedSeedCatalog());
+      const planned = scheduled && sessionCheck(decision, weekStart, scheduled, "scheduled", sharedSeedCatalog());
       return { weekStart, decision, scheduled: planned ? { status: planned.status, value: planned.value } : null,
         logged: { status, value }, coverage: end <= covered ? "complete" : "incomplete" };
     });
@@ -47,7 +47,7 @@ export function scheduledChecks(head: Revision, today: string,
     scheduled.push(...upcomingSwims.map((swim) => ({ ...swim, modality: "swim" as const })));
     return decisionsFor(head.intents, weekStart).flatMap((decision) =>
       (acceptedLayout || (decision.modality === "swim" && upcomingSwims.length)) && !head.facts.externalPrograms?.some((p) => p.modality === decision.modality)
-        ? [sessionCheck(decision, weekStart, scheduled, "scheduled")] : []);
+        ? [sessionCheck(decision, weekStart, scheduled, "scheduled", sharedSeedCatalog())] : []);
   });
 }
 

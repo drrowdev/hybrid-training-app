@@ -397,9 +397,6 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const tradeoffs = [
       ...new Set(lost.map((decision) => `No longer fully covered: ${decision.why} ${decision.review}`)),
       ...decisionWarnings(scheduled.filter((item) => item.status === "unknown")),
-      ...new Set(replacement.flatMap((phase) => (phase.commitments ?? []).flatMap((item) =>
-        item.tradeoff && !prescription?.commitments.some((gap) => gap.decision === item)
-          ? [`${item.why} ${item.tradeoff} ${item.review}`] : []))),
     ];
     if (assessment && !replacement.some((phase) => phase.commitments?.length)) {
       tradeoffs.push("Session frequency and exercise details still need checking.");

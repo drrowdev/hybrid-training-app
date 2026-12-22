@@ -6,13 +6,18 @@ import { sportLabel } from "./focus";
 import { DAYS, type Day, type Modality } from "./plan-eval";
 import type { PhaseIntent } from "./roadmap-candidate";
 import type { LayoutSession } from "./week-layout";
-import type { PartMovement } from "./session-parts";
+import type { CatalogMovement, PartMovement } from "./session-parts";
 
 const words = z.string().trim().min(1);
 const slug = words.regex(/^[a-z0-9][a-z0-9_-]*$/);
 const positive = z.number().int().positive().safe();
 export const decisionModalities = ["strength", "run", "hyrox", "swim", "bike", "mobility"] as const;
-export const decisionMetrics = ["minutes", "sessions", "supportMinutes", "longestMetres", "movement"] as const;
+export const decisionMetrics = ["minutes", "sessions", "trainingDays", "fullBodySessions", "supportMinutes", "longestMetres", "movement", "sequence"] as const;
+export const strengthCoverage = [["lower body", ["squat", "hinge"]], ["a press", ["press"]], ["a pull", ["pull"]]] as const;
+const repRange = z.string().regex(/^[1-9]\d*\s*[-–]\s*[1-9]\d*$/).refine((value) => {
+  const [min, max] = value.split(/[-–]/).map(Number);
+  return Number.isSafeInteger(max) && min! <= max!;
+});
 export const decisionFields = z.object({
   modality: z.enum(decisionModalities),
   metric: z.enum(decisionMetrics),
@@ -21,14 +26,16 @@ export const decisionFields = z.object({
   why: words, expected: words, review: words,
   tradeoff: words.optional(),
   day: z.enum(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]).optional(),
-  slug: slug.optional(), then: slug.optional(), sets: positive.optional(), reps: positive.optional(), restSeconds: positive.optional(),
+  slug: slug.optional(), then: slug.optional(), sets: positive.optional(), reps: z.union([positive, repRange]).optional(), restSeconds: positive.optional(),
 }).strict();
 export const commitment = decisionFields.superRefine((item, ctx) => {
   const invalid = (field: keyof typeof item) => ctx.addIssue({ code: "custom", path: [field], message: "Inconsistent commitment field." });
-  if (item.metric === "movement") {
+  if (item.metric === "movement" || item.metric === "sequence") {
     if (!item.slug) invalid("slug");
+    if (item.metric === "sequence" && !item.then) invalid("then");
     return;
   }
+  if (item.metric === "fullBodySessions" && item.modality !== "strength") invalid("modality");
   for (const field of ["slug", "then", "sets", "reps", "restSeconds"] as const) if (item[field] !== undefined) invalid(field);
   if (item.metric === "supportMinutes") {
     if (item.modality !== "bike") invalid("modality");
@@ -63,7 +70,7 @@ export function readDecisionReviews(value: unknown, history: unknown): DecisionR
   });
 }
 
-export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. Use {modality,metric:"minutes"|"sessions"|"supportMinutes"|"longestMetres"|"movement",minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. Minimum is the intended amount, not a safety rule. supportMinutes is cycling outside the longest ride. For movement, minimum counts sessions containing the exercise; include slug from the supplied record, optionally then (next exercise or interval slug), sets, reps per set, restSeconds and day (Mon..Sun) only when supported. In why name the action and its premise. Give expected response and observable reassessment trigger in concise plain language. Include tradeoff only for a deliberate compromise, naming what yields and when to revisit it. Preserve earlier decisions unless deliberately replacing them. Never claim that weekly minutes prove frequency, exercises or results. Keep distant strategy in objectives, not exact weekly promises.`;
+export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. Match the claim: fullBodySessions requires lower body, press and pull in each session. For frequency use trainingDays (distinct days) or sessions, not minutes. supportMinutes counts cycling outside the longest ride, not frequency. For transitions use sequence with slug and then (immediately following exercise or interval slug) in one session. For movement and sequence, minimum counts matching sessions. Use supplied exercise slugs and include all known constraints: day (Mon..Sun), sets, reps (integer minimum or exact range like "6-8"), restSeconds. Never infer an unsupported dose. In why name the action and its premise. Give expected response and observable reassessment trigger in plain language. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
 
 export function decisionsFor(phases: readonly PhaseIntent[], weekStart: string) {
   const phase = phases.find((entry) => entry.from <= weekStart && weekStart <= entry.until);
@@ -77,7 +84,7 @@ export function missingDecisions(previous: readonly PhaseIntent[], next: readonl
     return !overlaps.length || overlaps.some((candidate) => !candidate.commitments?.some((other) =>
       other.modality === item.modality && other.metric === item.metric &&
       other.slug === item.slug && other.then === item.then && other.day === item.day && other.minimum >= item.minimum &&
-      (other.sets ?? 0) >= (item.sets ?? 0) && (other.reps ?? 0) >= (item.reps ?? 0) &&
+      (other.sets ?? 0) >= (item.sets ?? 0) && (!item.reps || matchesReps(other.reps, item.reps, false)) &&
       (!item.restSeconds || other.restSeconds === item.restSeconds) &&
       (other.timing === "weekly" || (item.timing === "phaseEnd" && candidate.until === phase.until))));
   }));
@@ -116,7 +123,16 @@ export function phaseChecks(head: Revision, week: Parameters<typeof budgetCheck>
 }
 
 const lower = (value: number | string | undefined) => typeof value === "number" ? value :
-  value && /^\d+(?:[-–]\d+)?$/.test(value) ? Number.parseInt(value, 10) : undefined;
+  value && /^\d+(?:\s*[-–]\s*\d+)?$/.test(value) ? Number.parseInt(value, 10) : undefined;
+
+function matchesReps(actual: Commitment["reps"], wanted: NonNullable<Commitment["reps"]>, logged: boolean) {
+  if (typeof wanted === "number") return (lower(actual) ?? 0) >= wanted;
+  const [min, max] = wanted.split(/[-–]/).map(Number);
+  if (logged) return typeof actual === "number" && actual >= min! && actual <= max!;
+  if (typeof actual !== "string" || !repRange.safeParse(actual).success) return false;
+  const [from, to] = actual.split(/[-–]/).map(Number);
+  return min === from && max === to;
+}
 
 function hasMovement(session: DecisionSession, decision: Commitment): boolean | null {
   if (session.logged) {
@@ -124,35 +140,48 @@ function hasMovement(session: DecisionSession, decision: Commitment): boolean | 
     if (!session.exercises?.length || decision.then || decision.restSeconds) return null;
     const exercise = session.exercises.find((entry) => entry.slug === decision.slug);
     if (!exercise) return false;
-    return exercise.sets.reduce((n, set) => n + (decision.reps && (set.reps ?? 0) < decision.reps ? 0 : set.n ?? 1), 0) >= (decision.sets ?? 1);
+    return exercise.sets.reduce((n, set) => n + (decision.reps && !matchesReps(set.reps, decision.reps, true) ? 0 : set.n ?? 1), 0) >= (decision.sets ?? 1);
   }
   if (!session.parts?.length) return null;
   const parts = session.parts.flatMap<PartMovement>((part) => part.kind === "circuit" ?
     part.movements.map((move) => ({ ...move, sets: part.rounds })) : [part]);
   return parts.some((part, i) => {
     if (part.slug !== decision.slug || part.role === "warmup") return false;
-    if (decision.then && parts[i + 1]?.slug !== decision.then) return false;
+    if (decision.then && (parts[i + 1]?.slug !== decision.then || parts[i + 1]?.role === "warmup")) return false;
     if (decision.sets && (lower(part.sets) ?? 0) < decision.sets) return false;
-    if (decision.reps && (lower(part.reps) ?? 0) < decision.reps) return false;
+    if (decision.reps && !matchesReps(part.reps, decision.reps, false)) return false;
     return !decision.restSeconds || part.restSeconds === decision.restSeconds;
   });
 }
 
-export function sessionCheck(decision: Commitment, weekStart: string, sessions: readonly DecisionSession[], basis: "scheduled" | "logged" | "mixed") {
+function fullBody(session: DecisionSession, catalog: readonly CatalogMovement[]) {
+  const slugs = session.logged ? session.exercises?.map((exercise) => exercise.slug) :
+    session.parts?.flatMap((part) => part.kind === "circuit" ? part.movements : part.kind === "movement" ? [part] : [])
+      .filter((part) => part.role !== "warmup").map((part) => part.slug);
+  if (!slugs?.length) return null;
+  const patterns = slugs.map((key) => catalog.find((entry) => entry.slug === key)?.pattern);
+  if (strengthCoverage.every(([, wanted]) => wanted.some((pattern) => patterns.includes(pattern)))) return true;
+  return patterns.includes(undefined) ? null : false;
+}
+
+export function sessionCheck(decision: Commitment, weekStart: string, sessions: readonly DecisionSession[], basis: "scheduled" | "logged" | "mixed", catalog: readonly CatalogMovement[] = []) {
   const mine = sessions.filter((session) => session.modality === decision.modality && (!decision.day || session.day === decision.day));
   const total = mine.reduce((sum, session) => sum + session.minutes, 0);
   let value: number | null;
   switch (decision.metric) {
     case "minutes": value = total; break;
     case "sessions": value = mine.length; break;
+    case "trainingDays": value = new Set(mine.map((entry) => entry.day)).size; break;
     case "supportMinutes": value = total - Math.max(0, ...mine.map((session) => session.minutes)); break;
     case "longestMetres": {
       value = Math.max(0, ...mine.map((session) => session.metres ?? 0));
       if (value < decision.minimum && mine.some((session) => session.metres === undefined)) value = null;
       break;
     }
+    case "fullBodySessions":
+    case "sequence":
     case "movement": {
-      const matches = mine.map((session) => hasMovement(session, decision));
+      const matches = mine.map((session) => decision.metric === "fullBodySessions" ? fullBody(session, catalog) : hasMovement(session, decision));
       value = matches.filter(Boolean).length;
       if (value < decision.minimum && matches.includes(null)) value = null;
       break;
@@ -183,7 +212,8 @@ export function shortfall(check: DecisionCheck) {
 
 export function decisionWarning({ decision, value, basis }: DecisionCheck) {
   const sessions = decision.minimum === 1 ? "session" : "sessions";
-  const unit = { minutes: "min", sessions, longestMetres: "m", supportMinutes: "min outside the longest ride", movement: `matching ${sessions}` }[decision.metric];
+  const unit = { minutes: "min", sessions, trainingDays: decision.minimum === 1 ? "day" : "days", fullBodySessions: `full-body ${sessions}`,
+    longestMetres: "m", supportMinutes: "min outside the longest ride", movement: `matching ${sessions}`, sequence: `matching ${sessions}` }[decision.metric];
   const source = { calculated: "Planned", mixed: "Completed and scheduled", scheduled: "Scheduled", logged: "Logged" }[basis];
   const amount = value === null ? "Not enough workout detail to verify this." : `${source}: ${value} of ${decision.minimum} ${unit}.`;
   return `${sportLabel(decision.modality)}: ${decision.why} ${amount} ${decision.tradeoff ? `${decision.tradeoff} ` : ""}${decision.review}`;

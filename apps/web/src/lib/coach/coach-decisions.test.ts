@@ -4,6 +4,7 @@ import { commitments, phaseChecks, readDecisionReviews, sessionCheck, type Commi
 import { decisionHistory } from "./planning-checks";
 import { roadmap } from "./reply-fixtures";
 import { scheduleKey } from "./prescription-review";
+import { sharedSeedCatalog } from "./seed-catalog";
 import { applyCommitmentRepair, splitCommitments, type RepairItem } from "./commitment-repair";
 
 const decision: Commitment = { modality: "bike", metric: "supportMinutes", minimum: 60, timing: "weekly",
@@ -12,6 +13,30 @@ const week = "2027-01-18";
 const ride = (minutes: number): DecisionSession => ({ day: "Wed", modality: "bike", minutes });
 
 describe("commitment verification", () => {
+  it("counts distinct training days, not just sessions, and checks full-body coverage within each lift", () => {
+    const rides = [ride(60), ride(25)];
+    expect(sessionCheck({ ...decision, metric: "trainingDays", minimum: 2 }, week, rides, "scheduled").value).toBe(1);
+    const catalog = sharedSeedCatalog();
+    const exercise = (pattern: string) => ({ kind: "movement" as const, slug: catalog.find((move) => move.pattern === pattern)!.slug });
+    const upper: DecisionSession = { day: "Mon", modality: "strength", minutes: 45, parts: [exercise("press"), exercise("pull")] };
+    const lower: DecisionSession = { day: "Thu", modality: "strength", minutes: 45, parts: [exercise("hinge")] };
+    const check: Commitment = { ...decision, modality: "strength", metric: "fullBodySessions", minimum: 2 };
+    expect(sessionCheck(check, week, [upper, lower], "scheduled", catalog).value).toBe(0);
+    const parts = [...upper.parts!, ...lower.parts!];
+    expect(sessionCheck(check, week, [{ ...upper, parts }, { ...lower, parts }], "scheduled", catalog).status).toBe("fulfilled");
+  });
+
+  it("requires an ordered pair for transitions and keeps both bounds of prescribed repetitions", () => {
+    const move: Commitment = { ...decision, modality: "strength", metric: "movement", minimum: 1, slug: "lift", sets: 3, reps: "8–12" };
+    const scheduled = (reps: string) => sessionCheck(move, week, [{ day: "Fri", modality: "strength", minutes: 25,
+      parts: [{ kind: "movement", slug: "lift", sets: 3, reps }] }], "scheduled");
+    expect(scheduled("8-12").status).toBe("fulfilled");
+    expect(scheduled("8-15").status).toBe("compromised");
+    expect(commitments.safeParse([{ ...move, metric: "sequence" }]).success).toBe(false);
+    expect(commitments.safeParse([{ ...move, metric: "sequence", then: "row" }]).success).toBe(true);
+    expect(sessionCheck(move, week, [{ day: "Fri", modality: "strength", minutes: 25, logged: true,
+      exercises: [{ slug: "lift", sets: [{ reps: 10, n: 2 }, { reps: 13 }] }] }], "logged").value).toBe(0);
+  });
   it("binds repairs by reference across phases and rejects omissions, duplicates, new fields and phase edits", () => {
     const invalid: RepairItem[] = [];
     const phases = headOf(roadmap.roadmap).intents.slice(0, 2).map((phase, index) => ({

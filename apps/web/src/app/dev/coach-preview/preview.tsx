@@ -57,14 +57,13 @@ function initial(scenario: Scenario): State {
     ] }] };
     case "paused-review": {
       const notice = replyOutcomeOf(200, { kind: "failed", code: "timeout", assessmentSaved: true }, "").notice!;
-      return { ...base, items: [{ kind: "notice", id: "paused", ...notice, retryJob: "review" }, ...initial("revision").items.slice(1)] };
+      return { ...base, items: [{ kind: "notice", id: "paused", ...notice, retryJob: "review" }, ...initial("long-review").items] };
     }
     case "revision": return { ...base, items: [{ kind: "preview", id: "revision-1", preview: { reviewAgain: true, ...previewViewOf({
       title: "Proposed change", blocked: null, fact: null,
       differences: [4, 11, 18, 25].map((date, i) => ({ weekStart: `2027-01-${String(date).padStart(2, "0")}`,
         lines: i < 3 ? ["Total: 150 → 165 min", "Swimming: 60 → 75 min"] : ["Total: 150 → 140 min", "Swimming: 60 → 50 min"] })),
       lines: [
-        { tone: "ok", text: "Add a second swim from 2027-01-04 and keep Friday’s ride easy." },
         { tone: "ok", text: "4 weeks change, through 2027-01-31." },
         { tone: "warn", text: `2027-01-04: ${decisionWarning({ weekStart: "2027-01-04", status: "compromised", value: 1, basis: "scheduled",
           decision: { modality: "swim", metric: "sessions", minimum: 2, timing: "weekly", why: "Practise turns twice a week.",
@@ -74,11 +73,19 @@ function initial(scenario: Scenario): State {
       ],
       ahead: [4, 11, 18, 25].map((date, i) => ({ weekStart: `2027-01-${String(date).padStart(2, "0")}`, kind: i < 3 ? "build" : "deload",
         total: i < 3 ? 165 : 140, was: 150, minutes: { swim: i < 3 ? 75 : 50, bike: 90 } })),
-    }, "open", coachLabels(null).day) } }, { kind: "notice", id: "assessment", tone: "plain", coach: true, text: "", sections: [
-      { label: "Strengths", text: "You held a steady pace over longer repeats in your last three swims." },
-      { label: "Priorities", text: "Spread the pool work across two days so you can practise turns while fresh." },
-      { label: "Trade-offs", text: "Keep Friday’s ride easy so the second swim fits before the weekend." },
-    ] }] };
+    }, "open", coachLabels(null).day), review: {
+      lead: "Build pool time gradually and keep Friday’s ride easy.",
+      changes: [{ label: "Swimming", amount: "+35 min" }, { label: "Total", amount: "+35 min" }],
+      decisions: ["Summer ride · 9.7.2027: Estimated preparation and fixed training exceed your weekly limit. Revisit your available time, other commitments or the preparation goal."],
+      commitments: [{ label: "Swimming · 2 sessions per week", periods: [
+        { dates: "4.1.2027–24.1.2027", why: "Practise turns while fresh.", expected: "Hold your rhythm after turns.", review: "Compare your final repeats." },
+      ] }],
+      reassess: "After the next swim, compare your breathing and rhythm across repeats.",
+      sections: [
+        { label: "Strengths", text: "You held a steady pace over longer repeats in your last three swims." },
+        { label: "Priorities", text: "Spread the pool work across two days so you can practise turns while fresh." },
+      ],
+    } } }] };
     case "activity": return { ...base, items: [{ kind: "preview", id: "activity-1", preview: {
       title: "Harbour relay", status: "open", blocked: null, ahead: null,
       lines: [{ tone: "ok", text: "Garmin · Today at 10:15 · Run → HYROX · Race" }],

@@ -293,6 +293,25 @@
 
 /* a change the coach proposes */
 .preview { padding: 16px 18px; }
+.preview[data-review] { overflow-wrap: anywhere; }
+.preview[data-review] .actions { flex-wrap: wrap; }
+.preview[data-review] .actions > button { flex: 1 0 auto; }
+.preview[data-review] > .actions { gap: 4px; }
+.preview[data-review] > .actions > button { min-width: 0; padding-inline: 6px; }
+.preview[data-review] > .phaseChanges[open] { padding-bottom: 12px; }
+.reviewLead { font: 600 17px/1.4 var(--cp-font-sans); text-wrap: pretty; margin: 0 0 6px; max-width: 60ch; }
+.reviewTotals { display: flex; flex-wrap: wrap; gap: 12px 30px; margin: 16px 0; }
+.reviewTotals dt { color: var(--cp-text-soft); font-size: 13px; }
+.reviewTotals dd { margin: 3px 0 0; font: 600 16px/1.4 var(--cp-font-sans); font-variant-numeric: tabular-nums; }
+.reviewTotals div:last-child dd { color: var(--cp-accent); }
+.reviewDecision { margin: 14px 0; padding: 12px 14px; background: var(--cp-surface-soft); border-radius: 10px; }
+.reviewDecision h4 { margin: 0; font-size: 14px; }
+.reviewDecision p { margin: 4px 0 0; font-size: 14px; line-height: 1.5; }
+.preview[data-review] > .phaseChanges { margin-top: 0; border-top: 1px solid var(--cp-border); }
+.preview[data-review] > .phaseChanges:first-of-type { margin-top: 14px; }
+.preview[data-review] .phaseChanges summary { padding-block: 11px; }
+.preview[data-review] .commitment summary { color: var(--cp-text); }
+.preview[data-review] .phaseChanges .assessment { padding-top: 12px; margin: 0; }
 .previewTitle {
   margin: 0 0 12px;
   font: 600 15px var(--cp-font-sans);
@@ -404,7 +423,7 @@
   border-radius: 50%;
   background: var(--cp-accent);
   color: var(--cp-accent-fg);
-  animation: pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: pop 0.4s ease-out;
 }
 .preview[data-status="dismissed"] { opacity: 0.5; }
 .preview[data-status="undone"] { opacity: 0.6; }

@@ -186,7 +186,9 @@ function Entry({ item, handlers }: { item: ThreadItem; handlers: ThreadHandlers 
     case "preview":
       return (
         <Row orb={{ state: "idle" }}>
-          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onBuild ? { onBuild: (hours: number | null, weeks?: number) => handlers.onBuild!(item.id, hours, weeks) } : {})} {...(handlers.onRetry ? { onRetry: (revision?: string) => handlers.onRetry!(item.id, revision) } : {})} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} {...(handlers.onAnswerLine ? { onAnswer: handlers.onAnswerLine } : {})} />
+          <ChangePreview preview={item.preview} onApply={() => handlers.onApply?.(item.id)} onNotNow={() => handlers.onNotNow?.(item.id)} {...(handlers.onBuild ? { onBuild: (hours: number | null, weeks?: number) => handlers.onBuild!(item.id, hours, weeks) } : {})} {...(handlers.onRetry ? { onRetry: (revision?: string) => handlers.onRetry!(item.id, revision) } : {})} {...(handlers.onUndo ? { onUndo: () => handlers.onUndo?.(item.id) } : {})} {...(handlers.onAnswerLine ? { onAnswer: handlers.onAnswerLine } : {})}>
+            {item.preview.review?.sections?.length ? <AssessmentSections sections={item.preview.review.sections} /> : null}
+          </ChangePreview>
         </Row>
       );
     case "week":

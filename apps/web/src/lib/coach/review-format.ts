@@ -18,7 +18,7 @@ const basis = choice(BASES);
 const decision = object({
   modality, metric: choice(decisionMetrics), minimum: integer, timing: choice(["weekly", "phaseEnd"]),
   why: text, expected: text, review: text, tradeoff: nullable(text), day: nullable(choice(DAYS)),
-  slug: nullable(text), then: nullable(text), sets: nullable(integer), reps: nullable(integer), restSeconds: nullable(integer),
+  slug: nullable(text), then: nullable(text), sets: nullable(integer), reps: { anyOf: [integer, text, { type: "null" }] }, restSeconds: nullable(integer),
 });
 const dose = object({ peakWeekMinutes: nullable(integer), sessionsPerWeek: nullable(integer), longestSessionMinutes: nullable(integer) });
 const assessment = object({
