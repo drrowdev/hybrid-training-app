@@ -51,13 +51,23 @@ const programme = {
   doses: list(object({ event: text, modality, minimum: dose, recommended: dose, basis, why: text })),
   assumptions: list(text), tradeoffs: list(text),
 };
+// Azure's strict subset does not support maxItems. Fixed nullable slots
+// bound each delivery without repeating the decision schema for every row.
+export const prescriptionSlots = Array.from({ length: 12 }, (_, i) => `item${i + 1}`);
+const prescription = { anyOf: [
+  object({ check: decision, from: text, until: text, slotMinutes: nullable(floor) }),
+  object({ mode: choice(["pause", "optional"]), modality, from: text, until: text, why: text, review: text }),
+  { type: "null" },
+] };
+const page = {
+  prescriptions: object(Object.fromEntries(prescriptionSlots.map((key) => [key, { $ref: "#/$defs/prescription" }]))),
+  more: { type: "boolean" },
+};
 const schemas = {
   assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
   athlete: object(findings),
-  strategy: object({ direction: text, ...advice, prescriptions: list({ anyOf: [
-    object({ check: decision, from: text, until: text, slotMinutes: nullable(floor) }),
-    object({ mode: choice(["pause", "optional"]), modality, from: text, until: text, why: text, review: text }),
-  ] }) }),
+  strategy: object({ direction: text, ...advice, ...page }),
+  strategy_page: object(page),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),
   overlap_repair: object({ omit: list(object({ ref: integer, from: text, until: text })) }),
@@ -67,6 +77,7 @@ const schemas = {
 export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
-  const schema = name === "athlete" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] : { ...schemas[name], $defs: { rationale } };
+  const schema = name === "athlete" || name === "minimum_repair" || name === "overlap_repair" ? schemas[name] :
+    { ...schemas[name], $defs: name === "strategy" || name === "strategy_page" ? { rationale, prescription } : { rationale } };
   return { format: { type: "json_schema", name, strict: true, schema } };
 }

@@ -401,7 +401,7 @@ export async function tellRequest(deps: ReplyDeps, body: unknown, options: { for
       const tier = planTier
         ? { ...coachConfigForReview(deps.env, left), maxOutputTokens: PROPOSAL_OUTPUT_TOKENS }
         : coachConfigForProposal(deps.env, Math.min(APP_CALL_TIMEOUT_MS, left));
-      const format = call.format === "programme_correction" ? "programme" : call.format;
+      const format = call.format === "programme_correction" ? "programme" : call.format === "strategy_page" ? "strategy" : call.format;
       if (format === "athlete" || format === "strategy" || format === "programme") {
         tier.maxOutputTokens = format === "strategy" && resume?.stage?.step === "strategy" && resume.stage.outputLimited
           ? STRATEGY_RESUME_TOKENS : STAGE_TOKENS[format];
