@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isISODate } from "@hta/domain";
 import { addDaysToYmd } from "../dates";
 import type { Revision } from "./accepted-roadmap";
 import type { DoneSession } from "./done-before";
@@ -12,7 +13,8 @@ const words = z.string().trim().min(1);
 const slug = words.regex(/^[a-z0-9][a-z0-9_-]*$/);
 const positive = z.number().int().positive().safe();
 export const decisionModalities = ["strength", "run", "hyrox", "swim", "bike", "mobility"] as const;
-export const decisionMetrics = ["minutes", "sessions", "trainingDays", "fullBodySessions", "supportMinutes", "longestMetres", "movement", "sequence"] as const;
+export const decisionMetrics = ["minutes", "sessions", "trainingDays", "fullBodySessions", "supportMinutes", "longRide", "longestMetres", "movement", "sequence"] as const;
+const calendarDay = z.string().refine(isISODate);
 export const strengthCoverage = [["lower body", ["squat", "hinge"]], ["a press", ["press"]], ["a pull", ["pull"]]] as const;
 const repRange = z.string().regex(/^[1-9]\d*\s*[-–]\s*[1-9]\d*$/).refine((value) => {
   const [min, max] = value.split(/[-–]/).map(Number);
@@ -20,16 +22,24 @@ const repRange = z.string().regex(/^[1-9]\d*\s*[-–]\s*[1-9]\d*$/).refine((valu
 });
 export const decisionFields = z.object({
   modality: z.enum(decisionModalities),
-  metric: z.enum(decisionMetrics),
-  minimum: positive,
+  metric: z.enum([...decisionMetrics, "pause", "optional"]),
+  minimum: z.number().int().nonnegative().safe(),
+  from: calendarDay.optional(), until: calendarDay.optional(), slotMinutes: positive.optional(),
   timing: z.enum(["weekly", "phaseEnd"]),
   why: words, expected: words, review: words,
   tradeoff: words.optional(),
   day: z.enum(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]).optional(),
-  slug: slug.optional(), then: slug.optional(), sets: positive.optional(), reps: z.union([positive, repRange]).optional(), restSeconds: positive.optional(),
+  slug: slug.optional(), then: slug.optional(), sets: positive.optional(), reps: z.union([positive, repRange]).optional(),
+  restSeconds: z.number().int().nonnegative().safe().optional(),
 }).strict();
 export const commitment = decisionFields.superRefine((item, ctx) => {
   const invalid = (field: keyof typeof item) => ctx.addIssue({ code: "custom", path: [field], message: "Inconsistent commitment field." });
+  const omission = item.metric === "pause" || item.metric === "optional";
+  if (omission !== (item.minimum === 0)) invalid("minimum");
+  if (!!item.from !== !!item.until || (item.from && item.until && item.from > item.until)) invalid("until");
+  if (omission && (!item.from || item.day || item.timing !== "weekly")) invalid("from");
+  if (item.slotMinutes && !["sessions", "trainingDays", "fullBodySessions"].includes(item.metric)) invalid("slotMinutes");
+  if (item.metric === "trainingDays" && item.minimum > (item.day ? 1 : 7)) invalid("minimum");
   if (item.metric === "movement" || item.metric === "sequence") {
     if (!item.slug) invalid("slug");
     if (item.metric === "sequence" && !item.then) invalid("then");
@@ -37,13 +47,22 @@ export const commitment = decisionFields.superRefine((item, ctx) => {
   }
   if (item.metric === "fullBodySessions" && item.modality !== "strength") invalid("modality");
   for (const field of ["slug", "then", "sets", "reps", "restSeconds"] as const) if (item[field] !== undefined) invalid(field);
-  if (item.metric === "supportMinutes") {
+  if (item.metric === "supportMinutes" || item.metric === "longRide") {
     if (item.modality !== "bike") invalid("modality");
     if (item.day) invalid("day");
   }
 });
 export const commitments = commitment.array();
 export type Commitment = z.infer<typeof commitment>;
+
+export function dueInWeek(item: Commitment, weekStart: string, phaseEnd: string) {
+  return (!item.from || item.from <= weekStart) && (!item.until || item.until >= weekStart) &&
+    (item.timing === "weekly" || (item.until ?? phaseEnd) <= addDaysToYmd(weekStart, 6));
+}
+
+export function pausedIn(phase: PhaseIntent, modality: Modality, weekStart: string) {
+  return phase.commitments?.some((item) => item.metric === "pause" && item.modality === modality && dueInWeek(item, weekStart, phase.until)) ?? false;
+}
 
 const advice = z.object({ action: z.enum(["continue", "progress", "adjust", "stop", "unknown"]), reason: words });
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -95,23 +114,30 @@ export function readDecisionReviews(value: unknown, history: unknown, includeUnk
   });
 }
 
-export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. fullBodySessions is strength only: lower body, press and pull each session. For frequency use trainingDays (distinct days) or sessions. supportMinutes is bike only, excludes the longest ride and has no day. Other metrics may specify day (Mon..Sun). ONLY movement and sequence use slug (required), sets, reps (positive integer or range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence). Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
+export const CHECK_GUIDANCE = `Use {modality,metric:${decisionMetrics.join("|")},minimum:positive integer,timing:"weekly"|"phaseEnd",why,expected,review}. fullBodySessions is strength only: lower body, press and pull each session. For frequency use trainingDays (distinct days, at most seven, one with a fixed day) or sessions. longRide and supportMinutes are cycling only without day; supportMinutes excludes the longest ride. Other metrics may specify day (Mon..Sun). ONLY movement and sequence use slug (required), sets, reps (positive integer or ascending range like "6-8"), restSeconds and then (immediately following exercise or interval slug, required for sequence). Count matching sessions. Never invent a dose. In why connect a dated observation or explicit assumption to the decision. In expected name the intended benefit. In review give timing, comparable evidence and a measurable trigger against a named baseline. Include tradeoff only for a deliberate compromise. Preserve prior decisions unless deliberately replacing them. Keep distant strategy in objectives, not exact weekly promises.`;
+export const DECISION_GUIDANCE = `For each substantive training recommendation put a check in the affected phase's commitments array. ${CHECK_GUIDANCE}`;
 
 export function decisionsFor(phases: readonly PhaseIntent[], weekStart: string) {
   const phase = phases.find((entry) => entry.from <= weekStart && weekStart <= entry.until);
-  return phase?.commitments?.filter((item) => item.timing === "weekly" || phase.until <= addDaysToYmd(weekStart, 6)) ?? [];
+  return phase?.commitments?.filter((item) => dueInWeek(item, weekStart, phase.until)) ?? [];
 }
 
 export function missingDecisions(previous: readonly PhaseIntent[], next: readonly PhaseIntent[]) {
   return previous.flatMap((phase) => (phase.commitments ?? []).filter((item) => {
-    const overlaps = next.filter((other) => other.from <= phase.until && other.until >= phase.from &&
-      (item.timing === "weekly" || other.until >= phase.until));
+    const from = item.from && item.from > phase.from ? item.from : phase.from;
+    const until = item.until && item.until < phase.until ? item.until : phase.until;
+    if (until < from) return false;
+    const overlaps = next.filter((other) => other.from <= until && other.until >= from &&
+      (item.timing === "weekly" || other.until >= until));
     return !overlaps.length || overlaps.some((candidate) => !candidate.commitments?.some((other) =>
       other.modality === item.modality && other.metric === item.metric &&
+      (!other.from || other.from <= (candidate.from > from ? candidate.from : from)) &&
+      (!other.until || other.until >= (candidate.until < until ? candidate.until : until)) &&
+      (other.slotMinutes ?? 0) >= (item.slotMinutes ?? 0) &&
       other.slug === item.slug && other.then === item.then && other.day === item.day && other.minimum >= item.minimum &&
       (other.sets ?? 0) >= (item.sets ?? 0) && (!item.reps || matchesReps(other.reps, item.reps, false)) &&
-      (!item.restSeconds || other.restSeconds === item.restSeconds) &&
-      (other.timing === "weekly" || (item.timing === "phaseEnd" && candidate.until === phase.until))));
+      (item.restSeconds === undefined || other.restSeconds === item.restSeconds) &&
+      (other.timing === "weekly" || (item.timing === "phaseEnd" && (other.until ?? candidate.until) === until))));
   }));
 }
 
@@ -121,7 +147,8 @@ export type DecisionSession = { day: Day; modality: Modality; minutes: number; m
   parts?: LayoutSession["parts"]; exercises?: NonNullable<DoneSession["detail"]>["exercises"]; logged?: boolean };
 
 function result(decision: Commitment, weekStart: string, value: number | null, basis: DecisionCheck["basis"]): DecisionCheck {
-  const status = value === null ? "unknown" : value >= decision.minimum ? "fulfilled"
+  const status = value === null || decision.metric === "optional" ? "unknown" :
+    decision.metric === "pause" ? value === 0 ? "fulfilled" : "compromised" : value >= decision.minimum ? "fulfilled"
     : decision.tradeoff || !value ? "compromised" : "partial";
   return { decision, weekStart, value, basis, status };
 }
@@ -132,8 +159,11 @@ function budgetCheck(decision: Commitment, week: Pick<Revision["skeleton"]["week
   const minutes = week.minutes[decision.modality];
   let value: number | null = null;
   if (!minutes) value = 0;
+  else if (decision.metric === "pause") value = minutes;
+  else if (decision.metric === "longRide") value = week.longRide ?? (minutes < decision.minimum ? minutes : null);
+  else if (decision.slotMinutes && minutes < decision.minimum * decision.slotMinutes) value = Math.floor(minutes / decision.slotMinutes);
   else if (decision.metric === "minutes" && !decision.day) value = minutes;
-  else if (decision.metric === "supportMinutes" && week.longRide) value = minutes - week.longRide;
+  else if (decision.metric === "supportMinutes" && week.longRide !== undefined) value = minutes - week.longRide;
   else if (decision.metric === "longestMetres" && decision.modality === "swim" && !decision.day) value = swim;
   return result(decision, week.weekStart, value, "calculated");
 }
@@ -162,7 +192,7 @@ function matchesReps(actual: Commitment["reps"], wanted: NonNullable<Commitment[
 function hasMovement(session: DecisionSession, decision: Commitment): boolean | null {
   if (session.logged) {
     // Logged sets are grouped by movement. They don't prove order or rest.
-    if (!session.exercises?.length || decision.then || decision.restSeconds) return null;
+    if (!session.exercises?.length || decision.then || decision.restSeconds !== undefined) return null;
     const exercise = session.exercises.find((entry) => entry.slug === decision.slug);
     if (!exercise) return false;
     return exercise.sets.reduce((n, set) => n + (decision.reps && !matchesReps(set.reps, decision.reps, true) ? 0 : set.n ?? 1), 0) >= (decision.sets ?? 1);
@@ -175,7 +205,7 @@ function hasMovement(session: DecisionSession, decision: Commitment): boolean | 
     if (decision.then && (parts[i + 1]?.slug !== decision.then || parts[i + 1]?.role === "warmup")) return false;
     if (decision.sets && (lower(part.sets) ?? 0) < decision.sets) return false;
     if (decision.reps && !matchesReps(part.reps, decision.reps, false)) return false;
-    return !decision.restSeconds || part.restSeconds === decision.restSeconds;
+    return decision.restSeconds === undefined || part.restSeconds === decision.restSeconds;
   });
 }
 
@@ -190,10 +220,14 @@ function fullBody(session: DecisionSession, catalog: readonly CatalogMovement[])
 }
 
 export function sessionCheck(decision: Commitment, weekStart: string, sessions: readonly DecisionSession[], basis: "scheduled" | "logged" | "mixed", catalog: readonly CatalogMovement[] = []) {
-  const mine = sessions.filter((session) => session.modality === decision.modality && (!decision.day || session.day === decision.day));
+  const mine = sessions.filter((session) => session.modality === decision.modality && (!decision.day || session.day === decision.day) &&
+    (!decision.slotMinutes || session.logged || session.minutes >= decision.slotMinutes));
   const total = mine.reduce((sum, session) => sum + session.minutes, 0);
   let value: number | null;
   switch (decision.metric) {
+    case "pause": value = mine.length; break;
+    case "optional": value = null; break;
+    case "longRide": value = Math.max(0, ...mine.map((session) => session.minutes)); break;
     case "minutes": value = total; break;
     case "sessions": value = mine.length; break;
     case "trainingDays": value = new Set(mine.map((entry) => entry.day)).size; break;
@@ -239,11 +273,16 @@ export function shortfall(check: DecisionCheck) {
 }
 
 export function decisionWarning({ decision, value, basis }: DecisionCheck) {
+  if (decision.metric === "pause" || decision.metric === "optional") {
+    return `${sportLabel(decision.modality)}: ${decision.why} ${decision.metric === "pause" && value ? "Work conflicts with the pause. " : ""}${decision.review}`;
+  }
   const sessions = decision.minimum === 1 ? "session" : "sessions";
   const unit = { minutes: "min", sessions, trainingDays: decision.minimum === 1 ? "day" : "days", fullBodySessions: `full-body ${sessions}`,
-    longestMetres: "m", supportMinutes: "min outside the longest ride", movement: `matching ${sessions}`, sequence: `matching ${sessions}` }[decision.metric];
+    longestMetres: "m", longRide: "min on the longest ride", supportMinutes: "min outside the longest ride", movement: `matching ${sessions}`, sequence: `matching ${sessions}` }[decision.metric];
   const source = { calculated: "Planned", mixed: "Completed and scheduled", scheduled: "Scheduled", logged: "Logged" }[basis];
-  const amount = value === null ? "Not enough workout detail to verify this." : `${source}: ${value} of ${decision.minimum} ${unit}.`;
+  const amount = value === null ? "Not enough workout detail to verify this." : decision.slotMinutes && basis === "calculated"
+    ? `The week fits at most ${value} of ${decision.minimum} ${unit} at an estimated ${decision.slotMinutes} min each.`
+    : `${source}: ${value} of ${decision.minimum} ${unit}.`;
   return `${sportLabel(decision.modality)}: ${decision.why} ${amount} ${decision.tradeoff ? `${decision.tradeoff} ` : ""}${decision.review}`;
 }
 

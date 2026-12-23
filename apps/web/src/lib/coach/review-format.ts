@@ -21,13 +21,14 @@ const rationale = object({ why: text, expected: text, review: text, tradeoff: nu
 const floor = { ...integer, description: "Positive whole number, at least 1. For no minimum omit the commitment, not a zero." };
 const common = { minimum: floor, timing: choice(["weekly", "phaseEnd"]), rationale: { $ref: "#/$defs/rationale" } };
 const day = nullable(choice(DAYS));
-const exercise = { modality, day, sets: nullable(integer), reps: { anyOf: [integer, text, { type: "null" }] }, restSeconds: nullable(integer) };
+const exercise = { modality, day, sets: nullable(floor), reps: { anyOf: [floor, { ...text, description: "Ascending whole-number range, e.g. 6-8" }, { type: "null" }] },
+  restSeconds: nullable({ ...integer, description: "Non-negative seconds; 0 means immediate, null means unspecified." }) };
 // Distinct leading keys disambiguate strict anyOf branches. Omit inapplicable
 // fields entirely: a weekly frequency cannot carry a rest prescription.
 const decision = { anyOf: [
   object({ metric: choice(["minutes", "sessions", "trainingDays", "longestMetres"]), modality, day, ...common }),
   object({ day, metric: choice(["fullBodySessions"]), modality: choice(["strength"]), ...common }),
-  object({ modality: choice(["bike"]), metric: choice(["supportMinutes"]), ...common }),
+  object({ modality: choice(["bike"]), metric: choice(["supportMinutes", "longRide"]), ...common }),
   object({ slug: text, metric: choice(["movement"]), then: nullable(text), ...exercise, ...common }),
   object({ then: text, metric: choice(["sequence"]), slug: text, ...exercise, ...common }),
 ] };
@@ -53,7 +54,10 @@ const programme = {
 const schemas = {
   assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
   athlete: object(findings),
-  strategy: object({ direction: text, ...advice }),
+  strategy: object({ direction: text, ...advice, prescriptions: list({ anyOf: [
+    object({ check: decision, from: text, until: text, slotMinutes: nullable(floor) }),
+    object({ mode: choice(["pause", "optional"]), modality, from: text, until: text, why: text, review: text }),
+  ] }) }),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),
   minimum_repair: object({ repairs: list(object({ ref: text, minimum: nullable(floor) })) }),
@@ -62,6 +66,6 @@ const schemas = {
 export type ReviewFormat = keyof typeof schemas;
 
 export function reviewFormat(name: ReviewFormat) {
-  const schema = name === "athlete" || name === "strategy" || name === "minimum_repair" ? schemas[name] : { ...schemas[name], $defs: { rationale } };
+  const schema = name === "athlete" || name === "minimum_repair" ? schemas[name] : { ...schemas[name], $defs: { rationale } };
   return { format: { type: "json_schema", name, strict: true, schema } };
 }

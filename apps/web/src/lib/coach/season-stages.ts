@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { athleteFindings, readAssessment, seasonStrategy, STRATEGY_GUIDANCE, type AssessmentRequest } from "./assessment";
 import { EXERCISE_AUTHORITY_RULE } from "./coach-prompts";
+import { CHECK_GUIDANCE } from "./coach-decisions";
+import { strategyErrors } from "./prescriptions";
 import { figurePrompt, renderer } from "./figure";
 import { RESPONSE_GUIDANCE } from "./modality-progress";
 import { prepareModelPayload, type ModelInput, type OutboundConsent, type SpecialistBrief } from "./outbound";
@@ -15,7 +17,7 @@ type Strategy = z.infer<typeof seasonStrategy>;
 type Assessed = { digest: string; findings: Findings };
 export type SeasonStage =
   | { step: "athlete" }
-  | (Assessed & { step: "strategy" })
+  | (Assessed & { step: "strategy"; retry?: string[] })
   | (Assessed & { step: "programme"; strategy: Strategy })
   | (Assessed & { step: "validation"; strategy: Strategy; draft: CommitmentDraft });
 
@@ -31,7 +33,7 @@ function json(text: string): unknown {
 const programmeReply = z.object({
   id: z.string(), phases: z.array(z.unknown()), doses: z.array(z.unknown()),
   assumptions: z.array(z.string()), tradeoffs: z.array(z.string()),
-  assessment: seasonStrategy.omit({ direction: true }).optional(),
+  assessment: seasonStrategy.omit({ direction: true, prescriptions: true }).optional(),
 }).strict();
 
 type StepResult =
@@ -43,6 +45,8 @@ type StepResult =
 export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validation" }>, input: {
   base: ModelInput; consent: OutboundConsent; evidence: SpecialistBrief; digest: string; ask: Ask;
   request: AssessmentRequest; correction?: string; task: string;
+  weeks: readonly string[]; end: string; external: readonly string[];
+  returns: readonly { modality: string; weekStart: string }[];
 }): Promise<StepResult> {
   const { base, consent, evidence, digest, ask, request, correction } = input;
   const training = evidence.training && typeof evidence.training === "object" ? evidence.training : {};
@@ -67,16 +71,31 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
   }
   const { findings } = stage;
   if (stage.step === "strategy") {
-    const prepared = prepare({ ...training, athleteFindings: findings });
+    const prepared = prepare({ ...training, athleteFindings: findings, invalidFields: stage.retry,
+      returnWeeks: input.returns.map(({ modality, weekStart }) => ({ modality, weekStart })) });
     const result = await ask({ day, prepared, stage: "strategy", format: "strategy",
-      system: [...shared, STRATEGY_GUIDANCE, figurePrompt("recommendation, rationale, reassess and returnReasons")].join("\n"),
-      task: "Decide the season strategy using athleteFindings alongside the source evidence. Return direction (a compact handoff naming affected whole phase ranges, priorities, progression, tradeoffs and what stays), decision, recommendation, rationale, reassess, question, raceActions and returnReasons only. Do not write phases or repeat the findings. Choose keep if no material change is warranted, ask only for a missing athlete fact, revise only if assessment.propose permits it. Respect externally managed sports. Use null for no question." });
+      system: [...shared, STRATEGY_GUIDANCE, CHECK_GUIDANCE, figurePrompt("recommendation, rationale, reassess and returnReasons")].join("\n"),
+      task: `Decide the season strategy. Return direction, decision, recommendation, rationale, reassess, question, raceActions, returnReasons and prescriptions. Choose keep if no material change is warranted, ask only for a missing athlete fact, revise only if assessment.propose permits it. Use null for no question. For keep or ask return prescriptions:[].
+For revise encode each concrete promise in prescriptions, not just in prose. Give from (Monday), until (Sunday or final event), check (group why, expected, review and tradeoff in rationale), and slotMinutes (time per session including rests with its basis in why, required for strength sessions, fullBodySessions and strength trainingDays; null for non-frequency metrics). Use fullBodySessions for complete lifting sessions, longestMetres for pool workout totals only with day null, longRide for the longest bike session and supportMinutes for time outside it. Separate weekly from phaseEnd promises. Give each returnWeeks sport a check due in that exact week, including strength work rather than minutes alone. Use a dated pause for no training or optional for no minimum: {mode,modality,from,until,why,review}. Never prescribe an external sport. Do not duplicate checks or write phases. No figure placeholders in prescriptions. Correct any invalidFields listed from the previous attempt.` });
     const parsed = seasonStrategy.strict().safeParse(json(result.text));
-    if (!parsed.success || (!request.propose && parsed.data.decision === "revise")) return failed(result.costUsd);
+    const retry = (errors: string[]): StepResult => {
+      console.warn(JSON.stringify({ event: "coach_strategy_validation", errors, retry: !stage.retry }));
+      return stage.retry ? failed(result.costUsd) :
+        { status: "advance", costUsd: result.costUsd, stage: { ...stage, retry: errors } };
+    };
+    if (!parsed.success) {
+      const errors = parsed.error.issues.slice(0, 8).map(({ path, code }) => `${path.join(".") || "strategy"}:${code}`);
+      return retry(errors);
+    }
+    if (!request.propose && parsed.data.decision === "revise") return failed(result.costUsd);
     const strategy = parsed.data;
+    const errors = strategyErrors(strategy.prescriptions, input.weeks, input.end, input.external, strategy.decision === "revise" ? input.returns : []);
+    if ((strategy.decision === "revise") !== (strategy.prescriptions.length > 0) || errors.length) {
+      return retry(errors.length ? errors : ["decision"]);
+    }
     const check = renderer(prepared.payload.brief);
     const advice = readAssessment({ ...findings, ...strategy }, check.render);
-    if (!advice.report || check.errors.length) return failed(result.costUsd);
+    if (!advice.report || check.errors.length) return retry([advice.issue ?? "evidence"]);
     if (strategy.decision !== "revise") {
       return { status: "advance", costUsd: result.costUsd, stage: { step: "validation", digest, findings, strategy,
         draft: { assessment: advice.report, candidate: { id: "review", phases: [], evidence: check.evidence }, invalid: [] } } };
@@ -84,15 +103,15 @@ export async function advanceSeason(stage: Exclude<SeasonStage, { step: "validat
     return { status: "advance", costUsd: result.costUsd, stage: { step: "programme", digest, findings, strategy } };
   }
   const prepared = prepare({ ...training, athleteFindings: findings, seasonStrategy: stage.strategy });
-  const output = correction ? "Include assessment with corrected decision, advice, question, raceActions and returnReasons. For keep or ask return no phases."
+  const output = correction ? "Include assessment with corrected decision, advice, question, raceActions and returnReasons. For keep or ask return no phases. Resolve shortfalls by changing actual weeks. For an unavoidable compromise repeat the exact check in the affected phase with a tradeoff and revise the recommendation to describe what fits."
     : "Return the roadmap only. Implement the stated recommendation and raceActions; do not repeat the assessment.";
   const result = await ask({ day, prepared, stage: correction ? "correction" : "programme", format: correction ? "programme_correction" : "programme",
     system: [ROADMAP_SYSTEM, correction && STRATEGY_GUIDANCE, correction].filter(Boolean).join("\n"),
-    task: `${input.task} Translate seasonStrategy into the affected whole phases only. ${output} Group each commitment's why, expected, review and tradeoff in rationale. Keep objectives and each field to one short clause. Omit unchanged phases and guides. Never treat earlier model output as athlete evidence.` });
+    task: `${input.task} Translate seasonStrategy into the affected whole phases only. ${output} The application carries seasonStrategy.prescriptions directly into every applicable week. Cover those dates. Do not repeat these checks; commitments is for additional promises only. Group each commitment's why, expected, review and tradeoff in rationale. Split phases where needed: check the first interpolated week as well as the last. A pause requires zero work for its dates; optional has no floor. Null targets inherit, zero is a phase-end target. Keep objectives and each field to one short clause. Omit unchanged phases and guides. Never treat earlier model output as athlete evidence.` });
   const parsed = programmeReply.safeParse(json(result.text));
   if (!parsed.success || !!correction !== !!parsed.data.assessment) return failed(result.costUsd);
   const combined = { ...parsed.data, assessment: { ...findings, ...(parsed.data.assessment ?? stage.strategy) } };
-  const read = parseCandidateReply(JSON.stringify(combined), prepared.payload.brief, request);
+  const read = parseCandidateReply(JSON.stringify(combined), prepared.payload.brief, request, stage.strategy.prescriptions?.length > 0);
   const draft = "errors" in read ? read.draft : read.assessment ? { candidate: read.candidate, assessment: read.assessment, invalid: [] } : undefined;
   if (!draft || !phasesOf(draft.candidate.phases)) return failed(result.costUsd);
   return { status: "advance", costUsd: result.costUsd, stage: { ...stage, step: "validation", draft } };

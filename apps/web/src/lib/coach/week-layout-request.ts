@@ -343,7 +343,8 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const checks = decisions.map((item) => sessionCheck(item, weekStart, actual, doneSoFar.length ? "mixed" : "scheduled", catalog));
     const missed = checks.flatMap((check, index) => shortfall(check) && !check.decision.tradeoff &&
       !(check.decision.modality === "swim" && swimmingForLayout) && !externalPrograms.some((p) => p.modality === check.decision.modality)
-      ? [`Decision ${index + 1} in week.decisions: ${check.value} of ${check.decision.minimum} (${check.decision.metric})`] : []);
+      ? [check.decision.metric === "pause" ? `Decision ${index + 1}: leave out ${check.decision.modality} this week. Preserve completed and fixed sessions.` :
+        `Decision ${index + 1} in week.decisions: ${check.value} of ${check.decision.minimum} (${check.decision.metric})`] : []);
     const fit = checkLifting ? strengthFit(Object.values(checked.layout.days).flat(), remaining.strength ?? 0, catalog) : null;
     if ((postRace || checkLifting) && !externalPrograms.some((program) => program.modality === "strength") && today <= weekStart &&
       week.minutes.strength && !week.race && (week.kind === "return" || week.kind === "build")) {
@@ -389,6 +390,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
             (!judged.fit || judged.fit.status === "unknown" || (corrected.fit && corrected.fit.status !== "unknown" && corrected.fit.excess <= judged.fit.excess)) &&
             judged.checks.every((item, index) => {
               const replacement = corrected.checks[index];
+              if (item.decision.metric === "pause") return replacement && (item.value !== 0 || replacement.value === 0);
               return replacement && (item.value === null || (replacement.value !== null &&
                 replacement.value >= Math.min(item.value, item.decision.minimum)));
             }))) judged = corrected;
@@ -425,7 +427,7 @@ export async function weekLayoutRequest(deps: WeekRequestDeps): Promise<NoteRequ
     const block = underWay ?? (newBlock.length > 0 ? readBlock(draft.block, checked.layout, newBlock) : null);
     const warnings = swimsMissing && ((week.minutes.swim ?? 0) > 0 || Object.values(draft.days).some((sessions) => sessions.some((session) => session.modality === "swim")))
       ? [...checked.warnings, "Swims aren't scheduled."] : checked.warnings;
-    warnings.push(...judged.checks.filter((check) => check.status !== "fulfilled").map(decisionWarning));
+    warnings.push(...judged.checks.filter((check) => check.status !== "fulfilled" && check.decision.metric !== "optional").map(decisionWarning));
     if (judged.fit?.status === "short" && judged.fit.required > judged.fit.available) {
       warnings.push(`Strength work and rests need about ${judged.fit.required} min. The plan has ${judged.fit.available} min left for strength this week.`);
     } else if (judged.fit?.status === "short" && !judged.fit.repair) {

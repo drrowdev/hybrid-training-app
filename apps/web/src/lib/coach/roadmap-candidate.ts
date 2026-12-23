@@ -1,5 +1,5 @@
-import { addDaysISO } from "@hta/domain";
-import { commitments, type Commitment } from "./coach-decisions";
+import { addDaysISO, isISODate } from "@hta/domain";
+import { commitments, pausedIn, type Commitment } from "./coach-decisions";
 import { eventIdOf, racedEvents, type TrainingEvent } from "./events";
 import type { FocusFacts, FocusUntil } from "./focus";
 import { stanceCeiling } from "./focus-skeleton";
@@ -106,8 +106,7 @@ export type RoadmapFacts = {
 /** `of` says the entry is the week's longest ride rather than its minutes. */
 export type Reconciliation = { weekStart: string; modality: keyof ModalityMinutes; proposed: number; used: number; of?: "long ride"; because: "ramp" | "weekly time" | "held" | "session limit" | "riding share" | "easier" | "your focus" | "accepted plan" };
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+const isDate = (value: unknown): value is string => typeof value === "string" && isISODate(value);
 const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 export const PLAN_STEP_MINUTES = 5;
 const round5 = (value: number) => Math.round(value / PLAN_STEP_MINUTES) * PLAN_STEP_MINUTES;
@@ -118,6 +117,8 @@ const filled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fr
 const settled = (minutes: Partial<ModalityMinutes>): ModalityMinutes => Object.fromEntries(MODALITIES.map((key) => [key, Math.floor(Math.max(0, minutes[key] ?? 0) / 5) * 5])) as ModalityMinutes;
 const MAX_TARGET_MINUTES = 3000;
 const MAX_SWIM_SESSION_METRES = 50_000;
+const pauses = (phase: PhaseIntent) => JSON.stringify((phase.commitments ?? [])
+  .filter((item) => item.metric === "pause").map((item) => [item.modality, item.from, item.until]));
 
 /** Whether the Coach owns swim planning for this season and has enough signal to plan workout-distance progression. */
 export function hasSwimProgression(facts: RoadmapFacts): boolean {
@@ -149,7 +150,7 @@ export function longestSwimByWeek(
     const start = previous ?? end;
     phaseWeeks.forEach((week, index) => {
       const interpolated = start + ((end - start) * (index + 1)) / phaseWeeks.length;
-      targets.set(week.weekStart, toLength(interpolated));
+      targets.set(week.weekStart, pausedIn(phase, "swim", week.weekStart) ? 0 : toLength(interpolated));
     });
     previous = end;
   }
@@ -302,6 +303,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
     const previous = revision?.phases.find((entry) => entry.from === phase.from && entry.until === phase.until && entry.role === phase.role);
     // Wording and swim distance edits do not change the accepted minutes.
     const keep = previous && previous.longRide === phase.longRide &&
+      pauses(previous) === pauses(phase) &&
       MODALITIES.every((key) => external.has(key) || (previous.targets[key] === phase.targets[key]
         && !!previous.protect?.includes(key) === !!phase.protect?.includes(key)));
     const inPhase = Array.from({ length: weekCount }, (_, index) => addDaysISO(facts.start, index * 7)).filter((weekStart) => phase.from <= weekStart && weekStart <= phase.until);
@@ -324,7 +326,7 @@ export function reconcileCandidate(candidate: RoadmapCandidate, facts: RoadmapFa
       const proposed = zero();
       for (const key of MODALITIES) {
         const stepped = round5(from[key] + ((target[key] - from[key]) * (step + 1)) / inPhase.length);
-        proposed[key] = external.has(key) && original ? original.minutes[key] : stepped;
+        proposed[key] = external.has(key) ? original?.minutes[key] ?? stepped : pausedIn(phase, key, weekStart) ? 0 : stepped;
         const ceiling = ceilingOf(key, weekStart);
         if (ceiling !== undefined && proposed[key] > ceiling) { note(key, proposed[key], ceiling, "your focus"); proposed[key] = ceiling; }
         const kept = accepted?.get(weekStart)?.minutes[key];

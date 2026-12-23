@@ -7208,3 +7208,11 @@ Queued season reviews assess the athlete, choose a strategy, generate changed ph
 ## [2026-12-22] fix | Keep valid training decisions immutable during minimum repair
 
 When only minima failed, request only reference and minimum. A confirmed zero with no required work remains a visible trade-off rather than an always-fulfilled check. Never create a positive floor by rounding, accept an empty set of checks or let a repair rewrite the metric. After two rejected repairs stop offering the same paid retry; transport failures do not count (DC-K4).
+
+## [2026-12-22] audit | Season review contracts and prescription delivery
+
+Traced the seven strict outputs through parsing, private checkpoints, calendar reconciliation, approval and layout (DC-K4, DC-P4). The provider can close object shapes and constrain enums, not guarantee calendar validity, positive doses, supported evidence or consistency across calls. Athlete findings resolve only supplied figure keys. Ask/keep are not programme changes. A revision used to pass with a check for just one sport; duplicate checks could disguise missing coverage. The first field repair also consumed the chance to correct the calculated weeks. A phase endpoint is not a first-week promise, and a time budget is not a completed session.
+
+Bind dated strategy prescriptions to the applicable phases, including across splits. Check weekly work where due, endpoint commitments only in the ending week, and explicit commitments beyond the detailed window. Review calculated shortfalls after field repair; do not publish contradictory dated promises as fulfilled. Deliberate compromises remain visible, and existing workouts remain distinct from proposed changes. Strength slots estimate scheduling room only; verify the work in the layout and log. Separate the longest ride from other riding. A zero-second transition is explicit, not an omitted rest.
+
+Recovery is a phase purpose, not a blanket cessation. Null minute targets inherit; zero is the numeric endpoint. A dated pause omits coach-owned work for that interval, subject to held work and external ownership. Optional work has no floor and earns no automatic success. Missing logs remain unknown. New season reviews distinguish these in the strategy output; older accepted plans retain their existing semantics. No stored programme or athlete data is rewritten.

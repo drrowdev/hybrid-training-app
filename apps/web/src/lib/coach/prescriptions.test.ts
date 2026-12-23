@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { headOf } from "./accepted-roadmap";
+import { decisionsFor, phaseChecks, sessionCheck } from "./coach-decisions";
+import { bindPrescriptions, prescriptions, strategyErrors } from "./prescriptions";
+import { prescriptionReview, scheduleKey } from "./prescription-review";
+import { longestSwimByWeek, reconcileCandidate } from "./roadmap-candidate";
+import { roadmap } from "./reply-fixtures";
+
+const original = headOf(roadmap.roadmap);
+const weeks = original.skeleton.weeks.map((week) => week.weekStart);
+const from = weeks[0]!;
+const until = original.intents[0]!.until;
+const end = original.intents.at(-1)!.until;
+const rationale = { why: "Keep the familiar sets.", expected: "Hold load.", review: "Compare effort.", tradeoff: null };
+const lift = { from, until, slotMinutes: 45, check: { metric: "fullBodySessions", modality: "strength",
+  minimum: 2, timing: "weekly", day: null, rationale } };
+const swim = { from, until, slotMinutes: null, check: { ...lift.check, metric: "longestMetres", modality: "swim", minimum: 1800 } };
+const pause = { from, until: "2027-01-24", modality: "swim", mode: "pause", why: "Pool closed.", review: "Resume when it opens." };
+
+describe("strategy through prescription and delivery", () => {
+  it("DC-K4: a cycling-only handoff cannot stand for a return to lifting and swimming", () => {
+    const bike = { ...swim, check: { ...swim.check, modality: "bike", metric: "supportMinutes", minimum: 25 } };
+    const returns = ["swim", "strength"].map((modality) => ({ modality, weekStart: from }));
+    const check = (items: object[]) => strategyErrors(prescriptions.parse(items), weeks, end, [], returns);
+    expect(check([bike])).toEqual(["return:swim", "return:strength"]);
+    expect(check([bike, lift, swim])).toEqual([]);
+    expect(check([lift, { ...swim, from: weeks[1] }])).toEqual(["return:swim"]);
+    expect(check([lift, swim, pause])).toContain("overlap");
+    expect(check([lift, swim, swim])).toContain("overlap");
+    expect(check([{ ...lift, slotMinutes: null }, swim])).toContain("slot");
+    expect(check([lift, { ...swim, until: "2027-01-29" }])).toContain("dates");
+    expect(strategyErrors(prescriptions.parse([bike]), weeks, end, ["bike"])).toContain("external");
+    expect(prescriptions.safeParse([{ ...lift, check: { ...lift.check, minimum: 0 } }]).success).toBe(false);
+  });
+
+  it("DC-K4: a pause takes effect immediately, expires, and is not the same as optional work or a recovery label", () => {
+    const make = (mode: string) => {
+      const checks = prescriptions.parse([{ ...pause, mode }]);
+      const phases = bindPrescriptions(original.intents, checks);
+      phases[0] = { ...phases[0]!, role: "recovery" };
+      const { skeleton } = reconcileCandidate({ id: "test", phases }, original.facts);
+      return { ...original, intents: phases, skeleton };
+    };
+    const off = make("pause"), optional = make("optional");
+    expect(off.skeleton.weeks[0]!.minutes.swim).toBe(0);
+    expect(off.skeleton.weeks[1]!.minutes.swim).toBeGreaterThan(0);
+    expect(optional.skeleton.weeks[0]!.minutes.swim).toBeGreaterThan(0);
+    expect(longestSwimByWeek(off.intents, off.skeleton.weeks).get(from)).toBe(0);
+    expect(decisionsFor(off.intents, weeks[1]!)).toEqual([]);
+    expect(scheduleKey(off)).not.toBe(scheduleKey(optional));
+    const scheduled = [{ day: "Wed" as const, minutes: 20, modality: "swim" as const }];
+    const check = (head: typeof off) => decisionsFor(head.intents, from)[0]!;
+    expect(sessionCheck(check(off), from, scheduled, "scheduled").status).toBe("compromised");
+    expect(sessionCheck(check(off), from, [], "scheduled").status).toBe("fulfilled");
+    expect(sessionCheck(check(off), from, [], "logged").status).toBe("unknown");
+    expect(sessionCheck(check(optional), from, [], "scheduled").status).toBe("unknown");
+    expect(prescriptionReview(original, off)?.removed.some((item) => item.modality === "swim")).not.toBe(true);
+  });
+
+  it("checks actual weekly room and swim distance, not the endpoint, and never calls time alone a full-body workout", () => {
+    const head = { ...original, intents: bindPrescriptions(original.intents, prescriptions.parse([lift, swim])) };
+    const week = original.skeleton.weeks[0]!;
+    const checks = (minutes: number) => phaseChecks(head, { ...week, minutes: { ...week.minutes, strength: minutes } }, 1200);
+    expect(checks(45)).toMatchObject([{ value: 1, status: "partial" }, { value: 1200, status: "partial" }]);
+    expect(checks(90)[0]?.status).toBe("unknown");
+    const milestone = prescriptions.parse([{ ...swim, check: { ...swim.check, timing: "phaseEnd" } }]);
+    expect(decisionsFor(bindPrescriptions(original.intents, milestone), from)).toEqual([]);
+    expect(decisionsFor(bindPrescriptions(original.intents, milestone), weeks[2]!)).toHaveLength(1);
+  });
+
+  it("distinguishes immediate transitions from an unspecified rest and accepts digit-only rep counts", () => {
+    const [check] = prescriptions.parse([{ from, until, slotMinutes: null, check: {
+      metric: "sequence", modality: "hyrox", slug: "carry", then: "row", reps: "5", restSeconds: 0,
+      minimum: 1, timing: "weekly", rationale,
+    } }]);
+    expect(check).toMatchObject({ reps: 5, restSeconds: 0 });
+    const scheduled = (restSeconds?: number) => sessionCheck(check!, from, [{ day: "Tue", modality: "hyrox", minutes: 30,
+      parts: [{ kind: "movement", slug: "carry", reps: 5, restSeconds }, { kind: "movement", slug: "row" }] }], "scheduled");
+    expect(scheduled(0).status).toBe("fulfilled");
+    expect(scheduled(30).status).toBe("compromised");
+    expect(scheduled().status).not.toBe("fulfilled");
+  });
+
+  it("held out: a dated ride requirement remains due through split phases beyond the detail window", () => {
+    const target = { ...swim, from: weeks[4], until: end, check: { ...swim.check, metric: "longRide", modality: "bike", minimum: 120 } };
+    const head = structuredClone(original);
+    head.intents = bindPrescriptions(head.intents, prescriptions.parse([target]));
+    expect(decisionsFor(head.intents, weeks[3]!)).toHaveLength(0);
+    expect(prescriptionReview(original, head)?.commitments.some((item) => item.weekStart === weeks[4])).toBe(true);
+    const check = decisionsFor(head.intents, weeks[4]!)[0]!;
+    expect(sessionCheck(check, weeks[4]!, [60, 60].map((minutes) => ({ day: "Tue", modality: "bike", minutes })), "scheduled").value).toBe(60);
+  });
+});

@@ -128,9 +128,11 @@ describe("requested assessments without changing goals", () => {
   const observations = JSON.stringify({ strengths: findings.strengths, priorities: findings.priorities, reasoning: findings.reasoning });
   const advice = { decision: "revise", recommendation: findings.recommendation, rationale: "Leave more room between hard days.",
     reassess: "Compare effort at the next matching session.", question: null, raceActions: [], returnReasons: [] };
-  const strategy = (decision = "revise") => answer(JSON.stringify({ ...advice, decision, direction: "Keep two exposures and move hard work apart." }), 0.07);
   const frequency = { modality: "strength", metric: "sessions", minimum: 2, timing: "weekly", why: "Keep frequency.",
     expected: "Retain pressing strength.", review: "Compare effort at the same load." };
+  const strategy = (decision = "revise", prescriptions: object[] = [{ from: first.from, until: first.until, check: frequency, slotMinutes: 30 }]) =>
+    answer(JSON.stringify({ ...advice, decision, direction: "Keep two exposures and move hard work apart.",
+      prescriptions: decision === "revise" ? prescriptions : [] }), 0.07);
   const programme = (phase = change, item: object = frequency, correction = false) => answer(JSON.stringify({ id: "staged", ...(correction ? { assessment: advice } : {}),
     phases: [{ ...phase, commitments: [item] }], doses: [], assumptions: [], tradeoffs: [] }), 0.09);
 
@@ -162,7 +164,7 @@ describe("requested assessments without changing goals", () => {
     expect(tables.coach_memory!.filter((r) => r.kind === "action").map((r) => r.data)).toEqual([
       { costUsd: 0.02, for: "reply" }, { costUsd: 0.05, for: "season" }, { costUsd: 0.07, for: "season" }, { costUsd: 0.09, for: "season" },
     ]);
-    expect((await replies.seasonProposals("1970-01-01", 1))[0]?.candidate.phases[0]?.commitments).toEqual([frequency]);
+    expect((await replies.seasonProposals("1970-01-01", 1))[0]?.candidate.phases[0]?.commitments).toEqual([{ ...frequency, from: first.from, until: first.until, slotMinutes: 30 }]);
     expect((await replies.says("1970-01-01", 1))[0]?.text).toContain(findings.strengths);
     expect((await store.state())?.roadmap).toEqual(roadmap);
     expect(await status()).toBeNull();
@@ -223,6 +225,50 @@ describe("requested assessments without changing goals", () => {
     expect(await status()).toBeNull();
   });
 
+  it("DC-K4: repairs an unpriced strength recommendation without redoing athlete analysis or exposing a contradictory draft", async () => {
+    const { start, deliver, deliveries, ask, replies, status, tables } = await background();
+    const scope = { from: first.from, until: first.until, check: { ...frequency, metric: "fullBodySessions" } };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(strategy("revise", [{ ...scope, slotMinutes: null }]))
+      .mockResolvedValueOnce(strategy("revise", [{ ...scope, slotMinutes: 50 }]))
+      .mockResolvedValueOnce(programme(change, { ...frequency, modality: "swim" }))
+      .mockResolvedValueOnce(programme(change, { ...frequency, modality: "swim" }, true));
+    await start({ text });
+    for (let i = 0; i < 7; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy", "programme", "programme_correction"]);
+    expect(ask.mock.calls[3]![1].prepared.payload.brief?.training).toMatchObject({ invalidFields: ["slot"] });
+    expect(await status()).toMatchObject({ resumable: false, outcome: { issue: "commitments" } });
+    expect(tables.coach_reviews![0]!.checkpoint).toBeTruthy();
+    expect(tables.coach_proposals).toHaveLength(0);
+    expect(await replies.says("1970-01-01", 10)).toEqual([]);
+  });
+
+  it("DC-K4: a minimum repair cannot skip a real allocation correction, and the strength promise reaches approval", async () => {
+    const { start, deliver, deliveries, ask, replies, tables, deps, store } = await background();
+    const check = { ...frequency, metric: "fullBodySessions" };
+    const scope = { from: first.from, until: first.until, check, slotMinutes: 45 };
+    const accessory = { ...frequency, modality: "swim", minimum: 1 };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy("revise", [scope]))
+      .mockResolvedValueOnce(programme(change, { ...accessory, minimum: 0 }))
+      .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", minimum: 1 }] })))
+      .mockResolvedValueOnce(programme({ ...change, targets: { ...change.targets, strength: 100 } }, accessory, true));
+    await start({ text });
+    for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
+    expect(tables.coach_proposals).toHaveLength(0);
+    await deliver(deliveries[5]!);
+    await deliver(deliveries[6]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme", "minimum_repair", "programme_correction"]);
+    expect(ask.mock.calls.at(-1)![1].prepared.payload.brief?.training).toMatchObject({
+      prescription: { commitments: expect.arrayContaining([expect.objectContaining({ value: 1, decision: expect.objectContaining(check) })]) },
+    });
+    const [proposal] = await replies.seasonProposals("1970-01-01", 1);
+    expect(proposal?.candidate.phases[0]?.commitments).toMatchObject([{ ...check, slotMinutes: 45 }, accessory]);
+    expect((await applyRequest(deps, { proposalId: proposal!.id })).body.kind).toBe("applied");
+    const accepted = headOf((await store.state())!.roadmap!.roadmap);
+    expect(accepted.intents[0]?.commitments).toMatchObject([{ ...check, slotMinutes: 45 }, accessory]);
+    expect(accepted.skeleton.weeks.slice(0, 3).every((week) => week.minutes.strength >= 90)).toBe(true);
+  });
+
   it("DC-K4: resumes two rejected minima from the saved programme without rewriting either metric", async () => {
     const { start, deliver, deliveries, ask, replies, status, jobs, tables } = await background();
     const items = [{ ...frequency, minimum: 0, why: "Maintain two sessions." },
@@ -239,7 +285,7 @@ describe("requested assessments without changing goals", () => {
     await deliver(deliveries[5]!);
     expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "programme", "minimum_repair", "minimum_repair"]);
     const [proposal] = await replies.seasonProposals("1970-01-01", 1);
-    expect(proposal?.candidate.phases[0]?.commitments).toEqual([{ ...items[0], minimum: 2 }]);
+    expect(proposal?.candidate.phases[0]?.commitments).toEqual([{ ...frequency, from: first.from, until: first.until, slotMinutes: 30 }]);
     expect(proposal?.preview.lines.some(({ text }) => text.includes(items[1]!.why))).toBe(true);
     expect(await status()).toBeNull();
   });
@@ -248,7 +294,7 @@ describe("requested assessments without changing goals", () => {
     const { start, deliver, deliveries, ask, jobs, status, tables } = await background();
     ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
       .mockResolvedValueOnce(programme(change, { ...frequency, minimum: 0 }))
-      .mockResolvedValue(answer(JSON.stringify({ repairs: [{ ref: "c0", minimum: null }] })));
+      .mockResolvedValue(answer(JSON.stringify({ repairs: [{ ref: "c0", minimum: -1 }] })));
     await start({ text });
     for (let i = 0; i < 5; i++) await deliver(deliveries[i]!);
     await jobs.resume(deliveries[4]!);
