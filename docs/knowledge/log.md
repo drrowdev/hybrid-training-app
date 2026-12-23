@@ -7270,3 +7270,7 @@ Offline fixtures covered 49 distinct checks in one response, duplicate delivery,
 ADR 0125, DC-K4: checkpoint advice before writing prescriptions for revisions. Share one rationale across related measures and resume an interrupted prescription without regenerating the decision. Retain validation, approval fingerprints and spend limits.
 
 Offline stress case: 76 checks, 40 phases. The earlier combined response measured 10,222 tokens with o200k_base. Split responses measured 233 for advice, 4,241 for prescriptions and 4,335 for the programme. The simulated oversized proposal round-tripped through the test store. Three previously exported proposals also restored exactly. These are fixture measurements, not evidence of live model cost or reliability.
+
+## [2026-12-23] fix | Preserve valid work across mixed season repairs
+
+DC-K4, ADR 0125: reproduced the production sequence offline: missing strength, HYROX and swim returns plus an overlap, then overlap alone with retry denied. A coverage patch now adds only missing sport-weeks; the separate overlap selection sees disputed rows only. Equivalent overlapping commitments merge locally. Tests cover duplicate deliveries, billing, interrupted selection, incomplete and out-of-scope patches, and preservation of uncontested work. Production logs show a short continuation request, not the private response or its reasoning.

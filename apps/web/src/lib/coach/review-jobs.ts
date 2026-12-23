@@ -1,10 +1,24 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ReplyRequest, ReviewCheckpoint } from "./reply-request";
+import type { SeasonStage } from "./season-stages";
 
 const LEASE_MS = 6 * 60_000; // Longer than a worker can live.
 const EXPIRY_MS = 24 * 60 * 60_000;
 const MAX_FAILED_REPAIRS = 2;
+
+// Each stage can advance only once. A shape retry must not consume the
+// separate opportunity to fill a missing week or select conflicting rows.
+function advancesStrategy(before: SeasonStage | undefined, after: SeasonStage | undefined) {
+  if (before?.step !== "strategy" || after?.step !== "strategy" || before.conflicted) return false;
+  if (after.conflicted) return true;
+  if (before.coverage) return false;
+  if (after.coverage) return true;
+  if (!before.retry && after.retry) return true;
+  if (before.partial) return false;
+  return before.decision ? !!after.partial?.prescriptions.length : !!after.decision;
+}
+
 const queued: ReplyRequest = { status: 202, body: { kind: "review_queued" } };
 const stale: ReplyRequest = { status: 409, body: { kind: "build_stale" } };
 const failed: ReplyRequest = { status: 503, body: { kind: "failed", code: "review_interrupted" } };
@@ -85,12 +99,8 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
       result = await process(checkpoint, async (next) => {
         const before = checkpoint.stage?.step;
         const after = next.stage?.step;
-        const continued = checkpoint.stage?.step === "strategy" && next.stage?.step === "strategy" &&
-          ((!checkpoint.stage.decision && !checkpoint.stage.partial && !!next.stage.decision) ||
-            (!checkpoint.stage.partial && !!next.stage.partial?.prescriptions.length));
         const advance = ((!before || before === "athlete") && !checkpoint.repair && after === "strategy") ||
-          continued ||
-          (checkpoint.stage?.step === "strategy" && !checkpoint.stage.retry && next.stage?.step === "strategy" && next.stage.retry) ||
+          advancesStrategy(checkpoint.stage, next.stage) ||
           (before === "strategy" && (after === "programme" || after === "validation")) ||
           (before === "programme" && !checkpoint.repair?.draft && after === "validation");
         const correct = next.repair && (!checkpoint.repair || (!checkpoint.repair.draft && next.repair.draft)) &&
@@ -127,7 +137,7 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     // A transport failure says nothing about the repair. Bound repeated
     // invalid replies for this draft without deleting its private checkpoint.
     const rejected = code === "not_read" && ((checkpoint.repair?.draft && result.body.issue === "commitments") ||
-      (checkpoint.stage?.step === "strategy" && checkpoint.stage.retry));
+      (checkpoint.stage?.step === "strategy" && (checkpoint.stage.retry || checkpoint.stage.conflicted)));
     const failedRepairs = (checkpoint.failedRepairs ?? 0) + (rejected ? 1 : 0);
     const write = done ? table().delete() : table().update({
       status: retry ? "paused" : "failed",

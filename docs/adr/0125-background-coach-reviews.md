@@ -176,3 +176,18 @@ when the ordinary season proposal would exceed the 60,000-byte guard.
 Read older rows directly. Reconstruct and validate the measurements before
 approval; the approval fingerprint still covers the expanded plan. No
 schema change, rewrite of stored plans or increase in the storage limit.
+
+**2026-12-23 — independent repairs.** A complete prescription can lack
+return checks and contain competing decisions at the same time. Keep the
+validated rows, request additions only for the missing sport-weeks, then
+resolve remaining conflicts by reference. Each repair has one automatic
+opportunity. A shape correction cannot consume either. Never accept edits
+outside the missing dates or omissions of uncontested work. Revalidate the
+whole strategy before programme generation. Overlapping ranges with the
+same qualifiers, rationale and timing can be merged locally; phase-end
+milestones on different dates remain separate.
+
+An explicit `more` means unfinished, not evidence of token exhaustion.
+Request all sports together and identify only outstanding return checks
+on continuation. Keep the single continuation, ledger reservations, retry
+limits and claim checks. Never publish a partial plan to save a call.

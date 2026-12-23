@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { headOf } from "./accepted-roadmap";
 import { decisionsFor, phaseChecks, sessionCheck } from "./coach-decisions";
-import { bindPrescriptions, groupedPrescriptions, prescriptions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
+import { bindPrescriptions, distinctPrescriptions, groupedPrescriptions, prescriptions, resolveOverlap, restoreReasons, strategyErrors } from "./prescriptions";
 import { eventProgressionGaps, prescriptionReview, scheduleKey } from "./prescription-review";
 import { detailPhases, planningHorizon } from "./planning-horizon";
 import { longestSwimByWeek, reconcileCandidate } from "./roadmap-candidate";
@@ -67,6 +67,28 @@ describe("strategy through prescription and delivery", () => {
       modality: "hyrox", metric: "movement", slug: "carry", minimum: 1, timing: "weekly", rationale,
     } }]);
     expect(eventProgressionGaps(head)).toEqual([]);
+  });
+
+  it("DC-K4: coalesces only matching overlapping checks, including a bridge in a later response", () => {
+    const rows = prescriptions.parse([
+      { ...swim, until: "2027-01-24" }, lift, { ...swim, from: weeks[2] }, swim,
+    ]);
+    const snapshot = structuredClone(rows);
+    const merged = distinctPrescriptions(rows, weeks, end);
+    expect(merged).toEqual(prescriptions.parse([swim, lift]));
+    expect(rows).toEqual(snapshot);
+    for (const week of weeks.slice(0, 3)) {
+      expect(decisionsFor(bindPrescriptions(original.intents, merged), week).map((item) => item.modality)).toEqual(["swim", "strength"]);
+    }
+    for (const change of [{ minimum: 2000 }, { review: "Recheck only after the race." }, { tradeoff: "Keep the ride." }]) {
+      const different = distinctPrescriptions([...rows, { ...rows[0]!, ...change }], weeks, end);
+      expect(strategyErrors(different, weeks, end, [])).toContain("overlap");
+    }
+    const milestones = rows.map((item) => ({ ...item, timing: "phaseEnd" as const }));
+    const invalid = distinctPrescriptions([...rows, { ...rows[0]!, until: "2027-01-29" }], weeks, end);
+    expect(strategyErrors(invalid, weeks, end, [])).toContain("dates");
+    expect(distinctPrescriptions(milestones, weeks, end).filter((item) => item.modality === "swim").map((item) => item.until))
+      .toEqual(["2027-01-24", until]);
   });
 
   it("DC-K4: resolving a week off preserves both sides of the progression and unrelated work", () => {

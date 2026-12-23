@@ -73,7 +73,7 @@ const prescription = { anyOf: [
 ] };
 const page = {
   prescriptions: list({ $ref: "#/$defs/prescription" }),
-  more: { type: "boolean", description: "False when all material decisions are covered. Only request a continuation if the response cannot fit." },
+  more: { type: "boolean", description: "Default false. Finish all sports and weeks here. True only for unfinished work at the response length limit." },
 };
 const schemas = {
   assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
