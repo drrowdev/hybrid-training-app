@@ -94,10 +94,38 @@ export function restoreReasons(phases: unknown[], value: unknown) {
   return restored;
 }
 
-/** Checkpoints round-trip through JSONB, so project into schema order before
- * comparing. Different prescriptions or reasons still need conflict review. */
-export function distinctPrescriptions(items: readonly Commitment[]) {
-  return [...new Map(items.map((item) => [JSON.stringify(commitment.parse(item)), item])).values()];
+function validRange(item: Commitment, weeks: readonly string[], end: string) {
+  return !!item.from && !!item.until && weeks.includes(item.from) && item.until <= end &&
+    (item.until === end || weeks.includes(addDaysToYmd(item.until, -6)));
+}
+
+/** Merge only overlapping ranges with the same dose, qualifiers and rationale.
+ * JSONB reorders keys; parse into schema order before comparing. */
+export function distinctPrescriptions(items: readonly Commitment[], weeks: readonly string[], end: string) {
+  const merged: Commitment[] = [];
+  const ranges = new Map<string, (Commitment & { from: string; until: string })[]>();
+  for (const item of items) {
+    const { from, until, ...fields } = commitment.parse(item);
+    // Never let a valid range absorb an invalid boundary before validation.
+    if (!from || !until || !validRange(item, weeks, end)) { merged.push(item); continue; }
+    const key = JSON.stringify([fields, fields.timing === "phaseEnd" ? until : null]);
+    const peers = ranges.get(key) ?? [];
+    const matches = peers.filter((peer) => peer.from <= until && peer.until >= from);
+    const first = matches[0];
+    if (!first) {
+      const copy = { ...item, from, until };
+      merged.push(copy);
+      ranges.set(key, [...peers, copy]);
+      continue;
+    }
+    first.from = [from, ...matches.map((peer) => peer.from)].sort()[0]!;
+    first.until = [until, ...matches.map((peer) => peer.until)].sort().at(-1)!;
+    for (const duplicate of matches.slice(1)) {
+      merged.splice(merged.indexOf(duplicate), 1);
+      peers.splice(peers.indexOf(duplicate), 1);
+    }
+  }
+  return merged;
 }
 
 function sameMeasure(a: Commitment, b: Commitment) {
@@ -156,26 +184,35 @@ export function resolveOverlap(items: readonly Commitment[], weeks: readonly str
   });
 }
 
-export function strategyErrors(items: readonly Commitment[], weeks: readonly string[], end: string, external: readonly string[],
+export function missingCoverage(items: readonly Commitment[], weeks: readonly string[], end: string, external: readonly string[],
   returns: readonly { modality: string; weekStart: string }[] = []) {
-  const errors = new Set<string>();
+  const missing: { modality: string; weekStart: string; issue: string }[] = [];
   for (const { modality, weekStart } of returns) {
     if (!external.includes(modality) && !items.some((item) => item.modality === modality && item.from && item.until &&
-      dueInWeek(item, weekStart, end) && (modality !== "strength" || item.metric !== "minutes"))) errors.add(`return:${modality}`);
+      dueInWeek(item, weekStart, end) && (modality !== "strength" || item.metric !== "minutes"))) {
+      missing.push({ modality, weekStart, issue: `return:${modality}` });
+    }
   }
+  const lifting = items.filter((item) => item.modality === "strength");
+  for (const weekStart of weeks) {
+    const due = lifting.filter((item) => dueInWeek(item, weekStart, end));
+    if (due.some((item) => item.metric === "minutes") && !due.some((item) => item.minimum > 0 && item.metric !== "minutes")) {
+      missing.push({ modality: "strength", weekStart, issue: "strengthWork" });
+    }
+  }
+  return missing;
+}
+
+export function strategyErrors(items: readonly Commitment[], weeks: readonly string[], end: string, external: readonly string[],
+  returns: readonly { modality: string; weekStart: string }[] = []) {
+  const errors = new Set(missingCoverage(items, weeks, end, external, returns).map((gap) => gap.issue));
   for (const item of items) {
-    if (!item.from || !item.until || !weeks.includes(item.from) || item.until > end ||
-      (item.until !== end && !weeks.includes(addDaysToYmd(item.until, -6)))) errors.add("dates");
+    if (!validRange(item, weeks, end)) errors.add("dates");
     if (external.includes(item.modality)) errors.add("external");
     if (item.modality === "strength" && ["fullBodySessions", "sessions", "trainingDays"].includes(item.metric) && !item.slotMinutes) errors.add("slot");
     if (JSON.stringify(item).includes("{{")) errors.add("reference");
     if (item.metric === "longestMetres" && item.modality !== "swim") errors.add("distance");
     if (item.metric === "longestMetres" && item.day) errors.add("distanceDay");
-    if (item.metric === "minutes" && item.modality === "strength" &&
-      weeks.some((week) => dueInWeek(item, week, end) && !items.some((other) =>
-        other.modality === item.modality && other.minimum > 0 && other.metric !== "minutes" && dueInWeek(other, week, end)))) {
-      errors.add("strengthWork");
-    }
   }
   if (overlappingWeeks(items, weeks, end).length) errors.add("overlap");
   return [...errors];
