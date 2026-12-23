@@ -10,9 +10,11 @@ const keys = decisionFields.keyof().options;
 // The wire schema shares these fields across variants to stay within Azure's
 // property limit. Stored commitments and older checkpoints remain flat.
 function flatDecision(value: unknown) {
-  if (!row(value) || !row(value.rationale)) return value;
+  if (!row(value)) return value;
   const { rationale, ...fields } = value;
-  if (Object.keys(rationale).some((key) => !["why", "expected", "review", "tradeoff"].includes(key) || key in fields)) return value;
+  if (typeof fields.reps === "string" && /^[1-9]\d*$/.test(fields.reps)) fields.reps = Number(fields.reps);
+  if (rationale === undefined) return fields;
+  if (!row(rationale) || Object.keys(rationale).some((key) => !["why", "expected", "review", "tradeoff"].includes(key) || key in fields)) return value;
   return { ...fields, ...rationale };
 }
 
@@ -22,6 +24,11 @@ function read(value: unknown) {
     !keys.some((name) => name === key && decisionFields.shape[name].isOptional()));
   return commitment.safeParse(Object.fromEntries(fields));
 }
+
+export const wireCommitment = z.preprocess((value) => {
+  const flat = flatDecision(value);
+  return row(flat) ? Object.fromEntries(Object.entries(flat).filter(([, field]) => field !== null)) : flat;
+}, commitment);
 
 function invalidPatch(code: "json" | "shape" | "reference" | "changed", item?: RepairItem, field = "commitment") {
   console.warn(JSON.stringify({ event: "coach_commitment_validation", attempt: 2, count: 1,
@@ -72,12 +79,12 @@ export function onlyMinima(items: RepairItem[]) {
 }
 
 const minima = z.object({ repairs: z.array(z.object({
-  ref: z.string(), minimum: decisionFields.shape.minimum.nullable(),
+  ref: z.string(), minimum: decisionFields.shape.minimum.positive().nullable(),
 }).strict()) }).strict();
 
 /** Never round a zero up to one session. A confirmed absence of a floor
  * stays visible as a tradeoff, not a check that always passes. */
-function repairMinima(candidate: RoadmapCandidate, items: RepairItem[], raw: unknown): RoadmapCandidate | null {
+function repairMinima(candidate: RoadmapCandidate, items: RepairItem[], raw: unknown, hasStrategyChecks: boolean): RoadmapCandidate | null {
   const parsed = minima.safeParse(raw);
   if (!parsed.success || parsed.data.repairs.length !== items.length) return invalidPatch("shape");
   const byRef = new Map(parsed.data.repairs.map(({ ref, minimum }) => [ref, minimum]));
@@ -103,16 +110,16 @@ function repairMinima(candidate: RoadmapCandidate, items: RepairItem[], raw: unk
     if (!fixed.success) return invalidPatch("shape", item, "minimum");
     (phase.commitments ??= []).splice(item.index - skipped, 0, fixed.data);
   }
-  if (!phases.some((phase) => phase.commitments?.length)) return invalidPatch("shape");
+  if (!hasStrategyChecks && !phases.some((phase) => phase.commitments?.length)) return invalidPatch("shape");
   return { ...candidate, phases, ...(notes.length ? { tradeoffs: [...(candidate.tradeoffs ?? []), ...notes] } : {}) };
 }
 
 /** Insert by original position, never model-supplied phase indices. No partial
  * patch, duplicate reference, extra edit or arbitrary phase replacement. */
-export function applyCommitmentRepair(candidate: RoadmapCandidate, items: RepairItem[], text: string): RoadmapCandidate | null {
+export function applyCommitmentRepair(candidate: RoadmapCandidate, items: RepairItem[], text: string, hasStrategyChecks = false): RoadmapCandidate | null {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return invalidPatch("json"); }
-  if (onlyMinima(items)) return repairMinima(candidate, items, raw);
+  if (onlyMinima(items)) return repairMinima(candidate, items, raw, hasStrategyChecks);
   const parsed = patch.safeParse(raw);
   if (!parsed.success || parsed.data.repairs.length !== items.length || JSON.stringify(parsed.data).includes("{{")) return invalidPatch("shape");
   const byRef = new Map(parsed.data.repairs.map((entry) => [entry.ref, entry.commitment]));

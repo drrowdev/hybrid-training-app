@@ -5,6 +5,7 @@ import { SPORT, sportLabel } from "./focus";
 import { shortDay, withDays } from "./labels";
 import { phaseDirection, planningHorizon } from "./planning-horizon";
 import { decisionWarning } from "./coach-decisions";
+import { prescriptionSummary } from "./prescriptions";
 import { MODALITIES } from "./progression-eval";
 import type { StoredSeasonProposal } from "./reply-store";
 import type { PreviewRecord } from "./reply-view";
@@ -198,6 +199,9 @@ export function seasonSummary(proposal: StoredSeasonProposal, record: PreviewRec
     if (description?.text.endsWith(" —")) description.text += ` ${dated(phase.objective)}`;
   }
   const grouped = groupShortfalls(lines.filter((line) => line.tone !== "warn" || !notes.has(dated(line.text))), phases, day);
+  const promises = [...new Map(phases.flatMap((phase) => phase.commitments ?? [])
+    .filter((item) => item.from).map((item) => [JSON.stringify(item), item])).values()];
+  grouped.findings.unshift(...prescriptionSummary(promises, day));
   for (const [label, entries] of optional) grouped.findings.push({ label, text: [...new Set(entries)].join("\n\n") });
   const cleaned = { ...record, lines: grouped.lines };
   const limit = head?.statedWeeklyMinutes;

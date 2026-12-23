@@ -67,7 +67,7 @@ describe("coach provider", () => {
     expect(seen[0]!.body).not.toHaveProperty("background");
   });
 
-  it.each(["assessment", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
+  it.each(["assessment", "strategy", "commitment_repair", "programme", "programme_correction"] as const)("limits %s rest prescriptions to named movements and sequences", async (format) => {
     const { send, seen } = fakeSend(ok());
     await askCoach(config, callWith({ format }), { ledger: memoryLedger(), send });
     const variants: string[] = [];

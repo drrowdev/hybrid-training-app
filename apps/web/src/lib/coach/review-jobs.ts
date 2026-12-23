@@ -82,11 +82,14 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
         const before = checkpoint.stage?.step;
         const after = next.stage?.step;
         const advance = ((!before || before === "athlete") && !checkpoint.repair && after === "strategy") ||
+          (checkpoint.stage?.step === "strategy" && !checkpoint.stage.retry && next.stage?.step === "strategy" && next.stage.retry) ||
           (before === "strategy" && (after === "programme" || after === "validation")) ||
           (before === "programme" && !checkpoint.repair?.draft && after === "validation");
         const correct = next.repair && (!checkpoint.repair || (!checkpoint.repair.draft && next.repair.draft)) &&
           ((!before && !after) || (before === "validation" && after === "programme"));
-        if (!advance && !correct) throw new Error("Invalid review transition.");
+        const afterPatch = before === "programme" && after === "programme" && checkpoint.repair?.draft &&
+          !checkpoint.repair.plan && !checkpoint.repair.afterPatch && next.repair?.afterPatch && next.repair.plan && !next.repair.draft;
+        if (!advance && !correct && !afterPatch) throw new Error("Invalid review transition.");
         const delivery = randomUUID();
         // Only the stage is public to the owner. Never expose the draft or checkpoint.
         const outcome = next.repair || after === "validation" ? { kind: "checking_plan" } : null;
@@ -107,16 +110,18 @@ export function reviewJobs(admin: SupabaseClient, userId: string, send: (id: str
     const { kind, code } = result.body;
     const done = kind === "previewed" || kind === "nothing" || (kind === "stopped" && result.body.reason === "not_shared");
     const recoverable = checkpoint.repair?.draft || checkpoint.repair?.plan || (checkpoint.stage && checkpoint.stage.step !== "validation");
-    const retry = kind === "failed" && (["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code)) ||
+    const exhausted = checkpoint.stage?.step === "validation" && code === "not_read";
+    const retry = kind === "failed" && (exhausted || ["timeout", "rate_limited", "connection", "unavailable", "review_interrupted", "export"].includes(String(code)) ||
       (recoverable && (code === "over_budget" || code === "output_limit" ||
         (code === "not_read" && (!checkpoint.repair?.draft || result.body.issue === "commitments")))));
     // A transport failure says nothing about the repair. Bound repeated
     // invalid replies for this draft without deleting its private checkpoint.
-    const rejected = checkpoint.repair?.draft && code === "not_read" && result.body.issue === "commitments";
+    const rejected = code === "not_read" && ((checkpoint.repair?.draft && result.body.issue === "commitments") ||
+      (checkpoint.stage?.step === "strategy" && checkpoint.stage.retry));
     const failedRepairs = (checkpoint.failedRepairs ?? 0) + (rejected ? 1 : 0);
     const write = done ? table().delete() : table().update({
       status: retry ? "paused" : "failed",
-      outcome: failedRepairs >= MAX_FAILED_REPAIRS ? { ...result.body, repairExhausted: true } : result.body, updated_at: timestamp(),
+      outcome: exhausted || failedRepairs >= MAX_FAILED_REPAIRS ? { ...result.body, repairExhausted: true } : result.body, updated_at: timestamp(),
       checkpoint: retry ? { ...checkpoint, failedRepairs, ...(result.body.assessmentSaved ? { findingsSaved: true } : {}) } : null,
     });
     const finished = await write.eq("user_id", userId).eq("id", id).eq("status", "running");

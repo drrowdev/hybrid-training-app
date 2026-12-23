@@ -201,7 +201,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 type Assessment = NonNullable<ReturnType<typeof readAssessment>["report"]>;
 export type CommitmentDraft = { candidate: RoadmapCandidate; assessment: Assessment; invalid: RepairItem[] };
 const omitNulls = (value: unknown) => isRow(value) ? Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null)) : value;
-export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest):
+export function parseCandidateReply(reply: string, brief?: SpecialistBrief, request?: AssessmentRequest, hasStrategyChecks = false):
   { candidate: RoadmapCandidate; assessment?: Assessment } |
   { errors: string[]; issue?: AssessmentIssue; assessment?: Assessment; evidence?: ReturnType<typeof renderer>["evidence"]; draft?: CommitmentDraft } {
   const failure = (issue: AssessmentIssue, errors: string[]) => request ? { errors, issue } : { errors };
@@ -245,7 +245,7 @@ export function parseCandidateReply(reply: string, brief?: SpecialistBrief, requ
   if (invalid.length) return { ...issue("commitments", ["Invalid training commitments."]),
     ...(assessment ? { draft: { candidate, assessment, invalid } } : {}) };
   // Legacy assessments predate both the short rationale and commitment checks.
-  if (assessment?.decision === "revise" && isRow(raw.assessment) && raw.assessment.rationale !== undefined &&
+  if (!hasStrategyChecks && assessment?.decision === "revise" && isRow(raw.assessment) && raw.assessment.rationale !== undefined &&
     !candidate.phases.some((phase) => phase?.commitments?.length)) {
     return issue("commitments", ["Missing training commitments."]);
   }

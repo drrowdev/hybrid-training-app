@@ -8,7 +8,7 @@ import { PHASE_LABEL } from "@/components/coach/coach-view";
 import { unavailableShare } from "./limits";
 import type { SpecialistBrief } from "./outbound";
 import { planningHorizon, planningWindow } from "./planning-horizon";
-import { commitments, decisionWarnings, phaseChecks, shortfall, type DecisionCheck } from "./coach-decisions";
+import { commitments, decisionWarnings, pausedIn, phaseChecks, shortfall, type DecisionCheck } from "./coach-decisions";
 
 /** JSONB can reorder object keys. Compare an ordered projection of the actual prescription. */
 export function scheduleKey(revision: Revision) {
@@ -26,8 +26,9 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
   feasibility: { weekStart: string; warning: string }[] = []) {
   const window = planningWindow(after.facts.start, after.skeleton.weeks);
   const targets = longestSwimByWeek(after.intents, after.skeleton.weeks, after.facts.swimming);
-  const decisions = after.skeleton.weeks.filter((week) => week.weekStart <= window.detailUntil).flatMap((week) =>
-    phaseChecks(after, week, targets.get(week.weekStart) ?? null));
+  const decisions = after.skeleton.weeks.flatMap((week) =>
+    phaseChecks(after, week, targets.get(week.weekStart) ?? null)
+      .filter(({ decision }) => week.weekStart <= window.detailUntil || decision.from !== undefined));
   const gaps = [...decisions.filter(shortfall), ...conflicts];
   const changes = weekChanges(before.skeleton, after.skeleton, after.facts.start).filter((week) => week.weekStart <= window.detailUntil);
   const cuts = after.reconciled.filter((entry) => entry.weekStart <= window.detailUntil && entry.proposed > entry.used
@@ -36,6 +37,8 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
       && prior.of === entry.of && prior.proposed === entry.proposed && prior.used === entry.used && prior.because === entry.because));
   const removed = changes.flatMap((week) => MODALITIES.flatMap((modality) => {
     const delta = week.minutes[modality];
+    const phase = after.intents.find((entry) => entry.from <= week.weekStart && week.weekStart <= entry.until);
+    if (phase && pausedIn(phase, modality, week.weekStart)) return [];
     return delta && delta[0] > 0 && delta[1] === 0 && unavailableShare(after.unavailable, modality, week.weekStart) < 1 &&
       after.facts.focus?.[modality] !== "pause" && !after.facts.externalPrograms?.some((program) => program.modality === modality)
       ? [{ weekStart: week.weekStart, modality, before: delta[0] }] : [];
@@ -58,7 +61,8 @@ export function prescriptionReview(before: Revision, after: Revision, raceConfli
     return MODALITIES.flatMap((modality) => {
       if (!dates.length || after.facts.focus?.[modality] === "pause" || after.facts.externalPrograms?.some((p) => p.modality === modality)) return [];
       const had = before.skeleton.weeks.some((week) => week.weekStart >= phase.from && week.weekStart <= phase.until && week.minutes[modality] > 0);
-      return had && dates.every((week) => !week.minutes[modality]) && dates.some((week) => unavailableShare(after.unavailable, modality, week.weekStart) < 1)
+      return had && dates.every((week) => !week.minutes[modality]) && dates.some((week) =>
+        !pausedIn(phase, modality, week.weekStart) && unavailableShare(after.unavailable, modality, week.weekStart) < 1)
         ? [{ from: phase.from, until: phase.until, modality }] : [];
     });
   });

@@ -32,6 +32,7 @@ import { SPORT, sportLabel } from "./focus";
 import { phaseDirection, planningHorizon, rangeLabel } from "./planning-horizon";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import { advanceSeason, type SeasonStage } from "./season-stages";
+import { bindPrescriptions } from "./prescriptions";
 import type { DayLabel } from "@/components/coach/coach-view";
 
 /** A change to the season the coach proposes, with its reason, for the athlete to accept or decline. Nothing about the season changes until they accept. */
@@ -73,7 +74,7 @@ function recordedFindings(brief: ReturnType<typeof roadmapBrief> | undefined, fi
   const text = records.map(({ phrase }) => `- ${phrase}`).join("\n");
   return { text, sections: [{ label: "Training record", text }], evidence: records, unmatched: [] };
 }
-export type AssessmentRepair = { issue?: AssessmentIssue; plan?: PlanRepair; findings?: Findings; draft?: CommitmentDraft };
+export type AssessmentRepair = { issue?: AssessmentIssue; plan?: PlanRepair; findings?: Findings; draft?: CommitmentDraft; afterPatch?: boolean };
 
 export type Proposed = (
   | { status: "proposed"; proposal: SeasonProposal; costUsd: number }
@@ -268,6 +269,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   }
   const background = input.assessment && input.background;
   const stage = background?.stage;
+  const required = stage && "strategy" in stage ? stage.strategy.prescriptions ?? [] : [];
   const original = stage ? prepareModelPayload({ ...base, brief: evidence }, consent) : undefined;
   if (stage && stage.step !== "athlete" && stage.digest !== original?.manifest.sha256) return { status: "stale", costUsd: 0 };
   let repair = background?.repair;
@@ -283,7 +285,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   // Never log model output, phase IDs, source references or athlete text.
   const reject = (issue: AssessmentIssue, plan?: PlanRepair, draft?: CommitmentDraft): Proposed | undefined => {
     if (!assessment) return failed("not_read");
-    const retry = issue !== "read_only" && (!repair || (!!draft && !repair.draft));
+    const retry = issue !== "read_only" && (!repair || (!!draft && !repair.draft && !repair.afterPatch));
     console.warn(JSON.stringify({ event: "coach_assessment_validation", scope: assessment.request.scope,
       issue, attempt: repair ? 2 : 1, retry }));
     if (!retry) return failed("not_read", issue);
@@ -327,6 +329,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         if (stage && original && assessment) {
           return await advanceSeason(stage, {
             base, consent, evidence: brief, digest: original.manifest.sha256, ask, request: assessment.request,
+            weeks: head.skeleton.weeks.map((week) => week.weekStart), end: lastEvent,
+            external: facts.externalPrograms?.map((item) => item.modality) ?? [], returns: returnReview,
             task: `${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`,
             correction: repair ? [repair.issue && assessmentIssues[repair.issue], repair.plan && RESOLVE_PLAN].filter(Boolean).join("\n") : undefined,
           });
@@ -354,7 +358,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     } else if (!result) {
       return failed("not_read");
     } else if (draft) {
-      const fixed = applyCommitmentRepair(draft.candidate, draft.invalid, result.text);
+      const fixed = applyCommitmentRepair(draft.candidate, draft.invalid, result.text, required.length > 0);
       if (!fixed) {
         console.warn(JSON.stringify({ event: "coach_assessment_validation", scope: assessment?.request.scope, issue: "commitments", attempt: 2, retry: false }));
         return failed("not_read", "commitments");
@@ -427,12 +431,14 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       continue;
     }
     const { doses: suggestions, ...proposed } = read.candidate;
-    const guides = assessment?.request.propose ? readDoses(suggestions, facts).doses.filter((guide) =>
+    const evaluated = readDoses(suggestions, facts);
+    const guides = assessment?.request.propose ? evaluated.doses.filter((guide) =>
       guide.basis === "assumed" && [guide.minimum, guide.recommended].every((level) =>
         level.peakWeekMinutes !== undefined || level.sessionsPerWeek !== undefined || level.longestSessionMinutes !== undefined)) : [];
     const doses = (head.doses ?? []).filter((dose) => dose.event >= head.facts.start).map((dose) =>
       dose.basis !== "assumed" ? dose : guides.find((guide) => guide.event === dose.event && guide.modality === dose.modality) ?? dose);
-    const candidate: RoadmapCandidate = { ...proposed, phases: written.phases, ...(doses.length > 0 ? { doses } : {}) };
+    const phases = bindPrescriptions(written.phases, required);
+    const candidate: RoadmapCandidate = { ...proposed, phases, ...(doses.length > 0 ? { doses } : {}) };
 
     const basis = basisOf(head.id, state.intake);
     const revised = reviseFromProposal(state.roadmap, { candidate, because }, today, facts);
@@ -463,7 +469,10 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       warnings.filter((warning) => !earlierWarnings.has(`${weekStart}:${warning}`)).map((warning) => ({ weekStart, warning })));
     const reduced = reviewReturn ? returnReductions(postRace, now, finalChecks) : [];
     const reductions = returnWarnings(reduced, grounded);
-    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), [...introduced, ...reductions]);
+    const ignoredGuide = stage && (evaluated.dropped.length || guides.length !== (suggestions?.length ?? 0) ||
+      guides.some((guide) => !doses.includes(guide)));
+    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), [...introduced, ...reductions,
+      ...(ignoredGuide ? [{ weekStart: facts.start, warning: "An event estimate could not replace an existing assumption. Use only the existing event, sport and units." }] : [])]);
     if (raceConflicts.length) {
       const failure = reject("race", prescription ? { prescription, previous: read.candidate } : undefined);
       if (failure) return failure;
@@ -478,9 +487,18 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       if (failure) return failure;
       continue;
     }
-    if (prescription && !repair && needsCorrection(prescription)) {
-      repair = { plan: { prescription, previous: read.candidate } };
+    // A field repair is not a review of the calculated weeks. If it ran
+    // first, give the programme writer its one remaining correction.
+    const patchedFirst = !!stage && !!repair?.draft && !repair.plan && !repair.afterPatch;
+    if (prescription && (!repair || patchedFirst) && needsCorrection(prescription)) {
+      repair = { plan: { prescription, previous: read.candidate }, ...(patchedFirst ? { afterPatch: true } : {}) };
       continue;
+    }
+    // A shortfall in an already booked workout is a warning until the new
+    // week is written. An internally contradictory draft is not a proposal.
+    if (ignoredGuide || (required.length && prescription?.commitments.some(({ basis, decision }) =>
+      basis === "calculated" && !decision.tradeoff && decision.from))) {
+      return failed("not_read", "commitments");
     }
     const changes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
     const direction = phaseChanges(head, now);
@@ -489,9 +507,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       ...(draft && onlyMinima(draft.invalid) ? (read.candidate.tradeoffs ?? []).slice(draft.candidate.tradeoffs?.length ?? 0) : []),
       ...reductions.map(({ weekStart, warning }) => `${weekStart}: ${warning}`),
       ...new Set(lost.map((decision) => `No longer fully covered: ${decision.why} ${decision.review}`)),
-      ...decisionWarnings(scheduled.filter((item) => item.status === "unknown")),
+      ...decisionWarnings(scheduled.filter((item) => item.status === "unknown" && item.decision.metric !== "optional")),
     ];
-    if (assessment && !replacement.some((phase) => phase.commitments?.length)) {
+    if (assessment && !required.length && !replacement.some((phase) => phase.commitments?.length)) {
       tradeoffs.push("Session frequency and exercise details still need checking.");
     }
     for (const guide of guides) {
