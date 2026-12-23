@@ -17,6 +17,7 @@ import { syntheticExport } from "./synthetic-athlete";
 import { undoRequest } from "./undo-request";
 import { writeWeekNote, type Ask } from "./week-run";
 import { riseWarnings } from "./season-state";
+import { raceDateConflict } from "./post-race";
 
 const A = "user-a";
 const SUNDAY = "2027-01-24";
@@ -43,6 +44,13 @@ const dayLabel = (ymd: string) => `d:${ymd.slice(5)}`;
 const askWith = (text: string, costUsd = 0.1) => vi.fn<Ask>(async () => answer(text, costUsd));
 
 describe("assessment advice", () => {
+  it("distinguishes a reported competition date from a weekly total, including across years", () => {
+    const event = { date: "2027-01-02", modality: "hyrox" as const, basis: "reported" };
+    expect(raceDateConflict(event, ["The 28 December competition was demanding."])).toBe(true);
+    expect(raceDateConflict(event, ["Race on 2026-12-28."])).toBe(true);
+    expect(raceDateConflict(event, ["Race week of December 28. Competition on 2 January."])).toBe(false);
+    expect(raceDateConflict({ ...event, date: "2026-12-28" }, ["The 28 December race."])).toBe(false);
+  });
   const findings = { strengths: "Regular runs.", priorities: "Protect consistency.", reasoning: "The main lifts take priority.\n\nAccessories can wait." };
   const advice = { recommendation: "Shorten the lifting sessions.", rationale: "Accessory work competes with your pool time.",
     reassess: "After the next swim, restore accessories if the main lifts still feel steady." };

@@ -8,7 +8,36 @@ import { PHASE_LABEL } from "@/components/coach/coach-view";
 import { unavailableShare } from "./limits";
 import type { SpecialistBrief } from "./outbound";
 import { planningHorizon, planningWindow } from "./planning-horizon";
-import { commitments, decisionWarnings, pausedIn, phaseChecks, shortfall, type DecisionCheck } from "./coach-decisions";
+import { commitments, decisionsFor, decisionWarnings, pausedIn, phaseChecks, shortfall, type DecisionCheck } from "./coach-decisions";
+import { mondayOfYmd } from "../dates";
+
+/** Compare concurrent work, not the biggest ride and biggest week on different dates. */
+export function eventProgressionGaps(after: Revision) {
+  const gaps: { weekStart: string; warning: string }[] = [];
+  for (const leg of eventPreparation(after.skeleton, after.facts.events, after.doses ?? [])) {
+    if (after.facts.externalPrograms?.some((p) => p.modality === leg.modality)) continue;
+    if (leg.modality === "bike" && leg.rides?.length) {
+      const peak = leg.rides.reduce((a, b) => b.longRide >= a.longRide ? b : a);
+      const guide = leg.guide?.comparisons.find((entry) => entry.measure === "peakWeekMinutes")?.minimum;
+      if (guide && peak.longRide + peak.supportMinutes < guide) {
+        gaps.push({ weekStart: peak.weekStart, warning: `The ${peak.longRide} min long ride leaves ${peak.supportMinutes} min of other riding. That week is ${guide - peak.longRide - peak.supportMinutes} min below the ${leg.guide!.basis} cycling estimate for ${leg.event}.` });
+      }
+    }
+    if (leg.modality !== "hyrox") continue;
+    const event = after.facts.events.find((entry) => entry.date === leg.event && entry.kind === "hyrox");
+    if (!event || event.goal) continue;
+    const last = after.skeleton.weeks.findLast((week) => week.kind === "build" && !week.race && week.minutes.hyrox > 0 &&
+      week.weekStart < mondayOfYmd(event.date) && (!event.from || week.weekStart >= event.from));
+    if (!last) continue;
+    const phase = after.intents.find((item) => item.from <= last.weekStart && item.until >= last.weekStart);
+    if (phase && !after.skeleton.weeks.some((week) => week.weekStart >= phase.from && week.weekStart <= last.weekStart &&
+      week.minutes.hyrox > 0 && decisionsFor([phase], week.weekStart).some((check) => check.modality === "hyrox" &&
+        (check.metric === "movement" || check.metric === "sequence")))) {
+      gaps.push({ weekStart: last.weekStart, warning: `The final build before ${event.date} includes HYROX time but no station or transition check.` });
+    }
+  }
+  return gaps;
+}
 
 /** JSONB can reorder object keys. Compare an ordered projection of the actual prescription. */
 export function scheduleKey(revision: Revision) {

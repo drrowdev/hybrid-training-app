@@ -19,7 +19,7 @@ import { RISE_EVIDENCE } from "./rise";
 import { currentInterruption, interruptionForBrief, recentAsRead } from "./interruption";
 import { eventPreparation } from "./season-account";
 import type { Skeleton } from "./progression-skeleton";
-import { figurePrompt, figures, liftFigures, performanceFigures, renderer, swimFigures, type Figure } from "./figure";
+import { figurePrompt, figures, liftFigures, performanceFigures, renderer, rideRecordFigures, swimFigures, type Figure } from "./figure";
 import { KIND_WORD } from "./week-words";
 import { MAX_ASSUMPTION_CHARS, MAX_SAYING_CHARS } from "./season-state";
 import type { EventDose, PhaseIntent, RoadmapCandidate, RoadmapFacts } from "./roadmap-candidate";
@@ -184,7 +184,7 @@ export function roadmapBrief(input: RoadmapBriefInput): SpecialistBrief {
     },
     ...(shownProgress.garmin || response.garmin || input.rideHistory?.longestOnRecord ? { garmin: {
       ...(input.rideHistory?.longestOnRecord ? { rideHistory: { ...input.rideHistory, windowDays: RIDING_DAYS, basis: "measured" } } : {}),
-      progress: { ...shownProgress.garmin, ...response.garmin }, ...figures([...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]),
+      progress: { ...shownProgress.garmin, ...response.garmin }, ...figures([...rideRecordFigures(input.rideHistory), ...performance.garmin, ...swimFigures(input.progress?.swim?.weeks)]),
     } } : {}),
     ...(shownProgress.health || response.health ? { health: { progress: { ...shownProgress.health, ...response.health }, ...figures(performance.health) } } : {}),
   };

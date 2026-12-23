@@ -43,7 +43,7 @@ export const SWIM_PLAN_SYSTEM = [
   'Reply {"weekdays": [integers], "sessionMinutes": integer, "weeks": integer, "goal": "technique" | "endurance", "facts": {"comfortableMetres": {"value": integer, "from": string}, "strokes": {"value": [string], "from": string}, "equipment": {"value": [string], "from": string}, "experience": {"value": string, "from": string}}}, or {"ask": [string]}.',
 ].join(" ");
 
-export const SWIM_PLAN_TASK = "Set up the athlete's swimming plan, as the system instructions describe.";
+export const SWIM_PLAN_TASK = "Set up the athlete's swimming plan. Choose days and time that fit the accepted weekly swim commitments in skeleton, including later changes in frequency. If the same weekdays cannot fit every week, explain the compromise.";
 
 /** What the plan starts on: today when it is a Monday, else the next Monday, so that its weeks are the coach's. */
 export function swimStartOf(today: string): string {

@@ -73,11 +73,15 @@ export function eventPreparation(skeleton: Revision["skeleton"], events: readonl
     if (!weeks.length) return [];
     return eventLegs(event).map((modality) => {
       const builds = weeks.filter((week) => week.kind === "build" && !week.race);
+      const rides = modality === "bike" ? builds.flatMap((week) => week.longRide == null ? [] : [{
+        weekStart: week.weekStart, longRide: week.longRide, supportMinutes: week.minutes.bike - week.longRide,
+      }]) : [];
       const dose = doses.find((item) => item.event === event.date && item.modality === modality);
       const prior = history?.modalities[modality];
       return {
         event: event.date, modality, basis: "derived from remaining plan",
         buildWeeks: builds.length,
+        ...(rides.length ? { rides } : {}),
         firstBuildMinutes: builds[0]?.minutes[modality] ?? null,
         peakBuildMinutes: builds.length ? Math.max(...builds.map((week) => week.minutes[modality])) : null,
         ...(prior && history ? { loggedThrough: history.to, recentWeeklyMinutes: prior.weeklyMinutes.slice(-4), bestFourWeekMeanMinutes: prior.bestFourWeeksInARowMinutes } : {}),

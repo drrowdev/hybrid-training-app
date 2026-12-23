@@ -290,6 +290,14 @@ describe("the weekly note", () => {
     expect(parseWeeklyNote(JSON.stringify({ summary: "x", questions: [], suggestion: null, change: ["a"] }))).toEqual({ errors: ["The change is neither text nor null."] });
   });
 
+  it("keeps grouped distances intact after a month and does not count a date's year as evidence", () => {
+    const verify = (summary: string) => numbersNotGiven({ summary, questions: [], suggestion: null },
+      JSON.stringify({ date: "2024-07-04", distanceM: 2150 }));
+    expect(verify("July 2,150 m swim on 4 July 2024.")).toEqual([]);
+    expect(verify("July 2,350 m swim in July 2024.")).toEqual(["2350"]);
+    expect(verify("July 4, 2024: 2024 kg")).toEqual(["2024"]);
+  });
+
   it("checks rounded distances and paces from the same workout without accepting unrelated figures", () => {
     const verify = (summary: string) => numbersNotGiven({ summary, questions: [], suggestion: null },
       JSON.stringify({ sessions: [{ distanceM: 8779, seconds: 3118 }, { loggedDistanceM: 12345 }], total: 8850 }));

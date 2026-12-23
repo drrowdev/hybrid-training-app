@@ -12,9 +12,11 @@ import { exportDay } from "./effort-facts";
 import { contextInputFromExport } from "./export-input";
 import { longHistory } from "./history-brief";
 import { seasonAccount } from "./season-account";
+import { swimRevisionOf } from "./swim-plan";
+import { swimStartOf } from "./swim-choice";
 import { intakeToLedger, isExternallyProgrammed, watchRulesFromIntake } from "./intake";
 import { planningChecks, scheduledChecks } from "./planning-checks";
-import { postRaceContext, returnReductions, returnWarnings } from "./post-race";
+import { postRaceContext, raceDateConflict, returnReductions, returnWarnings } from "./post-race";
 import { DECISION_GUIDANCE, decisionWarnings, missingDecisions, shortfall } from "./coach-decisions";
 import { livedAgainstRoadmap } from "./lived-vs-roadmap";
 import { prepareModelPayload } from "./outbound";
@@ -22,7 +24,7 @@ import { providerFailureCode, type CoachResult } from "./provider";
 import { aheadOf, basisOf } from "./reply";
 import { factOf, withDays, type PreviewRecord } from "./reply-view";
 import { weekChanges } from "./revision-reader";
-import { correctionCause, detailedDifferences, needsCorrection, prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
+import { correctionCause, detailedDifferences, eventProgressionGaps, needsCorrection, prescriptionReview, prescriptionWarnings, RESOLVE_PLAN, scheduleKey, weeklyDifferences, withPrescription, type PlanRepair } from "./prescription-review";
 import { PLAN_STEP_MINUTES, readDoses, stableId, type RoadmapCandidate, type RoadmapFacts } from "./roadmap-candidate";
 import { parseCandidateReply, PROPOSAL_TASK_ADDENDUM, ROADMAP_SYSTEM, roadmapBrief, roadmapTask, type CommitmentDraft } from "./roadmap-ask";
 import { applyCommitmentRepair, logInvalid, onlyMinima } from "./commitment-repair";
@@ -390,6 +392,12 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const suggestion = read.assessment && !read.assessment.onCard ? undefined : recommendation;
     const because = suggestion ? { ...request, coachSuggested: suggestion } : request;
     const advice = read.assessment;
+    const dateWarnings = postRace && raceDateConflict(postRace.event, [
+      ...(advice?.sections.map((section) => section.text) ?? []),
+      ...(advice?.returnReasons?.flatMap((item) => [item.reason, item.alternative, item.reassess]) ?? []),
+      ...required.flatMap((item) => [item.why, item.expected, item.review]),
+      ...read.candidate.phases.flatMap((phase) => [phase.objective, ...(phase.commitments ?? []).map((item) => item.why)]),
+    ]) ? [`You reported the race on ${input.day(postRace.event.date)}. The earlier date is the start of that week.`] : [];
     const grounded = advice?.returnReasons?.filter(({ baselineWeek, reason, alternative, reassess }) =>
       postRace?.baseline.weeks.includes(baselineWeek) && new Set([reason, alternative, reassess]).size === 3);
     const report = (reductions: typeof returnReview = [], warnings: string[] = []) => {
@@ -402,7 +410,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       });
       const explanation = advice.sections.some((section) => section.label === "Why") ? "Why" : "Trade-offs";
       const sections = advice.sections.flatMap((section) => section.label === explanation
-        ? [{ ...section, text: [...new Set([section.text, ...warnings])].join("\n\n") }, ...reasons] : [section]);
+        ? [{ ...section, text: [...new Set([section.text, ...dateWarnings, ...warnings])].join("\n\n") }, ...reasons] : [section]);
       const text = sections.map((section) => section.text).join("\n\n");
       return { assessment: { text, sections, question: advice.question,
         evidence: evidenceRows?.filter((entry) => entry.field.startsWith("assessment.")),
@@ -464,6 +472,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     }) : [];
     const scheduled = scheduledChecks(now, today, assessment?.context.training.plan.weeks ?? []);
     const finalChecks = check(now);
+    const progression = stage && required.length ? eventProgressionGaps(now).filter(({ weekStart }) =>
+      replacement.some((phase) => phase.from <= weekStart && phase.until >= weekStart)) : [];
     const earlierWarnings = new Set(acceptedChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}:${warning}`)));
     const introduced = finalChecks.flatMap(({ weekStart, warnings }) =>
       warnings.filter((warning) => !earlierWarnings.has(`${weekStart}:${warning}`)).map((warning) => ({ weekStart, warning })));
@@ -471,7 +481,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const reductions = returnWarnings(reduced, grounded);
     const ignoredGuide = stage && (evaluated.dropped.length || guides.length !== (suggestions?.length ?? 0) ||
       guides.some((guide) => !doses.includes(guide)));
-    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), [...introduced, ...reductions,
+    const prescription = prescriptionReview(head, now, raceConflicts, scheduled.filter(shortfall), [...introduced, ...reductions, ...progression,
       ...(ignoredGuide ? [{ weekStart: facts.start, warning: "An event estimate could not replace an existing assumption. Use only the existing event, sport and units." }] : [])]);
     if (raceConflicts.length) {
       const failure = reject("race", prescription ? { prescription, previous: read.candidate } : undefined);
@@ -504,6 +514,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     const direction = phaseChanges(head, now);
     const lost = missingDecisions([...phasesFrom(head.intents, today), ...(repair?.plan?.previous.phases ?? [])], now.intents);
     const tradeoffs = [
+      ...(assessment && swimRevisionOf(revised.roadmap, raw, swimStartOf(today), today)
+        ? ["Review the replacement swims with your next weekly plan before approving them."] : []),
+      ...progression.map(({ weekStart, warning }) => `${weekStart}: ${warning}`),
       ...(draft && onlyMinima(draft.invalid) ? (read.candidate.tradeoffs ?? []).slice(draft.candidate.tradeoffs?.length ?? 0) : []),
       ...reductions.map(({ weekStart, warning }) => `${weekStart}: ${warning}`),
       ...new Set(lost.map((decision) => `No longer fully covered: ${decision.why} ${decision.review}`)),

@@ -27,6 +27,20 @@ describe("commitment verification", () => {
     expect(sessionCheck(check, week, [{ ...upper, parts }, { ...lower, parts }], "scheduled", catalog).status).toBe("fulfilled");
   });
 
+  it("DC-K4: each full-body lift must deliver its own working sets, excluding warm-ups", () => {
+    const catalog = sharedSeedCatalog();
+    const slugs = ["squat", "press", "pull"].map((pattern) => catalog.find((move) => move.pattern === pattern)!.slug);
+    const check = commitments.parse([{ ...decision, modality: "strength", metric: "fullBodySessions", minimum: 1, sets: 6 }])[0]!;
+    const assess = (sets?: number) => sessionCheck(check, week, [{ day: "Fri", modality: "strength", minutes: 45,
+      parts: [{ kind: "movement", slug: slugs[0]!, role: "warmup", sets: 4 },
+        ...slugs.map((slug) => ({ kind: "movement" as const, slug, sets }))] }], "scheduled", catalog);
+    expect(assess(1).value).toBe(0);
+    expect(assess(2).value).toBe(1);
+    expect(assess().value).toBeNull();
+    expect(sessionCheck(check, week, [{ day: "Mon", modality: "strength", minutes: 35, logged: true,
+      exercises: slugs.map((slug) => ({ slug, sets: [{ n: 2, reps: 5 }] })) }], "logged", catalog).value).toBe(1);
+  });
+
   it("requires an ordered pair for transitions and keeps both bounds of prescribed repetitions", () => {
     const move: Commitment = { ...decision, modality: "strength", metric: "movement", minimum: 1, slug: "lift", sets: 3, reps: "8–12" };
     const scheduled = (reps: string) => sessionCheck(move, week, [{ day: "Fri", modality: "strength", minutes: 25,

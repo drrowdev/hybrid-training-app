@@ -57,6 +57,20 @@ export function postRaceContext(intake: Record<string, unknown>, history: readon
 
 export type PostRace = ReturnType<typeof postRaceContext>;
 
+/** A week label is valid for totals, not as the date of the competition. */
+export function raceDateConflict(event: NonNullable<PostRace>["event"], statements: readonly string[]) {
+  const monday = mondayOfYmd(event.date);
+  if (monday === event.date) return false;
+  const date = new Date(`${monday}T00:00:00Z`);
+  const month = date.toLocaleString("en-GB", { month: "long", timeZone: "UTC" });
+  const day = `0?${date.getUTCDate()}(?:st|nd|rd|th)?`;
+  const name = `(?:${month}|${month.slice(0, 3)}\\.?)`;
+  const label = `(?:${monday}|${day} ${name}|${name} ${day})`;
+  const race = "(?:race|competition|event)";
+  const claim = new RegExp(`\\b(?:${race} (?:was |took place )?(?:on )?${label}|${label} ${race})\\b`, "i");
+  return statements.some((text) => claim.test(text));
+}
+
 /** Look at the calculated weeks, not the end target of a multi-week phase.
  * A comparison can prompt reconsideration but never adds work by itself. */
 export function returnReductions(context: PostRace, head: Revision,

@@ -10,6 +10,7 @@ import { MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type DraftLayout, type DraftS
 import type { StoredSwimPlan, StoredSwimProposal } from "./reply-store";
 import { headOf, type AcceptedRoadmap } from "./accepted-roadmap";
 import { longestSwimByWeek } from "./roadmap-candidate";
+import { decisionsFor, sessionCheck, shortfall } from "./coach-decisions";
 
 /** A swim the athlete's swimming plan has on a day of the week: the swimming module wrote it, and the coach places the rest of the week around it. */
 export type PlanSwim = { day: Day; date: string; title: string; minutes: number; metres?: number; intensity: Intensity; lines: string[] };
@@ -20,25 +21,48 @@ export type SwimPlanWeek = { sessions: PlanSwim[] } | null;
 export function swimRevisionOf(roadmap: AcceptedRoadmap, raw: Record<string, unknown>, start: string, today: string) {
   const head = headOf(roadmap);
   if (start < today || head.facts.externalPrograms?.some((program) => program.modality === "swim")) return null;
-  const target = longestSwimByWeek(head.intents, head.skeleton.weeks, head.facts.swimming).get(start);
-  if (!target) return null;
   // Rolling the calendar forward must neither create nor erase an accepted change.
   const index = roadmap.revisions.findLastIndex((revision) => revision.cause.kind === "candidate");
   const accepted = roadmap.revisions[index];
   const previous = roadmap.revisions[index - 1];
   if (!accepted || !previous || !previous.skeleton.weeks.some((week) => week.weekStart === start)) return null;
-  const revised = longestSwimByWeek(accepted.intents, accepted.skeleton.weeks, accepted.facts.swimming).get(start);
-  const before = longestSwimByWeek(previous.intents, previous.skeleton.weeks, previous.facts.swimming).get(start);
-  if (!revised || (before != null && (target <= before || revised <= before))) return null;
-  const issued = swimPlanWeek(raw, start, today)?.sessions;
-  if (!issued?.length || issued.some((swim) => !swim.metres || swim.metres >= target)) return null;
   const active = rowsOf(raw.swim_plans).filter((plan) => plan.status === "active");
   if (active.length !== 1 || !active[0]?.id) return null;
   const remaining = rowsOf(raw.swim_workouts).filter((row) => row.plan_id === active[0]!.id &&
     typeof row.scheduled_date === "string" && row.scheduled_date >= today);
   if (remaining.some((row) => row.status !== "scheduled" || row.session_id || String(row.scheduled_date) < start)) return null;
-  if (remaining.filter((row) => String(row.scheduled_date) <= addDaysToYmd(start, 6)).length !== issued.length) return null;
-  return { weekStart: start, targetMetres: target, issued };
+  const targets = (revision: typeof head) => longestSwimByWeek(revision.intents, revision.skeleton.weeks, revision.facts.swimming);
+  const current = targets(head);
+  const revised = targets(accepted);
+  const prior = targets(previous);
+  const changed = [];
+  let accounted = 0;
+  for (const { weekStart, minutes } of head.skeleton.weeks) {
+    if (weekStart < start || !remaining.some((row) => String(row.scheduled_date) >= weekStart &&
+      String(row.scheduled_date) <= addDaysToYmd(weekStart, 6))) continue;
+    const issued = swimPlanWeek(raw, weekStart, today)?.sessions;
+    if (!issued?.length || issued.some((swim) => !swim.metres)) return null;
+    accounted += issued.length;
+    if (!minutes.swim) continue;
+    const target = current.get(weekStart);
+    const before = prior.get(weekStart) ?? 0;
+    const distance = target && target > before && (revised.get(weekStart) ?? 0) > before &&
+      issued.every((swim) => swim.metres! < target);
+    const sessions = issued.map((swim) => ({ ...swim, modality: "swim" as const }));
+    const gaps = (revision: typeof head) => decisionsFor(revision.intents, weekStart)
+      .filter((item) => item.modality === "swim" && item.minimum > 0 &&
+        shortfall(sessionCheck(item, weekStart, sessions, "scheduled")));
+    const old = gaps(previous);
+    const acceptedGaps = gaps(accepted);
+    const unmet = gaps(head).filter((item) => {
+      const same = (other: typeof item) => other.metric === item.metric && other.day === item.day && other.minimum >= item.minimum;
+      return acceptedGaps.some(same) && !old.some(same);
+    });
+    if (distance || unmet.length) changed.push({ weekStart, targetMetres: target ?? null, issued, unmet });
+  }
+  if (accounted !== remaining.length || !changed.length) return null;
+  const lastDate = remaining.map((row) => String(row.scheduled_date)).sort().at(-1)!;
+  return { ...changed[0]!, changes: changed.slice(1), lastDate };
 }
 
 /** An unaccepted plan cannot be saved after its first day or with an obsolete preview generator. */

@@ -276,7 +276,9 @@ const UNIT_OF_KEY = (key: string): Unit | undefined => {
 };
 /** Dates are left out of a count of numbers: the day of a date is not a measure, and a payload full of dates would match any day a note cites as a kilo. */
 const withoutDates = (text: string) =>
-  text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ").replace(/\b\d{2}-\d{2}\b/g, " ").replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})[a-z]*\\b|\\b(?:${MONTHS})[a-z]*\\.?\\s+\\d{1,2}\\b`, "gi"), " ");
+  text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ").replace(/\b\d{2}-\d{2}\b/g, " ")
+    .replace(new RegExp(`\\b(?:\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})[a-z]*|(?:${MONTHS})[a-z]*\\.?\\s+\\d{1,2}(?![.,]\\d))\\b(?:,?\\s+\\d{4}\\b)?`, "gi"), " ")
+    .replace(new RegExp(`\\b(?:${MONTHS})[a-z]*\\s+\\d{4}\\b`, "gi"), " ");
 
 // Only immediate comparisons imply a sign. "Fell to 40%" is a level, not a fall of 40%.
 function percentDirection(before: string, after: string): number {
