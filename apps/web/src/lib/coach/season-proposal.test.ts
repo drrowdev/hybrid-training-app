@@ -142,6 +142,29 @@ describe("assessment advice", () => {
     expect(final.assessment?.text).toBe(final.assessment?.sections.map(({ text }) => text).join("\n\n"));
   });
 
+  it.each(["weaker", "worse", "unchanged", "better"])("DC-K4: pairs advice with the better calculated programme after a checkpoint (%s)", async (variant) => {
+    const request = await input();
+    const decision = { modality: "strength", metric: "minutes", minimum: 120, timing: "phaseEnd",
+      why: "Keep time for the lifts.", expected: "Maintain strength.", review: "Check sets." };
+    const draft = (corrected: boolean) => reply(request.state, { assessment: { ...findings, ...advice, decision: "revise",
+      recommendation: corrected ? "Second recommendation." : "First recommendation." } }, (phase) => ({
+      ...phase, targets: { ...phase.targets, strength: !corrected || variant === "unchanged" ? 65 : variant === "worse" ? 40 : 120 },
+      commitments: [{ ...decision, minimum: corrected && variant === "weaker" ? 60 : 120 }],
+    }));
+    const first = await proposeSeason({ ...request, background: {}, ask: askWith(draft(false)) });
+    if (first.status !== "correction") throw new Error(first.status);
+    const ask = askWith(draft(true));
+    const final = await proposeSeason({ ...request, background: { repair: JSON.parse(JSON.stringify(first.repair)) }, ask });
+    if (final.status !== "proposed") throw new Error(final.status);
+    expect(ask).toHaveBeenCalledTimes(1);
+    const phase = final.proposal.candidate.phases[0]!;
+    expect(phase.targets.strength).toBe(variant === "better" ? 120 : 65);
+    expect(phase.commitments?.[0]?.minimum).toBe(120);
+    expect(final.proposal.suggestion).toBe(variant === "better" ? "Second recommendation." : "First recommendation.");
+    expect(final.assessment?.text).toContain(final.proposal.suggestion);
+    expect(final.costUsd).toBe(0.1);
+  });
+
   it("keeps the evidence for a short rationale and a specific follow-up separate from the advice", async () => {
     const request = await input();
     const question = "What stopped your last swim?";

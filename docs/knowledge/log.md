@@ -7234,3 +7234,17 @@ The overlap repair requires a complete strategy, but the previous output schema 
 DC-K4, DC-SW9: a season decision is not permission to overwrite booked workouts. Compare the remaining pool schedule against newly accepted distance, frequency and time commitments. Pass those commitments to both swim writers, correct insufficient days before writing sets and use the linked week approval for a replacement. Preserve started work, external ownership and safety checks. Full-body prescriptions distinguish a split routine from lower-body, press and pull coverage in each lift, with an optional working-set minimum per lift. Missing detail remains unknown.
 
 For revised builds compare cycling support in the actual long-ride week and flag missing HYROX station checks. These are review prompts and warnings, not training limits. Distinguish reported competition dates from week starts and logged ride duration records from rolling-year references. A local replay of the pending proposal against issued swims found both workout-distance gaps and the later missing visit. No athlete record was changed.
+
+## [2026-12-23] fix | Disambiguate zero swim endpoints and validate strategy pages
+
+DC-K4: a response with explicit zero swim minutes and a null longest workout ends at zero metres. Null minutes still inherit; missing distances for positive or inherited swim time still undergo validation. A dated pause remains distinct. Check decision and question consistency before requesting additional pages. Return bounded phase dates and field hints on correction, never raw validator text.
+
+Two offline synthetic 26-week replays matched the corresponding manually normalized calendars. This checks compatibility, not live provider support, cost, latency or coaching superiority. No change to provider selection.
+
+## [2026-12-23] fix | Compare accepted weeks with the original plan after interruptions
+
+DC-K4, DC-P4: weekly reviews, season revisions and workout layouts share a dated comparison of the earliest plan with comparable remaining goals, the prescription in force when each week was lived, recent logged work and current limits. A phase deadline is not evidence of recovery. Consecutive material reductions in upcoming build or return weeks prompt reconsideration, not automatic restoration. The two-week comparison is a review convention, not a training threshold. Active restrictions, missing coverage and deliberate pauses are distinct from missed work.
+
+Offline checks varied break timing and availability across two synthetic profiles. The comparison identified all 16 two-week returns, including those landing on a phase endpoint. Neither uninterrupted control triggered it. The 34 simulated histories retained their original calculated schedules. These checks establish the evidence available to the coach, not the quality of future model decisions.
+
+Keep the pre-break reference through a short return and monitor settled decisions until a due check or changed evidence. Compare complete corrections by week, sport and commitment. A smaller gap cannot compensate for a new one elsewhere. Keep the matching advice with the selected programme; unreadable corrections stay private for explicit resume.

@@ -159,6 +159,32 @@ describe("season swim workout-distance progression", () => {
     { ...phase("build", "2027-02-08", "2027-02-14", { swim: 90 }), longestSwimMetres: 2400 },
   ];
 
+  it("DC-K4: only an explicit zero-minute endpoint supplies a null swim distance, not a whole-phase pause", () => {
+    const parse = (swim: number | null, longestSwimMetres: number | null) => {
+      const written = candidate();
+      const [first, ...rest] = written.phases;
+      const read = parseCandidateReply(JSON.stringify({ ...written, phases: [
+        { ...first, targets: { ...first!.targets, swim }, longestSwimMetres }, ...rest,
+      ] }));
+      if ("errors" in read) throw new Error(read.errors.join("; "));
+      return read.candidate;
+    };
+    const zero = parse(0, null);
+    expect(checkCandidate(zero, FACTS)).toEqual([]);
+    expect(zero).toEqual(parse(0, 0));
+    expect(parse(0, 400).phases[0]?.longestSwimMetres).toBe(400);
+    for (const minutes of [null, 40]) {
+      const incomplete = parse(minutes, null);
+      expect(incomplete.phases[0]?.longestSwimMetres).toBeUndefined();
+      expect(checkCandidate(incomplete, FACTS)).toContain("Phase 1 does not give the total distance of its longest swim workout.");
+    }
+    const weeks = ["2027-01-18", "2027-01-25", "2027-02-01"].map((weekStart) => ({ weekStart }));
+    const ending = { ...zero.phases[0]!, from: weeks[0]!.weekStart, until: "2027-02-07" };
+    expect([...longestSwimByWeek([ending], weeks, { recentLongestSessionMetres: 1500 }).values()]).toEqual([1000, 500, 0]);
+    expect(checkCandidate(zero, { ...FACTS, externalPrograms: [{ modality: "swim", basis: "stated" }] }))
+      .toContain("Phase 1 targets swim, which the athlete has assigned elsewhere.");
+  });
+
   it("interpolates phase-end total workout distances from the recent longest workout, and carries progression beyond the stated milestone", () => {
     const weeks = ["2027-01-18", "2027-01-25", "2027-02-01", "2027-02-08"].map((weekStart) => ({ weekStart }));
     expect([...longestSwimByWeek(phases, weeks, { recentLongestSessionMetres: 1700, poolMetres: 25 })]).toEqual([

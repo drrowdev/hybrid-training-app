@@ -3,7 +3,7 @@ import { DAYS } from "./plan-eval";
 import { BASES, ROLES } from "./roadmap-candidate";
 
 // Azure strict outputs require every property, including optional fields.
-// Null is the wire representation of an omitted value, never a zero target.
+// Null omits a field; only an explicit zero-minute swim implies zero distance.
 type Schema = Record<string, unknown>;
 const object = (properties: Record<string, Schema>) => ({
   type: "object", properties, required: Object.keys(properties), additionalProperties: false,
@@ -36,7 +36,8 @@ const dose = object({ peakWeekMinutes: nullable(integer), sessionsPerWeek: nulla
 const findings = { strengths: text, priorities: text, reasoning: text };
 const advice = {
   decision: choice(["keep", "ask", "revise"]),
-  recommendation: text, rationale: text, reassess: text, question: nullable(text),
+  recommendation: text, rationale: text, reassess: text,
+  question: { ...nullable(text), description: "One question for ask. Must be null for keep or revise." },
   raceActions: list(object({ source: text, choice: choice(["practice", "observe"]) })),
   returnReasons: list(object({ modality, baselineWeek: text, reason: text, alternative: text, reassess: text })),
 };
@@ -45,7 +46,9 @@ const programme = {
   phases: list(object({
     id: text, from: text, until: text, role: choice(ROLES), basis, objective: text,
     targets: object(Object.fromEntries(decisionModalities.map((key) => [key, nullable(integer)]))),
-    longRide: nullable(integer), longestSwimMetres: nullable(integer), protect: nullable(list(modality)),
+    longRide: nullable(integer), longestSwimMetres: { ...nullable(integer),
+      description: "Coach-planned swimming: total workout metres at phase end, 0 for zero swim minutes. Null for external swimming." },
+    protect: nullable(list(modality)),
     raceFocus: nullable(object({ source: text, why: text })), commitments: list(decision),
   })),
   doses: list(object({ event: text, modality, minimum: dose, recommended: dose, basis, why: text })),

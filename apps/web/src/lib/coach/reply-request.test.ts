@@ -264,6 +264,39 @@ describe("requested assessments without changing goals", () => {
     expect(await status()).toBeNull();
   });
 
+  it("rejects an inconsistent question before paying for a continuation page", async () => {
+    const { start, deliver, deliveries, ask, tables } = await background();
+    const rows = prescriptionSlots.map((_, i) => ({ from: first.from, until: first.until,
+      check: { ...frequency, metric: "movement", slug: `lift-${i}` }, slotMinutes: null }));
+    const draft = strategy("revise", rows, true);
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(answer(JSON.stringify({ ...JSON.parse(draft.text), question: "Private question?" })))
+      .mockResolvedValueOnce(strategy("keep"));
+    await start({ text });
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    expect(ask.mock.calls.map(([, call]) => call.format)).toEqual([undefined, "athlete", "strategy", "strategy"]);
+    const retry = ask.mock.calls[3]![1].prepared;
+    expect(retry.payload.brief?.training).toMatchObject({ invalidFields: ["question"], correction: expect.any(String) });
+    expect(retry.body).not.toContain("Private question?");
+    expect(tables.coach_proposals).toHaveLength(0);
+  });
+
+  it("DC-K4: gives the correction only the missing swim field and its phase dates, not raw draft text", async () => {
+    const { start, deliver, deliveries, ask, tables } = await background();
+    const bad = { ...change, objective: "Private rejected text", targets: { ...change.targets, swim: 50 }, longestSwimMetres: undefined };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+      .mockResolvedValueOnce(programme(bad)).mockResolvedValueOnce(programme(change, frequency, true));
+    await start({ text });
+    for (let i = 0; i < 6; i++) await deliver(deliveries[i]!);
+    const call = ask.mock.calls[4]![1];
+    expect(call.format).toBe("programme_correction");
+    expect(call.prepared.payload.brief?.training).toMatchObject({ invalidPhases: [
+      { from: first.from, until: first.until, missing: "longestSwimMetres", swimMinutes: 50 },
+    ] });
+    expect(call.prepared.body).not.toContain("Private rejected text");
+    expect(tables.coach_proposals).toHaveLength(1);
+  });
+
   it("DC-K4: resumes only the missing page and checks the whole strategy across page boundaries", async () => {
     const { start, deliver, deliveries, ask, jobs, status, tables } = await background();
     const rows = prescriptionSlots.map((_, i) => ({ from: first.from, until: first.until,

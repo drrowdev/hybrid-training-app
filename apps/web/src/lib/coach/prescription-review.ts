@@ -8,8 +8,9 @@ import { PHASE_LABEL } from "@/components/coach/coach-view";
 import { unavailableShare } from "./limits";
 import type { SpecialistBrief } from "./outbound";
 import { planningHorizon, planningWindow } from "./planning-horizon";
-import { commitments, decisionsFor, decisionWarnings, pausedIn, phaseChecks, shortfall, type DecisionCheck } from "./coach-decisions";
-import { mondayOfYmd } from "../dates";
+import { commitments, decisionsFor, decisionWarnings, missingDecisions, pausedIn, phaseChecks, shortfall, type DecisionCheck } from "./coach-decisions";
+import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { decisionGaps, improves, type Gap } from "./correction-quality";
 
 /** Compare concurrent work, not the biggest ride and biggest week on different dates. */
 export function eventProgressionGaps(after: Revision) {
@@ -109,6 +110,33 @@ export function needsCorrection(review: ReturnType<typeof prescriptionReview>) {
 }
 
 export type PlanRepair = { prescription: NonNullable<ReturnType<typeof prescriptionReview>>; previous: RoadmapCandidate };
+
+function planGaps(review: ReturnType<typeof prescriptionReview>): Gap[] {
+  if (!review) return [];
+  const gaps = decisionGaps(review.commitments);
+  for (const check of review.commitments) {
+    if (!check.decision.tradeoff) {
+      for (const gap of decisionGaps([check])) gaps.push({ key: `unexplained:${gap.key}`, amount: 1 });
+    }
+  }
+  for (const gap of review.cuts) gaps.push({ key: `cut:${gap.weekStart}:${gap.modality}:${gap.of ?? ""}`, amount: gap.proposed - gap.used });
+  for (const gap of review.removed) gaps.push({ key: `lost:${gap.weekStart}:${gap.modality}`, amount: 1 });
+  for (const gap of review.displaced) {
+    for (let date = gap.from; date <= gap.until; date = addDaysToYmd(date, 7)) {
+      gaps.push({ key: `lost:${date}:${gap.modality}`, amount: 1 });
+    }
+  }
+  for (const gap of review.newGaps) gaps.push({ key: `event:${gap.event}:${gap.modality}:${gap.measure}`,
+    amount: gap.plan === null ? Infinity : gap.before - gap.plan });
+  for (const gap of review.feasibility) gaps.push({ key: `fit:${gap.weekStart}:${gap.warning}`, amount: 1 });
+  for (const race of review.raceConflicts) gaps.push({ key: `race:${race}`, amount: 1 });
+  return gaps;
+}
+
+export function improvesPlan(first: PlanRepair, next: ReturnType<typeof prescriptionReview>, revised: Revision) {
+  return !missingDecisions(first.previous.phases, revised.intents).length &&
+    improves(planGaps(first.prescription), planGaps(next));
+}
 
 export function correctionCause({ prescription }: PlanRepair) {
   if (prescription.raceConflicts.length) return "race";

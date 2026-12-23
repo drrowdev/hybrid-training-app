@@ -27,6 +27,7 @@ import { EVENT_SOON_DAYS, type WeekRead } from "./week-read";
 import { addDaysToYmd } from "../dates";
 import { PRE_RACE_TASK, RACE_TASK, readRacePlans, readRaceReviews, type racePreparation, type RaceBrief, type RacePlan, type RaceReview } from "./competition-review";
 import { PROFILE_GUIDANCE, type decisionChecks } from "./athlete-profile";
+import { REBUILD_GUIDANCE, type rebuildReview } from "./rebuild-review";
 import { INVESTIGATE } from "./performance";
 import { KIND_WORD } from "./week-words";
 import { figures, liftFigures, performanceFigures, renderer, swimFigures, type Figure as NoteFigure, type Evidence } from "./figure";
@@ -74,6 +75,7 @@ export function weeklyNotePrompt(brief: SpecialistBrief | undefined) {
     weekly.completedWork && WORK_GUIDANCE,
     weekly.planningWindow && HORIZON_GUIDANCE,
     weekly.postRace && RETURN_GUIDANCE,
+    weekly.rebuildReview && REBUILD_GUIDANCE,
     weekly.decisionHistory && 'Review accepted commitments against their expected benefit and any prior nextCheck due in the week reviewed. Return decisionReviews:[{ref,action:"continue"|"progress"|"adjust"|"stop"|"unknown",reason,evidenceIndexes:number[],nextCheck:{weekStart,criterion}}] with the most important finding first. Use each decision’s latest ref and up to eight zero-based indexes into that row’s evidence. Completion alone is not improvement. Without comparable logs or required feedback use unknown. In reason tell the athlete what was tried, what the cited performance or stated effort showed and what you recommend. In criterion give one observable if/then condition for reconsidering it, relative to that evidence, not a new benchmark. Pick the weekStart from weekly.ahead, omit nextCheck if none. The main follow-up is displayed separately: avoid repeating it in summary. Use change for edits requiring approval.',
     weekly.reassess && "At this decision point use weekly.reassess and planningChecks. Compare completed training and comparable performances with the next block, the athlete's feedback and fixed commitments. If an assumption no longer holds, propose an adjustment for approval. Otherwise name the next observable trigger. Do not infer recovery or session frequency from minutes.",
     garmin.athleteProfile && PROFILE_GUIDANCE,
@@ -104,6 +106,7 @@ export type AnsweredChange = { proposedOn: string; change: string; answer: "acce
 
 export type WeeklyNoteInput = {
   postRace?: PostRace;
+  rebuildReview?: ReturnType<typeof rebuildReview>;
   completedWork?: ReturnType<typeof completedWork>;
   decisionHistory?: ReturnType<typeof decisionHistory>;
   planningChecks?: ReturnType<typeof planningChecks>;
@@ -160,7 +163,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
   const ahead = head.skeleton.weeks.slice(0, Math.min(input.weeks ?? DETAIL_WEEKS, DETAIL_WEEKS));
   const phase = head.intents.find((entry) => entry.from <= start && entry.until >= start);
   const boundary = !!phase && before.intents.some((entry) => entry.until >= before.facts.start && entry.until < start);
-  const reassess = input.postRace || boundary || input.block || input.races?.length || input.decisions?.length || input.decisionHistory?.length ||
+  const reassess = input.rebuildReview?.sports.some((sport) => sport.mode === "review") || input.postRace || boundary || input.block || input.races?.length || input.decisions?.length || input.decisionHistory?.length ||
     input.planningChecks?.some((week) => week.warnings.length || week.commitments?.some((item) => item.status === "partial" || item.status === "compromised"));
   const gap = !input.recordEnds && ahead.length ? currentInterruption(head.facts.recent, head.facts.returning) : undefined;
   const horizon = addDaysToYmd(lived.asOf, EVENT_SOON_DAYS);
@@ -183,6 +186,7 @@ export function weeklyNoteBrief(input: WeeklyNoteInput): SpecialistBrief {
         planningWindow: planningHorizon(start),
         ...(input.completedWork?.length ? { completedWork: input.completedWork } : {}),
         ...(input.postRace ? { postRace: { ...input.postRace, review: returnReductions(input.postRace, head, input.planningChecks) } } : {}),
+        ...(input.rebuildReview && !input.recordEnds ? { rebuildReview: input.rebuildReview } : {}),
         ...(input.decisionHistory?.length ? { decisionHistory: input.decisionHistory.map((row, i) => ({ ...row, ref: `d${i}` })) } : {}),
         ...(input.planningChecks?.length ? { planningChecks: input.planningChecks } : {}),
         ...(reassess ? { reassess: { phaseBoundary: boundary, objective: phase?.objective, reviewBy: phase?.until,

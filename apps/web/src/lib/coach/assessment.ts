@@ -18,12 +18,12 @@ export const assessmentIssues = {
   commitments: "Return checkable commitments for each substantive recommendation in the changed phases. Correct the allocation or explain the compromise and when to reassess.",
   json: "Return a single complete JSON object, with assessment and phases at the top level.",
   assessment: "Include all assessment fields. Give a distinct recommendation, rationale and reassess, each one short statement. Put detail in the findings.",
-  question: "Provide one nonempty question only for ask; omit it for keep or revise.",
+  question: "If a missing fact changes the decision, choose ask, give one question and no changes. For keep or revise set question to null.",
   decision: "Use keep or ask with no phases. Only use revise with actual replacement phases.",
   evidence: "Use only supplied figure keys in explanations. Do not put placeholders inside phases or doses.",
   phases: "Supply phases as an array of complete phases with dates, role, id, objective, basis and numeric targets.",
   boundaries: "Replace whole accepted phases, keeping the outer dates. Leave unchanged phases out.",
-  constraints: "Respect the accepted calendar, stated limits, swim distance requirements and external programming. Omit externally owned targets.",
+  constraints: "Check training.invalidPhases for rejected dates, missing fields and external sports. Respect the accepted calendar and stated limits. For Coach-planned swim progression give longestSwimMetres in each phase, 0 for zero swim minutes. Leave externally programmed targets and distances null.",
   focus: "Use only a supplied race source with supporting evidence and a short reason for practice. Otherwise omit raceFocus.",
   race: "Match each answered race's choice to the resulting phase practice.",
   unchanged: "The proposal has no effective change beyond small time adjustments. Specify the training consequence in a changed commitment or return keep with a reason and phases:[].",
@@ -55,7 +55,7 @@ export const ASSESSMENT_SYSTEM = [
   "In strict output group each commitment's why, expected, review and tradeoff inside rationale. Use a short clause per field. Write strengths, priorities and reasoning as independent observations about completed work and the accepted plan only. Put every comparison to a proposed change in recommendation and rationale instead. Use at most two concise paragraphs per finding. Do not repeat the same evidence across sections.",
   "Keep the response compact: do not repeat accepted phases, narrative findings or unchanged event guides. For keep or ask, return only assessment and phases:[]. For revise, include only affected whole phases and new evidence or trade-offs.",
   'Add top-level assessment:{strengths:string,priorities:string,reasoning:string,decision:"keep"|"ask"|"revise",recommendation:string,rationale:string,reassess:string,question?:string,raceActions?:array} to the roadmap JSON. The first three fields are independent detailed findings about the current plan, not a repeat of the short advice. Lead each section with its main point. Separate topics with blank lines. Use short paragraphs or one "- " line per item for parallel points. Keep proposed edits in the recommendation and phases. Ground each judgment in dated evidence and its premise, state important unknowns and tradeoffs, and explain what should stay or change and why. Use supplied {{figure}} keys for numbers where available. Plain text, second person, no headings or implementation details.',
-  'Choose ask with phases:[] only when a specific missing fact only the athlete knows would change the decision. Name the dependency in rationale and put one neutral question in question, never a generic request for feedback or a diagnostic workout. Do not ask again after an answer. Otherwise keep with phases:[] and explain why if the current approach fits or the review is advice only. Only when training.assessment.propose is true and a phase change is warranted choose revise and supply the actual replacement phases. Omit question unless asking.',
+  'Choose ask with phases:[] only when a specific missing fact only the athlete knows would change the decision. Name the dependency in rationale and put one neutral question in question, never a generic request for feedback or a diagnostic workout. Do not ask again after an answer. Otherwise keep with phases:[] and explain why if the current approach fits or the review is advice only. Only when training.assessment.propose is true and a phase change is warranted choose revise and supply the actual replacement phases. Set question to null unless asking.',
 ].join("\n");
 
 const paragraph = z.string().trim().min(1);

@@ -1,6 +1,7 @@
 import { headOf } from "./accepted-roadmap";
 import { addDaysToYmd, isoWeekdayYmd, mondayOfYmd } from "../dates";
 import { decisionsFor, decisionWarnings, sessionCheck, shortfall } from "./coach-decisions";
+import { decisionGaps, improves } from "./correction-quality";
 import { DAYS } from "./plan-eval";
 import { coachConfigForWeekLayout, APP_CALL_TIMEOUT_MS } from "./app-config";
 import { athleteSkeleton } from "./athlete-skeleton";
@@ -345,30 +346,44 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     answered += swimsAnswer.costUsd;
     let judged = judge(swimsAnswer.text);
     // An answer that cannot be used, or whose weeks repeat, is asked for once more: the repeating weeks stand when the second answer is no better or cannot be had, since the athlete may have asked for them.
-    const gaps = (swims: Extract<BlockCheck, { ok: true }>["swims"]) => skeleton.slice(0, choice.weeks).flatMap(({ weekStart, commitments }) => {
+    type Usable = Extract<BlockCheck, { ok: true }>;
+    const checks = (swims: Usable["swims"]) => skeleton.slice(0, choice.weeks).flatMap(({ weekStart, commitments }) => {
       const pool = swims.filter((swim) => mondayOfYmd(swim.date) === weekStart);
       const sessions = pool.map(({ date, minutes, metres }) => ({ day: DAYS[isoWeekdayYmd(date)]!, modality: "swim" as const, minutes: minutes ?? 0, metres }));
-      return commitments.filter((item) => item.metric !== "minutes" || pool.every((swim) => swim.minutes !== null))
-        .map((item) => sessionCheck(item, weekStart, sessions, "scheduled")).filter(shortfall);
+      return commitments.map((item) => {
+        const check = sessionCheck(item, weekStart, sessions, "scheduled");
+        return item.metric === "minutes" && pool.some((swim) => swim.minutes === null)
+          ? { ...check, status: "unknown" as const, value: null } : check;
+      });
     });
+    const gaps = (block: Usable) => [
+      ...decisionGaps(checks(block.swims)),
+      ...(block.notes.roadmapSwimTargetShortfalls ?? []).map((gap) =>
+        ({ key: gap.weekStart, amount: gap.targetMetres - gap.proposedMetres })),
+      { key: "repeated", amount: Number(block.notes.repeats) },
+      { key: "firstWeekRise", amount: block.notes.firstWeek?.metres ?? 0 },
+    ];
     const wanted = (answer: typeof judged): string[] | null => {
       if (!answer.ok) return answer.reasons;
-      const missed = gaps(answer.checked.swims);
-      if (missed.length || (reconsider && answer.checked.notes.roadmapSwimTargetShortfalls?.length)) {
-        return ["Check every week against its accepted swim commitments and longest workout. If a target cannot fit, explain the trade-off and when to progress."];
+      const reasons = checks(answer.checked.swims).filter(shortfall).map(({ weekStart, value, decision }) =>
+        `${weekStart}: ${decision.metric} ${value}, expected ${decision.minimum}.`);
+      if (reconsider) for (const gap of answer.checked.notes.roadmapSwimTargetShortfalls ?? []) {
+        reasons.push(`${gap.weekStart}: longest workout ${gap.proposedMetres} m, target ${gap.targetMetres} m.`);
       }
-      return answer.checked.notes.repeats ? [BLOCK_REPEATS_SAYS] : null;
+      if (answer.checked.notes.repeats) reasons.push(BLOCK_REPEATS_SAYS);
+      return reasons.length ? reasons : null;
     };
     const again = wanted(judged);
     if (again) {
-      console.error(JSON.stringify({ event: "coach_swim_refused", attempt: 1, reasons: again.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
+      console.error(JSON.stringify({ event: "coach_swim_refused", attempt: 1,
+        reasons: judged.ok ? ["review planned swims"] : again.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
       if (!retrySetup && remaining() >= RETRY_BLOCK_MS) {
         try {
           swimsAnswer = await asked({ system: SWIM_BLOCK_SYSTEM, task: swimBlockRetryTask(again), prepared: block, day: today }, remaining());
           answered += swimsAnswer.costUsd;
           const second = judge(swimsAnswer.text);
           if (!second.ok) console.error(JSON.stringify({ event: "coach_swim_refused", attempt: 2, reasons: second.reasons.slice(0, 8).map((reason) => reason.slice(0, 160)) }));
-          if (second.ok || !judged.ok) judged = second;
+          if (!judged.ok || (second.ok && improves(gaps(judged.checked), gaps(second.checked)))) judged = second;
         } catch {
           // The first answer's outcome stands.
         }
@@ -403,7 +418,7 @@ export async function swimPlanRequest(deps: SwimPlanDeps): Promise<NoteRequest> 
     const plan: StoredSwimPlan = {
       form, start, weekdays: choice.weekdays, sessionMinutes: choice.sessionMinutes, weeks: written.course.weeks.length, goal: choice.goal,
       setup: setupFactsOf(facts, poolLabel, pool.basis), preview, digest: previewDigestOf(preview),
-      reasons: [...written.reasons, ...decisionWarnings(gaps(written.swims))], notes: written.notes,
+      reasons: [...written.reasons, ...decisionWarnings(checks(written.swims).filter(shortfall))], notes: written.notes,
       ...(written.evidence ? { evidence: written.evidence } : {}),
       smaller: smallerThanRecent(preview, recent?.medianMetres ?? null), unmatched, generator: COACH_SWIM_WRITER,
       ...(replacing ? { replaces: { endedOn: replacing.endedOn, ...(replacing.poolM !== undefined ? { poolM: replacing.poolM } : {}) } } : {}),
