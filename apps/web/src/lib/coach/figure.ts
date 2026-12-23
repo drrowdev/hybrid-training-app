@@ -4,6 +4,7 @@ import type { ModalityProgress } from "./modality-progress";
 import type { ModalityMinutes } from "./progression-eval";
 import type { recentCardioForReply } from "./recent-cardio";
 import { KIND_WORD, minutesText } from "./week-words";
+import { formatMinutesToClock } from "../cardio/units";
 
 const figure = z.object({
   metric: z.string().min(1), value: z.number().finite(), unit: z.enum(["min", "%", "ratio", "days", "kg", "m", "seconds", "watts"]),
@@ -64,7 +65,7 @@ export function performanceFigures(progress?: ModalityProgress | null) {
         garmin.push({
           metric: `${window}Best${i}`, value, unit: effort.unit, period: windows[window], basis: "measured",
           premise: `${effort.modality}: ${effort.effort} in watch record`,
-          phrase: `${effort.effort} of ${value} ${effort.unit} (${windows[window]})`,
+          phrase: `${effort.effort} of ${effort.unit === "seconds" ? formatMinutesToClock(value / 60) : `${value} ${effort.unit}`} (${windows[window]})`,
         });
       }
     });

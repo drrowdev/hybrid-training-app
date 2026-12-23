@@ -3,7 +3,7 @@ import { addDaysToYmd, mondayOfYmd } from "@/lib/dates";
 import type { Revision } from "./accepted-roadmap";
 import { SPORT, sportLabel } from "./focus";
 import { shortDay, withDays } from "./labels";
-import { detailPhases, phaseDirection } from "./planning-horizon";
+import { accountedWeek, detailPhases, phaseDirection } from "./planning-horizon";
 import { decisionsFor } from "./coach-decisions";
 import { loggedMinutesByModality } from "./skeleton-plan";
 import type { LoadWeek } from "./load-fusion";
@@ -23,14 +23,17 @@ function comparison(record: PreviewRecord, head: Revision | null, phases: PhaseI
   const weekly: NonNullable<Review["weekly"]> = {};
   const changes: Review["changes"] = [];
   const pairs = weeks.flatMap((week) => {
-    const old = head?.skeleton.weeks.find((entry) => entry.weekStart === week.weekStart);
-    if (!old || old.total !== week.was) return [];
+    const snapshot = record.completed?.weekStart === week.weekStart ? record.completed : undefined;
+    const accepted = head?.skeleton.weeks.find((entry) => entry.weekStart === week.weekStart);
+    if (!accepted) return [];
+    const old = snapshot ? accountedWeek(accepted.minutes, snapshot.minutes) : accepted;
+    if (old.total !== week.was) return [];
     weekly[week.weekStart] = MODALITIES.flatMap((key) => {
       const before = old.minutes[key];
       const after = week.minutes[key] ?? 0;
       return before === after ? [] : [{ label: sportLabel(key), before, after, amount: deltaOf(after, before)!.label }];
     });
-    return [{ old, week }];
+    return [{ old, week, accepted }];
   });
 
   // Historical proposals retain weekly totals but not the original sport breakdown.
@@ -53,12 +56,12 @@ function comparison(record: PreviewRecord, head: Revision | null, phases: PhaseI
   const sport = SPORT[focus.key];
   const lead = focus.delta > 0 ? `More time for ${sport}` : focus.delta < 0 ? `Less time for ${sport}` : `A different weekly split for ${sport}`;
   const date = focus.dates[0]!;
-  const change = weekly[date]?.find((row) => row.label === sportLabel(focus.key));
+  const change = pairs.find(({ week }) => week.weekStart === date);
   const matching = decisionsFor(phases, date).filter((item) => item.modality === focus.key && !item.day);
   const fullBody = matching.find((item) => item.metric === "fullBodySessions");
-  if (change && fullBody?.slotMinutes && change.before < fullBody.minimum * fullBody.slotMinutes && change.after >= fullBody.minimum * fullBody.slotMinutes) {
+  if (change && fullBody?.slotMinutes && change.accepted.minutes[focus.key] < fullBody.minimum * fullBody.slotMinutes && (change.week.minutes[focus.key] ?? 0) >= fullBody.minimum * fullBody.slotMinutes) {
     const sessions = fullBody.minimum === 1 ? "session" : "sessions";
-    return { period, weekly, changes, lead, reason: `Your current plan allows ${change.before} min for ${sport} in the week of ${shortDay(date)}. The proposal makes room for ${fullBody.minimum} full-body ${sessions} at an estimated ${fullBody.slotMinutes} min${fullBody.minimum > 1 ? " each" : ""}.` };
+    return { period, weekly, changes, lead, reason: `Your current plan allows ${change.accepted.minutes[focus.key]} min for ${sport} in the week of ${shortDay(date)}. The proposal makes room for ${fullBody.minimum} full-body ${sessions} at an estimated ${fullBody.slotMinutes} min${fullBody.minimum > 1 ? " each" : ""}.` };
   }
   // Legacy drafts have no athlete-facing rationale. Only describe a recurring
   // session target if the same one applies throughout the changed weeks.
@@ -69,7 +72,7 @@ function comparison(record: PreviewRecord, head: Revision | null, phases: PhaseI
     const reduced = sports.find(({ key, delta }) => delta < 0 && pairs.some(({ old, week }) =>
       (week.minutes[key] ?? 0) < old.minutes[key] && (week.minutes[focus.key] ?? 0) > old.minutes[focus.key]));
     const sessions = `${frequency.minimum} ${sport} ${frequency.minimum === 1 ? "session" : "sessions"}`;
-    const budgets = pairs.filter(({ week }) => focus.dates.includes(week.weekStart)).map(({ old }) => old.minutes[focus.key]);
+    const budgets = pairs.filter(({ week }) => focus.dates.includes(week.weekStart)).map(({ accepted }) => accepted.minutes[focus.key]);
     const low = Math.min(...budgets);
     const high = Math.max(...budgets);
     const observation = `Your plan allows ${low === high ? low : `${low}–${high}`} min a week for ${sessions}.`;

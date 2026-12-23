@@ -302,6 +302,9 @@ describe("the weekly note", () => {
     const verify = (summary: string) => numbersNotGiven({ summary, questions: [], suggestion: null },
       JSON.stringify({ sessions: [{ distanceM: 8779, seconds: 3118 }, { loggedDistanceM: 12345 }], total: 8850 }));
     expect(verify("8.78 km at 5:55/km and 12,35 km")).toEqual([]);
+    expect(verify("51:58")).toEqual([]);
+    expect(verify("51:58/km")).toContain("58");
+    expect(verify("51:59")).toContain("59");
     expect(verify("8.77 km, 8.85 km, 8.78 kg, 8.78")).toEqual(["8.77", "8.85", "8.78"]);
     expect(verify("8.780 km at 5:56/km")).toContain("56");
     expect(verify("8.780 km")).toEqual(["8.78"]);

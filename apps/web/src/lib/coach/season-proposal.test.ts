@@ -551,6 +551,7 @@ describe("a change to the season read by a second model", () => {
       { period: "2026-12-21 to 2027-01-17", unit: "seconds", value: 340 },
     ]);
     expect(JSON.stringify(made.proposal.preview)).not.toMatch(/\{\{|12345|recentBest/);
+    expect(made.proposal.candidate.tradeoffs?.[0]).toMatch(/5:50.*5:40/);
     expect(ask).toHaveBeenCalledOnce();
   });
 

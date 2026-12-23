@@ -4,7 +4,7 @@ import type { replyContextOf } from "./reply-context";
 import { INVESTIGATE, RACE_FORMAT } from "./performance";
 import { decisionModalities } from "./coach-decisions";
 import { sportLabel } from "./focus";
-import { prescriptions } from "./prescriptions";
+import { prescriptions, weekDecision } from "./prescriptions";
 
 export const assessmentRequest = z.object({
   scope: z.enum(["workout", "sport", "block", "season"]),
@@ -72,6 +72,7 @@ const assessment = athleteFindings.extend({
 });
 const raceActions = z.array(z.object({ source: z.string().trim().min(1), choice: z.enum(["practice", "observe"]) })).nullish();
 export const seasonStrategy = assessment.omit({ strengths: true, priorities: true, reasoning: true }).extend({
+  weeklyDecisions: weekDecision.array().optional(),
   direction: paragraph, rationale: paragraph, reassess: paragraph, raceActions,
   prescriptions,
 });

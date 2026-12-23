@@ -1,4 +1,5 @@
-import { addDaysToYmd } from "../dates";
+import { addDaysToYmd, mondayOfYmd } from "../dates";
+import { loggedMinutesByModality } from "./skeleton-plan";
 import { ASSESSMENT_SYSTEM, assessmentIssues, findingSections, type AssessmentInput, type AssessmentIssue } from "./assessment";
 import { withoutCoachsWords, type Conversation } from "./conversation";
 import { numbersNotGiven } from "./weekly-note";
@@ -33,10 +34,10 @@ import { applyCommitmentRepair, logInvalid, onlyMinima } from "./commitment-repa
 import { reviewRevision } from "./revision-review";
 import { CHECK_REASON, isRiseWarning, phasesOf, riseWarnings, scopeLine, stateWith } from "./season-state";
 import { SPORT, sportLabel } from "./focus";
-import { detailCommitments, detailPhases, phaseDirection, planningHorizon, rangeLabel } from "./planning-horizon";
+import { accountedWeek, detailCommitments, detailPhases, phaseDirection, planningHorizon, rangeLabel } from "./planning-horizon";
 import { NOTE_WEEKS, type Ask } from "./week-run";
 import { advanceSeason, type SeasonStage } from "./season-stages";
-import { bindPrescriptions } from "./prescriptions";
+import { bindPrescriptions, decisionSections } from "./prescriptions";
 import type { DayLabel } from "@/components/coach/coach-view";
 
 /** A change to the season the coach proposes, with its reason, for the athlete to accept or decline. Nothing about the season changes until they accept. */
@@ -187,16 +188,24 @@ export function refusedProposal(input: { basis: string; suggestion: string; beca
   };
 }
 
-function previewOf(head: Revision, now: Revision, input: { suggestion?: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; direction: string[] }): PreviewRecord {
+export function seasonPreview(before: Revision, after: Revision, input: { completed?: PreviewRecord["completed"]; suggestion?: string; tradeoffs: readonly string[]; day: DayLabel; reviewed?: readonly string[]; direction: string[] }): PreviewRecord {
+  const { completed } = input;
+  const projected = (revision: Revision): Revision => !completed ? revision : { ...revision, skeleton: {
+    ...revision.skeleton, weeks: revision.skeleton.weeks.map((week) => week.weekStart === completed.weekStart
+      ? { ...week, ...accountedWeek(week.minutes, completed.minutes) } : week),
+  } };
+  const head = projected(before);
+  const now = projected(after);
   const line = (tone: "ok" | "warn", text: string) => ({ tone, text: withDays(text, input.day) });
   const volumes = weekChanges(head.skeleton, now.skeleton, head.facts.start);
-  const differences = weeklyDifferences(head, now, volumes);
+  const differences = weeklyDifferences(before, after, volumes);
   const first = volumes.length ? differences[0]?.weekStart : undefined;
   const ahead = first ? aheadOf(head, now, first, differences.at(-1)?.weekStart, head.facts.start) : [];
   const scope = scopeLine(head, now, differences);
   const detail = detailedDifferences(now.facts.start, differences);
   return {
     title: "Proposed change",
+    ...(input.completed && ahead.some((week) => week.weekStart === input.completed?.weekStart) ? { completed: input.completed } : {}),
     ...(detail.length ? { differences: detail } : {}),
     lines: [
       ...(input.suggestion ? [line("ok", input.suggestion)] : []),
@@ -261,6 +270,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     identity: [typeof profile["display_name"] === "string" ? (profile["display_name"] as string) : ""],
   };
   const lived = parent ? livedAgainstRoadmap(parent, built.history, today) : null;
+  const current = built.history.find((week) => week.weekStart === mondayOfYmd(today) && !week.unavailable);
+  const completed = current && current.minutes > 0
+    ? { weekStart: current.weekStart, minutes: loggedMinutesByModality(current) } : undefined;
   const raceReviews = racePlanning(state.roadmap.raceReviews, state.intake, built.events, today, state.roadmap.racePlans, input.conversation?.performance);
   const check = (revision: Revision, replacing?: ReadonlySet<string>) => planningChecks(revision, raw, today, watchRulesFromIntake(state.intake), (start) =>
     assessment?.context.training.plan.weeks.find((week) => week.weekStart === start)?.acceptedLayout?.days.flatMap((day) => day.sessions) ?? [], replacing);
@@ -268,6 +280,8 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   const postRace = postRaceContext(state.intake, built.history, state.roadmap.roadmap, today, facts.start, raw);
   const reviewReturn = assessment?.request.scope === "season" || assessment?.request.scope === "block";
   const returnReview = reviewReturn ? returnReductions(postRace, head, acceptedChecks) : [];
+  const returnWeek = returnReview.map((item) => item.weekStart).sort()[0];
+  const firstReview = returnWeek ? addDaysToYmd(returnWeek, 6) : undefined;
   const recordEnd = assessment?.context.garmin.recordEndsOn ?? watchRecordEnds(raw, profileTimeZone(raw));
   const incomplete = recordEnd && recordEnd < today && recordEnd < head.facts.start;
   const evidence = roadmapBrief({
@@ -300,6 +314,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
   const background = input.assessment && input.background;
   const stage = background?.stage;
   const required = stage && "strategy" in stage ? detailCommitments(stage.strategy.prescriptions ?? [], facts.start) : [];
+  const weeklyDecisions = stage && "strategy" in stage ? stage.strategy.weeklyDecisions ?? [] : [];
   const original = stage ? prepareModelPayload({ ...base, brief: evidence }, consent) : undefined;
   if (stage && stage.step !== "athlete" && stage.digest !== original?.manifest.sha256) return { status: "stale", costUsd: 0 };
   let repair = background?.repair;
@@ -374,7 +389,7 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         if (stage && original && assessment) {
           const advanced = await advanceSeason(stage, {
             base, consent, evidence: brief, digest: original.manifest.sha256, ask, request: assessment.request,
-            start: facts.start,
+            start: facts.start, accepted: head.skeleton.weeks, firstReview,
             weeks: head.skeleton.weeks.map((week) => week.weekStart), end: lastEvent,
             external: facts.externalPrograms?.map((item) => item.modality) ?? [], returns: returnReview,
             task: `${PROPOSAL_TASK_ADDENDUM} ${doses}${feedback}${block}${raceReviews.length ? ` ${RACE_PLANNING} ${RACE_PHASE}` : ""}`,
@@ -451,9 +466,10 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
     ]) ? [`You reported the race on ${input.day(postRace.event.date)}. The earlier date is the start of that week.`] : [];
     const grounded = advice?.returnReasons?.filter(({ baselineWeek, reason, alternative, reassess }) =>
       postRace?.baseline.weeks.includes(baselineWeek) && new Set([reason, alternative, reassess]).size === 3);
-    const report = (reductions: typeof returnReview = [], warnings: string[] = []) => {
+    const report = (reductions: typeof returnReview = [], warnings: string[] = [], decisions: NonNullable<ReturnType<typeof decisionSections>> = []) => {
       if (!advice) return {};
-      const sports = advice.sports;
+      const sports = [...decisions.map(({ label, reason, targets }) => ({ label, text: `${reason}\n\n${targets}` })),
+        ...(advice.sports ?? []).filter((sport) => !decisions.some((row) => row.label === sport.label))];
       const reasons = sports?.length ? [] : reductions.flatMap(({ modality }) => {
         const rows = grounded?.filter((entry) => entry.modality === modality) ?? [];
         if (rows.length !== 1) return [];
@@ -467,14 +483,18 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
         ...advice.sections.filter(({ label }) => ["Recommendation", "Why", "When to reassess"].includes(label)),
         ...sports,
       ] : advice.sections;
-      const sections = visible.flatMap((section) => section.label === explanation
+      const sections = visible.flatMap((section) => section.label === "When to reassess" && firstReview && stage && advice.decision === "revise"
+        ? [{ ...section, text: `${firstReview} · ${section.text}` }]
+        : section.label === explanation
         ? [{ ...section, text: [...new Set([section.text, ...dateWarnings, ...warnings])].join("\n\n") }, ...reasons] : [section]);
       const text = sections.map((section) => section.text).join("\n\n");
+      const authored = sections.map((section) => decisions.find((row) => row.label === section.label)?.reason ?? section.text).join("\n\n");
       return { assessment: { text, sections, question: advice.question,
         evidence: evidenceRows?.filter(({ field }) => sports?.length
-          ? field.startsWith("assessment.bySport.") || ["assessment.recommendation", "assessment.rationale", "assessment.reassess"].includes(field)
+          ? (field.startsWith("assessment.bySport.") && !weeklyDecisions.some((entry) => field === `assessment.bySport.${entry.modality}`)) ||
+            ["assessment.recommendation", "assessment.rationale", "assessment.reassess"].includes(field)
           : field.startsWith("assessment.")),
-        unmatched: numbersNotGiven({ summary: text, questions: [], suggestion: suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } };
+        unmatched: numbersNotGiven({ summary: authored, questions: [], suggestion: suggestion ?? null, change: null }, withoutCoachsWords(prepared.body)) } };
     };
     if (read.candidate.phases.length === 0) {
       const held = advice?.decision === "keep" ? returnReview : [];
@@ -630,6 +650,12 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       continue;
     }
 
+    const decisions = decisionSections(now.intents, weeklyDecisions, prescription?.commitments);
+    if (!decisions) {
+      const failure = reject("commitments");
+      if (failure) return failure;
+      continue;
+    }
     // A second model, when there is one to ask, reads the change against what the athlete said and did, and what it finds is shown beside the change. It changes nothing: a reader that fails leaves the proposal as it is.
     const { detailUntil } = planningHorizon(facts.start);
     const nearChanges = changes.filter((week) => week.weekStart <= detailUntil);
@@ -638,9 +664,9 @@ export async function proposeSeason(input: SeasonInput): Promise<ReviewStep> {
       : undefined;
 
     return {
-      status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report(reduced),
+      status: "proposed", costUsd: costUsd + (reviewed?.costUsd ?? 0), ...report(reduced, [], decisions),
       proposal: { basis, scheduleKey: scheduleKey(now), suggestion: suggestion ?? scopeLine(head, now, changes) ?? direction[0]!, because, candidate, ...(assessment ? { assessment: assessment.request } : {}),
-        preview: previewOf(head, now, { suggestion: input.refreshing || read.assessment?.sections.some(({ label }) => label === "Recommendation") ? undefined : suggestion, direction,
+        preview: seasonPreview(head, now, { completed, suggestion: input.refreshing || read.assessment?.sections.some(({ label }) => label === "Recommendation") ? undefined : suggestion, direction,
           tradeoffs: assessment ? [] : candidate.tradeoffs ?? [], day: input.day, reviewed: [...prescriptionWarnings(prescription),
             ...tradeoffs, ...finalChecks.flatMap(({ weekStart, warnings }) => warnings.map((warning) => `${weekStart}: ${warning}`)), ...(reviewed?.lines ?? [])] }) },
     };

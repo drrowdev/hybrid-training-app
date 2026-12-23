@@ -323,6 +323,7 @@ export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: st
   const given = new Set<string>();
   const distances = new Set<number>();
   const paces = new Set<number>();
+  const durations = new Set<number>();
   const inUnit: Record<Unit, Set<string>> = { kg: new Set(), km: new Set(), "%": new Set() };
   const addNumber = (value: string, unit?: Unit) => { given.add(value); if (unit) inUnit[unit].add(value); };
   const collect = (value: unknown, key = ""): void => {
@@ -337,6 +338,8 @@ export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: st
         if (typeof value.seconds === "number" && value.seconds > 0) paces.add(Math.round(value.seconds * 1000 / metres));
       }
       if (value.unit === "m" && typeof value.value === "number" && value.value > 0) distances.add(value.value);
+      if (typeof value.seconds === "number") durations.add(Math.round(value.seconds));
+      if (value.unit === "seconds" && typeof value.value === "number") durations.add(Math.round(value.value));
       Object.entries(value).forEach(([name, entry]) => {
         // An index in a reference name is not an observed quantity.
         if (name !== "metric" || !("phrase" in value)) collect(entry, name);
@@ -347,8 +350,8 @@ export function numbersNotGiven(note: Omit<WeeklyNote, "change"> & { change?: st
   try { parsed = JSON.parse(payload); } catch { parsed = payload; }
   collect(parsed);
   const stated = [note.summary, ...note.questions, note.suggestion ?? "", note.change ?? ""].flatMap((text) =>
-    numbers(text.replace(/\b(\d+):([0-5]\d)\s*\/\s*km\b/gi, (match, minutes, seconds) =>
-      paces.has(Number(minutes) * 60 + Number(seconds)) ? " " : match)));
+    numbers(text.replace(/(?<![\d:])(\d+):([0-5]\d)\b(?!:)(\s*\/\s*km\b)?/gi, (match, minutes, seconds, pace) =>
+      (pace ? paces : durations).has(Number(minutes) * 60 + Number(seconds)) ? " " : match)));
   return [...new Set(stated.flatMap(({ value, unit, display, precision, conflicting }) => {
     if (unit === "km" && !conflicting && Number(value) > 0 && (precision ?? 0) <= 3) {
       const scale = 10 ** (3 - (precision ?? 0));

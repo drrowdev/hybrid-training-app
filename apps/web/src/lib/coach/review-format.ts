@@ -1,4 +1,5 @@
 import { decisionModalities } from "./coach-decisions";
+import { weekMetrics } from "./prescriptions";
 import { DAYS } from "./plan-eval";
 import { BASES, ROLES } from "./roadmap-candidate";
 
@@ -78,7 +79,9 @@ const page = {
 const schemas = {
   assessment: object({ ...programme, assessment: object({ ...findings, ...advice }) }),
   athlete: object(findings),
-  strategy: object({ direction: text, ...advice }),
+  strategy: object({ direction: text, ...advice, weeklyDecisions: { ...list(object({ modality, weekStart: text,
+    metric: choice(weekMetrics), minimum: integer })),
+    description: "One primary measure per changed or explicitly promised sport-week and each returnWeek. Monday dates. Positive minimum except 0 for pause or optional. Strength uses frequency, not minutes. Exclude external and unchanged work. Empty for keep or ask." } }),
   strategy_page: object(page),
   programme: object(programme),
   programme_correction: object({ ...programme, assessment: object(advice) }),

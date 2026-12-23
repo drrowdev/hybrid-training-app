@@ -382,7 +382,9 @@ describe("requested assessments without changing goals", () => {
     const from = weeks[1]!.weekStart;
     const missing = ["strength", "hyrox", "swim"].map((modality) => ({ from, until: addDaysToYmd(from, 6),
       check: { ...frequency, modality, minimum: 1 }, slotMinutes: modality === "strength" ? 30 : null }));
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+    const weeklyDecisions = missing.map(({ check }) => ({ weekStart: from, modality: check.modality, metric: check.metric, minimum: 1 }));
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(answer(JSON.stringify({ ...JSON.parse(strategy().text), weeklyDecisions })))
       .mockResolvedValueOnce(page([run, { ...run, check: { ...run.check, minimum: 3 } }], true))
       .mockResolvedValueOnce(page([valid]))
       .mockResolvedValueOnce(page(missing))
@@ -397,6 +399,9 @@ describe("requested assessments without changing goals", () => {
     const coverage = ask.mock.calls[5]![1].prepared;
     expect(coverage.payload.brief?.training).toMatchObject({ missing: expect.arrayContaining(missing.map(({ check }) =>
       expect.objectContaining({ modality: check.modality, weekStart: from }))) });
+    expect(coverage.payload.brief?.training).toMatchObject({ roadmap: { revising: { acceptedWeeks: [{ weekStart: from, minutes: { strength: 40 } }] } } });
+    expect((await replies.says("1970-01-01", 1))[0]?.sections?.find((item) => item.label === "When to reassess")?.text)
+      .toContain(addDaysToYmd(from, 6));
     const overlap = ask.mock.calls[6]![1].prepared;
     expect(overlap.payload.brief?.training).toMatchObject({ disputed: [{ ref: 0 }, { ref: 1 }] });
     for (const call of [coverage, overlap]) {
@@ -428,6 +433,51 @@ describe("requested assessments without changing goals", () => {
     expect(await status()).toMatchObject({ resumable: false, outcome: { code: "strategy_incomplete", assessmentSaved: true } });
     expect(tables.coach_proposals).toHaveLength(0);
     expect(await replies.says("1970-01-01", 10)).toHaveLength(1);
+  });
+
+  it("DC-K4: stops after two invalid overlap selections even on manual resume", async () => {
+    const { start, deliver, deliveries, ask, jobs, status } = await background();
+    const row = { from: first.from, until: first.until, check: frequency, slotMinutes: 30 };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy())
+      .mockResolvedValueOnce(page([row, { ...row, check: { ...frequency, minimum: 3 } }]))
+      .mockResolvedValue(answer('{"omit":[]}'));
+    await start({ text });
+    for (let i = 0; i < 4; i++) await deliver(deliveries[i]!);
+    expect(await status()).toMatchObject({ resumable: true });
+    await jobs.resume(deliveries[3]!);
+    await deliver(deliveries[4]!);
+    expect(await status()).toMatchObject({ resumable: false });
+    expect((await jobs.resume(deliveries[4]!)).status).toBe(409);
+    expect(ask.mock.calls.filter(([, call]) => call.format === "overlap_repair")).toHaveLength(2);
+  });
+
+  it("DC-K4: restores a prescribed week without making adjacent optional weeks compulsory", async () => {
+    const { start, deliver, deliveries, ask, replies } = await background();
+    const from = weeks[1]!.weekStart;
+    const until = addDaysToYmd(from, 6);
+    const weeklyDecisions = [{ modality: "strength", weekStart: from, metric: "sessions", minimum: 2 }];
+    const optional = { mode: "optional", modality: "strength", from: first.from, until: first.until, why: "If available.", review: "Check access." };
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(answer(JSON.stringify({ ...JSON.parse(strategy().text), weeklyDecisions })))
+      .mockResolvedValueOnce(answer(JSON.stringify({ prescriptions: [optional], more: false })))
+      .mockImplementationOnce(async (_, call) => {
+        const { metric, minimum } = JSON.parse(call.prepared.body).brief.training.weeklyDecisions[0];
+        const { why, expected, review } = frequency;
+        return answer(JSON.stringify({ more: false, prescriptions: [{ from, until, modality: "strength",
+          rationale: { why, expected, review, tradeoff: null }, checks: [{ metric, minimum, timing: "weekly", slotMinutes: 30 }] }] }));
+      })
+      .mockResolvedValueOnce(answer(JSON.stringify({ id: "work", phases: [{ ...change, commitments: [] }], doses: [], assumptions: [], tradeoffs: [] })));
+    await start({ text });
+    for (let i = 0; i < 6; i++) await deliver(deliveries[i]!);
+    const wire = [{ ...weeklyDecisions[0], metric: "splitSessions" }];
+    expect(ask.mock.calls[3]![1].prepared.payload.brief?.training).toMatchObject({ savedStrategy: { weeklyDecisions: wire } });
+    expect(ask.mock.calls[4]![1].prepared.payload.brief?.training).toMatchObject({ weeklyDecisions: wire });
+    const [saved] = await replies.seasonProposals("1970-01-01", 1);
+    expect(saved?.candidate.phases[0]?.commitments).toMatchObject([
+      { metric: "optional", until: addDaysToYmd(from, -1) },
+      { metric: "optional", from: addDaysToYmd(from, 7) },
+      { metric: "sessions", minimum: 2, from, until },
+    ]);
   });
 
   it("DC-K4: fixing a missing slot does not consume the overlap repair; interrupted selection resumes alone", async () => {
@@ -612,10 +662,17 @@ describe("requested assessments without changing goals", () => {
     const check = { ...frequency, metric: "fullBodySessions" };
     const scope = { from: first.from, until: first.until, check, slotMinutes: 45 };
     const accessory = { ...frequency, modality: "swim", minimum: 1 };
-    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations)).mockResolvedValueOnce(strategy()).mockResolvedValueOnce(page([scope]))
+    const weeklyDecisions = weeks.slice(0, 3).map(({ weekStart }) => ({
+      weekStart, modality: check.modality, metric: check.metric, minimum: check.minimum,
+    }));
+    const correction = JSON.parse(programme({ ...change, targets: { ...change.targets, strength: 100 } }, accessory, true).text);
+    const stale = "All lifting is optional.";
+    correction.assessment.bySport = [{ modality: "strength", explanation: stale }];
+    ask.mockResolvedValueOnce(route()).mockResolvedValueOnce(answer(observations))
+      .mockResolvedValueOnce(answer(JSON.stringify({ ...JSON.parse(strategy().text), weeklyDecisions }))).mockResolvedValueOnce(page([scope]))
       .mockResolvedValueOnce(programme(change, { ...accessory, minimum: 0 }))
       .mockResolvedValueOnce(answer(JSON.stringify({ repairs: [{ ref: "c0", minimum: 1 }] })))
-      .mockResolvedValueOnce(programme({ ...change, targets: { ...change.targets, strength: 100 } }, accessory, true));
+      .mockResolvedValueOnce(answer(JSON.stringify(correction)));
     await start({ text });
     for (let i = 0; i < 6; i++) await deliver(deliveries[i]!);
     expect(tables.coach_proposals).toHaveLength(0);
@@ -627,6 +684,13 @@ describe("requested assessments without changing goals", () => {
     });
     const [proposal] = await replies.seasonProposals("1970-01-01", 1);
     expect(proposal?.candidate.phases[0]?.commitments).toMatchObject([{ ...check, slotMinutes: 45 }, accessory]);
+    const sections = (await replies.says("1970-01-01", 1))[0]?.sections;
+    const strength = sections?.filter((entry) => entry.label === "Strength");
+    expect(strength).toHaveLength(1);
+    expect(strength?.[0]?.text).not.toContain(stale);
+    expect(strength?.[0]?.text).toContain(check.why);
+    expect(strength?.[0]?.text).toMatch(/2 full-body sessions.*45 min/);
+    for (const { weekStart } of weeklyDecisions) expect(strength?.[0]?.text).toContain(weekStart);
     expect((await applyRequest(deps, { proposalId: proposal!.id })).body.kind).toBe("applied");
     const accepted = headOf((await store.state())!.roadmap!.roadmap);
     expect(accepted.intents[0]?.commitments).toMatchObject([{ ...check, slotMinutes: 45 }, accessory]);
